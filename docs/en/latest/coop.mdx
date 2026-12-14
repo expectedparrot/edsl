@@ -109,17 +109,22 @@ For a known object UUID or URL, `coop.pull(identifier, expected_object_type="res
 
 Read metadata without downloading the object with `coop.get_metadata(survey_uuid)`. `coop.patch_metadata(survey_uuid, description="Revised description", visibility="private")` changes metadata without replacing the object contents.
 
-Use Python methods for access management:
+Access works like a shared document. Each person gets a role: `viewer` (read), `commenter` (read and comment), or `editor` (change content and metadata); `view`, `comment`, and `edit` work too. You can also give everyone in your org a role, and a person's own role overrides the org's. Only the owner changes access or hands the object to a new owner, who must have an account.
+
+An object you pushed remembers its Coop copy, so `obj.coop` acts on it directly:
 
 ```python
-coop.get_object_shared_users(survey_uuid)
-# To grant access to a particular person:
-# coop.share_object(survey_uuid, username_or_email="collaborator@example.com")
-# To remove their access later:
-# coop.unshare_object(survey_uuid, username_or_email="collaborator@example.com")
+survey.coop.push(share_with={"collaborator@example.com": "edit"}, org_role="view")
+survey.coop.share("reviewer@example.com", "comment")
+survey.coop.permissions()  # owner, your org's role, each person's role
+survey.coop.unshare("reviewer@example.com")
+survey.coop.share_with_org(None)  # remove org access
+# survey.coop.transfer_owner("new-owner@example.com")  # you keep editor access
 ```
 
-Sharing and unsharing change who can access the remote object. Private, unlisted, and public visibility have different access implications; choose the appropriate setting before sharing a link. The [CLI alternatives](/en/latest/cli) are `ep shared`, `ep share`, and `ep unshare`.
+For an object you did not push in this session, name it: `Survey.coop.share(survey_uuid, "collaborator@example.com", "edit")` or `Survey.coop.at(survey_uuid).permissions()`. The `Coop` client has the same operations: `coop.get_permissions`, `coop.update_permissions(uuid, users={...}, org_role=...)`, `coop.share`, `coop.unshare`, `coop.share_with_org`, and `coop.transfer_ownership`.
+
+Sharing and unsharing change who can access the remote object. Private, unlisted, and public visibility have different access implications; choose the appropriate setting before sharing a link. The [CLI alternatives](/en/latest/cli) are `ep shared`, `ep share`, `ep unshare`, `ep transfer`, and `ep push --share USER:ROLE --org-role ROLE`.
 
 ## Delete a remote object
 

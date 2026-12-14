@@ -90,6 +90,7 @@ def app(ctx):
                 "share",
                 "unshare",
                 "shared",
+                "transfer",
                 "delete",
                 "balance",
                 "credits",
@@ -146,6 +147,7 @@ def objects(ctx):
                 "share",
                 "shared",
                 "unshare",
+                "transfer",
                 "delete",
             ],
             "help": "Use 'ep objects <command> --help' for details.",
@@ -497,6 +499,7 @@ for command_name in [
     "share",
     "shared",
     "unshare",
+    "transfer",
     "delete",
 ]:
     objects.add_command(app.commands[command_name], command_name)

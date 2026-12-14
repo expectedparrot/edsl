@@ -9,6 +9,7 @@ import shlex
 
 import click
 
+from edsl.base.coop_accessor import UNSET
 from edsl.cli_shared import (
     cli_object_type,
     coop_content_identifier,
@@ -214,30 +215,73 @@ def register(app: click.Group) -> None:
         return {"value": str(value)}
 
 
+    def _pushed_package(path: Path, *, missing_info_hint: str | None = None, sync_coop: bool = True):
+        """The object in a local .ep package that has been pushed to Coop."""
+        if not (path.is_dir() or path.suffix == ".ep"):
+            error(
+                "USAGE_ERROR",
+                f"Expected a remote identifier or .ep package: {path}",
+                suggestion="Use a UUID, URL, owner/alias, or a git-backed .ep package.",
+                exit_code=EXIT_USAGE,
+            )
+        obj = load_git_object(path, sync_coop=sync_coop)
+        if not obj.git._read_coop_info():
+            error(
+                "NO_COOP_INFO",
+                f"No coop_info.json found for package: {path}",
+                suggestion=missing_info_hint or "Use 'ep clone <owner>/<alias>' or 'ep push <path.ep>' first.",
+                exit_code=EXIT_VALIDATION,
+            )
+        return obj
+
+
     def _remote_identifier(target: str, *, missing_info_hint: str | None = None) -> str:
         """Resolve a UUID/URL/owner-alias or a local .ep package to a remote identifier."""
         path = Path(target)
         if path.exists():
-            if not (path.is_dir() or path.suffix == ".ep"):
-                error(
-                    "USAGE_ERROR",
-                    f"Expected a remote identifier or .ep package: {target}",
-                    suggestion="Use a UUID, URL, owner/alias, or a git-backed .ep package.",
-                    exit_code=EXIT_USAGE,
-                )
-            obj = load_git_object(path)
-            coop_info = obj.git._read_coop_info()
-            if not coop_info:
-                error(
-                    "NO_COOP_INFO",
-                    f"No coop_info.json found for package: {target}",
-                    suggestion=missing_info_hint or "Use 'ep clone <owner>/<alias>' or 'ep push <path.ep>' first.",
-                    exit_code=EXIT_VALIDATION,
-                )
-            return obj.git._coop_identifier(coop_info)
+            obj = _pushed_package(path, missing_info_hint=missing_info_hint)
+            return obj.git._coop_identifier(obj.git._read_coop_info())
         from edsl.config import CONFIG
 
         return coop_content_identifier(target, CONFIG.EXPECTED_PARROT_URL)
+
+
+    def _coop_target(target: str):
+        """``obj.coop`` for a pushed .ep package, else the coop accessor for a
+        remote identifier."""
+        from edsl.base.coop_accessor import BoundCoopAccessor
+
+        path = Path(target)
+        if path.exists():
+            return _pushed_package(path, sync_coop=False).coop
+        return BoundCoopAccessor(_remote_identifier(target))
+
+
+    def _check_role(role, suggestion="Use viewer, commenter or editor (or view, comment, edit)."):
+        from edsl.coop.coop_sharing import normalize_role
+        from edsl.coop.exceptions import CoopValueError
+
+        try:
+            return normalize_role(role)
+        except CoopValueError as exc:
+            error("USAGE_ERROR", str(exc), suggestion=suggestion, exit_code=EXIT_USAGE)
+
+
+    def _share_roles(shares) -> dict:
+        """``--share user:role`` values as ``{user: role}``; a bare user is a viewer."""
+        share_with = {}
+        for value in shares:
+            user, _, role = value.rpartition(":") if ":" in value else (value, "", "viewer")
+            if not user:
+                error("USAGE_ERROR", f"No user in --share {value}", suggestion="Use --share bob@example.com:edit.", exit_code=EXIT_USAGE)
+            share_with[user] = _check_role(role, suggestion="Use --share user:viewer, user:commenter or user:editor.")
+        return share_with
+
+
+    def push_sharing_options(command):
+        command = click.option("--org-role", default=None, help="Role everyone in your org gets: viewer, commenter, or editor.")(command)
+        command = click.option("--share", "shares", multiple=True, metavar="USER[:ROLE]", help="Share with a username or email; ROLE is viewer (default), commenter, or editor. Repeatable.")(command)
+        return command
 
 
     @app.command("push")
@@ -246,7 +290,8 @@ def register(app: click.Group) -> None:
     @click.option("--description", default=None, help="Object description.")
     @click.option("--visibility", default=None, help="private, public, or unlisted.")
     @click.option("--force", is_flag=True, default=False, help="Patch an existing alias conflict when creating.")
-    def push_object(object_path, alias, description, visibility, force):
+    @push_sharing_options
+    def push_object(object_path, alias, description, visibility, force, shares, org_role):
         """Push or patch an EDSL object on Expected Parrot.
 
         OBJECT_PATH is a git-backed .ep package, or a .json/.json.gz file for
@@ -260,15 +305,17 @@ objects that have no package format, such as prompts. Other regular files
           ep push survey.ep
           ep push prompt.json --alias my-prompt
           ep push report.html --alias my-report --visibility unlisted
+          ep push survey.ep --share bob@example.com:edit --org-role view
         """
         source_path = Path(object_path)
+        sharing = {"share_with": _share_roles(shares), "org_role": _check_role(org_role)}
         try:
             if source_path.is_file() and source_path.name.endswith((".json", ".json.gz")):
-                _push_json_object(source_path, alias, description, visibility, force)
+                _push_json_object(source_path, alias, description, visibility, force, sharing)
                 return
 
             if source_path.is_file() and source_path.suffix != ".ep":
-                _push_raw_file(source_path, alias, description, visibility, force)
+                _push_raw_file(source_path, alias, description, visibility, force, sharing)
                 return
 
             if not (source_path.is_dir() or source_path.suffix == ".ep"):
@@ -300,12 +347,13 @@ objects that have no package format, such as prompts. Other regular files
 
             had_coop_info = _object_has_coop_info(obj)
             try:
-                info = obj.git.coop_push(
+                info = obj.coop.push(
                     description=description,
                     alias=alias,
                     visibility=visibility,
                     force=force,
                     message=f"Push {source_path.name} to Expected Parrot",
+                    **sharing,
                 )
             except GitPushError as exc:
                 error(
@@ -342,11 +390,10 @@ objects that have no package format, such as prompts. Other regular files
             )
 
 
-    def _push_raw_file(source_path: Path, alias, description, visibility, force):
+    def _push_raw_file(source_path: Path, alias, description, visibility, force, sharing):
         """Wrap a regular file in FileStore and publish it as a new object."""
         import base64
 
-        from edsl.coop import Coop
         from edsl.scenarios import FileStore
 
         try:
@@ -369,14 +416,12 @@ objects that have no package format, such as prompts. Other regular files
                 exit_code=EXIT_VALIDATION,
             )
 
-        push_kwargs = {"description": description, "alias": alias, "force": force}
-        if visibility is not None:
-            push_kwargs["visibility"] = visibility
-
         # Coop's FileStore upload helper prints progress directly to stdout.
         # Keep the CLI's stdout reserved for its JSON response.
         with contextlib.redirect_stdout(sys.stderr):
-            info = Coop().push(file_store, **push_kwargs)
+            info = file_store.coop.push(
+                description=description, alias=alias, visibility=visibility, force=force, **sharing
+            )
         output(
             {
                 "object_type": "FileStore",
@@ -387,14 +432,12 @@ objects that have no package format, such as prompts. Other regular files
         )
 
 
-    def _push_json_object(source_path: Path, alias, description, visibility, force):
+    def _push_json_object(source_path: Path, alias, description, visibility, force, sharing):
         """Push a JSON-serialized object as a new Expected Parrot object.
 
         Only for objects with no .ep package format. Package-backed objects must
         be pushed as packages, which record the Coop object they belong to.
         """
-        from edsl.coop import Coop
-
         obj = load_openable_json(source_path)
         if hasattr(obj, "git"):
             error(
@@ -403,10 +446,9 @@ objects that have no package format, such as prompts. Other regular files
                 suggestion="Save the object as a .ep package first, then run 'ep push <path.ep>'.",
                 exit_code=EXIT_USAGE,
             )
-        push_kwargs = {"description": description, "alias": alias, "force": force}
-        if visibility is not None:
-            push_kwargs["visibility"] = visibility
-        info = Coop().push(obj, **push_kwargs)
+        info = obj.coop.push(
+            description=description, alias=alias, visibility=visibility, force=force, **sharing
+        )
         output(
             {
                 "object_type": type(obj).__name__,
@@ -608,66 +650,98 @@ objects that have no package format, such as prompts. Other regular files
             )
 
 
-    @app.command("share")
-    @click.argument("target")
-    @click.option("--user", "username_or_email", required=True, help="Expected Parrot username or email.")
-    def share(target, username_or_email):
-        """Share a remote object or local .ep package with a user."""
+    def _sharing_command(code: str, suggestion: str, run) -> None:
         try:
-            from edsl.coop import Coop
-
-            identifier = _remote_identifier(target)
-            output(jsonable(Coop().share_object(identifier, username_or_email)))
+            output(jsonable(run()))
         except SystemExit:
             raise
         except Exception as e:
-            error(
-                "SHARE_ERROR",
-                str(e),
-                suggestion="Check the object identifier, recipient, and API key.",
-                exit_code=EXIT_REMOTE,
-            )
+            error(code, str(e), suggestion=suggestion, exit_code=EXIT_REMOTE)
+
+
+    def _require_people_or_org(users, org) -> None:
+        if users or org:
+            return
+        error(
+            "USAGE_ERROR",
+            "Name who to change: --user, --org, or both.",
+            suggestion="Pass --user USERNAME_OR_EMAIL (repeatable) or --org.",
+            exit_code=EXIT_USAGE,
+        )
+
+
+    @app.command("share")
+    @click.argument("target")
+    @click.option("--user", "users", multiple=True, help="Expected Parrot username or email. Repeatable.")
+    @click.option("--org", is_flag=True, default=False, help="Share with everyone in your org.")
+    @click.option("--role", default="viewer", show_default=True, help="viewer, commenter, or editor (or view, comment, edit).")
+    @click.option("--no-notify", is_flag=True, default=False, help="Don't email the people given access.")
+    def share(target, users, org, role, no_notify):
+        """Give people or your org a role on a remote object or pushed .ep package.
+
+        A person's own role overrides what the org gives them. Only the owner
+        changes access.
+
+        \b
+        Examples:
+          ep share survey.ep --user bob@example.com --role edit
+          ep share alice/survey --org --role view
+        """
+        _require_people_or_org(users, org)
+        role = _check_role(role)
+        _sharing_command(
+            "SHARE_ERROR",
+            "Check the object identifier, recipient, role, and API key.",
+            lambda: _coop_target(target).update_permissions(
+                users={user: role for user in users},
+                org_role=role if org else UNSET,
+                notify=not no_notify,
+                notify_org=not no_notify,
+            ),
+        )
 
 
     @app.command("unshare")
     @click.argument("target")
-    @click.option("--user", "username_or_email", required=True, help="Expected Parrot username or email.")
-    def unshare(target, username_or_email):
-        """Remove a user's access to a remote object or local .ep package."""
-        try:
-            from edsl.coop import Coop
-
-            identifier = _remote_identifier(target)
-            output(jsonable(Coop().unshare_object(identifier, username_or_email)))
-        except SystemExit:
-            raise
-        except Exception as e:
-            error(
-                "SHARE_ERROR",
-                str(e),
-                suggestion="Check the object identifier, recipient, and API key.",
-                exit_code=EXIT_REMOTE,
-            )
+    @click.option("--user", "users", multiple=True, help="Expected Parrot username or email. Repeatable.")
+    @click.option("--org", is_flag=True, default=False, help="Remove your org's access.")
+    def unshare(target, users, org):
+        """Remove people's direct access, or your org's, to a remote object or pushed .ep package."""
+        _require_people_or_org(users, org)
+        _sharing_command(
+            "SHARE_ERROR",
+            "Check the object identifier, recipient, and API key.",
+            lambda: _coop_target(target).update_permissions(
+                users={user: None for user in users},
+                org_role=None if org else UNSET,
+            ),
+        )
 
 
     @app.command("shared")
     @click.argument("target")
     def shared(target):
-        """List users a remote object or local .ep package is shared with."""
-        try:
-            from edsl.coop import Coop
+        """Show who can access a remote object or pushed .ep package: the owner,
+        your org's role, and each person's role."""
+        _sharing_command(
+            "SHARE_ERROR",
+            "Check the object identifier and API key.",
+            lambda: _coop_target(target).permissions(),
+        )
 
-            identifier = _remote_identifier(target)
-            output(jsonable(Coop().get_object_shared_users(identifier)))
-        except SystemExit:
-            raise
-        except Exception as e:
-            error(
-                "SHARE_ERROR",
-                str(e),
-                suggestion="Check the object identifier and API key.",
-                exit_code=EXIT_REMOTE,
-            )
+
+    @app.command("transfer")
+    @click.argument("target")
+    @click.option("--to", "new_owner", required=True, help="New owner's email or username; they need an account.")
+    @click.option("--drop-alias", is_flag=True, default=False, help="Clear the alias if the new owner already uses it.")
+    def transfer(target, new_owner, drop_alias):
+        """Make another Expected Parrot user the owner of a remote object or
+        pushed .ep package. You keep editor access."""
+        _sharing_command(
+            "TRANSFER_ERROR",
+            "Check the object identifier and the new owner's email; pass --drop-alias if they already use the alias.",
+            lambda: _coop_target(target).transfer_owner(new_owner, drop_alias=drop_alias),
+        )
 
 
     @app.command("delete")
