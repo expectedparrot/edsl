@@ -8,6 +8,12 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
+For Constant Sum text boxes, inspect `data.numeric_rows` and run
+`data.numeric_row_guide` from the import response. Test the two levels of
+randomization separately. The page can move among the blocks, and the
+inputs can swap positions on that page. Compare answers by source choice
+ID in every order. A running total alone does not require a fixed sum.
+
 For Advanced block randomization, compare each `Undisplayed` list to
 `data.excluded_question_placements` from `ep surveys import-qsf`. A true
 `always_hidden` means the importer verified exclusion at every placement.

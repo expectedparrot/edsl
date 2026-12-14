@@ -219,6 +219,19 @@ even when their text is identical. Use `report.checkboxes[name].encode(answer)`
 to recover the selected Qualtrics choice IDs and a mapping from IDs to text.
 Selecting an exclusive option still clears all other choices.
 
+For Constant Sum text boxes (`CS` with `TX` and validation type `None`),
+the importer creates one numerical answer per source choice. `VR` stacks
+the inputs, `HR` lays them out horizontally and `VRTL` shows a running
+total. Only active per-input bounds constrain the answers. A stored
+`ChoiceTotal` can remain when validation is disabled. Required sums,
+advanced row draws and dynamic row labels still need review.
+
+Inspect `data.numeric_rows` in the CLI response for the choice ID to
+answer name mapping by question and flow. A full row shuffle uses fixed
+page slots inside any surrounding block order. Run
+`ep skills show edsl-surveys --reference references/numeric-rows.md`
+to build and verify both levels independently of a QSF.
+
 A slider's optional “Not Applicable” checkbox records `"NA"` in EDSL,
 including for a required row. To match [Qualtrics slider exports](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/standard-content/slider/),
 call `report.encode_slider_answers(result.answer)`. This returns submitted

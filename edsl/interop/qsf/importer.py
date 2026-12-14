@@ -35,6 +35,7 @@ from .distinct_rounds import (
 )
 from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
+from .numeric_rows import independent_numbers, numeric_rows
 from .matrix_entries import bind_entries, entry_choices, entry_visibility
 from .display_graphics import graphic_message
 from .treatment_prompts import treatment_prompts, bind_treatment_prompts, fixed_sheet
@@ -357,8 +358,11 @@ def _question_schema(
             settings["request_response"] = True
         entries[name] = settings
     schema = {"questions": entries}
+    if any(isinstance(entry.get("format"), dict) and entry["format"].get("type") == "numeric_row"
+           for entry in choice_settings.values()):
+        schema["survey"] = {"presentation": "group"}
     if message_css:
-        schema["survey"] = {"custom_css": "\n".join(message_css.values())}
+        schema.setdefault("survey", {})["custom_css"] = "\n".join(message_css.values())
     return schema
 
 
@@ -380,6 +384,7 @@ class QSFArchivedQuestions:
     graphic_captions: set[str] = field(default_factory=set)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
     slider_settings: dict[str, dict] = field(default_factory=dict)
+    numeric_row_settings: dict[str, dict] = field(default_factory=dict)
     matrix_settings: dict[str, dict] = field(default_factory=dict)
     response_reminders: dict[str, bool] = field(default_factory=dict)
     optional_budgets: list[str] = field(default_factory=list)
@@ -417,7 +422,7 @@ class QSFArchivedQuestions:
             self.map_prompts | self.message_prompts,
             self.graphic_captions,
             self.group_rank_settings | self.drill_down_settings | self.slider_settings
-            | self.matrix_settings | self.hot_spot_settings,
+            | self.matrix_settings | self.hot_spot_settings | self.numeric_row_settings,
             self.response_reminders,
         )
 
@@ -447,6 +452,7 @@ class QSFImportResult:
     graphic_captions: set[str] = field(default_factory=set)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
     slider_settings: dict[str, dict] = field(default_factory=dict)
+    numeric_row_settings: dict[str, dict] = field(default_factory=dict)
     matrix_settings: dict[str, dict] = field(default_factory=dict)
     in_page_conditions: dict[str, ChoiceCondition] = field(default_factory=dict)
     response_reminders: dict[str, bool] = field(default_factory=dict)
@@ -524,7 +530,7 @@ class QSFImportResult:
             self.map_prompts | self.message_prompts,
             self.graphic_captions,
             self.group_rank_settings | self.drill_down_settings | self.slider_settings
-            | self.matrix_settings | self.hot_spot_settings,
+            | self.matrix_settings | self.hot_spot_settings | self.numeric_row_settings,
             self.response_reminders,
         )
         if schema is None or any("reason" in record for record in self.page_timers):
@@ -933,6 +939,7 @@ class _Compiler:
         self.graphic_captions = set()
         self.preselected_choices = {}
         self.slider_settings = {}
+        self.numeric_row_settings = {}
         self.matrix_settings = {}
         self.matrix_inputs = {}
         self.response_reminders = {}
@@ -1337,6 +1344,7 @@ class _Compiler:
             graphic_captions=self.graphic_captions,
             preselected_choices=self.preselected_choices,
             slider_settings=self.slider_settings,
+            numeric_row_settings=self.numeric_row_settings,
             matrix_settings=self.matrix_settings,
             response_reminders=self.response_reminders,
             file_uploads=self.file_uploads,
@@ -1541,11 +1549,25 @@ class _Compiler:
                         qid, [{"scope": "unplaced", "block_id": None}]
                     ),
                     "edsl_names": [item.question_name for item in items],
+                    **self.numeric_row_mapping(question, items),
                 }
             )
         bank = survey_class(self.items, questions_to_randomize=self.shuffled_questions, options_to_pin=self.pinned_options)
         if self.reversed_scales:
             bank.randomize_scale_direction(*self.reversed_scales)
+        if self.numeric_row_settings:
+            # An archive normally serves one item at a time. Keep the
+            # individual fields of a single numeric prompt on one page.
+            for i, row in enumerate(self.crosswalk):
+                names = row["edsl_names"]
+                if not names:
+                    continue
+                pages = [names] if names[0] in self.numeric_row_settings else [[n] for n in names]
+                for j, page in enumerate(pages):
+                    bank.add_question_group(page[0], page[-1], make_name(
+                        f"archive_{i}_{j}", row["qid"], self.names
+                    ))
+            bank = self.install_randomization(bank)
         self.attach_graphics()
         return QSFArchivedQuestions(
             bank,
@@ -1571,6 +1593,7 @@ class _Compiler:
             graphic_captions=self.graphic_captions,
             preselected_choices=self.preselected_choices,
             slider_settings=self.slider_settings,
+            numeric_row_settings=self.numeric_row_settings,
             matrix_settings=self.matrix_settings,
             response_reminders=self.response_reminders,
             file_uploads=self.file_uploads,
@@ -1673,13 +1696,13 @@ class _Compiler:
             candidate = copy.deepcopy(survey)
             question_names = candidate.question_names
             try:
-                if plan["kind"] == "slider_row_order":
+                if plan["kind"] in ("slider_row_order", "numeric_row_order"):
                     rows = set(plan["rows"])
                     if not any(
                         rows <= set(question_names[a : b + 1])
                         for a, b in candidate.question_groups.values()
                     ):
-                        raise ValueError("Slider rows require a shared source page")
+                        raise ValueError("Numeric rows require a shared source page")
                     candidate.randomize_question_order(
                         plan["name"], plan["questions"], fixed_page_slots=True
                     )
@@ -1785,6 +1808,7 @@ class _Compiler:
                         "question_order": "RandomizeQuestions",
                         "grouped_question_order": "RandomizeQuestions",
                         "slider_row_order": "Randomization",
+                        "numeric_row_order": "Randomization",
                     }[plan["kind"]],
                     str(exc),
                 )
@@ -6546,6 +6570,11 @@ class _Compiler:
                         (qid, "ChoiceTextEntryValue", cid): entry.question_name
                         for cid, entry in companions.items() if cid not in visibility
                     })
+                elif raw.get("QuestionType") == "CS" and all(
+                    item.question_name in self.numeric_row_settings for item in items
+                ):
+                    for choice, item in zip(q.choices, items):
+                        fields[qid, "ChoiceNumericEntryValue", choice.id] = NumericalEntry(item.question_name)
                 elif raw.get("QuestionType") == "Slider" and all(
                     item.question_name in self.slider_settings and not item.not_applicable_label
                     for item in items
@@ -6725,6 +6754,7 @@ class _Compiler:
                     qid=qid,
                     export_tag=q.export_tag,
                     edsl_names=[item.question_name for item in items],
+                    **self.numeric_row_mapping(q, items),
                     **({"row_text_questions": {cid: entry.question_name for cid, entry in companions.items()}}
                        if companions else {}),
                 )
@@ -7049,6 +7079,13 @@ class _Compiler:
         options = ["{{ " + lookup + "[" + key + "] }}" for key in keys]
         return type(item)(**{**item.data, "question_options": options})
 
+    def numeric_row_mapping(self, question, items):
+        if not items or items[0].question_name not in self.numeric_row_settings:
+            return {}
+        return {"numeric_rows": {
+            c.id: item.question_name for c, item in zip(question.choices, items, strict=True)
+        }}
+
     def question(self, q, raw, *, archived=False, drawn_prompt=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None):
         if row_conditions:
             # Display conditions are now represented on question_items. Let
@@ -7089,6 +7126,9 @@ class _Compiler:
             if not supported:
                 return []
         row_pool = slider_row_pool(q, raw) if q.type == "slider" and not archived else None
+        number_formats = None
+        if independent_numbers(raw) and simple_order(raw.get("Randomization"), "All"):
+            row_pool = [choice.id for choice in q.choices]
         shuffle, sample_size = simple_choice_draw(q, raw)
         if carry:
             shuffle = True
@@ -7116,6 +7156,7 @@ class _Compiler:
                     simple_order(raw.get(key), k) for k in ("All", "None")
                 ))
                 or row_pool is not None
+                or (independent_numbers(raw) and simple_order(raw.get(key), "None"))
                 or matrix_row_layout(q, raw) is not None
                 or (
                     q.type == "side_by_side"
@@ -7378,6 +7419,8 @@ class _Compiler:
                 self.names.update(field for field, _ in self.graphic_fields.values())
                 self.hot_spot_settings[name] = settings
                 items = [item]
+            elif independent_numbers(raw):
+                items, number_formats = numeric_rows(q, raw, name)
             elif raw.get("QuestionType") == "HeatMap":
                 items = [heat_map(q, raw, name, self.graphics, self.message_css, self.map_prompts)]
             elif raw.get("QuestionType") == "SS":
@@ -7611,15 +7654,21 @@ class _Compiler:
                     self.shuffled_questions.append(name)
             if item.question_name != name:
                 item.question_name = make_name(item.question_name, q.id, self.names)
+        if number_formats is not None:
+            self.numeric_row_settings.update({
+                item.question_name: {"optional": not q.validation.force_response, "format": fmt}
+                for item, fmt in zip(items, number_formats, strict=True)
+            })
         if raw.get("QuestionType") == "Slider":
             settings = slider_settings(raw, q, items, self.message_css, row_pool=row_pool)
             self.slider_settings.update(settings)
             if defaults and not settings:
                 self.report(q.id, "DefaultChoices", "source slider defaults require review")
+        if raw.get("QuestionType") == "Slider" or number_formats is not None:
             if row_pool and len(row_pool) > 1 and len(items) == len(q.choices):
                 pool_ids = set(row_pool)
                 self.question_plans.append(dict(
-                    kind="slider_row_order",
+                    kind="numeric_row_order" if number_formats else "slider_row_order",
                     source_id=q.id,
                     flow_id=flow_id,
                     name=make_name(f"{name}_row_order", q.id, self.names),

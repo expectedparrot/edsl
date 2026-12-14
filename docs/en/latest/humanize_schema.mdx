@@ -256,13 +256,22 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
 
   - **MC-style** (`likert_five`, `linear_scale`, `multiple_choice`, `yes_no`): `"radio"` (list of radio buttons) or `"dropdown"` (single `<select>`). Default is `"radio"`. Use `{"type": "radio"}` or `{"type": "dropdown"}`.
   - **Multiple choice** (`multiple_choice`) also supports `{"type": "drill_down", "levels": ["Region", "Town"]}`. Each level is a menu on the same page. [See the linked dropdown example.](#show-linked-dropdowns-for-one-multiple-choice-answer)
-  - **Numerical** (`numerical`): `"input"` (number input field) or `"slider"` (range slider). Default is `"input"`. Use `{"type": "input"}` or `{"type": "slider", "min": 0, "max": 100, "step": 1}`. For slider, `min` must be less than `max`, `step` must be positive and not exceed `(max - min)`.
+  - **Numerical** (`numerical`): `"input"` (number input field), `"numeric_row"` (one labeled input in a shared form) or `"slider"` (range slider). Default is `"input"`. Use `{"type": "input"}` or `{"type": "slider", "min": 0, "max": 100, "step": 1}`. For slider, `min` must be less than `max`, `step` must be positive and not exceed `(max - min)`.
   - **Numerical range** (`numerical_range`): `"input"` (two number input fields) is the only format and the default. Use `{"type": "input"}`.
   - **Matrix** (`matrix`): `"table"` (the whole grid at once) or `"carousel"` (one item at a time) or `"drag_drop"` (sort statements into options). Default is `"table"`.
 
   `dropdown` questions always use their searchable option picker and do not support `format`. Other question types do not support `format`.
 
   <Expandable title="Slider presentation">
+    For a [form with several numeric inputs](/en/latest/surveys#shuffle-numeric-inputs-on-a-moving-page),
+    use group presentation and adjacent numerical questions on a single page.
+    For each question, set a format such as
+    `{"type":"numeric_row","group":"travel","label":"Bus","heading":"Travel yesterday","suffix":"minutes","layout":"vertical","show_total":true}`.
+    Change the label for each row. Keep the group, heading, layout and total
+    setting the same. Use `prefix` for a leading unit. The layout defaults to
+    `vertical` and also accepts `horizontal`. The optional total is off by
+    default and imposes no constraint on the sum. Use numbers only in these rows.
+
     A numerical slider can show scale labels, tick marks, and an initial thumb position.
     The example below marks five intervals from 0 to 100. Respondents can select any
     whole number in that range. The thumb starts at 50 and the answer stays empty

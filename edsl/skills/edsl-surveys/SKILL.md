@@ -54,6 +54,8 @@ For [score-based exits](references/score-based-exits.md), compute points from an
 
 For [a shuffled card sort with a conditional follow-up](references/group-rank.md), use `QuestionGroupRank` and test placement with `group_rank_condition`. Verify that changing rank within a group keeps the same route.
 
+To [shuffle boxes inside a moving page](references/numeric-rows.md), group the inputs first, use fixed page slots for the rows and a separate block order for the pages. Reopen both files and check all four paths. A displayed total does not enforce a required sum.
+
 For a [write-in beside a shuffled matrix row](references/matrix-write-ins.md), put a native free-text question after the grid on its page. Map its exact row key in `row_text_questions`. Test changes to the rating and the write-in independently.
 
 To [randomize ratings for previously named people](references/conditional-matrix-rows.md), filter stable row keys in `question_items`, render names with `item_labels` and skip an empty grid. Test two identical names and one blank entry.

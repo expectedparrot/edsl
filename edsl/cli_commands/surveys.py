@@ -1756,6 +1756,15 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
                 guides.append(_guide_command("live-loop-rows"))
     if any(b.get("fixed_page_slots") for b in survey.question_order["blocks"]):
         guides.append(_guide_command("page-slots"))
+    # The Humanize file is separate. Suggest the recipe only for a
+    # within-page permutation of multiple numerical answers.
+    numerical = {q.question_name for q in survey.questions if q.question_type == "numerical"}
+    if any(
+        block.get("fixed_page_slots") and len(block["questions"]) > 1
+        and numerical.issuperset(block["questions"])
+        for block in survey.question_order["blocks"]
+    ):
+        guides.append(_guide_command("numeric-rows"))
     if any(q.question_type == "group_rank" for q in survey.questions):
         guides.append(_guide_command("group-rank"))
     if any(getattr(q, "randomize_items", False) for q in survey.questions):

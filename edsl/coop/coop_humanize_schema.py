@@ -1573,6 +1573,19 @@ class NumericalFormatInputSchema(HumanizeSchemaBase):
     type: Literal["input"] = "input"
 
 
+class NumericalRowSchema(HumanizeSchemaBase):
+    """One labeled number in a shared form. The total is informational."""
+
+    type: Literal["numeric_row"]
+    group: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    heading: str = ""
+    prefix: str = ""
+    suffix: str = ""
+    layout: Literal["vertical", "horizontal"] = "vertical"
+    show_total: bool = False
+
+
 class NumericalFormatSliderSchema(HumanizeSchemaBase):
     """Display as a slider with min, max, and step."""
 
@@ -1613,6 +1626,7 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
 
 NumericalFormatSchema = Union[
     NumericalFormatInputSchema,
+    NumericalRowSchema,
     NumericalFormatSliderSchema,
 ]
 
@@ -1853,6 +1867,42 @@ def resolve_review_answer(sources, answers, options):
     if isinstance(answer, str) and isinstance(options, list) and options.count(answer) == 1:
         return answer
     return None
+
+
+def validate_numeric_rows(questions, groups, configs, presentation):
+    """Numerical inputs sharing a heading must be contiguous on one page."""
+    rows = defaultdict(list)
+    for name, config in configs.items():
+        fmt = config.get("format") if isinstance(config, dict) else None
+        if isinstance(fmt, dict) and fmt.get("type") == "numeric_row":
+            row = NumericalRowSchema.model_validate(fmt)
+            if not row.group.strip() or not row.label.strip():
+                raise ValueError(f"Numeric row {name!r} needs a group and label.")
+            rows[row.group].append((name, row))
+    if not rows:
+        return
+    items = {q["question_name"]: (i, q) for i, q in enumerate(questions)
+             if isinstance(q, dict) and q.get("question_name")}
+    for group, members in rows.items():
+        if presentation != "group":
+            raise ValueError(f"Numeric rows in {group!r} need group presentation.")
+        indices = []
+        settings = set()
+        for name, row in members:
+            i, q = items.get(name, (-1, {}))
+            if q.get("question_type") != "numerical":
+                raise ValueError(f"Expected a numerical question for row {name!r}.")
+            if q.get("not_applicable_label"):
+                raise ValueError(f"Numeric row {name!r} cannot include a nonnumeric option.")
+            indices.append(i)
+            settings.add((row.heading, row.layout, row.show_total))
+        if len(settings) != 1:
+            raise ValueError(f"Numeric rows in {group!r} need the same heading, layout and total setting.")
+        first, last = min(indices), max(indices)
+        if last - first + 1 != len(members) or not any(
+            a <= first and last <= b for a, b in groups.values()
+        ):
+            raise ValueError(f"Numeric rows in {group!r} must be adjacent on one page.")
 
 
 def validate_matrix_row_text_questions(questions, groups, configs, presentation):
@@ -2404,6 +2454,14 @@ def validate_humanize_schema(
         if warnings is not None and isinstance(validated_entry, NumericalHumanizeSchema):
             if isinstance(validated_entry.format, NumericalFormatSliderSchema):
                 warnings.extend(_slider_answer_warnings(q, validated_entry.format))
+
+    try:
+        validate_numeric_rows(
+            (q.to_dict() for q in survey.questions), survey.question_groups, raw_questions,
+            settings.presentation if settings else None,
+        )
+    except ValueError as exc:
+        raise HumanizeSchemaValidationError(str(exc)) from exc
 
     if any(isinstance(v, dict) and v.get("row_text_questions") is not None for v in raw_questions.values()):
         try:

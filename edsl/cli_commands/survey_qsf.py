@@ -99,6 +99,8 @@ def import_qsf_command(
 
     No model calls or Expected Parrot uploads are made. Review the companion
     report before running the survey; unsupported questions may be omitted.
+    For independent numeric boxes, data.numeric_rows maps original choice IDs
+    to numerical answers. The optional running total is display-only.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For shuffled field assignments, check data.field_shuffles for the order
@@ -320,6 +322,13 @@ def import_qsf_command(
     if summary["score_fields"] or summary["redirects_to_review"]:
         summary["score_exit_guide"] = "ep skills show edsl-surveys --reference references/score-based-exits.md"
     summary.update(_answer_piping_guidance(report.survey))
+    numeric_rows = [
+        {key: record[key] for key in ("qid", "flow_id", "numeric_rows")}
+        for record in report.questions if record.get("numeric_rows")
+    ]
+    if numeric_rows:
+        summary["numeric_rows"] = numeric_rows
+        summary["numeric_row_guide"] = _guide_command("numeric-rows")
     entries = [
         {key: record[key] for key in ("qid", "flow_id", "edsl_names", "row_text_questions")}
         for record in report.questions if record.get("row_text_questions")

@@ -801,7 +801,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 21
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 22
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -821,6 +821,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
 
 
 @pytest.mark.parametrize("brief, recipe", [
+    ("Shuffle numeric rows within a commuting questionnaire and display the running total", "numeric-rows"),
     ("Balance topics and shuffle a random sample of questions", "mixed-nested-draws"),
     ("Balance topics and pick two questions at random", "mixed-nested-draws"),
     ("Balance topic exposure and sample questions at random per topic", "mixed-nested-draws"),
@@ -897,6 +898,28 @@ def test_matrix_write_in_recipe_reopens_and_tests_both_answers(tmp_path):
         for code in (build, check):
             Path("example.py").write_text(code)
             runpy.run_path("example.py")
+
+
+def test_numeric_row_recipe_reopens_both_files_and_checks_all_orders(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    command = "ep skills show edsl-surveys --reference references/numeric-rows.md"
+    reply = runner.invoke(app, command.split()[1:])
+    assert reply.exit_code == 0, reply.output
+    recipe = json.loads(reply.output)["data"]["files"][0]["content"]
+    build, check = re.findall(r"```python\n(.*?)\n```", recipe, re.S)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        for code in (build, check):
+            Path("example.py").write_text(code)
+            runpy.run_path("example.py")
+        shown = runner.invoke(app, ["surveys", "show", "travel.ep"])
+        assert shown.exit_code == 0, shown.output
+        assert command in json.loads(shown.output)["data"]["randomization_guides"]
+        result = runner.invoke(app, "humanize schema validate --survey travel.ep --schema travel.json".split())
+        assert result.exit_code == 0, result.output
 
 
 def test_all_loop_ratings_recipe_checks_plans_and_served_items(tmp_path):
