@@ -692,8 +692,10 @@ def _exclude_hidden_slots(block, layout, raw_questions):
         or not raw_questions or not excluded <= raw_questions.keys()
     ):
         raise ValueError("undisplayed questions must be distinct members of this block")
-    # Reject overlap even for a timer, which can otherwise be inferred
-    # when it is missing from the saved slots on a single page.
+    # A page control needs a placement or a diagnostic in its own report.
+    # Never silently drop it, or infer an appended clock from a hidden ID.
+    if any(raw_questions[q].get("QuestionType") in ("Timing", "Meta") for q in excluded):
+        raise ValueError("undisplayed page controls require placement review")
     for key in ("FixedOrder", "RandomizeAll", "RandomSubSet"):
         slots = position_list(layout.get(key, []))
         if not isinstance(slots, list) or any(

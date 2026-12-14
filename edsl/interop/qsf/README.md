@@ -589,6 +589,7 @@ all fixed and random positions. A valid layout omits them before pagination.
 Only a closed flow with every placement excluded can resolve a whole-question
 `NotDisplayed` test this way, including across shuffled siblings.
 Use `include_archived_questions=True` to retain unused definitions separately.
+Excluded page timers and browser metadata still require placement review.
 
 An Advanced block that fixes every item in the original order with empty pools and
 no pagination keeps its original single page, including its timer.
