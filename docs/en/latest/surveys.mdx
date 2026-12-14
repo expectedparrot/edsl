@@ -137,6 +137,20 @@ literal defaults immediately before an unconditional pick-one that replaces
 the field in every arm appear as `superseded_declaration`. Other writers,
 including unanswered external inputs, can require review.
 
+### Repeated choices on separate paths
+
+Suppose two sites both ask the same color question. If a single-choice
+answer assigns each respondent to at most one site, a later `Selected`
+branch can test for red at either site. The importer checks the route
+alongside each copy's answer. Choosing another site after going back
+makes the old site's answer ineligible. A pick-one randomizer can also
+establish that two placements are mutually exclusive.
+
+Check the question crosswalk for each placement. Test both paths and
+a respondent who reaches neither site. When both copies can be answered,
+a later unqualified reference may be ambiguous. Review negative tests
+separately because skipping a question and leaving it blank can differ.
+
 A later page can reuse an earlier answer in its question text, multiple-choice options, matrix rows, or individual form and slider row labels. For example, if QID1 is a text entry and the respondent enters `training`, the Qualtrics matrix row `Before ${q://QID1/ChoiceTextEntryValue}` displays as **Before training**. If QID1 was skipped, the row displays as **Before**.
 
 A display condition that first submits the answer also gives the follow-up access to it. For example, a feedback message can quote `${q://QID1/ChoiceGroup/SelectedChoices}` after the respondent chooses an option. Check that the answer and feedback stay together when you shuffle blocks. A live condition on the same open page cannot supply that submitted answer.

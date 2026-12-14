@@ -138,6 +138,20 @@ literal defaults immediately before an unconditional pick-one that replaces
 the field in every arm appear as `superseded_declaration`. Other writers,
 including unanswered external inputs, can require review.
 
+### Repeated choices on separate paths
+
+Suppose two sites both ask the same color question. If a single-choice
+answer assigns each respondent to at most one site, a later `Selected`
+branch can test for red at either site. The importer checks the route
+alongside each copy's answer. Choosing another site after going back
+makes the old site's answer ineligible. A pick-one randomizer can also
+establish that two placements are mutually exclusive.
+
+Check the question crosswalk for each placement. Test both paths and
+a respondent who reaches neither site. When both copies can be answered,
+a later unqualified reference may be ambiguous. Review negative tests
+separately because skipping a question and leaving it blank can differ.
+
 ## Verify nested shuffles and standalone sliders
 
 For an advanced shuffle inside a shuffled block, replay several order seeds

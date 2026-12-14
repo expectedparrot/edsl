@@ -270,3 +270,111 @@ def test_inline_checkbox_text_presence(operator):
     cases = [([], False), (["Red"], False), (["Specify"], False),
              (["Red", "Specify: a"], True)]
     check(data, [(v, filled == (operator == "NotEmpty")) for v, filled in cases])
+
+
+def repeated_choice():
+    data = instrument([("route",), ("color",), ("checkpoint",), ("follow",), ("closing",)])
+    elements = data["SurveyElements"]
+    for question, labels in zip(elements, [("A", "B", "C"), ("Red", "Blue")]):
+        question["Payload"].update(
+            QuestionType="MC", Selector="SAVR", ChoiceOrder=list(range(1, len(labels) + 1)),
+            Choices={str(i): {"Display": value} for i, value in enumerate(labels, 1)},
+        )
+    flow = elements[-1]["Payload"]["Flow"]
+    intro, color, checkpoint, follow, end = flow
+    flow[:] = [
+        intro,
+        branch("QIDroute", 1, [color], "FL_first"),
+        branch("QIDroute", 2, [dict(color, FlowID="FL_again")], "FL_second"),
+        checkpoint, branch("QIDcolor", 1, [follow], "FL_gate"), end,
+    ]
+    return data, flow
+
+
+def test_selection_uses_only_the_reached_copy_after_an_edit(tmp_path):
+    data, _ = repeated_choice()
+    report = import_qsf(data)
+    assert report.diagnostics == []
+    path = tmp_path / "paths.ep"
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    for route, first, last, shown in [
+        ("A", "Red", None, True), ("B", None, "Red", True),
+        ("A", "Blue", "Red", False), ("B", "Red", "Blue", False),
+        ("C", "Red", "Red", False), ("C", None, None, False),
+    ]:
+        values = dict(route=route, color=first, color_2=last, checkpoint="ok")
+        destination = survey.next_question("checkpoint", values)
+        assert destination.question_name == ("follow" if shown else "closing")
+
+
+@pytest.mark.parametrize("even", [False, True])
+def test_selection_after_two_pick_one_arms(even):
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    data, flow = repeated_choice()
+    arms = [item["Flow"][0] for item in flow[1:3]]
+    flow[1:3] = [randomizer(arms, SubSet=1, EvenPresentation=even)]
+    report = import_qsf(data, allocation_scope="paths")
+    assert not [d for d in report.diagnostics if d.feature in ("Randomizer", "BranchLogic")]
+    survey = Survey.from_dict(report.survey.to_dict())
+    (plan,) = report.assignments
+    draw = plan["question" if even else "draw"]
+    for index in (0, 1):
+        pick = str(index) if even else (index + 0.5) / 2
+        values = {draw: pick, "color": "Red", "color_2": "Blue", "checkpoint": "ok"}
+        destination = survey.next_question("checkpoint", values)
+        assert destination.question_name == ("follow" if index == 0 else "closing")
+
+
+@pytest.mark.parametrize("case", ["overlap", "multi", "not_selected", "third_visit", "other_selector"])
+def test_ambiguous_or_negative_repeated_choice_stays_under_review(case):
+    data, flow = repeated_choice()
+    if case == "overlap":
+        test = flow[1]["BranchLogic"]["0"]["0"]
+        flow[2]["BranchLogic"]["0"]["1"] = dict(test, Conjunction="Or")
+    elif case == "multi":
+        data["SurveyElements"][0]["Payload"]["Selector"] = "MAVR"
+    elif case == "not_selected":
+        flow[-2]["BranchLogic"]["0"]["0"]["Operator"] = "NotSelected"
+    elif case == "third_visit":
+        flow.insert(3, dict(flow[1]["Flow"][0], FlowID="FL_third"))
+    else:
+        flow[2]["BranchLogic"]["0"]["0"]["QuestionIDFromLocator"] = "QIDother"
+    report = import_qsf(data)
+    assert any(d.feature == "BranchLogic" and d.source_id == "FL_gate" for d in report.diagnostics)
+
+
+def test_nested_selection_intersects_choices_of_the_same_source():
+    data, flow = repeated_choice()
+    inner = branch("QIDroute", 1, flow[1]["Flow"], "FL_inner")
+    inner["BranchLogic"]["0"]["1"] = dict(
+        flow[2]["BranchLogic"]["0"]["0"], Conjunction="Or"
+    )
+    flow[1]["Flow"] = [inner]
+    report = import_qsf(data)
+    assert report.diagnostics == []
+    values = dict(route="B", color="Red", color_2="Blue", checkpoint="ok")
+    assert report.survey.next_question("checkpoint", values).question_name == "closing"
+
+
+def test_mixed_branch_can_execute_without_proving_exclusivity():
+    from copy import deepcopy
+
+    data, flow = repeated_choice()
+    elements = data["SurveyElements"]
+    other = deepcopy(elements[0])
+    other.update(PrimaryAttribute="QIDother")
+    other["Payload"].update(QuestionID="QIDother", DataExportTag="other")
+    elements.insert(1, other)
+    elements[-2]["Payload"][0]["BlockElements"].append(
+        {"Type": "Question", "QuestionID": "QIDother"}
+    )
+    group = flow[1]["BranchLogic"]["0"]
+    group["1"] = dict(flow[2]["BranchLogic"]["0"]["0"], Conjunction="Or")
+    group["2"] = dict(
+        group["0"], QuestionID="QIDother", ChoiceLocator="q://QIDother/SelectableChoice/1",
+        Conjunction="And",
+    )
+    report = import_qsf(data)
+    assert [d.source_id for d in report.diagnostics if d.feature == "BranchLogic"] == ["FL_gate"]

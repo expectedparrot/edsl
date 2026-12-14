@@ -8,6 +8,7 @@ import json
 import re
 import warnings
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import unquote
@@ -794,6 +795,9 @@ class _Compiler:
         self.fixed_visits = ordered_flow_blocks(parsed.flow, include_repeated=True)
         self.message_visits = defaultdict(list)
         self.submitted_messages = defaultdict(list)
+        self.choice_path = {}
+        self.choice_visits = defaultdict(list)
+        self.has_repeats = any(n > 1 for n in self.question_placements.values())
         self.prior_choice_pages = {}
         self.active_answer_branch = None
         self.branch_answers = {}
@@ -1451,6 +1455,77 @@ class _Compiler:
                 self.assignments.append(plan)
         return survey
 
+    @contextmanager
+    def selected_path(self, name, index, skip):
+        """Arms of a native pick-one cannot both supply a submitted answer."""
+        outer = self.choice_path
+        self.choice_path = {**outer, name: (frozenset([index]), f"not ({skip})")}
+        try:
+            yield
+        finally:
+            self.choice_path = outer
+
+    def branch_selection(self, logic):
+        """Recognize a branch gated solely by choices of one single-answer item."""
+        def choice(test):
+            qid = test.get("QuestionID")
+            if not isinstance(qid, str):
+                return None
+            source = self.earlier_answers.get(qid)
+            if (
+                test.get("LogicType") != "Question" or test.get("Type") != "Expression"
+                or test.get("Operator") != "Selected" or not source
+                or not isinstance(test.get("ChoiceLocator"), str)
+                or test.get("LeftOperand", test["ChoiceLocator"]) != test["ChoiceLocator"]
+                or test.get("QuestionIsInLoop") not in (None, "no")
+                or self.question_placements[qid] != 1 or len(source[1]) != 1
+                or source[1][0].question_type != "multiple_choice"
+                or test.get("QuestionIDFromLocator", qid) != qid
+            ):
+                return None
+            try:
+                _, label = predicate(
+                    {"Condition": "Selected", "ChoiceLocator": test.get("ChoiceLocator")},
+                    *source,
+                )
+            except ValueError:
+                return None
+            return source[1][0].question_name, frozenset([label])
+
+        def combine(op, terms):
+            if any(term is None for term in terms):
+                return None
+            name, labels = terms[0]
+            for other, values in terms[1:]:
+                if name != other:
+                    return None
+                labels = labels | values if op == "or" else labels & values
+            return name, labels
+
+        return boolean_expression(logic, choice, combine)
+
+    def exclusive_selection(self, qid, test):
+        """A positive selection can come from at most one reachable visit."""
+        visits = self.choice_visits.get(qid)
+        if not visits or len(visits) < 2 or len(visits) != self.referenced[qid]:
+            return None
+        parts = []
+        for i, (path, answer) in enumerate(visits):
+            for earlier, _ in visits[:i]:
+                if not any(
+                    path[key][0].isdisjoint(earlier[key][0])
+                    for key in path.keys() & earlier.keys()
+                ):
+                    return None
+            expression = self.answer_test(test, answer, allow_missing=True)
+            if not expression:
+                return None
+            # Recheck the route so a retained answer from before an edit
+            # cannot decide the outcome on a different path.
+            active = " and ".join(f"({rule})" for _, rule in path.values())
+            parts.append(f"({active} and ({expression}))")
+        return "(" + " or ".join(parts) + ")"
+
     def branch_condition(self, logic, *, preceding=(), branch_id=None):
         inactive = set()
 
@@ -1631,6 +1706,8 @@ class _Compiler:
             # or guarded. A blank answer alone cannot establish NotSelected.
             page = self.prior_choice_pages.get(qid)
             if operator == "Selected":
+                if self.referenced[qid] > 1:
+                    return self.exclusive_selection(qid, test)
                 return self.answer_test(test, page[3] if page else submitted, allow_missing=True)
             if self.question_placements[qid] == 1:
                 exposure = self.flow_exposures.get(qid)
@@ -2194,6 +2271,19 @@ class _Compiler:
         if not expr and not uncertain and node.branch_logic:
             expr = self.duration_branch(node, guard)
         enclosing = self.branch_domains
+        outer_path = self.choice_path
+        selection = (
+            self.branch_selection(node.branch_logic)
+            if self.has_repeats and expr and not uncertain else None
+        )
+        if selection:
+            name, labels = selection
+            required = expr
+            if name in outer_path:
+                allowed, parent = outer_path[name]
+                labels = labels & allowed
+                required = f"({parent}) and ({expr})"
+            self.choice_path = {**outer_path, name: (labels, required)}
         outer_branch, outer_answers = self.active_answer_branch, self.branch_answers
         self.active_answer_branch, self.branch_answers = node, {}
         self.branch_domains = enclosing.copy()
@@ -2226,6 +2316,7 @@ class _Compiler:
                 self.visit(child, guard, uncertain)
         finally:
             self.branch_domains = enclosing
+            self.choice_path = outer_path
             self.active_answer_branch, self.branch_answers = outer_branch, outer_answers
 
     def conditional_draw_arms(self, node):
@@ -3953,11 +4044,12 @@ class _Compiler:
             for i, child in enumerate(node.children):
                 n = len(node.children)
                 skip = f"not ({i/n!r} <= {answer} and {answer} < {(i+1)/n!r})"
-                if child.type == "group":
-                    steps = self.selected_arm_steps(child, nested=True)
-                    self.visit_selected_steps(child, steps, exclude_when(guard, skip), skip)
-                else:
-                    self.visit(child, exclude_when(guard, skip), uncertain, arm_guard=skip)
+                with self.selected_path(draw, i, skip):
+                    if child.type == "group":
+                        steps = self.selected_arm_steps(child, nested=True)
+                        self.visit_selected_steps(child, steps, exclude_when(guard, skip), skip)
+                    else:
+                        self.visit(child, exclude_when(guard, skip), uncertain, arm_guard=skip)
             return True
         try:
             if uncertain:
@@ -4435,7 +4527,8 @@ class _Compiler:
                 "{{ " + name + ".answer if " + name + " else 'None' }} != " + repr(alternative)
                 if guard else skip
             )
-            self.visit_selected_steps(child, steps, skip, exposure_skip)
+            with self.selected_path(name, index, exposure_skip):
+                self.visit_selected_steps(child, steps, skip, exposure_skip)
             members = [q.question_name for q in self.items[start:]]
             if guard:
                 # Evaluate branch eligibility before any rule reading the draw:
@@ -5228,6 +5321,14 @@ class _Compiler:
                         and len(items) == 1 and items[0].question_type == "survey_message"
                     ):
                         self.submitted_messages[qid].append(items[0].question_name)
+                    if (
+                        known_placement and self.choice_path
+                        and self.question_placements[qid] > 1 and qid not in eligibility
+                        and len(items) == 1 and items[0].question_type in (
+                            "multiple_choice", "checkbox", "linear_scale"
+                        )
+                    ):
+                        self.choice_visits[qid].append((self.choice_path, answer))
                     if (
                         self.question_placements[qid] == self.referenced[qid] == 1
                         and len(items) == 1
