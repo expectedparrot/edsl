@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 
 from .country import country_condition, country_operand
 from ...coop.completion_redirects import static_https_url
-from ...questions import QuestionCheckBox, QuestionCompute, QuestionRandom
+from ...questions import QuestionCheckBox, QuestionCompute, QuestionRandom, SurveyMessage
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.in_page_conditions import (
@@ -34,7 +34,7 @@ from .heat_maps import heat_map
 from .loops import compile_loop, prompt_graphic, row_condition, loop_reference
 from .logic import boolean_expression, constant_display_condition, question_exposure
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
-from .timing import bind_timers, deleted_timer_template
+from .timing import bind_timers, deleted_timer_template, standalone_timer_pages
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
 from .sliders import numeric_bar, slider_row_pool, slider_settings
@@ -715,6 +715,7 @@ class _Compiler:
         self.layout_blocks = set()
         self.display_page_breaks = set()
         self.submitted_followups = set()
+        self.standalone_timer_pages = {}
         self.crosswalk = []
         self.diagnostics = []
         self.item_notes = {}
@@ -952,6 +953,7 @@ class _Compiler:
             in_page_conditions=in_page_conditions,
             layout_blocks=self.layout_blocks,
             submitted_followups=self.submitted_followups,
+            standalone_pages=self.standalone_timer_pages,
         )
         cutoffs = {
             (r["flow_id"], r["qid"])
@@ -4392,6 +4394,13 @@ class _Compiler:
             draw is not None and draw.single_page and draw.count == 1
             and len(draw.qids) == sum(e.kind == "question" for e in block.elements)
         )
+        standalone = set()
+        if (
+            fixed_display_pages and not per_page and row_block is None
+            and any(self.raw.get(e.question_id, {}).get("QuestionType") == "Timing"
+                    for e in block.elements)
+        ):
+            standalone = standalone_timer_pages(block, self.raw)
         for page_number, element in source_page_elements(block, self.raw, per_page):
             qid = element.question_id
             if page_number != current_page:
@@ -4514,6 +4523,12 @@ class _Compiler:
                 )
             )
             rendered_items = items
+            if (page_number, qid) in standalone:
+                # Keep the page in the native order and under the block guard.
+                # The message is navigational. Only the timer exports data.
+                name = make_name(f"qsf_timer_page_{qid}", node.id, self.names)
+                self.standalone_timer_pages[node.id, block.id, page_number, qid] = name
+                rendered_items = [SurveyMessage(question_name=name, question_text="")]
             if subset and len(items) == 1:
                 rendered_items = [self.subset_question(node, q, items[0], subset, page_start, guard)]
                 if subset.balanced:

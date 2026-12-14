@@ -449,6 +449,26 @@ def check_page_visibility(
     return False
 
 
+def standalone_timer_pages(block, raw_questions):
+    """Find single-clock pages before converting any of their neighbors."""
+    pages = set()
+    for number, page, _ in source_pages(block, raw_questions):
+        if len(page) != 1:
+            continue
+        element = page[0]
+        raw = raw_questions.get(element.question_id, {})
+        if raw.get("QuestionType") != "Timing" or raw.get("DisplayLogic"):
+            continue
+        try:
+            config = controls(raw, element)
+            PageTimer(**config, page={"group": "standalone"})
+        except (TypeError, ValueError):
+            # bind_timers reports the actual control error.
+            continue
+        pages.add((number, element.question_id))
+    return pages
+
+
 def bind_timers(
     survey,
     occurrences,
@@ -460,6 +480,7 @@ def bind_timers(
     in_page_conditions=(),
     layout_blocks=(),
     submitted_followups=(),
+    standalone_pages=None,
 ):
     if not any(q.get("QuestionType") == "Timing" for q in raw_questions.values()):
         return []
@@ -498,6 +519,15 @@ def bind_timers(
                 item for e in members for item in rows.get(e.question_id, (None, []))[1]
             )
             names = tuple(item.question_name for item in native)
+            # Only an originally isolated timer can have a blank message.
+            # Never treat a failed conversion as an intentionally empty page.
+            standalone = None
+            if len(page) == 1 and standalone_pages:
+                standalone = standalone_pages.get(
+                    (flow_id, block.id, page_number, timed[0].question_id)
+                )
+                if standalone:
+                    names = (standalone,)
             # Validate the whole set before binding any source. A shared
             # measurement cannot represent independently conditional timers.
             shared_error = None
@@ -542,14 +572,17 @@ def bind_timers(
                     for e in page:
                         if e.question_id in eligibility:
                             raise ValueError(eligibility[e.question_id])
-                    if not members or any(
-                        not rows.get(e.question_id, (None, []))[1] for e in members
+                    if not standalone and (
+                        not members or any(
+                            not rows.get(e.question_id, (None, []))[1] for e in members
+                        )
                     ):
                         raise ValueError(
                             "Timed page is empty or contains an unmapped item"
                         )
-                    if all(_is_background_question(item) for item in native) or any(
-                        item.question_type == "interview" for item in native
+                    if not standalone and (
+                        all(_is_background_question(item) for item in native)
+                        or any(item.question_type == "interview" for item in native)
                     ):
                         raise ValueError("Timer requires a visible non-interview page")
                     # A validated live follow-up can appear or disappear after
@@ -560,7 +593,7 @@ def bind_timers(
                         if not all(item.question_name in in_page_conditions
                                    for item in rows[member.question_id][1])
                     ]
-                    may_skip = check_page_visibility(
+                    may_skip = not standalone and check_page_visibility(
                         raw,
                         anchors,
                         rows,
@@ -579,6 +612,8 @@ def bind_timers(
                             "Timing field collides with an existing survey item"
                         )
                     record["timer"] = bind_timer_to_group(timer, groups[names])
+                    if standalone:
+                        record["standalone_message"] = standalone
                     if may_skip:
                         record["skip_if_empty"] = True
                 except (ValueError, TypeError) as exc:

@@ -14,6 +14,8 @@ Start with `ep surveys import-qsf study.qsf --output draft.ep --report import-re
 2. Map the items into an EDSL survey using `ep surveys create` and `ep surveys add-question`. Match single versus multiple selection. Translate display logic and piped text explicitly. For example, an EDSL follow-up referring to a question named `location` can use `{{ location.answer }}`.
 3. Save a table of expected paths from the QSF. For a question shown only to locker users, list a locker answer that should show it and a home-delivery answer that should skip it. Exercise those answers in the saved EDSL survey, check the actual question sequence and rendered follow-up wording, and compare them to the table. If the source is a live test link, traverse those paths there too.
 
+For a timer with `standalone_message`, check that only the timer occupies the source page. Include implicit breaks after skip logic. Preview both the skip route and the blank page in Humanize, confirm the minimum wait and deadline, and verify the timing export uses the original tag. Investigate any lost neighboring prompt before launch.
+
 For shuffled blocks, test at least two block orders and check the answer shown by each follow-up after a refresh. A display condition may force a submit even without an explicit page break. In a repeated block, check the answer from each visit. For a matrix, verify statement order separately from scale order. A stored consistency checkbox alone does not request scale reversal.
 
 When a completion page quotes a random identifier, inspect `random_integer` and `preserved_by` in the report. Confirm that the displayed code uses the saved draw after refresh.

@@ -527,6 +527,15 @@ preserves it. Coopr uses the source QID for exports, such as
 `timing.QID19_PAGE_SUBMIT`, just as it does for duplicate tags. A missing
 or non-string tag still needs review.
 
+If a fixed page contains only an unconditional Timing item, EDSL preserves
+the page with an empty `SurveyMessage`. The report's `standalone_message`
+names that group’s only member. A skip on the preceding question can create
+this boundary even without a saved page break. Humanize shows the page with
+the original clock and navigation settings. A hidden clock with a minimum
+duration can leave the respondent looking at a blank page until Next unlocks.
+Preview this route before launch. An unmapped neighbor, a conditional clock
+or an unresolved layout still requires review.
+
 For a mapped placement, `timer` identifies the EDSL question group, the selected
 metrics and their source choice IDs. It preserves minimum and maximum durations,
 clock visibility, and a single page-submit-below-threshold exit to end of survey.

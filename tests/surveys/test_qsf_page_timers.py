@@ -49,6 +49,56 @@ def test_skip_ends_page_before_followup_and_its_timer(explicit_break):
         assert session.current_name == expected
 
 
+def test_isolated_timer_preserves_blank_page_and_controls_on_reload(tmp_path):
+    data, block, _ = source()
+    block["BlockElements"].insert(-1, {"Type": "Page Break"})
+    report = import_qsf(data)
+    path = tmp_path / "timer.ep"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    (record,) = report.page_timers
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    assert timer == record["timer"]
+    assert record["source_page"] == 3
+    assert survey.question_names == ["consent", "feedback", record["standalone_message"]]
+    message = survey.questions[-1]
+    assert message.question_type == "survey_message"
+    assert message.question_text == ""
+    assert survey.question_groups[timer["page"]["group"]] == (2, 2)
+    assert timer["source"]["qid"] == "QID3"
+    assert timer["min_seconds"] == 2
+    assert timer["auto_advance_seconds"] == 10.5
+    assert timer["show_timer"] is True
+
+
+def test_implicit_break_keeps_isolated_timer_out_of_skip_source():
+    data, block, _ = source()
+    first, boundary, feedback, clock = block["BlockElements"]
+    first["SkipLogic"] = instrument()["SurveyElements"][2]["Payload"][0][
+        "BlockElements"
+    ][0]["SkipLogic"]
+    block["BlockElements"] = [first, clock, boundary, feedback]
+    report = import_qsf(data)
+    (record,) = report.page_timers
+    assert record["source_page"] == 2
+    assert report.survey.question_groups[record["timer"]["page"]["group"]] == (1, 1)
+    for answer, expected in [("Non", None), ("Oui", record["standalone_message"])]:
+        session = report.survey.start_session()
+        session.answer("consent", answer)
+        session.forward()
+        assert session.current_name == expected
+
+
+def test_invalid_isolated_timer_does_not_create_a_blank_page():
+    data, block, raw = source()
+    block["BlockElements"].insert(-1, {"Type": "Page Break"})
+    raw["Configuration"]["Seconds"] = -3
+    report = import_qsf(data)
+    assert report.humanize_schema is None
+    assert "standalone_message" not in report.page_timers[0]
+    assert report.survey.question_names == ["consent", "feedback"]
+
+
 def test_timer_uses_reloaded_page_group_and_preserves_source_controls():
     data, block, _ = source()
     block["BlockElements"][-1]["SkipLogic"] = [
@@ -90,7 +140,7 @@ def test_timer_uses_reloaded_page_group_and_preserves_source_controls():
     "case,reason",
     [
         ("shared", "Multiple timers"),
-        ("empty", "empty"),
+        ("unmapped", "empty"),
         ("seconds", "Negative timing duration"),
         ("bad_cutoff", "skip predicate"),
         ("conditional", "custom behavior"),
@@ -101,8 +151,8 @@ def test_unresolved_timer_retains_source_location_and_withholds_companion(case, 
     elements = block["BlockElements"]
     if case == "shared":
         elements.append(deepcopy(elements[-1]))
-    elif case == "empty":
-        elements.insert(-1, {"Type": "Page Break"})
+    elif case == "unmapped":
+        data["SurveyElements"][0]["Payload"]["QuestionType"] = "Unknown"
     elif case == "seconds":
         raw["Configuration"]["Seconds"] = -3
     elif case == "bad_cutoff":
@@ -1428,7 +1478,12 @@ def test_advanced_questions_per_page_binds_to_its_actual_neighbor():
     assert page["question_names"] == ["feedback"]
     assert survey.next_group(page["group_name"])["question_names"] == ["consent"]
     layout["QuestionsPerPage"] = 1
-    assert "empty" in import_qsf(data).page_timers[0]["reason"]
+    isolated = import_qsf(data)
+    (timer,) = isolated.page_timers
+    assert isolated.survey.question_names == [
+        timer["standalone_message"], "feedback", "consent"
+    ]
+    assert isolated.survey.question_groups[timer["timer"]["page"]["group"]] == (0, 0)
 
 
 @pytest.mark.parametrize(
