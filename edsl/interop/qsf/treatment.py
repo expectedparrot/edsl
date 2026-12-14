@@ -206,7 +206,9 @@ def _computed_key(key):
     return key.isidentifier() or re.fullmatch(r"[0-9]\w*", key) is not None
 
 
-def initial_literals(node, writers=None, *, branch=False, calculations=False, field_pipes=False):
+def initial_literals(
+    node, writers=None, *, branch=False, calculations=False, field_pipes=False, panel=False
+):
     """Check declaration syntax. Resolve pipes only at the actual write."""
     allowed_pipe = BRANCH_PIPE if branch else _FIELD_PIPE if field_pipes else None
     if node.type != "embedded_data" or node.children or node.raw.get("BranchLogic"):
@@ -235,6 +237,7 @@ def initial_literals(node, writers=None, *, branch=False, calculations=False, fi
             or not isinstance(key, str)
             or not (
                 (_computed_key(key) if branch else key.isidentifier())
+                or (panel and recipient_label(key))
                 or (branch and all(_computed_key(part) for part in re.split("[ /.]", key)))
             )
             or key.startswith("_")
@@ -251,6 +254,49 @@ def initial_literals(node, writers=None, *, branch=False, calculations=False, fi
             return None
         row[key] = value
     return row
+
+
+def recipient_label(key):
+    """A scenario key read by subscript, including labels such as 'Goal 1'."""
+    first, *rest = key.split(" ")
+    return (
+        first.isidentifier() and not first.startswith(("_", "Q_"))
+        and all(_computed_key(part) for part in rest)
+    )
+
+
+def panel_steps(root, spellings):
+    """Pair a root panel check with its declaration on the execution copy.
+
+    An authenticator enclosing the whole survey can be flattened after its
+    verification gate. Do not move a partial subtree past a later sibling.
+    """
+    children = []
+    plans = {}
+    steps = iter(enumerate(root.children))
+    for index, node in steps:
+        if node.type != "authenticator":
+            children.append(node)
+            continue
+        candidate = node
+        placement = "child"
+        if not node.children and node.raw.get("Flow", []) == [] and index + 1 < len(root.children):
+            candidate = replace(node, children=[root.children[index + 1]])
+            placement = "following"
+        elif len(root.children) == 1 and len(node.children) > 1:
+            candidate = replace(node, children=node.children[:1])
+            placement = "enclosing"
+        declaration = panel_declaration(candidate, spellings)
+        if not declaration:
+            children.append(node)
+            continue
+        plans[id(candidate)] = (*declaration, placement)
+        children.append(candidate)
+        if placement == "following":
+            next(steps)
+        elif placement == "enclosing":
+            children.extend(node.children[1:])
+    return (replace(root, children=children) if plans else root), plans
 
 
 def panel_declaration(node, spellings):
@@ -280,11 +326,14 @@ def panel_declaration(node, spellings):
     if child.raw.get("Options") == {"VarTypes": ""}:
         child = replace(child, raw={k: v for k, v in child.raw.items() if k != "Options"})
     recipients = list(recipient_inputs(child))
-    values = initial_literals(child)
+    # A panel column can contain spaces. It is read via scenario[key],
+    # while make_name assigns a separate Python identifier to the answer.
+    values = initial_literals(child, panel=True)
     if (
-        not recipients or values is None
+        not recipients or values is None or not child.id
+        or not all(map(supported_field_metadata, child.raw["EmbeddedData"]))
         or len(recipients) + len(values) != len(child.raw["EmbeddedData"])
-        or any(not key.isidentifier() or key.startswith(("_", "Q_"))
+        or any(not recipient_label(key)
                or spellings[key.casefold()] != 1 for key in [*recipients, *values])
     ):
         return None

@@ -465,7 +465,12 @@ is last and has no skip condition. For a branch exit, rehearse the other
 route and verify that any later allocations on that route still occur.
 
 For a follow-up survey linked to a panel, read `data.panel_lookups`
-and match each `flow_id` to a `panel_lookup` in the report. Rehearse a
+and match each `flow_id` to a `panel_lookup` in the report. Confirm where
+the declaration sits using `declaration_placement`. A `following` declaration
+must immediately follow the lookup. An `enclosing` panel checks the row
+before the first question. Match `declaration_flow_id` and all later
+`recipient_scenario_input` assignments to the columns on the same matched
+row. Use the literal column name, including spaces. Rehearse a
 verified record from each route and a record with the verification flag
 absent. The absent case must stop before any returned field is read.
 Confirm that a literal period and a blank route as intended. Keep the

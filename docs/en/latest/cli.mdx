@@ -389,7 +389,10 @@ Conditions that depend only on earlier submissions use page-entry rules.
 
 For a follow-up wave, check `data.panel_lookups`. A supported lookup
 lists the provider result in `verified_field` and the contact columns in
-`recipient_fields`. The external panel must authenticate the respondent
+`recipient_fields`. Match `declaration_flow_id` to the source. Its
+`declaration_placement` can be `child` (the lookup's sole child),
+`following` (the next root step), or `enclosing` (the first step inside
+a panel wrapping the whole survey). The external panel must authenticate the respondent
 and provide the matched scenario. A missing or non-Boolean result stops
 the survey. The `Authenticator` diagnostic remains, so `--strict` writes
 only the review report. See [panel inputs](/en/latest/surveys#use-verified-panel-data).

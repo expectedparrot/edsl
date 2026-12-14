@@ -583,9 +583,17 @@ For a supported Qualtrics completion quota, supply `allocation_scope` on import 
 
 Suppose a follow-up survey asks participants about a goal they identified
 in an earlier wave. A Qualtrics panel lookup can provide that goal as a
-recipient field. If the root lookup contains just one supported field
-declaration, EDSL can route on an externally verified row. Authentication
-remains the panel operator's responsibility.
+recipient field. EDSL can route on an externally verified row when a
+root panel contains one field declaration, immediately precedes it, or
+encloses the whole survey with the declaration first. Verification happens
+at the original lookup. Earlier questions remain accessible. For an
+enclosing panel, verification precedes every question.
+
+The panel operator must verify each participant and supply the matched
+row. Use the exact scenario column names from the report. For example,
+a prompt referencing `${e://Field/Study%20goal%201}` reads the declared
+column `Study goal 1`. Review subsequent `recipient_scenario_input`
+assignments too, since later steps can read additional columns.
 
 For a local rehearsal with a field named `goal`, use synthetic data.
 

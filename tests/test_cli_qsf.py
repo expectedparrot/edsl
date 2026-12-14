@@ -591,6 +591,7 @@ def test_panel_lookup_shows_required_external_inputs_and_strict_review(source, t
     assert receipt["data"]["requires_review"]
     lookup, = receipt["data"]["panel_lookups"]
     assert lookup["verified_field"] == "qsf_panel_verified"
+    assert lookup["declaration_placement"] == "child"
     assert lookup["recipient_fields"] == ["site", "detail"]
     report = json.loads((tmp_path / "panel.ep.qsf-report.json").read_text())
     assert lookup in report["assignments"]

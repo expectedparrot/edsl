@@ -120,7 +120,8 @@ from .treatment import (
     initial_literals,
     known_field_writers,
     contact_fields,
-    panel_declaration,
+    panel_steps,
+    recipient_label,
     last_write_template,
     PipedWrite,
     source_row,
@@ -951,16 +952,14 @@ class _Compiler:
         # Only direct root lookups have an unconditional point at which the
         # provider outcome can be checked before binding the returned fields.
         self.panel_inputs = {}
-        if self.execution_flow.type == "root" and not self.scripted:
-            for child in self.execution_flow.children:
-                declaration = panel_declaration(child, self.writer_spellings)
-                if declaration:
-                    self.panel_inputs[id(child)] = declaration
+        execution = self.execution_flow
+        if execution.type == "root" and not self.scripted:
+            execution, self.panel_inputs = panel_steps(execution, self.writer_spellings)
         self.literal_writes = not self.scripted and known_field_writers(
-            self.execution_flow, protected=set(self.writer_spellings), panels=self.panel_inputs
+            execution, protected=set(self.writer_spellings), panels=self.panel_inputs
         )
         if self.literal_writes:
-            self.execution_flow = self.coalesce_field_arms(self.execution_flow)
+            self.execution_flow = self.coalesce_field_arms(execution)
         self.stratified_fields = (
             self.stratified_draw_fields(self.execution_flow) if self.literal_writes else set()
         )
@@ -970,8 +969,11 @@ class _Compiler:
         self.page_submit_fields = {}
         self.optional_score_answers = {}
         self.score_predecessors = scored_visits(self.execution_flow)
-        self.ordered_blocks = ordered_flow_blocks(parsed.flow)
-        self.fixed_visits = ordered_flow_blocks(parsed.flow, include_repeated=True)
+        # A supported whole-survey panel has a fixed body after its gate.
+        # Keep the original nesting for unresolved providers.
+        order_root = execution if self.literal_writes and self.panel_inputs else parsed.flow
+        self.ordered_blocks = ordered_flow_blocks(order_root)
+        self.fixed_visits = ordered_flow_blocks(order_root, include_repeated=True)
         self.message_visits = defaultdict(list)
         self.submitted_messages = defaultdict(list)
         self.choice_path = {}
@@ -980,7 +982,7 @@ class _Compiler:
         self.prior_choice_pages = {}
         self.active_answer_branch = None
         self.branch_answers = {}
-        self.preceding_blocks = preceding_flow_blocks(parsed.flow)
+        self.preceding_blocks = preceding_flow_blocks(order_root)
         self.block_answer_pipes = {}
         self.text_entry_guards = {}
         self.block_choice_answers = {}
@@ -3100,6 +3102,13 @@ class _Compiler:
             key for key in routing | prompts
             if key.isidentifier() and not key.startswith(("_", "Q_"))
         }
+        # Only resolve spaced names against exact declarations. In particular
+        # do not invent a contact column from an encoded prompt token.
+        spaced_inputs = {
+            key for token in routing | prompts
+            if (key := self.field_key(token)) in self.writers
+            and " " in key and recipient_label(key)
+        }
         spellings = self.writer_spellings
         fallback_keys = self.recipient_answer_defaults(root_children, inputs, spellings)
 
@@ -3107,7 +3116,8 @@ class _Compiler:
             return [
                 key
                 for key in recipient_inputs(node, include_self_pipes=True)
-                if key in inputs and (spellings[key.casefold()] == 1 or key in fallback_keys)
+                if (key in inputs and (spellings[key.casefold()] == 1 or key in fallback_keys))
+                or (key in spaced_inputs and spellings[key.casefold()] == 1)
             ]
 
         for node, values in prefix:
@@ -3239,7 +3249,7 @@ class _Compiler:
                 if not remaining:
                     continue
                 child = replace(child, raw={**child.raw, "EmbeddedData": remaining})
-            recipients = routed_inputs(child) if inputs else []
+            recipients = routed_inputs(child) if inputs or spaced_inputs else []
             if recipients and random_integer_fields(child, self.writers) is None:
                 # Bind these inputs when the declaration executes. Its other
                 # entries still go through the ordinary embedded-data handlers.
@@ -4392,7 +4402,7 @@ class _Compiler:
         self.report(node.id, "ResponseQuality", "A trusted provider must supply the declared flags and scores at survey entry")
 
     def bind_panel_input(self, node, routing):
-        recipients, values = self.panel_inputs[id(node)]
+        recipients, values, placement = self.panel_inputs[id(node)]
         field = make_name("qsf_panel_verified", node.id, self.scenario_field_names)
         name = make_name("qsf_panel_check", node.id, self.names)
         self.items.append(QuestionCompute(
@@ -4423,6 +4433,7 @@ class _Compiler:
         self.assignments.append(dict(
             kind="panel_lookup", flow_id=node.id, question=name,
             verified_field=field, recipient_fields=keys, declaration_flow_id=child.id,
+            declaration_placement=placement,
         ))
         self.report(node.id, "Authenticator",
                     "A trusted external panel must verify the respondent and supply the matching scenario row")

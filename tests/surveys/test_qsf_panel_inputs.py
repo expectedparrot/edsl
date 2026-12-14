@@ -99,3 +99,74 @@ def test_panel_column_used_only_by_a_choice_is_bound():
     field = inputs["fields"]["detail"]
     item = result.survey["followup"].render({field: {"answer": "Other"}})
     assert item.option_labels == {"choice_1": "Other", "choice_2": "Other"}
+
+
+@pytest.mark.parametrize("placement", ["following", "enclosing"])
+def test_panel_declaration_position_and_encoded_columns(placement):
+    data = panel_source()
+    elements = data["SurveyElements"]
+    flow = elements[-1]["Payload"]["Flow"]
+    entry, panel, branch, end = flow
+    declaration, = panel.pop("Flow")
+    extra = dict(Type="EmbeddedData", FlowID="FL_goals", EmbeddedData=[
+        dict(Field="Study goal 1", Type="Recipient"),
+        dict(Field="Unused goal 2", Type="Recipient"),
+    ])
+    elements[1]["Payload"]["QuestionText"] = "Earlier goal ${e://Field/Study%20goal%201}"
+    if placement == "following":
+        flow[:] = [entry, panel, declaration, extra, branch, end]
+    else:
+        panel["Flow"] = [declaration, extra, entry, branch, end]
+        flow[:] = [panel]
+    before = deepcopy(data)
+    report = import_qsf(data)
+    assert data == before
+    assert {d.feature for d in report.diagnostics} == {"Authenticator", "EmbeddedData"}
+    lookup = report.assignments[0]
+    assert lookup["declaration_placement"] == placement
+    assert lookup["declaration_flow_id"] == declaration["FlowID"]
+    assert lookup["recipient_fields"] == ["site"]
+    readers = [a for a in report.assignments if a.get("kind") == "recipient_scenario_input"]
+    assert set(readers[1]["fields"]) == {"Study goal 1"}
+    goal = readers[1]["fields"]["Study goal 1"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert goal + ".answer | verbatim" in survey["followup"].question_text
+    flag = lookup["verified_field"]
+    rows = ScenarioList([
+        Scenario({"ix": ix, "site": site, "Study goal 1": "Visit {{ site }}", flag: ok})
+        for ix, (site, ok) in enumerate([("A", True), (".", True), ("A", False), ("A", "true")])
+    ])
+    results = survey.by(rows).by(Model("test", canned_response="ok")).run(
+        cache=False, disable_remote_inference=True, disable_remote_cache=True,
+        progress_bar=False, stop_on_exceptions=True,
+    )
+    answers = {r.scenario["ix"]: r.answer for r in results}
+    assert len(answers) == 4
+    for ix, answer in answers.items():
+        assert answer.get(goal) == ("Visit {{ site }}" if ix < 2 else None)
+        assert answer.get("entry") == ("ok" if ix < 2 or placement == "following" else None)
+        assert answer.get("followup") == ("ok" if ix == 0 else None)
+        assert answer.get("end") == ("ok" if ix < 2 else None)
+
+
+@pytest.mark.parametrize("case", ["gap", "partial", "unknown", "different_case", "invalid_label"])
+def test_panel_declaration_must_be_unambiguous(case):
+    data = panel_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    entry, panel, branch, end = flow
+    declaration, = panel.pop("Flow")
+    flow[:] = [entry, panel, declaration, branch, end]
+    if case == "gap":
+        flow[:] = [panel, entry, declaration, branch, end]
+    elif case == "partial":
+        flow[:] = [panel, end]
+        panel["Flow"] = [declaration, entry, branch]
+    elif case == "unknown":
+        panel["Options"]["reauthenticateSession"] = True
+    elif case == "different_case":
+        declaration["EmbeddedData"].append(dict(Field="SITE", Type="Recipient"))
+    else:
+        declaration["EmbeddedData"].append(dict(Field="Goal  1", Type="Recipient"))
+    report = import_qsf(data)
+    assert not any(a.get("kind") == "panel_lookup" for a in report.assignments)
+    assert any(d.feature == "Authenticator" for d in report.diagnostics)

@@ -117,7 +117,7 @@ def import_qsf_command(
     Check data.contact_inputs for undeclared fields that need scenario columns.
     Inspect data.location_inputs for text the study must supply per respondent.
     For panel lookups, data.panel_lookups lists the external verification
-    flag and recipient columns used for routing, question text and choices.
+    flag, declaration_placement and recipient columns for each lookup.
     Check data.score_visits for quiz attempts and their source questions.
     Inspect data.choice_keys for source choice IDs mapped to stable answer keys.
     Existing output files are never replaced.
