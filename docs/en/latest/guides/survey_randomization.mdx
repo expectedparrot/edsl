@@ -414,7 +414,14 @@ in `ep surveys show study.ep`.
 
 ## Find a worked example for your design
 
-Open the saved survey with `ep surveys show study.ep`. Look for
+Starting with a brief? Run `ep surveys randomization-guides` to see examples
+without a survey file. Choose the closest `data.guides[].brief` and run its
+`show_command`. For a targeted search, try
+`ep skills search "randomize blocks without repeats" --snippets` and use
+`data.results[0].snippet.show_command`. The examples include both CLI edits
+and Python for custom allocation logic.
+
+If you already have a survey, run `ep surveys show study.ep`. Look for
 `data.randomization_guides` and run the commands there to retrieve
 the matching construction and rehearsal examples. A survey that balances
 a sample and then shuffles its blocks uses both mechanisms. Check who
@@ -422,6 +429,7 @@ received a reservation and which questions they actually saw.
 
 | Research brief | Example to build and check |
 | --- | --- |
+| Shuffle choices with repeating labels | `ep skills show edsl-surveys --reference references/shuffled-choice-labels.md` |
 | Sample one prompt between two shuffled ratings | `ep skills show edsl-surveys --reference references/page-slots.md` |
 | Keep each follow-up with its screener as the blocks move | `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md` |
 | Shuffle days in an activity grid and keep Tuesday second | `ep skills show edsl-surveys --reference references/matrix-rows.md` |

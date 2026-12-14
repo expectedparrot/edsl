@@ -40,7 +40,7 @@ For model surveys that branch on answers from shuffled questions, declare the na
 
 For a web rating scale that should run forward or backward, use `ep surveys set-scale-direction-randomization`. Its `scale_direction_results.human_results_example` selects the response ID, assigned directions, and displayed options from retrieved Results. Read the entry for the requested question. An assigned direction alone does not establish that the person reached the scale.
 
-To shuffle choices with repeating labels, use fixed answer keys with `--option-label`. Pin and route by key. Follow [Shuffled choice labels](references/shuffled-choice-labels.md) for a runnable example with scenario text, a fixed final option and a check for identical labels.
+When two shuffled choices may have the same label, use fixed answer keys with `--option-label`. Pin and route by key. Follow [Shuffled choice labels](references/shuffled-choice-labels.md) for a runnable example with scenario text, a fixed final option and a check for identical labels.
 
 To extend an existing answer-order experiment, use `ep surveys set-option-randomization pilot.ep --add --question stall --pin-options '{"stall":["No preference"]}' --output updated.ep`. Check both `questions_to_randomize` and `options_to_pin` in the response. Each interview’s recorded options and prompt establish which label an answer code selected.
 
@@ -49,6 +49,8 @@ For a matrix column count after submission, use `matrix_column_condition` from `
 To sample one prompt between shuffled ratings, keep the alternatives together at a fixed position. Run `ep skills show edsl-surveys --reference references/page-slots.md` for two builds. Use a single QuestionRandom draw for equal odds or a shared-state reservation to balance exposure across people. Reopen the package and check both choices in both orders.
 
 For repeated prompts in a shuffle, use one answer name per placement. To shuffle only certain positions while keeping instructions or questions fixed, define page groups and use `ep surveys add-question-order-block --fixed-page-slots`. Follow the [fixed page slots recipe](references/page-slots.md) and check all positions after reopening the package.
+
+For a new design, run `ep surveys randomization-guides` before creating a file. Choose the closest brief in `data.guides` and run its `show_command`. Identify what moves, which items are eligible, and whether counts must balance across people. Rehearse the saved design and compare the assigned items with those actually shown.
 
 For a saved randomized survey, run `ep surveys show study.ep` and follow the commands in `data.randomization_guides` when present. For a QSF, check the same field in the import response for examples that depend on source metadata. Write down expected paths, assignments and counts from the brief before rehearsing the saved survey.
 

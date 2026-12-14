@@ -1,8 +1,8 @@
 # Build balanced nested randomizers from a brief
 
-Ask about two of three topics per person. Balance topic counts across
-respondents. When products is selected, ask about two of three drinks.
-Balance drinks across people who reach products. Shuffle both levels
+Ask about two of three topics per person. When products is selected, ask
+about two of three drinks. Balance both draws across respondents.
+Only people who reach products count toward drink assignments. Shuffle both levels
 and always finish with a comment box.
 
 Use a separate `balanced_allocator` for each draw. Set the sample size

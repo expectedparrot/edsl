@@ -1,6 +1,6 @@
 # Conditional follow-ups in shuffled blocks
 
-## Build from a brief
+## Keep each follow-up with its screener as the blocks move
 
 Ask about bus and train use in random order. After each Yes, ask what
 could be improved about that service. Finish with a general comment.

@@ -1,6 +1,6 @@
 # Nested randomizers and block sampling
 
-## Build a survey from a brief
+## Show two topics and sample drinks only inside the products topic
 
 Ask for feedback on two of three topics in random order. If products is
 selected, ask about two of three products in random order. Keep both

@@ -1,7 +1,7 @@
 # Randomize blocks without repeats across rounds
 
-Ask each listener about two different shows from a list of three. Balance
-the first show across listeners. Draw the second uniformly from the two
+Draw a different show each round with one balanced and one uniform draw.
+Balance the first of three shows across listeners. Draw the second uniformly from the two
 remaining shows. Ask for a rating in the first round and a headline in
 the second.
 

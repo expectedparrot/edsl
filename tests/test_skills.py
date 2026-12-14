@@ -504,6 +504,7 @@ def test_shuffled_choice_recipe_is_discoverable_and_runs(tmp_path):
             reply = runner.invoke(app, shlex.split(command)[1:])
             assert reply.exit_code == 0, reply.output
         shown = json.loads(reply.output)["data"]
+        assert "ep skills show edsl-surveys --reference references/shuffled-choice-labels.md" in shown["randomization_guides"]
         assert shown["questions"][0]["option_labels"]["second"] == "{{ scenario.b | verbatim }}"
         assert shown["option_order_check"]["verified_fixed_shuffles"][0]["pinned_slots"] == [
             {"value": "neither", "position": 3}
@@ -763,3 +764,24 @@ def test_distinct_rounds_recipe_reopens_and_renders_different_shows(tmp_path):
             "rating": False, "headline": True,
         }
         runpy.run_path("rehearse.py")
+
+
+def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
+    import shlex
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["surveys", "randomization-guides"])
+    assert result.exit_code == 0, result.output
+    guides = json.loads(result.output)["data"]["guides"]
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 10
+    for guide in guides:
+        command = guide["show_command"]
+        hit = runner.invoke(app, ["skills", "search", guide["brief"], "--snippets"])
+        assert hit.exit_code == 0, hit.output
+        matches = json.loads(hit.output)["data"]["results"]
+        assert matches and matches[0]["snippet"]["show_command"] == command, guide
+        recipe = runner.invoke(app, shlex.split(command)[1:])
+        assert recipe.exit_code == 0, recipe.output
+        content = json.loads(recipe.output)["data"]["files"][0]["content"]
+        assert "```python" in content or "ep surveys " in content

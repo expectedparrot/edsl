@@ -1,7 +1,7 @@
 # Shuffle matrix rows while keeping a fixed reference row
 
-Ask about activities for three days. Each day can have several activities.
-Keep Tuesday in the middle, shuffle Monday and Wednesday, and keep the
+Shuffle days in an activity grid and keep Tuesday second. Each day can have
+several activities. Shuffle Monday and Wednesday and keep the
 activity columns in their original order. Run in an empty directory.
 
 ```sh

@@ -43,6 +43,8 @@ to distinguish the first rating shown from the rating named service_a.
 
 ## Sample one prompt and shuffle the rest
 
+Sample one prompt between two shuffled ratings.
+
 Keep a single middle position for delivery or support. Shuffle price and
 quality around it. Use one saved draw for both skip rules, so exactly one
 middle question appears. Choose this version when each person should have

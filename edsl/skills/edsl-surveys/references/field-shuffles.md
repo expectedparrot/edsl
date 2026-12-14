@@ -1,6 +1,6 @@
 # Shuffled field assignments
 
-## Build from a brief
+## Shuffle two assignments before deciding whether to draw an upgrade
 
 Shuffle two assignments. A sets the offer to standard and disables the upgrade.
 B enables the upgrade and leaves the offer alone. If upgrades are enabled,

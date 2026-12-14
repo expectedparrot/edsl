@@ -945,6 +945,18 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_VALIDATION,
             )
 
+    @surveys_group.command("randomization-guides")
+    def randomization_guides():
+        """Find a randomization design from a brief before creating a survey.
+
+        Run the matching show_command for the construction and rehearsal
+        instructions. For a saved survey, use ep surveys show instead.
+        """
+        output({"guides": [
+            {"design": name, "brief": brief, "show_command": _guide_command(name)}
+            for name, (_, brief) in _RANDOMIZATION_GUIDES.items()
+        ]})
+
     @surveys_group.command("show")
     @click.argument("survey_path")
     @click.option(
@@ -1590,25 +1602,52 @@ def _has_block_follow_up(survey, allocations):
     return False
 
 
+_RANDOMIZATION_GUIDES = {
+    "shuffled-choice-labels": ("edsl-surveys", "Shuffle choices with repeating labels"),
+    "page-slots": ("edsl-surveys", "Sample one prompt between two shuffled ratings"),
+    "shuffled-follow-ups": ("edsl-surveys", "Keep each follow-up with its screener as the blocks move"),
+    "matrix-rows": ("edsl-surveys", "Shuffle days in an activity grid and keep Tuesday second"),
+    "nested-randomizers": ("edsl-surveys", "Show two topics and sample drinks only inside the products topic"),
+    "balanced-randomizers": ("edsl-shared-state", "Balance both draws across respondents"),
+    "distinct-rounds": ("edsl-shared-state", "Draw a different show each round with one balanced and one uniform draw"),
+    "stratified-randomizers": ("edsl-shared-state", "Balance offers independently within each store"),
+    "eligible-randomizers": ("edsl-shared-state", "Balance reviews only among services each shopper used"),
+    "field-shuffles": ("edsl-surveys", "Shuffle two assignments before deciding whether to draw an upgrade"),
+}
+
+
+def _guide_command(name):
+    skill, _ = _RANDOMIZATION_GUIDES[name]
+    return f"ep skills show {skill} --reference references/{name}.md"
+
+
 def _randomization_guides(survey, allocations, *, field_shuffles=()):
     """Return runnable help commands for the design features we can identify."""
     guides = []
+    shuffled = set(survey.questions_to_randomize or ())
+    if shuffled and any(
+        q.question_name in shuffled
+        and q.question_type == "multiple_choice"
+        and getattr(q, "option_labels", None)
+        for q in survey.questions
+    ):
+        guides.append(_guide_command("shuffled-choice-labels"))
     if survey.question_order.get("block_order"):
-        guides.append("ep skills show edsl-surveys --reference references/nested-randomizers.md")
+        guides.append(_guide_command("nested-randomizers"))
         if _has_block_follow_up(survey, allocations):
-            guides.append("ep skills show edsl-surveys --reference references/shuffled-follow-ups.md")
+            guides.append(_guide_command("shuffled-follow-ups"))
     if any(b.get("fixed_page_slots") for b in survey.question_order["blocks"]):
-        guides.append("ep skills show edsl-surveys --reference references/page-slots.md")
+        guides.append(_guide_command("page-slots"))
     if any(getattr(q, "randomize_items", False) for q in survey.questions):
-        guides.append("ep skills show edsl-surveys --reference references/matrix-rows.md")
+        guides.append(_guide_command("matrix-rows"))
     if field_shuffles:
-        guides.append("ep skills show edsl-surveys --reference references/field-shuffles.md")
+        guides.append(_guide_command("field-shuffles"))
     if allocations:
-        guides.append("ep skills show edsl-shared-state --reference references/balanced-randomizers.md")
+        guides.append(_guide_command("balanced-randomizers"))
         if any(a.get("with_eligibility") or a.get("eligible_question") for a in allocations):
-            guides.append("ep skills show edsl-shared-state --reference references/eligible-randomizers.md")
+            guides.append(_guide_command("eligible-randomizers"))
         if any("round_id" in a for a in allocations):
-            guides.append("ep skills show edsl-shared-state --reference references/distinct-rounds.md")
+            guides.append(_guide_command("distinct-rounds"))
         # Separate guarded draws can balance within strata. The predicates
         # need not be mutually exclusive, so suggest a guide without labeling the design.
         guarded = {
@@ -1621,7 +1660,7 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             if a["question"] in guarded
         }
         if len(counters) > 1:
-            guides.append("ep skills show edsl-shared-state --reference references/stratified-randomizers.md")
+            guides.append(_guide_command("stratified-randomizers"))
     return guides
 
 
