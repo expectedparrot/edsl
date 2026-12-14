@@ -181,6 +181,12 @@ surrounding stimulus, scale captions and initial position in group mode.
 For graphic scales, inspect the exported ticks. An eleven-tick thermometer
 or dial maps to a numerical question from 0 through 10 with whole-number
 responses. Test an untouched optional item, an explicit zero and a ten.
+When a follow-up depends on whether a text box was displayed, test both
+arms with an empty answer. A single text box in a randomized block can
+retain inactive choice labels in the QSF. For a whole-input display test
+EDSL uses the path that showed the box. A test of a specific form field
+still requires a matching field.
+
 For [Hot Spot](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/specialty-questions/hot-spot/)
 items with on/off regions, supply the versioned raster in `graphics`. EDSL
 uses a `QuestionCheckBox` with the source selection limits. Coopr overlays

@@ -197,6 +197,12 @@ The Humanize `balanced` scenario method draws each row once per randomized cycle
 
 To keep unused source definitions for analysis, call `import_qsf(path, include_archived_questions=True)` or pass `--include-archived-questions` to `ep surveys import-qsf`. The live survey still follows its source flow. The report's `archived_questions.survey` is a separate EDSL question bank that you can save as its own `.ep` file. Its crosswalk records the original question ID, export tag, native names, and locations in unused blocks or trash. An unplaced definition has no block ID. The CLI includes this bank and its conversion findings under `archived_questions` in the JSON report. Supported archived CAPTCHA steps have their own `archived_questions.humanize_schema`. Use that companion when publishing the archive on its own. An archived page timer still needs a known page placement.
 
+When a follow-up depends on whether a text box was displayed, test both
+arms with an empty answer. A single text box in a randomized block can
+retain inactive choice labels in the QSF. For a whole-input display test
+EDSL uses the path that showed the box. A test of a specific form field
+still requires a matching field.
+
 For [Hot Spot](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/specialty-questions/hot-spot/)
 items with on/off regions, supply the versioned raster in `graphics`. EDSL
 uses a `QuestionCheckBox` with the source selection limits. Coopr overlays

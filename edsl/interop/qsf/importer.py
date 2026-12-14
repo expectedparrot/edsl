@@ -1938,10 +1938,20 @@ class _Compiler:
         elif len(items) != 1 and locator != f"q://{qid}/DisplayableQuestion/1":
             return None
         elif locator == f"q://{qid}/ChoiceTextEntryValue":
+            # A single text box can retain old labels after a type change.
+            # Only a reference to the whole input can use its exposure guard.
+            old = raw.get("Choices")
             if (
                 raw.get("QuestionType") != "TE"
                 or raw.get("Selector") not in ("SL", "ML", "ESTB")
-                or raw.get("Choices")
+                or (old and (
+                    not isinstance(old, dict)
+                    or any(not isinstance(c, dict) or set(c) != {"Display"} for c in old.values())
+                    or any(raw.get(k) for k in (
+                        "DynamicChoices", "DynamicChoicesData", "ChoiceDisplayLogic",
+                        "Randomization", "CarryForwardChoices",
+                    ))
+                ))
                 or items[0].question_type != "free_text"
                 or test.get("LeftOperand") != f"q://{qid}/ChoiceDisplayed"
             ):

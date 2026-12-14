@@ -1155,12 +1155,17 @@ def test_skipped_inner_draw_does_not_imply_exposure(even):
 
 
 @pytest.mark.parametrize("even", [False, True])
-@pytest.mark.parametrize("control", ["text", "slider", "choice", "shuffled_choice"])
+@pytest.mark.parametrize("control", ["text", "converted_text", "slider", "choice", "shuffled_choice"])
 def test_displayed_control_is_independent_of_its_answer(tmp_path, even, control):
     data = display_source(even)
     marker = data["SurveyElements"][1]["Payload"]
-    if control == "text":
+    if control in ("text", "converted_text"):
         marker.update(QuestionType="TE", Selector="ESTB")
+        if control == "converted_text":
+            marker.update(
+                Choices={"4": {"Display": "Old option"}, "5": {"Display": "Unused"}},
+                ChoiceOrder=["4", "5"],
+            )
         locator, operand = "ChoiceTextEntryValue", "ChoiceDisplayed"
     elif control == "slider":
         marker.update(
@@ -1204,6 +1209,19 @@ def test_displayed_control_is_independent_of_its_answer(tmp_path, even, control)
     result = import_qsf(data, allocation_scope="display")
     assert any(d.source_id == "FL_Displayed" and d.feature == "BranchLogic"
                for d in result.diagnostics)
+
+
+def test_text_exposure_does_not_assume_behavioral_choices_are_inactive():
+    data = display_source(False)
+    marker = data["SurveyElements"][1]["Payload"]
+    marker.update(
+        QuestionType="TE", Selector="ESTB", ChoiceOrder=["1"],
+        Choices={"1": {"Display": "Other", "TextEntry": "true"}},
+    )
+    test = data["SurveyElements"][-1]["Payload"]["Flow"][1]["BranchLogic"]["0"]["0"]
+    test.update(ChoiceLocator="q://QIDmarker/ChoiceTextEntryValue", LeftOperand="q://QIDmarker/ChoiceDisplayed")
+    result = import_qsf(data)
+    assert any(d.source_id == "FL_Displayed" and d.feature == "BranchLogic" for d in result.diagnostics)
 
 
 def assert_repeated_message_exposure(report):
