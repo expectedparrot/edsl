@@ -688,6 +688,21 @@ def test_assignment_alone_cannot_prove_ambiguous_exposure(variant):
     elif variant == "choice":
         test["ChoiceLocator"] = "q://QIDmarker/DisplayableChoice/1"
     result = import_qsf(data, allocation_scope="display")
+    if variant in ("earlier_skip", "sample", "display_logic"):
+        # The allocation alone cannot prove exposure. An acknowledgement
+        # after the actual skip or sample does, even after a reload.
+        if variant == "display_logic":
+            assert any(d.feature == "DisplayLogic" for d in result.diagnostics)
+        assert not any(d.feature == "BranchLogic" for d in result.diagnostics)
+        survey = Survey.from_dict(result.survey.to_dict())
+        for value in (None, "continued"):
+            for name in ("shown", "hidden"):
+                skipped = survey.rule_collection.skip_question_before_running(
+                    survey.question_names.index(name),
+                    {} if value is None else {"marker.answer": value},
+                )
+                assert skipped == ((name == "shown") != (value == "continued"))
+        return
     assert any(
         d.source_id == "FL_Displayed" and d.feature == "BranchLogic"
         for d in result.diagnostics

@@ -106,6 +106,18 @@ the draw itself. Joining the same tests with AND makes it ineligible.
 The importer checks the whole question locator and requires a non-loop
 reference. A test of one state alone still needs a known display history.
 
+A flow branch after a block can use a unique submitted choice even when
+a skip or sample could omit the source. `Selected` requires the actual
+choice. A conditional `NotSelected` also needs a rule proving that the
+respondent reached the question. A visible optional question left blank
+can satisfy that test. A question outside the sample cannot.
+
+For a descriptive message, the saved `continued` acknowledgement can
+establish exposure when the imported draw alone cannot. This fallback
+requires a single non-loop placement. It leaves any unresolved display
+or randomization settings in the report. It does not establish whether
+a respondent saw an ordinary input or read the message carefully.
+
 A later prompt in an ordered block can depend on a choice the respondent
 did not select. If the source question was itself conditional, the follow-up
 also checks its visibility. A live condition that changes on the same page

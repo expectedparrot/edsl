@@ -730,6 +730,7 @@ class _Compiler:
             self.stratified_draw_fields(self.execution_flow) if self.literal_writes else set()
         )
         self.earlier_answers = {}
+        self.submitted_answers = {}
         self.optional_score_answers = {}
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
         self.fixed_visits = ordered_flow_blocks(parsed.flow, include_repeated=True)
@@ -1453,6 +1454,7 @@ class _Compiler:
             return row_condition(self, test, preceding)
         qid = test.get("QuestionID")
         previous = self.earlier_answers.get(qid)
+        submitted = self.submitted_answers.get(qid) if flow_branch else None
         operator = test.get("Operator")
         if operator in ("Displayed", "NotDisplayed"):
             if qid in self.round_exposures and question_exposure(test, self.questions):
@@ -1485,12 +1487,13 @@ class _Compiler:
             in (test["ChoiceLocator"], f"q://{qid}/QuestionDisplayed")
         ):
             # An advanced SurveyMessage records continued even without an answer control.
+            message = previous or submitted
             if (
-                previous
-                and len(previous[1]) == 1
-                and previous[1][0].question_type == "survey_message"
+                message
+                and len(message[1]) == 1
+                and message[1][0].question_type == "survey_message"
             ):
-                name = previous[1][0].question_name
+                name = message[1][0].question_name
                 op = "==" if operator == "Displayed" else "!="
                 return (
                     "{{ "
@@ -1517,26 +1520,17 @@ class _Compiler:
         ):
             if branch_answer:
                 return self.answer_test(test, branch_answer, allow_missing=True)
-            # A skipped question is not evidence of a negative choice.
-            # A fixed earlier page can prove the respondent reached it.
-            if operator == "NotSelected":
-                source = self.prior_choice_pages.get(qid)
-                if source and source[2] and self.question_placements[qid] == 1:
-                    negative = self.answer_test(test, source[3], allow_missing=True)
-                    if negative:
-                        return f"(not ({source[2]}) and ({negative}))"
-            # A positive choice can also be established by the answer alone.
+            # A submitted choice is sufficient even if the source was sampled
+            # or guarded. A blank answer alone cannot establish NotSelected.
+            page = self.prior_choice_pages.get(qid)
             if operator == "Selected":
-                source = self.prior_choice_pages.get(qid)
-                if source:
-                    return self.answer_test(test, source[3], allow_missing=True)
+                return self.answer_test(test, page[3] if page else submitted, allow_missing=True)
+            if self.question_placements[qid] == 1:
                 exposure = self.flow_exposures.get(qid)
-                if (
-                    exposure and self.referenced[qid] == self.question_placements[qid] == 1
-                    and not self.scripted and len(exposure[1][1]) == 1
-                    and exposure[1][1][0].question_type in ("checkbox", "multiple_choice", "linear_scale")
-                ):
-                    return self.answer_test(test, exposure[1], allow_missing=True)
+                if exposure and exposure[0] and submitted:
+                    negative = self.answer_test(test, submitted, allow_missing=True)
+                    if negative:
+                        return f"(not ({exposure[0]}) and ({negative}))"
         return self.answer_test(test, previous)
 
     @staticmethod
@@ -4731,6 +4725,11 @@ class _Compiler:
                             plan["slot_pages"].append(names)
                 self.question_plans.append(plan)
                 full_order = draw.count == len(draw.qids)
+                if not full_order:
+                    # A native sample can omit any member. Do not treat an
+                    # omission as an answered page in downstream branches.
+                    for qid in draw.qids:
+                        self.earlier_answers.pop(qid, None)
 
             if gate_inserted:
                 if positioned_sample:
@@ -4744,6 +4743,25 @@ class _Compiler:
 
         self.pages.extend((block, start, end) for start, end in windows if start < end)
         if row_block is None:
+            # Publish only after leaving the block. Unlike earlier_answers,
+            # these bindings never imply that the question was reached. Keep
+            # unresolved placement and display diagnostics on the source.
+            if (
+                not self.scripted
+                and options.get("Looping") in (None, False, "false", "None")
+                and not options.get("LoopingOptions")
+            ):
+                for qid, answer in rows.items():
+                    items = answer[1]
+                    if (
+                        self.question_placements[qid] == self.referenced[qid] == 1
+                        and len(items) == 1
+                        and items[0].question_type in (
+                            "survey_message", "multiple_choice", "checkbox", "linear_scale",
+                            "multiple_choice_with_other", "checkbox_with_other",
+                        )
+                    ):
+                        self.submitted_answers[qid] = answer
             self.flow_exposures.update(
                 (qid, (skip, rows[qid])) for qid, skip in exposure_skips.items()
             )

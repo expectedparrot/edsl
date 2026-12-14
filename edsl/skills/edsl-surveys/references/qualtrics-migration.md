@@ -62,6 +62,7 @@ If `report.country_code_field` is set, keep the Humanize schema and check the Co
 
 - For a checkbox that narrows an earlier selection, submit zero, one and several options. Verify that an empty list skips the follow-up. Check shuffled labels on refresh and change the selection on the next loop row to detect leakage.
 - For a deleted follow-up, inspect `report.archived_questions.carry_forward_blocks[qid]` separately. Keep its own survey, scenarios and Humanize settings together. Check that the live flow still omits the deleted QID.
+- Replay a later branch with the source sampled in and out. For a choice, test the target, another option and a visible blank. A skipped question must never satisfy a negative selection test. For a message, verify the saved `continued` acknowledgement after refresh. Check draw and display diagnostics independently of branch translation.
 - Attach the imported scenario list when testing an embedded-field lookup. Supply recipient fields used only as search terms in the scenario too. Try an exact match, a substring, a different case, a blank and a skipped answer. Both containment tests require nonempty input. Use synthetic examples when recording results.
 
 ## Verify Loop & Merge and completion quotas

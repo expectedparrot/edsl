@@ -104,3 +104,53 @@ def test_drawn_form_field_visibility_does_not_require_a_response(field):
                     {draw + ".answer": value, "marker_2.answer": ""},
                 )
                 assert skipped == (name != expected)
+
+
+@pytest.mark.parametrize("operator", ["Displayed", "NotDisplayed", "Selected", "NotSelected"])
+@pytest.mark.parametrize("unresolved", [False, True])
+def test_branch_after_a_sample_uses_only_the_submitted_item(tmp_path, operator, unresolved):
+    from tests.surveys.test_qsf_native_randomization import randomizer, set_options
+
+    names = ["marker", "b", "c"]
+    data = instrument([names, ["other"], ["follow"], ["end"]])
+    elements = data["SurveyElements"]
+    marker = elements[0]["Payload"]
+    flow = elements[-1]["Payload"]["Flow"]
+    if operator in ("Displayed", "NotDisplayed"):
+        marker.update(QuestionType="DB", Selector="TB")
+        flow[2] = display_branch("QIDmarker", operator, flow[2])
+    else:
+        marker.update(
+            QuestionType="MC", Selector="SAVR",
+            Choices={"1": {"Display": "Yes"}, "2": {"Display": "No"}},
+            ChoiceOrder=[1, 2],
+        )
+        flow[2] = branch("QIDmarker", 1, [flow[2]], "FL_gate")
+        flow[2]["BranchLogic"]["0"]["0"]["Operator"] = operator
+    if unresolved:
+        flow[:2] = [randomizer(flow[:2], EvenPresentation="unknown")]
+    else:
+        set_options(data, names, 2)
+    report = import_qsf(data)
+    assert any(d.feature == "Randomizer" for d in report.diagnostics) == unresolved
+    # Neither an untracked sample nor an unknown order proves that a
+    # respondent saw the choice and left it blank.
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics) == (operator == "NotSelected")
+    if operator == "NotSelected":
+        return
+    path = tmp_path / "routes.ep"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    if not unresolved:
+        assert survey.question_sampling["sample_size"] == 2
+    for value in (None, "Yes", "No", "continued"):
+        skipped = survey.rule_collection.skip_question_before_running(
+            survey.question_names.index("follow"),
+            {} if value is None else {"marker.answer": value},
+        )
+        match = {
+            "Selected": value == "Yes",
+            "Displayed": value == "continued",
+            "NotDisplayed": value != "continued",
+        }[operator]
+        assert skipped == (not match)
