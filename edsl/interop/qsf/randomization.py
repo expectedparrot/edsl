@@ -679,6 +679,32 @@ def live_question_slots(block, layout, reserved_ids):
     }
 
 
+def _exclude_hidden_slots(block, layout, raw_questions):
+    """Remove explicit Excluded Items from the execution copy only."""
+    hidden = position_list(layout["Undisplayed"])
+    if not isinstance(hidden, list) or not all(isinstance(q, str) and q for q in hidden):
+        raise ValueError("invalid undisplayed question IDs")
+    excluded = set(hidden)
+    ids = [e.question_id for e in block.elements if e.kind == "question"]
+    if (
+        len(excluded) != len(hidden) or len(set(ids)) != len(ids)
+        or not excluded < set(ids)
+        or not raw_questions or not excluded <= raw_questions.keys()
+    ):
+        raise ValueError("undisplayed questions must be distinct members of this block")
+    # Reject overlap even for a timer, which can otherwise be inferred
+    # when it is missing from the saved slots on a single page.
+    for key in ("FixedOrder", "RandomizeAll", "RandomSubSet"):
+        slots = position_list(layout.get(key, []))
+        if not isinstance(slots, list) or any(
+            not isinstance(q, str) or q in excluded for q in slots
+        ):
+            raise ValueError("undisplayed questions cannot occupy a visible slot")
+    elements = [e for e in block.elements if e.question_id not in excluded]
+    # The ordinary layout checks still require coverage of all live members.
+    return replace(block, elements=elements), {**layout, "Undisplayed": []}
+
+
 def question_layout(block, raw_questions=None, *, allow_balanced=False, reserved_ids=None):
     """Return the execution block and any native draw needed for its question order."""
     options = block.raw.get("Options") or {}
@@ -722,6 +748,8 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False, reserved
                 raise ValueError("repeated shuffle slots require independent questions")
             return block, QuestionDraw(pool, len(pool), single_page=True, by_placement=True)
     if mode == "Advanced":
+        if advanced.get("Undisplayed"):
+            block, advanced = _exclude_hidden_slots(block, advanced, raw_questions)
         advanced = live_question_slots(block, advanced, reserved_ids)
     balanced = evenly is True or evenly == "true"
     # With exactly one subset slot the entire bank yields a single visible

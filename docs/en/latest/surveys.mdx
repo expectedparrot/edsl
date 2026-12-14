@@ -436,6 +436,14 @@ schema pairs `prompt_content` with `show_prompt_image=True`. Check that the
 caption appears once above the correct image, including after a refresh.
 The native message retains plain text and the scenario image reference.
 
+In an Advanced block, Qualtrics **Excluded Items** stay out of the live
+order. Check `data.excluded_question_placements` from `ep surveys import-qsf`
+for each block ID and question ID. A question can still be active in a
+different block. With `--include-archived-questions`, a definition used
+only in excluded positions has an archive location with scope
+`undisplayed`. An eligible question omitted by a particular respondent’s
+draw stays in the live survey.
+
 An unused graphic template can have a text box (`GRB` with `WTXB`) and no image reference. The archive keeps that caption as a `SurveyMessage`, including editor placeholder text. Check its source location and any Humanize styling before reusing it. A configured graphic still needs the source file. This archive rule never turns a live image into a text-only question.
 
 If several randomized arms contain the same message, a subsequent “was displayed” branch matches when any visit recorded `continued`. Test a draw that displays the first copy, one that displays a later copy and one that displays neither.

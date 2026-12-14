@@ -465,6 +465,7 @@ class QSFImportResult:
 
     flow_endings: list[dict] = field(default_factory=list)
     inactive_display_sources: list[dict] = field(default_factory=list)
+    excluded_question_placements: list[dict] = field(default_factory=list)
     inactive_branch_sources: list[dict] = field(default_factory=list)
     inactive_choices: list[dict] = field(default_factory=list)
     quotas: list[dict] = field(default_factory=list)
@@ -761,7 +762,7 @@ def import_qsf(
     result.after_end_flow_ids = after_end
     if include_archived_questions:
         result.archived_questions = _Compiler(parsed, raw_questions, graphics=graphics).archived_bank(
-            survey_class
+            survey_class, compiler.excluded_placements
         )
     return result
 
@@ -952,6 +953,30 @@ class _Compiler:
         self.occurrences = []
         self.pages = []
         self.layout_blocks = set()
+        self.excluded_placements = set()
+        # A display test can refer to another arm before it is visited.
+        # Prove exclusion over every placement, including repeated blocks.
+        excluded_counts = Counter()
+        for block in self.blocks.values():
+            opts = block.raw.get("Options") or {}
+            if not self.block_placements[block.id] or opts.get("RandomizeQuestions") != "Advanced":
+                continue
+            config = opts.get("Randomization")
+            layout = config.get("Advanced") if isinstance(config, dict) else None
+            if not isinstance(layout, dict) or not layout.get("Undisplayed") or opts.get("LoopingOptions"):
+                continue
+            try:
+                resolved, _ = self.block_layout(block)
+            except ValueError:
+                continue  # the ordinary visit reports the rejected layout
+            live = {e.question_id for e in resolved.elements}
+            for e in block.elements:
+                if e.kind == "question" and e.question_id not in live:
+                    self.excluded_placements.add((block.id, e.question_id))
+                    excluded_counts[e.question_id] += self.block_placements[block.id]
+        self.always_hidden = {
+            q for q, n in excluded_counts.items() if self.closed_inventory and n == self.question_placements[q]
+        }
         self.display_page_breaks = set()
         self.submitted_followups = set()
         self.standalone_timer_pages = {}
@@ -1288,6 +1313,10 @@ class _Compiler:
             page_timers=timers,
             flow_endings=self.flow_endings,
             inactive_display_sources=self.inactive_display_sources,
+            excluded_question_placements=[
+                dict(block_id=bid, qid=qid, always_hidden=qid in self.always_hidden)
+                for bid, qid in sorted(self.excluded_placements)
+            ],
             inactive_branch_sources=self.inactive_branch_sources,
             inactive_choices=self.inactive_choices,
             quotas=list(self.quotas.audit.values()) if self.quotas else [],
@@ -1351,7 +1380,7 @@ class _Compiler:
             return None
         return result
 
-    def archived_bank(self, survey_class):
+    def archived_bank(self, survey_class, excluded_placements=()):
         active_questions = set()
         locations = defaultdict(list)
         discarded = {}
@@ -1359,7 +1388,11 @@ class _Compiler:
             for element in block.elements:
                 if element.kind != "question":
                     continue
-                if block.id in self.block_placements:
+                if (block.id, element.question_id) in excluded_placements:
+                    locations[element.question_id].append(
+                        {"block_id": block.id, "scope": "undisplayed"}
+                    )
+                elif block.id in self.block_placements:
                     active_questions.add(element.question_id)
                 else:
                     if block.type == "trash":
@@ -2010,6 +2043,8 @@ class _Compiler:
         )
         operator = test.get("Operator")
         if operator in ("Displayed", "NotDisplayed"):
+            if qid in self.always_hidden and question_exposure(test, self.questions):
+                return str(operator == "NotDisplayed")
             if qid in self.round_exposures and question_exposure(test, self.questions):
                 seen = self.round_exposures[qid]
                 return seen if operator == "Displayed" else f"not ({seen})"
@@ -5840,6 +5875,13 @@ class _Compiler:
             prompts[qid] = "".join(pieces) + text[last:]
         return prompts
 
+    def block_layout(self, block):
+        return question_layout(
+            block, self.raw,
+            allow_balanced=bool(self.allocation_scope) and self.block_placements[block.id] == 1,
+            reserved_ids=self.reserved_question_ids,
+        )
+
     def block(self, node, guard, uncertain, arm_guard=None, *, row_block=None, group_sources=None):
         block = row_block or self.blocks.get(node.block_id)
         if block is None:
@@ -5860,13 +5902,7 @@ class _Compiler:
         source_block = block
         intact_layout = True
         try:
-            block, draw = question_layout(
-                block,
-                self.raw,
-                allow_balanced=bool(self.allocation_scope)
-                and self.block_placements[block.id] == 1,
-                reserved_ids=self.reserved_question_ids,
-            )
+            block, draw = self.block_layout(block)
         except ValueError as exc:
             intact_layout = False
             self.report(block.id, "RandomizeQuestions", str(exc))

@@ -103,6 +103,9 @@ def import_qsf_command(
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For shuffled field assignments, check data.field_shuffles for the order
     question and the fields each child writes.
+    Inspect data.excluded_question_placements for questions hidden by
+    Advanced block randomization. Check always_hidden before assuming
+    the same question cannot be shown elsewhere in the survey.
     In data.inactive_display_sources, reason=unplaced means a positive
     test refers to a defined question outside the live survey flow.
     Check data.missing_library_blocks for placed references without local
@@ -236,6 +239,7 @@ def import_qsf_command(
         "diagnostic_count": diagnostic_count,
         "requires_review": review_required,
         "inactive_display_sources": report.inactive_display_sources,
+        "excluded_question_placements": report.excluded_question_placements,
         "inactive_choices": report.inactive_choices,
         "slider_alternatives": report.slider_alternatives,
         "block_question_reviews": [
@@ -405,6 +409,7 @@ def import_qsf_command(
         "skips": report.skips,
         "requires_review": review_required,
         "inactive_display_sources": report.inactive_display_sources,
+        "excluded_question_placements": report.excluded_question_placements,
         "inactive_choices": report.inactive_choices,
         "slider_alternatives": report.slider_alternatives,
         "response_quality_fields": report.response_quality_fields,

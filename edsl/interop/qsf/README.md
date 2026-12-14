@@ -582,6 +582,14 @@ and no fixed prompts when the page size is zero or omitted. A survey-wide
 page limit counts the one displayed question, even when the bank spans many
 candidates. Unsupported combinations retain a question-randomization diagnostic.
 
+[Excluded Items](https://www.qualtrics.com/support/survey-platform/survey-module/block-options/question-randomization/)
+in Advanced layouts are recorded in `excluded_question_placements`. Their
+`Undisplayed` IDs must be unique, belong to that block and be absent from
+all fixed and random positions. A valid layout omits them before pagination.
+Only a closed flow with every placement excluded can resolve a whole-question
+`NotDisplayed` test this way, including across shuffled siblings.
+Use `include_archived_questions=True` to retain unused definitions separately.
+
 An Advanced block that fixes every item in the original order with empty pools and
 no pagination keeps its original single page, including its timer.
 

@@ -8,6 +8,15 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
+For Advanced block randomization, compare each `Undisplayed` list to
+`data.excluded_question_placements` from `ep surveys import-qsf`. A true
+`always_hidden` means the importer verified exclusion at every placement.
+Check that `NotDisplayed` routes still fire when the source and target blocks
+swap order. Use `--include-archived-questions` to inspect the unused definitions
+in `archived_questions.questions` with location scope `undisplayed`.
+When building from a brief, leave excluded items out of the block’s draw
+and keep them in a separate question bank for reuse.
+
 Start with `ep surveys import-qsf study.qsf --output draft.ep --report import-report.json`. Add `--strict` to save only the report and return exit code 5 when findings need review. Inspect the report’s `questions` and `diagnostics` for active source IDs, partial mappings, and native question limitations. The Python equivalent is `report = import_qsf(path)` followed by `report.as_survey(strict=True)`. For outstanding source features:
 
 1. Inventory the questions, blocks and survey flow in `SurveyElements`. Follow the block and flow references for presentation order. For each question, record its `QuestionID`, `DataExportTag`, wording and selector. Use `ChoiceOrder` for display order and retain any recodes separately for reporting.

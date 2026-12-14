@@ -942,3 +942,19 @@ def test_qsf_cli_exposes_exit_review_and_score_field_names(tmp_path):
     score, = reply["data"]["score_fields"]
     assert score["flow_id"] == "FL_score" and set(score["fields"]) == {"score", "other"}
     assert reply["data"]["redirects_to_review"] == []
+
+
+def test_excluded_placements_visible_in_cli_and_archive(tmp_path):
+    from tests.surveys.test_qsf_excluded_slots import source
+
+    path = tmp_path / "hidden.qsf"
+    path.write_text(json.dumps(source()))
+    result, envelope = invoke(path, tmp_path / "hidden.ep", "--strict", "--include-archived-questions")
+    assert result.exit_code == 0, result.output
+    data = envelope["data"]
+    report = json.loads(Path(data["report"]["path"]).read_text())
+    expected = [{"qid": "QIDexcluded", "block_id": "BL_1", "always_hidden": True}]
+    assert data["excluded_question_placements"] == report["excluded_question_placements"] == expected
+    hidden, = report["archived_questions"]["questions"]
+    assert hidden["qid"] == "QIDexcluded"
+    assert hidden["locations"] == [{"scope": "undisplayed", "block_id": "BL_1"}]
