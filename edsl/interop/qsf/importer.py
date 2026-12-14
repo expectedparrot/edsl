@@ -766,6 +766,7 @@ class _Compiler:
         self.field_windows = []
         self.positioned_fields = {}
         self.numeric_fields = {}
+        self.branch_integers = set()
         self.integer_scores = set()
         self.score_write_complements = {}
         self.conditional_fields = set()
@@ -820,6 +821,9 @@ class _Compiler:
         self.assigned_rows = []
         self.branch_domains = {}
         self.writers = writer_counts(self.execution_flow)
+        self.writer_spellings = Counter()
+        for key, count in self.writers.items():
+            self.writer_spellings[key.casefold()] += count
         self.literal_writes = not self.scripted and known_field_writers(
             self.execution_flow, protected={key.casefold() for key in self.writers}
         )
@@ -1685,7 +1689,11 @@ class _Compiler:
             if isinstance(field, str) and field in self.quality_bindings:
                 return quality_predicate(test, self.quality_bindings[field])
             if isinstance(field, str) and field in self.numeric_fields:
-                return numeric_field_predicate(test, self.numeric_fields[field])
+                # Template rendering precedes Boolean short-circuiting. Even
+                # a skipped branch can encounter an unassigned integer here.
+                return numeric_field_predicate(
+                    test, self.numeric_fields[field], optional=field in self.branch_integers
+                )
             if flow_branch and test.get("Operator") in ("Contains", "DoesNotContain"):
                 value = test.get("RightOperand")
                 if isinstance(value, str) and "${" in value:
@@ -2452,6 +2460,7 @@ class _Compiler:
         outer_branch, outer_answers = self.active_answer_branch, self.branch_answers
         self.active_answer_branch, self.branch_answers = node, {}
         self.branch_domains = enclosing.copy()
+        local_draws = set()
         try:
             if expr and self.literal_writes:
                 for field, domain in self.guaranteed_field_domains.items():
@@ -2478,8 +2487,22 @@ class _Compiler:
                 )
                 uncertain = uncertain or "Untranslated branch predicate"
             for child in node.children:
+                if (
+                    child.type == "embedded_data"
+                    and guard and not uncertain and self.literal_writes
+                    and self.bind_branch_integers(child, guard, local_draws)
+                ):
+                    continue
                 self.visit(child, guard, uncertain)
         finally:
+            # A skipped branch supplies no draw. A later sibling must not
+            # assume the integer exists, even if this visit populated it.
+            self.branch_integers.difference_update(local_draws)
+            for key in local_draws:
+                self.fields.pop(key, None)
+                self.numeric_fields.pop(key, None)
+                self.positioned_fields.pop(key, None)
+                self.guaranteed_field_domains.pop(key, None)
             self.branch_domains = enclosing
             self.choice_path = outer_path
             self.active_answer_branch, self.branch_answers = outer_branch, outer_answers
@@ -2745,10 +2768,7 @@ class _Compiler:
             key for key in routing
             if key.isidentifier() and not key.startswith(("_", "Q_"))
         }
-        spellings = Counter()
-        for field, count in self.writers.items():
-            if isinstance(field, str):
-                spellings[field.casefold()] += count
+        spellings = self.writer_spellings
 
         def routed_inputs(node):
             return [
@@ -3521,7 +3541,22 @@ class _Compiler:
             return False
         return all(supported_field_metadata(field) for field in node.raw["EmbeddedData"])
 
-    def bind_random_integer_fields(self, node, values=None, *, preserved_by=None):
+    def bind_branch_integers(self, node, guard, local_draws):
+        """Keep an independent draw and all of its readers under the branch gate."""
+        values = random_integer_fields(node, self.writers)
+        if not values:
+            return False
+        draws, literals, recipients = values
+        if literals or recipients or draws.keys() & self.fields.keys():
+            return False
+        if any(self.writer_spellings[key.casefold()] != 1 for key in draws):
+            return False
+        self.bind_random_integer_fields(node, values, guard=guard)
+        local_draws.update(draws)
+        self.branch_integers.update(draws)
+        return True
+
+    def bind_random_integer_fields(self, node, values=None, *, preserved_by=None, guard=None):
         if values is None:
             values = random_integer_fields(node, self.writers)
         if values is None:
@@ -3562,6 +3597,9 @@ class _Compiler:
                     maximum=high,
                 )
             )
+            if guard:
+                self.rules.extend([(draw, guard), (name, guard)])
+                self.assignments[-1]["skip_if"] = guard
             if preserved_by:
                 self.assignments[-1]["preserved_by"] = preserved_by
         self.positioned_fields.update(fields)
@@ -3760,15 +3798,25 @@ class _Compiler:
                 ),
             )
 
-    @staticmethod
-    def routing_fields(root):
-        """Read text inputs that the authored flow actually uses for routing."""
+    def routing_fields(self, root):
+        """Find inputs used in branches and ordinary display tests on live questions."""
         fields = set()
+        conditions = []
+        for qid, count in self.question_placements.items():
+            raw = self.raw.get(qid, {})
+            logic = raw.get("DisplayLogic")
+            if (
+                count and isinstance(logic, dict)
+                and not raw.get("InPageDisplayLogic")
+                and logic.get("inPage") in (None, False, "false", "False")
+            ):
+                conditions.append(logic)
         nodes = [root]
         while nodes:
             node = nodes.pop()
             nodes.extend(node.children)
-            logic = node.branch_logic
+            conditions.append(node.branch_logic)
+        for logic in conditions:
             if not isinstance(logic, dict):
                 continue
             for group in logic.values():

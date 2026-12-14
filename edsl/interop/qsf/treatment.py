@@ -24,7 +24,8 @@ def known_field_writers(flow, *, protected=None):
         mapping = flow.raw.get("ResponseMap")
         return (
             not flow.children and flow.raw.get("SchemaVersion") == 0
-            and isinstance(mapping, list) and bool(mapping)
+            and isinstance(mapping, list)
+            and (bool(mapping) or flow.raw.get("FireAndForget") is True)
             and all(
                 isinstance(entry, dict) and entry.keys() == {"key", "value"}
                 and isinstance(entry["key"], str) and entry["key"]

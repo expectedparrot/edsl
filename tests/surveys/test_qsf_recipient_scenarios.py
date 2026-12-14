@@ -190,3 +190,106 @@ def test_only_unambiguous_incoming_text_is_a_scenario_input(case):
         assert not any(
             a["kind"] == "recipient_scenario_input" for a in result.assignments
         )
+
+
+def display_source():
+    data, _, test = source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    branch = flow[2]
+    test.update(Operator="EqualTo", RightOperand="salford")
+    data["SurveyElements"][1]["Payload"]["DisplayLogic"] = branch["BranchLogic"]
+    flow[2] = branch["Flow"][0]
+    return data
+
+
+@pytest.mark.parametrize("service", [False, True])
+def test_display_only_recipient_reads_the_scenario_even_with_outbound_notification(service):
+    data = display_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if service:
+        flow.insert(2, dict(Type="WebService", FlowID="FL_send", SchemaVersion=0,
+                            FireAndForget=True, ResponseMap=[]))
+    result = import_qsf(data)
+    assert [d.feature for d in result.diagnostics] == (["WebService"] if service else [])
+    survey = Survey.from_dict(result.survey.to_dict())
+    reader = result.assignments[0]["fields"]["site"]
+    for value, expected in [("salford", "followup"), ("elsewhere", "end"), ("", "end")]:
+        assert survey.next_question("entry", {reader: value}).question_name == expected
+
+
+@pytest.mark.parametrize("variant", ["archive", "late", "hidden", "opaque", "missing_map", "overwrite"])
+def test_display_inputs_require_a_live_read_and_unambiguous_source(variant):
+    data = display_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if variant == "archive":
+        flow.pop(2)
+    elif variant == "late":
+        flow.append(flow.pop(0))
+    elif variant == "hidden":
+        flow[0]["EmbeddedData"][0]["DataVisibility"] = "Private"
+    else:
+        service = dict(Type="WebService", FlowID="FL_send", SchemaVersion=0,
+                       FireAndForget=True, ResponseMap=[])
+        if variant == "opaque":
+            service["FireAndForget"] = False
+        elif variant == "missing_map":
+            del service["ResponseMap"]
+        elif variant == "overwrite":
+            service["ResponseMap"] = [{"key": "site", "value": "SITE"}]
+        flow.insert(2, service)
+    report = import_qsf(data)
+    if variant != "archive":
+        assert any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    if variant != "late":
+        assert not any(a["kind"] == "recipient_scenario_input" for a in report.assignments)
+
+
+def branch_draw():
+    from copy import deepcopy
+
+    data, _, _ = source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    branch = flow[2]
+    branch["Flow"].insert(0, dict(
+        Type="EmbeddedData", FlowID="FL_draw",
+        EmbeddedData=[dict(Field="version", Type="Custom", Value="${rand://int/1:2}")],
+    ))
+    logic = deepcopy(branch["BranchLogic"])
+    logic["0"]["0"].update(LeftOperand="version", Operator="EqualTo", RightOperand="2")
+    data["SurveyElements"][1]["Payload"]["DisplayLogic"] = logic
+    return data
+
+
+def test_branch_draw_only_controls_later_questions_inside_the_same_branch():
+    data = branch_draw()
+    result = import_qsf(data)
+    assert not result.diagnostics
+    plan, = [a for a in result.assignments if a["kind"] == "random_integer"]
+    site = result.assignments[0]["fields"]["site"]
+    draw, code = plan["draw"], plan["question"]
+    survey = Survey.from_dict(result.survey.to_dict())
+    assert site in plan["skip_if"]
+    assert survey.next_question("entry", {site: "excluded"}).question_name == "end"
+    assert survey.next_question("entry", {site: "excluded", code: 2}).question_name == "end"
+    assert survey.next_question("entry", {site: "salford"}).question_name == draw
+    for version, expected in [(1, "end"), (2, "followup")]:
+        assert survey.next_question(code, {site: "salford", code: version}).question_name == expected
+
+    data["SurveyElements"][2]["Payload"]["DisplayLogic"] = data["SurveyElements"][1]["Payload"]["DisplayLogic"]
+    after = import_qsf(data)
+    assert [d.source_id for d in after.diagnostics if d.feature == "DisplayLogic"] == ["QIDend"]
+
+
+@pytest.mark.parametrize("change", ["collision", "mixed", "unresolved"])
+def test_ambiguous_conditional_integer_keeps_review(change):
+    data = branch_draw()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if change == "collision":
+        flow[0]["EmbeddedData"].append(dict(Field="VERSION", Type="Recipient"))
+    elif change == "mixed":
+        flow[2]["Flow"][0]["EmbeddedData"].append(dict(Field="constant", Type="Custom", Value="x"))
+    else:
+        flow[2]["BranchLogic"]["0"]["0"]["LeftOperand"] = "unknown"
+    result = import_qsf(data)
+    assert not any(a["kind"] == "random_integer" for a in result.assignments)
+    assert any(d.feature == "DisplayLogic" for d in result.diagnostics)

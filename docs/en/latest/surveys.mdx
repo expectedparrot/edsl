@@ -137,6 +137,24 @@ multiples of ten from 10 through 90. The importer recognizes literal integer
 bounds and simple integer scaling in prompt text. Review other formulas,
 randomized option labels and draws inside HTML attributes separately.
 
+### Display conditions that read embedded fields
+
+If a participant's site controls a question directly, look for a
+`recipient_scenario_input` assignment even when no flow branch mentions
+the site. Supply the declared column in the attached ScenarioList. Rehearse
+a matching site, a different site and a missing value. Ordinary text inputs
+use empty text when missing. Check the external action report separately.
+A fire-and-forget service with an explicit empty response map has no field
+outputs. Importing its surrounding survey never calls the service.
+
+Suppose only eligible participants draw a version from 1 through 2.
+For a branch containing a declaration of independent integer draws,
+inspect each `random_integer` assignment's `skip_if`, `draw` and `question`.
+The same branch gate controls the random number and its conversion to an
+integer. Test both versions and the path that skips the branch. Verify
+that a refresh keeps the version and that a skipped participant sees
+neither follow-up. Readers outside that branch still require review.
+
 ### Reassigning a field after a draw
 
 A study can draw a site and then change it for respondents who qualify for
