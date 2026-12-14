@@ -157,6 +157,12 @@ A subsequent shuffle of branches can use their field predicates when exactly
 the requested number are eligible for every respondent. Check the import
 report for unresolved predicates and other subset shapes.
 
+## Reuse answers after a shuffle
+
+A completed question shuffle can supply earlier answers to a later block, including individual fields of a shuffled form. Reorder the source forms and check that each reference still uses the same source question and field ID. Keep references between members of the same shuffle under review.
+
+For a single-answer Likert matrix whose piped rows could render with identical text, inspect `ep surveys show`. When `item_labels` is present, a key such as `row_8` corresponds to source choice ID 8. Check the label in both the original and shuffled order. Try entering the same value twice and verify that two different ratings survive a save and reload. Rows with their own display logic and references to unresolved sources still need review.
+
 ## Verify references to question text
 
 Search the QSF for `/QuestionText}`. Check a shuffled copy before and after

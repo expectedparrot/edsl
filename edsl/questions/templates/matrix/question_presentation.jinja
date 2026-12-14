@@ -2,7 +2,7 @@
 
 Rows:
     {% for item in question_items %}
-{{ loop.index0 }}: {{item}}
+{{ loop.index0 }}: {{ item_labels[item] if item_labels is defined and item_labels else item }}
         {%- if cell_labels is defined and cell_labels %}
         {% for text in cell_labels[item] %}
         Column {{ loop.index0 }}: {{ text }}

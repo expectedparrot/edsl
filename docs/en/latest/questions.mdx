@@ -144,7 +144,7 @@ Most types share `question_name` and `question_text`. The table lists additional
 | `list` | Optional `max_list_items`. | A list of open-ended items. |
 | `extract` | `answer_template`: keys and example values. | A dictionary with the requested fields. |
 | `dict` | `answer_keys`, with optional `value_types` and `value_descriptions`. | A dictionary with named, typed values. |
-| `matrix` | `question_items`, `question_options`, and optional `option_labels`. | A mapping from each item to a rating. |
+| `matrix` | `question_items`, `question_options`, and optional `item_labels` and `option_labels`. | A mapping from each item to a rating. |
 | `distribution` | `question_options` and optional `tolerance`. | A probability for each option, summing to one within the tolerance. |
 
 For option-based types that support `use_code`, setting it to `True` asks for option indices; setting it to `False` asks for option values. The examples below use values explicitly where needed.
@@ -313,6 +313,30 @@ ratings = Question(
 ```
 
 The response contains one configured rating per item. Use separate questions if the items need different scales or survey logic.
+
+Suppose respondents name two trips and then rate each trip. Both answers might say “Paris”. Give the rows stable keys in `question_items` and display the earlier answers through `item_labels`. Keep the two source questions before the grid even if their order varies.
+
+```python
+from edsl import QuestionFreeText, QuestionMatrix, Survey
+
+trips = Survey([
+    QuestionFreeText(question_name="recent", question_text="Where did you go most recently?"),
+    QuestionFreeText(question_name="favorite", question_text="Which trip did you like best?"),
+    QuestionMatrix(
+        question_name="rating",
+        question_text="How easy was the journey?",
+        question_items=["last_trip", "best_trip"],
+        item_labels={
+            "last_trip": "{{ recent.answer | verbatim }}",
+            "best_trip": "{{ favorite.answer | verbatim }}",
+        },
+        question_options=["Easy", "Hard"],
+        randomize_items=True,
+    ),
+])
+```
+
+The answer can contain both `{"last_trip": "Easy", "best_trip": "Hard"}` entries even when both labels are identical. Check `ep surveys show` for the keys and label templates. After a test run, compare the recorded row order with the earlier answers.
 
 </Accordion>
 </AccordionGroup>

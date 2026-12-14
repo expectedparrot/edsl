@@ -338,3 +338,33 @@ def test_optional_matrix_human_results_preserve_answer_and_presentation(tmp_path
 
 if __name__ == "__main__":
     pytest.main([__file__])
+
+
+@pytest.mark.parametrize("labels", [{"a": "A"}, {"a": "A", "b": 2}, ["A", "B"]])
+def test_matrix_item_labels_require_one_string_per_key(labels):
+    with pytest.raises(QuestionCreationValidationError, match="item_labels"):
+        QuestionMatrix("m", "Rate each.", ["a", "b"], ["Low", "High"], item_labels=labels)
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_identical_rendered_matrix_labels_keep_distinct_answers(partial, tmp_path):
+    from edsl import Model, Survey, Scenario
+
+    q = QuestionMatrix(
+        "m", "Rate each.", ["first", "second"], ["Low", "High"],
+        item_labels={"first": "{{ scenario.place | verbatim }}", "second": "Paris"},
+        allow_partial=partial,
+    )
+    path = str(tmp_path / "matrix.ep")
+    Survey([q]).save(path)
+    survey = Survey.load(path)
+    assert survey["m"].item_labels == q.item_labels
+    results = survey.by(Scenario({"place": "Paris"})).by(
+        Model("test", canned_response={"m": '{"0":0,"1":1}'})
+    ).run(
+        disable_remote_cache=True, disable_remote_inference=True,
+        cache=False, progress_bar=False, stop_on_exceptions=True,
+    )
+    prompt = results[0]["prompt"]["m_user_prompt"].text
+    assert "0: Paris" in prompt and "1: Paris" in prompt
+    assert results[0].answer["m"] == {"first": "Low", "second": "High"}

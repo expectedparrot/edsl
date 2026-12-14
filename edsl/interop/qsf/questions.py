@@ -358,7 +358,8 @@ def _blank_slider_text(value):
 
 
 def convert_item(
-    q, raw, name, notes, *, option_sample_size=None, archived=False, message_css=None, message_prompts=None
+    q, raw, name, notes, *, option_sample_size=None, archived=False, message_css=None, message_prompts=None,
+    stable_matrix_rows=False,
 ):
     prompt = display(q.raw_text)
     opts = labels(q.choices)
@@ -626,6 +627,10 @@ def convert_item(
             notes.append(
                 "Review missing or partially answered matrix rows against source validation"
             )
+        item_labels = None
+        if stable_matrix_rows:
+            opts = [f"row_{choice.id}" for choice in q.choices]
+            item_labels = {key: display(c.text) for key, c in zip(opts, q.choices)}
         layout = matrix_row_layout(q, raw)
         pinned = []
         shuffle_rows = False
@@ -642,6 +647,7 @@ def convert_item(
                 question_text=prompt or "Rate each item.",
                 question_items=opts,
                 question_options=choices,
+                item_labels=item_labels,
                 cell_labels={row: cells[row] for row in opts} if cells else None,
                 allow_partial=allow_partial,
                 randomize_items=shuffle_rows,

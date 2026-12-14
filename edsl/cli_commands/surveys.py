@@ -1576,6 +1576,8 @@ def _question_summary(question) -> dict:
         data["option_labels"] = question.option_labels
     if question.question_type == "numerical" and question.not_applicable_label:
         data["not_applicable_label"] = question.not_applicable_label
+    if question.question_type == "matrix" and question.item_labels:
+        data["item_labels"] = question.item_labels
     if question.question_type == "matrix" and question.randomize_items:
         data.update(randomize_items=True, items_to_pin=question.items_to_pin)
     for attr in (

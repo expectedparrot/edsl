@@ -5037,6 +5037,14 @@ class _Compiler:
         current_page = 1
         page_answers = set()
         page_text_answers = {}
+        # A permutation changes the visit order within this block. Only a
+        # later block can rely on the submitted answers from the whole draw.
+        shuffled_answers = {}
+        collect_permutation = (
+            draw is not None and draw.count == len(draw.qids)
+            and known_placement and not self.scripted and row_block is None
+            and self.block_placements[block.id] == 1
+        )
 
         preceding_choices = {
             qid: answer
@@ -5428,7 +5436,10 @@ class _Compiler:
             unique_for_visit = placements == 1 or (
                 placements > 1 and placements == self.block_placements[block.id]
             )
-            if fixed_within_block and unique_for_visit and not display_unknown and items:
+            if (
+                (fixed_within_block or collect_permutation)
+                and unique_for_visit and not display_unknown and items
+            ):
                 fields = {}
                 if raw.get("QuestionType") == "TE" and all(item.question_type == "free_text" for item in items):
                     if raw.get("Selector") == "FORM" and len(items) == len(q.choices):
@@ -5480,9 +5491,12 @@ class _Compiler:
                                 exclude_when(current_guard, prior_exit)
                                 if prior_exit else current_guard
                             )
-                page_text_answers.update(fields)
-                if fields and self.block_placements[block.id] == 1:
-                    self.block_answer_pipes.setdefault(block.id, {}).update(fields)
+                if collect_permutation:
+                    shuffled_answers.update(fields)
+                else:
+                    page_text_answers.update(fields)
+                    if fields and self.block_placements[block.id] == 1:
+                        self.block_answer_pipes.setdefault(block.id, {}).update(fields)
             if items:
                 page_answers.add(qid)
             for item in rendered_items:
@@ -5753,6 +5767,9 @@ class _Compiler:
                     for qid in draw.qids:
                         self.earlier_answers.pop(qid, None)
 
+            if full_order and shuffled_answers:
+                self.block_answer_pipes[block.id] = shuffled_answers
+
             if gate_inserted:
                 if positioned_sample:
                     self.assignments[-1]["slot_pages"] = slot_pages
@@ -6004,6 +6021,7 @@ class _Compiler:
             q = replace(q, raw_text=text)
             raw = {**raw, "QuestionText": text}
             content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
+        stable_matrix_rows = False
         if text_answers and "${q://" in content:
             q = replace(q, raw_text=pipe_text(q.raw_text, text_answers))
             # Field names remain stable when a slider or form expands into
@@ -6018,7 +6036,24 @@ class _Compiler:
                 ))
             )
             if expanded or keyed:
-                q = replace(q, choices=pipe_choices(q.choices, text_answers, used_as_keys=keyed))
+                choices = pipe_choices(q.choices, text_answers, used_as_keys=keyed)
+                # Rows with the same displayed text must remain separate answers.
+                # Preserve existing label keys when distinctness is guaranteed.
+                if (
+                    keyed and q.type == "matrix_single" and len(q.choices) > 1
+                    and raw.get("Selector") == "Likert"
+                    and raw.get("SubSelector") == "SingleAnswer"
+                    and not any(raw.get(k) for k in ("GradingData", "DynamicAnswers", "SkipLogic"))
+                    and isinstance(raw.get("Choices"), dict)
+                    and all(isinstance(c, dict) and not c.get("DisplayLogic")
+                            and not c.get("TextEntry") for c in raw["Choices"].values())
+                    and any("${q://" in str(c.text) for c in choices)
+                ):
+                    bound = pipe_choices(q.choices, text_answers, used_as_keys=False)
+                    if all("${" not in str(c.text) for c in bound):
+                        choices = bound
+                        stable_matrix_rows = True
+                q = replace(q, choices=choices)
             content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
         if (
             self.fields and "${e://Field/" in content
@@ -6146,6 +6181,7 @@ class _Compiler:
                     notes,
                     message_css=self.message_css,
                     message_prompts=self.message_prompts,
+                    stable_matrix_rows=stable_matrix_rows,
                     option_sample_size=sample_size,
                     archived=archived,
                 )

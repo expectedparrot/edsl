@@ -1162,6 +1162,12 @@ the choice order, marks optional budgets in the Humanize settings and retains
 percentage units in the prompt. A positive lower bound or a cap below the
 total can exclude otherwise valid allocations and still requires review.
 
+### Piped matrix rows after a shuffle
+
+A completed question shuffle can supply earlier answers to a later block, including individual fields of a shuffled form. Reorder the source forms and check that each reference still uses the same source question and field ID. Keep references between members of the same shuffle under review.
+
+For a single-answer Likert matrix whose piped rows could render with identical text, inspect `ep surveys show`. When `item_labels` is present, a key such as `row_8` corresponds to source choice ID 8. Check the label in both the original and shuffled order. Try entering the same value twice and verify that two different ratings survive a save and reload. Rows with their own display logic and references to unresolved sources still need review.
+
 ### Balanced treatment groups with embedded fields and pages
 
 When each arm starts by setting a literal row and then presents a sequence of

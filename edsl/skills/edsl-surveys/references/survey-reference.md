@@ -226,6 +226,30 @@ row order is recorded with the result under
 what each respondent saw. Randomization changes presentation order, not answer
 keys. Decide it before fielding and preview pinned positions.
 
+Suppose respondents name two trips and then rate each trip. Both answers might say “Paris”. Give the rows stable keys in `question_items` and display the earlier answers through `item_labels`. Keep the two source questions before the grid even if their order varies.
+
+```python
+from edsl import QuestionFreeText, QuestionMatrix, Survey
+
+trips = Survey([
+    QuestionFreeText(question_name="recent", question_text="Where did you go most recently?"),
+    QuestionFreeText(question_name="favorite", question_text="Which trip did you like best?"),
+    QuestionMatrix(
+        question_name="rating",
+        question_text="How easy was the journey?",
+        question_items=["last_trip", "best_trip"],
+        item_labels={
+            "last_trip": "{{ recent.answer | verbatim }}",
+            "best_trip": "{{ favorite.answer | verbatim }}",
+        },
+        question_options=["Easy", "Hard"],
+        randomize_items=True,
+    ),
+])
+```
+
+The answer can contain both `{"last_trip": "Easy", "best_trip": "Hard"}` entries even when both labels are identical. Check `ep surveys show` for the keys and label templates. After a test run, compare the recorded row order with the earlier answers.
+
 ### QuestionCheckboxMatrix
 
 Use a checkbox matrix when each row can have zero or more selected options. The

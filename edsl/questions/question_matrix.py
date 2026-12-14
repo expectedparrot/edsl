@@ -861,6 +861,7 @@ class QuestionMatrix(QuestionBase):
         items_to_pin: Optional[List[str]] = None,
         allow_partial: bool = False,
         cell_labels: Optional[Dict[str, List[str]]] = None,
+        item_labels: Optional[Dict[str, str]] = None,
     ):
         """
         Initialize a matrix question.
@@ -877,6 +878,7 @@ class QuestionMatrix(QuestionBase):
             permissive: Whether to allow any values & extra items instead of strictly checking
             randomize_items: Whether to randomize the matrix rows for each interview
             items_to_pin: Row values that should remain in their declared positions
+            item_labels: Display text by stable row key. Labels may repeat after piping.
             cell_labels: Text for each cell, keyed by row with a list in column order.
             allow_partial: Accept any subset of rows, including an empty answer.
         """
@@ -892,6 +894,19 @@ class QuestionMatrix(QuestionBase):
         self.question_items = question_items
         self.question_options = question_options
         self.option_labels = option_labels or {}
+        if item_labels is not None:
+            if (
+                not isinstance(item_labels, dict)
+                or not isinstance(question_items, list)
+                or not all(isinstance(key, str) and "{{" not in key and "{%" not in key
+                           for key in question_items)
+                or set(item_labels) != set(question_items)
+                or not all(isinstance(label, str) for label in item_labels.values())
+            ):
+                raise QuestionCreationValidationError(
+                    "item_labels must supply one string per fixed matrix row key"
+                )
+            self._item_labels = dict(item_labels)
         if cell_labels is not None:
             if (
                 not isinstance(cell_labels, dict)
@@ -919,6 +934,11 @@ class QuestionMatrix(QuestionBase):
             self._randomize_items = True
         if items_to_pin:
             self._items_to_pin = items_to_pin
+
+    @property
+    def item_labels(self) -> Optional[Dict[str, str]]:
+        """Text shown for each key in question_items, independent of row order."""
+        return getattr(self, "_item_labels", None)
 
     @property
     def cell_labels(self) -> Optional[Dict[str, List[str]]]:
@@ -999,7 +1019,7 @@ class QuestionMatrix(QuestionBase):
             </tr>
             {% for item in question_items %}
             <tr>
-                <td>{{ item }}</td>
+                <td>{{ (item_labels[item] if item_labels else item) | e }}</td>
                 {% for option in question_options %}
                 <td>
                     {% if cell_labels %}
@@ -1022,6 +1042,7 @@ class QuestionMatrix(QuestionBase):
             question_options=self.question_options,
             option_labels=self.option_labels,
             cell_labels=self.cell_labels,
+            item_labels=self.item_labels,
         )
 
     @classmethod

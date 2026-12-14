@@ -185,7 +185,8 @@ def matrix(question, instruction, marker="○"):
                 marker + " " + " ".join(value.splitlines()).replace("|", r"\|")
                 for value in question.cell_labels[row]
             ]
-        cells_for_row = [" ".join(text(row).splitlines())] + response_cells
+        label = question.item_labels[row] if getattr(question, "item_labels", None) else row
+        cells_for_row = [" ".join(text(label).splitlines())] + response_cells
         if with_text:
             cells_for_row.append("Free text" if row in with_text else "")
         cells.append(cells_for_row)

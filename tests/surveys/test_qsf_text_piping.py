@@ -454,3 +454,53 @@ def test_arithmetic_with_a_bare_answer_reference_stays_under_review():
     data["SurveyElements"][0]["Payload"]["QuestionText"] += " Sum $e{ q://QID1/SelectedChoicesRecode + 1 }"
     report = import_qsf(data)
     assert any(d.feature == "PipedText" and d.source_id == "QID2" for d in report.diagnostics)
+
+
+def test_shuffled_forms_feed_stable_matrix_rows_after_draw(tmp_path):
+    from tests.surveys.test_qsf_native_randomization import instrument, set_options
+
+    data = instrument([["city", "food"], ["rate"]])
+    set_options(data, ["city", "food"])
+    city, food, rate, *_ = data["SurveyElements"]
+    for e in (city, food):
+        e["Payload"].update(
+            Selector="FORM", ChoiceOrder=["3", "1"],
+            Choices={"1": {"Display": "Other"}, "3": {"Display": "Favorite"}},
+        )
+    rate["Payload"].update(
+        QuestionType="Matrix", Selector="Likert", SubSelector="SingleAnswer",
+        Choices={
+            "8": {"Display": "${q://QIDcity/ChoiceTextEntryValue/3}"},
+            "2": {"Display": "${q://QIDfood/ChoiceTextEntryValue/1}"},
+        },
+        ChoiceOrder=["8", "2"],
+        Answers={"1": {"Display": "Low"}, "2": {"Display": "High"}},
+    )
+    result = import_qsf(data)
+    assert not any(d.feature in ("PipedText", "RandomizeQuestions") for d in result.diagnostics)
+    result.survey.git.save(tmp_path / "forms.ep", sync_coop=False)
+    survey = Survey.git.load(tmp_path / "forms.ep", sync_coop=False)
+    a, _, _, b, name = survey.question_names
+    assert survey.question_order["block_order"]
+    matrix = survey[name]
+    assert matrix.question_items == ["row_8", "row_2"]
+    for answer in ("", "{{ literal }}"):
+        received = {k: {"answer": answer} for k in (a, b)} if answer else {}
+        assert matrix.render(received).item_labels == {"row_8": answer, "row_2": answer}
+    assert matrix.render({a: {"answer": "Rome"}}).item_labels == {"row_8": "Rome", "row_2": ""}
+
+
+@pytest.mark.parametrize("case", ["same_draw", "subset", "repeated", "other_arm"])
+def test_question_shuffle_never_assumes_prior_answer_order(case):
+    from tests.surveys.test_qsf_native_randomization import instrument, set_options, shuffle
+
+    data = instrument([["one", "two"], ["later"]])
+    set_options(data, ["one", "two"], size=1 if case == "subset" else None)
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if case == "repeated":
+        flow.insert(1, dict(flow[0], FlowID="FL_again"))
+    if case == "other_arm":
+        shuffle(data)
+    token = "${q://QIDone/ChoiceTextEntryValue}"
+    data["SurveyElements"][1 if case == "same_draw" else 2]["Payload"]["QuestionText"] = token
+    assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
