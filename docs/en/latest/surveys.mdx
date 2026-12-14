@@ -148,6 +148,23 @@ row. Neither should satisfy a comparison with a specific cell, including
 `NotSelected`. For a prior slider tested with `Displayed`, check that leaving
 it blank still counts as seeing the slider.
 
+To route on a column across rows, use `matrix_column_condition` after
+submission. For example, show a follow-up if someone walked on two or more
+days. The grid can be a `matrix` or `checkbox_matrix`.
+
+```python
+from edsl.surveys.rules import matrix_column_condition
+
+eligible = matrix_column_condition(survey["activities"], "Walking", ">=", 2)
+survey.add_skip_rule("walks", f"not ({eligible})")
+```
+
+The condition counts each day once, even when several activities were
+selected. A missing matrix fails the condition. A submitted empty mapping
+counts as zero. Row shuffling leaves the count unchanged. For a complete
+example with two pages, run
+`ep skills show edsl-surveys --reference references/matrix-rows.md`.
+
 For a follow-up that appears while a respondent types, group the questions
 on one page and set `in_page_conditions` to
 `{"city_detail": {"source": "city", "operator": "text_not_empty"}}`.
@@ -352,6 +369,22 @@ An unused graphic template can have a text box (`GRB` with `WTXB`) and no image 
 If several randomized arms contain the same message, a subsequent “was displayed” branch matches when any visit recorded `continued`. Test a draw that displays the first copy, one that displays a later copy and one that displays neither.
 
 Check `report.inactive_choices` for references to missing options. For example, a static radio question has choices 1 and 3 and a later rule tests whether choice 2 was selected. If both the menu and the order confirm that 2 is absent, that term is false. A different choice in the same OR expression can still trigger the follow-up. Verify each entry against the study brief, especially for screeners.
+
+A QSF `SelectedAnswerCount` test compares the number of rows that selected
+a given answer. A `SelectableAnswer` selection test checks whether any row
+selected it. The importer looks up the column by its original answer ID.
+Use a separate page to collect the matrix before routing on its count.
+
+When an ordered group moves as a unit, a later block can read a submitted
+choice or check whether a message was shown in an earlier block of that
+same visit. If the group occurs in two arms, verify each path independently.
+A legacy `ChoiceTextEntryValue` locator with a `ChoiceDisplayed` operand
+on a plain text message tests visibility.
+
+Check `report.inactive_display_sources` for records with `reason="unplaced"`.
+They identify positive tests against a defined question with no live
+placement. Only that term becomes false. Verify the source was intentionally
+removed and test other terms in the same condition.
 
 Check `report.inactive_display_sources` for follow-ups that depend on a different arm of a pick-one draw. Suppose the survey assigns either a price task or a quality task. A question in the quality task tests whether the respondent chose a particular price. If the price question occurs only inside the other arm, the selection cannot occur here, even when the price task shuffles its pages. EDSL treats that term as false and preserves the other terms. Verify the source ID with the author. A copied condition may have been intended to refer to a question in the current arm.
 

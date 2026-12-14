@@ -454,3 +454,95 @@ def test_sibling_inside_a_shuffle_keeps_an_independent_or_condition():
         session.answer(proof["draw"], 0.9)
         session.forward()
         assert (session.current_name == "feedback") == (value == "Oui")
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_unplaced_option_display_test_needs_a_complete_inventory(external):
+    data, group = absent_choice_source("display")
+    elements = data["SurveyElements"]
+    archived = deepcopy(elements[1])
+    archived["PrimaryAttribute"] = archived["Payload"]["QuestionID"] = "QID99"
+    elements.append(archived)
+    group["0"] = dict(
+        displayed("QID99"), ChoiceLocator="q://QID99/SelectableChoice/7",
+        LeftOperand="q://QID99/ChoiceDisplayed/7",
+    )
+    group["1"] = dict(
+        displayed("QID1", "Selected"), Conjunction="Or",
+        LeftOperand="q://QID1/SelectableChoice/7", ChoiceLocator="q://QID1/SelectableChoice/7",
+    )
+    if external:
+        elements[3]["Payload"]["Flow"].append({"Type": "ReferenceSurvey", "FlowID": "FL_external"})
+    report = import_qsf(data)
+    if external:
+        assert not report.inactive_display_sources
+        assert any(d.feature == "DisplayLogic" for d in report.diagnostics)
+        return
+    assert report.inactive_display_sources == [dict(
+        flow_id="FL_next", display_qid="QID2", qid="QID99", operator="Displayed", reason="unplaced"
+    )]
+    from tests.surveys.test_qsf_stratified_allocation import exposure_route
+
+    for answer, show in [("Oui", True), ("Non", False)]:
+        assert ("feedback" in exposure_route(report.survey, {"consent": answer})) == show
+
+
+@pytest.mark.parametrize("operator", ["Displayed", "NotDisplayed"])
+def test_text_only_message_with_legacy_input_locator_uses_its_draw_guard(operator):
+    data = _repeated_message(operator)
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[0]["Flow"].pop()
+    test = flow[1]["BranchLogic"]["0"]["0"]
+    test.update(ChoiceLocator="q://QIDnotice/ChoiceTextEntryValue",
+                LeftOperand="q://QIDnotice/ChoiceDisplayed")
+    report = import_qsf(data)
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    from tests.surveys.test_qsf_stratified_allocation import exposure_route
+
+    (draw,) = report.assignments
+    survey = Survey.from_dict(report.survey.to_dict())
+    for value, seen in [(0.2, True), (0.8, False)]:
+        route = exposure_route(survey, {draw["draw"]: value})
+        assert ("follow" in route) == (seen == (operator == "Displayed"))
+    test["LeftOperand"] += "/1"
+    assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
+
+
+def test_each_shuffled_group_uses_its_own_earlier_block_answers():
+    from tests.surveys.test_qsf_native_randomization import instrument, randomizer
+    from tests.surveys.test_qsf_stratified_allocation import branch, exposure_route
+
+    data = instrument([["pick"], ["message"], ["follow"], ["other"], ["finish"]])
+    elements = data["SurveyElements"]
+    elements[0]["Payload"].update(
+        QuestionType="MC", Selector="SAVR", ChoiceOrder=["1", "2"],
+        Choices={"1": {"Display": "Skip"}, "2": {"Display": "Read"}},
+    )
+    elements[1]["Payload"].update(
+        QuestionType="DB", Selector="TB",
+        DisplayLogic=branch("QIDpick", "2", [], "unused")["BranchLogic"],
+    )
+    elements[2]["Payload"]["DisplayLogic"] = {
+        "Type": "BooleanExpression", "0": {"Type": "If", "0": displayed("QIDmessage")},
+    }
+    flow = elements[-1]["Payload"]["Flow"]
+    orders = []
+    for i in range(2):
+        pick, message, follow, other = [
+            dict(node, FlowID=f"FL_{i}_{j}") for j, node in enumerate(flow[:4])
+        ]
+        section = {"Type": "Group", "FlowID": f"FL_section_{i}", "Flow": [pick, message, follow]}
+        orders.append(randomizer([section, other], f"FL_shuffle_{i}"))
+    flow[:] = [randomizer(orders, "FL_pick", SubSet=1, EvenPresentation=True), flow[-1]]
+    report = import_qsf(data, allocation_scope="test")
+    assert not any(d.feature in ("Randomizer", "DisplayLogic") for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    draw = report.assignments[0]["question"]
+    for i in range(2):
+        suffix = "_2" if i else ""
+        for show in (True, False):
+            answers = {draw: str(i), "pick": "Read", "pick_2": "Read"}
+            answers["pick" + suffix] = "Read" if show else "Skip"
+            route = exposure_route(survey, answers)
+            assert ("message" + suffix in route) == show
+            assert ("follow" + suffix in route) == show

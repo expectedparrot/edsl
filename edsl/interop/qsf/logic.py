@@ -142,6 +142,10 @@ def inactive_question_test(test):
             and re.fullmatch(rf"q://{qid}/SelectableChoice/[0-9]+", locator)
         ):
             return qid
+    if test.get("Operator") == "Displayed" and isinstance(locator, str):
+        choice = re.fullmatch(rf"q://{qid}/SelectableChoice/([0-9]+)", locator)
+        if choice and test.get("LeftOperand") == f"q://{qid}/ChoiceDisplayed/{choice[1]}":
+            return qid
     if (
         test.get("Operator") == "Displayed"
         and locator == f"q://{qid}/DisplayableQuestion/1"

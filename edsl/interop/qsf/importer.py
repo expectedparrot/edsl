@@ -27,6 +27,7 @@ from ...surveys.in_page_conditions import (
     ChoiceCondition, ChoiceGroup, ChoiceNotSelected, ChoiceSelected, MatrixCellSelected, TextNotEmpty, WriteInChoice,
     choice_skip_expression, choice_tests, validate_in_page_conditions,
 )
+from ...surveys.rules import matrix_column_condition
 from ...surveys.qsf_parser import BlockElement, FlowNode, QSFParser, StandardSurvey, response_reminder
 from ...surveys.exceptions import SurveyError
 from .distinct_rounds import (
@@ -2021,6 +2022,15 @@ class _Compiler:
                     + op
                     + " 'continued'"
                 )
+        if (
+            previous is None and raw.get("QuestionType") == "Matrix"
+            and (flow_branch or self.exposure_blocks.get(qid) in preceding)
+            and qid in self.exposure_blocks and self.question_placements[qid] == 1
+        ):
+            skip, answer = self.flow_exposures[qid]
+            column = self.matrix_column_test(test, answer)
+            if column:
+                return f"(not ({skip}) and ({column}))" if skip else column
         # Matrix answers are keyed by row. A valid cell requires both a
         # submitted row and a visit, including after an edit to the guard.
         if (
@@ -2202,6 +2212,20 @@ class _Compiler:
                 return None
         elif len(items) != 1 and locator != f"q://{qid}/DisplayableQuestion/1":
             return None
+        elif (
+            locator == f"q://{qid}/ChoiceTextEntryValue"
+            and raw.get("QuestionType") == "DB"
+        ):
+            # A text-only display block has no response control. Some
+            # exports retain the text-entry locator for its visibility.
+            if (
+                raw.get("Selector") != "TB" or raw.get("Choices") or raw.get("Answers")
+                or items[0].question_type != "survey_message"
+                or test.get("LeftOperand") != f"q://{qid}/ChoiceDisplayed"
+                or test.get("QuestionIDFromLocator") != qid
+                or test.get("_HiddenExpression") or test.get("RightOperand") is not None
+            ):
+                return None
         elif locator == f"q://{qid}/ChoiceTextEntryValue":
             # A single text box can retain old labels after a type change.
             # Only a reference to the whole input can use its exposure guard.
@@ -2324,6 +2348,55 @@ class _Compiler:
         search = answer(needle)
         return f"('{{{{ {ready} }}}}' == 'True' and {search} != '' and {search} {op} {answer(haystack)})"
 
+    def matrix_column_test(self, test, answer):
+        """Test a submitted Likert column across rows, independent of display order."""
+        if not answer or len(answer[1]) != 1:
+            return None
+        question, (item,) = answer
+        qid = question.id
+        raw = self.raw[qid]
+        locator = test.get("ChoiceLocator")
+        multiple = item.question_type == "checkbox_matrix"
+        if (
+            item.question_type not in ("matrix", "checkbox_matrix")
+            or test.get("QuestionID") != qid or not isinstance(locator, str)
+            or not self.valid_entry_locator(test, qid, locator)
+            or raw.get("Selector") != "Likert"
+            or raw.get("SubSelector") not in (
+                ("MultipleAnswer",) if multiple else ("SingleAnswer", "DL", "DND")
+            )
+            or any(raw.get(k) for k in (
+                "ChoiceDisplayLogic", "AnswerDisplayLogic", "DynamicChoices", "DynamicAnswers",
+                "DynamicChoicesData", "DynamicAnswersData", "QuestionJS", "CarryForwardChoices",
+            ))
+        ):
+            return None
+        match = re.fullmatch(r"q://([^/]+)/(SelectedAnswerCount|SelectableAnswer)/([0-9]+)", locator)
+        if not match or match[1] != qid:
+            return None
+        options = dict(zip((c.id for c in question.scale), labels(question.scale)))
+        if (
+            match[3] not in options or len(options) != len(question.scale)
+            or list(options.values()) != item.question_options
+            or sorted(labels(question.choices)) != sorted(item.question_items)
+        ):
+            return None
+        operator = test.get("Operator")
+        operand = test.get("RightOperand")
+        if match[2] == "SelectableAnswer":
+            if operator not in ("Selected", "NotSelected") or operand is not None:
+                return None
+            op, threshold = (">" if operator == "Selected" else "=="), 0
+        else:
+            op = {
+                "EqualTo": "==", "NotEqualTo": "!=", "LessThan": "<", "GreaterThan": ">",
+                "LessThanOrEqual": "<=", "GreaterThanOrEqual": ">=",
+            }.get(operator)
+            if not op or not re.fullmatch(r"[0-9]{1,12}", str(operand)):
+                return None
+            threshold = int(operand)
+        return matrix_column_condition(item, options[match[3]], op, threshold)
+
     def matrix_cell(self, test, question, item):
         """Resolve source IDs to the label pair in a submitted matrix answer."""
         raw = self.raw[question.id]
@@ -2374,6 +2447,10 @@ class _Compiler:
             choices = raw.get("Choices")
             if isinstance(choices, dict) and cid not in choices and cid not in map(str, choices):
                 return None
+        if raw.get("QuestionType") == "Matrix":
+            column = self.matrix_column_test(test, answer)
+            if column:
+                return column
         if len(items) == 1 and items[0].question_type == "matrix":
             cell = self.matrix_cell(test, question, items[0])
             return cell.expression(selected=test["Operator"] == "Selected") if cell else None
@@ -2430,7 +2507,8 @@ class _Compiler:
         return boolean_expression({**logic, "inPage": False}, previous_choice)
 
     def visit(
-        self, node, guard=None, uncertain=False, *, arm_guard=None, root_writers=None
+        self, node, guard=None, uncertain=False, *, arm_guard=None, root_writers=None,
+        group_sources=None,
     ):
         node = selected_single_child(node)
         if node.type == "randomizer":
@@ -2461,7 +2539,7 @@ class _Compiler:
             self.visit_branch(node, guard, uncertain)
             return
         elif node.type in ("block", "standard"):
-            self.block(node, guard, uncertain, arm_guard)
+            self.block(node, guard, uncertain, arm_guard, group_sources=group_sources)
         elif node.type == "end_survey":
             self.end_survey(node, guard, uncertain)
         elif (
@@ -2482,9 +2560,18 @@ class _Compiler:
                 "flow action requires translation",
             )
             uncertain = uncertain or "Untranslated enclosing flow action"
+        # A shuffle may move the whole group, but it never permutes the
+        # ordered blocks inside it. Keep bindings private to this visit.
+        ordered = (
+            node.type == "group" and not (uncertain or self.scripted)
+            and not node.raw.keys() - {"Type", "FlowID", "Description", "Flow"}
+            and all(c.type in ("block", "standard") for c in node.children)
+            and len({c.block_id for c in node.children}) == len(node.children)
+        )
+        sources = {} if ordered else None
         for child in node.children:
             self.visit(
-                child, guard, uncertain,
+                child, guard, uncertain, group_sources=sources,
                 arm_guard=arm_guard if node.type == "group" else None,
             )
 
@@ -5486,7 +5573,7 @@ class _Compiler:
             prompts[qid] = "".join(pieces) + text[last:]
         return prompts
 
-    def block(self, node, guard, uncertain, arm_guard=None, *, row_block=None):
+    def block(self, node, guard, uncertain, arm_guard=None, *, row_block=None, group_sources=None):
         block = row_block or self.blocks.get(node.block_id)
         if block is None:
             self.report(node.id, "Block", f"unresolved block ID {node.block_id!r}")
@@ -5656,6 +5743,7 @@ class _Compiler:
 
         local_messages = {}
         entry_visits = {}
+        group_prefix = group_sources is not None and fixed_within_block and row_block is None
 
         def display_test(test):
             if test.get("QuestionIsInLoop") == "yes":
@@ -5667,6 +5755,11 @@ class _Compiler:
                     current = (block.id, answer)
                 return row_condition(self, test, self.preceding_blocks.get((block.id, node.id), ()),
                                      current=current)
+            if self.closed_inventory:
+                unplaced = inactive_question_test(test)
+                if unplaced and unplaced in self.raw and not self.question_placements[unplaced]:
+                    unplaced_sources.add((unplaced, test["Operator"]))
+                    return "False"
             excluded = self.excluded_display_source(test)
             if excluded:
                 excluded_sources.add(excluded)
@@ -5678,6 +5771,20 @@ class _Compiler:
             # A page break establishes that the answer has been submitted.
             # Same-page reactions require a separate Humanize condition.
             source = test.get("QuestionID")
+            if (
+                group_prefix and source not in rows and source in group_sources
+                and test.get("Type") == "Expression" and test.get("LogicType") == "Question"
+                and test.get("QuestionIDFromLocator", source) == source
+            ):
+                skipped, prior = group_sources[source]
+                if test.get("Operator") == "Selected":
+                    match = self.answer_test(test, prior, allow_missing=True)
+                    if match:
+                        return f"(not ({skipped}) and ({match}))" if skipped else match
+                if test.get("Operator") in ("Displayed", "NotDisplayed"):
+                    visible = self.static_choice_display(test, (skipped, prior))
+                    if visible:
+                        return visible
             prior_entry = (
                 fixed_pages and ordered_page
                 and source in rows and source not in page_answers
@@ -5723,6 +5830,22 @@ class _Compiler:
                     match = self.entry_condition(test, answer)
                     if match:
                         return f"(not ({skipped}) and ({match}))" if skipped else match
+            if (
+                test.get("Type") == "Expression" and test.get("LogicType") == "Question"
+                and local_reactions and source in rows
+                and self.question_placements[source] == self.block_placements[block.id]
+                and self.raw[source].get("QuestionType") == "Matrix"
+                and (
+                    (ordered_page and source in exposure_skips and source not in eligibility)
+                    or (source not in page_answers and unconditional_source(test, source))
+                )
+            ):
+                # Only the order inside this visit matters for a fixed,
+                # already submitted page. Keep enclosing flow diagnostics.
+                column = self.matrix_column_test(test, rows[source])
+                if column:
+                    skipped = exposure_skips.get(source)
+                    return f"(not ({skipped}) and ({column}))" if skipped else column
             if ordered_page and test.get("Operator") == "NotEmpty":
                 # Reactive rules use page_selection instead of submitting.
                 filled = self.filled_entry(test, text_answers, page_text_answers)
@@ -5926,8 +6049,14 @@ class _Compiler:
             else:
                 absent = set()
                 excluded_sources = set()
+                unplaced_sources = set()
                 show = boolean_expression(display, display_test)
                 if show:
+                    for source, operator in sorted(unplaced_sources):
+                        self.inactive_display_sources.append(dict(
+                            flow_id=node.id, display_qid=qid, qid=source, operator=operator,
+                            reason="unplaced",
+                        ))
                     for source, operator, draw_name, arm in sorted(excluded_sources):
                         self.inactive_display_sources.append(dict(
                             flow_id=node.id, display_qid=qid, qid=source, operator=operator,
@@ -5997,6 +6126,12 @@ class _Compiler:
                     and test.get("QuestionID") in page_answers
                     and (
                         test.get("Operator") in ("Selected", "NotSelected", "Empty", "NotEmpty")
+                        or (
+                            self.raw[test["QuestionID"]].get("QuestionType") == "Matrix"
+                            and str(test.get("ChoiceLocator")).startswith(
+                                f"q://{test['QuestionID']}/SelectedAnswerCount/"
+                            )
+                        )
                         or test.get("QuestionID") in entry_visits
                         and test.get("ChoiceLocator") == f"q://{test.get('QuestionID')}/ChoiceTextEntryValue"
                     )
@@ -6170,14 +6305,21 @@ class _Compiler:
             ):
                 self.block_choice_answers.setdefault(block.id, {})[qid] = q, items
             if (
-                ordered_page and unique_for_visit and not (page_test or display_unknown)
+                (ordered_page or group_prefix) and unique_for_visit and not (page_test or display_unknown)
                 and raw.get("QuestionType") == "DB" and len(items) == 1
                 and items[0].question_type == "survey_message"
             ):
                 if show:
                     local_messages[qid] = (current_guard, (q, items))
-                if current_guard and block.id in self.fixed_visits:
+                if ordered_page and current_guard and block.id in self.fixed_visits:
                     self.message_visits[qid].append((current_guard, (q, items)))
+            if (
+                group_prefix and unique_for_visit and not (page_test or display_unknown)
+                and len(items) == 1 and items[0].question_type in (
+                    "multiple_choice", "checkbox", "linear_scale", "survey_message"
+                )
+            ):
+                group_sources[qid] = (f"not ({show})" if show else None, (q, items))
             if items and not (page_test or display_unknown):
                 if source_reachable:
                     exposure_skips[qid] = current_guard
@@ -6186,6 +6328,7 @@ class _Compiler:
                         exclude_when(arm_guard, f"not ({show})") if show else arm_guard
                     )
             if element.raw.get("SkipLogic") or raw.get("SkipLogic"):
+                group_prefix = False
                 track_arm = False
             if (
                 items

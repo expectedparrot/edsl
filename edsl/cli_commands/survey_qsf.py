@@ -102,6 +102,8 @@ def import_qsf_command(
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For shuffled field assignments, check data.field_shuffles for the order
     question and the fields each child writes.
+    In data.inactive_display_sources, reason=unplaced means a positive
+    test refers to a defined question outside the live survey flow.
     Check data.missing_library_blocks for placed references without local
     content. Each entry identifies the block in the source QSF.
     Check data.block_question_reviews for question settings still requiring

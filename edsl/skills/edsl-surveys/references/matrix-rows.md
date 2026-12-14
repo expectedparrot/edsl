@@ -25,8 +25,43 @@ for seed in range(12):
     assert view["question_options"] == ["Walking", "Cycling"]
     seen.add(tuple(view["question_items"]))
 assert seen == {("Monday", "Tuesday", "Wednesday"), ("Wednesday", "Tuesday", "Monday")}
+
+# Ask for details only after two or more days of walking.
+from edsl import QuestionFreeText
+from edsl.surveys.rules import matrix_column_condition
+
+follow = QuestionFreeText(question_name="walks", question_text="Where did you walk?")
+study = Survey([grid, follow])
+study.add_question_group("activities", "activities", "week")
+study.add_question_group("walks", "walks", "details")
+eligible = matrix_column_condition(grid, "Walking", ">=", 2)
+study.add_skip_rule("walks", f"not ({eligible})")
+study.git.save("walks.ep", sync_coop=False)
+saved = Survey.git.load("walks.ep", sync_coop=False)
+first = saved.next_group()
+assert first["question_names"] == ["activities"]
+for answer, expected in [
+    ({"Monday": ["Walking", "Cycling"], "Wednesday": ["Walking"]}, True),
+    ({"Tuesday": ["Walking", "Cycling"]}, False),
+    (None, False),
+]:
+    page = saved.next_group(first["group_name"], {"activities": answer})
+    assert page["is_end"] == (not expected)
+    if expected:
+        assert page["question_names"] == ["walks"]
 ```
 
 Read selections by their row label, even after shuffling. For example, a
 respondent can return `{"Monday": ["Walking", "Cycling"], "Tuesday": [], "Wednesday": ["Walking"]}`.
 When analyzing order effects, keep `randomization.matrix_row_orders` alongside the answers.
+
+
+## Check a matrix column condition
+
+Use `matrix_column_condition` after submission for either kind of grid.
+Pass the saved column label. An omitted row contributes zero and a skipped
+matrix matches no comparison. For QSF `SelectableAnswer`, test whether at
+least one row selected that option. For `SelectedAnswerCount`, compare the
+number of matching rows with the threshold. Exercise both sides of the
+threshold, an edit to the prior answer and a skipped visit. Keep this
+separate from a live per-cell condition on the same page.

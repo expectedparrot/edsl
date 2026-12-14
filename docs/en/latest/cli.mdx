@@ -291,10 +291,12 @@ by source ID alone would discard repeated placements.
 
 ### Check display rules across randomized arms
 
-After `ep surveys import-qsf`, check `data.inactive_display_sources` for
-follow-ups that test a question confined to another pick-one alternative.
-Each entry names the draw, the zero-based source arm, the source question
-and the follow-up. Verify the intended source with the author. Exercise
+After `ep surveys import-qsf`, check `data.inactive_display_sources`.
+A record with `reason="unplaced"` identifies a positive test on a defined
+question with no placement in the live flow. A record with `draw` and
+`source_arm` identifies a question confined to another pick-one alternative.
+The arm index is zero-based. In both cases `qid` identifies the source
+and `display_qid` identifies the follow-up. Verify the intended source with the author. Exercise
 any other conditions that can still show the follow-up.
 
 ### Sample or balance whole blocks

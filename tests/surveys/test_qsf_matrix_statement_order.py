@@ -462,3 +462,90 @@ def test_checkbox_grid_with_conditional_rows_still_requires_review():
     report = import_qsf(data)
     assert any(d.feature == "Randomization" for d in report.diagnostics)
     assert not report.survey[0].randomize_items
+
+
+def column_source(multiple, count):
+    data = cell_branch_source()
+    elements = data["SurveyElements"]
+    if multiple:
+        elements[0]["Payload"]["SubSelector"] = "MultipleAnswer"
+    for i, step in enumerate(elements[-1]["Payload"]["Flow"][1:3]):
+        test = step["BranchLogic"]["0"]["0"]
+        mode = "SelectedAnswerCount" if count else "SelectableAnswer"
+        test["ChoiceLocator"] = test["LeftOperand"] = f"q://QIDrating/{mode}/3"
+        if count:
+            test.update(Operator=("GreaterThanOrEqual", "LessThan")[i], RightOperand="2")
+    return data
+
+
+@pytest.mark.parametrize("multiple", [True, False])
+@pytest.mark.parametrize("count", [True, False])
+def test_column_counts_and_presence_follow_source_ids_after_reload(multiple, count):
+    from tests.surveys.test_qsf_stratified_allocation import exposure_route
+
+    report = import_qsf(column_source(multiple, count))
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    for answer, expected in [
+        (None, []),
+        ({}, ["no"]),
+        ({"A": "High"}, ["no"]),
+        ({"A": "Low"}, ["no" if count else "yes"]),
+        ({"Bob's {item}": "Low", "A": "Low"}, ["yes"]),
+    ]:
+        if multiple and answer:
+            answer = {k: ["High", "Low"] if v == "Low" else ["High"] for k, v in answer.items()}
+        assert exposure_route(survey, {"rating": answer}) == ["rating", *expected, "finish"]
+
+
+@pytest.mark.parametrize("case", ["answer", "count", "hidden", "operator", "source", "loop", "dynamic"])
+def test_ambiguous_matrix_counts_stay_under_review(case):
+    data = column_source(False, True)
+    elements = data["SurveyElements"]
+    test = elements[-1]["Payload"]["Flow"][1]["BranchLogic"]["0"]["0"]
+    if case == "answer":
+        test["ChoiceLocator"] = test["LeftOperand"] = "q://QIDrating/SelectedAnswerCount/99"
+    elif case == "count":
+        test["RightOperand"] = "1 + 1"
+    elif case == "hidden":
+        test["_HiddenExpression"] = True
+    elif case == "operator":
+        test["Operator"] = "Selected"
+    elif case == "source":
+        test["QuestionIDFromLocator"] = "QIDother"
+    elif case == "loop":
+        test["QuestionIsInLoop"] = "yes"
+    else:
+        elements[0]["Payload"]["DynamicAnswersData"] = {"Source": "QIDearlier"}
+    report = import_qsf(data)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+def test_submitted_column_counts_create_a_submit_boundary():
+    from tests.surveys.test_qsf_stratified_allocation import exposure_route
+
+    data = cell_page_source()
+    follow = data["SurveyElements"][1]["Payload"]
+    logic = follow.pop("InPageDisplayLogic")
+    logic["inPage"] = False
+    logic["0"]["0"].update(
+        ChoiceLocator="q://QIDrating/SelectedAnswerCount/3", Operator="EqualTo", RightOperand="1",
+    )
+    follow["DisplayLogic"] = logic
+    report = import_qsf(data)
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert survey.next_group()["question_names"] == ["rating"]
+    for rating, show in [(None, False), ({"A": "Low"}, True), ({"A": "High"}, False)]:
+        assert ("follow" in exposure_route(survey, {"rating": rating})) == show
+
+
+@pytest.mark.parametrize("option, op, n", [
+    ("absent", "==", 1), ("Low", "or", 1), ("Low", "<", True), ("Low", ">", -1),
+])
+def test_column_rule_rejects_invalid_parameters(option, op, n):
+    from edsl.surveys.rules import matrix_column_condition
+
+    grid = import_qsf(cell_branch_source()).survey["rating"]
+    with pytest.raises(ValueError):
+        matrix_column_condition(grid, option, op, n)
