@@ -26,6 +26,12 @@ ep humanize responses HUMAN_SURVEY_UUID --output responses.ep
 ep results select --file responses.ep --column 'answer.*' --column agent.fieldworker_id
 ```
 
+Each link accepts up to 5,000 interviews, and each interview can be up to 1 MB. Interviews over a limit aren't added to your responses. They stay on the device, and the dashboard lists them after a sync.
+
+If a link reaches someone it shouldn't, choose **Replace link** under **Participants > Offline access**. The old link stops working, and responses you already have are kept. Send the new link to your interviewers. To sync interviews still on their phones, they need to open it in the same browser they used before.
+
+Pausing the survey doesn't stop offline interviews. To stop accepting them, replace each of the survey's links and don't share the new ones.
+
 ## Distribute a standalone HTML file
 
 Export a saved EDSL Survey and distribute the **same HTML file** to every fieldworker. They can open it directly in their browser, enter a fieldworker ID, and start interviewing. The researcher needs EDSL for export and import. Fieldworkers need only the HTML and a browser. A standalone file does not sync to EP: fieldworkers send you JSON session archives to import. To have interviews sync, use a fieldworker link. The tested desktop configuration for this release is Google Chrome 158 on macOS 15.5.
