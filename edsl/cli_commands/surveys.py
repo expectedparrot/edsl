@@ -1539,6 +1539,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         guides.append("ep skills show edsl-surveys --reference references/nested-randomizers.md")
     if any(b.get("fixed_page_slots") for b in survey.question_order["blocks"]):
         guides.append("ep skills show edsl-surveys --reference references/page-slots.md")
+    if any(getattr(q, "randomize_items", False) for q in survey.questions):
+        guides.append("ep skills show edsl-surveys --reference references/matrix-rows.md")
     if field_shuffles:
         guides.append("ep skills show edsl-surveys --reference references/field-shuffles.md")
     if allocations:
@@ -1624,7 +1626,7 @@ def _question_summary(question) -> dict:
         data["not_applicable_label"] = question.not_applicable_label
     if question.question_type == "matrix" and question.item_labels:
         data["item_labels"] = question.item_labels
-    if question.question_type == "matrix" and question.randomize_items:
+    if getattr(question, "randomize_items", False):
         data.update(randomize_items=True, items_to_pin=question.items_to_pin)
     for attr in (
         "min_value", "max_value", "question_items",

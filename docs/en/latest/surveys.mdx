@@ -236,6 +236,15 @@ literal defaults immediately before an unconditional pick-one that replaces
 the field in every arm appear as `superseded_declaration`. Other writers,
 including unanswered external inputs, can require review.
 
+A branch for each site can also run its own balanced draw. For example, each
+site shows one of two vignettes and saves its code in the same field. EDSL
+uses independent counts for the two sites. When the code is assigned after
+the vignette, that page still sees the incoming code. Inspect
+`fields_after_blocks` and `fields` in the allocation records. Rehearse both
+sites and a respondent who enters neither. A skipped draw must pass through
+the last value and leave its counts unchanged. This applies to literal
+assignments at the beginning or end of an arm with fixed pages.
+
 ### Repeated choices on separate paths
 
 Suppose two sites both ask the same color question. If a single-choice

@@ -1811,7 +1811,7 @@ class _Compiler:
     def condition_test(self, test, *, flow_branch=False, prior_entry=False, preceding=()):
         if not isinstance(test, dict) or test.get("Type") != "Expression":
             return None
-        if flow_branch and test.get("LogicType") == "BooleanValue":
+        if test.get("LogicType") == "BooleanValue":
             if test.keys() - {"Type", "LogicType", "Value", "Description", "Conjunction", "Conjuction"}:
                 return None
             value = test.get("Value")
@@ -3473,6 +3473,38 @@ class _Compiler:
             total += frequencies.pop()
         return total == node.randomizer.present
 
+    def grouped_draw_writers(self, node):
+        """Count literal writes around fixed pages in independent pick-one draws.
+
+        At this stage branch predicates cannot be evaluated yet. Count only
+        direct writes in plain arms. The visit still has to prove eligibility,
+        validate each page and place the writes before or after that page.
+        """
+        if not (
+            node.randomizer.evenly is True and node.randomizer.present == 1
+            and len(node.children) >= 2 and self.plain_draw(node)
+        ):
+            return None
+        counts = Counter()
+        for arm in node.children:
+            if arm.type in ("standard", "block"):
+                continue
+            if arm.type not in ("group", "branch"):
+                return None
+            for child in arm.children:
+                if child.type in ("standard", "block"):
+                    continue
+                try:
+                    row = literal_field_row(child, scenario_rows=False)
+                except ValueError:
+                    return None
+                if not row or not self.supports_positioned_literal(child):
+                    return None
+                counts.update(row.keys())
+        if any(self.writer_spellings[k.casefold()] != self.writers[k] for k in counts):
+            return None
+        return counts
+
     def stratified_draw_fields(self, root):
         """Version pick-one writes after an earlier draw, literal or full shuffle."""
         covered, draws = Counter(), Counter()
@@ -3497,7 +3529,8 @@ class _Compiler:
             node = pending.pop()
             if node.type in ("root", "group", "branch"):
                 pending.extend(node.children)
-            elif (
+                continue
+            if (
                 node.type == "randomizer"
                 and node.randomizer.evenly is not None
                 and not node.raw.keys()
@@ -3528,8 +3561,14 @@ class _Compiler:
                         and shuffled_field_writes(node, counts)
                     ):
                         continue
-                covered.update(counts)
-                draws.update(counts.keys())
+            elif node.type == "randomizer":
+                counts = self.grouped_draw_writers(node)
+                if not counts:
+                    continue
+            else:
+                continue
+            covered.update(counts)
+            draws.update(counts.keys())
         eligible = {
             key for key, n in draws.items()
             if n > 1 and covered[key] == self.writers[key]
@@ -5205,7 +5244,10 @@ class _Compiler:
         spellings = Counter()
         for field, total in writers.items():
             spellings[field.casefold()] += total
-        if any(spellings[key.casefold()] != count for key, count in counts.items()):
+        if any(
+            key not in self.stratified_fields and spellings[key.casefold()] != count
+            for key, count in counts.items()
+        ):
             return False
 
         # The pages may read the incoming value. A skipped or partial write

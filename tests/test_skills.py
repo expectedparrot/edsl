@@ -637,3 +637,26 @@ def test_fixed_page_slots_recipe_keeps_identical_prompts_separate(tmp_path):
         assert block["fixed_page_slots"] is True
         Path("check.py").write_text(re.search(r"```python\n(.*?)\n```", text, re.S)[1])
         runpy.run_path("check.py")
+
+
+def test_matrix_rows_recipe_pins_a_reference_row(tmp_path):
+    import re
+    import runpy
+    import shlex
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    command = "ep skills show edsl-surveys --reference references/matrix-rows.md"
+    guide = runner.invoke(app, shlex.split(command)[1:])
+    assert guide.exit_code == 0, guide.output
+    text = json.loads(guide.output)["data"]["files"][0]["content"]
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        for line in re.findall(r"^ep surveys .*", text, re.MULTILINE):
+            result = runner.invoke(app, shlex.split(line)[1:])
+            assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert command in data["randomization_guides"]
+        grid, = data["questions"]
+        assert grid["randomize_items"] is True and grid["items_to_pin"] == ["Tuesday"]
+        Path("check.py").write_text(re.search(r"```python\n(.*?)\n```", text, re.S)[1])
+        runpy.run_path("check.py")

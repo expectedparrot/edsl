@@ -169,7 +169,10 @@ def matrix_column_order(q, raw):
 
 def matrix_row_layout(q, raw):
     """Return the visible row IDs in slot order and the IDs fixed in place."""
-    if single_response_matrix(q, raw):
+    if single_response_matrix(q, raw) or (
+        q.type == "matrix_multi" and raw.get("Selector") == "Likert"
+        and raw.get("SubSelector") == "MultipleAnswer"
+    ):
         return static_row_layout(q, raw)
     return None
 

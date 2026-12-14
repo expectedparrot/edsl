@@ -419,3 +419,46 @@ def test_cli_reports_pinned_matrix_rows_after_reload(tmp_path):
     (question,) = json.loads(result.output)["data"]["questions"]
     assert question["randomize_items"]
     assert question["items_to_pin"] == ["Water"]
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_checkbox_grid_row_draw_preserves_column_values_and_answers(tmp_path, pinned):
+    from edsl.runner.question_resolution import resolve_question_data
+
+    data, raw = matrix_source()
+    raw["SubSelector"] = "MultipleAnswer"
+    if pinned:
+        raw["Randomization"] = {
+            "Type": "Advanced",
+            "Advanced": {
+                "FixedOrder": ["{~Randomized~}", "19", "{~Randomized~}"],
+                "RandomizeAll": ["8", "2"],
+            },
+        }
+    report = import_qsf(data)
+    assert not any(d.feature == "Randomization" for d in report.diagnostics)
+    path = str(tmp_path / "checkbox.ep")
+    report.survey.save(path, sync_coop=False)
+    matrix, = Survey.git.load(path, sync_coop=False).questions
+    assert matrix.question_type == "checkbox_matrix"
+    assert matrix.randomize_items and matrix.items_to_pin == (["Tea"] if pinned else [])
+    assert set(draw_row_seeds([matrix])) == {matrix.question_name}
+    seen = set()
+    for seed in range(24):
+        served = resolve_question_data(matrix.to_dict(), {}, {}, item_randomization_seed=seed)
+        assert served["question_options"] == ["Low", "High"]
+        if pinned:
+            assert served["question_items"][1] == "Tea"
+        seen.add(tuple(served["question_items"]))
+    assert len(seen) == (2 if pinned else 6)
+    response = {"Juice": ["High", "Low"], "Water": [], "Tea": ["Low"]}
+    assert matrix._validate_answer({"answer": response})["answer"] == response
+
+
+def test_checkbox_grid_with_conditional_rows_still_requires_review():
+    data, raw = matrix_source()
+    raw["SubSelector"] = "MultipleAnswer"
+    raw["Choices"]["19"]["DisplayLogic"] = {"Type": "BooleanExpression"}
+    report = import_qsf(data)
+    assert any(d.feature == "Randomization" for d in report.diagnostics)
+    assert not report.survey[0].randomize_items

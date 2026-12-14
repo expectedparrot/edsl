@@ -236,7 +236,10 @@ A question example shows one configuration. For the full list of explicitly name
 
 For a ratings grid, `ep schema show --question-type checkbox_matrix` also lists
 the related `matrix` type. Choose `matrix` for one choice per row and
-`checkbox_matrix` for multiple choices per fixed row.
+`checkbox_matrix` for multiple choices per row. Both accept
+`--param randomize_items=true` and `--param 'items_to_pin=["Tuesday"]'` when Tuesday
+is a row label. Run `ep skills show edsl-surveys --reference references/matrix-rows.md`
+for a complete example.
 
 You can also use object-creation commands directly. For example, add a question to the survey from the local example:
 

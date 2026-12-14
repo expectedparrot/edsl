@@ -88,3 +88,12 @@ Use stable respondent IDs and a persistent backend when fielding. Reusing
 an ID keeps the original reservation even when screening answers change.
 Check eligibility again before serving the review. Balance applies to
 reservations across the shared pool. Forced choices can make counts unequal.
+
+## Check assignments across separate branches
+
+Give each stratum its own allocator when each needs independent counts. If
+two branches save an assignment to the same field, use a separate computed
+question at each write. A skipped draw must forward the previous value.
+In a QSF import, inspect `fields_after_blocks` on each balanced allocation.
+Test the value read inside the page and after leaving it. Include a respondent
+who misses both draws and check that neither allocator records a write.

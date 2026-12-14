@@ -32,6 +32,18 @@ from .choices import choice_definitions, flagged, matrix_row_layout, single_resp
 from .rankings import fixed_rank_count, rank_choice_fields, shuffles_all_choices
 
 
+def ordered_matrix_items(q, raw, labels):
+    """Resolve both kinds of Likert grid by source ID before shuffling rows."""
+    layout = matrix_row_layout(q, raw)
+    if layout is None:
+        return labels, False, []
+    ordered, fixed = layout
+    by_id = dict(zip((choice.id for choice in q.choices), labels))
+    shuffle = len(ordered) - len(fixed) > 1
+    pins = [by_id[cid] for cid in ordered if cid in fixed] if shuffle else []
+    return [by_id[cid] for cid in ordered], shuffle, pins
+
+
 def display(value):
     """Keep media references and paragraph breaks when converting HTML to text."""
 
@@ -587,8 +599,11 @@ def convert_item(
         notes.append(
             "Review missing or partially answered matrix rows against source validation"
         )
+        opts, shuffle_rows, pinned = ordered_matrix_items(q, raw, opts)
         return [
             QuestionCheckboxMatrix(
+                randomize_items=shuffle_rows,
+                items_to_pin=pinned,
                 question_name=name,
                 question_text=prompt or "Select applicable options.",
                 question_items=opts,
@@ -631,16 +646,7 @@ def convert_item(
         if stable_matrix_rows:
             opts = [f"row_{choice.id}" for choice in q.choices]
             item_labels = {key: display(c.text) for key, c in zip(opts, q.choices)}
-        layout = matrix_row_layout(q, raw)
-        pinned = []
-        shuffle_rows = False
-        if layout is not None:
-            ordered, fixed = layout
-            row_labels = dict(zip((choice.id for choice in q.choices), opts))
-            opts = [row_labels[cid] for cid in ordered]
-            shuffle_rows = len(ordered) - len(fixed) > 1
-            if shuffle_rows:
-                pinned = [row_labels[cid] for cid in ordered if cid in fixed]
+        opts, shuffle_rows, pinned = ordered_matrix_items(q, raw, opts)
         return [
             QuestionMatrix(
                 question_name=name,

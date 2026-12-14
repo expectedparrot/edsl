@@ -165,6 +165,8 @@ class QuestionCheckboxMatrix(QuestionBase):
         answering_instructions: Optional[str] = None,
         question_presentation: Optional[str] = None,
         permissive: bool = False,
+        randomize_items: bool = False,
+        items_to_pin: Optional[List[str]] = None,
     ):
         self.question_name = question_name
         self.question_text = question_text
@@ -188,6 +190,29 @@ class QuestionCheckboxMatrix(QuestionBase):
         self.answering_instructions = answering_instructions
         self.question_presentation = question_presentation
         self.permissive = permissive
+        if not isinstance(randomize_items, bool):
+            raise QuestionCreationValidationError("randomize_items must be a boolean")
+        if randomize_items:
+            self._randomize_items = True
+        if items_to_pin is not None:
+            if (
+                not isinstance(items_to_pin, list)
+                or any(item not in question_items for item in items_to_pin)
+                or len(set(items_to_pin)) != len(items_to_pin)
+            ):
+                raise QuestionCreationValidationError("Pin each matrix row by its unique label")
+            if items_to_pin:
+                self._items_to_pin = list(items_to_pin)
+
+    @property
+    def randomize_items(self) -> bool:
+        """Shuffle row positions while keeping answers keyed by row label."""
+        return getattr(self, "_randomize_items", False)
+
+    @property
+    def items_to_pin(self) -> List[str]:
+        """Labels that stay at their authored positions."""
+        return getattr(self, "_items_to_pin", [])
 
     def create_response_model(self) -> Type[BaseModel]:
         return create_checkbox_matrix_response(

@@ -1366,3 +1366,69 @@ def test_skipped_pick_one_draw_preserves_initial_field_after_reload(tmp_path, ev
             for name in (initial["fields"]["code"], pick["fields"]["code"])
         })
         assert rendered.question_text == f"After {value}"
+
+
+@pytest.mark.parametrize("trailing", [False, True])
+def test_ordered_arm_draws_forward_only_the_reached_stratum(tmp_path, trailing):
+    from edsl import Scenario
+
+    data, groups = field_and_block_source(False)
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if trailing:
+        for group in groups:
+            group["Flow"].reverse()
+    second = deepcopy(flow[1]["Flow"][0])
+    second["FlowID"] = "FL_second"
+    for i, arm in enumerate(second["Flow"]):
+        arm["FlowID"] += "_second"
+        for step in arm["Flow"]:
+            step["FlowID"] += "_second"
+            if step["Type"] == "EmbeddedData":
+                step["EmbeddedData"][0]["Value"] = f"B{i}"
+    flow.insert(2, branch("QIDgender", 2, [second], "FL_other"))
+    end = next(e["Payload"] for e in data["SurveyElements"]
+               if e.get("PrimaryAttribute") == "QIDend")
+    end["QuestionText"] = "Final ${e://Field/code}"
+    report = import_qsf(data, allocation_scope="repeated_pages")
+    assert not report.diagnostics
+    first, last = [a for a in report.assignments if a.get("kind") == "balanced_allocation"]
+    assert first["fields"]["code"] != last["fields"]["code"]
+    path = str(tmp_path / "ordered_draws.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    assert last["fields"]["code"] + ".answer" in survey["end"].question_text
+    profiles = [(str(i), gender, None) for i, gender in enumerate(
+        ["Woman", "Woman", "Man", "Man", "Nonbinary"]
+    )]
+    rows = run(survey.by(Scenario({"code": "incoming"})), profiles)
+    totals = Counter()
+    for row in rows:
+        a = row.answer.get(first["question"])
+        b = row.answer.get(last["question"])
+        assert (a is not None) == (row.answer["gender"] == "Woman")
+        assert (b is not None) == (row.answer["gender"] == "Man")
+        expected = {"0": "01", "1": "02", None: "incoming"}[a]
+        assert row.answer[first["fields"]["code"]] == expected
+        assert row.answer[last["fields"]["code"]] == (expected if b is None else "B" + b)
+        totals[a, b] += 1
+    assert totals == {("0", None): 1, ("1", None): 1, (None, "0"): 1,
+                      (None, "1"): 1, (None, None): 1}
+
+
+@pytest.mark.parametrize("value", [True, "False", "unknown"])
+def test_literal_display_expression_is_checked_like_a_branch(value):
+    data = source()
+    end = next(e["Payload"] for e in data["SurveyElements"]
+               if e.get("PrimaryAttribute") == "QIDend")
+    end["DisplayLogic"] = {
+        "Type": "BooleanExpression", "inPage": False,
+        "0": {"Type": "If", "0": {"Type": "Expression", "LogicType": "BooleanValue",
+                                   "Value": value}},
+    }
+    report = import_qsf(data, allocation_scope="literal_display")
+    if value == "unknown":
+        assert any(d.feature == "DisplayLogic" for d in report.diagnostics)
+        return
+    assert not report.diagnostics
+    row, = run(Survey.from_dict(report.survey.to_dict()), [("r", "Woman", None)])
+    assert bool(row.answer.get("end")) == (value is True)

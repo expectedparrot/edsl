@@ -144,6 +144,12 @@ satisfaction = QuestionLinearScale(
 ratings = Survey([service, satisfaction]).randomize_scale_direction("satisfaction")
 ```
 
+For several selections per row, use `QuestionCheckboxMatrix` with the same
+`randomize_items` and `items_to_pin` settings. Each answer maps a unique row
+label to a list of selections. The displayed row order can change without
+changing those keys or the order of the columns. Coopr replays the row order
+when a respondent returns to the same attempt.
+
 The matrix leaves “Overall experience” in its original row. On the scale, a saved answer of `5` always means “Very satisfied”, even when it appeared first. The runner makes a 50/50 forward/reverse draw for each configured scale and shares it across models for the same agent, scenario, and iteration. Small samples can be uneven. Choose either direction reversal or ordinary choice shuffling for a given scale.
 
 ## Ask a subset of questions
@@ -376,6 +382,7 @@ received a reservation and which questions they actually saw.
 
 | Research brief | Example to build and check |
 | --- | --- |
+| Shuffle days in an activity grid and keep Tuesday second | `ep skills show edsl-surveys --reference references/matrix-rows.md` |
 | Show two topics and sample drinks only inside the products topic | `ep skills show edsl-surveys --reference references/nested-randomizers.md` |
 | Balance both draws across respondents | `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` |
 | Balance reviews only among services each shopper used | `ep skills show edsl-shared-state --reference references/eligible-randomizers.md` |
