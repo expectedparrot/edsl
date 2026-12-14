@@ -243,3 +243,54 @@ def test_incomplete_inventory_or_ambiguous_reference_stays_under_review(case):
     report = import_qsf(data)
     assert not report.inactive_branch_sources
     assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+def _repeated_message(operator):
+    from tests.surveys.test_qsf_native_randomization import instrument, randomizer
+
+    data = instrument(groups=[("notice",), ("other",), ("follow",), ("finish",)])
+    elements = data["SurveyElements"]
+    elements[0]["Payload"].update(QuestionType="DB", Selector="TB")
+    flow = elements[-1]["Payload"]["Flow"]
+    first, other, follow, finish = flow
+    again = dict(first, FlowID="FL_repeat")
+    flow[:] = [
+        randomizer([first, other, again], SubSet=1),
+        {
+            "Type": "Branch", "FlowID": "FL_seen",
+            "BranchLogic": {
+                "Type": "BooleanExpression",
+                "0": {"Type": "If", "0": displayed("QIDnotice", operator)},
+            },
+            "Flow": [follow],
+        },
+        finish,
+    ]
+    return data
+
+
+@pytest.mark.parametrize("operator", ["Displayed", "NotDisplayed"])
+def test_message_display_checks_the_visit_selected_by_a_draw(operator):
+    report = import_qsf(_repeated_message(operator))
+    assert {d.feature for d in report.diagnostics} == {"StimulusContext"}
+    survey = Survey.from_dict(report.survey.to_dict())
+    (draw,) = report.assignments
+    names = [r["edsl_names"][0] for r in report.questions if r["qid"] == "QIDnotice"]
+    assert len(set(names)) == 2
+    for value, source in [(0.1, names[0]), (0.5, "other"), (0.9, names[1])]:
+        session = survey.start_session()
+        session.answer(draw["draw"], value)
+        session.forward()
+        assert session.current_name == source
+        seen = source != "other"
+        session.answer(source, "continued" if seen else "ok")
+        session.forward()
+        assert session.current_name == ("follow" if seen == (operator == "Displayed") else "finish")
+
+
+def test_an_unvisited_later_copy_cannot_supply_a_message_answer():
+    data = _repeated_message("Displayed")
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow.append(dict(flow[0]["Flow"][0], FlowID="FL_later"))
+    report = import_qsf(data)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)

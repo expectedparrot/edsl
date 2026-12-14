@@ -49,6 +49,12 @@ piped message templates require separate handling.
 ### Recorded screening outcomes
 
 For a supported ending with a `Screened` or `QuotaMet` response flag,
+For a message repeated across randomized arms, a later flow branch with
+`Displayed` checks whether any visit recorded `continued`. `NotDisplayed`
+requires that none did. This mapping requires a native message for every
+placement and the branch must follow them all. It does not infer exposure
+from a blank answer to a response question.
+
 Check `report.inactive_branch_sources` before launch. A positive `Selected`
 or `Displayed` test cannot match a question with no placement anywhere in
 a self-contained survey flow. This can happen after removing a screener.

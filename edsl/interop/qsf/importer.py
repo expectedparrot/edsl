@@ -768,6 +768,7 @@ class _Compiler:
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
         self.fixed_visits = ordered_flow_blocks(parsed.flow, include_repeated=True)
         self.message_visits = defaultdict(list)
+        self.submitted_messages = defaultdict(list)
         self.prior_choice_pages = {}
         self.active_answer_branch = None
         self.branch_answers = {}
@@ -1512,6 +1513,20 @@ class _Compiler:
             if qid in self.round_exposures and question_exposure(test, self.questions):
                 seen = self.round_exposures[qid]
                 return seen if operator == "Displayed" else f"not ({seen})"
+            # A message has a deterministic response on each served visit.
+            # An unqualified flow test asks whether any visit was displayed.
+            # Require a binding for every placement, including sampled arms.
+            visits = self.submitted_messages.get(qid)
+            if (
+                flow_branch and visits and len(visits) > 1
+                and len(visits) == self.question_placements[qid] == self.referenced[qid]
+                and question_exposure(test, self.questions)
+            ):
+                seen = " or ".join(
+                    "{{ " + name + ".answer if " + name + " else 'None' }} == 'continued'"
+                    for name in visits
+                )
+                return f"({seen})" if operator == "Displayed" else f"not ({seen})"
             source = self.flow_exposures.get(qid)
             # A later reuse cannot affect a decision made after the first
             # placement. Once two placements have run the locator is ambiguous.
@@ -4936,6 +4951,11 @@ class _Compiler:
             ):
                 for qid, answer in rows.items():
                     items = answer[1]
+                    if (
+                        self.question_placements[qid] > 1 and qid not in eligibility
+                        and len(items) == 1 and items[0].question_type == "survey_message"
+                    ):
+                        self.submitted_messages[qid].append(items[0].question_name)
                     if (
                         self.question_placements[qid] == self.referenced[qid] == 1
                         and len(items) == 1
