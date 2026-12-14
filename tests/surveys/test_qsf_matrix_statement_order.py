@@ -53,7 +53,7 @@ def test_explicit_fixed_and_unsupported_policy(edit):
     if edit == "advanced":
         q["Randomization"].update(Type="None", Advanced={"FixedOrder": ["8"]})
     if edit == "scale":
-        q["AnswerRandomization"] = {"Type": "All"}
+        q["AnswerRandomization"] = {"Type": "Advanced", "Advanced": {"FixedOrder": ["1"]}}
     if edit == "conditional":
         q["Choices"]["8"]["DisplayLogic"] = {"custom": "condition"}
     original = deepcopy(data)
@@ -334,4 +334,40 @@ def test_consistency_flag_on_inactive_scale_does_not_disable_statement_shuffle()
     matrix = Survey.from_dict(report.survey.to_dict()).questions[0]
     assert matrix.randomize_items and matrix.question_options == ["Low", "High"]
     raw["AnswerRandomization"]["Type"] = "ScaleReversal"
-    assert any(d.feature == "Randomization" for d in import_qsf(data).diagnostics)
+    survey = import_qsf(data).as_survey(strict=True)
+    assert survey.scale_direction_randomization["questions"] == [matrix.question_name]
+    assert survey.questions[0].randomize_items
+
+
+@pytest.mark.parametrize("row_draw", [True, False])
+def test_draw_answer_columns_independently_of_statement_slots(row_draw, monkeypatch):
+    from edsl.surveys.option_draw import draw_option_permutations, replay_option_draw
+
+    data, raw = pinned_matrix_source()
+    if not row_draw:
+        del raw["Randomization"]
+    raw["AnswerRandomization"] = {"Type": "All", "Advanced": None, "TotalRandSubset": ""}
+    survey = Survey.from_dict(import_qsf(data).as_survey(strict=True).to_dict())
+    matrix, = survey.questions
+    assert matrix.randomize_items is row_draw
+    assert (matrix.items_to_pin or []) == (["Water"] if row_draw else [])
+    assert survey.questions_to_randomize == [matrix.question_name]
+    assert survey.scale_direction_randomization is None
+    draws = set()
+    rng = random.Random(42)
+    monkeypatch.setattr(random, "getrandbits", rng.getrandbits)
+    for _ in range(10):
+        token, order = draw_option_permutations(survey.questions, survey.questions_to_randomize)[matrix.question_name]
+        assert order == replay_option_draw(matrix.question_name, ["Low", "High"], {"seed": token, "pin_options": []})
+        draws.add(tuple(order))
+    assert draws == {("High", "Low"), ("Low", "High")}
+
+
+def test_coupled_column_reversal_does_not_become_independent_draws():
+    data, raw = matrix_source()
+    raw["AnswerRandomization"] = {"Type": "ScaleReversal", "ConsistentScaleReversal": True}
+    other = dict(raw, QuestionID="QID_copy", DataExportTag="other")
+    data["SurveyElements"].append(dict(Element="SQ", PrimaryAttribute="QID_copy", Payload=other))
+    result = import_qsf(data)
+    assert result.survey.scale_direction_randomization is None
+    assert any(d.feature == "AnswerRandomization" for d in result.diagnostics)

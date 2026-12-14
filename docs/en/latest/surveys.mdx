@@ -197,6 +197,15 @@ The Humanize `balanced` scenario method draws each row once per randomized cycle
 
 To keep unused source definitions for analysis, call `import_qsf(path, include_archived_questions=True)` or pass `--include-archived-questions` to `ep surveys import-qsf`. The live survey still follows its source flow. The report's `archived_questions.survey` is a separate EDSL question bank that you can save as its own `.ep` file. Its crosswalk records the original question ID, export tag, native names, and locations in unused blocks or trash. An unplaced definition has no block ID. The CLI includes this bank and its conversion findings under `archived_questions` in the JSON report. Supported archived CAPTCHA steps have their own `archived_questions.humanize_schema`. Use that companion when publishing the archive on its own. An archived page timer still needs a known page placement.
 
+For a Likert matrix with one answer per row, distinguish statement order
+from answer column order. Set `randomize_items=True` on `QuestionMatrix`
+to shuffle rows. Put the question name in the survey’s `questions_to_randomize` list
+for a full column shuffle, or call `survey.randomize_scale_direction(name)`
+to keep the answer scale intact and draw forward or reverse. A row draw can
+accompany either column policy. Check that each saved response still names
+the original row and answer. Coupled reversals across questions and matrices
+with position-specific cell text need separate handling.
+
 When a follow-up depends on whether a text box was displayed, test both
 arms with an empty answer. A single text box in a randomized block can
 retain inactive choice labels in the QSF. For a whole-input display test

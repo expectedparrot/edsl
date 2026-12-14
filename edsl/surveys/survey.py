@@ -3117,12 +3117,12 @@ class Survey(Base):
         non_scales = [
             name
             for name in names
-            if getattr(question_by_name[name], "question_type", None)
-            != "linear_scale"
+            if getattr(question_by_name[name], "question_type", None) not in ("linear_scale", "matrix")
+            or getattr(question_by_name[name], "cell_labels", None) is not None
         ]
         if non_scales:
             raise SurveyError(
-                "Scale-direction randomization only supports QuestionLinearScale; "
+                "Scale-direction randomization only supports QuestionLinearScale or QuestionMatrix without cell labels; "
                 f"unsupported question(s): {non_scales}."
             )
         conflicts = set(names).intersection(self.questions_to_randomize or [])
@@ -3139,7 +3139,7 @@ class Survey(Base):
                 )
 
     def randomize_scale_direction(self, *question_names) -> "Survey":
-        """Randomize a linear scale between its declared and reversed order.
+        """Randomize the direction of a linear scale or a matrix's answer columns.
 
         One direction is assigned per agent/scenario/iteration and shared across
         model variants. V1 uses independent draws and promises no exact balance.

@@ -146,6 +146,25 @@ def drag_drop_matrix_settings(raw):
     }
 
 
+def matrix_column_order(q, raw):
+    """A static Likert scale can draw columns independently from its rows."""
+    scale = _row_policy(raw.get("AnswerRandomization"))
+    if (
+        raw.get("QuestionType") != "Matrix" or raw.get("Selector") != "Likert"
+        or raw.get("SubSelector") != "SingleAnswer" or q.type != "matrix_single"
+        or not isinstance(scale, dict) or scale.get("Type") not in ("All", "ScaleReversal")
+        or scale.get("ConsistentScaleReversal") not in (None, True, "true")
+        or not simple_order({k: v for k, v in scale.items() if k != "ConsistentScaleReversal"}, scale["Type"])
+        or any(raw.get(k) for k in ("DynamicAnswers", "DynamicAnswersData", "AnswerDisplayLogic"))
+        or len(q.scale) < 2 or not isinstance(raw.get("Answers"), dict)
+        or set(raw["Answers"]) != {c.id for c in q.scale}
+        or any(not isinstance(c, dict) or set(c) != {"Display"} for c in raw["Answers"].values())
+        or any(token in str(c.text) for c in q.scale for token in ("${", "{{", "{%", "{#"))
+    ):
+        return None
+    return scale["Type"]
+
+
 def matrix_row_layout(q, raw):
     """Return the visible row IDs in slot order and the IDs fixed in place."""
     if single_response_matrix(q, raw):
@@ -189,7 +208,8 @@ def static_row_layout(q, raw, *, allow_write_in=False):
     ):
         return None
     scale = _row_policy(raw.get("AnswerRandomization"))
-    if scale and scale != {"TotalRandSubset": ""} and not simple_order(scale, "None"):
+    if (scale and scale != {"TotalRandSubset": ""} and not simple_order(scale, "None")
+            and not matrix_column_order(q, raw)):
         return None
     ids = [choice.id for choice in q.choices]
     if len(set(ids)) != len(ids):

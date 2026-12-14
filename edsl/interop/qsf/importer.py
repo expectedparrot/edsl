@@ -56,6 +56,7 @@ from .choices import (
     drag_drop_matrix_settings,
     effective_choice_order,
     inactive_choice_order,
+    matrix_column_order,
     matrix_row_layout,
     simple_choice_draw,
     selected_choice_source,
@@ -778,6 +779,13 @@ class _Compiler:
         self.message_css = {}
         self.pinned_options = {}
         self.shuffled_questions = []
+        self.reversed_scales = []
+        self.shared_reversals = sum(
+            1 for definition in self.raw.values() for key in ("Randomization", "AnswerRandomization")
+            if isinstance((policy := definition.get(key)), dict)
+            and policy.get("Type") == "ScaleReversal"
+            and policy.get("ConsistentScaleReversal") in (True, "true")
+        )
         self.names = set()
         self.rules = []
         self.occurrences = []
@@ -911,6 +919,8 @@ class _Compiler:
             questions_to_randomize=self.shuffled_questions,
             options_to_pin=self.pinned_options,
         )
+        if self.reversed_scales:
+            survey.randomize_scale_direction(*self.reversed_scales)
         for name, guard in self.rules:
             survey.add_skip_rule(name, guard)
         for name, invalid in self.allocation_gates:
@@ -1301,6 +1311,8 @@ class _Compiler:
                 }
             )
         bank = survey_class(self.items, questions_to_randomize=self.shuffled_questions, options_to_pin=self.pinned_options)
+        if self.reversed_scales:
+            bank.randomize_scale_direction(*self.reversed_scales)
         self.attach_graphics()
         return QSFArchivedQuestions(
             bank,
@@ -5855,6 +5867,20 @@ class _Compiler:
             else:
                 self.message_prompts[name] = nodes
                 self.message_css[name] = css
+        columns = raw.get("AnswerRandomization")
+        if raw.get("QuestionType") == "Matrix" and columns and columns != {"TotalRandSubset": ""}:
+            mode = matrix_column_order(q, raw)
+            if len(items) != 1 or items[0].question_type != "matrix":
+                mode = None
+            if mode == "All":
+                self.shuffled_questions.append(items[0].question_name)
+            elif mode == "ScaleReversal" and (
+                columns.get("ConsistentScaleReversal") not in (True, "true")
+                or (self.shared_reversals == 1 and self.question_placements[q.id] <= 1)
+            ):
+                self.reversed_scales.append(items[0].question_name)
+            else:
+                self.report(q.id, "AnswerRandomization", "matrix column order requires review")
         reminder = response_reminder(q.validation.raw) if q.validation else None
         if raw.get("QuestionType") == "SBS" and len(raw.get("AdditionalQuestions") or {}) == 1:
             column = next(iter(raw["AdditionalQuestions"].values()))

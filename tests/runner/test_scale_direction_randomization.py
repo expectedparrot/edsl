@@ -270,3 +270,27 @@ def test_cli_sets_and_clears_scale_direction_policy(tmp_path):
         ).scale_direction_randomization
         is None
     )
+
+
+def test_reverse_matrix_columns_preserves_row_answers(monkeypatch):
+    from edsl import QuestionMatrix
+
+    monkeypatch.setattr(random, "getrandbits", lambda bits: 0)
+    prompts = []
+
+    def answer(user_prompt, system_prompt, files_list):
+        prompts.append(user_prompt)
+        return json.dumps({"Tea": "Low", "Coffee": "High"})
+
+    attrs = dict(question_name="rating", question_text="Rate both drinks.",
+                 question_items=["Tea", "Coffee"], question_options=["Low", "Medium", "High"])
+    survey = Survey([QuestionMatrix(**attrs, randomize_items=True)]).randomize_scale_direction("rating")
+    result = Survey.from_dict(survey.to_dict()).by(Model("test", func=answer)).run(
+        disable_remote_inference=True, disable_remote_cache=True, cache=False, stop_on_exception=True,
+    )
+    assert prompts[0].index("High") < prompts[0].index("Medium") < prompts[0].index("Low")
+    assert result.select("question_options.rating").to_list() == [["High", "Medium", "Low"]]
+    assert result.select("answer.rating").to_list() == [{"Tea": "Low", "Coffee": "High"}]
+    labels = {"Tea": ["a", "b", "c"], "Coffee": ["d", "e", "f"]}
+    with pytest.raises(SurveyError, match="cell labels"):
+        Survey([QuestionMatrix(**attrs, cell_labels=labels)]).randomize_scale_direction("rating")

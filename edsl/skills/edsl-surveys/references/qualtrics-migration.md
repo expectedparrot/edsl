@@ -181,6 +181,15 @@ surrounding stimulus, scale captions and initial position in group mode.
 For graphic scales, inspect the exported ticks. An eleven-tick thermometer
 or dial maps to a numerical question from 0 through 10 with whole-number
 responses. Test an untouched optional item, an explicit zero and a ten.
+For a Likert matrix with one answer per row, distinguish statement order
+from answer column order. Set `randomize_items=True` on `QuestionMatrix`
+to shuffle rows. Put the question name in the survey’s `questions_to_randomize` list
+for a full column shuffle, or call `survey.randomize_scale_direction(name)`
+to keep the answer scale intact and draw forward or reverse. A row draw can
+accompany either column policy. Check that each saved response still names
+the original row and answer. Coupled reversals across questions and matrices
+with position-specific cell text need separate handling.
+
 When a follow-up depends on whether a text box was displayed, test both
 arms with an empty answer. A single text box in a randomized block can
 retain inactive choice labels in the QSF. For a whole-input display test

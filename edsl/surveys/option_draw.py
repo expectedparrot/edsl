@@ -10,7 +10,7 @@ draw or record that order differently. Four kinds of draw:
   ``{"from", "add"}`` list), and any question with ``option_sample_size``, gets
   a seed up front (``draw_deferred_options``). Once its options are resolved,
   ``replay_option_draw`` shuffles or samples them from that seed.
-- A linear scale in the scale-direction policy is shown forward or reversed
+- A linear scale or matrix answer scale is shown forward or reversed
   (``draw_scale_directions``), each from its own seed; ``scale_direction``
   gives the direction a seed draws, and ``present_scale`` puts the options in it.
 - A matrix with ``randomize_items`` gets a seed up front (``draw_row_seeds``).
