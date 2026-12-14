@@ -248,6 +248,31 @@ def test_invalid_archives_are_atomic(exported, tmp_path):
     ]
 
 
+def test_upload_keeps_good_interviews(exported):
+    from edsl.surveys.offline.archive import check_upload
+
+    spec = read_html(exported[0])[1]
+    data = collection({key: spec[key] for key in ("survey_id", "survey_version")})
+    good = data["sessions"][0]
+    bad = [dict(deepcopy(good), session_id=str(uuid4())) for _ in range(3)]
+    bad[0]["completed_at"] = "2000-01-01T00:00:00.000Z"
+    bad[1]["answers"] = {"consent": "private words"}
+    bad[2]["started_at"] = "private words"
+    data.update(sessions=[*bad, good], session_count=4)
+    accepted, rejected = check_upload(data, spec)
+    assert [s.session_id for s in accepted] == [good["session_id"]]
+    assert [r["session_id"] for r in rejected] == [s["session_id"] for s in bad]
+    assert "private words" not in json.dumps(rejected)
+    for change in (
+        {"session_count": 3},
+        {"survey_version": "f" * 64},
+        {"sessions": [good, good], "session_count": 2},
+        {"sessions": [{}], "session_count": 1},
+    ):
+        with pytest.raises(ValueError):
+            check_upload({**data, **change}, spec)
+
+
 def test_compatibility_snapshot_and_script_escaping(tmp_path):
     from edsl import QuestionInterview
     from edsl.surveys.offline.snapshot import snapshot
@@ -686,6 +711,63 @@ def test_browser_crash_recovery(exported, tmp_path, offline_chrome):
     context.close()
 
 
+def test_damaged_interview_and_backward_clock(exported, tmp_path, offline_chrome):
+    html, _ = exported
+    chromium, channel = offline_chrome
+    with chromium.launch(channel=channel) as browser:
+        page = browser.new_context(offline=True).new_page()
+        page.goto(html.as_uri())
+        page.get_by_label("Fieldworker ID").fill("FW")
+
+        def interview():
+            page.get_by_role("button", name="Start new interview", exact=True).click()
+            page.get_by_text("No", exact=True).click()
+            page.get_by_text("Next", exact=True).click()
+
+        def saved():
+            return json.loads(
+                page.evaluate("localStorage.getItem(localStorage.key(0))")
+            )
+
+        page.get_by_role("button", name="Start new interview", exact=True).click()
+        page.get_by_text("No", exact=True).click()
+        page.evaluate(
+            """() => { const real = Date; window.Date = class extends real {
+            constructor(...a) { a.length ? super(...a) : super(real.now() - 3600000); }
+        }; }"""
+        )
+        page.get_by_text("Next", exact=True).click()
+        page.reload()
+        page.get_by_text("1 total · 1 completed", exact=False).wait_for()
+        clock = saved()["archive"]["sessions"][0]
+        assert clock["completed_at"] == clock["started_at"]
+
+        interview()
+        record = saved()
+        bad = record["archive"]["sessions"][0]
+        bad["completed_at"] = "2000-01-01T00:00:00.000Z"
+        page.evaluate(
+            "raw => localStorage.setItem(localStorage.key(0), raw)", json.dumps(record)
+        )
+        page.reload()
+        page.get_by_text("1 damaged interview(s)", exact=False).wait_for()
+        assert "1 total · 1 completed" in page.locator("#collection").inner_text()
+        # Saving new work keeps the damaged one, across another reload too.
+        interview()
+        assert saved()["damaged"] == [bad]
+        page.reload()
+        page.get_by_text("2 total · 2 completed", exact=False).wait_for()
+        assert saved()["damaged"] == [bad]
+        with page.expect_download() as download:
+            page.get_by_role("button", name="Export damaged interviews (1)").click()
+        output = tmp_path / "damaged.json"
+        download.value.save_as(output)
+        assert json.loads(output.read_text()) == [bad]
+        page.once("dialog", lambda d: d.accept())
+        page.get_by_text("Clear local collection", exact=True).click()
+        assert page.locator("#export-damaged").is_hidden()
+
+
 def test_browser_storage_denied_or_corrupt(exported, offline_chrome):
     html, _ = exported
     chromium, channel = offline_chrome
@@ -848,6 +930,7 @@ def test_dashboard_sync_receipts_and_file_fallback(
             "imported": [],
             "duplicates": [],
             "conflicts": [],
+            "rejected": [],
         }
         if len(uploads) == 1:
             return route.abort("connectionreset")
@@ -856,6 +939,8 @@ def test_dashboard_sync_receipts_and_file_fallback(
             receipt["imported"] = ids[:1]
         elif len(uploads) == 3:
             receipt.update(duplicates=ids[:1], conflicts=ids[1:])
+        elif len(uploads) == 4:
+            receipt["rejected"] = [{"session_id": ids[0], "reason": "Bad clock."}]
         else:
             receipt["imported"] = ids
         route.fulfill(json=receipt, headers=cors)
@@ -913,12 +998,19 @@ def test_dashboard_sync_receipts_and_file_fallback(
             "1 synced · 1 completed awaiting sync"
         )
         send.click()
+        expect(page.locator("#sync-result")).to_contain_text(
+            f"Not accepted: {second['session_id']} (Bad clock.)"
+        )
+        expect(page.locator("#sync-count")).to_have_text(
+            "1 synced · 1 completed awaiting sync"
+        )
+        send.click()
         expect(page.locator("#sync-count")).to_have_text(
             "2 synced · 0 completed awaiting sync"
         )
         assert uploads == [[first["session_id"], second["session_id"]]] * 3 + [
             [second["session_id"]]
-        ]
+        ] * 2
         assert code not in page.evaluate("JSON.stringify(localStorage)")
         with page.expect_download() as downloaded:
             page.locator("#archive").click()

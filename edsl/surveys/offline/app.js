@@ -7,6 +7,8 @@
   const identity = {survey_id: spec.survey_id, survey_version: spec.survey_version};
   const sessions = new Map();
   const acknowledged = new Set();
+  // Saved interviews that no longer pass validation. Kept so that saving can't erase them.
+  let damaged = [];
   let dirty = false;
   // A replaced fieldworker link changes the page's address but not its sync address,
   // so hosted pages save under the latter to find the same interviews again.
@@ -95,7 +97,9 @@
     session.draft = null;
     if (session.current_question === null) {
       session.status = "completed";
-      session.completed_at = now();
+      // The device clock can move back during an interview.
+      const time = now();
+      session.completed_at = time < session.started_at ? session.started_at : time;
     }
   }
   function start() {
@@ -434,6 +438,11 @@
     download(rows.map(row => row.map(csvCell).join(",")).join("\r\n") + "\r\n", "_responses.csv", "text/csv;charset=utf-8");
     tell("CSV download requested for " + (rows.length - 1) + " completed interviews.");
   };
+  function showDamaged() {
+    el("export-damaged").hidden = !damaged.length;
+    el("export-damaged").textContent = "Export damaged interviews (" + damaged.length + ")";
+  }
+  el("export-damaged").onclick = () => download(JSON.stringify(damaged, null, 2), "_damaged.json", "application/json");
   el("title").textContent = spec.title;
   document.title = spec.title + " · Offline Survey";
   el("question-count").textContent = names.length;
@@ -452,7 +461,7 @@
     if (!recoveryStorage) return;
     try {
       recoveryStorage.setItem(recoveryKey, JSON.stringify({archive: archiveData(), verified: !dirty,
-        sync_endpoint: el("sync-panel").dataset.endpoint, synced: [...acknowledged]}));
+        sync_endpoint: el("sync-panel").dataset.endpoint, synced: [...acknowledged], damaged}));
       el("clear-local").hidden = false;
       recoveryStatus("Current collection saved in this browser.");
     } catch {
@@ -467,10 +476,17 @@
       const raw = storage.getItem(recoveryKey);
       if (raw !== null) {
         el("clear-local").hidden = false;
-        const {archive, verified, synced, sync_endpoint} = JSON.parse(raw);
-        validateArchive(archive);
-        expect(typeof verified === "boolean" && new Set(archive.sessions.map(s => s.session_id)).size === archive.session_count, "Invalid recovery record.");
-        for (const s of archive.sessions) sessions.set(s.session_id, s);
+        const {archive, verified, synced, sync_endpoint, damaged: setAside = []} = JSON.parse(raw);
+        validateArchive({...archive, sessions: [], session_count: 0});
+        expect(typeof verified === "boolean" && Array.isArray(setAside) &&
+          new Set(archive.sessions.map(s => s?.session_id)).size === archive.session_count, "Invalid recovery record.");
+        for (const s of [...archive.sessions, ...setAside]) {
+          try {
+            validateArchive({...archive, sessions: [s], session_count: 1});
+            expect(!sessions.has(s.session_id), "Repeated session ID.");
+            sessions.set(s.session_id, s);
+          } catch { damaged.push(s); }
+        }
         if (Array.isArray(synced) && sync_endpoint === el("sync-panel").dataset.endpoint) {
           for (const id of synced) if (sessions.get(id)?.status === "completed") acknowledged.add(id);
         }
@@ -478,6 +494,9 @@
         dirty = !verified;
         if (verified) backupStatus("This collection matches your last verified JSON backup.");
         message = "Recovered the local collection. Select Resume to continue an unfinished interview.";
+        if (damaged.length) message += "\n" + damaged.length + " damaged interview(s) could not be opened. They are still saved on this device. " +
+          "Export them under Fieldwork files and send the file to the researcher.";
+        showDamaged();
       }
       if (el("offline-readiness")) {
         const probe = recoveryKey + ":probe";
@@ -507,6 +526,8 @@
     }
     sessions.clear();
     acknowledged.clear();
+    damaged = [];
+    showDamaged();
     el("sync-result").textContent = "";
     el("worker").value = "";
     el("clear-local").hidden = true;

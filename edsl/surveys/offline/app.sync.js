@@ -54,13 +54,15 @@ function setupOfflineSync({sessions, acknowledged, archiveData, saveRecovery}) {
       if (!Array.isArray(data[key]) || !data[key].every(id => remaining.delete(id)))
         throw Error("The receipt contains unexpected or repeated session IDs.");
     }
+    if (!Array.isArray(data.rejected) || !data.rejected.every(r => typeof r?.reason === "string" && remaining.delete(r.session_id)))
+      throw Error("The receipt contains unexpected or repeated session IDs.");
     if (remaining.size) throw Error("The receipt is missing session IDs.");
   }
   async function send() {
     if (el("sync-send").disabled) return;
     const queue = pending();
     sending = true;
-    const conflicts = [];
+    const conflicts = [], rejected = [];
     let retryProbe = false;
     el("sync-result").textContent = "Sending completed interviews…";
     refresh();
@@ -81,6 +83,7 @@ function setupOfflineSync({sessions, acknowledged, archiveData, saveRecovery}) {
         validateReceipt(receipt, archive);
         for (const id of [...receipt.imported, ...receipt.duplicates]) acknowledged.add(id);
         conflicts.push(...receipt.conflicts);
+        rejected.push(...receipt.rejected);
         saveRecovery();
         refresh();
       }
@@ -90,6 +93,9 @@ function setupOfflineSync({sessions, acknowledged, archiveData, saveRecovery}) {
       retryProbe = true;
     } finally {
       if (conflicts.length) el("sync-result").textContent += " Review conflicting session IDs: " + conflicts.join(", ");
+      if (rejected.length) el("sync-result").textContent += " Not accepted: " +
+        rejected.map(r => r.session_id + " (" + r.reason + ")").join(", ") +
+        ". These stay on this device. Export a session archive and send it to the researcher.";
       sending = false;
       refresh();
       if (retryProbe || !navigator.onLine) {

@@ -9,6 +9,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    TypeAdapter,
     ValidationError,
     field_validator,
     JsonValue,
@@ -215,6 +216,44 @@ def validate_archive(archive, spec):
             check_session(session, spec)
         except ValueError as exc:
             raise ValueError(f"Session {session.session_id}: {exc}") from exc
+
+
+def check_upload(data, spec):
+    """Check a sync upload one session at a time, so a bad one can't block the rest.
+
+    Return the valid sessions, and a session_id and reason for each of the others. Raise
+    ValueError if the upload itself is wrong or its sessions can't be told apart.
+    """
+    records = data["sessions"]
+    if data.get("session_count") != len(records):
+        raise ValueError("Archive session count differs from its contents.")
+    header = Archive.model_validate({**data, "sessions": [], "session_count": 0})
+    validate_archive(header, spec)
+    ids = [r.get("session_id") if isinstance(r, dict) else None for r in records]
+    TypeAdapter(list[SessionID]).validate_python(ids, strict=True)
+    if len(set(ids)) != len(ids):
+        raise ValueError("Archive repeats a session ID.")
+    accepted, rejected = [], []
+    for session_id, record in zip(ids, records):
+        try:
+            session = Session.model_validate(record)
+            if session.status != "completed":
+                raise ValueError("The interview isn't complete.")
+            check_session(session, spec)
+        except ValidationError as exc:
+            # Name the field only. The value may be a respondent's answer.
+            issue = exc.errors(include_input=False)[0]
+            field = ".".join(map(str, issue["loc"]))
+            reason = f"{field}: {issue['msg']}"
+        except ValueError as exc:
+            reason = str(exc)
+        except (TypeError, KeyError, OverflowError, RecursionError):
+            reason = "Invalid interview."
+        else:
+            accepted.append(session)
+            continue
+        rejected.append({"session_id": session_id, "reason": reason})
+    return accepted, rejected
 
 
 def human_results(survey, sessions):
