@@ -42,7 +42,7 @@ def _terms(raw, mapped, grades, *, domains=None):
         if (
             raw.get("QuestionType") != "Matrix"
             or raw.get("Selector") != "Likert"
-            or raw.get("SubSelector") not in ("SingleAnswer", "DL")
+            or raw.get("SubSelector") not in ("SingleAnswer", "DL", "DND")
         ):
             return None
         rows = _label_map(question.choices)

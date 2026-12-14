@@ -603,7 +603,7 @@ def convert_item(
             )
         choices = labels(q.scale)
         cells = profile_cells(q, raw, opts) if raw.get("Selector") == "Profile" else None
-        if not prompt and len(opts) == 1 and cells is None:
+        if not prompt and len(opts) == 1 and cells is None and raw.get("SubSelector") != "DND":
             return [
                 QuestionMultipleChoice(
                     question_name=name, question_text=opts[0], question_options=choices

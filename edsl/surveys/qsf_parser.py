@@ -348,7 +348,9 @@ class QSFParser:
         # A single-answer Likert matrix uses Choices to name the response
         # columns and RecodeValues to encode the selected Answers in them.
         recodes = payload.get("RecodeValues") or {}
-        recodes_scale = (qtype, selector, subselector) == ("Matrix", "Likert", "SingleAnswer")
+        recodes_scale = (qtype, selector) == ("Matrix", "Likert") and subselector in (
+            "SingleAnswer", "DND"
+        )
         if payload.get("Choices"):
             choices_norm = self._normalize_choice_dict(
                 payload.get("Choices") or {},
@@ -424,7 +426,7 @@ class QSFParser:
                 return "multi_choice"
             return "choice"
         if qtype == "Matrix":
-            if subselector in {"SingleAnswer", "DL"}:
+            if subselector in {"SingleAnswer", "DL"} or (selector == "Likert" and subselector == "DND"):
                 return "matrix_single"
             if subselector == "MultipleAnswer":
                 return "matrix_multi"

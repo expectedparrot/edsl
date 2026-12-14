@@ -1336,6 +1336,14 @@ class MatrixFormatTableSchema(HumanizeSchemaBase):
     type: Literal["table"] = "table"
 
 
+class MatrixFormatDragDropSchema(HumanizeSchemaBase):
+    """Sort statements into scale points while retaining one value per row."""
+
+    type: Literal["drag_drop"] = "drag_drop"
+    columns: int = Field(default=2, ge=1, le=4, strict=True)
+    stack: bool = Field(default=False, strict=True)
+
+
 class MatrixFormatCarouselSchema(HumanizeSchemaBase):
     """One item at a time, its options listed beneath it, the respondent moving
     between items with the carousel's own controls.
@@ -1363,7 +1371,7 @@ class MatrixFormatCarouselSchema(HumanizeSchemaBase):
 # "table" is the default, which is what every matrix rendered before this field
 # existed, so stored configs are unaffected.
 MatrixFormatSchema = Annotated[
-    Union[MatrixFormatTableSchema, MatrixFormatCarouselSchema],
+    Union[MatrixFormatTableSchema, MatrixFormatCarouselSchema, MatrixFormatDragDropSchema],
     Field(discriminator="type"),
 ]
 

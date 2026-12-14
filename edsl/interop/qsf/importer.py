@@ -52,6 +52,7 @@ from .choices import (
     CheckboxChoices,
     choice_slot_order,
     choice_subset,
+    drag_drop_matrix_settings,
     effective_choice_order,
     inactive_choice_order,
     matrix_row_layout,
@@ -346,6 +347,7 @@ class QSFArchivedQuestions:
     message_prompts: dict[str, list] = field(default_factory=dict)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
     slider_settings: dict[str, dict] = field(default_factory=dict)
+    matrix_settings: dict[str, dict] = field(default_factory=dict)
     response_reminders: dict[str, bool] = field(default_factory=dict)
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
@@ -379,7 +381,7 @@ class QSFArchivedQuestions:
             self.message_css,
             self.preselected_choices,
             self.map_prompts | self.message_prompts,
-            self.group_rank_settings | self.drill_down_settings | self.slider_settings,
+            self.group_rank_settings | self.drill_down_settings | self.slider_settings | self.matrix_settings,
             self.response_reminders,
         )
 
@@ -407,6 +409,7 @@ class QSFImportResult:
     message_prompts: dict[str, list] = field(default_factory=dict)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
     slider_settings: dict[str, dict] = field(default_factory=dict)
+    matrix_settings: dict[str, dict] = field(default_factory=dict)
     in_page_conditions: dict[str, ChoiceCondition] = field(default_factory=dict)
     response_reminders: dict[str, bool] = field(default_factory=dict)
     optional_budgets: list[str] = field(default_factory=list)
@@ -452,7 +455,7 @@ class QSFImportResult:
             self.message_css,
             self.preselected_choices,
             self.map_prompts | self.message_prompts,
-            self.group_rank_settings | self.drill_down_settings | self.slider_settings,
+            self.group_rank_settings | self.drill_down_settings | self.slider_settings | self.matrix_settings,
             self.response_reminders,
         )
         if schema is None or any("reason" in record for record in self.page_timers):
@@ -755,6 +758,7 @@ class _Compiler:
         self.message_prompts = {}
         self.preselected_choices = {}
         self.slider_settings = {}
+        self.matrix_settings = {}
         self.response_reminders = {}
         self.optional_budgets = []
         self.file_uploads = {}
@@ -1079,6 +1083,7 @@ class _Compiler:
             message_prompts=self.message_prompts,
             preselected_choices=self.preselected_choices,
             slider_settings=self.slider_settings,
+            matrix_settings=self.matrix_settings,
             response_reminders=self.response_reminders,
             file_uploads=self.file_uploads,
             message_css=self.message_css,
@@ -1304,6 +1309,7 @@ class _Compiler:
             message_prompts=self.message_prompts,
             preselected_choices=self.preselected_choices,
             slider_settings=self.slider_settings,
+            matrix_settings=self.matrix_settings,
             response_reminders=self.response_reminders,
             file_uploads=self.file_uploads,
             message_css=self.message_css,
@@ -2036,7 +2042,7 @@ class _Compiler:
             or test.get("QuestionIDFromLocator", question.id) != question.id
             or test.get("Operator") not in ("Selected", "NotSelected")
             or raw.get("Selector") != "Likert"
-            or raw.get("SubSelector") not in ("SingleAnswer", "DL")
+            or raw.get("SubSelector") not in ("SingleAnswer", "DL", "DND")
             or any(raw.get(key) for key in (
                 "ChoiceDisplayLogic", "DynamicChoices", "DynamicAnswers",
                 "DynamicChoicesData", "DynamicAnswersData", "QuestionJS",
@@ -5726,6 +5732,10 @@ class _Compiler:
                 if simple_order(raw.get("Randomization"), "All"):
                     self.shuffled_questions.append(name)
                 items = [item]
+            elif q.type == "matrix_single" and raw.get("SubSelector") == "DND":
+                settings = drag_drop_matrix_settings(raw)
+                items = convert_item(q, raw, name, notes)
+                self.matrix_settings[name] = settings
             elif q.type == "side_by_side":
                 item, mapping = side_by_side_question(q, raw, name, notes)
                 self.side_by_side[name] = mapping

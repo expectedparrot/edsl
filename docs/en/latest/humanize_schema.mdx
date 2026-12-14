@@ -258,7 +258,7 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
   - **Multiple choice** (`multiple_choice`) also supports `{"type": "drill_down", "levels": ["Region", "Town"]}`. Each level is a menu on the same page. [See the linked dropdown example.](#show-linked-dropdowns-for-one-multiple-choice-answer)
   - **Numerical** (`numerical`): `"input"` (number input field) or `"slider"` (range slider). Default is `"input"`. Use `{"type": "input"}` or `{"type": "slider", "min": 0, "max": 100, "step": 1}`. For slider, `min` must be less than `max`, `step` must be positive and not exceed `(max - min)`.
   - **Numerical range** (`numerical_range`): `"input"` (two number input fields) is the only format and the default. Use `{"type": "input"}`.
-  - **Matrix** (`matrix`): `"table"` (the whole grid at once) or `"carousel"` (one item at a time). Default is `"table"`. Use `{"type": "table"}` or `{"type": "carousel"}`.
+  - **Matrix** (`matrix`): `"table"` (the whole grid at once) or `"carousel"` (one item at a time) or `"drag_drop"` (sort statements into options). Default is `"table"`.
 
   `dropdown` questions always use their searchable option picker and do not support `format`. Other question types do not support `format`.
 
@@ -288,6 +288,21 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
     with `"default_value": 0`, continuing without moving the slider submits zero.
     The default must fall on a selectable step within the bounds. Without a default,
     the thumb starts at `initial_position` (or the minimum) and the answer starts empty.
+  </Expandable>
+
+  <Expandable title="matrix drag and drop properties">
+    Use `{"type": "drag_drop", "columns": 2, "stack": true}` for the matrix format.
+    Respondents can drag a statement, or select it and then choose its destination.
+    Each statement has one option at most. Several statements can share an option.
+    The answer remains a map from statement to option. Placement order is never scored.
+
+    <ParamField path="columns" type="integer" default={2}>
+      Maximum number of destination columns, from 1 to 4. Narrow screens show fewer columns.
+    </ParamField>
+    <ParamField path="stack" type="boolean" default={false}>
+      Show only the next unassigned statement in the served row order.
+      Assigned statements remain available for correction.
+    </ParamField>
   </Expandable>
 
   <Expandable title="matrix carousel properties">

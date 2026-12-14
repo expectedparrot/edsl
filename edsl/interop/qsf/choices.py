@@ -100,6 +100,52 @@ def inactive_choice_order(raw):
     )
 
 
+def drag_drop_matrix_settings(raw):
+    """One statement per card, one destination per scale point."""
+    config = raw.get("Configuration") or {}
+    if (
+        not isinstance(config, dict)
+        or config.keys()
+        - {
+            "QuestionDescriptionOption",
+            "NumColumns",
+            "Stack",
+            "ChoiceColumnWidth",
+            "MobileFirst",
+        }
+        or str(config.get("NumColumns", 1)) not in ("1", "2", "3", "4")
+        or (
+            config.get("Stack") not in (None, "ON", "OFF")
+            and not isinstance(config.get("Stack"), bool)
+        )
+        or raw.get("DefaultChoices")
+        or any(
+            raw.get(key)
+            for key in (
+                "DynamicChoices",
+                "DynamicChoicesData",
+                "DynamicAnswers",
+                "DynamicAnswersData",
+                "ChoiceDisplayLogic",
+            )
+        )
+        or any(
+            not isinstance(choice, dict)
+            or flagged(choice.get("TextEntry"))
+            or choice.get("DisplayLogic")
+            for choice in choice_definitions(raw).values()
+        )
+    ):
+        raise ValueError("Unsupported drag-and-drop matrix configuration")
+    return {
+        "format": {
+            "type": "drag_drop",
+            "columns": int(config.get("NumColumns", 1)),
+            "stack": config.get("Stack") in ("ON", True),
+        }
+    }
+
+
 def matrix_row_layout(q, raw):
     """Return the visible row IDs in slot order and the IDs fixed in place."""
     if single_response_matrix(q, raw):
@@ -113,7 +159,7 @@ def single_response_matrix(q, raw):
     return (
         q.type == "matrix_single"
         and raw.get("Selector") in ("Likert", "Profile")
-        and raw.get("SubSelector") in ("SingleAnswer", "DL")
+        and raw.get("SubSelector") in ("SingleAnswer", "DL", "DND")
     )
 
 
