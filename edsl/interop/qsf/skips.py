@@ -526,7 +526,17 @@ def install_block_skips(
         compiled = []
         local_exit = variable_successor and all(
             isinstance(rule, dict)
-            and rule.get("Condition") == "Selected"
+            and (
+                rule.get("Condition") == "Selected"
+                # Positive entry tests cannot fire on an absent source.
+                or (
+                    raw_questions.get(owner, {}).get("QuestionType") == "TE"
+                    and rule.get("Condition") in (
+                        "Contains", "EqualTo", "NotEmpty", "LessThan", "LessThanOrEqual",
+                        "GreaterThan", "GreaterThanOrEqual",
+                    )
+                )
+            )
             and rule.get("SkipToDestination") == "ENDOFBLOCK"
             for rule in rules
         )

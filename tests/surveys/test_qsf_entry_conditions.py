@@ -212,3 +212,29 @@ def test_unresolved_entry_jump_never_changes_the_default_path(change):
     report = import_qsf(data)
     assert any(d.feature == "SkipLogic" for d in report.diagnostics)
     assert report.survey.next_question("entry", {"entry": 0}).question_name == "detail"
+
+
+def test_conditional_entry_exit_resumes_at_the_next_shuffled_block():
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    data = instrument([("entry", "detail", "more"), ("other",), ("finish",)])
+    elements = data["SurveyElements"]
+    elements[0]["Payload"]["Selector"] = "ML"
+    elements[-2]["Payload"][0]["BlockElements"][0]["SkipLogic"] = [
+        dict(Condition="Contains", ChoiceLocator="q://QIDentry/ChoiceTextEntryValue",
+             Value=word, SkipToDestination="ENDOFBLOCK") for word in ("stop", "skip")
+    ]
+    flow = elements[-1]["Payload"]["Flow"]
+    flow[:] = [randomizer(flow[:2]), flow[-1]]
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.as_survey(strict=True).to_dict())
+    following = set()
+    for seed in range(16):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        next_block = order[order.index("more") + 1]
+        following.add(next_block)
+        for answer, expected in [("stop here", next_block), ("skip", next_block),
+                                 ("continue", "detail"), (None, "detail")]:
+            actual = survey.next_question_with_instructions("entry", {"entry": answer}, order=order)
+            assert actual.question_name == expected
+    assert following == {"other", "finish"}
