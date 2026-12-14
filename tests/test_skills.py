@@ -801,7 +801,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 17
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 18
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -939,6 +939,7 @@ def test_card_sort_recipe_reopens_and_checks_both_routes(tmp_path):
     ("Balance eligible products separately in each city", "eligible-by-group"),
     ("Draw without replacement across rounds", "distinct-rounds"),
     ("Stop at the quota limit even when sections are shuffled", "moving-quotas"),
+    ("Randomize the position of the survey exit", "randomized-endings"),
     ("Loop and merge with a live follow up on the same page", "live-loop-rows"),
     ("Collect an email address", None),
 ])
@@ -971,6 +972,26 @@ def test_score_exit_recipe_reopens_and_rehearses_the_threshold(tmp_path):
         for code in (build, rehearse):
             Path("quiz.py").write_text(code)
             runpy.run_path("quiz.py")
+
+
+def test_randomized_ending_guide_rehearses_every_permutation(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    command = "ep skills show edsl-surveys --reference references/randomized-endings.md"
+    response = runner.invoke(app, command.split()[1:])
+    assert response.exit_code == 0, response.output
+    recipe = json.loads(response.output)["data"]["files"][0]["content"]
+    build, check = re.findall(r"```python\n(.*?)\n```", recipe, re.S)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        for code in [build, check]:
+            Path("example.py").write_text(code)
+            runpy.run_path("example.py")
+        result = runner.invoke(app, ["surveys", "show", "optional.ep"])
+        assert result.exit_code == 0, result.output
+        assert command in json.loads(result.output)["data"]["randomization_guides"]
 
 
 def test_moving_quota_recipe_reopens_and_counts_only_completed_buyers(tmp_path):

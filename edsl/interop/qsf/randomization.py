@@ -138,7 +138,7 @@ def distinct_draw_visits(node):
     pending = [node]
     while pending:
         child = pending.pop()
-        if child.type in ("block", "standard", "randomizer"):
+        if child.type in ("block", "standard", "randomizer", "end_survey"):
             if child.id in placements:
                 return False
             placements.add(child.id)

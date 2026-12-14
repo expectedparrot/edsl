@@ -326,6 +326,13 @@ Compare the controllers in `data.in_page_sources` with the row mappings
 in the import report. Run `ep skills show edsl-surveys --reference references/live-loop-rows.md`
 to build the grouped form and check both orders.
 
+Use `ep surveys randomization-guides --brief "Randomize the position of the survey exit"`
+for a stop that travels with the shuffle. Both `ep surveys import-qsf` and
+`ep surveys show` can suggest this guide for compute markers. Read
+`flow_endings` in the import report to match each marker to its source exit.
+A saved plan may include questions after the stop. Check the answers
+actually submitted before analyzing exposure.
+
 Try `ep surveys randomization-guides --brief "Stop at the quota limit even when sections are shuffled"`.
 Run the first matching `show_command` to build a survey and test both orders.
 For an imported moving check, inspect the block and steps in

@@ -546,6 +546,21 @@ rules with `ep skills show edsl-shared-state --reference references/mixed-nested
 An inner order can be planned even when its parent is skipped. Use
 submitted answers to check which items were shown in a scripted run.
 
+A full permutation may include an End Survey element. The importer moves
+the hidden stop as its own block. Only the prefix before the stop is
+served. A uniform or balanced pick-one draw can also select among explicit
+endings. If a selected arm contains its own pick-one exit draw, the inner
+reservation runs only for that arm. Match the single submitted stop in
+`flow_endings` to the completion settings. Unknown exit effects still
+require review. Unsupported redirect destinations need separate setup.
+
+A branch can move ahead of a single-answer radio question if its condition
+requires two different options to be selected simultaneously. The condition
+is always false. The importer checks the source IDs, locators, single
+placement and Boolean groups before making this simplification. A
+checkbox question or a satisfiable alternative still needs its input
+before the permutation.
+
 Basic block settings can shuffle all questions (`RandomWithXPerPage`) or draw a
 specified number without replacement (`RandomWithOnlyX`). The importer uses the
 same question pool and page-size rules as the corresponding Advanced layout.

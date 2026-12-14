@@ -191,3 +191,38 @@ def absent_selection(test, questions):
     if any(not re.fullmatch(r"[1-9][0-9]*", str(key)) for key in choices):
         return None
     return qid, cid
+
+
+def contradictory_selection(logic, questions, placements):
+    """Can no answer to one single-choice item satisfy these positive tests?"""
+    def choice(test):
+        if test.get("Operator") != "Selected":
+            return None
+        qid = inactive_question_test(test)
+        if not qid or placements.get(qid) != 1:
+            return None
+        raw = questions.get(qid, {})
+        choices = raw.get("Choices")
+        cid = test["ChoiceLocator"].rsplit("/", 1)[1]
+        if (
+            raw.get("QuestionType") != "MC" or raw.get("Selector") not in ("SAVR", "SAHR")
+            or raw.get("QuestionID", qid) != qid or not isinstance(choices, dict)
+            or cid not in choices or not re.fullmatch(r"[1-9][0-9]*", cid)
+            or raw.get("DynamicChoices") or raw.get("DynamicChoicesData")
+            or raw.get("CarryForwardChoices")
+        ):
+            return None
+        return qid, {cid}
+
+    def combine(op, parts):
+        if any(part is None for part in parts):
+            return None
+        qid, possible = parts[0]
+        for other, values in parts[1:]:
+            if qid != other:
+                return None
+            possible = possible & values if op == "and" else possible | values
+        return qid, possible
+
+    result = boolean_expression(logic, choice, combine)
+    return result is not None and not result[1]

@@ -1630,6 +1630,33 @@ def _answer_piping_guidance(survey):
     }
 
 
+def _has_randomized_ending(survey, allocations):
+    """Find a stop marker inside a moving block or guarded by a draw."""
+    from edsl.surveys import EndOfSurvey
+
+    markers = {
+        i for i, q in enumerate(survey.questions)
+        if q.question_type == "compute" and q.question_text == "end"
+    }
+    if not markers:
+        return False
+    rules = _non_default_rules(survey)
+    stops = markers & {
+        r.current_q for r in rules if not r.before_rule and r.next_q == EndOfSurvey
+    }
+    names = survey.question_names
+    moving = {b for order in survey.question_order.get("block_order", ()) for b in order["blocks"]}
+    if any(names[i] in block["questions"] for block in survey.question_order.get("blocks", ())
+           if block["name"] in moving for i in stops):
+        return True
+    draws = {a["question"] for a in allocations or ()}
+    draws.update(q.question_name for q in survey.questions if q.question_type == "random")
+    return any(
+        names[i] in draws for rule in rules if rule.before_rule and rule.current_q in stops
+        for i in rule.named_questions_by_index if 0 <= i < rule.current_q
+    )
+
+
 def _has_balanced_parent_sample(survey, allocations):
     """Suggest a recipe when a reservation guards a nested uniform sample."""
     from edsl.surveys.block_order import OrderLayout
@@ -1661,6 +1688,8 @@ def _has_balanced_parent_sample(survey, allocations):
 def _randomization_guides(survey, allocations, *, field_shuffles=()):
     """Return runnable help commands for the design features we can identify."""
     guides = []
+    if _has_randomized_ending(survey, allocations):
+        guides.append(_guide_command("randomized-endings"))
     shuffled = set(survey.questions_to_randomize or ())
     if shuffled and any(
         q.question_name in shuffled

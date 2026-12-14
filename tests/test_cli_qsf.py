@@ -385,6 +385,22 @@ def test_mixed_recipe_requires_a_balanced_parent_and_uniform_child(tmp_path, out
         assert (command in data["randomization_guides"]) == outer_balanced
 
 
+@pytest.mark.parametrize("balanced", [True, False])
+def test_randomized_exit_guidance_survives_import_and_reopen(tmp_path, balanced):
+    from tests.surveys.test_qsf_randomized_endings import exits, randomizer, with_draw
+
+    data = with_draw(randomizer(exits("choice"), SubSet=1, EvenPresentation=balanced))
+    source, saved = tmp_path / "endings.qsf", tmp_path / "endings.ep"
+    source.write_text(json.dumps(data))
+    result, envelope = invoke(source, saved, "--allocation-scope", "study", "--strict")
+    assert result.exit_code == 0, result.output
+    shown = CliRunner().invoke(app, ["surveys", "show", str(saved)])
+    assert shown.exit_code == 0, shown.output
+    for data in [envelope["data"], json.loads(shown.output)["data"]]:
+        assert ("ep skills show edsl-surveys --reference references/randomized-endings.md"
+                in data["randomization_guides"])
+
+
 def test_nested_block_samples_report_both_reservations_and_reopen(tmp_path):
     from tests.surveys.test_qsf_block_subsets import nested_source
 

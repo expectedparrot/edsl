@@ -240,6 +240,20 @@ ep surveys check-paths screen.ep --cases paths.json
 
 Only the members of the block change positions. An earlier consent rule can stop the interview or bypass the whole section. A jump into a block must enter its first declared slot. Use contiguous, independent questions: piping one filter's answer into the other would break one of the two orders. Keep instructions outside the block. Multiple disjoint blocks can each shuffle their own members. A display group arranges questions on a page. To vary the order of **whole sections** while keeping their internal questions together, use `survey.randomize_block_order()`; see the [whole-section example](/en/latest/guides/randomization_visual_tutorial#shuffle-whole-sections). Putting every question from both sections in one shuffle block would allow the two topics to interleave.
 
+## End at a random position
+
+Shuffle a hidden stop and two optional sections after the introduction.
+A third of respondents should see no optional section, a third should see
+one and a third should see both. Each section has a one-half chance of
+being seen. Verify actual exposure against the part of the planned order
+before the stop.
+
+Run `ep skills show edsl-surveys --reference references/randomized-endings.md`
+to build the survey and test all six orders. If instead you want everyone
+to see exactly one of several endings, draw one alternative and guard
+each ending with the result. For nested balanced endings, only the selected
+group should make an inner reservation.
+
 ## Send a respondent down a path by chance
 
 Use one saved draw when several later decisions must agree. This design offers free delivery with probability 0.25. Everyone else sees the standard offer. A fresh interview can draw a different value for the same shopper.
@@ -461,6 +475,7 @@ received a reservation and which questions they actually saw.
 | Shuffle only the matrix rows with names entered earlier | `ep skills show edsl-surveys --reference references/conditional-matrix-rows.md` |
 | Shuffle days in an activity grid and keep Tuesday second | `ep skills show edsl-surveys --reference references/matrix-rows.md` |
 | Show two topics and sample drinks only inside the products topic | `ep skills show edsl-surveys --reference references/nested-randomizers.md` |
+| Shuffle a stop with two optional sections | `ep skills show edsl-surveys --reference references/randomized-endings.md` |
 | Keep a quota check with its shuffled section | `ep skills show edsl-shared-state --reference references/moving-quotas.md` |
 | Balance the outer draw and take a uniform sample inside one section | `ep skills show edsl-shared-state --reference references/mixed-nested-draws.md` |
 | Balance both draws across respondents | `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` |

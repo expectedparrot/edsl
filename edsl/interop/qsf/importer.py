@@ -41,7 +41,8 @@ from .heat_maps import heat_map
 from .hot_spots import hot_spot
 from .loops import compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
 from .logic import (
-    absent_selection, boolean_expression, constant_display_condition, inactive_question_test, question_exposure,
+    absent_selection, boolean_expression, constant_display_condition, contradictory_selection,
+    inactive_question_test, question_exposure,
 )
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import (
@@ -1871,6 +1872,10 @@ class _Compiler:
                     return "False"
             return self.condition_test(test, flow_branch=True, preceding=preceding)
 
+        # A movable sibling may not have run yet. A conjunction requiring
+        # two distinct choices from a single radio group is false either way.
+        if self.closed_inventory and contradictory_selection(logic, self.raw, self.question_placements):
+            return "False"
         expr = constant_display_condition(logic, self.raw) or boolean_expression(logic, compile_test)
         if expr:
             for qid, cid in sorted(absent):
@@ -2935,7 +2940,22 @@ class _Compiler:
 
     def selected_arm_steps(self, node, *, nested=False, inside_group=False):
         """Check an ordered arm without promoting its internal decisions to eligibility."""
-        if node.type == "end_survey" and inside_group and not node.children:
+        if node.type == "end_survey" and not node.children:
+            if inside_group or (
+                not self.scripted and _end_settings(self.source, node, quotas=bool(self.quotas))
+            ):
+                return [node]
+            return []
+        # Preserve each reached draw and its own reservation. Flattening
+        # nested sets of exits would change exposure probabilities.
+        if (
+            node.type == "randomizer" and self.plain_draw(node) and not self.scripted
+            and node.randomizer.present == 1 and len(node.children) >= 2
+            and node.randomizer.evenly is not None
+            and (not node.randomizer.evenly or self.allocation_scope)
+            and all(child.type == "end_survey" and self.selected_arm_steps(child)
+                    for child in node.children)
+        ):
             return [node]
         decision = inside_group and node.type == "branch"
         if node.type != "group" and not decision:
@@ -3686,6 +3706,8 @@ class _Compiler:
             return False
 
         def movable(step):
+            if step.type == "end_survey":
+                return bool(_end_settings(self.source, step, quotas=bool(self.quotas)))
             # Resolve each predicate against the state at entry to the *outer*
             # shuffle. An answer from a sibling may not have been collected yet.
             if step.type in ("branch", "group"):
@@ -4955,6 +4977,11 @@ class _Compiler:
         policy = node.randomizer
         if empty_flow_draw(node):
             return True
+        if any(child.type == "end_survey" for child in node.children) and (
+            not self.plain_draw(node) or not distinct_draw_visits(node)
+        ):
+            self.report(node.id, "Randomizer", "Ambiguous exit selection or repeated flow ID")
+            return False
         if not uncertain:
             writers = self.draw_writers(node, writers)
         if len(node.children) == 1:
@@ -5078,8 +5105,8 @@ class _Compiler:
                 or self.full_draw_with_conditional_arms(node)
             )
         ):
-            # A full permutation changes order, but every child is still
-            # reached exactly when its enclosing alternative is reached.
+            # Plan a full permutation. A reached stop marker can end
+            # execution before the remaining steps are served.
             return self.shuffle_flow_blocks(
                 node, guard, arm_guard=arm_guard if full_block_shuffle(node) else None
             )

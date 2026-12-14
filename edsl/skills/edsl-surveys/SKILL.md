@@ -32,6 +32,8 @@ For a separate auditor or judge on one item, keep the original question type. Us
 
 For directions on a grouped browser page, use `ep surveys add-instruction survey.ep --name directions --text "Count visits during the past month." --before clinic_visits`. Group the questions using their names. Inspect `item_order` in `ep surveys show survey.ep` to verify that the instruction precedes the first question on the intended page.
 
+For [a stop at a random position](references/randomized-endings.md), shuffle a hidden compute marker with the optional sections. Verify the served prefix for every possible stop position. For a pick-one exit, check which marker actually received an answer and which alternatives were skipped.
+
 For a live follow-up inside Loop & Merge, use [shuffled pages with same-page follow-ups](references/live-loop-rows.md). Verify separate answer names per row, paired Humanize conditions and skip rules, and both orders after reopening the survey.
 
 For a natural-language brief involving repeated blocks, Loop & Merge, sampling or quotas, use [Repeated survey blocks and eligibility](references/repeated-blocks.md). Identify the unit of a draw, when eligibility is learned and which answers must remain separate.
