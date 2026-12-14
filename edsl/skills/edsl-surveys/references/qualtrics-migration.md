@@ -389,6 +389,18 @@ The native message retains plain text and the scenario image reference.
 
 An unused graphic template can have a text box (`GRB` with `WTXB`) and no image reference. The archive keeps that caption as a `SurveyMessage`, including editor placeholder text. Check its source location and any Humanize styling before reusing it. A configured graphic still needs the source file. This archive rule never turns a live image into a text-only question.
 
+A leading randomizer that assigns embedded fields can select a scenario
+row. Check `data.scenario_attachment.randomizer_flow_id` and `method` in
+the receipt. Find the matching `scenario_list` assignment in the report
+and verify the field mapping. A fixed scenario with an image or constant
+alone has no randomizer ID. Only shared-state draws have state IDs.
+
+Compare the original flow with `data.after_end_flow_ids` in the import
+receipt. A supported unconditional root stop prevents later draws and
+field writes from running. Check that the stop marker in `flow_endings`
+is last and has no skip condition. For a branch exit, rehearse the other
+route and verify that any later allocations on that route still occur.
+
 Verify the source prompts in archived blocks separately from live pages.
 
 ## Verify country screening

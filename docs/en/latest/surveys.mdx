@@ -238,6 +238,13 @@ job.humanize(human_survey_name="Study", scenario_list_method=report.scenario_lis
 
 The Humanize `balanced` scenario method draws each row once per randomized cycle of new live attempts and resumes the row saved on an existing attempt. For a model run, the normal EDSL scenario iteration runs each row. The importer keeps later or conditional assignments in flow review when it cannot reproduce their timing.
 
+A supported unconditional `EndSurvey` at the top level ends every path
+that reaches it. For example, if a study balances two treatments and the
+author left a second draw below that stop, only the first draw reserves
+a treatment. Check `report.after_end_flow_ids` for the IDs of the later
+top-level steps. The complete flow remains in `report.source.flow`.
+An end inside a branch still lets respondents on other paths continue.
+
 To keep unused source definitions for analysis, call `import_qsf(path, include_archived_questions=True)` or pass `--include-archived-questions` to `ep surveys import-qsf`. The live survey still follows its source flow. The report's `archived_questions.survey` is a separate EDSL question bank that you can save as its own `.ep` file. Its crosswalk records the original question ID, export tag, native names, and locations in unused blocks or trash. An unplaced definition has no block ID. The CLI includes this bank and its conversion findings under `archived_questions` in the JSON report. Supported archived CAPTCHA steps have their own `archived_questions.humanize_schema`. Use that companion when publishing the archive on its own. An archived page timer still needs a known page placement.
 
 For a Likert matrix with one answer per row, distinguish statement order

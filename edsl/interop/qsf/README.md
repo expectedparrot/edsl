@@ -1157,6 +1157,15 @@ Human respondents require a Coopr deployment supporting state steps on
 background pages. [Coopr #4814](https://github.com/expectedparrot/coopr/pull/4814)
 
 
+A recognized unconditional `EndSurvey` directly in the ordered root
+terminates the executable flow. The importer retains the stop marker in
+`report.flow_endings`, lists subsequent root IDs in `report.after_end_flow_ids`,
+and keeps the complete source in `report.source.flow`. Later randomizers
+cannot reserve slots or overwrite earlier assignments. Questions placed
+only after that stop are eligible for the archive. A conditional ending,
+unrecognized ending settings, quota logic or ambiguous root IDs prevent
+this shortcut.
+
 With `include_archived_questions=True`, `report.archived_questions.timed_blocks`
 maps each supported unused source block ID to a standalone survey and its
 Humanize schema. A timer here measures the original block page if the block is

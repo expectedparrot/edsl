@@ -80,6 +80,16 @@ reservation. Keep the saved package and its backend when resuming.
 counts across participants. See [QSF migration](qualtrics-migration.md)
 for the full audit, including eligibility checks and external inputs.
 
+If the source has more draws than `data.allocations`, check
+`data.scenario_attachment.randomizer_flow_id` first. A leading field draw can supply a
+balanced set of scenarios. Match its `scenario_list` entry in the
+report's `assignments` by `flow_id`. Then look up the top-level IDs from
+`data.after_end_flow_ids` in the report's `source.flow`.
+A draw after an unconditional root stop never runs. A child omitted by a
+parent selection is different. Its allocator remains in the design and
+runs for respondents who enter its parent. Check unresolved diagnostics
+before concluding that a missing draw was unreachable.
+
 ## Check values recorded after a nested draw
 
 For a balanced pick-one group ending in conditional literal writes, match

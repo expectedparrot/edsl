@@ -431,6 +431,7 @@ def test_cli_balanced_stimulus_attaches_graphics_and_reports_fields(tmp_path):
     assert result.exit_code == 0, result.output
     summary = envelope["data"]
     assert summary["scenario_attachment"]["rows"] == 1
+    assert "randomizer_flow_id" not in summary["scenario_attachment"]
     assert summary["allocations"][0]["prompt_fields"] == ["art", "description"]
     assert set(summary["allocations"][0]["fields"]) == {"art", "description", "group"}
 
@@ -512,3 +513,43 @@ def test_import_receipt_names_sources_of_live_followups(tmp_path):
     conditions = report["humanize_schema"]["survey"]["in_page_conditions"]
     assert conditions["reason"]["operator"] == "all"
     assert conditions["detail"] == {"source": "screen", "option": "Yes"}
+
+
+def test_root_stop_keeps_source_and_reports_inactive_flow_ids(source, tmp_path):
+    from tests.surveys.test_qsf_terminal_flow import stopped
+
+    source.write_text(json.dumps(stopped()))
+    out = tmp_path / "stopped.ep"
+    result, receipt = invoke(source, out, "--strict", "--include-archived-questions")
+    assert result.exit_code == 0, result.output
+    report = json.loads((tmp_path / "stopped.ep.qsf-report.json").read_text())
+    assert report["after_end_flow_ids"] == receipt["data"]["after_end_flow_ids"] == ["FL_1"]
+    assert report["source"]["flow"]["children"][-1]["id"] == "FL_1"
+    assert report["archived_questions"]["questions"][0]["qid"] == "QIDlater"
+    assert "later" not in load_any_object(str(out), expected_object_type="Survey").question_names
+
+
+@pytest.mark.parametrize("even,method", [(True, "balanced"), (False, "randomize")])
+def test_scenario_draw_has_its_own_source_id(source, tmp_path, even, method):
+    from tests.surveys.test_qsf_native_randomization import instrument, randomizer
+    from tests.surveys.test_qsf_piped_writes import write
+
+    data = instrument([["rating"]])
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[:0] = [
+        write(0, region="west"),
+        randomizer([write(1, arm="A"), write(2, arm="B")],
+                   name="FL_treatment", SubSet=1, EvenPresentation=even),
+    ]
+    source.write_text(json.dumps(data))
+    result, receipt = invoke(source, tmp_path / "draw.ep", "--strict", "--allocation-scope", "study")
+    assert result.exit_code == 0, result.output
+    summary = receipt["data"]
+    assert not summary["allocations"]
+    attachment = summary["scenario_attachment"]
+    assert attachment["rows"] == 2 and attachment["method"] == method
+    assert attachment["randomizer_flow_id"] == "FL_treatment"
+    report = json.loads((tmp_path / "draw.ep.qsf-report.json").read_text())
+    fixed, draw = report["assignments"]
+    assert not fixed.get("randomizer")
+    assert draw["randomizer"] and draw["flow_id"] == attachment["randomizer_flow_id"]

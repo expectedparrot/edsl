@@ -418,6 +418,7 @@ class QSFImportResult:
     scenario_list: ScenarioList | None = None
     scenario_list_method: str | None = None
     archived_questions: QSFArchivedQuestions | None = None
+    after_end_flow_ids: list[str] = field(default_factory=list)
     map_prompts: dict[str, list] = field(default_factory=dict)
     message_prompts: dict[str, list] = field(default_factory=dict)
     graphic_captions: set[str] = field(default_factory=set)
@@ -594,6 +595,79 @@ def _load(source, encoding):
     return json.loads(content.decode(encoding).removeprefix("\ufeff"))
 
 
+def _end_settings(source, node, *, quotas=False):
+    """Recognize the same terminal actions for reachability and execution."""
+    options = node.raw.get("Options") or {}
+    flag = None
+    if node.raw.get("EndingType") == "Advanced" and isinstance(options, dict):
+        options, flag = _ending_options(source, options, quotas=quotas)
+    plain = not options and node.raw.get("EndingType") in (None, "Default")
+    # The editor retains text and URL fields when the selected mode changes.
+    # An unchecked override inherits the survey setting, including on early exits.
+    presentation_keys = {
+        "Advanced", "SurveyTermination", "EOSMessage", "EOSMessageLibrary", "EOSRedirectURL"
+    }
+    if isinstance(options, dict) and options.keys() <= presentation_keys:
+        mode = options.get("SurveyTermination")
+        ending_type = node.raw.get("EndingType")
+        if (ending_type == "Advanced" and options == {"Advanced": "true"}
+                and source.options.raw.get("SurveyTermination") in (None, "", "DefaultMessage")):
+            # Either interpretation of the omitted mode yields the default screen.
+            plain = True
+        elif ending_type == "Default" and options.get("Advanced") in (None, "", False, "false"):
+            plain = mode in (None, "", "DefaultMessage", "DisplayMessage", "Redirect")
+        elif mode == "DefaultMessage":
+            if ending_type == "Advanced":
+                plain = options.get("Advanced") in (None, True, "true")
+            elif ending_type is None:
+                plain = options.get("Advanced") in (None, "", False, "false")
+    advanced = node.raw.get("EndingType") == "Advanced" and isinstance(options, dict)
+    # A configured destination and a supported destination are separate
+    # questions. The former is sufficient to identify a plain exit.
+    redirect_mode = (
+        advanced
+        and options.keys() <= presentation_keys
+        and options.get("Advanced") in (None, "true", True)
+        and options.get("SurveyTermination") == "Redirect"
+        and isinstance(options.get("EOSRedirectURL"), str)
+        and bool(options["EOSRedirectURL"].strip())
+    )
+    redirect = completion_url(options) if redirect_mode else None
+    message = (
+        advanced
+        and options.get("SurveyTermination") == "DisplayMessage"
+        and options.keys() <= presentation_keys
+    )
+    if (
+        node.children
+        or not (plain or message or redirect_mode)
+        or node.raw.keys()
+        - {"Type", "FlowID", "Description", "Options", "EndingType"}
+    ):
+        return None
+    return options, flag, advanced, redirect_mode, redirect, message
+
+
+def _reachable_root(source):
+    """Only a direct unconditional stop cuts off the rest of the root flow."""
+    root = source.flow
+    if root.type != "root" or root.raw.get("BranchLogic"):
+        return source, []
+    for index, node in enumerate(root.children[:-1]):
+        if node.type != "end_survey":
+            continue
+        if not _end_settings(source, node) or _uses_quota(root.raw):
+            break
+        ids = [step.raw.get("FlowID") for step in root.children]
+        if (not all(isinstance(key, str) and key.strip() for key in ids)
+                or len(ids) != len(set(ids))):
+            break
+        children = root.children[:index + 1]
+        raw = dict(root.raw, Flow=[step.raw for step in children])
+        return replace(source, flow=replace(root, children=children, raw=raw)), ids[index + 1:]
+    return source, []
+
+
 def import_qsf(
     source,
     encoding="utf-8",
@@ -627,7 +701,8 @@ def import_qsf(
     ):
         raise ValueError("allocation_scope must be a nonempty study identifier")
     data = _load(source, encoding)
-    parsed = QSFParser(data).parse()
+    original = QSFParser(data).parse()
+    parsed, after_end = _reachable_root(original)
     raw_questions = {
         e["Payload"].get("QuestionID", e["PrimaryAttribute"]): _compiler_payload(
             e["Payload"]
@@ -635,7 +710,7 @@ def import_qsf(
         for e in data["SurveyElements"]
         if e["Element"] == "SQ"
     }
-    result = _Compiler(
+    compiler = _Compiler(
         parsed,
         raw_questions,
         allocation_scope=allocation_scope,
@@ -646,7 +721,11 @@ def import_qsf(
             any(f.name == EDITOR_FIELD for f in parsed.embedded_data)
             and unused_editor_fields(data)
         ),
-    ).build(survey_class)
+    )
+    compiler.keep_terminal_marker = bool(after_end)
+    result = compiler.build(survey_class)
+    result.source = original
+    result.after_end_flow_ids = after_end
     if include_archived_questions:
         result.archived_questions = _Compiler(parsed, raw_questions, graphics=graphics).archived_bank(
             survey_class
@@ -662,6 +741,7 @@ class _Compiler:
         self.completion_messages = validate_completion_library(completion_messages)
         self.pending_in_page_conditions = []
         self.default_completion_text = None
+        self.keep_terminal_marker = False
         self.graphics = {} if graphics is None else graphics
         self.graphic_fields = {}
         self.stimulus_fields = {}
@@ -2358,58 +2438,13 @@ class _Compiler:
         return False
 
     def end_survey(self, node, guard, uncertain):
-        options = node.raw.get("Options") or {}
-        flag = None
-        if node.raw.get("EndingType") == "Advanced" and isinstance(options, dict):
-            options, flag = _ending_options(self.source, options, quotas=bool(self.quotas))
-        plain = not options and node.raw.get("EndingType") in (None, "Default")
-        # The editor retains text and URL fields when the selected mode changes.
-        # An unchecked override inherits the survey setting, including on early exits.
-        presentation_keys = {
-            "Advanced", "SurveyTermination", "EOSMessage", "EOSMessageLibrary", "EOSRedirectURL"
-        }
-        if isinstance(options, dict) and options.keys() <= presentation_keys:
-            mode = options.get("SurveyTermination")
-            ending_type = node.raw.get("EndingType")
-            if (ending_type == "Advanced" and options == {"Advanced": "true"}
-                    and self.source.options.raw.get("SurveyTermination") in (None, "", "DefaultMessage")):
-                # Either interpretation of the omitted mode yields the default screen.
-                plain = True
-            elif ending_type == "Default" and options.get("Advanced") in (None, "", False, "false"):
-                plain = mode in (None, "", "DefaultMessage", "DisplayMessage", "Redirect")
-            elif mode == "DefaultMessage":
-                if ending_type == "Advanced":
-                    plain = options.get("Advanced") in (None, True, "true")
-                elif ending_type is None:
-                    plain = options.get("Advanced") in (None, "", False, "false")
-        advanced = node.raw.get("EndingType") == "Advanced" and isinstance(options, dict)
-        # A configured destination and a supported destination are separate
-        # questions. The former is sufficient to identify a plain exit.
-        redirect_mode = (
-            advanced
-            and options.keys() <= presentation_keys
-            and options.get("Advanced") in (None, "true", True)
-            and options.get("SurveyTermination") == "Redirect"
-            and isinstance(options.get("EOSRedirectURL"), str)
-            and bool(options["EOSRedirectURL"].strip())
-        )
-        redirect = completion_url(options) if redirect_mode else None
-        message = (
-            advanced
-            and options.get("SurveyTermination") == "DisplayMessage"
-            and options.keys() <= presentation_keys
-        )
-        if (
-            uncertain
-            or node.children
-            or not (plain or message or redirect_mode)
-            or node.raw.keys()
-            - {"Type", "FlowID", "Description", "Options", "EndingType"}
-        ):
+        settings = _end_settings(self.source, node, quotas=bool(self.quotas))
+        if uncertain or not settings:
             self.report(
                 node.id, "EndSurvey", "termination or ending options require review"
             )
             return
+        options, flag, advanced, redirect_mode, redirect, message = settings
         if redirect_mode and redirect is None:
             self.report(
                 node.id,
@@ -2434,8 +2469,10 @@ class _Compiler:
         marker_text = text is not None or (advanced and self.default_completion_text is not None)
         if self.quotas and node is self.quotas.final:
             self.quotas.finish(self)
-        if not flag and not marker_redirect and not marker_text and self.execution_flow.children and node is selected_single_child(
-            self.execution_flow.children[-1]
+        if (
+            not self.keep_terminal_marker and not flag and not marker_redirect and not marker_text
+            and self.execution_flow.children
+            and node is selected_single_child(self.execution_flow.children[-1])
         ):
             return
         name = make_name("qsf_terminate_flag" if flag else "qsf_end_survey", node.id, self.names)
@@ -2851,6 +2888,7 @@ class _Compiler:
                 )
         if rows:
             assignment = self.bind_scenario_fields(draw, rows)
+            assignment["randomizer"] = True
             if last_field:
                 assignment.update(
                     self.shuffled_writes(draw, writes, last_field=last_field)
