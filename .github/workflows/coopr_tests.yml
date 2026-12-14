@@ -68,6 +68,15 @@ jobs:
           # depends_on voice-agent, so skipping it is safe.
           docker compose up --build --wait --scale voice-agent=0
 
+      - name: Delete scenarios left by earlier runs
+        run: |
+          cd /home/stefan/expectedparrot/coopr
+          # The database is kept between runs. Coopr can't delete a scenario whose
+          # upload never finished, so one interrupted run would fail every later one.
+          docker compose exec -T db psql -U dbuser -d coopr -v ON_ERROR_STOP=1 -c \
+            "DELETE FROM objects WHERE object_type = 'scenario'
+             AND owner_id = (SELECT id FROM users WHERE email = 'b@b.b')"
+
       - name: Fetch and checkout last commit in EDSL
         run: |
           cd /home/stefan/expectedparrot/edsl
