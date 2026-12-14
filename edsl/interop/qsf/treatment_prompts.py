@@ -1,0 +1,185 @@
+"""Compile static stimuli selected alongside routing fields in a balanced draw."""
+
+from dataclasses import dataclass
+from html import unescape
+import json
+import re
+
+from .loops import bind_prompt_graphic, has_graphic, prompt_images
+from .static_messages import markdown_passage
+from .treatment import treatment_rows
+
+
+@dataclass(frozen=True)
+class TreatmentPrompt:
+    text: str
+    css: tuple[str, ...] = ()
+
+
+def _image_rows(value, graphics):
+    """Accept rectangular sheets of supplied raster files with a common width."""
+    centered = re.fullmatch(r'<div style="text-align: center;">(.*)</div>', value, re.S)
+    if centered:
+        value = centered[1]
+    if not has_graphic(graphics, value):
+        raise ValueError("treatment image missing or unsupported")
+    rows = re.split(r"<br\s*/?>", value, flags=re.I)
+    tags = []
+    widths = set()
+    columns = None
+    for line in rows:
+        if re.sub(r"<img\b[^>]+>", "", line, flags=re.I).strip():
+            raise ValueError("mixed text and treatment images")
+        cells = prompt_images(line)
+        if not cells or columns not in (None, len(cells)):
+            raise ValueError("irregular treatment images")
+        columns = len(cells)
+        for match in cells:
+            cell = match[0]
+            width = re.search(r'style="\s*width:\s*([1-9][0-9]{0,3})px;?\s*"', cell)
+            if not width and re.search(r"\s(?:style|width|height)=", cell, re.I):
+                raise ValueError("unsupported treatment image dimensions")
+            widths.add(int(width[1]) if width else None)
+        tags.extend(cells)
+    if len(widths) != 1:
+        raise ValueError("unequal treatment image widths")
+    return (columns, len(tags), widths.pop(), bool(centered)), tags
+
+
+def _emphasis(value):
+    """Convert passive authored emphasis to Markdown, keeping punctuation literal."""
+    # Some exports close the two emphasis tags in the same order they opened.
+    rules = set()
+
+    def underline(match):
+        rules.add(
+            ".edsl-question-text em { text-decoration: underline; font-weight: bold; font-style: normal; }"
+        )
+        return "<em>" + match[1] + "</em>"
+
+    def color(match):
+        rgb = [int(part) for part in match[1].split(",")]
+        if max(rgb) > 255:
+            raise ValueError("invalid treatment text color")
+        rules.add(
+            ".edsl-question-text em { color: #%02x%02x%02x; font-weight: bold; font-style: normal; }"
+            % tuple(rgb)
+        )
+        return "<em>" + match[2] + "</em>"
+
+    value = re.sub(r"<strong><u>([^<>]*)</(?:strong></u|u></strong)>", underline, value)
+    value = re.sub(
+        r'<span style="color: rgb\((\d{1,3}, \d{1,3}, \d{1,3})\);"><strong>([^<>]*)</strong></span>',
+        color,
+        value,
+    )
+    if len(rules) > 1:
+        raise ValueError("different emphasis styles in a treatment")
+    result = markdown_passage(value)
+    if result is None:
+        raise ValueError("unsupported formatted treatment")
+    return result, tuple(rules)
+
+
+def _choose(expressions, draw):
+    return "{{ [" + ", ".join(expressions) + "][" + draw + ".answer | int] }}"
+
+
+def treatment_prompts(compiler, node, writers):
+    """Validate the entire bank before attaching files or reserving an arm."""
+    if (
+        not compiler.literal_writes
+        or not compiler.plain_draw(node)
+        or not all(
+            isinstance(arm.raw.get("EmbeddedData"), list)
+            and all(isinstance(f, dict) for f in arm.raw["EmbeddedData"])
+            and compiler.supports_positioned_literal(arm)
+            for arm in node.children
+        )
+    ):
+        raise ValueError("unsupported treatment metadata")
+    rows = treatment_rows(node, writers, target="balanced", allow_markup=True)
+    bank = {}
+    for key in rows[0]:
+        values = [row[key] for row in rows]
+        if not any("<" in value for value in values):
+            continue
+        if any(
+            count
+            for field, count in compiler.writers.items()
+            if field != key and field.casefold() == key.casefold()
+        ):
+            raise ValueError("ambiguous treatment field spelling")
+        needle = "${e://Field/" + key + "}"
+        used = False
+        message_only = True
+        for raw in compiler.raw.values():
+            text = raw.get("QuestionText") or ""
+            if any(needle in str(raw.get(k)) for k in ("Answers", "Choices")):
+                raise ValueError("formatted answer labels require review")
+            if needle in text:
+                if raw.get("QuestionType") not in {"DB", "MC", "TE"} or re.search(
+                    r"<[^>]*" + re.escape(needle), text
+                ):
+                    raise ValueError("formatted field outside ordinary prompt text")
+                message_only &= (
+                    raw.get("QuestionType") == "DB" and raw.get("Selector") == "TB"
+                )
+                used = True
+        if not used:
+            raise ValueError("unresolved formatted field destination")
+        if any(re.search(r"[{}]", unescape(v)) for v in values):
+            raise ValueError("dynamic treatment content")
+        if any("<img" in v.lower() for v in values):
+            images = [_image_rows(v, compiler.graphics) for v in values]
+            if len({layout for layout, _ in images}) != 1:
+                raise ValueError("different treatment image layouts")
+            if images[0][0][0] > 1 and not message_only:
+                raise ValueError("multi-column images require a display message")
+            bank[key] = images[0][0], [cells for _, cells in images], ()
+        else:
+            text, styles = zip(*(_emphasis(v) for v in values))
+            if len(set(styles)) != 1:
+                raise ValueError("different text styles in different arms")
+            bank[key] = None, text, styles[0]
+    if not bank:
+        raise ValueError("no formatted treatment fields")
+    return rows, bank
+
+
+def bind_treatment_prompts(compiler, bank, draw):
+    """Use the saved allocator answer for every image slot and passage."""
+    for key, (layout, values, styles) in bank.items():
+        if not layout:
+            quoted = [
+                json.dumps(v, ensure_ascii=False)
+                .replace("&", r"\u0026")
+                .replace("<", r"\u003c")
+                for v in values
+            ]
+            yield key, TreatmentPrompt(_choose(quoted, draw), styles)
+            continue
+        columns, _, width, centered = layout
+        slots = []
+        for cells in zip(*values):
+            expressions = [
+                "scenario." + bind_prompt_graphic(compiler, tag) for tag in cells
+            ]
+            slots.append("![](" + _choose(expressions, draw) + ")")
+        rules = []
+        if width:
+            rules.append(
+                f".edsl-question-image {{ width: {width}px; max-width: 100%; height: auto; }}"
+            )
+        if centered:
+            rules.append(".edsl-question-image { margin-inline: auto; }")
+        if columns > 1:
+            rules.extend(
+                (
+                    ".edsl-survey-message-question > div { display: grid; "
+                    f"grid-template-columns: repeat({columns}, minmax(0, 1fr)); }}",
+                    ".edsl-survey-message-question > div > div:has(.edsl-question-text) { grid-column: 1 / -1; }",
+                    ".edsl-question-image { margin-inline: auto; }",
+                )
+            )
+        yield key, TreatmentPrompt("\n".join(slots), tuple(rules))

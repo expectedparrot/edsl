@@ -718,6 +718,21 @@ distinct questions even if the names normalize to the same identifier.
 Piped prompts and branch tests still use the original names. A field that
 cannot be a Scenario column can use this route with an allocation scope.
 
+An unconditional balanced pick-one can assign static stimuli in the same
+row as a routing field. All alternatives must write the same keys. Use
+`graphics` to supply every raster and `allocation_scope` to reserve one row
+per respondent. The report lists the display keys in `prompt_fields` and
+the original assignment values under `alternatives`. The survey reads the
+reservation once and uses the saved index in every later prompt. A separate
+ScenarioList carries the reusable FileStores.
+
+A field can contain passive inline emphasis or an image sheet with equal
+dimensions across arms. The sheet preserves row order, repeated images
+and uniform pixel widths. Multiple columns require a display message.
+Incomplete graphics, answer labels, mixed image and text fields and
+conditional assignments need review. Preview each arm on a narrow screen
+before launch.
+
 A balanced alternative can start with one or more assignments that read
 an earlier field with a known set of values. For example, two arms can
 copy different prior ratings to the same field. The allocation selects

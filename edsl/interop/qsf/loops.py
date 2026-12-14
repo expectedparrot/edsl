@@ -287,24 +287,34 @@ def graphic_reference(graphics, match):
     return key, graphics.get(url)
 
 
+def bind_prompt_graphic(compiler, match):
+    """Return the shared Scenario column for one previously validated image."""
+    key, image = graphic_reference(compiler.graphics, match)
+    compiler.scenario_field_names.update(compiler.names)
+    field = bind_graphic(
+        key, image, compiler.graphic_fields, compiler.scenario_field_names
+    )
+    compiler.names.add(field)
+    return field
+
+
 def prompt_graphic(compiler, text, *, option=False):
     """Bind each raster to its reusable scenario field in authored order."""
 
     def bind(match):
-        key, image = graphic_reference(compiler.graphics, match)
-        compiler.scenario_field_names.update(compiler.names)
-        field = bind_graphic(
-            key, image, compiler.graphic_fields, compiler.scenario_field_names
-        )
-        compiler.names.add(field)
+        field = bind_prompt_graphic(compiler, match)
         reference = "{{ scenario." + field + " }}"
         return reference if option else "\n\n![](" + reference + ")\n\n"
 
     return _IMAGE.sub(bind, text)
 
 
+def prompt_images(text):
+    return list(_IMAGE.finditer(text))
+
+
 def has_graphic(graphics, text):
-    matches = list(_IMAGE.finditer(text))
+    matches = prompt_images(text)
     if not matches or len(matches) != len(re.findall(r"<img\b", text, re.I)):
         return False
     for match in matches:

@@ -263,6 +263,8 @@ Rehearse native order/sampling policies with local model execution and inspect
 `randomization.*` in Results; these mappings do not imply Humanize or full remote
 job-offload support.
 
+A balanced randomizer can choose a picture and accompanying text together with a routing field. Supply the original image for every arm with repeated `--graphic IM_ID local.png` options and set `--allocation-scope`. Check `data.allocations[].prompt_fields` for the display fields. Keep the ScenarioList with the survey when serving it. The saved allocation controls the visible images, text and branch on each visit.
+
 For balanced one-of-N direct blocks, opt into shared-state allocation with
 `ep surveys import-qsf study.qsf --output balanced.ep --allocation-scope study-1 --strict`
 or `Survey.from_qsf(source, allocation_scope="study-1", strict=True)`. Supply stable,

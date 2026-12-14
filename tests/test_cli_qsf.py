@@ -406,3 +406,23 @@ def test_preview_replays_imported_choice_codes_after_option_randomization(source
             "--forbid-text", "SelectedChoicesRecode",
         ])
         assert result.exit_code == 0, result.output
+
+
+def test_cli_balanced_stimulus_attaches_graphics_and_reports_fields(tmp_path):
+    from PIL import Image
+    from tests.surveys.test_qsf_treatment_prompts import treatment_source
+
+    data, _ = treatment_source()
+    path = tmp_path / "stimulus.qsf"
+    path.write_text(json.dumps(data))
+    options = ["--allocation-scope", "study", "--strict"]
+    for key, color in [("IM_A", "red"), ("IM_B", "green")]:
+        image = tmp_path / (key + ".png")
+        Image.new("RGB", (3, 2), color).save(image)
+        options.extend(["--graphic", key, str(image)])
+    result, envelope = invoke(path, tmp_path / "stimulus.ep", *options)
+    assert result.exit_code == 0, result.output
+    summary = envelope["data"]
+    assert summary["scenario_attachment"]["rows"] == 1
+    assert summary["allocations"][0]["prompt_fields"] == ["art", "description"]
+    assert set(summary["allocations"][0]["fields"]) == {"art", "description", "group"}

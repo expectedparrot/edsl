@@ -488,7 +488,7 @@ def write_expression(value):
     )
 
 
-def literal_field_row(child, scenario_rows, *, sources=None, allow_recipient=False):
+def literal_field_row(child, scenario_rows, *, sources=None, allow_recipient=False, allow_markup=False):
     if child.type != "embedded_data" or child.children or child.raw.get("BranchLogic"):
         raise ValueError("arm contains additional flow")
     row = {}
@@ -519,8 +519,8 @@ def literal_field_row(child, scenario_rows, *, sources=None, allow_recipient=Fal
             if not supported_field_metadata(field):
                 raise ValueError("unsupported piped field metadata")
             value = piped_write(value, sources)
-        elif any(
-            token in value for token in ("${", "{{", "{%", "{#", "<", "}}", "$e{")
+        elif ("<" in value and not allow_markup) or any(
+            token in value for token in ("${", "{{", "{%", "{#", "}}", "$e{")
         ):
             raise ValueError("field value contains markup or dynamic text")
         if field.get("DataVisibility") or field.get("AnalyzeText") not in (
@@ -541,6 +541,7 @@ def treatment_rows(
     target: Literal["uniform", "balanced", "scenario"] = "uniform",
     allow_sparse=False,
     sources=None,
+    allow_markup=False,
 ):
     """Scenario columns need identifiers. Allocated fields use generated compute names."""
 
@@ -555,6 +556,7 @@ def treatment_rows(
         row = literal_field_row(
             child,
             scenario_rows=target == "scenario",
+            allow_markup=allow_markup,
             sources=sources,
             allow_recipient=allow_sparse
             and target != "scenario"

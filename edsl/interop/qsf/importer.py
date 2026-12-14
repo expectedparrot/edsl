@@ -31,6 +31,7 @@ from .distinct_rounds import (
 from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
 from .display_graphics import graphic_message
+from .treatment_prompts import treatment_prompts, bind_treatment_prompts
 from .heat_maps import heat_map
 from .hot_spots import hot_spot
 from .loops import compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
@@ -633,6 +634,7 @@ class _Compiler:
         self.default_completion_text = None
         self.graphics = {} if graphics is None else graphics
         self.graphic_fields = {}
+        self.stimulus_fields = {}
         self.device_types_field = None
         self.country_code_field = None
         self.elapsed_seconds_field = None
@@ -4100,6 +4102,16 @@ class _Compiler:
                         sources=self.draw_sources(node),
                     )
                 except ValueError as exc:
+                    if (
+                        guard is None and not self.scripted
+                        and any("<" in str(child.raw.get("EmbeddedData")) for child in node.children)
+                    ):
+                        try:
+                            rows, bank = treatment_prompts(self, node, writers)
+                        except ValueError:
+                            pass
+                        else:
+                            return self.balanced_fields(node, rows, guard, prompt_bank=bank)
                     self.report(node.id, "Randomizer", str(exc))
                     return False
                 return self.balanced_fields(node, rows, guard)
@@ -4461,9 +4473,14 @@ class _Compiler:
                     domain.add("")
             yield key, values, fallback, domain, inherited
 
-    def balanced_fields(self, node, rows, guard, *, preserve=()):
+    def balanced_fields(self, node, rows, guard, *, preserve=(), prompt_bank=None):
         audit = self.allocate_at_entry(node, guard)
         self.bind_selected_fields(node, rows, guard, audit, preserve=preserve)
+        if prompt_bank:
+            self.stimulus_fields.update(
+                bind_treatment_prompts(self, prompt_bank, audit["question"])
+            )
+            audit["prompt_fields"] = list(prompt_bank)
         self.record_pipes(audit, rows)
         audit["alternatives"] = [
             dict(alternative=str(i), flow_id=child.id, values=source_row(row))
@@ -5729,10 +5746,15 @@ class _Compiler:
                 q.choices, self.fields, self.guaranteed_field_domains, self.assigned_rows
             ))
             content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
+        treatment_css = []
         if self.fields and "${e://Field/" in q.raw_text:
 
             def render_field(match):
                 field = self.field_key(match.group(1))
+                if field in self.stimulus_fields:
+                    prompt = self.stimulus_fields[field]
+                    treatment_css.extend(prompt.css)
+                    return prompt.text
                 if field in self.positioned_fields:
                     suffix = " | verbatim" if field in self.piped_text_fields else ""
                     return "{{ " + self.positioned_fields[field] + ".answer" + suffix + " }}"
@@ -5833,8 +5855,13 @@ class _Compiler:
                 q.id, raw.get("QuestionType") or "Question", f"item omitted: {exc}"
             )
             return []
+        if treatment_css and items:
+            self.message_css[name] = "\n".join(
+                f'.edsl-survey-item[data-question-name="{name}"] {rule}'
+                for rule in dict.fromkeys(treatment_css)
+            )
         if (
-            has_static_prompt and raw.get("Selector") == "TB" and len(items) == 1
+            not treatment_css and has_static_prompt and raw.get("Selector") == "TB" and len(items) == 1
             and items[0].question_type == "survey_message"
             and "<" in q.raw_text
         ):

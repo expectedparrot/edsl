@@ -131,6 +131,26 @@ and a blank answer. All three have empty text for this comparison. For an
 inline checkbox write-in, test whether the text is empty or filled. Review
 dynamic comparison values and references to repeated questions separately.
 
+### Keep a randomized stimulus and its routing field together
+
+For a balanced QSF draw that assigns one of two pictures, a description
+and a group code, supply both image files with the original library IDs.
+
+```sh
+ep surveys import-qsf stimulus.qsf --allocation-scope study --graphic IM_A red.png --graphic IM_B green.png --strict --output stimulus.ep
+```
+
+Read `data.allocations` and find the source flow ID. Check that
+`prompt_fields` includes the picture and description keys and that the
+group code belongs to the same allocation's `fields`. Keep the ScenarioList
+from the import report for the files. A single scenario row can hold both
+pictures. The saved allocation selects which one appears.
+
+Use two fresh respondent IDs on a new shared-state backend. Check each
+picture, description and route against its original arm. Refresh each
+attempt and check that the assignment and counts hold. If a file is
+missing, obtain the original before retrying the import.
+
 ### Verify a choice code after shuffling
 
 For a source prompt such as `Rating: [${q://QID1/SelectedChoicesRecode}]`,

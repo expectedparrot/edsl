@@ -65,7 +65,7 @@ def _scenario_attachment(package):
     "--graphic", "graphic_paths", multiple=True,
     type=(str, click.Path(exists=True, dir_okay=False, path_type=Path)),
     metavar="IMAGE_ID[@VERSION] FILE",
-    help="Supply a local Qualtrics library image. Repeat for additional images.",
+    help="Supply a local Qualtrics library image. Repeat for each image in every arm of a balanced draw. Inspect allocations[].prompt_fields for the selected stimuli.",
 )
 @click.option(
     "--completion-messages", type=click.Path(exists=True, dir_okay=False, path_type=Path),
