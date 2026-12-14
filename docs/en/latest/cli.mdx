@@ -305,6 +305,14 @@ With `--strict`, findings return exit code 5 and only the report is saved.
 The default report path is `OUTPUT.qsf-report.json`. Existing files are not
 replaced. See [QSF import and limitations](/en/latest/surveys#import-a-qualtrics-survey-file).
 
+After `ep surveys import-qsf`, inspect `data.in_page_sources`. Each key
+names a live follow-up and its value lists the questions that control it.
+For example, `{"detail":["screen"],"reason":["screen","detail"]}` describes
+two follow-ups on the same page. Check the exact choices and AND/OR logic
+in `humanize_schema.survey.in_page_conditions` in the saved report.
+Compare with `data.question_groups` and `data.rules` from `ep surveys show`.
+Conditions that depend only on earlier submissions use page-entry rules.
+
 For country screening, `data.country_code_field` names the scenario column
 to supply in simulations. `data.country_branch_fields` identifies embedded
 fields that route on the country provider. Check the report for remaining

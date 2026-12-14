@@ -22,7 +22,7 @@ from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.in_page_conditions import (
     ChoiceCondition, ChoiceGroup, ChoiceNotSelected, ChoiceSelected, MatrixCellSelected, WriteInChoice,
-    choice_skip_expression, validate_in_page_conditions,
+    choice_skip_expression, choice_tests, validate_in_page_conditions,
 )
 from ...surveys.qsf_parser import BlockElement, FlowNode, QSFParser, StandardSurvey, response_reminder
 from ...surveys.exceptions import SurveyError
@@ -877,6 +877,7 @@ class _Compiler:
         self.text_entry_guards = {}
         self.block_choice_answers = {}
         self.flow_exposures = {}
+        self.exposure_blocks = {}
         self.round_exposures = {}
         self.referenced = Counter()
 
@@ -1839,6 +1840,17 @@ class _Compiler:
                     + op
                     + " 'continued'"
                 )
+        # Matrix answers are keyed by row. A valid cell requires both a
+        # submitted row and a visit, including after an edit to the guard.
+        if (
+            previous is None and operator in ("Selected", "NotSelected")
+            and (flow_branch or self.exposure_blocks.get(qid) in preceding)
+            and qid in self.exposure_blocks
+        ):
+            skip, answer = self.flow_exposures[qid]
+            if skip and len(answer[1]) == 1 and answer[1][0].question_type == "matrix":
+                cell = self.answer_test(test, answer, allow_missing=True)
+                return f"(not ({skip}) and ({cell}))" if cell else None
         # An earlier direct block of this branch ran whenever the nested
         # decision is reached. Use only the answer from its latest placement.
         local = self.branch_answers.get(qid) if flow_branch and previous is None else None
@@ -2220,7 +2232,7 @@ class _Compiler:
         except ValueError:
             return None
 
-    def prior_page_display(self, logic, block_id, page, guard):
+    def prior_page_display(self, logic, block_id, page, guard, preceding):
         if not isinstance(logic, dict) or logic.get("inPage") not in (
             True,
             "true",
@@ -2229,6 +2241,15 @@ class _Compiler:
             return None
 
         def previous_choice(test):
+            qid = test.get("QuestionID")
+            if (
+                test.get("Type") == "Expression" and test.get("LogicType") == "Question"
+                and test.get("Operator") in ("Displayed", "NotDisplayed")
+                and self.exposure_blocks.get(qid) in preceding
+            ):
+                # The source is on a completed page. Its visibility is
+                # already known when the next page is served.
+                return self.static_choice_display(test, self.flow_exposures[qid])
             if (
                 test.get("Type") != "Expression"
                 or test.get("LogicType") != "Question"
@@ -2239,7 +2260,6 @@ class _Compiler:
                 )
             ):
                 return None
-            qid = test.get("QuestionID")
             source = self.prior_choice_pages.get(qid)
             if not source or test.get("QuestionIDFromLocator", qid) != qid:
                 return None
@@ -5136,6 +5156,10 @@ class _Compiler:
         }
 
         local_visibility = {}
+        implicit_submissions = set()
+        live_visibility = {}
+        followup_page = set()
+        followup_guard = None
 
         def selected_on_visit(test):
             # Each visit to a repeated block has its own native answer names.
@@ -5271,10 +5295,26 @@ class _Compiler:
                 and self.question_placements[source] == self.block_placements[block.id]
             )
 
+        def visible_selection(test):
+            source = test.get("QuestionID")
+            match = selected_on_visit(test)
+            if not match or (source not in local_visibility and source not in live_visibility):
+                return None
+            visible = local_visibility.get(source) or live_visibility.get(source)
+            return f"(({visible}) and ({match}))" if visible else match
+
         def submitted_on_visit(test):
+            # Ordinary display logic inserts a submit boundary even
+            # without a Page Break element. A later in-page condition can
+            # then read a saved choice, including a guarded follow-up.
+            source = test.get("QuestionID")
+            if (
+                source in implicit_submissions and ordered_page
+                and test.get("Operator") == "Selected"
+            ):
+                return visible_selection(test)
             # A shuffle can move the whole block, but a submitted page
             # inside this visit still precedes every later page in it.
-            source = test.get("QuestionID")
             if (
                 not unconditional_source(test, source)
                 or source in page_answers or source in eligibility
@@ -5364,6 +5404,7 @@ class _Compiler:
                 page_start = len(self.items)
                 current_page = page_number
                 page_answers.clear()
+                followup_page.clear()
                 text_answers.update(page_text_answers)
                 page_text_answers.clear()
             if element.kind != "question":
@@ -5402,7 +5443,8 @@ class _Compiler:
                     and (not display or display == reactive)
                 ):
                     show = self.prior_page_display(
-                        reactive, block.id, page_number, guard
+                        reactive, block.id, page_number, guard,
+                        self.preceding_blocks.get((block.id, node.id), ()),
                     )
                 if (show is None and local_reactions and isinstance(reactive, dict)
                         and reactive.get("inPage") in (True, "true", "True")
@@ -5427,6 +5469,17 @@ class _Compiler:
                             flow_id=node.id, display_qid=qid, qid=source, choice_id=cid,
                         ))
             current_guard = exclude_when(guard, f"not ({show})") if show else guard
+            # A submitted follow-up starts its own page. Keep its adjacent
+            # reactive descendants there so edits are visible before Next.
+            extends_followup = (
+                page_test is not None and bool(followup_page)
+                and len(self.items) in self.display_page_breaks
+                and all(term.source in followup_page for term in choice_tests(page_test))
+            )
+            if extends_followup:
+                current_guard = followup_guard
+            else:
+                followup_page.clear()
             display_unknown = (display or reactive) and not (show or page_test)
             if display_unknown:
                 self.report(
@@ -5503,10 +5556,23 @@ class _Compiler:
                     page_start += 1
             if page_test:
                 if items:
+                    # A later page can read this answer only if its own
+                    # controller still makes it visible after an edit.
+                    if ordered_page:
+                        live = boolean_expression(submitted_logic, visible_selection)
+                        if live:
+                            live_visibility[qid] = live
                     self.pending_in_page_conditions.append((qid, [item.question_name for item in items], page_test))
                 else:
                     self.report(qid, "DisplayLogic", "conditional question could not be imported")
+            if extends_followup and items:
+                self.display_page_breaks.remove(len(self.items))
+                self.display_page_breaks.add(len(self.items) + len(items))
+                followup_page.update(item.question_name for item in items)
             if items and submitted:
+                implicit_submissions.update(page_answers)
+                followup_page.update(item.question_name for item in items)
+                followup_guard = current_guard
                 self.submitted_followups.add(items[0].question_name)
                 self.display_page_breaks.update(
                     (len(self.items), len(self.items) + len(items))
@@ -5902,6 +5968,11 @@ class _Compiler:
             self.flow_exposures.update(
                 (qid, (skip, rows[qid])) for qid, skip in exposure_skips.items()
             )
+            if fixed_pages:
+                self.exposure_blocks.update(
+                    (qid, block.id) for qid in exposure_skips
+                    if qid not in eligibility and self.question_placements[qid] == 1
+                )
         # Only direct, ordered siblings share the same enclosing decision.
         # A full question permutation preserves membership, a subset does not.
         if (

@@ -197,12 +197,18 @@ def import_qsf_command(
             exit_code=EXIT_VALIDATION,
         )
 
+    from edsl.surveys.in_page_conditions import choice_tests
+
     diagnostic_count = len(report.diagnostics)
     if report.archived_questions is not None:
         diagnostic_count += len(report.archived_questions.diagnostics)
     review_required = bool(diagnostic_count)
     summary = {
         "question_count": len(report.survey.questions),
+        "in_page_sources": {
+            name: list(dict.fromkeys(term.source for term in choice_tests(test)))
+            for name, test in report.in_page_conditions.items()
+        },
         "diagnostic_count": diagnostic_count,
         "requires_review": review_required,
         "inactive_choices": report.inactive_choices,

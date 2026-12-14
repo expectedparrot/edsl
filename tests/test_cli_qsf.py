@@ -496,3 +496,19 @@ def test_country_alias_receipt_matches_humanize_provider(tmp_path):
     for obj in (envelope["data"], report):
         assert obj["country_code_field"] == report["humanize_schema"]["survey"]["country_code_field"]
         assert obj["country_branch_fields"] == {"residence": "loc://CountryName"}
+
+
+def test_import_receipt_names_sources_of_live_followups(tmp_path):
+    from tests.surveys.test_qsf_followup_pages import followups
+
+    path = tmp_path / "followups.qsf"
+    path.write_text(json.dumps(followups()))
+    result, envelope = invoke(path, tmp_path / "followups.ep", "--strict")
+    assert result.exit_code == 0, result.output
+    assert envelope["data"]["in_page_sources"] == {
+        "detail": ["screen"], "reason": ["screen", "detail"],
+    }
+    report = json.loads((tmp_path / "followups.ep.qsf-report.json").read_text())
+    conditions = report["humanize_schema"]["survey"]["in_page_conditions"]
+    assert conditions["reason"]["operator"] == "all"
+    assert conditions["detail"] == {"source": "screen", "option": "Yes"}

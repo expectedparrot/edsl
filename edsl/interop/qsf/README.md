@@ -1339,6 +1339,18 @@ The importer checks the operand and the translated condition on both prompts.
 A test that depends on an answer on the page still requires review.
 
 
+An ordinary display rule can start a new page. Suppose a screening answer
+opens a page asking about a product. Selecting “Yes” on that page reveals
+a rating, and a low rating reveals a comment box. Keep the product question
+and its live follow-ups together. When the screen skips that page, all three
+questions should disappear. Test an edit to the screening answer and refresh
+the page. A later page can use a choice already submitted at a page break.
+
+For a matrix shown conditionally, test both a skipped matrix and an omitted
+row. Neither should satisfy a comparison with a specific cell, including
+`NotSelected`. For a prior slider tested with `Displayed`, check that leaving
+it blank still counts as seeing the slider.
+
 A prompt marked for in-page display can use native page-entry routing when
 every test reads a selected or unselected choice from an earlier, completed
 page in the authored order. If the source page is conditional, the target

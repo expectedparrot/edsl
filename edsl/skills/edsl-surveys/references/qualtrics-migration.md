@@ -172,6 +172,26 @@ ID to raster FileStore. Check that the returned ScenarioList travels with
 the saved survey, and that both prompts use the same file. Inspect unresolved
 dynamic references instead of assuming the value of an earlier answer.
 
+An ordinary display rule can start a new page. Suppose a screening answer
+opens a page asking about a product. Selecting “Yes” on that page reveals
+a rating, and a low rating reveals a comment box. Keep the product question
+and its live follow-ups together. When the screen skips that page, all three
+questions should disappear. Test an edit to the screening answer and refresh
+the page. A later page can use a choice already submitted at a page break.
+
+For a matrix shown conditionally, test both a skipped matrix and an omitted
+row. Neither should satisfy a comparison with a specific cell, including
+`NotSelected`. For a prior slider tested with `Displayed`, check that leaving
+it blank still counts as seeing the slider.
+
+After `ep surveys import-qsf`, inspect `data.in_page_sources`. Each key
+names a live follow-up and its value lists the questions that control it.
+For example, `{"detail":["screen"],"reason":["screen","detail"]}` describes
+two follow-ups on the same page. Check the exact choices and AND/OR logic
+in `humanize_schema.survey.in_page_conditions` in the saved report.
+Compare with `data.question_groups` and `data.rules` from `ep surveys show`.
+Conditions that depend only on earlier submissions use page-entry rules.
+
 For a same-page follow-up on a write-in choice, use group presentation
 and an `in_page_conditions` entry such as
 `{"why": {"source": "plans", "option": "Other", "operator": "write_in_selected"}}`.
