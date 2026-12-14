@@ -387,6 +387,13 @@ def test_nested_block_samples_report_both_reservations_and_reopen(tmp_path):
         gate, = survey._state_before_writes[spec["question"]]
         assert gate.state_id == spec["state_id"]
 
+    shown = CliRunner().invoke(app, ["surveys", "show", str(destination)])
+    assert shown.exit_code == 0, shown.output
+    saved = json.loads(shown.output)["data"]["balanced_allocations"]
+    assert {(d["question"], d["state_id"], d["sample_size"]) for d in saved} == {
+        (spec["question"], spec["state_id"], 2) for spec in draws.values()
+    }
+
 
 def test_preview_replays_imported_choice_codes_after_option_randomization(source, tmp_path):
     data = json.loads(source.read_text())
@@ -426,3 +433,20 @@ def test_cli_balanced_stimulus_attaches_graphics_and_reports_fields(tmp_path):
     assert summary["scenario_attachment"]["rows"] == 1
     assert summary["allocations"][0]["prompt_fields"] == ["art", "description"]
     assert set(summary["allocations"][0]["fields"]) == {"art", "description", "group"}
+
+
+def test_show_distinguishes_uniform_and_balanced_rounds(tmp_path):
+    from tests.surveys.test_qsf_distinct_rounds import source
+
+    raw, _ = source()
+    path = tmp_path / "rounds.qsf"
+    path.write_text(json.dumps(raw))
+    destination = tmp_path / "rounds.ep"
+    result, _ = invoke(path, destination, "--allocation-scope", "study", "--strict")
+    assert result.exit_code == 0, result.output
+    shown = CliRunner().invoke(app, ["surveys", "show", str(destination)])
+    assert shown.exit_code == 0, shown.output
+    steps = json.loads(shown.output)["data"]["balanced_allocations"]
+    assert len(steps) == 3 and len({d["state_id"] for d in steps}) == 1
+    assert len({d["round_id"] for d in steps}) == 3
+    assert sum(d["uniform"] for d in steps) == 1

@@ -969,6 +969,10 @@ def register(surveys_group: click.Group) -> None:
     ):
         """Read questions and routing from a local Survey, Jobs, or Results object, or a shared owner/alias.
 
+        For nested draws, inspect question_order for presentation order and
+        balanced_allocations for built-in shared-state reservations. These
+        describe the saved design. Use Results for respondent assignments.
+
         \b
         Examples:
           ep surveys show survey.ep
@@ -1467,6 +1471,44 @@ def _load_survey(path: str, *, preview=False):
     return survey
 
 
+def _balanced_allocations(survey):
+    """Describe built-in reservations without exposing seeds or participant data."""
+    from edsl.sharedstate import balanced_allocator
+
+    for question, writes in survey._state_before_writes.items():
+        for write in writes:
+            if write.command != "allocate":
+                continue
+            machine = write.definition.machines.get(write.target)
+            if machine is None or machine.name != "BalancedAllocator":
+                continue
+            # A custom machine may use the same command and name.
+            config = machine.constants
+            eligible = "eligible" in write.inputs
+            if not config.get("seed"):
+                continue
+            try:
+                expected = balanced_allocator(**config, with_eligibility=eligible)
+            except (TypeError, ValueError):
+                continue
+            if expected.to_dict() != machine.to_dict():
+                continue
+            step = {
+                "question": question,
+                "machine": write.target,
+                "state_id": write.state_id,
+                "alternatives": config["alternatives"],
+                "sample_size": config.get("sample_size", 1),
+                "with_eligibility": eligible,
+            }
+            if "rounds" in config:
+                round_id = write.inputs.get("round_id")
+                if isinstance(round_id, str):
+                    step["round_id"] = round_id
+                    step["uniform"] = round_id in config["uniform_rounds"]
+            yield step
+
+
 def _survey_summary(survey, saved: dict | None = None) -> dict:
     from edsl.surveys.revision_diff import sampling_assignment
 
@@ -1490,6 +1532,10 @@ def _survey_summary(survey, saved: dict | None = None) -> dict:
         "memory_plan": _memory_plan_summary(survey),
         "instructions": _instruction_summary(survey),
     }
+    if survey._state_before_writes:
+        allocations = list(_balanced_allocations(survey))
+        if allocations:
+            data["balanced_allocations"] = allocations
     if data["scale_direction_randomization"]:
         data["scale_direction_results"] = {
             "model_assignment_unit": "agent_scenario_iteration",

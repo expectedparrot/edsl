@@ -50,6 +50,13 @@ Inspect `randomization.planned_block_order` in a test run. Compare the plan
 with `randomization.exposure_order` to catch early exits. A blank answer
 alone cannot establish which pages were shown.
 
+## Build balanced samples without a QSF
+
+For the same brief with balanced counts across respondents, run
+`ep skills show edsl-shared-state --reference references/balanced-randomizers.md`.
+This example builds the survey in Python and checks the saved design with
+`ep surveys show`. The rehearsal covers both entry and omission.
+
 ## Import balanced samples from Qualtrics
 
 When the study requests even presentation, use the original QSF and a

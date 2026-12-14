@@ -753,6 +753,8 @@ ep surveys set-block-order feedback.ep --name drinks --sample-size 2 --blocks '{
 
 Use `ep skills show edsl-surveys --reference references/nested-randomizers.md` for a runnable example and two `check-paths` cases. The uniform draws above have no shared counts. For a QSF with even presentation, `ep surveys import-qsf` with `--allocation-scope` reports the reservations in `data.allocations`.
 
+To [balance both draws from a brief](/en/latest/shared-state/balanced-assignment#balance-two-nested-samples), run `ep skills show edsl-shared-state --reference references/balanced-randomizers.md`. Reopen the saved survey with `ep surveys show`. The JSON includes `data.balanced_allocations` for built-in allocators, with each reservation question, state ID, alternatives and sample size. Look at `data.question_order` separately for the presentation order.
+
 Run `ep surveys set-block-order survey.ep --clear` to restore the authored block positions, or add `--name concepts` to clear only that order.
 
 List the blocks and their questions in the authored survey order. They must form one continuous region, with instructions outside it. A fixed-order block can pipe a prior answer into a follow-up. Cross-block dependencies must hold in every permitted sequence. For example, if a shared-state write after A must finish before B starts, EDSL rejects any sequence that puts B first. To shuffle independent questions inside a block too, use `survey.randomize_question_order("A", blocks["A"])`. Skip, stop, and jump rules are checked as described in [Rules in randomized surveys](#rules-in-randomized-surveys). This release supports local EDSL model jobs. Humanize and full remote job offload reject the policy.

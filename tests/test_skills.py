@@ -416,3 +416,33 @@ def test_nested_randomizers_recipe_is_discoverable_and_executable(tmp_path):
             reply = runner.invoke(app, shlex.split(command)[1:])
             assert reply.exit_code == 0, reply.output
         assert len(json.loads(reply.output)["data"]["cases"]) == 2
+
+
+def test_balanced_randomizers_recipe_runs_from_saved_survey(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    reference = "references/balanced-randomizers.md"
+    response = runner.invoke(
+        skills_command, ["show", "edsl-shared-state", "--reference", reference]
+    )
+    assert response.exit_code == 0, response.output
+    content = json.loads(response.output)["data"]["files"][0]["content"]
+    build, rehearse = re.findall(r"```python\n(.*?)\n```", content, re.DOTALL)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("build.py").write_text(build)
+        Path("rehearse.py").write_text(rehearse)
+        context = runpy.run_path("build.py")
+        response = runner.invoke(app, ["surveys", "show", "balanced.ep"])
+        assert response.exit_code == 0, response.output
+        data = json.loads(response.output)["data"]
+        draws = data["balanced_allocations"]
+        assert {d["question"] for d in draws} == {"topics", "beverages"}
+        assert len({d["state_id"] for d in draws}) == 2
+        assert all(d["sample_size"] == 2 and len(d["alternatives"]) == 3 for d in draws)
+        assert all("seed" not in d for d in draws)
+        products = next(b for b in data["question_order"]["blocks"] if b["name"] == "products")
+        assert products["questions"] == ["beverages", "tea", "coffee", "juice"]
+        runpy.run_path("rehearse.py", init_globals={"drinks": context["drinks"]})

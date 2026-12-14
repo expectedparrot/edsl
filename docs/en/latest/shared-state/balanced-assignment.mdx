@@ -17,6 +17,26 @@ reservations at allocation, not exposure or completion. Keep the state identity
 and backend when resuming. The QSF importer uses this helper for explicitly
 configured [balanced one-of-N blocks](/en/latest/surveys#import-a-qualtrics-survey-file).
 
+## Balance two nested samples
+
+Suppose each person rates two of three topics. When products is one of the
+two, ask about two of three drinks. To balance both levels, use one
+`balanced_allocator(..., sample_size=2)` per level. Put the drink allocation
+inside the products block. Skip it whenever the topic reservation omits
+products. Use whole-block randomization to shuffle the alternatives without
+taking a second sample.
+
+```sh
+ep skills show edsl-shared-state --reference references/balanced-randomizers.md
+```
+
+The example builds the survey in Python and reopens it with
+`ep surveys show balanced.ep`. Check for two state IDs in
+`data.balanced_allocations`. With nine new respondents and empty ledgers,
+each topic receives six reservations. Only those six people assigned
+products enter the drink draw, so each drink receives four reservations.
+The example checks both counts and the questions answered.
+
 ## Balance among eligible alternatives
 
 When eligibility varies by respondent, create the allocator with
