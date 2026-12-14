@@ -232,6 +232,12 @@ use a separate country code input.
 
 Use the exact field names in a ScenarioList. Test matching, nonmatching and missing rows, including timed pages where every question may be hidden. A page with no visible members records no timer. Check a later draw that pipes a field selected under the same branch condition on both the taken and skipped paths. Run `ep skills show edsl-surveys --reference references/contact-inputs.md` for a construction example.
 
+### Numeric contact fields and block assignment
+
+For a declared numeric recipient field (`VariableType=Scale`) used in routing, check `data.numeric_recipient_inputs` after import. Supply a finite number such as `Scenario({"visits": 11})`. Blank, absent and null inputs remain empty and fail an ordered comparison. A string such as `"11"`, a Boolean or a nonfinite number stops the interview at the reader. Use exact column names. Ambiguous declarations and later rewrites require review.
+
+A uniform pick-one group can write fields before or after its question blocks. The block and its fields share one saved draw. A question in a group with a trailing write reads the incoming value. A later question reads the selected value. A skipped group preserves the previous value. Rehearse the threshold and both sides of the draw with `ep skills show edsl-surveys --reference references/assigned-block-fields.md`.
+
 ### Display conditions that read embedded fields
 
 If a participant's site controls a question directly, look for a

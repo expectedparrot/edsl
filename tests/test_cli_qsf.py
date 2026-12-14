@@ -786,3 +786,34 @@ def test_mixed_page_reports_both_randomizers(tmp_path, even):
     order, = json.loads(saved.output)["data"]["question_order"]["blocks"]
     assert sample["companion_order"] == order["name"]
     assert order["questions"] == ["a", "b"]
+
+
+def test_numeric_recipient_inputs_visible_in_cli(tmp_path):
+    from tests.surveys.test_qsf_recipient_scenarios import numeric_source
+
+    path = tmp_path / "counts.qsf"
+    path.write_text(json.dumps(numeric_source()[0]))
+    result, envelope = invoke(path, tmp_path / "counts.ep", "--strict")
+    assert result.exit_code == 0, result.output
+    assert envelope["data"]["numeric_recipient_inputs"] == {"visits": "qsf_visits"}
+
+
+def test_uniform_group_export_reports_one_index_for_pages_and_trailing_writes(tmp_path):
+    from tests.surveys.test_qsf_stratified_allocation import field_and_block_source
+
+    data, arms = field_and_block_source(False)
+    draw = data["SurveyElements"][-1]["Payload"]["Flow"][1]["Flow"][0]
+    draw["EvenPresentation"] = False
+    for arm in arms:
+        arm["Flow"].reverse()
+    src = tmp_path / "uniform.qsf"
+    src.write_text(json.dumps(data))
+    result, reply = invoke(src, tmp_path / "uniform.ep", "--strict")
+    assert result.exit_code == 0, result.output
+    receipt = reply["data"]
+    assignment, = receipt["uniform_block_assignments"]
+    assert assignment["fields_after_blocks"] is True
+    assert assignment["draw"] != assignment["question"]
+    assert not receipt["allocations"]
+    assert [a["values"]["code"] for a in assignment["alternatives"]] == ["01", "02"]
+    assert receipt["randomization_guides"][-1].endswith("/assigned-block-fields.md")

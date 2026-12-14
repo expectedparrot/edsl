@@ -1612,6 +1612,7 @@ _RANDOMIZATION_GUIDES = {
     "distinct-rounds": ("edsl-shared-state", "Draw a different show each round with one balanced and one uniform draw"),
     "stratified-randomizers": ("edsl-shared-state", "Balance offers independently within each store"),
     "eligible-randomizers": ("edsl-shared-state", "Balance reviews only among services each shopper used"),
+    "assigned-block-fields": ("edsl-surveys", "Pick one block and save its code after the questions"),
     "field-shuffles": ("edsl-surveys", "Shuffle two assignments before deciding whether to draw an upgrade"),
 }
 

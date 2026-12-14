@@ -105,3 +105,58 @@ def test_unsafe_arm_writes_remain_for_review(problem):
         arm[-1]["Options"] = {"Unknown": True}
     report = import_qsf(data, allocation_scope="study")
     assert any(d.feature == "Randomizer" and d.source_id == "FL_parent" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("balanced", [False, True])
+@pytest.mark.parametrize("trailing", [False, True])
+def test_selected_group_shares_one_decision_with_fields_and_preserves_recipient(
+    tmp_path, balanced, trailing
+):
+    from edsl import Scenario
+    from tests.surveys.test_qsf_stratified_allocation import field_and_block_source, run
+
+    data, arms = field_and_block_source(False)
+    draw = data["SurveyElements"][-1]["Payload"]["Flow"][1]["Flow"][0]
+    draw["EvenPresentation"] = balanced
+    for arm in arms:
+        arm["Flow"][0]["EmbeddedData"].append(
+            dict(Field="visitor", Type="Recipient", VariableType="String")
+        )
+        if trailing:
+            arm["Flow"].reverse()
+    report = import_qsf(data, allocation_scope="study" if balanced else None)
+    assert not report.diagnostics
+    plan, = [p for p in report.assignments if "fields_after_blocks" in p]
+    assert plan["fields_after_blocks"] is trailing
+    assert plan["kind"] == ("balanced_allocation" if balanced else "uniform_block_assignment")
+    path = str(tmp_path / "arms.ep")
+    report.survey.save(path, sync_coop=False)
+    saved = Survey.load(path)
+    rows = run(
+        saved.by(Scenario({"visitor": "001", "code": "incoming"})),
+        [("A", "Woman", ""), ("B", "Woman", ""), ("C", "Man", "")],
+    )
+    assert len(rows) == 3
+    for row in rows:
+        answers = row.answer
+        chosen = answers.get(plan["question"])
+        if row.agent.traits["respondent_id"] == "C":
+            assert chosen is None
+            if not balanced:
+                assert answers.get(plan["draw"]) is None
+        else:
+            assert chosen in ("0", "1")
+            if not balanced:
+                assert chosen == str(int(2 * answers[plan["draw"]]))
+        assert (answers.get("control") == "ok") == (chosen == "0")
+        assert (answers.get("treatment") == "ok") == (chosen == "1")
+        assert answers[plan["fields"]["visitor"]] == "001"
+        assert answers[plan["fields"]["code"]] == {
+            None: "incoming", "0": "01", "1": "02"
+        }[chosen]
+        if chosen is not None:
+            key = "control" if chosen == "0" else "treatment"
+            shown = saved[key].render({
+                name: {"answer": value} for name, value in answers.items()
+            }).question_text
+            assert ("incoming" if trailing else answers[plan["fields"]["code"]]) in shown

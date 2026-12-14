@@ -531,3 +531,54 @@ def test_legacy_service_preserves_only_provably_disjoint_inputs(case):
     report = import_qsf(data)
     assert any(d.feature == "WebService" for d in report.diagnostics)
     assert any(d.feature == "DisplayLogic" for d in report.diagnostics) == (case != "disjoint")
+
+
+def numeric_source():
+    data, field, test = source()
+    field.update(VariableType="Scale", Field="visits")
+    test.update(LeftOperand="visits", Operator="GreaterThan", RightOperand="10")
+    data["SurveyElements"][-1]["Payload"]["Flow"][0]["Options"] = {"VarTypes": "Yes"}
+    return data, field, test
+
+
+def test_numeric_contact_routes_numbers_and_blanks_and_rejects_bad_rows():
+    data, _, _ = numeric_source()
+    report = import_qsf(data)
+    assert not report.diagnostics
+    binding, = report.assignments
+    assert binding["kind"] == "numeric_recipient_input"
+    name = binding["fields"]["visits"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    values = [0, -1, 10, 10.5, 105, None, "", True, "11", "unknown"]
+    rows = [Scenario({"index": i, "visits": v}) for i, v in enumerate(values)]
+    rows.append(Scenario({"index": len(values)}))
+    results = survey.by(ScenarioList(rows)).by(Model("test", canned_response="ok")).run(
+        cache=False, disable_remote_inference=True, disable_remote_cache=True,
+        progress_bar=False, stop_on_exceptions=True,
+    )
+    assert len(results) == len(rows)
+    for result in results:
+        i = result.scenario["index"]
+        assert result.answer.get("followup") == ("ok" if i in (3, 4) else None)
+        assert result.answer.get("end") == (None if i in (7, 8, 9) else "ok")
+        if i in (5, 6, 10):
+            assert result.answer[name] == ""
+
+
+@pytest.mark.parametrize("variant", ["late", "alias", "private", "reserved", "formula", "unsupported"])
+def test_numeric_contact_requires_a_live_unambiguous_declaration(variant):
+    data, field, test = numeric_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if variant == "late":
+        flow.append(flow.pop(0))
+    elif variant == "alias":
+        flow[0]["EmbeddedData"].append(dict(field, Field="VISITS"))
+    elif variant == "private":
+        field["DataVisibility"] = "Private"
+    elif variant == "reserved":
+        test["LeftOperand"] = field["Field"] = "Q_TotalDuration"
+    elif variant == "formula":
+        test["RightOperand"] = "0 or True"
+    else:
+        flow[0]["Options"]["unknown"] = True
+    assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)

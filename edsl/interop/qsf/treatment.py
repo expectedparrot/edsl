@@ -159,6 +159,31 @@ def without_editor_fields(node):
     return replace(node, children=[without_editor_fields(child) for child in node.children])
 
 
+def numeric_recipient_inputs(node, routing, spellings):
+    """Find single-writer numeric contact columns declared in the ordered flow."""
+    if (
+        node.type != "embedded_data" or node.children
+        or node.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description", "Options"}
+        or node.raw.get("Options") not in (None, {}, {"VarTypes": "Yes"})
+        or not isinstance(node.raw.get("EmbeddedData"), list)
+    ):
+        return
+    for field in node.raw["EmbeddedData"]:
+        if not isinstance(field, dict):
+            continue
+        key = field.get("Field")
+        if (
+            isinstance(key, str) and key in routing and recipient_label(key)
+            and key not in {"agent", "scenario", "model", "shared_state"}
+            and spellings[key.casefold()] == 1
+            and field.get("Type") == "Recipient" and field.get("Value") is None
+            and field.get("VariableType") == "Scale"
+            and not field.get("DataVisibility") and field.get("AnalyzeText") in (None, False)
+            and supported_field_metadata(field)
+        ):
+            yield key
+
+
 def recipient_inputs(node, *, include_self_pipes=False):
     """Yield declared inputs, optionally including a field that copies itself.
 

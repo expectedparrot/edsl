@@ -135,6 +135,7 @@ from .treatment import (
     literal_field_row,
     writer_counts,
     recipient_inputs,
+    numeric_recipient_inputs,
     supported_field_metadata,
 )
 from ...surveys.survey import Survey
@@ -897,7 +898,7 @@ class _Compiler:
         self.field_windows = []
         self.positioned_fields = {}
         self.numeric_fields = {}
-        self.branch_integers = set()
+        self.optional_numeric_fields = set()
         self.integer_scores = set()
         self.score_write_complements = {}
         self.conditional_fields = set()
@@ -1924,7 +1925,7 @@ class _Compiler:
                 # Template rendering precedes Boolean short-circuiting. Even
                 # a skipped branch can encounter an unassigned integer here.
                 return numeric_field_predicate(
-                    test, self.numeric_fields[field], optional=field in self.branch_integers
+                    test, self.numeric_fields[field], optional=field in self.optional_numeric_fields
                 )
             if flow_branch and test.get("Operator") in ("Contains", "DoesNotContain"):
                 value = test.get("RightOperand")
@@ -2773,7 +2774,7 @@ class _Compiler:
         finally:
             # A skipped branch supplies no draw. A later sibling must not
             # assume the integer exists, even if this visit populated it.
-            self.branch_integers.difference_update(local_draws)
+            self.optional_numeric_fields.difference_update(local_draws)
             for key in local_draws:
                 self.fields.pop(key, None)
                 self.numeric_fields.pop(key, None)
@@ -2903,7 +2904,7 @@ class _Compiler:
             and len(node.children) >= 2
             and node.randomizer.evenly is not None
             # Balanced pick-one groups retain their individual write IDs
-            # and reservation metadata via balanced_arm_fields.
+            # and reservation metadata via pick_one_arm_fields.
             and (
                 node.randomizer.present == len(node.children)
                 or (node.randomizer.present == 1 and not node.randomizer.evenly)
@@ -3145,7 +3146,10 @@ class _Compiler:
             recipients = routed_inputs(node)
             if recipients:
                 self.bind_recipient_fields(node, recipients)
-            bound = len(values) + len(recipients) + len(quality)
+            numeric = list(numeric_recipient_inputs(node, routing, spellings))
+            if numeric:
+                self.bind_numeric_recipients(node, numeric)
+            bound = len(values) + len(recipients) + len(quality) + len(numeric)
             if not bound or bound != len(node.raw["EmbeddedData"]):
                 self.report(
                     node.id, "EmbeddedData", "recipient fields require external inputs"
@@ -3256,11 +3260,15 @@ class _Compiler:
             if routing and child.type == "embedded_data":
                 self.country_aliases.update(country_aliases(child, routing, spellings))
             quality = list(quality_inputs(child, routing, spellings))
-            if quality:
-                self.bind_quality_inputs(child, quality)
+            numeric = list(numeric_recipient_inputs(child, routing, spellings))
+            if quality or numeric:
+                if quality:
+                    self.bind_quality_inputs(child, quality)
+                if numeric:
+                    self.bind_numeric_recipients(child, numeric)
                 remaining = [
                     entry for entry in child.raw["EmbeddedData"]
-                    if not isinstance(entry, dict) or entry.get("Field") not in quality
+                    if not isinstance(entry, dict) or entry.get("Field") not in quality + numeric
                 ]
                 if not remaining:
                     continue
@@ -4100,7 +4108,7 @@ class _Compiler:
             return False
         self.bind_random_integer_fields(node, values, guard=guard)
         local_draws.update(draws)
-        self.branch_integers.update(draws)
+        self.optional_numeric_fields.update(draws)
         return True
 
     def bind_random_integer_fields(self, node, values=None, *, preserved_by=None, guard=None):
@@ -4279,7 +4287,7 @@ class _Compiler:
             if guard:
                 self.rules.append((name, guard))
                 local_draws.add(key)
-                self.branch_integers.add(key)
+                self.optional_numeric_fields.add(key)
             self.fields[key] = name, set()
             fields[key] = name
         if kind == "score_field_write" and not guard:
@@ -4402,6 +4410,27 @@ class _Compiler:
                         if ref:
                             fields.add(ref[1])
         return fields
+
+    def bind_numeric_recipients(self, node, keys):
+        """Keep missing values blank and reject malformed inputs before routing."""
+        mapping = {}
+        for key in keys:
+            name = make_name(f"qsf_{key}", node.id, self.names)
+            self.items.append(QuestionCompute(
+                question_name=name,
+                question_text=(
+                    "{% set v = (scenario | default({}))[" + repr(key) + "] | default(none) %}"
+                    "{{ '' if v is none or v == '' else "
+                    "(v if v is number and v is not boolean and v - v == 0 else 'invalid') }}"
+                ),
+            ))
+            self.allocation_gates.append((name, "{{ " + name + ".answer }} == 'invalid'"))
+            self.fields[key] = name, set()
+            self.numeric_fields[key] = self.positioned_fields[key] = mapping[key] = name
+            self.optional_numeric_fields.add(key)  # A blank reader needs a guarded comparison.
+        self.assignments.append(dict(
+            kind="numeric_recipient_input", flow_id=node.id, fields=mapping
+        ))
 
     def bind_quality_inputs(self, node, keys):
         mapping = {}
@@ -4864,7 +4893,7 @@ class _Compiler:
                     return self.balanced_randomizer(
                         candidate, arms, eligible, rows, conditions
                     )
-                if self.balanced_arm_fields(
+                if self.pick_one_arm_fields(
                     candidate, eligible, writers, conditions
                 ):
                     return True
@@ -4967,6 +4996,12 @@ class _Compiler:
                 "children included in source order without allocation",
             )
             return False
+        if (
+            not uncertain and not self.scripted
+            and any(c.type == "group" for c in node.children)
+            and self.pick_one_arm_fields(node, guard, writers)
+        ):
+            return True
         draw = make_name(f"qsf_draw_{len(self.assignments)+1}", node.id, self.names)
         direct = all(c.type in ("block", "standard") for c in node.children)
         if direct or (
@@ -5370,7 +5405,7 @@ class _Compiler:
                     fields.add(unquote(key))
         return fields
 
-    def balanced_arm_fields(self, node, guard, writers, conditions=None):
+    def pick_one_arm_fields(self, node, guard, writers, conditions=None):
         """Apply literal writes at their source position in the selected arm."""
         if not self.literal_writes or not self.plain_draw(node):
             return False
@@ -5415,10 +5450,15 @@ class _Compiler:
             row = {}
             for write in writes:
                 try:
-                    values = literal_field_row(write, scenario_rows=False, sources=prior_fields)
+                    values = literal_field_row(
+                        write, scenario_rows=False, sources=prior_fields, allow_recipient=True
+                    )
                 except ValueError:
                     return False
-                if not values or not self.supports_positioned_literal(write):
+                if (
+                    not values or not self.supports_positioned_literal(write)
+                    or any(key in row and value is None for key, value in values.items())
+                ):
                     return False
                 if any(
                     key.startswith("Q_") or (
@@ -5432,7 +5472,14 @@ class _Compiler:
             arms.append(steps)
             rows.append(row)
             sources.append([write.id for write in writes])
-        if not counts:
+        # Leave pure uniform field banks to the existing compact draw.
+        if not counts or (
+            not node.randomizer.evenly
+            and (
+                not any(arms)
+                or any(step.type == "end_survey" for steps in arms for step in steps)
+            )
+        ):
             return False
         spellings = Counter()
         for field, total in writers.items():
@@ -5447,11 +5494,28 @@ class _Compiler:
         # must also forward it to the following block.
         pool, guard = self.eligible_pool(node, conditions, guard)
         retained = {
-            key for key in counts if guard or any(key not in row for row in rows)
+            key for key in counts if guard or any(row.get(key) is None for row in rows)
         }
         needed = retained if leading else retained | self.arm_field_references(node)
         inputs = [key for key in counts if key in needed and key not in self.fields]
-        audit = self.allocate_at_entry(node, guard, pool=pool)
+        if node.randomizer.evenly:
+            audit = self.allocate_at_entry(node, guard, pool=pool)
+        else:
+            # Persist the index as text, like a balanced allocation. Both the
+            # block guard and every field read this one decision.
+            draw = make_name(f"qsf_draw_{len(self.assignments)+1}", node.id, self.names)
+            name = make_name("qsf_arm", node.id, self.names)
+            self.items.append(QuestionRandom(question_name=draw))
+            self.items.append(QuestionCompute(
+                question_name=name,
+                question_text=field_template(draw, [str(i) for i in range(len(arms))]),
+                result_type="text",
+            ))
+            if guard:
+                self.rules.extend([(draw, guard), (name, guard)])
+            self.field_windows.append((len(self.items) - 1, len(self.items) - 1))
+            audit = dict(kind="uniform_block_assignment", flow_id=node.id,
+                         draw=draw, question=name, skip_if=guard)
         if inputs:
             self.bind_recipient_fields(node, inputs)
         if not leading:

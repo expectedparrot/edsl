@@ -785,3 +785,20 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
         assert recipe.exit_code == 0, recipe.output
         content = json.loads(recipe.output)["data"]["files"][0]["content"]
         assert "```python" in content or "ep surveys " in content
+
+
+def test_uniform_block_field_recipe_reopens_and_rehearses_both_arms(tmp_path):
+    import re
+    import runpy
+
+    runner = CliRunner()
+    reply = runner.invoke(skills_command, [
+        "show", "edsl-surveys", "--reference", "references/assigned-block-fields.md",
+    ])
+    assert reply.exit_code == 0, reply.output
+    recipe = json.loads(reply.output)["data"]["files"][0]["content"]
+    build, check = re.findall(r"```python\n(.*?)\n```", recipe, re.S)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        for code in (build, check):
+            Path("example.py").write_text(code)
+            runpy.run_path("example.py")

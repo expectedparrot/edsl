@@ -257,6 +257,11 @@ def import_qsf_command(
             a["source"]: a["scenario_field"] for a in report.assignments
             if a.get("kind") == "location_input"
         },
+        "numeric_recipient_inputs": {
+            key: name for a in report.assignments
+            if a.get("kind") == "numeric_recipient_input"
+            for key, name in a["fields"].items()
+        },
         "contact_inputs": {
             key: name for a in report.assignments
             if a.get("kind") == "contact_scenario_input"
@@ -287,6 +292,9 @@ def import_qsf_command(
             for a in report.assignments
             if "write_order" in a and "writes" in a
         ],
+        "uniform_block_assignments": [
+            a for a in report.assignments if a.get("kind") == "uniform_block_assignment"
+        ],
         "allocations": [
             a
             for a in report.assignments
@@ -294,7 +302,7 @@ def import_qsf_command(
         ],
         "report": {"path": str(report_path), "format": "json"},
     }
-    from .surveys import QUOTA_GUIDE, _randomization_guides
+    from .surveys import QUOTA_GUIDE, _guide_command, _randomization_guides
 
     if report.quotas:
         policy = ((report.humanize_schema or {}).get("survey") or {}).get("entry_quota")
@@ -315,6 +323,8 @@ def import_qsf_command(
     guides = _randomization_guides(
         report.survey, summary["allocations"], field_shuffles=summary["field_shuffles"]
     )
+    if summary["uniform_block_assignments"] or summary["numeric_recipient_inputs"]:
+        guides.append(_guide_command("assigned-block-fields"))
     slots = "ep skills show edsl-surveys --reference references/page-slots.md"
     if summary["placement_shuffles"] and slots not in guides:
         guides.append(slots)
