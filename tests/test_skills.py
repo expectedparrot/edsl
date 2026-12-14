@@ -796,7 +796,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 12
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 13
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -827,3 +827,23 @@ def test_uniform_block_field_recipe_reopens_and_rehearses_both_arms(tmp_path):
         for code in (build, check):
             Path("example.py").write_text(code)
             runpy.run_path("example.py")
+
+
+def test_conditional_matrix_recipe_checks_empty_single_and_repeated_names(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    command = "ep skills show edsl-surveys --reference references/conditional-matrix-rows.md"
+    result = runner.invoke(app, command.split()[1:])
+    assert result.exit_code == 0, result.output
+    guide = json.loads(result.output)["data"]["files"][0]["content"]
+    build, rehearse = re.findall(r"```python\n(.*?)\n```", guide, re.S)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        for code in (build, rehearse):
+            Path("people.py").write_text(code)
+            runpy.run_path("people.py")
+        result = runner.invoke(app, ["surveys", "show", "people.ep"])
+        assert result.exit_code == 0, result.output
+        assert command in json.loads(result.output)["data"]["randomization_guides"]

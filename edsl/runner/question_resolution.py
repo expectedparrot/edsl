@@ -62,6 +62,13 @@ def resolve_question_data(
             resolved, answer_dict, scenario, item_randomization_seed
         )
 
+        if resolved.get("item_labels") and isinstance(resolved["question_items"], list):
+            from ..questions.question_matrix import visible_item_labels
+
+            resolved["item_labels"] = visible_item_labels(
+                resolved["question_items"], resolved["item_labels"]
+            )
+
     if _is_template(resolved.get("prices")):
         resolved["prices"] = _as_prices(
             JobService._resolve_question_options(

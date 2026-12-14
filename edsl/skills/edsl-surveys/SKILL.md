@@ -44,6 +44,8 @@ When two shuffled choices may have the same label, use fixed answer keys with `-
 
 To extend an existing answer-order experiment, use `ep surveys set-option-randomization pilot.ep --add --question stall --pin-options '{"stall":["No preference"]}' --output updated.ep`. Check both `questions_to_randomize` and `options_to_pin` in the response. Each interview’s recorded options and prompt establish which label an answer code selected.
 
+To [randomize ratings for previously named people](references/conditional-matrix-rows.md), filter stable row keys in `question_items`, render names with `item_labels` and skip an empty grid. Test two identical names and one blank entry.
+
 For a matrix column count after submission, use `matrix_column_condition` from `edsl.surveys.rules`. For a randomized grid, use `matrix` for one response per row or `checkbox_matrix` for several. The [matrix rows recipe](references/matrix-rows.md) pins one row and verifies the other rows can swap without moving the columns.
 
 To sample one prompt between shuffled ratings, keep the alternatives together at a fixed position. Run `ep skills show edsl-surveys --reference references/page-slots.md` for two builds. Use a single QuestionRandom draw for equal odds or a shared-state reservation to balance exposure across people. Reopen the package and check both choices in both orders.

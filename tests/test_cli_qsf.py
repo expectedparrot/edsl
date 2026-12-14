@@ -841,3 +841,18 @@ def test_eligible_draws_by_group_suggest_combined_guide_on_import_and_reopen(tmp
     guide = "ep skills show edsl-shared-state --reference references/eligible-by-group.md"
     assert guide in reply["data"]["randomization_guides"]
     assert guide in json.loads(shown.output)["data"]["randomization_guides"]
+
+
+def test_conditional_row_guide_available_on_import_and_reopen(tmp_path):
+    from tests.surveys.test_qsf_conditional_rows import form
+
+    path = tmp_path / "names.qsf"
+    path.write_text(json.dumps(form()))
+    dest = tmp_path / "names.ep"
+    result, reply = invoke(path, dest)
+    assert result.exit_code == 0, result.output
+    shown = CliRunner().invoke(app, ["surveys", "show", str(dest)])
+    assert shown.exit_code == 0, shown.output
+    guide = "ep skills show edsl-surveys --reference references/conditional-matrix-rows.md"
+    for data in (reply["data"], json.loads(shown.output)["data"]):
+        assert guide in data["randomization_guides"]

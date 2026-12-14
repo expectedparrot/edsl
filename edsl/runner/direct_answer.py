@@ -217,6 +217,10 @@ class DirectAnswerRegistry:
         )
         if isinstance(items, list) and hasattr(question, "question_items"):
             question.question_items = items
+            if getattr(question, "item_labels", None):
+                from ..questions.question_matrix import visible_item_labels
+
+                question._item_labels = visible_item_labels(items, question.item_labels)
         return question
 
     async def _execute_functional(self, entry: DirectAnswerEntry) -> dict:

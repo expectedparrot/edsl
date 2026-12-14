@@ -1245,7 +1245,7 @@ total can exclude otherwise valid allocations and still requires review.
 
 A completed question shuffle can supply earlier answers to a later block, including individual fields of a shuffled form. Reorder the source forms and check that each reference still uses the same source question and field ID. Keep references between members of the same shuffle under review.
 
-For a single-answer Likert matrix whose piped rows could render with identical text, inspect `ep surveys show`. When `item_labels` is present, a key such as `row_8` corresponds to source choice ID 8. Check the label in both the original and shuffled order. Try entering the same value twice and verify that two different ratings survive a save and reload. Rows with their own display logic and references to unresolved sources still need review.
+For a single-answer Likert matrix whose piped rows could render with identical text, inspect `ep surveys show`. When `item_labels` is present, a key such as `row_8` corresponds to source choice ID 8. Check the label in both the original and shuffled order. Try entering the same value twice and verify that two different ratings survive a save and reload. For a row that depends on nonempty submitted text, inspect the `question_items` template and the skip rule for an empty grid. Unsupported row conditions produce a `DisplayLogic` finding. References to unresolved sources still need review.
 
 ### Balanced treatment groups with embedded fields and pages
 

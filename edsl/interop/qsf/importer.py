@@ -2165,6 +2165,61 @@ class _Compiler:
             return None
         return qid, "ChoiceTextEntryValue", choice
 
+    def matrix_entry_rows(self, q, raw, submitted):
+        """Compile submitted text predicates for both row selection and empty-page skips."""
+        choices = raw.get("Choices")
+        if (
+            q.type != "matrix_single" or raw.get("Selector") != "Likert"
+            or raw.get("SubSelector") != "SingleAnswer"
+            or not isinstance(choices, dict) or not submitted
+            or q.id in self.choice_logic_targets
+            or not all(isinstance(c, dict) for c in choices.values())
+            or not any(c.get("DisplayLogic") for c in choices.values())
+            or set(choices) != {choice.id for choice in q.choices}
+            or any(raw.get(k) for k in (
+                "DefaultChoices", "ChoiceDisplayLogic", "DynamicChoices", "DynamicChoicesData",
+                "ChoiceRandomization", "GradingData", "DynamicAnswers", "DynamicAnswersData",
+                "SkipLogic", "CarryForwardChoices",
+            ))
+            or raw.get("Randomization") and not any(
+                simple_order(raw["Randomization"], kind) for kind in ("All", "None")
+            )
+        ):
+            return None
+        bound = pipe_choices(q.choices, submitted, used_as_keys=False)
+        if any("${" in str(c.text) for c in bound):
+            return None
+
+        def filled(test):
+            key = self.entry_presence_key(test)
+            name = submitted.get(key)
+            # Do not reuse a stale value after an earlier route changes.
+            if not isinstance(name, str) or name not in self.text_entry_guards or self.text_entry_guards[name]:
+                return None
+            return f"({name} is defined and {name}.answer is defined and {name}.answer)"
+
+        rows = {}
+        visible = []
+        for choice in bound:
+            definition = choices.get(choice.id)
+            if (
+                not isinstance(definition, dict) or definition.get("TextEntry")
+                or not re.fullmatch(r"[0-9]+", choice.id)
+            ):
+                return None
+            logic = definition.get("DisplayLogic")
+            if logic:
+                condition = boolean_expression(logic, filled)
+                rule = boolean_expression(logic, lambda test: self.filled_entry(test, submitted, {}))
+                if not condition or not rule:
+                    return None
+                rows["row_" + choice.id] = condition
+                visible.append(rule)
+        empty = None
+        if rows and len(rows) == len(q.choices):
+            empty = "not (" + " or ".join(f"({rule})" for rule in visible) + ")"
+        return rows, empty
+
     def filled_entry(self, test, submitted, current):
         """Bind ordinary display logic to the same submitted field used by piping."""
         key = self.entry_presence_key(test)
@@ -5811,6 +5866,7 @@ class _Compiler:
 
         # Track early exits so a stale answer from beyond an exit cannot
         # make a later block's follow-up visible. Other jumps need a path map.
+        full_shuffle = collect_permutation and not any(skip_statements(e) for e in block.elements)
         entry_order_known = fixed_within_block
         prior_exit = None
         ordered_page = fixed_within_block and not any(skip_statements(e) for e in block.elements)
@@ -6233,12 +6289,17 @@ class _Compiler:
                 )
             # Compile references against the full source bank. The respondent
             # sees only the eligible labels, even when a branch uses a hidden ID.
+            submitted_answers = (text_answers | page_text_answers) if submitted else text_answers
+            row_conditions, empty = self.matrix_entry_rows(q, raw, submitted_answers) or (None, None)
+            if empty:
+                # Skip the entire grid if every authored row is hidden.
+                current_guard = f"({current_guard}) or ({empty})" if current_guard else empty
             items = (
                 []
                 if raw.get("QuestionType") in {"Timing", "Meta"}
                 else self.question(
                     q, raw, flow_id=node.id, drawn_prompt=prompts.get(qid),
-                    text_answers=(text_answers | page_text_answers) if submitted else text_answers,
+                    text_answers=submitted_answers, row_conditions=row_conditions,
                     pinned_choices=pins, subset=subset, carry=carry
                 )
             )
@@ -6359,7 +6420,10 @@ class _Compiler:
                     and not items[0].use_code and not carry
                 ):
                     fields.update(write_in_sources(q, items[0], raw))
-                if entry_order_known and not page_test and raw.get("QuestionType") == "TE":
+                if (
+                    (entry_order_known or full_shuffle)
+                    and not page_test and raw.get("QuestionType") == "TE"
+                ):
                     for name in fields.values():
                         if isinstance(name, str):
                             self.text_entry_guards[name] = (
@@ -6801,7 +6865,20 @@ class _Compiler:
         options = ["{{ " + lookup + "[" + key + "] }}" for key in keys]
         return type(item)(**{**item.data, "question_options": options})
 
-    def question(self, q, raw, *, archived=False, drawn_prompt=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None):
+    def question(self, q, raw, *, archived=False, drawn_prompt=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None):
+        if row_conditions:
+            # Display conditions are now represented on question_items. Let
+            # ordinary row-order handling operate on the remaining settings.
+            raw = {**raw, "Choices": {
+                key: {k: v for k, v in row.items() if k != "DisplayLogic"}
+                for key, row in raw["Choices"].items()
+            }}
+        elif (
+            not archived and raw.get("QuestionType") == "Matrix"
+            and isinstance(raw.get("Choices"), dict)
+            and any(isinstance(c, dict) and c.get("DisplayLogic") for c in raw["Choices"].values())
+        ):
+            self.report(q.id, "DisplayLogic", "matrix row visibility requires review")
         if raw.get("QuestionType") == "Captcha":
             supported = (
                 raw.get("Selector") in {"V2", "Captcha"}
@@ -6944,7 +7021,7 @@ class _Compiler:
             q = replace(q, raw_text=text)
             raw = {**raw, "QuestionText": text}
             content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
-        stable_matrix_rows = False
+        stable_matrix_rows = bool(row_conditions)
         choice_labels = None
         original_choices = q.choices
         if text_answers and ("${q://" in content or "$e{" in q.raw_text):
@@ -6964,7 +7041,7 @@ class _Compiler:
                 ))
             )
             if expanded or keyed:
-                choices = pipe_choices(q.choices, text_answers, used_as_keys=keyed)
+                choices = pipe_choices(q.choices, text_answers, used_as_keys=keyed and not row_conditions)
                 # Rows with the same displayed text must remain separate answers.
                 # Preserve existing label keys when distinctness is guaranteed.
                 if (
@@ -7146,7 +7223,7 @@ class _Compiler:
                     notes,
                     message_css=self.message_css,
                     message_prompts=self.message_prompts,
-                    stable_matrix_rows=stable_matrix_rows,
+                    stable_matrix_rows=stable_matrix_rows, row_conditions=row_conditions,
                     choice_labels=choice_labels,
                     option_sample_size=sample_size,
                     archived=archived,

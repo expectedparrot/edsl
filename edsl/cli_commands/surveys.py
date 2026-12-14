@@ -1612,6 +1612,7 @@ _RANDOMIZATION_GUIDES = {
     "shuffled-choice-labels": ("edsl-surveys", "Shuffle choices with repeating labels"),
     "page-slots": ("edsl-surveys", "Sample one prompt between two shuffled ratings"),
     "shuffled-follow-ups": ("edsl-surveys", "Keep each follow-up with its screener as the blocks move"),
+    "conditional-matrix-rows": ("edsl-surveys", "Shuffle only the matrix rows with names entered earlier"),
     "matrix-rows": ("edsl-surveys", "Shuffle days in an activity grid and keep Tuesday second"),
     "nested-randomizers": ("edsl-surveys", "Show two topics and sample drinks only inside the products topic"),
     "balanced-randomizers": ("edsl-shared-state", "Balance both draws across respondents"),
@@ -1666,6 +1667,11 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         guides.append(_guide_command("page-slots"))
     if any(getattr(q, "randomize_items", False) for q in survey.questions):
         guides.append(_guide_command("matrix-rows"))
+    if any(
+        q.question_type == "matrix" and isinstance(q.question_items, str) and q.item_labels
+        for q in survey.questions
+    ):
+        guides.append(_guide_command("conditional-matrix-rows"))
     if field_shuffles:
         guides.append(_guide_command("field-shuffles"))
     if allocations:

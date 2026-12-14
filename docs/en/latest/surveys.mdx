@@ -331,6 +331,10 @@ Qualtrics may mark a follow-up as `inPage` even after a page break. For example,
 
 Check the import report for `PipedText` findings. A choice consisting entirely of a piped answer could become blank, and two different choices could render as the same label. The importer also flags a piped choice used by routing and references whose source page may still be open. Test the receiving question with an answer and with the source skipped.
 
+To rate only people named earlier, give each input a permanent key in a matrix. A `question_items` template returns the eligible keys. The `item_labels` dictionary supplies the wording for each possible key. If two people have the same name, their ratings stay distinct. EDSL selects the rows before applying `randomize_items`. Skip the question when the list is empty.
+
+The QSF importer recognizes single-answer Likert rows shown when a previously submitted text entry is nonempty. Check for `DisplayLogic` findings when the source can be skipped, the test depends on a live edit or the row is used in another rule. Run `ep skills show edsl-surveys --reference references/conditional-matrix-rows.md` to build and rehearse a grid with zero, one and two visible rows.
+
 For a running total in a branch, inspect `conditional_calculated_write` in the import report. EDSL can multiply a score from earlier graded choices by a positive integer and add a known decimal amount or a prior numeric field. For example, an update of `0.1` by `0.2` gives `0.3`. Skipping the update keeps `0.1`. Test both routes and verify the next question at the exact threshold.
 
 Suppose half the respondents should skip an optional module. A pick-one

@@ -502,6 +502,15 @@ class QuestionBaseGenMixin:
             except Exception:
                 pass
 
+        # A dynamic matrix can resolve to a subset of its authored row bank.
+        # Drop hidden labels even for callers requesting the raw serving dict.
+        rows = rendered_dict.get("question_items")
+        labels = rendered_dict.get("item_labels")
+        if isinstance(rows, list) and labels:
+            from .question_matrix import visible_item_labels
+
+            rendered_dict["item_labels"] = visible_item_labels(rows, labels)
+
         # Numerical bounds must retain their native type after template
         # substitution. The regular string renderer intentionally returns text,
         # but question descriptors reject resolved values such as "12".

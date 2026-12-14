@@ -36,6 +36,13 @@ from .exceptions import (
 )
 
 
+def visible_item_labels(rows, labels):
+    """Limit a dynamic label bank to the keys selected for this interview."""
+    if any(row not in labels for row in rows):
+        raise QuestionCreationValidationError("Missing item_labels for resolved matrix row")
+    return {row: labels[row] for row in rows}
+
+
 class MatrixResponseBase(BaseModel):
     """
     Base model for matrix question responses.
@@ -878,7 +885,8 @@ class QuestionMatrix(QuestionBase):
             permissive: Whether to allow any values & extra items instead of strictly checking
             randomize_items: Whether to randomize the matrix rows for each interview
             items_to_pin: Row values that should remain in their declared positions
-            item_labels: Display text by stable row key. Labels may repeat after piping.
+            item_labels: Display text by stable row key. With templated question_items,
+                supply labels for all possible keys. Only visible labels are served.
             cell_labels: Text for each cell, keyed by row with a list in column order.
             allow_partial: Accept any subset of rows, including an empty answer.
         """
@@ -897,14 +905,15 @@ class QuestionMatrix(QuestionBase):
         if item_labels is not None:
             if (
                 not isinstance(item_labels, dict)
-                or not isinstance(question_items, list)
+                or not isinstance(question_items, (list, str))
+                or not item_labels
                 or not all(isinstance(key, str) and "{{" not in key and "{%" not in key
-                           for key in question_items)
-                or set(item_labels) != set(question_items)
+                           for key in item_labels)
+                or (isinstance(question_items, list) and set(item_labels) != set(question_items))
                 or not all(isinstance(label, str) for label in item_labels.values())
             ):
                 raise QuestionCreationValidationError(
-                    "item_labels must supply one string per fixed matrix row key"
+                    "item_labels must supply one string per matrix row key"
                 )
             self._item_labels = dict(item_labels)
         if cell_labels is not None:

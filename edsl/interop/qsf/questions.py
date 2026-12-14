@@ -371,7 +371,7 @@ def _blank_slider_text(value):
 
 def convert_item(
     q, raw, name, notes, *, option_sample_size=None, archived=False, message_css=None, message_prompts=None,
-    stable_matrix_rows=False, choice_labels=None,
+    stable_matrix_rows=False, choice_labels=None, row_conditions=None,
 ):
     prompt = display(q.raw_text)
     opts = labels(q.choices)
@@ -619,7 +619,7 @@ def convert_item(
             )
         choices = labels(q.scale)
         cells = profile_cells(q, raw, opts) if raw.get("Selector") == "Profile" else None
-        if not prompt and len(opts) == 1 and cells is None and raw.get("SubSelector") != "DND":
+        if not row_conditions and not prompt and len(opts) == 1 and cells is None and raw.get("SubSelector") != "DND":
             return [
                 QuestionMultipleChoice(
                     question_name=name, question_text=opts[0], question_options=choices
@@ -647,6 +647,12 @@ def convert_item(
             opts = [f"row_{choice.id}" for choice in q.choices]
             item_labels = {key: display(c.text) for key, c in zip(opts, q.choices)}
         opts, shuffle_rows, pinned = ordered_matrix_items(q, raw, opts)
+        if row_conditions:
+            entries = [
+                f"{key!r} if {row_conditions[key]} else none" if key in row_conditions else repr(key)
+                for key in opts
+            ]
+            opts = "{{ [" + ", ".join(entries) + "] | reject('none') | list }}"
         return [
             QuestionMatrix(
                 question_name=name,
