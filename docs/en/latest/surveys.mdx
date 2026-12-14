@@ -477,6 +477,15 @@ blocking answers can enter a different ledger. See the importer's [counting and 
 
 Suppose a survey sets a code to `00`, then assigns eligible respondents to `01` or `02`. Look up the original and updated question names in the import report. Check that an ineligible respondent keeps `00` and that a refresh preserves an eligible respondent's assignment.
 
+A shuffle can treat a group of literal field assignments as a single
+alternative. For example, each group can assign both a store and its code.
+When a later shuffle assigns an offer and replaces the code, use the first
+code for the store page and the second for the offer page. The store stays
+the same. In `ep surveys import-qsf`, compare the answer names in
+`data.field_shuffles[].fields` for each visit. Run
+`ep skills show edsl-surveys --reference references/field-shuffles.md`
+for a construction example and checks.
+
 For a shuffled sequence of rounds, imagine choosing two papers from one list and two from another. A branch offers a paper if its flag differs from `Seen` and writes `Seen` after showing the paper. When these flags have no other writers, the importer treats them as initially blank. It uses a separate shared-state allocator for each disjoint list. Rounds using the same list draw without replacement, even if their branches list the papers in different orders.
 
 ```python

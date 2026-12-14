@@ -46,6 +46,14 @@ Compare the values with `writes` in the report's matching assignment and
 the answers named by `fields`. For a shuffle supplied by a ScenarioList,
 also check the row's `last_writer_field` against the last child ID.
 
+Keep a group of literal assignments together. If each group sets a store
+and a code, derive both from the same order draw. In a QSF import the group
+ID appears once in `write_order` and maps to both keys in `written_fields`.
+If a later shuffle assigns an offer and changes the code, create a new
+answer for the second code. Check all combinations of the two orders. The
+store page must use the first code and the offer page the new code. Both
+must show the same store.
+
 A later draw may read an earlier value in its own text. Check its
 `field_inputs` before following subsequent assignments in report order.
 Compare the values before and after each skipped or taken branch. Check

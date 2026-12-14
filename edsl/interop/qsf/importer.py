@@ -958,6 +958,8 @@ class _Compiler:
         self.literal_writes = not self.scripted and known_field_writers(
             self.execution_flow, protected=set(self.writer_spellings), panels=self.panel_inputs
         )
+        if self.literal_writes:
+            self.execution_flow = self.coalesce_field_arms(self.execution_flow)
         self.stratified_fields = (
             self.stratified_draw_fields(self.execution_flow) if self.literal_writes else set()
         )
@@ -2787,6 +2789,55 @@ class _Compiler:
             return None
         return rows, arms
 
+    def coalesce_field_arms(self, node):
+        """Keep independent writes in a group together as one draw alternative."""
+        if not node.children:
+            return node
+        if (
+            node.type == "randomizer" and self.plain_draw(node)
+            and len(node.children) >= 2
+            and node.randomizer.present in (1, len(node.children))
+            and node.randomizer.evenly is not None
+            and any(c.type == "group" for c in node.children)
+            and all(c.type in ("group", "embedded_data") for c in node.children)
+        ):
+            arms = []
+            for arm in node.children:
+                if arm.type != "group":
+                    arms.append(arm)
+                    continue
+                if not arm.children or arm.raw.keys() - {"Type", "FlowID", "Description", "Flow"}:
+                    return node
+                fields = []
+                seen = set()
+                for step in arm.children:
+                    entries = step.raw.get("EmbeddedData")
+                    if (
+                        step.type != "embedded_data" or not isinstance(entries, list)
+                        or not entries or not all(isinstance(f, dict) for f in entries)
+                        or not self.supports_positioned_literal(step)
+                    ):
+                        return node
+                    try:
+                        row = literal_field_row(step, scenario_rows=False)
+                    except ValueError:
+                        return node
+                    if seen.intersection(row):
+                        return node
+                    seen.update(row)
+                    fields.extend(entries)
+                # Use the group ID for the permutation. The parsed source
+                # still records the individual declarations and their IDs.
+                arms.append(replace(
+                    arm, type="embedded_data", children=[],
+                    raw={"Type": "EmbeddedData", "FlowID": arm.id, "EmbeddedData": fields},
+                ))
+            return replace(node, children=arms)
+        children = [self.coalesce_field_arms(c) for c in node.children]
+        if all(a is b for a, b in zip(children, node.children)):
+            return node
+        return replace(node, children=children)
+
     def grouped_field_write(self, node):
         """A group with one ordinary embedded-data write preserves its position."""
         if (
@@ -3530,7 +3581,7 @@ class _Compiler:
         # A declaration after a draw is an overwrite, not an initial value.
         # Count the entire declaration only if it can be bound at its position.
         defaults, prior = [], set()
-        initial_draws = set()
+        root_draws = set()
         for child in root.children:
             values = initial_literals(child)
             if (
@@ -3540,8 +3591,8 @@ class _Compiler:
             ):
                 defaults.append(set(values))
             counts = writer_counts(child)
-            if child.type == "randomizer" and not prior.intersection(counts):
-                initial_draws.add(id(child))
+            if child.type == "randomizer":
+                root_draws.add(id(child))
             prior.update(counts)
         pending = [root]
         while pending:
@@ -3573,10 +3624,11 @@ class _Compiler:
                         for k in counts
                     ):
                         continue
-                    # A full shuffle establishes defaults only if it is an
-                    # unconditional first writer. Skipping it could lose data.
+                    # Each unconditional full shuffle supplies a fresh value
+                    # for every field in its union, including later overwrites.
+                    # A guarded shuffle could lose an earlier value on a skip.
                     if not self.complete_draw_fields(node, allow_field_pipes=True) and not (
-                        id(node) in initial_draws and self.plain_draw(node)
+                        id(node) in root_draws and self.plain_draw(node)
                         and shuffled_field_writes(node, counts)
                     ):
                         continue

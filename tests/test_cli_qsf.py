@@ -726,3 +726,21 @@ def test_block_draw_with_unresolved_prompt_is_a_draft(tmp_path):
     strict = tmp_path / "strict.ep"
     result, _ = invoke(source, strict, "--strict")
     assert result.exit_code != 0 and not strict.exists()
+
+
+def test_import_reports_group_ids_and_distinct_answer_versions(tmp_path):
+    from tests.surveys.test_qsf_native_randomization import instrument
+    from tests.surveys.test_qsf_piped_writes import grouped_draw
+
+    data = instrument((("before",), ("after",)))
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow.insert(0, grouped_draw("site"))
+    flow.insert(2, grouped_draw("offer"))
+    source = tmp_path / "versions.qsf"
+    source.write_text(json.dumps(data))
+    result, envelope = invoke(source, tmp_path / "versions.ep", "--strict")
+    assert result.exit_code == 0, result.output
+    first, second = envelope["data"]["field_shuffles"]
+    assert first["written_fields"] == {f"site_{i}": ["code", "site"] for i in range(2)}
+    assert second["written_fields"] == {f"offer_{i}": ["code", "offer"] for i in range(2)}
+    assert first["fields"]["code"] != second["fields"]["code"]

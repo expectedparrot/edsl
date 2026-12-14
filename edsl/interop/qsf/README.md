@@ -1089,9 +1089,10 @@ fields written again later require separate handling.
 An eligible uniform pick-one at entry produces a ScenarioList with method
 `randomize`. Coopr samples a complete row with replacement for each participant.
 Each alternative can be an Embedded Data element or a plain Qualtrics group
-containing only that element. Both forms keep fields from one alternative
-together, including when the following blocks are shuffled. A group containing
-other steps or conditions cannot be treated as a single field assignment.
+containing several independent literal assignments to distinct fields.
+Each group remains one alternative in a pick-one draw or full permutation.
+A group containing other steps, conditions, repeated writes or dependencies
+between its assignments requires separate handling.
 An unconditional group containing one such write, including a one-of-one draw,
 sets ordinary defaults at its position in the flow.
 
@@ -1104,7 +1105,12 @@ A later draw can read a field set earlier. For example, a row that assigns
 previously assigned city. This works for uniform and balanced pick-one draws
 and full shuffles of field writes. A shuffle uses the last write for each
 field in the drawn order. The report keeps the original strings and records
-the native questions in `field_inputs`. The importer requires an earlier
+the native questions in `field_inputs`. In a full permutation, `write_order`
+records group IDs for grouped writes. A later unconditional full permutation
+creates new answers for the fields it writes. Earlier prompts keep their
+original bindings, and untouched fields retain their earlier values.
+
+The importer requires an earlier
 assignment with a known domain and checks up to 256 input combinations per
 value. References to fields written by the same draw, unavailable inputs
 and mixed markup remain under review.

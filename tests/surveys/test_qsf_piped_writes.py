@@ -227,3 +227,85 @@ def test_draw_cannot_use_a_source_under_a_different_guard():
     ], "FL_other", SubSet=1, EvenPresentation=True)]
     report = import_qsf(data, allocation_scope="staged")
     assert any(d.source_id == "FL_other" and d.feature == "Randomizer" for d in report.diagnostics)
+
+
+def grouped_draw(name, count=2, even=False):
+    arms = []
+    for i in range(2):
+        key = f"{name}_{i}"
+        arms.append({
+            "Type": "Group", "FlowID": key,
+            "Flow": [
+                write(key + "_code", code=key),
+                write(key + "_label", **{name: f"label {i}"}),
+            ],
+        })
+    return randomizer(arms, name, SubSet=count, EvenPresentation=even)
+
+
+@pytest.mark.parametrize("attach", [True, False])
+def test_grouped_shuffles_overwrite_only_their_own_fields_after_reload(attach):
+    data = instrument((("before",), ("after",)))
+    first, second, _, root = data["SurveyElements"]
+    first["Payload"]["QuestionText"] = "First ${e://Field/code} ${e://Field/site}"
+    second["Payload"]["QuestionText"] = "Next ${e://Field/code} ${e://Field/site} ${e://Field/offer}"
+    flow = root["Payload"]["Flow"]
+    flow.insert(0, grouped_draw("site"))
+    flow.insert(2, grouped_draw("offer", even=True))
+    report = import_qsf(data, attach_random_rows=attach)
+    assert not report.diagnostics
+    assert report.source.flow.children[0].children[0].children[1].id == "FL_write_site_0_label"
+    survey = Survey.from_dict(report.survey.to_dict())
+    early, late = report.assignments
+    assert early["fields"]["code"] != late["fields"]["code"]
+    assert early["fields"]["code"] + ".answer" in survey["before"].question_text
+    assert early["fields"]["code"] + ".answer" not in survey["after"].question_text
+    assert early["fields"]["site"] in survey["after"].question_text
+    assert late["fields"]["code"] + ".answer" in survey["after"].question_text
+    for i in range(2):
+        for j in range(2):
+            answers = {}
+            for draw, key, index in [(early, "site", i), (late, "offer", j)]:
+                (sample,) = draw["order_draws"]
+                answers[sample] = {"answer": 0.75 if index == 0 else 0.25}
+                order = draw["write_order"]
+                answers[order] = survey[order].answer_question_directly(answers)
+                assert answers[order]["answer"] == f"{key}_{1-index}|{key}_{index}"
+                for source, name in draw["fields"].items():
+                    answers[name] = survey[name].answer_question_directly(answers)
+                    expected = f"{key}_{index}" if source == "code" else f"label {index}"
+                    assert answers[name]["answer"] == expected
+
+
+@pytest.mark.parametrize("even", [True, False])
+def test_grouped_declarations_produce_one_scenario_row_per_arm(even):
+    data = instrument((("finish",),))
+    data["SurveyElements"][-1]["Payload"]["Flow"].insert(0, grouped_draw("site", 1, even))
+    report = import_qsf(data)
+    assert not report.diagnostics
+    assert report.scenario_list_method == ("balanced" if even else "randomize")
+    assert [dict(row) for row in report.scenario_list] == [
+        {"code": f"site_{i}", "site": f"label {i}"} for i in range(2)
+    ]
+
+
+@pytest.mark.parametrize("case", ["repeat", "pipe", "branch", "flow_only", "settings"])
+def test_grouped_shuffle_cannot_flatten_dependent_or_opaque_steps(case):
+    data = instrument((("finish",),))
+    draw = grouped_draw("site")
+    data["SurveyElements"][-1]["Payload"]["Flow"].insert(0, draw)
+    group = draw["Flow"][0]
+    field = group["Flow"][1]["EmbeddedData"][0]
+    if case == "repeat":
+        field["Field"] = "code"
+    elif case == "pipe":
+        field["Value"] = "${e://Field/code}"
+    elif case == "branch":
+        group["BranchLogic"] = {"Type": "BooleanExpression"}
+    elif case == "flow_only":
+        field["FlowOnly"] = True
+    else:
+        group["Flow"][1]["UnknownOption"] = True
+    report = import_qsf(data)
+    assert not any("write_order" in plan for plan in report.assignments)
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)
