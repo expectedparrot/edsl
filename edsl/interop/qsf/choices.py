@@ -87,7 +87,9 @@ def inactive_choice_order(raw):
     kind, selector = raw.get("QuestionType"), raw.get("Selector")
     choices = raw.get("Choices") or {}
     order = raw.get("ChoiceOrder") or []
-    if kind == "Slider" and selector in ("HSLIDER", "HBAR"):
+    if (kind == "Slider" and selector in ("HSLIDER", "HBAR")) or (
+        kind == "TE" and selector == "FORM"
+    ):
         return (
             isinstance(choices, dict) and len(choices) == 1
             and (not order or (

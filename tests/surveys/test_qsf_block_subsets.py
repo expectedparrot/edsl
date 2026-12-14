@@ -199,3 +199,26 @@ def test_nested_reservation_with_another_snapshot_consumer_requires_order():
     assert gate not in execution_dependencies(survey, written_order=False).get("d", ())
     survey["d"].question_text = "{{ shared_state.extra }}"
     assert gate in execution_dependencies(survey, written_order=False)["d"]
+
+
+@pytest.mark.parametrize("change", ["single", "several", "dynamic", "stale"])
+def test_single_static_form_field_does_not_obstruct_a_nested_shuffle(change):
+    data = nested_source(3, False, 2, False)
+    field = data["SurveyElements"][0]["Payload"]
+    field.update(
+        Selector="FORM", Choices={"3": {"Display": "Name"}}, ChoiceOrder=[3],
+        Randomization={"Type": "All", "Advanced": None, "TotalRandSubset": ""},
+    )
+    if change == "several":
+        field["Choices"]["4"] = {"Display": "City"}
+        field["ChoiceOrder"].append(4)
+    elif change == "dynamic":
+        field["DynamicChoices"] = {"Locator": "q://QIDprior/SelectedChoices"}
+    elif change == "stale":
+        field["ChoiceOrder"] = [4]
+    report = import_qsf(data)
+    unresolved = {d.feature for d in report.diagnostics}
+    assert ("Randomization" in unresolved) == (change != "single")
+    assert ("Randomizer" in unresolved) == (change != "single")
+    if change == "single":
+        assert len(report.survey.question_order["block_order"]) == 2

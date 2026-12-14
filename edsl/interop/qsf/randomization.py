@@ -131,6 +131,19 @@ def preceding_flow_blocks(root):
     return {placement: earlier & unique for placement, earlier in preceding.items()}
 
 
+def distinct_draw_visits(node):
+    """Each moved placement needs its own crosswalk and draw receipt."""
+    placements = set()
+    pending = [node]
+    while pending:
+        child = pending.pop()
+        if child.type in ("block", "standard", "randomizer"):
+            if child.id in placements:
+                return False
+            placements.add(child.id)
+        pending.extend(child.children)
+    return True
+
 def block_arm_steps(node, blocks, allocation_scope, *, nested=False, branch_draw=None):
     """Keep the executable draws in an arm while unwrapping ordered groups."""
     child = selected_single_child(node)
@@ -164,6 +177,7 @@ def block_arm_steps(node, blocks, allocation_scope, *, nested=False, branch_draw
             or not 1 <= count <= len(node.children)
             or node.randomizer.evenly is None
             or (node.randomizer.evenly and count < len(node.children) and not allocation_scope)
+            or (1 < count < len(node.children) and not distinct_draw_visits(node))
             or ("Count" in node.raw and str(node.raw["Count"]).strip() != str(count))
         ):
             return []

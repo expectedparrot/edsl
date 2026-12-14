@@ -66,6 +66,7 @@ from .quotas import QuotaPlan
 from .rankings import RankColumns, shuffles_all_choices
 from .randomization import (
     block_arm_steps,
+    distinct_draw_visits,
     empty_flow_draw,
     without_empty_draw_steps,
     full_block_shuffle,
@@ -3009,20 +3010,6 @@ class _Compiler:
             or str(node.raw["Count"]).strip() == str(node.randomizer.present)
         )
 
-    @staticmethod
-    def distinct_draw_visits(node):
-        """Each moved placement needs its own crosswalk and draw receipt."""
-        placements = set()
-        pending = list(node.children)
-        while pending:
-            child = pending.pop()
-            if child.type in ("block", "standard", "randomizer"):
-                if child.id in placements:
-                    return False
-                placements.add(child.id)
-            pending.extend(child.children)
-        return True
-
     def full_draw_with_conditional_arms(self, node):
         """A permutation visits every eligible child; each child keeps its own draws."""
         if (
@@ -3030,7 +3017,7 @@ class _Compiler:
             or self.scripted
             or node.randomizer.evenly is None
             or node.randomizer.present != len(node.children)
-            or not self.distinct_draw_visits(node)
+            or not distinct_draw_visits(node)
         ):
             return False
 
@@ -4141,7 +4128,7 @@ class _Compiler:
             and policy.evenly is not None
             and 1 < (policy.present or 0) < len(node.children)
             and self.plain_draw(node)
-            and self.distinct_draw_visits(node)
+            and distinct_draw_visits(node)
             and all(
                 block_arm_steps(child, self.blocks, self.allocation_scope, nested=True)
                 for child in node.children
