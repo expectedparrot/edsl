@@ -726,3 +726,63 @@ def test_display_on_later_block_checks_guard_on_earlier_choice(operator):
             assert survey.rule_collection.skip_question_before_running(
                 survey.question_names.index("closing"), answers,
             ) == (not visible)
+
+
+def text_display_source(selector="FORM", operator="NotEmpty", field="7"):
+    from tests.surveys.test_qsf_native_randomization import instrument
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = instrument([("entry", "detail"), ("closing",)])
+    form, detail = [e["Payload"] for e in data["SurveyElements"][:2]]
+    locator = "q://QIDentry/ChoiceTextEntryValue"
+    form["Selector"] = selector
+    if selector == "FORM":
+        form.update(Choices={"7": {"Display": "City"}, "2": {"Display": "Name"}},
+                    ChoiceOrder=[2, 7])
+        locator += "/" + field
+    logic = branch("QIDentry", 1, [], "unused")["BranchLogic"]
+    logic["0"]["0"].update(ChoiceLocator=locator, LeftOperand=locator, Operator=operator)
+    if operator == "NotEmpty":
+        detail["InPageDisplayLogic"] = dict(logic, inPage=True)
+    else:
+        logic["0"]["0"].update(RightOperand="BLUE", IgnoreCase=1)
+        detail["DisplayLogic"] = logic
+    return data
+
+
+@pytest.mark.parametrize("selector", ["SL", "FORM"])
+def test_live_text_presence_tracks_exact_field_and_reopens(selector):
+    from edsl.surveys.in_page_conditions import is_visible
+
+    report = import_qsf(text_display_source(selector))
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    source = survey.question_names[-3]
+    assert survey[source].question_type == "free_text"
+    condition = report.in_page_conditions["detail"]
+    expected = {"source": source, "operator": "text_not_empty"}
+    assert report.humanize_schema["survey"]["in_page_conditions"]["detail"] == expected
+    for value in (None, "", " ", "0", "None", "Boston"):
+        answers = {survey.question_names[0]: "other", source: value}
+        assert is_visible(condition, answers) == bool(value)
+        assert survey.next_question(source, answers).question_name == (
+            "detail" if value else "closing"
+        )
+
+
+@pytest.mark.parametrize("field", ["9", "2/7", ""])
+def test_unknown_form_field_cannot_reveal_detail(field):
+    report = import_qsf(text_display_source(field=field))
+    assert not report.in_page_conditions
+    assert any(d.feature == "DisplayLogic" for d in report.diagnostics)
+
+
+def test_ordinary_text_comparison_creates_submit_before_feedback():
+    report = import_qsf(text_display_source("ML", "NotEqualTo"))
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    first = survey.next_group()
+    assert first["question_names"] == ["entry"]
+    for value in ("Blue", "red", ""):
+        after = survey.next_group(first["group_name"], {"entry": value})
+        assert after["question_names"] == (["closing"] if value == "Blue" else ["detail"])

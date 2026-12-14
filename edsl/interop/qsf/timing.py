@@ -507,6 +507,48 @@ def standalone_timer_pages(block, raw_questions):
     return pages
 
 
+def submitted_timer_pages(block, raw_questions, rows, submitted_followups):
+    """Account for implicit submits before ordinary follow-ups.
+
+    Preserve the exported page number for provenance. A repeated timed task
+    can have several submit boundaries between two explicit page breaks.
+    Never infer a split through an unmatched clock or a shuffled block.
+    """
+    for number, page, covered in source_pages(block, raw_questions):
+        if not submitted_followups or not uses_source_order(block):
+            yield number, page, covered
+            continue
+        timed = [
+            i for i, e in enumerate(page)
+            if raw_questions.get(e.question_id, {}).get("QuestionType") == "Timing"
+        ]
+        if not timed:
+            continue
+        cuts = []
+        for i, e in enumerate(page):
+            items = rows.get(e.question_id, (None, []))[1]
+            if items and items[0].question_name in submitted_followups:
+                cuts.append(i)
+        if cuts and timed == [0]:
+            yield number, page[:cuts[0]], covered
+        elif (
+            len(cuts) == len(timed) and cuts[-1] == len(page) - 1
+            and all(start < clock == end - 1 for start, clock, end in zip(
+                [0] + [i + 1 for i in cuts[:-1]], timed, cuts
+            ))
+            # A clock immediately before a single feedback message ends
+            # a task. Multiple possible follow-ups are ambiguous here.
+            and all(raw_questions[page[i].question_id].get("QuestionType") == "DB"
+                    for i in cuts)
+        ):
+            start = 0
+            for end in cuts:
+                yield number, page[start:end], False
+                start = end + 1
+        else:
+            yield number, page, covered
+
+
 def bind_timers(
     survey,
     occurrences,
@@ -531,7 +573,9 @@ def bind_timers(
     records = []
     for block, flow_id, _, rows, eligibility, field_domains in occurrences:
         source_order = uses_source_order(block)
-        for page_number, page, choice_covers_page in source_pages(block, raw_questions):
+        for page_number, page, choice_covers_page in submitted_timer_pages(
+            block, raw_questions, rows, submitted_followups
+        ):
             timed = [
                 e
                 for e in page
@@ -539,15 +583,6 @@ def bind_timers(
             ]
             if not timed:
                 continue
-            # The importer puts a submit before an ordinary follow-up
-            # that reads a choice on this page. A single leading clock
-            # stops there. A later clock could belong to either stage.
-            if source_order and timed == [page[0]] and submitted_followups:
-                for index, element in enumerate(page):
-                    items = rows.get(element.question_id, (None, []))[1]
-                    if items and items[0].question_name in submitted_followups:
-                        page = page[:index]
-                        break
             members = [
                 e
                 for e in page

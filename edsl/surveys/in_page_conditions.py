@@ -8,6 +8,14 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class TextNotEmpty(BaseModel):
+    """Show a follow-up while the specified free-text answer is nonempty."""
+
+    model_config = ConfigDict(extra="forbid")
+    source: Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
+    operator: Literal["text_not_empty"]
+
+
 class ChoiceSelected(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source: Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
@@ -77,14 +85,14 @@ class MatrixCellSelected(ChoiceSelected):
 class ChoiceGroup(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operator: Literal["all", "any"]
-    terms: list[MatrixCellSelected | WriteInChoice | ChoiceSelected | ChoiceNotSelected | ChoiceGroup] = Field(min_length=1)
+    terms: list[MatrixCellSelected | WriteInChoice | ChoiceSelected | ChoiceNotSelected | TextNotEmpty | ChoiceGroup] = Field(min_length=1)
 
 
-ChoiceCondition = MatrixCellSelected | WriteInChoice | ChoiceSelected | ChoiceNotSelected | ChoiceGroup
+ChoiceCondition = MatrixCellSelected | WriteInChoice | ChoiceSelected | ChoiceNotSelected | TextNotEmpty | ChoiceGroup
 
 
 def choice_tests(condition):
-    if isinstance(condition, ChoiceSelected):
+    if isinstance(condition, (ChoiceSelected, TextNotEmpty)):
         yield condition
     else:
         for term in condition.terms:
@@ -98,6 +106,9 @@ def negative(term):
 
 
 def is_visible(condition: ChoiceCondition, answers: dict) -> bool:
+    if isinstance(condition, TextNotEmpty):
+        value = answers.get(condition.source)
+        return isinstance(value, str) and len(value) > 0
     if isinstance(condition, ChoiceSelected):
         value = answers.get(condition.source)
         if isinstance(condition, MatrixCellSelected):
@@ -124,6 +135,12 @@ def choice_skip_expression(condition: ChoiceCondition, survey) -> str:
         if isinstance(term, ChoiceGroup):
             join = " and " if term.operator == "all" else " or "
             return "(" + join.join(positive(child) for child in term.terms) + ")"
+        if isinstance(term, TextNotEmpty):
+            name = term.source
+            # Rule.evaluate renders string answers with repr(), so even
+            # empty text has quotes inside Jinja. Compare after rendering.
+            answer = f"{{{{ {name}.answer if {name} and {name}.answer else 'None' }}}}"
+            return answer + " not in [None, '']"
         if isinstance(term, MatrixCellSelected):
             return term.expression()
         name = term.source
@@ -210,6 +227,10 @@ def validate_in_page_conditions(survey, conditions, presentation):
             if negative(term) and term.source in conditions:
                 raise ValueError("Negative choices need a source visible throughout the page.")
             q = survey[term.source]
+            if isinstance(term, TextNotEmpty):
+                if q.question_type != "free_text":
+                    raise ValueError(f"{term.source!r} must be a free-text question.")
+                continue
             if isinstance(term, MatrixCellSelected):
                 valid_source = q.question_type == "matrix" and term.row in q.question_items
             elif q.question_type in ("multiple_choice_with_other", "checkbox_with_other"):

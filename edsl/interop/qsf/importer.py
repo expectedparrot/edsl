@@ -24,7 +24,7 @@ from ...questions import QuestionCheckBox, QuestionCompute, QuestionRandom, Surv
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.in_page_conditions import (
-    ChoiceCondition, ChoiceGroup, ChoiceNotSelected, ChoiceSelected, MatrixCellSelected, WriteInChoice,
+    ChoiceCondition, ChoiceGroup, ChoiceNotSelected, ChoiceSelected, MatrixCellSelected, TextNotEmpty, WriteInChoice,
     choice_skip_expression, choice_tests, validate_in_page_conditions,
 )
 from ...surveys.qsf_parser import BlockElement, FlowNode, QSFParser, StandardSurvey, response_reminder
@@ -2068,8 +2068,8 @@ class _Compiler:
             }
         )
 
-    def filled_entry(self, test, submitted, current):
-        """Bind ordinary display logic to the same submitted field used by piping."""
+    def entry_presence_key(self, test):
+        """Resolve a text field by the original FORM choice ID or scalar locator."""
         qid = test.get("QuestionID")
         raw = self.raw.get(qid, {})
         locator = test.get("ChoiceLocator")
@@ -2091,7 +2091,13 @@ class _Compiler:
             choice = None
         else:
             return None
-        key = (qid, "ChoiceTextEntryValue", choice)
+        return qid, "ChoiceTextEntryValue", choice
+
+    def filled_entry(self, test, submitted, current):
+        """Bind ordinary display logic to the same submitted field used by piping."""
+        key = self.entry_presence_key(test)
+        if not key:
+            return None
         name = submitted.get(key) or current.get(key)
         if not isinstance(name, str) or name not in self.text_entry_guards:
             return None
@@ -5576,6 +5582,7 @@ class _Compiler:
         )
 
         local_messages = {}
+        entry_visits = {}
 
         def display_test(test):
             if test.get("QuestionIsInLoop") == "yes":
@@ -5620,9 +5627,31 @@ class _Compiler:
                 ):
                     skipped = " and ".join(f"({skip})" for skip, _ in visits)
                     return self.static_choice_display(test, (skipped, visits[0][1]))
+            if (
+                test.get("Type") == "Expression" and test.get("LogicType") == "Question"
+                and test.get("ChoiceLocator") == f"q://{source}/ChoiceTextEntryValue"
+                and test.get("Operator") in (
+                    "EqualTo", "NotEqualTo", "Contains", "DoesNotContain",
+                    "LessThan", "GreaterThan", "LessThanOrEqual", "GreaterThanOrEqual",
+                )
+            ):
+                # A scalar entry can control the next page even when the
+                # source omits an explicit page break. Recheck its visibility
+                # so a stale answer cannot activate a now hidden route.
+                evidence = None
+                if source in rows and source not in eligibility and ordered_page:
+                    evidence = entry_visits.get(source)
+                elif self.exposure_blocks.get(source) in self.preceding_blocks.get(
+                    (block.id, node.id), ()
+                ):
+                    evidence = self.flow_exposures.get(source)
+                if evidence:
+                    skipped, answer = evidence
+                    match = self.entry_condition(test, answer)
+                    if match:
+                        return f"(not ({skipped}) and ({match}))" if skipped else match
             if ordered_page and test.get("Operator") == "NotEmpty":
-                # For an ordinary same-page follow-up, reads_page_answer below
-                # inserts the submit boundary. Reactive rules use page_selection.
+                # Reactive rules use page_selection instead of submitting.
                 filled = self.filled_entry(test, text_answers, page_text_answers)
                 if filled:
                     return filled
@@ -5658,6 +5687,14 @@ class _Compiler:
                 and test.get("Operator") == "Selected"
             ):
                 return visible_selection(test)
+            # A FORM on a previous page is already submitted. Reuse its
+            # individual field binding and the guard on that source visit.
+            if (
+                ordered_page and source in rows and source not in page_answers
+                and source not in eligibility and test.get("Operator") == "NotEmpty"
+                and self.raw[source].get("Selector") == "FORM"
+            ):
+                return self.filled_entry(test, text_answers, {})
             # A shuffle can move the whole block, but a submitted page
             # inside this visit still precedes every later page in it.
             if (
@@ -5673,6 +5710,14 @@ class _Compiler:
 
         def page_selection(test):
             source = test.get("QuestionID")
+            if test.get("Operator") == "NotEmpty":
+                if source not in page_answers or source in eligibility:
+                    return None
+                key = self.entry_presence_key(test)
+                name = page_text_answers.get(key)
+                if not isinstance(name, str):
+                    return None
+                return TextNotEmpty(source=name, operator="text_not_empty")
             negative = test.get("Operator") == "NotSelected"
             if (
                 test.get("Operator") not in ("Selected", "NotSelected")
@@ -5876,8 +5921,12 @@ class _Compiler:
             if fixed_display_pages and show and not reactive:
                 submitted = any(
                     test.get("LogicType") == "Question"
-                    and test.get("Operator") in ("Selected", "NotSelected", "Empty", "NotEmpty")
                     and test.get("QuestionID") in page_answers
+                    and (
+                        test.get("Operator") in ("Selected", "NotSelected", "Empty", "NotEmpty")
+                        or test.get("QuestionID") in entry_visits
+                        and test.get("ChoiceLocator") == f"q://{test.get('QuestionID')}/ChoiceTextEntryValue"
+                    )
                     for group_key, group in display.items()
                     if group_key.isdigit()
                     for key, test in group.items()
@@ -6029,6 +6078,11 @@ class _Compiler:
                 if current_guard:
                     self.rules.append((item.question_name, current_guard))
             rows[qid] = q, items
+            if (
+                ordered_page and raw.get("QuestionType") == "TE"
+                and not (page_test or display_unknown) and len(items) == 1
+            ):
+                entry_visits[qid] = current_guard, (q, items)
             if (
                 len(items) == 1 and not (page_test or display_unknown)
                 and items[0].question_type in (

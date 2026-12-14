@@ -2441,3 +2441,32 @@ def test_contact_input_allows_an_empty_timed_page_without_proving_coverage():
     group = entry["group_name"]
     assert survey.next_group(group, {**answers, name: ""})["is_end"]
     assert survey.next_group(group, {**answers, name: "b"})["question_names"] == ["right_b"]
+
+
+def test_successive_timed_entries_stop_at_their_own_feedback():
+    from tests.surveys.test_qsf_prior_page_display import text_display_source
+
+    data = text_display_source("ML", "NotEqualTo")
+    elements = data["SurveyElements"]
+    block = elements[-2]["Payload"][0]
+    block["BlockElements"] = []
+    _, _, clock = source()
+    for n in ("1", "2"):
+        entry, feedback = [deepcopy(e["Payload"]) for e in elements[:2]]
+        feedback.update(QuestionType="DB", Selector="TB")
+        qid = "QIDtask" + n
+        locator = f"q://{qid}/ChoiceTextEntryValue"
+        feedback["DisplayLogic"]["0"]["0"].update(
+            QuestionID=qid, ChoiceLocator=locator, LeftOperand=locator,
+        )
+        for name, raw in [("task", entry), ("time", deepcopy(clock)), ("hint", feedback)]:
+            raw.update(QuestionID="QID" + name + n, DataExportTag=name + n)
+            elements.insert(-2, {"Element": "SQ", "PrimaryAttribute": raw["QuestionID"], "Payload": raw})
+            block["BlockElements"].append({"Type": "Question", "QuestionID": raw["QuestionID"]})
+    del elements[:2]
+    report = import_qsf(data)
+    timers = report.humanize_schema["survey"]["page_timers"]
+    assert [t["source"]["qid"] for t in timers] == ["QIDtime1", "QIDtime2"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    for i, timer in enumerate(timers):
+        assert survey.question_groups[timer["page"]["group"]] == (2 * i, 2 * i)

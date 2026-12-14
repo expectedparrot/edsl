@@ -148,6 +148,18 @@ row. Neither should satisfy a comparison with a specific cell, including
 `NotSelected`. For a prior slider tested with `Displayed`, check that leaving
 it blank still counts as seeing the slider.
 
+For a follow-up that appears while a respondent types, group the questions
+on one page and set `in_page_conditions` to
+`{"city_detail": {"source": "city", "operator": "text_not_empty"}}`.
+Use the name of the individual free-text field. A blank value hides the
+follow-up. Spaces and the string `0` count as text. Clear the source and
+check that a previously entered detail disappears from the submission.
+
+A regular comparison against a typed answer runs after submission. When
+a Qualtrics task ends with a timer and a conditional feedback message,
+check that the timer ends before the message. If two timed tasks share
+one exported page, verify each timer's group separately.
+
 For a same-page follow-up on a write-in choice, use group presentation
 and an `in_page_conditions` entry such as
 `{"why": {"source": "plans", "option": "Other", "operator": "write_in_selected"}}`.
