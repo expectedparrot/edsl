@@ -47,15 +47,33 @@ def empty_flow_draw(node):
 
 
 def without_empty_draw_steps(node):
-    """Remove empty sequential steps while retaining every selectable alternative."""
+    """Drop no-ops from sequences and full permutations, never from a sample."""
     if not node.children:
         return node
-    sequential = node.type in ("root", "group", "branch")
-    children = [
-        without_empty_draw_steps(child)
-        for child in node.children
-        if not (sequential and empty_flow_draw(selected_single_child(child)))
-    ]
+    children = [without_empty_draw_steps(child) for child in node.children]
+    full = (
+        node.type == "randomizer"
+        and node.randomizer.present == len(children)
+        and node.randomizer.evenly is not None
+        and node.raw.keys()
+        <= {"Type", "FlowID", "Flow", "SubSet", "Count", "EvenPresentation"}
+        and str(node.raw.get("Count", len(children))).strip() == str(len(children))
+    )
+    if full or node.type in ("root", "group", "branch"):
+        children = [
+            c for c in children if not empty_flow_draw(selected_single_child(c))
+        ]
+    if full and len(children) != len(node.children):
+        # Deleting an empty step from every permutation gives each order of
+        # the remaining steps equal weight. Only change the execution copy.
+        raw = dict(node.raw, Flow=[child.raw for child in children])
+        for key in ("Count", "SubSet"):
+            if key in raw:
+                raw[key] = len(children)
+        return replace(
+            node, children=children, raw=raw,
+            randomizer=replace(node.randomizer, present=len(children)),
+        )
     if len(children) == len(node.children) and all(
         current is original for current, original in zip(children, node.children)
     ):

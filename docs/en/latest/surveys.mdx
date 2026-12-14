@@ -172,6 +172,14 @@ Check the import report for `PipedText` findings. A choice consisting entirely o
 
 For a running total in a branch, inspect `conditional_calculated_write` in the import report. EDSL can multiply a score from earlier graded choices by a positive integer and add a known decimal amount or a prior numeric field. For example, an update of `0.1` by `0.2` gives `0.3`. Skipping the update keeps `0.1`. Test both routes and verify the next question at the exact threshold.
 
+Suppose half the respondents should skip an optional module. A pick-one
+draw can include an empty randomizer with zero children and a count of zero.
+EDSL keeps that alternative in the draw. In balanced mode it takes a turn
+in shared state even though it shows no questions. For a full shuffle that
+visits every child once, empty steps leave the relative order of the live
+blocks uniformly random. The original tree remains in `report.source.flow`.
+A zero selection count on a nonempty pool still needs review.
+
 For an initial evenly presented one-of-N draw of literal embedded-data rows, the report supplies a `ScenarioList`. All fields assigned by one source arm stay in the same row. Literal string and nominal values keep their original spelling, including leading zeros. Supported `${e://Field/name}` references in question text read the attached row. Unresolved fields and piping in choices are reported for review. The CLI writes the serialized attachment and its method into the import report. Attach it before running or publishing the survey:
 
 ```python

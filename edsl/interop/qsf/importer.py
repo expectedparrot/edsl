@@ -3963,7 +3963,15 @@ class _Compiler:
                 ):
                     return True
                 arms = [self.selected_arm_steps(child) for child in candidate.children]
-                if all(arms):
+                # Keep a blank alternative in the allocator. It consumes an
+                # assignment like every other arm but has no question pages.
+                if all(arms) or (
+                    candidate is node and self.plain_draw(node) and any(arms)
+                    and all(
+                        steps or empty_flow_draw(selected_single_child(child))
+                        for steps, child in zip(arms, node.children)
+                    )
+                ):
                     return self.balanced_randomizer(
                         candidate, arms, eligible, conditions=conditions
                     )
@@ -4041,8 +4049,10 @@ class _Compiler:
         if direct or (
             not uncertain
             and self.plain_draw(node)
+            and not all(empty_flow_draw(selected_single_child(c)) for c in node.children)
             and all(
-                self.selected_arm_steps(child, nested=True)
+                empty_flow_draw(selected_single_child(child))
+                or self.selected_arm_steps(child, nested=True)
                 for child in node.children
             )
         ):

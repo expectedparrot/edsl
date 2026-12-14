@@ -16,6 +16,8 @@ Start with `ep surveys import-qsf study.qsf --output draft.ep --report import-re
 
 For a shuffled multiple-choice question, compare the saved pool and fixed positions with the live IDs in `Choices` and `ChoiceOrder`. Check `NextChoiceId` before treating an extra number as retired. A missing live ID, duplicate or ambiguous gap still needs review. Draw several seeds with the saved `options_to_pin` and verify that each live option occurs once. Test a required write-in by submitting another choice, its bare label, whitespace and a filled answer. Only the bare label and whitespace should fail. For example, `write_in_options={"Other": "required"}` accepts `Other: Bicycle`.
 
+Check empty randomizers in context. A zero-of-zero step in a full permutation contributes no pages. In a pick-one draw it is a real alternative. Run the blank and nonblank routes after reload, check the next page and verify that a skipped module never starts its timer. For balanced allocation, verify that the empty alternative keeps its index in the saved state machine.
+
 For a flow branch testing whether a repeated message appeared, exercise each possible visit and the route that skips all copies. Verify that `Displayed` and `NotDisplayed` use all earlier message submissions after a refresh.
 
 Review `inactive_branch_sources` for a deleted or unplaced question before using the survey. Verify that a missing screener was intentionally retired. A positive test on that item contributes false. Exercise both outcomes of any remaining OR term and check the saved survey stops at the correct exit.

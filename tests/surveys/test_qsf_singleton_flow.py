@@ -116,17 +116,60 @@ def test_empty_draw_with_inconsistent_or_unknown_settings_keeps_finding(settings
     )
 
 
-def test_empty_alternative_keeps_its_slot_in_a_real_draw():
+@pytest.mark.parametrize("even", [False, True])
+def test_empty_alternative_keeps_its_slot_in_a_real_draw(even):
     data, _, _ = source()
     flow = next(
         e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL"
     )
     empty = randomizer([], "FL_empty", SubSet=0)
-    flow[0] = randomizer([empty, flow[0]], "FL_parent", SubSet=1, EvenPresentation=True)
+    flow[0] = randomizer([empty, flow[0]], "FL_parent", SubSet=1, EvenPresentation=even)
     report = import_qsf(data, allocation_scope="test")
-    # An unresolved empty alternative must never make its sibling unconditional.
-    assert any(
-        d.source_id == "FL_parent" and d.feature == "Randomizer"
-        for d in report.diagnostics
-    )
+    assert not any(d.feature == "Randomizer" for d in report.diagnostics)
+    assert "timer" in report.page_timers[0]
+    plan, = report.assignments
+    survey = Survey.from_dict(report.survey.to_dict())
+    first = survey.next_group()
+    name, = first["question_names"]
+    if even:
+        assert plan["question"] == name
+        assert plan["alternatives"][0]["questions"] == []
+        assert plan["alternatives"][1]["questions"] == ["consent", "feedback"]
+        assert len(survey._state_before_writes[name]) == 1
+    else:
+        assert plan["draw"] == name
+        assert plan["alternatives"][0] == "FL_empty"
+    blank, real = ("0", "1") if even else (0.25, 0.75)
+    assert survey.next_group(first["group_name"], {name: blank})["is_end"]
+    assert survey.next_group(first["group_name"], {name: real})["question_names"] == ["consent"]
+
+
+@pytest.mark.parametrize("even", [False, True])
+def test_empty_steps_in_a_full_shuffle_preserve_all_live_permutations(even):
+    from itertools import permutations
+    from tests.surveys.test_qsf_native_randomization import instrument
+
+    data = instrument([["a"], ["b"], ["c"], ["end"]])
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    empty = randomizer([], "FL_empty", SubSet=0)
+    flow[:3] = [randomizer([*flow[:2], wrap(empty), flow[2]], Count="4", EvenPresentation=even)]
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert report.diagnostics == []
+    assert data == original
+    assert report.source.flow.children[0].randomizer.present == 4
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert {
+        tuple(survey.draw_question_plan(order_seed=i)["order"]) for i in range(80)
+    } == {(*p, "end") for p in permutations(["a", "b", "c"])}
+
+
+@pytest.mark.parametrize("even", [False, True])
+def test_malformed_empty_arm_keeps_parent_under_review(even):
+    data, _, _ = source()
+    flow = next(e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    empty = randomizer([], "FL_empty", SubSet=0, OtherAction=True)
+    flow[0] = randomizer([empty, flow[0]], "FL_parent", SubSet=1, EvenPresentation=even)
+    report = import_qsf(data, allocation_scope="test")
+    assert any(d.source_id == "FL_parent" and d.feature == "Randomizer" for d in report.diagnostics)
     assert any("unresolved" in t["reason"].lower() for t in report.page_timers)
