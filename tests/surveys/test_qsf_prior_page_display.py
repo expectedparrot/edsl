@@ -567,3 +567,55 @@ def test_write_in_condition_requires_a_real_text_entry_option():
     term = WriteInChoice(source="choice", option="Yes", operator="write_in_selected")
     with pytest.raises(ValueError, match="Unknown choice"):
         validate_in_page_conditions(report.survey, {"followup": term}, "group")
+
+
+@pytest.mark.parametrize("separate_page", [False, True])
+def test_followup_after_screening_exit_preserves_the_source_page(separate_page):
+    from edsl.surveys.in_page_conditions import group_navigation_survey, is_visible
+
+    data, block, _ = source()
+    elements = block["BlockElements"]
+    elements.pop(1)
+    screen = deepcopy(data["SurveyElements"][1])
+    screen["PrimaryAttribute"] = "QID5"
+    screen["Payload"].update(QuestionID="QID5", DataExportTag="screen")
+    data["SurveyElements"].append(screen)
+
+    def exit_on_no(qid):
+        return {
+            "Type": "Question",
+            "QuestionID": qid,
+            "SkipLogic": [{
+                "Condition": "Selected",
+                "ChoiceLocator": f"q://{qid}/SelectableChoice/3",
+                "SkipToDestination": "ENDOFSURVEY",
+            }],
+        }
+
+    elements.insert(0, exit_on_no("QID5"))
+    if separate_page:
+        elements[1] = exit_on_no("QID1")
+    report = import_qsf(data)
+    assert all(skip["status"] == "compiled" for skip in report.skips)
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    view = group_navigation_survey(survey, report.in_page_conditions)
+    first = view.next_group()
+    assert first["question_names"] == ["screen"]
+    assert view.next_group(first["group_name"], {"screen": "Non"})["is_end"]
+    second = view.next_group(first["group_name"], {"screen": "Oui"})
+    if separate_page:
+        assert not report.in_page_conditions
+        assert second["question_names"] == ["consent"]
+        for choice in ("Oui", "Non"):
+            last = view.next_group(second["group_name"], {"screen": "Oui", "consent": choice})
+            if choice == "Non":
+                assert last["is_end"]
+            else:
+                assert last["question_names"] == ["feedback", "closing"]
+    else:
+        assert second["question_names"] == ["consent", "feedback", "closing"]
+        for choice in ("Oui", "Non"):
+            assert is_visible(report.in_page_conditions["feedback"], {"consent": choice}) == (
+                choice == "Oui"
+            )

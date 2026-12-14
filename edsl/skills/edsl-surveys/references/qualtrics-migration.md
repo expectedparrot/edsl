@@ -20,6 +20,8 @@ Keep nested pick-one assignments as separate draws. With an equal choice between
 
 Check empty randomizers in context. A zero-of-zero step in a full permutation contributes no pages. In a pick-one draw it is a real alternative. Run the blank and nonblank routes after reload, check the next page and verify that a skipped module never starts its timer. For balanced allocation, verify that the empty alternative keeps its index in the saved state machine.
 
+Test screening exits in both directions. A rejected respondent must stop. For a continuing respondent, check whether the follow-up reacts to a choice on the same page or reads an answer already submitted on an earlier page. A post-answer end-of-survey skip adds a page break even when the QSF has no explicit break element.
+
 For a drag-and-drop Likert matrix, use `QuestionMatrix` and Humanize `format={"type": "drag_drop", "stack": True, "columns": 2}`. Keep one scale value per statement. Use native row randomization for shuffled cards. Confirm the source layout, then move two statements into the same option, reassign one, clear the other and reload. Check the saved row keys and any follow-up testing that cell. Use a group ranking question only when order within destinations matters.
 
 For a display condition after a sampled block, check the source and follow-up cannot swap order. Save and reload three routes with the choice selected, left blank and omitted from the sample. For a message, confirm that only continuing past it counts as `Displayed`. Check `NotDisplayed` on the omitted route.

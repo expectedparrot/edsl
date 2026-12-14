@@ -4841,6 +4841,17 @@ class _Compiler:
         prior_exit = None
         ordered_page = fixed_within_block and not any(skip_statements(e) for e in block.elements)
 
+        # A terminal skip can leave the survey but cannot jump into the
+        # middle of a page. A respondent who reaches a later page must
+        # have passed the screen, including an implicit break after a skip.
+        def terminal_exits(element):
+            return all(
+                isinstance(rule, dict) and rule.get("SkipToDestination") == "ENDOFSURVEY"
+                for rule in skip_statements(element)
+            )
+
+        local_reactions = fixed_within_block and all(map(terminal_exits, block.elements))
+
         local_messages = {}
 
         def display_test(test):
@@ -4999,7 +5010,7 @@ class _Compiler:
                     show = self.prior_page_display(
                         reactive, block.id, page_number, guard
                     )
-                if (show is None and ordered_page and isinstance(reactive, dict)
+                if (show is None and local_reactions and isinstance(reactive, dict)
                         and reactive.get("inPage") in (True, "true", "True")
                         and (not display or display == reactive)
                         and raw.get("QuestionType") not in ("Timing", "Meta")):
@@ -5223,7 +5234,7 @@ class _Compiler:
             else:
                 self.prior_choice_pages.pop(qid, None)
             if skip_statements(element):
-                source_reachable = False
+                source_reachable = source_reachable and terminal_exits(element)
                 for rule in skip_statements(element):
                     if (
                         not entry_order_known or display or reactive or not unique_for_visit

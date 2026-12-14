@@ -103,6 +103,8 @@ once and `NextChoiceId` places the extra ID below the next available number.
 If the pool shrank, its slots must be contiguous. Otherwise the position of
 an intervening fixed choice is ambiguous and the layout needs review.
 
+A screening question that ends the survey introduces a page break. On the continuing path, a later choice can still control a follow-up on its own page. Use group presentation for this live reaction. If the controller itself ends the survey for one answer, the follow-up belongs on the next page and reads the submitted choice. Jumps into the middle of a page still require review.
+
 For a same-page follow-up on a write-in choice, use group presentation
 and an `in_page_conditions` entry such as
 `{"why": {"source": "plans", "option": "Other", "operator": "write_in_selected"}}`.
