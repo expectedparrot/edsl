@@ -3863,7 +3863,8 @@ class _Compiler:
     def nested_treatments(self, root, guard, writers):
         """Validate the complete tree before installing a draw or binding a field."""
         if not self.literal_writes or not any(
-            arm.type == "group" and any(step.type == "randomizer" for step in arm.children)
+            arm.type == "randomizer"
+            or (arm.type == "group" and any(step.type == "randomizer" for step in arm.children))
             for arm in root.children
         ):
             return False
@@ -3878,6 +3879,34 @@ class _Compiler:
                 or not node.id or node.id in plans
             ):
                 return False
+            if all(child.type in ("embedded_data", "randomizer") for child in node.children):
+                # Each nested draw is one alternative, irrespective of its leaf
+                # count. Only a direct write belongs to this level's field row.
+                rows, arms = [], []
+                for child in node.children:
+                    if child.type == "randomizer":
+                        if not prepare(child):
+                            return False
+                        rows.append({})
+                        arms.append([child])
+                        continue
+                    try:
+                        row = literal_field_row(child, scenario_rows=False)
+                    except ValueError:
+                        return False
+                    if (
+                        not row or not self.supports_positioned_literal(child)
+                        or any(key.startswith("Q_") or "{" in value or "}" in value
+                               for key, value in row.items())
+                    ):
+                        return False
+                    rows.append(row)
+                    arms.append([])
+                if node.id in plans:
+                    return False
+                plans[node.id] = node, rows, arms
+                return True
+
             fields, arms = [], []
             for group in node.children:
                 if (
@@ -3934,7 +3963,12 @@ class _Compiler:
     def emit_treatment_draw(self, node, guard, plans):
         """Advance fields through skipped siblings without entering their allocators."""
         _, rows, arms = plans[node.id]
-        preserve = rows[0].keys() if guard else ()
+        # An inactive sibling must forward every previously selected value,
+        # including a field present in only the last arm of a sparse draw.
+        preserve = {
+            key for row in rows for key in row
+            if guard or any(key not in other for other in rows)
+        }
         if node.randomizer.evenly:
             self.balanced_fields(node, rows, guard, preserve=preserve)
         else:
@@ -3944,6 +3978,8 @@ class _Compiler:
         for key in preserve:
             self.guaranteed_field_domains.pop(key, None)
         for i, (arm, steps) in enumerate(zip(node.children, arms)):
+            if arm.type == "embedded_data":
+                continue  # The selected row already applied this write.
             start = len(self.items)
             if node.randomizer.evenly:
                 name = audit["question"]
@@ -3957,7 +3993,9 @@ class _Compiler:
             members = [q.question_name for q in self.items[start:]]
             if not members:
                 self.report(arm.id, "Randomizer", "treatment alternative yielded no questions")
-            details = dict(flow_id=arm.id, fields_flow_id=arm.children[0].id, questions=members)
+            details = dict(flow_id=arm.id, questions=members)
+            if arm.type == "group":
+                details["fields_flow_id"] = arm.children[0].id
             if node.randomizer.evenly:
                 audit["alternatives"][i].update(details)
             else:
@@ -4270,7 +4308,8 @@ class _Compiler:
             if guard is None and not inherited:
                 self.guaranteed_field_domains[key] = domain
             names[key] = name
-        self.field_windows.append((start, len(self.items) - 1))
+        if names:
+            self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(names)
         if guard is None:
             self.record_assigned_rows(rows, names)
@@ -4451,7 +4490,8 @@ class _Compiler:
             if guard is None and not inherited:
                 self.guaranteed_field_domains[key] = domain
             fields[key] = name
-        self.field_windows.append((start, len(self.items) - 1))
+        if fields:
+            self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(fields)
         audit["fields"] = fields
         if guard is None:

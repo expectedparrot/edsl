@@ -101,3 +101,122 @@ def test_incomplete_nested_draw_does_not_allocate_outer_arm(fault):
     result = import_qsf(data, allocation_scope="negative")
     assert any(d.feature == "Randomizer" and d.source_id == "FL_outer" for d in result.diagnostics)
     assert not any(a["flow_id"] == "FL_outer" for a in result.assignments)
+
+
+def field_tree(*, even=True, direct=False):
+    data = instrument([["start"], ["closing"]])
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+
+    def write(value):
+        return {
+            "Type": "EmbeddedData",
+            "FlowID": f"FL_write_{value}",
+            "EmbeddedData": [{"Field": "group", "Type": "Custom", "Value": value}],
+        }
+
+    def inner(name):
+        return randomizer(
+            [write(name + "0"), write(name + "1")],
+            name="FL_" + name,
+            SubSet=1,
+            EvenPresentation=even,
+        )
+
+    flow.insert(
+        1,
+        randomizer(
+            [write("a") if direct else inner("a"), inner("b")],
+            name="FL_parent",
+            SubSet=1,
+            EvenPresentation=True,
+        ),
+    )
+    data["SurveyElements"][1]["Payload"]["QuestionText"] = "Group ${e://Field/group}"
+    return data
+
+
+@pytest.mark.parametrize("even", [True, False])
+@pytest.mark.parametrize("direct", [True, False])
+def test_pick_one_keeps_each_child_draw_as_one_alternative(even, direct):
+    report = import_qsf(
+        field_tree(even=even, direct=direct), allocation_scope=uuid4().hex
+    )
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    parent, *children = report.assignments
+    final = children[-1]["fields"]["group"]
+    seen = Counter()
+    for row in run(survey, [f"person{i}" for i in range(8)]):
+        i = int(row.answer[parent["question"]])
+        expected = "a"
+        for child in children:
+            letter = child["flow_id"][-1]
+            value = row.answer.get(child["question" if even else "draw"])
+            if letter == "ab"[i]:
+                expected = letter + str(int(value) if even else int(value * 2))
+            else:
+                assert value is None
+        assert row.answer[final] == expected
+        assert row.answer["closing"] == "ok"
+        seen[expected] += 1
+    assert sum(n for key, n in seen.items() if key.startswith("b")) == 4
+    if even:
+        assert seen == (
+            {"a": 4, "b0": 2, "b1": 2}
+            if direct
+            else {"a0": 2, "a1": 2, "b0": 2, "b1": 2}
+        )
+
+
+@pytest.mark.parametrize("fault", ["later", "dynamic", "unknown", "duplicate", "count"])
+def test_reject_ambiguous_field_trees_before_installing_parent(fault):
+    data = field_tree()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    left, right = flow[1]["Flow"]
+    leaf = right["Flow"][1]
+    if fault == "later":
+        flow.append(dict(leaf, FlowID="FL_later"))
+    elif fault == "dynamic":
+        leaf["EmbeddedData"][0]["Value"] = "${e://Field/other}"
+    elif fault == "unknown":
+        leaf["Unrecognized"] = True
+    elif fault == "duplicate":
+        right["FlowID"] = left["FlowID"]
+    else:
+        right["SubSet"] = 2
+    report = import_qsf(data, allocation_scope="reject")
+    assert any(
+        d.feature == "Randomizer" and d.source_id == "FL_parent"
+        for d in report.diagnostics
+    )
+    assert not any(p["flow_id"] == "FL_parent" for p in report.assignments)
+
+
+@pytest.mark.parametrize("parent_even", [False, True])
+def test_skipped_sparse_draw_preserves_last_column_and_skips_unreached_writes(
+    parent_even,
+):
+    data = field_tree()
+    parent = data["SurveyElements"][-1]["Payload"]["Flow"][1]
+    parent["EvenPresentation"] = parent_even
+    for arm in parent["Flow"]:
+        arm["Flow"][0]["EmbeddedData"][0]["Field"] = "other"
+    report = import_qsf(data, allocation_scope=uuid4().hex)
+    assert not report.diagnostics
+    outer, left, right = report.assignments
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert not outer["fields"]
+    assert left["eligibility"] and right["eligibility"]
+    for row in run(survey, [f"r{i}" for i in range(6)]):
+        side = (
+            int(row.answer[outer["question"]])
+            if parent_even
+            else int(row.answer[outer["draw"]] * 2)
+        )
+        child = (left, right)[side]
+        skipped = (right, left)[side]
+        assert row.answer.get(skipped["question"]) is None
+        selected = int(row.answer[child["question"]])
+        expected = "ab"[side] + str(selected)
+        assert row.answer[right["fields"]["group"]] == (expected if selected else "")
+        assert row.answer[right["fields"]["other"]] == ("" if selected else expected)
