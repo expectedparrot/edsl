@@ -166,6 +166,8 @@ For a Qualtrics Timing item, inspect `report.page_timers` for its source block, 
 
 A Timing item alone on a fixed page gets its own blank `SurveyMessage`. Look for `standalone_message` in the timer record. Preview the page in Humanize, especially if a skip on the preceding question created the page break. With a hidden clock and a minimum duration, the page can look empty while the respondent waits for Next.
 
+For advanced question shuffles, check the page boundaries in `FixedOrder` using `QuestionsPerPage`. A timer alone in a fixed slot keeps its own page even when the questions on either side change places. For example, with five shuffled questions followed by a timer and five slots per page, the timer occupies the second page. Check `slot_pages` against the timer's `source_page` and preview two different orders. A timer that can move between pages still needs review.
+
 When a shuffled flow block contains questions randomized into fixed page slots, EDSL draws the questions into their slots first and then moves the complete block. A fixed prompt keeps its place and a page timer stays attached to its authored page.
 
 Full flow-block shuffles, including nested static blocks, map to native block

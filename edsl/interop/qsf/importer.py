@@ -4724,9 +4724,10 @@ class _Compiler:
         )
         standalone = set()
         if (
-            # A positioned sample expands its candidate bank only after
-            # cutting the fixed slots into pages. Timers cannot be candidates.
-            known_placement and (draw is None or positioned_sample)
+            # Positioned samples and full slot shuffles keep the timer
+            # outside the pool. Identify isolated clocks only after the
+            # advanced layout has established the page boundaries.
+            known_placement and (draw is None or positioned_sample or draw.fixed_page_slots)
             and no_script and not per_page and row_block is None
             and any(self.raw.get(e.question_id, {}).get("QuestionType") == "Timing"
                     for e in block.elements)
@@ -5181,12 +5182,15 @@ class _Compiler:
                             "questions": [rows[qid][1][0].question_name for qid in draw.other_pool],
                         }
                     plan["slot_pages"] = []
-                    for _, page, _ in source_pages(block, self.raw):
+                    for number, page, _ in source_pages(block, self.raw):
                         names = [
                             q.question_name
                             for e in page
                             for q in rows[e.question_id][1]
                         ]
+                        if len(page) == 1 and (number, page[0].question_id) in standalone:
+                            key = (node.id, block.id, number, page[0].question_id)
+                            names = [self.standalone_timer_pages[key]]
                         if names:
                             plan["slot_pages"].append(names)
                 self.question_plans.append(plan)

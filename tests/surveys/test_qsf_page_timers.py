@@ -2355,3 +2355,40 @@ def test_sample_preserves_isolated_timer_in_its_fixed_slot(balanced, position):
     index = survey.question_names.index(name)
     assert survey.question_groups[timer["page"]["group"]] == (index, index)
     assert index == position + (2 if position > slots.index("{~SubSet~}") else 0)
+
+
+@pytest.mark.parametrize("size,position", [(1, 0), (1, 2), (1, 4), (2, 4)])
+def test_full_shuffle_preserves_fixed_timer_page_after_reload(tmp_path, size, position):
+    data, _, layout = shuffled_prompts_page()
+    slots = layout["FixedOrder"]
+    slots.remove("QID3")
+    slots.insert(position, "QID3")
+    layout["QuestionsPerPage"] = size
+    report = import_qsf(data)
+    (record,) = report.page_timers
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    (plan,) = report.assignments
+    name = record["standalone_message"]
+    assert record["source_page"] == 1 + position // size
+    assert plan["slot_pages"][position // size] == [name]
+    assert set(plan["questions"]) == {"a", "b"}
+    path = tmp_path / "isolated.ep"
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    assert survey.question_groups[timer["page"]["group"]] == (position, position)
+    observed = set()
+    for seed in range(12):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        assert order[position] == name
+        assert order[-1] == "next_page"
+        observed.add(tuple(q for q in order if q in {"a", "b"}))
+    assert observed == {("a", "b"), ("b", "a")}
+
+
+def test_timer_in_a_moving_pool_cannot_become_a_fixed_blank_page():
+    data, _, layout = shuffled_prompts_page()
+    layout.update(QuestionsPerPage=1, RandomizeAll=["QID3", "QIDa", "QIDb"])
+    layout["FixedOrder"][2] = "{~Randomized~}"
+    report = import_qsf(data)
+    assert "standalone_message" not in report.page_timers[0]
+    assert report.humanize_schema is None
