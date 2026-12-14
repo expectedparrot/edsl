@@ -828,7 +828,9 @@ def register(surveys_group: click.Group) -> None:
         By default the questions are contiguous. For nonadjacent slots, define
         page groups first and use --fixed-page-slots. Give repeated prompts
         distinct question names. See ep skills show edsl-surveys --reference
-        references/page-slots.md for a complete example.
+        references/page-slots.md to sample one prompt between shuffled ratings
+        with equal odds or balanced reservations. Keep the sampled alternatives
+        outside the shuffle and use a separate draw to choose one.
         """
         try:
             survey = _load_survey(survey_path, preview=True)

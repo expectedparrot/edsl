@@ -1,7 +1,7 @@
 # Randomize among eligible blocks after a screener
 
-Ask each shopper to review one service they used. Balance reservations
-across pickup and delivery. People who used neither skip the review.
+Balance only eligible blocks after asking which services each shopper used.
+Show one review from the eligible services, pickup and delivery. People who used neither skip the review.
 Everyone sees the closing question.
 
 ## Build and save

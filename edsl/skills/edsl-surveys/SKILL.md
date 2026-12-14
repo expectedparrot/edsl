@@ -46,7 +46,7 @@ To extend an existing answer-order experiment, use `ep surveys set-option-random
 
 For a matrix column count after submission, use `matrix_column_condition` from `edsl.surveys.rules`. For a randomized grid, use `matrix` for one response per row or `checkbox_matrix` for several. The [matrix rows recipe](references/matrix-rows.md) pins one row and verifies the other rows can swap without moving the columns.
 
-To sample one prompt between shuffled ratings, keep the alternatives together at a fixed position. Run `ep skills show edsl-surveys --reference references/page-slots.md` for a shared-state build and four route checks.
+To sample one prompt between shuffled ratings, keep the alternatives together at a fixed position. Run `ep skills show edsl-surveys --reference references/page-slots.md` for two builds. Use a single QuestionRandom draw for equal odds or a shared-state reservation to balance exposure across people. Reopen the package and check both choices in both orders.
 
 For repeated prompts in a shuffle, use one answer name per placement. To shuffle only certain positions while keeping instructions or questions fixed, define page groups and use `ep surveys add-question-order-block --fixed-page-slots`. Follow the [fixed page slots recipe](references/page-slots.md) and check all positions after reopening the package.
 

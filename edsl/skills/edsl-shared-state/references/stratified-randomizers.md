@@ -1,7 +1,7 @@
 # Stratified randomization from a brief
 
-Ask which store a shopper visited. Balance two offers separately within
-East and West. Show one offer to each shopper from those stores. Anyone
+Balance offers within each store. Ask shoppers whether they visited East or
+West. Show one offer to each shopper from those stores. Anyone
 who visited neither skips both offers. Everyone sees the closing question.
 
 Use independent reservation counts for the two stores. If people instead

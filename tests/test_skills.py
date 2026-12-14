@@ -625,6 +625,24 @@ def test_eligible_randomizer_recipe_reopens_and_runs_all_screening_paths(tmp_pat
         runpy.run_path("rehearse.py")
 
 
+@pytest.mark.parametrize("brief, skill, recipe", [
+    ("sample one prompt and shuffle the rest", "edsl-surveys", "page-slots"),
+    ("balance offers within each store", "edsl-shared-state", "stratified-randomizers"),
+    ("randomize blocks without repeats", "edsl-shared-state", "distinct-rounds"),
+    ("balance only eligible blocks", "edsl-shared-state", "eligible-randomizers"),
+])
+def test_randomization_brief_finds_runnable_recipe(brief, skill, recipe):
+    runner = CliRunner()
+    reply = runner.invoke(skills_command, ["search", brief, "--snippets"])
+    assert reply.exit_code == 0, reply.output
+    result = json.loads(reply.output)["data"]["results"][0]
+    command = result["snippet"]["show_command"]
+    assert command == f"ep skills show {skill} --reference references/{recipe}.md"
+    guide = runner.invoke(skills_command, command.split()[2:])
+    assert guide.exit_code == 0, guide.output
+    assert "```python" in json.loads(guide.output)["data"]["files"][0]["content"]
+
+
 def test_fixed_page_slots_recipe_keeps_identical_prompts_separate(tmp_path):
     import re
     import runpy
@@ -646,10 +664,15 @@ def test_fixed_page_slots_recipe_keeps_identical_prompts_separate(tmp_path):
         assert block["questions"] == ["service_a", "price", "service_b"]
         assert block["fixed_page_slots"] is True
         checks = re.findall(r"```python\n(.*?)\n```", text, re.S)
-        assert len(checks) == 2
+        assert len(checks) == 3
         for example in checks:
             Path("check.py").write_text(example)
             runpy.run_path("check.py")
+        result = runner.invoke(app, ["surveys", "show", "uniform.ep"])
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert not data.get("balanced_allocations")
+        assert command in data["randomization_guides"]
         result = runner.invoke(app, ["surveys", "show", "service.ep"])
         assert result.exit_code == 0, result.output
         data = json.loads(result.output)["data"]

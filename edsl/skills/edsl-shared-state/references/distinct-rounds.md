@@ -1,4 +1,4 @@
-# Randomize without repeats across rounds
+# Randomize blocks without repeats across rounds
 
 Ask each listener about two different shows from a list of three. Balance
 the first show across listeners. Draw the second uniformly from the two

@@ -41,7 +41,39 @@ answer name twice. If a follow-up needs a particular response, put it after
 the page and reference its unique name. Check exposure order in Results
 to distinguish the first rating shown from the rating named service_a.
 
-## Sample one prompt between shuffled ratings
+## Sample one prompt and shuffle the rest
+
+Keep a single middle position for delivery or support. Shuffle price and
+quality around it. Use one saved draw for both skip rules, so exactly one
+middle question appears. Choose this version when each person should have
+equal odds of seeing either prompt and the totals may differ.
+
+```python
+from edsl import QuestionFreeText, QuestionRandom, Survey
+
+survey = Survey([
+    QuestionRandom(question_name="draw"),
+    *[QuestionFreeText(question_name=n, question_text=f"How was the {n}?")
+      for n in ["price", "delivery", "support", "quality"]],
+])
+survey.add_skip_rule("delivery", "{{ draw.answer }} >= 0.5")
+survey.add_skip_rule("support", "{{ draw.answer }} < 0.5")
+survey.add_question_group("draw", "draw", "selection")
+survey.add_question_group("price", "quality", "ratings")
+survey.randomize_question_order("ratings_order", ["price", "quality"], fixed_page_slots=True)
+survey.git.save("uniform.ep", sync_coop=False)
+
+saved = Survey.git.load("uniform.ep", sync_coop=False)
+for value, expected in [(0.0, "delivery"), (0.49, "delivery"), (0.5, "support"), (0.99, "support")]:
+    seen = set()
+    for seed in range(32):
+        order = saved.draw_question_plan(order_seed=seed)["order"]
+        page = saved.next_group("selection", {"draw": value}, order=order)
+        seen.add(tuple(page["question_names"]))
+    assert seen == {("price", expected, "quality"), ("quality", expected, "price")}
+```
+
+## Balance the sampled prompt across people
 
 Ask about price and quality in either order. Between them ask about
 delivery or support, balancing exposure across people. Place both

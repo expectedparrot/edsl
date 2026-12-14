@@ -394,6 +394,24 @@ comment box independent of earlier answers because it shares a page with
 the ratings. Run `ep skills show edsl-surveys --reference references/page-slots.md`
 to build the survey from scratch and test all six orders after reopening it.
 
+### Sample one prompt and shuffle the rest
+
+Ask about price and quality in random order. In the middle, ask about
+either delivery or support. Give each alternative its own answer key and
+keep both out of the list of positions to shuffle.
+
+* For equal odds per person, reuse one `QuestionRandom` draw in complementary
+  skip rules. A draw of exactly 0.5 must select just one alternative.
+* To balance exposure across people, use a shared allocator with a stable
+  respondent ID. Check reservations separately from completed responses.
+
+Run `ep skills search "sample one prompt and shuffle the rest" --snippets`
+and follow the matching `snippet.show_command`. The
+`references/page-slots.md` examples build both versions from scratch, save
+them and verify all four paths. For a QSF import, match
+`data.sampled_page_shuffles[].companion_order` to the named order block
+in `ep surveys show study.ep`.
+
 ## Find a worked example for your design
 
 Open the saved survey with `ep surveys show study.ep`. Look for
@@ -404,6 +422,8 @@ received a reservation and which questions they actually saw.
 
 | Research brief | Example to build and check |
 | --- | --- |
+| Sample one prompt between two shuffled ratings | `ep skills show edsl-surveys --reference references/page-slots.md` |
+| Keep each follow-up with its screener as the blocks move | `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md` |
 | Shuffle days in an activity grid and keep Tuesday second | `ep skills show edsl-surveys --reference references/matrix-rows.md` |
 | Show two topics and sample drinks only inside the products topic | `ep skills show edsl-surveys --reference references/nested-randomizers.md` |
 | Balance both draws across respondents | `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` |
