@@ -63,6 +63,12 @@ source question, choice ID and, for ordinary display conditions, target
 `display_qid`. Dynamic menus, conflicting locators and negative tests
 cannot use this shortcut.
 
+For a timed decision and its timed follow-ups, every live option must have
+one matching prompt to infer a page break from that pattern. A prompt
+whose sole condition is an absent selection stays in the second group
+with a false guard. A blank optional choice skips the follow-up group
+and its timer. If coverage is incomplete, verify the placement manually.
+
 For a live option on a conditional question in a prior block, an explicit
 visibility rule can establish whether a blank came from a visible question.
 The importer rechecks the visibility rule before evaluating `NotSelected`.

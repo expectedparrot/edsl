@@ -9,7 +9,7 @@ from operator import itemgetter
 from ...surveys.in_page_conditions import checkbox_write_in_test
 from ...surveys.base import EndOfSurvey
 from .choices import choice_definitions, flagged
-from .logic import boolean_expression
+from .logic import absent_selection, boolean_expression
 from .randomization import uses_source_order
 
 
@@ -73,7 +73,7 @@ def timed_followup_coverage(previous, following, raw_questions) -> bool | None:
         or settings.get("ForceResponse") not in (None, "OFF", "ON", "RequestResponse")
         or settings.get("ForceResponseType") not in (None, "OFF", "ON", "RequestResponse")
         or not isinstance(options, dict)
-        or len(options) != len(prompts)
+        or not options or len(options) > len(prompts)
         or any(
             source.get(k)
             for k in (
@@ -95,16 +95,22 @@ def timed_followup_coverage(previous, following, raw_questions) -> bool | None:
         ):
             return None
 
+    inactive = object()
+
     def selected(test):
         if (
             test.get("LogicType") == "Question"
             and test.get("QuestionID") == choice.question_id
             and test.get("Operator") == "Selected"
         ):
+            if absent_selection(test, raw_questions):
+                return inactive
             return test.get("ChoiceLocator")
         return None
 
-    seen = set()
+    # A removed alternative still has a follow-up in some exports. Keep
+    # that guarded item in the group, but only live choices need coverage.
+    remaining = {f"q://{choice.question_id}/SelectableChoice/{key}" for key in options}
     for element in prompts:
         raw = raw_questions.get(element.question_id, {})
         if raw.get("QuestionType") in (None, "Meta", "Timing") or raw.get(
@@ -114,12 +120,12 @@ def timed_followup_coverage(previous, following, raw_questions) -> bool | None:
         locator = boolean_expression(
             raw.get("DisplayLogic"), selected, combine=lambda *args: None
         )
-        if not isinstance(locator, str):
+        if locator is inactive:
+            continue
+        if not isinstance(locator, str) or locator not in remaining:
             return None
-        seen.add(locator)
-    if seen != {
-        f"q://{choice.question_id}/SelectableChoice/{key}" for key in options
-    }:
+        remaining.remove(locator)
+    if remaining:
         return None
     return settings.get("ForceResponse") == "ON" and settings.get(
         "ForceResponseType"

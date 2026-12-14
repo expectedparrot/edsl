@@ -2392,3 +2392,33 @@ def test_timer_in_a_moving_pool_cannot_become_a_fixed_blank_page():
     report = import_qsf(data)
     assert "standalone_message" not in report.page_timers[0]
     assert report.humanize_schema is None
+
+
+@pytest.mark.parametrize("explicit_break", [False, True])
+def test_timed_followup_for_removed_choice_keeps_live_page_and_blank_skip(explicit_break):
+    data = timed_choice_source(explicit_break)
+    elements = data["SurveyElements"]
+    choice = elements[1]["Payload"]
+    choice["ChoiceOrder"].remove("3")
+    del choice["Choices"]["3"]
+    choice["Validation"]["Settings"] = {"ForceResponse": "RequestResponse"}
+    removed = next(e["Payload"] for e in elements if e.get("PrimaryAttribute") == "QID4")
+    test = removed["DisplayLogic"]["0"]["0"]
+    test.update(LeftOperand=test["ChoiceLocator"], QuestionIDFromLocator="QID1")
+    report = import_qsf(data)
+    assert len(report.inactive_choices) == 1
+    survey = Survey.from_dict(report.survey.to_dict())
+    first, second = report.humanize_schema["survey"]["page_timers"]
+    assert [r["source_page"] for r in report.page_timers] == [1, 2]
+    assert report.page_timers[1]["skip_if_empty"]
+    group = first["page"]["group"]
+    follow = survey.next_group(group, {"consent.answer": "Oui"})
+    assert follow["group_name"] == second["page"]["group"]
+    assert follow["question_names"] == ["feedback"]
+    assert survey.next_group(group, {"consent.answer": None})["is_end"]
+
+    # An extra live option without a follow-up breaks the coverage proof.
+    choice["ChoiceOrder"].append("9")
+    choice["Choices"]["9"] = {"Display": "Maybe"}
+    if not explicit_break:
+        assert all("reason" in row for row in import_qsf(data).page_timers)
