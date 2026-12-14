@@ -166,8 +166,9 @@ def _computed_key(key):
     return key.isidentifier() or re.fullmatch(r"[0-9]\w*", key) is not None
 
 
-def initial_literals(node, writers=None, *, branch=False, calculations=False):
-    """Check declaration syntax. Resolve branch pipes only at the actual write."""
+def initial_literals(node, writers=None, *, branch=False, calculations=False, field_pipes=False):
+    """Check declaration syntax. Resolve pipes only at the actual write."""
+    allowed_pipe = BRANCH_PIPE if branch else _FIELD_PIPE if field_pipes else None
     if node.type != "embedded_data" or node.children or node.raw.get("BranchLogic"):
         return None
     fields = node.raw.get("EmbeddedData")
@@ -203,7 +204,7 @@ def initial_literals(node, writers=None, *, branch=False, calculations=False):
             or not isinstance(value, str)
             or value.strip() != value
             or (
-                re.search(r"[{}<]", BRANCH_PIPE.sub("", value) if branch else value)
+                re.search(r"[{}<]", allowed_pipe.sub("", value) if allowed_pipe else value)
                 and not (branch and calculations and formula(value))
             )
         ):

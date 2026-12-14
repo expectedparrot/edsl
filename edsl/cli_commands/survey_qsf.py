@@ -100,6 +100,8 @@ def import_qsf_command(
     report before running the survey; unsupported questions may be omitted.
     Inspect data.appended_choices for inferred fixed positions after a shuffle.
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
+    For shuffled field assignments, check data.field_shuffles for the order
+    question and the fields each child writes.
     For shared-state draws, check data.allocations. Later steps after an
     unconditional root stop appear in data.after_end_flow_ids.
     For panel lookups, data.panel_lookups lists the external verification
@@ -232,6 +234,16 @@ def import_qsf_command(
         ],
         "choice_keys": [a for a in report.assignments if a.get("kind") == "choice_keys"],
         "panel_lookups": [a for a in report.assignments if a.get("kind") == "panel_lookup"],
+        "field_shuffles": [
+            {
+                **{key: a[key] for key in (
+                    "flow_id", "write_order", "fields", "last_writer_field", "eligibility"
+                ) if key in a},
+                "written_fields": {child: list(row) for child, row in a["writes"].items()},
+            }
+            for a in report.assignments
+            if "write_order" in a and "writes" in a
+        ],
         "allocations": [
             a
             for a in report.assignments

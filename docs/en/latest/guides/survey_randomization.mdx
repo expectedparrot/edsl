@@ -239,6 +239,25 @@ offers.add_rule("standard", "True", "end")
 
 `QuestionRandom` generates a number from zero up to (but excluding) one without calling a model. Inspect `answer.offer_draw` to reconstruct the assignment. Branch expressions also accept `random()`, but each evaluation draws again. Use a named draw for routing that needs to be auditable. A 25% probability allows uneven realized counts. For a fixed count or an assignment that must stay the same across models, use a schedule.
 
+## Shuffle field assignments before a conditional draw
+
+Suppose A sets delivery to standard and disables an upgrade. B enables the upgrade and leaves delivery alone. Shuffle both assignments. Only respondents eligible for an upgrade draw between free and express delivery.
+
+| Recorded order | Eligible for an upgrade | Final delivery |
+| --- | --- | --- |
+| A then B | Yes | Free or express |
+| B then A | No | Standard |
+
+Keep the order as a saved answer. For each field, use the last assignment that actually wrote that field. Both orders start the upgrade decision with standard delivery, even when B ran last. Skip the upgrade draw for B then A. Always compute the final offer, forwarding standard delivery when the draw was skipped.
+
+With uniform independent draws this gives standard delivery to half the respondents and each upgrade to a quarter. Run this CLI recipe to build the survey in a fresh directory and check the three outcomes.
+
+```sh
+ep skills show edsl-surveys --reference references/field-shuffles.md
+```
+
+For an imported QSF, check `data.field_shuffles` in [the CLI](/en/latest/cli) for the order and the answer names. For a balanced upgrade draw, inspect `data.allocations` and verify that a skipped draw never reserves an upgrade.
+
 ## Assign exactly half the respondents to each treatment
 
 A treatment schedule maps each assignment unit to a scenario. Here four shoppers evaluate two prices. Shuffle two “free” and two “paid” labels with a seed, save the resulting allocation on the job, and use the shopper ID to keep that allocation stable across models.

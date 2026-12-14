@@ -3374,11 +3374,12 @@ class _Compiler:
         return total == node.randomizer.present
 
     def stratified_draw_fields(self, root):
-        """Version ordered pick-one writes, including an earlier root default."""
+        """Version pick-one writes after an earlier draw, literal or full shuffle."""
         covered, draws = Counter(), Counter()
         # A declaration after a draw is an overwrite, not an initial value.
         # Count the entire declaration only if it can be bound at its position.
         defaults, prior = [], set()
+        initial_draws = set()
         for child in root.children:
             values = initial_literals(child)
             if (
@@ -3387,7 +3388,10 @@ class _Compiler:
                 and not prior.intersection(values)
             ):
                 defaults.append(set(values))
-            prior.update(writer_counts(child))
+            counts = writer_counts(child)
+            if child.type == "randomizer" and not prior.intersection(counts):
+                initial_draws.add(id(child))
+            prior.update(counts)
         pending = [root]
         while pending:
             node = pending.pop()
@@ -3410,7 +3414,19 @@ class _Compiler:
                 try:
                     treatment_rows(node, counts, target="scenario", allow_sparse=True)
                 except ValueError:
-                    continue
+                    # A full root shuffle always writes every field in its
+                    # union. A skipped shuffle could lose an incoming value,
+                    # so only admit an unconditional first writer here.
+                    if not (
+                        id(node) in initial_draws
+                        and self.plain_draw(node)
+                        and all(
+                            self.writer_spellings[k.casefold()] == self.writers[k]
+                            for k in counts
+                        )
+                        and shuffled_field_writes(node, counts)
+                    ):
+                        continue
                 covered.update(counts)
                 draws.update(counts.keys())
         eligible = {
@@ -3479,8 +3495,8 @@ class _Compiler:
             if counts[key] > 1 and counts[key] == self.writers[key] == spellings[key.casefold()]
         }
 
-    def complete_draw_fields(self, node):
-        """Fields assigned literal values by every arm of a simple pick-one."""
+    def complete_draw_fields(self, node, *, allow_field_pipes=False):
+        """Fields assigned by every arm. Resolve pipes at the actual draw."""
         if (
             node.type != "randomizer" or node.randomizer.present != 1
             or len(node.children) < 2 or not self.plain_draw(node)
@@ -3490,7 +3506,7 @@ class _Compiler:
             return set()
         keys = None
         for arm in node.children:
-            values = initial_literals(arm)
+            values = initial_literals(arm, field_pipes=allow_field_pipes)
             if (
                 not values or len(values) != len(arm.raw["EmbeddedData"])
                 or not self.supports_positioned_literal(arm)
@@ -3530,17 +3546,23 @@ class _Compiler:
         guarded = set()
         # A simple pick-one is a single version at a known position. Other
         # randomized subtrees may reorder writes, so leave those unresolved.
-        drawn = set()
+        drawn = Counter()
         dynamic = set()
+        first_draw = set()
+        prior = set()
         pending = list(children)
         for child in children:
+            writes = writer_counts(child)
+            if child.type == "randomizer":
+                first_draw.update(writes.keys() - prior)
+            prior.update(writes)
             values = initial_literals(child)
             if values and self.supports_positioned_literal(child):
                 counts.update(values.keys())
         while pending:
             node = selected_single_child(pending.pop())
             if node.type == "randomizer":
-                keys = self.complete_draw_fields(node)
+                keys = self.complete_draw_fields(node, allow_field_pipes=True)
                 counts.update({key: len(node.children) for key in keys})
                 drawn.update(keys)
                 continue
@@ -3567,11 +3589,14 @@ class _Compiler:
         eligible = {
             key for key in guarded if counts[key] == self.writers[key]
             and (key not in drawn or (
-                key not in dynamic and not key.startswith("Q_")
+                # A later conditional pipe can safely replace a completed
+                # draw. It cannot be used as a finite input to another draw.
+                (key not in dynamic or (key in first_draw and drawn[key] == 1))
+                and not key.startswith("Q_")
                 and counts[key] == spellings[key.casefold()]
             ))
         }
-        self.stratified_fields.update(eligible & drawn)
+        self.stratified_fields.update(eligible & drawn.keys())
         return eligible
 
     def invalidate_conditional_fields(self, keys):

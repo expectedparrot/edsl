@@ -548,3 +548,76 @@ def test_invalid_interleaved_write_cannot_reuse_a_stale_assignment(case):
         flow[1]["SubSet"] = 0
     result = import_qsf(data)
     assert any(d.source_id == "FL_gate" and d.feature == "BranchLogic" for d in result.diagnostics)
+
+
+def shuffled_default(even):
+    data, flow = stratified_rows(even)
+    first = flow[1]["Flow"][0]
+    flow[1] = first
+    first["SubSet"] = 2
+    a, b = first["Flow"]
+    a["EmbeddedData"].append({"Field": "enabled", "Type": "Custom", "Value": "no"})
+    b["EmbeddedData"] = [{"Field": "enabled", "Type": "Custom", "Value": "yes"}]
+    return data, flow
+
+
+@pytest.mark.parametrize("even", [True, False])
+def test_full_shuffle_establishes_a_default_for_a_conditional_draw(tmp_path, even):
+    data, _ = shuffled_default(even)
+    report = import_qsf(data, allocation_scope="sites")
+    assert report.diagnostics == []
+    shuffle, draw = report.assignments
+    path = str(tmp_path / "sites.ep")
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    for row in run(survey, [("skip", "Man", "Younger"), ("enter", "Woman", "Older")]):
+        answers = row.answer
+        order = answers[shuffle["write_order"]].split("|")
+        assert sorted(order) == ["FL_row_0_0", "FL_row_0_1"]
+        assert answers[shuffle["fields"]["enabled"]] == shuffle["writes"][order[-1]]["enabled"]
+        assert answers[shuffle["fields"]["site"]] == "001"
+        reached = answers["age"] == "Older"
+        assert (answers.get(draw.get("question") or draw["draw"]) is not None) == reached
+        value = answers[draw["fields"]["site"]]
+        assert value in ({"002", "004"} if reached else {"001"})
+        assert (answers.get("end") == "ok") == (value == "002")
+
+
+@pytest.mark.parametrize("case", ["conditional", "alias", "unsupported"])
+def test_cannot_assume_every_shuffle_supplies_a_default(case):
+    data, flow = shuffled_default(False)
+    if case == "conditional":
+        flow[1] = branch("QIDgender", 1, [flow[1]], "FL_maybe")
+    elif case == "alias":
+        flow.append({"Type": "EmbeddedData", "FlowID": "FL_alias",
+                     "EmbeddedData": [{"Field": "Site", "Type": "Custom", "Value": "x"}]})
+    else:
+        flow[1]["CustomSettings"] = True
+    report = import_qsf(data)
+    assert any(d.feature == "BranchLogic" and d.source_id == "FL_gate" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("even", [True, False])
+def test_piped_draw_then_conditional_replacement_uses_each_version(tmp_path, even):
+    data, flow = conditional_source()
+    context = field_node("FL_context", "city")
+    context["EmbeddedData"][0]["Field"] = "context"
+    draw = site_draw(even)
+    draw["Flow"][0]["EmbeddedData"][0]["Value"] = "first ${e://Field/context}"
+    draw["Flow"][1]["EmbeddedData"][0]["Value"] = "other ${e://Field/context}"
+    flow[1:2] = [context, draw]
+    flow[-2]["Flow"][0]["EmbeddedData"][0]["Value"] = "later ${e://Field/context}"
+    flow.pop()
+    report = import_qsf(data, allocation_scope="sites")
+    assert not [d for d in report.diagnostics if d.feature in ("Randomizer", "BranchLogic", "EmbeddedData")]
+    initial, choice, replacement = report.assignments
+    assert choice["field_inputs"] == replacement["field_inputs"] == initial["fields"]
+    for row in run(report.survey, [("skip", "Man", "Younger"), ("enter", "Woman", "Older")]):
+        a = row.answer
+        original = a[choice["fields"]["site"]]
+        assert original in ("first city", "other city")
+        assert a[replacement["fields"]["site"]] == (
+            "later city" if a["age"] == "Older" else original
+        )
+    context["EmbeddedData"][0]["Field"] = "missing"
+    assert any(d.feature == "Randomizer" for d in import_qsf(data, allocation_scope="sites").diagnostics)

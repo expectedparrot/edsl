@@ -588,3 +588,22 @@ def test_import_shows_key_crosswalk(tmp_path):
         "kind": "choice_keys", "source_id": "QIDpick", "target": "pick",
         "keys": {"7": "choice_7", "2": "choice_2", "9": "choice_9"},
     }]
+
+
+def test_reports_sparse_field_shuffle_before_a_balanced_draw(tmp_path):
+    from tests.surveys.test_qsf_conditional_literals import shuffled_default
+
+    source = tmp_path / "sites.qsf"
+    source.write_text(json.dumps(shuffled_default(True)[0]))
+    result, envelope = invoke(source, tmp_path / "sites.ep", "--allocation-scope", "sites")
+    assert result.exit_code == 0, result.output
+    data = envelope["data"]
+    shuffle, = data["field_shuffles"]
+    assert shuffle["flow_id"] == "FL_draw_0"
+    assert shuffle["written_fields"] == {
+        "FL_row_0_0": ["site", "enabled"], "FL_row_0_1": ["enabled"]
+    }
+    assignment = json.loads(Path(data["report"]["path"]).read_text())["assignments"][0]
+    assert shuffle["write_order"] == assignment["write_order"]
+    assert shuffle["fields"] == assignment["fields"]
+    assert shuffle["fields"]["site"] != data["allocations"][0]["fields"]["site"]

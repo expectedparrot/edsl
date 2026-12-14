@@ -421,6 +421,7 @@ def test_nested_randomizers_recipe_is_discoverable_and_executable(tmp_path):
 def test_block_sampling_recipes_are_discoverable_from_a_brief():
     for brief, skill in [
         ("show two of three blocks", "edsl-surveys"),
+        ("shuffled field assignments", "edsl-surveys"),
         ("balance exposure across respondents", "edsl-shared-state"),
     ]:
         result = CliRunner().invoke(skills_command, ["search", brief, "--snippets"])
@@ -517,3 +518,35 @@ def test_answer_review_recipe_is_discoverable_and_executable(tmp_path):
             reply = runner.invoke(app, shlex.split(command)[1:])
             assert reply.exit_code == 0, reply.output
         assert json.loads(reply.output)["data"]["review_answers"] == {"review": "East"}
+
+
+def test_field_shuffle_recipe_round_trip(tmp_path, monkeypatch):
+    import re
+    import shlex
+    from edsl.__main__ import app
+    from edsl import QuestionRandom, Survey
+    from tests.surveys.test_qsf_stratified_allocation import run
+
+    runner = CliRunner()
+    ref = runner.invoke(
+        skills_command, ["show", "edsl-surveys", "--reference", "references/field-shuffles.md"]
+    )
+    assert ref.exit_code == 0, ref.output
+    recipe = json.loads(ref.output)["data"]["files"][0]["content"]
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        for command in re.findall(r"^ep surveys .*", recipe, re.MULTILINE):
+            reply = runner.invoke(app, shlex.split(command)[1:])
+            assert reply.exit_code == 0, reply.output
+        survey = Survey.git.load("offers.ep", sync_coop=False)
+        for draw, upgrade, expected in [(0.5, None, "standard"), (0.2, 0.1, "express"), (0.2, 0.5, "free")]:
+            draws = {"sequence_draw": draw, "upgrade_draw": upgrade}
+            calls = []
+
+            def fixed(self, *args, **kwargs):
+                calls.append(self.question_name)
+                return {"answer": draws[self.question_name]}
+
+            monkeypatch.setattr(QuestionRandom, "answer_question_directly", fixed)
+            row, = run(survey, [(expected, "Man", "Older")])
+            assert row.answer["final_offer"] == expected
+            assert calls == (["sequence_draw"] if upgrade is None else ["sequence_draw", "upgrade_draw"])
