@@ -121,6 +121,21 @@ multiples of ten from 10 through 90. The importer recognizes literal integer
 bounds and simple integer scaling in prompt text. Review other formulas,
 randomized option labels and draws inside HTML attributes separately.
 
+### Reassigning a field after a draw
+
+A study can draw a site and then change it for respondents who qualify for
+an exception. Each write gets its own computed question. The exception
+checks its condition once at branch entry. When the respondent skips that
+branch, the computed question forwards the previously assigned site.
+A conditional draw can also follow an earlier branch assignment. A skipped
+balanced draw leaves the allocation counts unchanged.
+
+Check `report.assignments` in flow order. Verify both outcomes against the
+last computed value, including a path where neither write ran. Repeated
+literal defaults immediately before an unconditional pick-one that replaces
+the field in every arm appear as `superseded_declaration`. Other writers,
+including unanswered external inputs, can require review.
+
 ## Verify nested shuffles and standalone sliders
 
 For an advanced shuffle inside a shuffled block, replay several order seeds

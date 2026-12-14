@@ -447,3 +447,100 @@ def test_large_decimal_lookups_stay_under_review():
     values = {str(n) for n in range(33)}
     assert _addition(("a", values), ("b", values)) is None
     assert _addition(("a", {str(n) for n in range(257)}), (None, {"1"})) is None
+
+
+def site_draw(even):
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    return randomizer(
+        [field_node("FL_site_a", "001"), field_node("FL_site_b", "003")],
+        name="FL_assign", SubSet=1, EvenPresentation=even,
+    )
+
+
+@pytest.mark.parametrize("even", [False, True])
+@pytest.mark.parametrize("draw_first", [False, True])
+def test_pick_one_and_conditional_writes_share_latest_value(tmp_path, even, draw_first):
+    data, flow = conditional_source()
+    if draw_first:
+        flow[1] = site_draw(even)
+    else:
+        flow[2]["Flow"] = [site_draw(even)]
+    flow[-1]["BranchLogic"]["0"]["0"]["RightOperand"] = "003"
+    report = import_qsf(data, allocation_scope="site")
+    assert not [d for d in report.diagnostics if d.feature in ("Randomizer", "BranchLogic")]
+    first, second = report.assignments
+    path = tmp_path / "sites.ep"
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    for result in run(survey, [
+        ("both", "Woman", "Older"), ("one", "Woman", "Younger"),
+        ("two", "Man", "Older"), ("neither", "Man", "Younger"),
+    ]):
+        answers = result.answer
+        before = answers[first["fields"]["site"]]
+        after = answers[second["fields"]["site"]]
+        if draw_first:
+            assert before in {"001", "003"}
+        else:
+            assert before == ("001" if answers["gender"] == "Woman" else "")
+        if answers["age"] == "Younger":
+            assert after == before
+        elif draw_first:
+            assert after == "002"
+        else:
+            assert after in {"001", "003"}
+        assert (answers.get("end") == "ok") == (after == "003")
+
+
+@pytest.mark.parametrize("even", [True, False])
+def test_redundant_defaults_before_unconditional_draw(even):
+    data, flow = conditional_source()
+    defaults = field_node("FL_init", "001")
+    defaults["EmbeddedData"] += field_node("unused", "002")["EmbeddedData"]
+    flow[1:3] = [defaults, site_draw(even)]
+    flow[-1]["BranchLogic"]["0"]["0"]["RightOperand"] = "003"
+    report = import_qsf(data, allocation_scope="site")
+    assert not [d for d in report.diagnostics if d.feature in ("Randomizer", "BranchLogic")]
+    declaration, draw = report.assignments
+    assert declaration == dict(kind="superseded_declaration", flow_id="FL_init",
+                               overwritten_by="FL_assign", source_fields=["site"])
+    for result in run(report.survey, [("first", "Woman", "Younger"), ("next", "Man", "Older")]):
+        assert result.answer[draw["fields"]["site"]] in {"001", "003"}
+        assert (result.answer.get("end") == "ok") == (result.answer[draw["fields"]["site"]] == "003")
+
+
+@pytest.mark.parametrize("case", ["sparse", "intervening", "pipe", "wrong_count", "conditional"])
+def test_draw_must_replace_every_default_immediately(case):
+    data, flow = conditional_source()
+    defaults = field_node("FL_init", "001")
+    defaults["EmbeddedData"] += field_node("unused", "002")["EmbeddedData"]
+    draw = site_draw(True)
+    flow[1:3] = [defaults, draw]
+    if case == "sparse":
+        draw["Flow"][1]["EmbeddedData"][0]["Field"] = "other"
+    if case == "intervening":
+        flow.insert(1, flow.pop(0))
+    if case == "pipe":
+        draw["Flow"][0]["EmbeddedData"][0]["Value"] = "${e://Field/site}"
+    if case == "wrong_count":
+        draw["SubSet"] = 2
+    if case == "conditional":
+        flow[2] = branch("QIDage", 1, [draw], "FL_later")
+    report = import_qsf(data, allocation_scope="site")
+    assert not any(p.get("kind") == "superseded_declaration" for p in report.assignments)
+
+
+@pytest.mark.parametrize("case", ["dynamic", "unknown_branch", "unknown_draw"])
+def test_invalid_interleaved_write_cannot_reuse_a_stale_assignment(case):
+    data, flow = conditional_source()
+    flow[1] = site_draw(False)
+    flow[-1]["BranchLogic"]["0"]["0"]["RightOperand"] = "001"
+    if case == "dynamic":
+        flow[2]["Flow"][0]["EmbeddedData"][0]["Value"] = "${e://Field/input}"
+    elif case == "unknown_branch":
+        flow[2]["BranchLogic"]["0"]["0"]["Operator"] = "Unknown"
+    else:
+        flow[1]["SubSet"] = 0
+    result = import_qsf(data)
+    assert any(d.source_id == "FL_gate" and d.feature == "BranchLogic" for d in result.diagnostics)

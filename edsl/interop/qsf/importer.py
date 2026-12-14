@@ -1986,6 +1986,7 @@ class _Compiler:
             for key in self.stratified_fields.intersection(
                 writer_counts(node) if self.stratified_fields else ()
             ):
+                self.invalidate_conditional_fields({key})
                 self.stratified_fields.discard(key)
                 self.fields.pop(key, None)
                 self.positioned_fields.pop(key, None)
@@ -2543,7 +2544,7 @@ class _Compiler:
                 )
             children = children[1:]
         if self.literal_writes:
-            self.conditional_fields = self.conditional_literal_fields(children)
+            self.conditional_fields = self.conditional_literal_fields(children, spellings)
             self.routing_inputs = {
                 key for key in routing if self.writers[key] == spellings[key.casefold()] == 1
             }
@@ -2557,6 +2558,17 @@ class _Compiler:
         preserved = set()
         ordered = iter(enumerate(children))
         for index, child in ordered:
+            if (
+                self.literal_writes and index + 1 < len(children)
+                and self.superseded_declaration(child, children[index + 1], spellings)
+            ):
+                writers.subtract(writer_counts(child))
+                self.assignments.append(dict(
+                    kind="superseded_declaration", flow_id=child.id,
+                    overwritten_by=children[index + 1].id,
+                    source_fields=list(writer_counts(child)),
+                ))
+                continue
             if index in preserved:
                 continue
             if index in copies:
@@ -3000,11 +3012,59 @@ class _Compiler:
             if counts[key] > 1 and counts[key] == self.writers[key] == spellings[key.casefold()]
         }
 
-    def conditional_literal_fields(self, children):
+    def complete_draw_fields(self, node):
+        """Fields assigned literal values by every arm of a simple pick-one."""
+        if (
+            node.type != "randomizer" or node.randomizer.present != 1
+            or len(node.children) < 2 or not self.plain_draw(node)
+            or node.randomizer.evenly is None
+            or (node.randomizer.evenly and not self.allocation_scope)
+        ):
+            return set()
+        keys = None
+        for arm in node.children:
+            values = initial_literals(arm)
+            if (
+                not values or len(values) != len(arm.raw["EmbeddedData"])
+                or not self.supports_positioned_literal(arm)
+                or (keys is not None and keys != values.keys())
+            ):
+                return set()
+            keys = set(values)
+        return keys
+
+    def superseded_declaration(self, child, draw, spellings):
+        """Repeated static defaults immediately replaced on every possible path."""
+        if child.type != "embedded_data" or draw.type != "randomizer":
+            return False
+        fields = child.raw.get("EmbeddedData")
+        if not isinstance(fields, list) or len(fields) < 2:
+            return False
+        # Validate each entry independently. No pipe or other action may
+        # observe intermediate values before the unconditional overwrite.
+        keys = set()
+        for field in fields:
+            one = replace(child, raw={**child.raw, "EmbeddedData": [field]})
+            values = initial_literals(one)
+            if not values or not self.supports_positioned_literal(one):
+                return False
+            keys.update(values)
+        if len(keys) != 1 or not keys <= self.complete_draw_fields(draw):
+            return False
+        key, = keys
+        return (
+            not key.startswith("Q_")
+            and self.writers[key] == spellings[key.casefold()] == len(fields) + len(draw.children)
+        )
+
+    def conditional_literal_fields(self, children, spellings):
         """Only bind fields whose every write has a known position and guard."""
         counts = Counter()
         guarded = set()
-        # A group preserves order. A draw can change which write runs last.
+        # A simple pick-one is a single version at a known position. Other
+        # randomized subtrees may reorder writes, so leave those unresolved.
+        drawn = set()
+        dynamic = set()
         pending = list(children)
         for child in children:
             values = initial_literals(child)
@@ -3012,6 +3072,11 @@ class _Compiler:
                 counts.update(values.keys())
         while pending:
             node = selected_single_child(pending.pop())
+            if node.type == "randomizer":
+                keys = self.complete_draw_fields(node)
+                counts.update({key: len(node.children) for key in keys})
+                drawn.update(keys)
+                continue
             extra = node.raw.keys() - {"Type", "FlowID", "Description", "Flow"}
             if node.type == "group" and not extra:
                 pending.extend(node.children)
@@ -3023,17 +3088,29 @@ class _Compiler:
             for child in node.children:
                 if child.type == "end_survey":
                     break
-                if child.type in ("branch", "group"):
+                if child.type in ("branch", "group", "randomizer"):
                     pending.append(child)
                 values = initial_literals(child, branch=True, calculations=True)
                 if values and self.supports_positioned_literal(child):
                     counts.update(values.keys())
                     guarded.update(values)
-        return {key for key in guarded if counts[key] == self.writers[key]}
+                    dynamic.update(k for k, v in values.items() if "{" in v)
+        # A skipped draw can forward an open-ended answer. Do not infer a
+        # finite domain for it from just the values in the randomizer.
+        eligible = {
+            key for key in guarded if counts[key] == self.writers[key]
+            and (key not in drawn or (
+                key not in dynamic and not key.startswith("Q_")
+                and counts[key] == spellings[key.casefold()]
+            ))
+        }
+        self.stratified_fields.update(eligible & drawn)
+        return eligible
 
     def invalidate_conditional_fields(self, keys):
         for field in self.conditional_fields.intersection(keys):
             self.conditional_fields.remove(field)
+            self.stratified_fields.discard(field)
             self.piped_text_fields.discard(field)
             self.fields.pop(field, None)
             self.positioned_fields.pop(field, None)
