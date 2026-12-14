@@ -16,7 +16,7 @@ def slider_labels(captions, name):
             raise ValueError("Dynamic slider label requires review")
         lines = re.split(r"<br\s*/?>", caption, flags=re.I)
         if any("<" in line for line in lines):
-            nodes, css = styled_prompt(caption, name, container=f".edsl-slider-caption-{index}")
+            nodes, css = styled_prompt(caption, name, caption_index=index)
             labels.append(nodes)
             rules.append(css)
         else:

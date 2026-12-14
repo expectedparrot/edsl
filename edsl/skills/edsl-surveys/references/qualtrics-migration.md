@@ -411,6 +411,13 @@ For an advanced shuffle inside a shuffled block, replay several order seeds
 after reloading the survey. Check that fixed questions keep their positions
 within the page and each live candidate appears once. Deleted placeholders
 can remain in the export. Investigate any reference to another live block.
+For a slider with formatted endpoints, check each saved `format.labels` entry
+against the source in numeric label order. Verify the corresponding rule in
+`survey.custom_css` under `.edsl-slider-caption-1`, `.edsl-slider-caption-2`
+and so on. Alignment, color and size belong to that label alone. Preview a
+narrow screen and check that both ends remain legible. Check the starting
+thumb separately from any preselected response.
+
 For a single slider with blank source labels, inspect `format.show_prompt`.
 When false, the range is the screen reader label and model prompt. Verify the
 surrounding stimulus, scale captions and initial position in group mode.

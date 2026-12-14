@@ -6,6 +6,7 @@ import re
 
 class _PromptParser(HTMLParser):
     tags = {"p", "div", "span", "br", "strong", "b", "em", "i", "u", "s", "o:p"}
+    aliases = {"o:p": "span"}
     properties = {
         "font-family",
         "font-size",
@@ -50,7 +51,7 @@ class _PromptParser(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag not in self.tags:
             raise ValueError("Unsupported prompt element")
-        node = {"tag": "span" if tag == "o:p" else tag}
+        node = {"tag": self.aliases.get(tag, tag)}
         declarations = []
         for key, value in attrs:
             if key == "lang" and re.fullmatch(
@@ -104,10 +105,52 @@ class _PromptParser(HTMLParser):
     handle_pi = unknown_decl = handle_decl
 
 
-def styled_prompt(text, name, *, container=".edsl-question-text"):
+class _CaptionParser(_PromptParser):
+    """Translate isolated editor fragments without admitting arbitrary attributes."""
+
+    tags = _PromptParser.tags | {"font"}
+    aliases = {**_PromptParser.aliases, "font": "span"}
+    sizes = ("x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large")
+
+    def handle_starttag(self, tag, attrs):
+        hints, remaining = [], []
+        for key, value in attrs:
+            if key == "id" and re.fullmatch(
+                r"docs-internal-guid-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+                value or "", re.I,
+            ):
+                continue  # Paste metadata. Never copy identifiers into the page.
+            if tag in ("p", "div") and key == "align" and (value or "").lower() in (
+                "left", "right", "center", "justify",
+            ):
+                hints.append(("style", f"text-align: {value.lower()}"))
+            elif tag == "font" and key == "size" and re.fullmatch("[1-7]", value or ""):
+                hints.append(("style", f"font-size: {self.sizes[int(value) - 1]}"))
+            elif tag == "font" and key == "color" and re.fullmatch(
+                r"#[0-9a-fA-F]{6}", value or ""
+            ):
+                hints.append(("style", f"color: {value}"))
+            else:
+                remaining.append((key, value))
+        # HTML presentation hints have lower priority than inline CSS.
+        super().handle_starttag(tag, hints + remaining)
+
+    def handle_endtag(self, tag):
+        # A stray closer in a scale label cannot close a previous label. Never
+        # skip a mismatched closer when its opening tag is still on the stack.
+        if tag in ("div", "font") and not any(t == tag for t, _ in self.parents):
+            return
+        super().handle_endtag(tag)
+
+
+def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=None):
     if any(mark in text for mark in ("${", "{{", "{%", "{#")):
         raise ValueError("Dynamic prompt content requires review")
-    parser = _PromptParser()
+    if caption_index is None:
+        parser = _PromptParser()
+    else:
+        parser = _CaptionParser()
+        container = f".edsl-slider-caption-{caption_index}"
     parser.feed(text)
     parser.close()
     root = f'.edsl-survey-item[data-question-name="{name}"] {container}'

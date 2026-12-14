@@ -282,6 +282,12 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
     text and passive elements. For example, `"labels": [[{"tag": "strong", "children":
     ["Low"]}], "High"]` displays **Low** in bold. QSF imports preserve supported font,
     color, and alignment rules in the survey’s custom CSS, scoped to the caption.
+    For legacy slider labels, the importer converts paragraph and division alignment,
+    six-digit hex font colors, and HTML font sizes 1 through 7 into CSS. Inline styles
+    take precedence. For example, font size 3 becomes `medium`. Check the
+    [HTML rendering rules](https://html.spec.whatwg.org/multipage/rendering.html)
+    for the size mapping. The same style number can refer to different styles on
+    opposite ends of a scale.
 
     Set `show_value` to `True` to display the selected number. Endpoints stay
     visible in either mode. Set `default_value` to preselect a numeric answer. For example,

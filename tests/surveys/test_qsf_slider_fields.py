@@ -388,3 +388,43 @@ def test_explicit_na_exports_as_blank_only_on_slider_rows(tmp_path):
     assert receipt["slider_alternatives"]["left"] == {
         "label": "Never used", "answer": "NA", "export": "",
     }
+
+
+def test_legacy_captions_translate_presentation_hints_and_keep_each_scope(tmp_path):
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+
+    data, _ = slider_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Labels"] = {
+        "8": {"Display": '<strong>Somewhat</font></strong>'},
+        "3": {"Display": '<div align="center"><font style="color: red" size="3" color="#000000">Low</font>'},
+        "9": {"Display": '<div align="RIGHT"><b id="docs-internal-guid-12345678-1234-1234-1234-123456789abc">High</b></div></div>'},
+    }
+    result = import_qsf(data)
+    path = tmp_path / "legacy.ep"
+    result.survey.git.save(path, sync_coop=False)
+    schema = result.humanize_schema
+    validate_humanize_schema(Survey.git.load(path, sync_coop=False), schema)
+    low, middle, high = schema["questions"]["a"]["format"]["labels"]
+    assert low[0]["children"] == [{"tag": "span", "style_id": 2, "children": ["Low"]}]
+    assert middle == [{"tag": "strong", "children": ["Somewhat"]}]
+    assert high[0]["children"] == [{"tag": "b", "children": ["High"]}]
+    css = schema["survey"]["custom_css"]
+    assert "caption-1 .edsl-prompt-style-1 { text-align: center; }" in css
+    assert "caption-1 .edsl-prompt-style-2 { font-size: medium; color: #000000; color: red; }" in css
+    assert "caption-3 .edsl-prompt-style-1 { text-align: right; }" in css
+
+
+@pytest.mark.parametrize("caption", [
+    '<div align="center; color:red">x</div>', '<font color="#ff00aa; color:red">x</font>',
+    '<font size="0">x</font>', '<font onclick="go()">x</font>', '<b id="anchor">x</b>',
+    '<font size="3"><b>x</font></b>', '<div><span>x</div>', '<font size="3">${e://Field/code}</font>',
+])
+def test_legacy_slider_fragments_reject_unhandled_markup(caption):
+    data, _ = slider_source()
+    data["SurveyElements"][0]["Payload"]["Labels"] = {
+        "1": {"Display": '<div align="center">Low</div>'}, "2": {"Display": caption},
+    }
+    result = import_qsf(data)
+    assert "a" not in result.slider_settings
+    assert "a" not in result.message_css
