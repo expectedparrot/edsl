@@ -16,7 +16,7 @@ For an iPhone fieldworker link, use the existing Humanize deployment or create o
 ep surveys export-offline household.ep -o survey.html --title "Household survey"
 ```
 
-The first standalone export downloads the pinned renderer from EP. Later exports can reuse the verified local cache offline. Distribute the **same HTML file** to all fieldworkers. Retain a copy with the archives to identify the exact survey version. A linked package supplies the survey ID. For an unlinked survey, pass `--survey-id household-2026` to keep the same project ID across exports. The exporter checks questions, piping, routing and randomization. If it reports an unsupported feature, inspect the validation error before changing the survey.
+The first standalone export downloads the pinned renderer from EP. Later exports can reuse the verified local cache offline. Distribute the **same HTML file** to all fieldworkers. A standalone file does not sync to EP. Use a fieldworker link when interviews need to sync. Retain a copy with the archives to identify the exact survey version. A linked package supplies the survey ID. For an unlinked survey, pass `--survey-id household-2026` to keep the same project ID across exports. The exporter checks questions, piping, routing and randomization. If it reports an unsupported feature, inspect the validation error before changing the survey.
 
 ## Collect and back up interviews
 
@@ -39,7 +39,3 @@ ep results select --file responses.ep --column 'answer.*' --column agent.fieldwo
 Check the CLI envelope's `status` and `warnings`. The receipt counts new, imported, duplicate and unfinished sessions. Subsequent imports into the same package append new completed interviews and skip identical session IDs. A version mismatch, invalid archive or conflicting completed session aborts the batch. Inspect `error.details` for the affected archives or IDs and retain the originals for review.
 
 To recover the Survey definition alone, run `ep surveys import-offline survey.html -o restored-survey.ep`. To inspect the archive JSON Schema for this release, run `ep surveys offline-archive-schema`.
-
-## Optional dashboard sync
-
-Create the file with `ep surveys export-offline household.ep -o survey.html --sync` to register the snapshot and embed a revocable, upload-only grant using the researcher’s account. Give this file only to authorized fieldworkers. Once connected, a fieldworker chooses **Sync completed interviews** directly. An acknowledged duplicate counts as synced. Conflicting IDs need review. Retrying an interrupted upload uses the original session IDs. If the endpoint is unavailable or the file was exported without `--sync`, use the JSON archive and local import commands above. All interviews remain in the archive after a sync.

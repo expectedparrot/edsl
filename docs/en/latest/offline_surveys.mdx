@@ -18,7 +18,7 @@ Use the Humanize UUID in the create receipt (`data.uuid`). The owner can also ch
 
 1. Open the link on the iPhone while online, in the browser you will use for fieldwork. Bookmark it and wait for **Ready for offline use**.
 2. Enter a fieldworker ID and start an interview. You can collect multiple interviews in airplane mode. To resume after closing the tab, reopen the same link in the same browser profile and choose **Resume**.
-3. When connected again, choose **Sync completed interviews**. Check the synced count before clearing the phone. Drafts stay on the device. Clearing browser data or device storage eviction can remove unsynced work. A session archive provides an optional portable backup.
+3. When connected again, choose **Sync completed interviews**. Check the synced count before clearing the phone. If an interview is not accepted or its ID conflicts with another, the dashboard lists it and the other interviews still sync. After a dropped connection, sync again to retry. Drafts stay on the device. Clearing browser data or device storage eviction can remove unsynced work. A session archive provides an optional portable backup.
 4. View synced interviews alongside online responses in the survey’s **Responses** tab at `data.responses_url`, or download them using the same Humanize UUID.
 
 ```bash
@@ -28,7 +28,7 @@ ep results select --file responses.ep --column 'answer.*' --column agent.fieldwo
 
 ## Distribute a standalone HTML file
 
-Export a saved EDSL Survey and distribute the **same HTML file** to every fieldworker. They can open it directly in their browser, enter a fieldworker ID, and start interviewing. The researcher needs EDSL for export and import. Fieldworkers need only the HTML and a browser. The tested desktop configuration for this release is Google Chrome 158 on macOS 15.5.
+Export a saved EDSL Survey and distribute the **same HTML file** to every fieldworker. They can open it directly in their browser, enter a fieldworker ID, and start interviewing. The researcher needs EDSL for export and import. Fieldworkers need only the HTML and a browser. A standalone file does not sync to EP: fieldworkers send you JSON session archives to import. To have interviews sync, use a fieldworker link. The tested desktop configuration for this release is Google Chrome 158 on macOS 15.5.
 
 ```bash
 ep surveys export-offline household.ep -o survey.html --title "Household survey"
@@ -54,22 +54,6 @@ For a portable backup, **export the session archive and import the downloaded fi
 To continue another day, open the distributed HTML, import the latest archive, and choose **Resume**. Each interview keeps the fieldworker ID it started with. Changing the dashboard ID applies to subsequent interviews. Marking an interview abandoned retains its draft and prior answers.
 
 Browser imports compare records by session UUID. Identical records are skipped. Different records with the same UUID are reported for review. The existing record stays in place. When two conflicting records are both new, that ID is withheld. Keep the original archives when reviewing conflicts. To restore a newer backup separately, open the same HTML in a different browser profile and import the archive.
-
-## Optional sync for a standalone HTML file
-
-A hosted Humanize fieldworker link already includes sync. For a downloadable HTML file, `--sync` at export time requires an EP server that implements standalone upload grants. EDSL uses the researcher’s account to request a grant for the survey ID and version.
-
-```bash
-ep surveys export-offline household.ep -o survey.html --sync
-```
-
-The Python equivalent is `survey.to_offline_html("survey.html", sync=True)`. Export with sync requires a connection. The HTML carries the upload credential, so distribute it only to people who should be able to submit interviews. Your researcher API key stays on the export machine. A fieldworker can open the file and collect interviews offline.
-
-The paired dashboard checks the service on opening and when connectivity returns. Once connected, a fieldworker with completed interviews can choose **Sync completed interviews** directly. If access expires, re-export with a fresh grant for the same survey ID and version. A local-only export uses JSON archives and makes no sync requests.
-
-The dashboard counts a session as synced when the service confirms it was imported or already received. Conflicting IDs appear for review. If the service does not accept an interview, the dashboard shows its ID and the reason, and the other interviews still sync. After a dropped connection, click Sync again to retry unconfirmed interviews. Browser recovery remembers confirmations on this device. The complete JSON archive remains available for local import and backup, including drafts and abandoned interviews.
-
-If the server cannot issue a grant, the export command reports a pairing error. Omit `--sync` to create the HTML and use JSON archives for local import. [Standalone upload grant endpoint](https://github.com/expectedparrot/coopr/issues/4638)
 
 ## Local EDSL import
 

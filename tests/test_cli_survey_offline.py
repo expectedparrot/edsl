@@ -19,7 +19,7 @@ from edsl import (
 )
 from edsl.__main__ import app
 from edsl.instructions import Instruction
-from edsl.surveys.offline.snapshot import read_html
+from edsl.surveys.offline.snapshot import export_html, read_html
 
 
 @pytest.fixture
@@ -830,14 +830,9 @@ def paired_export(exported, tmp_path, monkeypatch):
     post = Mock(return_value=response)
     monkeypatch.setattr(pairing.requests, "post", post)
     html = tmp_path / "paired.html"
-    info = invoke(
-        "export-offline",
-        tmp_path / "household.ep",
-        "-o",
-        html,
-        "--sync",
-        "--survey-id",
-        "household",
+    survey = instrument()
+    info = export_html(
+        survey, html, sync=True, survey_id="household", title="household"
     )
     post.assert_called_once_with(
         origin + "/api/v0/offline-survey-sync/grants",
@@ -853,21 +848,17 @@ def paired_export(exported, tmp_path, monkeypatch):
 
 
 def test_export_pairing_failure_preserves_file(paired_export, tmp_path):
+    from edsl.surveys.offline.pairing import PairingAuthError, PairingError
+
     html, identity, token, response = paired_export
     before = html.read_bytes()
-    args = [
-        "export-offline",
-        tmp_path / "household.ep",
-        "-o",
-        html,
-        "--sync",
-        "--survey-id",
-        "household",
-    ]
+    survey = instrument()
     response.json.return_value["survey_version"] = "different"
-    assert invoke(*args, code=6)["code"] == "REMOTE_ERROR"
+    with pytest.raises(PairingError):
+        export_html(survey, html, sync=True, survey_id="household")
     response.status_code = 403
-    assert invoke(*args, code=4)["code"] == "AUTH_ERROR"
+    with pytest.raises(PairingAuthError):
+        export_html(survey, html, sync=True, survey_id="household")
     assert html.read_bytes() == before
 
 

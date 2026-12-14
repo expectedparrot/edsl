@@ -394,6 +394,7 @@ def snapshot(survey, *, survey_id=None, title=None):
 
 
 def export_html(survey, filename, *, sync=False, **kwargs):
+    # sync isn't offered to users yet: Coopr has no endpoint to grant uploads.
     spec = snapshot(survey, **kwargs)
     from .renderer import load_renderer
 
