@@ -817,3 +817,27 @@ def test_uniform_group_export_reports_one_index_for_pages_and_trailing_writes(tm
     assert not receipt["allocations"]
     assert [a["values"]["code"] for a in assignment["alternatives"]] == ["01", "02"]
     assert receipt["randomization_guides"][-1].endswith("/assigned-block-fields.md")
+
+
+def test_eligible_draws_by_group_suggest_combined_guide_on_import_and_reopen(tmp_path):
+    from tests.surveys.test_qsf_stratified_allocation import branch, source
+
+    raw = source(nested=True)
+    root = raw["SurveyElements"][-1]["Payload"]
+    for group in root["Flow"][1:-1]:
+        draw = group["Flow"][0]["Flow"][0]
+        draw["Flow"] = [
+            branch("QIDage", i, [block], f"FL_gate_{group['FlowID']}_{i}")
+            for i, block in enumerate(draw["Flow"], 1)
+        ]
+        group["Flow"] = [draw]
+    path = tmp_path / "groups.qsf"
+    path.write_text(json.dumps(raw))
+    dest = tmp_path / "groups.ep"
+    result, reply = invoke(path, dest, "--allocation-scope", "study", "--strict")
+    assert result.exit_code == 0, result.output
+    shown = CliRunner().invoke(app, ["surveys", "show", str(dest)])
+    assert shown.exit_code == 0, shown.output
+    guide = "ep skills show edsl-shared-state --reference references/eligible-by-group.md"
+    assert guide in reply["data"]["randomization_guides"]
+    assert guide in json.loads(shown.output)["data"]["randomization_guides"]

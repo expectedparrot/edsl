@@ -24,6 +24,8 @@ For a shuffled multiple-choice question, compare the saved pool and fixed positi
 
 For [shuffled field assignments](field-shuffles.md), check `data.field_shuffles` and the answers before and after the next draw. An unconditional full shuffle of literal rows can establish a default for a later pick-one. A complete pick-one can pipe earlier resolved fields into a row before a conditional overwrite. If the branch is skipped, verify that the previous value survives. Treat unresolved sources and references between siblings inside a shuffle as review items.
 
+For a balanced draw inside each group with eligibility based on earlier answers, inspect `data.allocations` in the import receipt and `data.balanced_allocations` after reopening the survey with `ep surveys show`. Compare `state_id`, `machine` and `scope_group` together on the reopened survey. Check which answers supply each `eligible_question`, then test an empty pool, a single option and several eligible options in every group. Run `ep skills show edsl-shared-state --reference references/eligible-by-group.md` for a construction example.
+
 Keep nested pick-one assignments as separate draws. With an equal choice between one site and a second draw over two sites, expect shares of one half, one quarter and one quarter. Check `report.assignments` for each level. Replay the direct path and both nested paths, verify the skipped allocator has no side effects, and check downstream branches after reloading. A sparse child that never ran must leave its sibling’s field values intact.
 
 Check `data.appended_choices` after importing an advanced shuffle. For each
@@ -118,7 +120,7 @@ substitute for a provider score.
 
 Record any differences in routing, validation, randomization, embedded data or browser behavior. Distinguish checks made against an export from behavior witnessed in the original survey.
 
-For a Qualtrics drill-down (`DD/DL`), the importer creates one multiple-choice question. Each option records a path, such as `East ~ Center`. The Humanize format uses the ordered level labels to show linked menus and preserves the source export column and code for each level. Required items allow terminal paths. Optional items also allow partial paths and leave later export columns blank. If the answer tree is missing or inconsistent, inspect the import report before fielding the survey. [Linked dropdown example](../../../../docs/en/latest/humanize_schema.mdx#show-linked-dropdowns-for-one-multiple-choice-answer)
+For a Qualtrics drill-down (`DD/DL`), the importer creates one multiple-choice question. Each option records a path, such as `East ~ Center`. The Humanize format uses the ordered level labels to show linked menus and preserves the source export column and code for each level. Required items allow terminal paths. Optional items also allow partial paths and leave later export columns blank. If the answer tree is missing or inconsistent, inspect the import report before fielding the survey. [Linked dropdown example](https://docs.expectedparrot.com/en/latest/humanize_schema#show-linked-dropdowns-for-one-multiple-choice-answer)
 
 The importer maps full flow-block shuffles (including nested static blocks) to
 native block orders. Advanced question layouts with a single whole-block random

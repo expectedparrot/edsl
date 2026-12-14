@@ -99,6 +99,23 @@ survey = Survey([
 ])
 ```
 
+## Balance eligible choices within groups
+
+Suppose shoppers review one service they used and each store needs its own
+counts. Use one state scope per store. Pass the shopper’s list of eligible
+services to the active allocator. A shopper who used only pickup contributes
+to that store’s pickup count, which affects the next shopper who used both
+services. Skip the reservation entirely for an empty list or a different store.
+
+```sh
+ep skills show edsl-shared-state --reference references/eligible-by-group.md
+```
+
+The example saves a survey and reopens it for 14 scripted interviews.
+With both services available, check the split separately in each store.
+Then test pickup only, delivery only and neither. Forced choices can make
+the totals unequal. Compare recorded assignments with the reviews shown.
+
 ## Build and run the complete example
 
 Everything needed for this example is defined on this page. Use an EDSL build

@@ -58,6 +58,8 @@ For randomization without repeats across rounds, use one allocator with separate
 
 For stratified randomization, balance treatments separately within each group. Put a skip rule on each reservation, carry the selected answer forward and check counts within each group. See `ep skills show edsl-shared-state --reference references/stratified-randomizers.md`.
 
+When a screener limits the choices and each group needs independent counts, guard each group’s reservation and pass it the respondent’s eligible IDs. Check the empty pool, forced choices and counts per group. See `ep skills show edsl-shared-state --reference references/eligible-by-group.md`.
+
 To randomize among eligible blocks after a screener, build the list of eligible alternatives before reserving a place. Skip the draw for an empty list. Run `ep skills show edsl-shared-state --reference references/eligible-randomizers.md` for a working example and check `eligible_question` with `ep surveys show`.
 
 For [conditional follow-ups in shuffled blocks](references/shuffled-follow-ups.md), keep each screener and its follow-up in a fixed sequence inside the moving block. Use separate answer keys per visit. Run `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md` to build and test both orders from a brief.

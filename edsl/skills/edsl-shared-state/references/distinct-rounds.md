@@ -5,6 +5,8 @@ Balance the first of three shows across listeners. Draw the second uniformly fro
 remaining shows. Ask for a rating in the first round and a headline in
 the second.
 
+To randomize which articles are shown without repeats, use article IDs in place of show IDs. Keep the round IDs tied to the tasks, such as rating the first article and writing a headline for the second.
+
 Use one allocator for both rounds so the second draw knows which show
 the listener already saw. Two independent allocators can repeat a show.
 For one sample with no differences between rounds, use a single
@@ -46,7 +48,7 @@ survey.git.save("shows.ep", sync_coop=False)
 ```
 
 Run `ep surveys show shows.ep`. In `data.balanced_allocations`, both draws
-must have the same `state_id` and `machine`, with different `round_id`
+must have the same `state_id`, `machine` and `scope_group`, with different `round_id`
 values. Only `headline` should have `uniform` set to true.
 
 ## Rehearse six listeners

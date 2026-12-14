@@ -14,7 +14,9 @@ For randomization without repeats across rounds, use one allocator with separate
 
 For stratified randomization, balance treatments separately within each group. Put a skip rule on each reservation, carry the selected answer forward and check counts within each group. See the [stratified randomizers example](references/stratified-randomizers.md).
 
-To randomize among eligible blocks after a screener, build the list of eligible alternatives before reserving a place. Skip the draw for an empty list. Follow the [eligible randomizers example](references/eligible-randomizers.md) and check `eligible_question` with `ep surveys show`.
+When a screener limits the choices and each group needs independent counts, guard each group’s reservation and pass it the respondent’s eligible IDs. Check the empty pool, forced choices and counts per group. See the [example with two stores](references/eligible-by-group.md).
+
+After a screener, list the eligible alternatives before reserving a place. Skip the draw for an empty list. Follow the [eligible randomizers example](references/eligible-randomizers.md) and check `eligible_question` with `ep surveys show`.
 
 To balance exposure across respondents with nested randomizers (Qualtrics “Evenly Present Elements”), reserve a sample only on entry to its own section. Counts track reservations, so check actual exposure separately. Inspect the saved assignment separately from the pages served. Use the [balanced nested randomizers example](references/balanced-randomizers.md) to build both draws from a brief and rehearse nine respondents. Inspect `data.balanced_allocations` with `ep surveys show`. For uniform sampling or QSF import, run `ep skills show edsl-surveys --reference references/nested-randomizers.md`.
 

@@ -32,7 +32,7 @@ Check the saved survey against these cases. Each row describes a possible interv
 | A then B | at least 0.5 | free | 1/4 |
 
 These probabilities assume independent uniform draws. For balanced counts,
-use the [shared-state recipe](../../edsl-shared-state/references/balanced-randomizers.md)
+run `ep skills show edsl-shared-state --reference references/balanced-randomizers.md`
 and check that only eligible respondents reserve an upgrade.
 
 ## Check an imported design

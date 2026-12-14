@@ -593,7 +593,13 @@ def test_contact_input_recipe_builds_both_routes(tmp_path):
             assert (getattr(next_item, "question_name", None) == "detail") == (value == "east")
 
 
-def test_eligible_randomizer_recipe_reopens_and_runs_all_screening_paths(tmp_path):
+@pytest.mark.parametrize("recipe, survey_file, questions", [
+    ("eligible-randomizers", "services.ep", {"assigned"}),
+    ("eligible-by-group", "reviews.ep", {"east", "west"}),
+])
+def test_eligible_randomizer_recipe_reopens_and_runs_all_screening_paths(
+    tmp_path, recipe, survey_file, questions
+):
     import re
     import runpy
     from edsl.__main__ import app
@@ -604,7 +610,7 @@ def test_eligible_randomizer_recipe_reopens_and_runs_all_screening_paths(tmp_pat
     matches = {item["name"] for item in json.loads(search.output)["data"]["results"]}
     assert {"edsl-surveys", "edsl-shared-state"} <= matches
     ref = runner.invoke(skills_command, [
-        "show", "edsl-shared-state", "--reference", "references/eligible-randomizers.md",
+        "show", "edsl-shared-state", "--reference", f"references/{recipe}.md",
     ])
     assert ref.exit_code == 0, ref.output
     content = json.loads(ref.output)["data"]["files"][0]["content"]
@@ -613,16 +619,19 @@ def test_eligible_randomizer_recipe_reopens_and_runs_all_screening_paths(tmp_pat
         Path("build.py").write_text(build)
         Path("rehearse.py").write_text(rehearse)
         runpy.run_path("build.py")
-        shown = runner.invoke(app, ["surveys", "show", "services.ep"])
+        shown = runner.invoke(app, ["surveys", "show", survey_file])
         assert shown.exit_code == 0, shown.output
         data = json.loads(shown.output)["data"]
         for command in data["randomization_guides"]:
             guide = runner.invoke(app, command.split()[1:])
             assert guide.exit_code == 0, guide.output
-        assert data["randomization_guides"][-1].endswith("/eligible-randomizers.md")
-        draw, = data["balanced_allocations"]
-        assert draw["question"] == "assigned" and draw["with_eligibility"]
-        assert draw["eligible_question"] == "pool"
+        assert data["randomization_guides"][-1].endswith(f"/{recipe}.md")
+        draws = data["balanced_allocations"]
+        assert {d["question"] for d in draws} == questions
+        assert len({d["state_id"] for d in draws}) == 1
+        assert len({d["scope_group"] for d in draws}) == len(draws) == len(questions)
+        assert "service-study" not in json.dumps(draws)
+        assert all(d["with_eligibility"] and d["eligible_question"] == "pool" for d in draws)
         runpy.run_path("rehearse.py")
 
 
@@ -631,6 +640,11 @@ def test_eligible_randomizer_recipe_reopens_and_runs_all_screening_paths(tmp_pat
     ("balance offers within each store", "edsl-shared-state", "stratified-randomizers"),
     ("randomize blocks without repeats", "edsl-shared-state", "distinct-rounds"),
     ("balance only eligible blocks", "edsl-shared-state", "eligible-randomizers"),
+    ("randomize among eligible blocks", "edsl-shared-state", "eligible-randomizers"),
+    ("randomize among eligible services within each group", "edsl-shared-state", "eligible-by-group"),
+    ("balance assignments within groups", "edsl-shared-state", "stratified-randomizers"),
+    ("evenly present two of three blocks", "edsl-shared-state", "balanced-randomizers"),
+    ("randomly assign a block and set embedded data", "edsl-surveys", "assigned-block-fields"),
 ])
 def test_randomization_brief_finds_runnable_recipe(brief, skill, recipe):
     runner = CliRunner()
@@ -727,6 +741,7 @@ def test_stratified_randomizers_recipe_balances_within_each_store(tmp_path):
         assert shown.exit_code == 0, shown.output
         data = json.loads(shown.output)["data"]
         assert command in data["randomization_guides"]
+        assert not any(g.endswith("/eligible-by-group.md") for g in data["randomization_guides"])
         draws = data["balanced_allocations"]
         assert {draw["question"] for draw in draws} == {"east", "west"}
         assert len({draw["state_id"] for draw in draws}) == 2
@@ -759,7 +774,8 @@ def test_distinct_rounds_recipe_reopens_and_renders_different_shows(tmp_path):
         data = json.loads(shown.output)["data"]
         assert command in data["randomization_guides"]
         draws = data["balanced_allocations"]
-        assert len({(d["state_id"], d["machine"]) for d in draws}) == 1
+        assert len({(d["state_id"], d["machine"], d["scope_group"]) for d in draws}) == 1
+        assert not any(g.endswith("/stratified-randomizers.md") for g in data["randomization_guides"])
         assert {d["round_id"]: d["uniform"] for d in draws} == {
             "rating": False, "headline": True,
         }
@@ -774,9 +790,12 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 10
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 12
+    docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
+    documented = docs.read_text(encoding="utf-8")
     for guide in guides:
         command = guide["show_command"]
+        assert f"`{command}`" in documented, guide
         hit = runner.invoke(app, ["skills", "search", guide["brief"], "--snippets"])
         assert hit.exit_code == 0, hit.output
         matches = json.loads(hit.output)["data"]["results"]

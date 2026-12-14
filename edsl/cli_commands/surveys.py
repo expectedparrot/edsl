@@ -1539,8 +1539,10 @@ QUOTA_GUIDE = "ep skills show edsl-shared-state --reference references/completio
 def _balanced_allocations(survey):
     """Describe built-in reservations without exposing seeds or participant data."""
     from edsl.sharedstate import balanced_allocator
+    from edsl.sharedstate.model import ScopeKey, step_to_dict
     from edsl.sharedstate.refs import AnswerRef
 
+    scopes = {}
     for question, writes in survey._state_before_writes.items():
         for write in writes:
             if write.command != "allocate":
@@ -1559,8 +1561,12 @@ def _balanced_allocations(survey):
                 continue
             if expected.to_dict() != machine.to_dict():
                 continue
+            # Compare configured scope expressions without printing their values.
+            # Runtime references can resolve to the same scope for some interviews.
+            scope = ScopeKey(step_to_dict(write)["scope"]).canonical
             step = {
                 "question": question,
+                "scope_group": scopes.setdefault(scope, len(scopes) + 1),
                 "machine": write.target,
                 "state_id": write.state_id,
                 "alternatives": config["alternatives"],
@@ -1612,6 +1618,7 @@ _RANDOMIZATION_GUIDES = {
     "distinct-rounds": ("edsl-shared-state", "Draw a different show each round with one balanced and one uniform draw"),
     "stratified-randomizers": ("edsl-shared-state", "Balance offers independently within each store"),
     "eligible-randomizers": ("edsl-shared-state", "Balance reviews only among services each shopper used"),
+    "eligible-by-group": ("edsl-shared-state", "Balance eligible services separately within each store"),
     "assigned-block-fields": ("edsl-surveys", "Pick one block and save its code after the questions"),
     "field-shuffles": ("edsl-surveys", "Shuffle two assignments before deciding whether to draw an upgrade"),
 }
@@ -1656,12 +1663,20 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             for rule in _non_default_rules(survey)
             if rule.before_rule and rule.current_q in range(len(survey.question_names))
         }
-        counters = {
-            (a["state_id"], a["machine"]) for a in allocations
-            if a["question"] in guarded
-        }
+        counters, filtered = set(), set()
+        for draw in allocations:
+            if draw["question"] not in guarded:
+                continue
+            # QSF imports share the requested allocation scope. Saved surveys
+            # can use multiple scopes of the same named machine.
+            key = (draw["state_id"], draw["machine"], draw.get("scope_group"))
+            counters.add(key)
+            if draw.get("with_eligibility") or draw.get("eligible_question"):
+                filtered.add(key)
         if len(counters) > 1:
             guides.append(_guide_command("stratified-randomizers"))
+        if len(filtered) > 1:
+            guides.append(_guide_command("eligible-by-group"))
     return guides
 
 

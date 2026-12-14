@@ -342,13 +342,18 @@ case where products is absent. Check Results separately for exposure.
 When counts must balance across respondents, use the shared-state recipe
 to construct the survey in Python. Verify each allocator's sample size
 and state ID in `data.balanced_allocations` from `ep surveys show`.
+Compare `state_id`, `machine` and `scope_group` together. For example, two stores
+can share a machine and state ID while keeping separate counts. Equal scope
+expressions get the same group number within this report. The number keeps
+scope values private and can change across reports. When scope depends on an
+answer or participant, verify the resolved groups in a rehearsal.
 For screening, `with_eligibility` indicates a filtered pool. When a prior
 answer supplies the list, `eligible_question` names that question. Compare
 the list and assignment in Results for each respondent. Literal pools have
 no source question.
 
 For draws without repeats across rounds, check that the saved draws share
-a `state_id` and `machine` and have different `round_id` values. When `ep surveys import-qsf` reports `evenly: true` in
+a `state_id`, `machine` and `scope_group` and have different `round_id` values. When `ep surveys import-qsf` reports `evenly: true` in
 `data.allocations`, expect `uniform: false` in the corresponding
 `data.balanced_allocations` entry from `ep surveys show`. Both commands
 suggest the distinct rounds example.
@@ -356,7 +361,9 @@ suggest the distinct rounds example.
 When two or more independent allocators have skip rules, both
 `ep surveys show` and `ep surveys import-qsf` suggest the stratified
 randomization example. Check the rules and the counts within each group.
-The suggestion alone cannot establish whether the groups overlap.
+When at least two of those allocators also filter their alternatives,
+look for the [combined example](/en/latest/shared-state/balanced-assignment#balance-eligible-choices-within-groups).
+These suggestions alone cannot establish whether the groups overlap.
 
 ```bash
 ep skills show edsl-surveys --reference references/nested-randomizers.md
@@ -364,6 +371,7 @@ ep skills show edsl-shared-state --reference references/balanced-randomizers.md
 ep skills show edsl-shared-state --reference references/eligible-randomizers.md
 ep skills show edsl-shared-state --reference references/distinct-rounds.md
 ep skills show edsl-shared-state --reference references/stratified-randomizers.md
+ep skills show edsl-shared-state --reference references/eligible-by-group.md
 ```
 
 ### Import a Qualtrics QSF

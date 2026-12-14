@@ -1,5 +1,7 @@
 # Build balanced nested randomizers from a brief
 
+Use nested balanced randomizers to evenly present two of three blocks across respondents and balance a second sample only inside one of those blocks.
+
 Ask about two of three topics per person. When products is selected, ask
 about two of three drinks. Balance both draws across respondents.
 Only people who reach products count toward drink assignments. Shuffle both levels

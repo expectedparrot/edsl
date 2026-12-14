@@ -1,5 +1,7 @@
 # Pick one block and save its code after the questions
 
+To randomly assign a block and set embedded data, save one draw and reuse it to select the questions and the field values. This example shows how to assign one block and save a treatment code even when the write comes after the questions.
+
 For customers with more than ten visits, show either a pickup or a delivery
 question with equal probability. Record the channel after the question.
 Keep the original channel when neither question applies.
@@ -8,7 +10,7 @@ Keep the original channel when neither question applies.
 
 Use a numeric scenario value for visits and a text column for the incoming
 channel. One uniform draw determines the question and the saved channel.
-For balance across customers, replace the draw with a [shared reservation](../../edsl-shared-state/references/balanced-randomizers.md).
+For balance across customers, use a shared reservation. Run `ep skills show edsl-shared-state --reference references/balanced-randomizers.md`.
 
 ```python
 from edsl import QuestionCompute, QuestionFreeText, QuestionRandom, Survey

@@ -1,5 +1,7 @@
 # Stratified randomization from a brief
 
+Balance assignments within groups by using a separate allocator for each group.
+
 Balance offers independently within each store. Ask shoppers whether they
 visited East or West. Show one offer to each shopper from those stores. Anyone
 who visited neither skips both offers. Everyone sees the closing question.

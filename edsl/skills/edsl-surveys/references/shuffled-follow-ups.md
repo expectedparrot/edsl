@@ -5,7 +5,7 @@
 Ask about bus and train use in random order. After each Yes, ask what
 could be improved about that service. Finish with a general comment.
 
-Keep each screener and its follow-up together. Give each visit its own
+To keep a follow-up with its screener, put both in one block. Give each visit its own
 answer keys even when the wording repeats. Shuffle the two blocks and
 preserve the question order inside each one. The skip rule describes
 when to hide a question, so use `!= 'Yes'` for a Yes-only follow-up.
@@ -25,7 +25,7 @@ ep surveys show travel.ep
 Check `data.question_order.block_order` and the two skip rules. If the brief
 requires a draw of only one service, use `--sample-size 1` on the same
 order and test only the selected block in each case. For even presentation
-across people see [balanced draws](../../edsl-shared-state/references/balanced-randomizers.md).
+across people, run `ep skills show edsl-shared-state --reference references/balanced-randomizers.md`.
 
 ## Verify both orders
 

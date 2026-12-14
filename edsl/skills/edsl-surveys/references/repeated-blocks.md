@@ -27,7 +27,7 @@ for tried, reason in blocks.values():
 survey.randomize_block_order("first", blocks, sample_size=2)
 ```
 
-Repeat with the second round's identifiers. See the [complete Python example](../../../../docs/en/latest/surveys.mdx#repeat-a-sampled-block-in-two-rounds). For a QSF export use the [import workflow](qualtrics-migration.md) and inspect the generated assignments before adding any policy.
+Repeat with the second round's identifiers. See the [complete Python example](https://docs.expectedparrot.com/en/latest/surveys#repeat-a-sampled-block-in-two-rounds). For a QSF export use the [import workflow](qualtrics-migration.md) and inspect the generated assignments before adding any policy.
 
 ## Test what the respondent sees
 
