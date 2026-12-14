@@ -1253,3 +1253,54 @@ def test_all_slider_rows_require_a_complete_unambiguous_loop(case):
     elif case == "display_logic":
         data["SurveyElements"][1]["Payload"]["DisplayLogic"] = current_row_condition()
     assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
+
+
+def rating_flags():
+    from tests.surveys.test_qsf_piped_writes import write
+
+    data, _ = slider_loop()
+    flow = data["SurveyElements"][3]["Payload"]["Flow"]
+    flow.insert(0, write("defaults", visited="no", passed="no"))
+    flow.insert(2, write("visited", visited="yes"))
+    flow[-1]["Flow"].insert(0, write("passed", passed="yes"))
+    return data
+
+
+def test_all_row_branch_retains_joint_defaults_and_later_writes():
+    report = import_qsf(rating_flags())
+    assert not [d for d in report.diagnostics if d.feature in ("BranchLogic", "EmbeddedData")]
+    survey = Survey.from_dict(report.survey.to_dict())
+    writes = {p["flow_id"]: p for p in report.assignments if "fields" in p}
+    default = writes["FL_write_defaults"]["fields"]
+    visited = writes["FL_write_visited"]["fields"]["visited"]
+    assert visited != default["visited"]
+    assert survey[visited].answer_question_directly({})["answer"] == "yes"
+    passed = writes["FL_write_passed"]
+    marker = passed["condition_question"]
+    flag = survey[passed["fields"]["passed"]]
+    (skip,) = [
+        r for r in survey.rule_collection
+        if r.before_rule and r.current_q == survey.question_name_to_index[marker]
+    ]
+    for second, expected in [(0, "yes"), (4, "no"), (None, "no")]:
+        answers = {"loop_2_consent.answer": 0, "loop_10_consent.answer": second}
+        context = {default["passed"]: {"answer": "no"}}
+        if not skip.evaluate(answers):
+            context[marker] = {"answer": "taken"}
+        assert flag.answer_question_directly(context)["answer"] == expected
+
+
+@pytest.mark.parametrize("case", ["case_collision", "unknown_write", "computed"])
+def test_unresolved_sibling_does_not_supply_a_branch_default(case):
+    data = rating_flags()
+    flow = data["SurveyElements"][3]["Payload"]["Flow"]
+    if case == "case_collision":
+        from tests.surveys.test_qsf_piped_writes import write
+        flow.insert(2, write("collision", Visited="no"))
+    elif case == "unknown_write":
+        flow[2]["EmbeddedData"][0]["VariableType"] = "Scale"
+    else:
+        flow[2]["EmbeddedData"][0]["Value"] = "${e://Field/unknown}"
+    report = import_qsf(data)
+    assert not any(p.get("flow_id") == "FL_write_defaults" for p in report.assignments)
+    assert any(d.feature == "EmbeddedData" for d in report.diagnostics)

@@ -449,6 +449,11 @@ compute question at that point. Later pages and branch conditions can read its
 text value, including leading zeros. The assignment report identifies the
 source flow ID and generated question for each field.
 
+A single declaration can initialize a conditional flag and a second
+flag that always changes after a page. The importer tracks both defaults
+when all subsequent writes to the second flag are separate, unconditional
+literals with the same field spelling.
+
 For assignments inside branches in an ordered flow,
 the importer records whether the branch was taken. A later matching branch
 replaces the prior value. An unmatched branch preserves the prior value, or

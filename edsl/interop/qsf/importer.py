@@ -3426,6 +3426,7 @@ class _Compiler:
                 if literals and all(
                     key in self.conditional_fields
                     or key in self.stratified_fields
+                    or key in self.ordered_literals
                     or self.writers[key] == 1
                     for key in literals
                 ):
@@ -3944,9 +3945,25 @@ class _Compiler:
         return True
 
     def ordered_routing_literals(self, children, routing, spellings):
-        """Require one unconditional literal per step. Recipient inputs do not write it."""
+        """Track unconditional literals, including siblings of branch defaults."""
         counts = Counter()
+        siblings = set()
         for child in children:
+            # A root declaration can initialize both a branch default and
+            # a flag that is later overwritten unconditionally. Keep the
+            # declaration atomic. Require every later flag write to be a
+            # standalone literal, and account for every writer below.
+            if self.conditional_fields:
+                defaults = initial_literals(child)
+                if (
+                    defaults and defaults.keys() & self.conditional_fields
+                    and self.supports_positioned_literal(child)
+                ):
+                    for key in defaults.keys() - self.conditional_fields:
+                        if not counts[key] and self.writers[key] > 1:
+                            siblings.add(key)
+                            counts[key] += 1
+                    continue
             values = initial_literals(child, branch=True)
             if (
                 values and len(values) == 1
@@ -3956,7 +3973,7 @@ class _Compiler:
             ):
                 counts.update(values.keys())
         return {
-            key for key in routing
+            key for key in set(routing) | siblings
             if counts[key] > 1 and counts[key] == self.writers[key] == spellings[key.casefold()]
         }
 

@@ -619,6 +619,16 @@ uses the answer from its own row and visit. Check that changing Yes to
 No hides the follow-up before advancing. The [randomization guide](/en/latest/guides/survey_randomization)
 includes a runnable example for this design.
 
+A branch **after** a fixed or shuffled static loop can check whether
+every response to a single slider equals the same number. A blank response
+fails that test, including when the target is zero. The importer leaves
+sampled and conditional loops for review because some rows may be absent.
+Run `ep skills show edsl-surveys --reference references/all-loop-ratings.md`
+to build the equivalent rule and test both orders. For a branch that sets
+a flag, check the `condition_question` and `fields` in the
+`conditional_literal_write` entry of `report.assignments`. Test that the
+flag keeps its initial value when one rating misses the target.
+
 Suppose two branches show the same Qualtrics Loop & Merge tasting block in different parts of a survey. In both branches the row for tea has ID `M2` and the source question has export tag `M2_tried`. Each placement needs its own answer, draw and page timer. Use the flow ID to distinguish the placements. Keep the row ID even if tea comes last on screen.
 
 ```python
