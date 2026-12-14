@@ -96,6 +96,26 @@ def test_invalid_cells(row):
         q._validate_answer({"answer": answer})
 
 
+@pytest.mark.parametrize(
+    "column, blank",
+    [
+        ({"kind": "radio", "options": ["A"]}, ""),
+        ({"kind": "dropdown", "options": ["A"]}, None),
+        ({"kind": "checkbox", "options": ["A"]}, []),
+        ({"kind": "text", "fields": [{"key": "f", "label": "F"}]}, {"f": " "}),
+        ({"kind": "number", "fields": [{"key": "f", "label": "F"}]}, {}),
+    ],
+)
+def test_a_required_cell_cannot_be_blank(column, blank):
+    q = table()
+    q.question_columns = [{"key": "x", "label": "X", "required": True, **column}]
+    answer = q._simulate_answer()["answer"]
+    assert q._validate_answer({"answer": answer})["answer"] == answer
+    answer["First"] = {"x": blank}
+    with pytest.raises(QuestionAnswerValidationError):
+        q._validate_answer({"answer": answer})
+
+
 def test_column_keys_are_distinct_and_cell_requirements_are_independent():
     q = QuestionSideBySide.example()
     with pytest.raises(QuestionCreationValidationError):

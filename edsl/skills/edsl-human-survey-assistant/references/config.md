@@ -55,8 +55,8 @@ never just the changes.
 
 It explains, but never fills:
 
-- date, date and time, demand, dict and dropdown questions, file uploads and
-  interviews (the chat isn't shown on interview pages);
+- date, date and time, demand, dict, dropdown and side by side questions, file
+  uploads and interviews (the chat isn't shown on interview pages);
 - questions the server answers itself, such as compute and image generation;
 - questions with two options (or matrix rows, or distribution outcomes) that read the
   same, since a filled answer couldn't say which it meant;

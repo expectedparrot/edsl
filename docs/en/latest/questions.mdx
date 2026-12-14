@@ -145,6 +145,7 @@ Most types share `question_name` and `question_text`. The table lists additional
 | `extract` | `answer_template`: keys and example values. | A dictionary with the requested fields. |
 | `dict` | `answer_keys`, with optional `value_types` and `value_descriptions`. | A dictionary with named, typed values. |
 | `matrix` | `question_items`, `question_options`, and optional `option_labels`. | A mapping from each item to a rating. |
+| `side_by_side` | `question_items`, and `question_columns`: each column's `key`, `label`, `kind`, and `options` or `fields`. | A mapping from each row to its cells, by column key. |
 | `distribution` | `question_options` and optional `tolerance`. | A probability for each option, summing to one within the tolerance. |
 
 For option-based types that support `use_code`, setting it to `True` asks for option indices; setting it to `False` asks for option values. The examples below use values explicitly where needed.
@@ -172,6 +173,59 @@ q = QuestionCheckboxMatrix(
 ```
 
 The answer maps each row label to a list, for example `{"Monday": ["Exercise", "Reading"], "Tuesday": [], "Wednesday": ["Cooking"]}`. The bounds apply independently to every row. By default, every declared row must be present and all selections must be declared options.
+
+Use `side_by_side` when each column of a table asks something different about the same rows:
+
+```python
+from edsl import QuestionSideBySide
+
+q = QuestionSideBySide(
+    question_name="activities",
+    question_text="Tell us about each activity.",
+    question_items=["Walking", "Cycling"],
+    question_columns=[
+        {
+            "key": "frequency",
+            "label": "How often?",
+            "kind": "radio",
+            "options": ["Daily", "Weekly"],
+            "required": True,
+        },
+        {
+            "key": "reasons",
+            "label": "Why?",
+            "kind": "checkbox",
+            "options": ["Health", "Fun"],
+        },
+        {
+            "key": "outing",
+            "label": "Typical outing",
+            "kind": "number",
+            "fields": [
+                {"key": "km", "label": "Kilometers"},
+                {"key": "minutes", "label": "Minutes"},
+            ],
+        },
+    ],
+)
+```
+
+A column's `kind` is `radio`, `dropdown`, `checkbox`, `text` or `number`. The first three take `options`. Text and number columns take `fields`, one for each input in the cell. Set `required` on a column to require an answer to it in every row.
+
+The answer maps each row label to its cells, by column key:
+
+```python
+{
+    "Walking": {
+        "frequency": "Daily",
+        "reasons": ["Health", "Fun"],
+        "outing": {"km": 3, "minutes": 40},
+    },
+    "Cycling": {"frequency": "Weekly"},
+}
+```
+
+Radio and dropdown cells hold one option, and checkbox cells hold a list. Text and number cells hold a value for each field key, even when the column has one field. A required text or number column needs a value in every field. Optional cells can be left out of the answer, and so can whole rows if no column is required. An optional checkbox cell with nothing selected can also be an empty list. Answers from people include every cell; see [How question types appear](/en/latest/humanize_schema#how-question-types-appear).
 
 Date and datetime answers use explicit machine-readable formats. A `date_time`
 answer must include its timezone offset; a naive datetime is rejected. A
