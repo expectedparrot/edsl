@@ -479,3 +479,39 @@ def test_cli_lists_inferred_pins_by_source_id(tmp_path):
     saved = runner.invoke(app, ["surveys", "show", str(path)])
     assert saved.exit_code == 0, saved.output
     assert json.loads(saved.output)["data"]["options_to_pin"]["answer"][-2:] == ["Neither", "Decline"]
+
+
+@pytest.mark.parametrize("selector", ["SAVR", "MAVR"])
+def test_new_choice_at_boundary_before_fixed_suffix(selector):
+    data, raw = appended_source(selector)
+    raw["ChoiceOrder"] = [1, 2, "5", "6", 3, 4]
+    report = import_qsf(data)
+    assert not any(d.feature == "Randomization" for d in report.diagnostics)
+    plan, = [a for a in report.assignments if a.get("kind") == "appended_choices"]
+    assert plan["fixed_ids"] == ["5", "6"] and plan["before_fixed_id"] == "3"
+    survey = Survey.from_dict(report.survey.to_dict())
+    pins = survey.options_to_pin["answer"]
+    assert pins == ["Neither", "Decline", "Blue", "Other"]
+    assert {tuple(survey["answer"].draw(random_seed=i, pin_options=pins).question_options)
+            for i in range(20)} == {("Green", "Red", *pins), ("Red", "Green", *pins)}
+    if selector == "MAVR":
+        assert report.checkboxes["answer"].encode(["Neither"])["selected"] == ["5"]
+
+
+@pytest.mark.parametrize("case", ["no_counter", "future", "reordered_pool", "reordered_pins", "split"])
+def test_ambiguous_boundary_choices_stay_in_review(case):
+    data, raw = appended_source()
+    raw["ChoiceOrder"] = [1, 2, 5, 6, 3, 4]
+    if case == "no_counter":
+        del raw["NextChoiceId"]
+    elif case == "future":
+        raw["NextChoiceId"] = 6
+    elif case == "reordered_pool":
+        raw["ChoiceOrder"][:2] = [2, 1]
+    elif case == "reordered_pins":
+        raw["ChoiceOrder"][-2:] = [4, 3]
+    else:
+        raw["Randomization"]["Advanced"]["FixedOrder"] = [MARKER, "3", MARKER, "4"]
+    report = import_qsf(data)
+    assert any(d.feature == "Randomization" for d in report.diagnostics)
+    assert not report.survey.options_to_pin

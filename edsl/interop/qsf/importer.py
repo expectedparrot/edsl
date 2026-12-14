@@ -1495,16 +1495,58 @@ class _Compiler:
             message_css=self.message_css,
         )
 
-    def order_unresolved_since(self, start):
+    @staticmethod
+    def order_findings(diagnostics):
         """Keep content diagnostics without treating them as membership changes."""
         content_findings = {
             "GradingData", "Language", "Media", "RequestResponse",
             "StimulusContext", "Validation",
         }
-        return any(
-            d.feature not in content_findings and d.category != "question_content"
-            for d in self.diagnostics[start:]
+        return (
+            d for d in diagnostics
+            if d.feature not in content_findings and d.category != "question_content"
         )
+
+    def order_unresolved_since(self, start):
+        return any(_Compiler.order_findings(self.diagnostics[start:]))
+
+    def block_question_reviews(self, start, locations):
+        """Retain an outer draw when only settings within mapped questions failed.
+
+        None means the order itself is uncertain. Never use these exceptions
+        for a within-block draw, which can split a source question across pages.
+        """
+        findings = list(self.order_findings(self.diagnostics[start:]))
+        if not findings:
+            return []
+        mapped = {
+            qid for _, _, _, rows, _, _ in locations
+            for qid, (_, items) in rows.items() if items
+        }
+        reviews = {}
+        for finding in findings:
+            qid, feature = finding.source_id, finding.feature
+            if qid not in mapped:
+                return None
+            if feature in ("Randomization", "AnswerRandomization"):
+                # Only a local choice/row ordering. Unexpected policies on
+                # other types can signal missing definitions.
+                policy = self.raw[qid].get(feature)
+                if (
+                    self.raw[qid].get("QuestionType") not in ("MC", "Matrix", "Slider", "CS")
+                    or not isinstance(policy, dict)
+                    or policy.get("Type") not in ("All", "None", "Advanced", "ScaleReversal")
+                    or policy.keys() - {
+                        "Type", "Advanced", "TotalRandSubset", "EvenPresentation", "ConsistentScaleReversal",
+                    }
+                    # Consistent reversal can link multiple questions.
+                    or policy.get("ConsistentScaleReversal") not in (None, False, "false")
+                ):
+                    return None
+            elif feature not in ("PipedText", "DefaultChoices"):
+                return None
+            reviews[qid, feature] = {"qid": qid, "feature": feature}
+        return list(reviews.values())
 
     def unresolved_order(self, locations):
         for _, _, _, rows, eligibility, _ in locations:
@@ -4901,7 +4943,8 @@ class _Compiler:
             name = make_name("qsf_block", child.id, self.names)
             blocks[name] = [q.question_name for q in self.items[start:]]
         locations = self.occurrences[first_occurrence:]
-        if self.order_unresolved_since(before) or not all(blocks.values()):
+        reviews = self.block_question_reviews(before, locations)
+        if reviews is None or not all(blocks.values()):
             self.unresolved_order(locations)
             self.report(
                 node.id,
@@ -4918,6 +4961,8 @@ class _Compiler:
                 name=name,
                 blocks=blocks,
             )
+            if reviews:
+                plan["question_reviews"] = reviews
             if sample_size and not allocation:
                 plan["sample_size"] = sample_size
             self.order_plans.append(plan)
@@ -6949,10 +6994,16 @@ class _Compiler:
                 ))
             appended = appended_choice_ids(q, raw, pinned_choices)
             if appended:
-                self.assignments.append(dict(
+                inferred = dict(
                     kind="appended_choices", source_id=q.id,
                     target=items[0].question_name, fixed_ids=appended,
-                ))
+                )
+                if raw.get("QuestionType") == "MC":
+                    ids = [choice.id for choice in q.choices]
+                    after = ids.index(appended[-1]) + 1
+                    if after < len(ids):
+                        inferred["before_fixed_id"] = ids[after]
+                self.assignments.append(inferred)
         for item in items:
             if item.question_type == "file_upload":
                 self.file_uploads[item.question_name] = {

@@ -21,11 +21,17 @@ For [shuffled field assignments](field-shuffles.md), check `data.field_shuffles`
 Keep nested pick-one assignments as separate draws. With an equal choice between one site and a second draw over two sites, expect shares of one half, one quarter and one quarter. Check `report.assignments` for each level. Replay the direct path and both nested paths, verify the skipped allocator has no side effects, and check downstream branches after reloading. A sparse child that never ran must leave its sibling’s field values intact.
 
 Check `data.appended_choices` after importing an advanced shuffle. For each
-entry, compare `fixed_ids` with the trailing choices in `ChoiceOrder`. When
-available, use exported display-order columns to verify actual positions.
-Check the explicit pins separately. Their sequence comes from `FixedOrder`
-and may differ from `ChoiceOrder`. A new ID in the middle, a hidden choice
-or a split pool with vacant slots can make the positions ambiguous.
+entry, compare `fixed_ids` with the trailing choices in `ChoiceOrder`, or
+with the choices immediately before `before_fixed_id` if supplied. The
+second case requires a complete leading pool followed by an intact fixed
+ending. Check inferred positions against exported display-order columns
+when available. An insertion inside the shuffled pool remains ambiguous.
+
+If `data.block_question_reviews` is populated, inspect the settings listed
+for each flow ID. Rehearse the saved block draw with `ep surveys check-paths`
+and repair each question before fielding. For example, a missing answer pipe
+can leave the block order intact but the respondent could see a literal
+Qualtrics token. Rerun strict import after fixing the source.
 
 For a brief asking to shuffle brands while keeping two final responses
 fixed, place those responses last, then run the following on a survey with

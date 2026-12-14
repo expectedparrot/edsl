@@ -404,10 +404,20 @@ For a `conditional_literal_write`, `condition_question` records whether the
 branch ran. The last entry for each field in `fields` names its final value
 question. Use that answer when checking the next page.
 
+A draft can preserve a whole-block draw while a question in it still needs
+work. In `data.block_question_reviews`, match each flow ID to the
+corresponding block order in the report. Each `question_reviews` entry names
+a source question and the unresolved setting, such as piped text or a default.
+Check the saved order separately from the question content. Strict import
+still refuses the draft. A missing question or unresolved eligibility can
+prevent saving the draw itself.
+
 A QSF can contain choices added after a shuffle was configured. For supported
 advanced layouts, `data.appended_choices` lists each source question ID,
 target question name and the inferred `fixed_ids` in display order. Compare
-those IDs with the source `ChoiceOrder`. Reopen the file with `ep surveys show`
+those IDs with the source `ChoiceOrder`. When `before_fixed_id` is present,
+the inferred positions immediately precede that explicit pin. Otherwise
+they follow the old layout. Reopen the file with `ep surveys show`
 to see fixed option labels in `data.options_to_pin`. For shuffled matrix rows
 check `randomize_items` and `items_to_pin` on the entry in `data.questions`.
 

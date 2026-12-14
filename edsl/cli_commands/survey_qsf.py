@@ -98,12 +98,14 @@ def import_qsf_command(
 
     No model calls or Expected Parrot uploads are made. Review the companion
     report before running the survey; unsupported questions may be omitted.
-    Inspect data.appended_choices for inferred fixed positions after a shuffle.
+    Inspect data.appended_choices for inferred pins, including before_fixed_id.
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For shuffled field assignments, check data.field_shuffles for the order
     question and the fields each child writes.
     Check data.missing_library_blocks for placed references without local
     content. Each entry identifies the block in the source QSF.
+    Check data.block_question_reviews for question settings still requiring
+    review inside a saved block draw. Strict import still refuses the draft.
     Check data.placement_shuffles for repeated source IDs in a single-page
     shuffle. Each occurrence gets a separate answer name.
     For build and rehearsal examples, run the matching ep skills show
@@ -231,6 +233,10 @@ def import_qsf_command(
         "inactive_display_sources": report.inactive_display_sources,
         "inactive_choices": report.inactive_choices,
         "slider_alternatives": report.slider_alternatives,
+        "block_question_reviews": [
+            {"flow_id": a["flow_id"], "question_reviews": a["question_reviews"]}
+            for a in report.assignments if a.get("kind") == "block_order" and a.get("question_reviews")
+        ],
         "appended_choices": [
             a for a in report.assignments if a.get("kind") == "appended_choices"
         ],

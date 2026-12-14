@@ -699,3 +699,22 @@ def test_import_names_only_placed_library_blocks_without_content(tmp_path, case)
     assert summary["missing_library_blocks"] == (["BL_1"] if case == "reference" else [])
     if case == "reference":
         assert summary["requires_review"]
+
+
+def test_block_draw_with_unresolved_prompt_is_a_draft(tmp_path):
+    from tests.surveys.test_qsf_native_randomization import instrument, shuffle
+
+    data = instrument()
+    shuffle(data)
+    data["SurveyElements"][0]["Payload"]["QuestionText"] = "${q://QIDmissing/ChoiceTextEntryValue}"
+    source = tmp_path / "draft.qsf"
+    source.write_text(json.dumps(data))
+    result, receipt = invoke(source, tmp_path / "draft.ep")
+    assert result.exit_code == 0, result.output
+    assert receipt["data"]["requires_review"]
+    assert receipt["data"]["block_question_reviews"] == [
+        {"flow_id": "FL_order", "question_reviews": [{"qid": "QIDa1", "feature": "PipedText"}]}
+    ]
+    strict = tmp_path / "strict.ep"
+    result, _ = invoke(source, strict, "--strict")
+    assert result.exit_code != 0 and not strict.exists()

@@ -1881,3 +1881,41 @@ def test_ambiguous_repeated_slots_stay_in_review(case):
     report = import_qsf(data, allocation_scope="check")
     assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
     assert not any("source_placements" in a for a in report.assignments)
+
+
+@pytest.mark.parametrize("feature", ["PipedText", "Randomization", "DefaultChoices"])
+@pytest.mark.parametrize("count", [2, 3])
+def test_question_review_preserves_only_the_surrounding_draw(feature, count):
+    data = instrument()
+    payload = data["SurveyElements"][0]["Payload"]
+    if feature == "PipedText":
+        payload["QuestionText"] = "Earlier answer: ${q://QIDmissing/ChoiceTextEntryValue}"
+    else:
+        payload.update(QuestionType="MC", Selector="SAVR", ChoiceOrder=[1, 2],
+                       Choices={"1": {"Display": "A"}, "2": {"Display": "B"}})
+        payload[feature] = ({"Type": "Advanced", "Advanced": None}
+                            if feature == "Randomization" else {"3": {"Selected": True}})
+    shuffle(data)
+    data["SurveyElements"][-1]["Payload"]["Flow"][0]["SubSet"] = count
+    report = import_qsf(data)
+    assert {d.feature for d in report.diagnostics} == {feature}
+    with pytest.raises(ValueError, match=feature):
+        report.as_survey(strict=True)
+    plan, = [a for a in report.assignments if a["kind"] == "block_order"]
+    assert plan["question_reviews"] == [{"qid": "QIDa1", "feature": feature}]
+    survey = Survey.from_dict(report.survey.to_dict())
+    blocks = [("a1", "a2"), ("b1", "b2"), ("c",)]
+    orders = {tuple(survey.draw_question_plan(order_seed=i, sampling_seed=i)["order"])
+              for i in range(64)}
+    assert orders == {sum(p, ()) for p in permutations(blocks, count)}
+
+
+def test_unresolved_question_eligibility_still_blocks_the_outer_draw():
+    data = instrument()
+    shuffle(data)
+    payload = data["SurveyElements"][0]["Payload"]
+    payload.update(QuestionText="${q://QIDmissing/ChoiceTextEntryValue}",
+                   DisplayLogic={"Type": "Unknown"})
+    report = import_qsf(data)
+    assert {"Randomizer", "PipedText", "DisplayLogic"} <= {d.feature for d in report.diagnostics}
+    assert not report.survey.question_order.get("block_order")

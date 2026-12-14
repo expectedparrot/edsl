@@ -581,7 +581,13 @@ put the two fixed labels last and include both in `options_to_pin`. For a
 matrix, use `randomize_items=True` and `items_to_pin` for fixed rows. On
 QSF import, a newer group of choices at the end of `ChoiceOrder` can
 extend an older shuffle layout. Check the [import receipt](/en/latest/cli#import-a-qualtrics-qsf)
-for inferred positions. A missing ID in the middle still needs review.
+for inferred positions. A new choice between the shuffled pool and a
+fixed ending can also stay in its `ChoiceOrder` position when the pool
+and ending match the saved layout exactly and the ID counter confirms
+the new choices are newer. For example, if two shuffled brands precede
+“Other” and “Decline”, a later option inserted immediately before “Other”
+stays third. Check this inference against display-order data when available.
+A gap inside either group still needs review.
 
 Set `questions_to_randomize` on a survey to shuffle the answer options for selected questions independently for each interview. This also works when a question's entire option list is supplied by a scenario or a prior answer; EDSL resolves the list before drawing and reuses that interview's order for rendering, validation, and result metadata.
 

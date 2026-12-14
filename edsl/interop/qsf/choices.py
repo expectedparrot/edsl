@@ -259,6 +259,20 @@ def static_row_layout(q, raw, *, allow_write_in=False):
         live = set(ids)
         extra = [cid for cid in ids if cid not in source]
         counter = str(raw.get("NextChoiceId", ""))
+        # A later edit can insert choices immediately before an intact
+        # fixed suffix (often Other and Decline). Only infer fixed positions
+        # if the original pool and suffix match ChoiceOrder exactly. Never
+        # grow the random pool, move an explicit pin or bridge missing IDs.
+        if (
+            raw["QuestionType"] == "MC" and extra and pinned
+            and slots == [marker] * len(pool) + pinned
+            and ids == pool + extra + pinned
+            and re.fullmatch(r"[1-9][0-9]{0,11}", counter)
+            and all(re.fullmatch(r"[1-9][0-9]{0,11}", cid) for cid in ids)
+            and max(map(int, source)) < min(map(int, extra))
+            and max(map(int, extra)) < int(counter)
+        ):
+            return ids, set(extra + pinned)
         if (
             extra and extra == ids[-len(extra):]
             and slots.count(marker) == len(pool) and len(source) == len(slots)
@@ -337,7 +351,7 @@ def static_row_layout(q, raw, *, allow_write_in=False):
 
 
 def appended_choice_ids(q, raw, pinned_choices):
-    """Separate inferred end positions from explicitly authored pins."""
+    """Separate inferred fixed positions from explicitly authored pins."""
     policy = raw.get("Randomization")
     if not isinstance(policy, dict) or policy.get("Type") != "Advanced":
         return []
