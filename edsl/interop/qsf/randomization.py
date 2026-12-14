@@ -102,8 +102,12 @@ def ordered_flow_blocks(root, *, include_repeated=False):
     }
 
 
-def preceding_flow_blocks(root):
-    """Which unique blocks finish before each block or branch if both run?"""
+def preceding_flow_blocks(root, *, by_visit=False):
+    """Find earlier blocks, or individual (block ID, flow ID) visits.
+
+    A block reused by several arms is ambiguous as an answer source.
+    Its distinct visits can still provide evidence of message exposure.
+    """
     placements = Counter()
     preceding = {}
 
@@ -115,8 +119,9 @@ def preceding_flow_blocks(root):
             else:
                 preceding[placement] = earlier.copy()
         if node.type in ("block", "standard"):
-            placements[node.block_id] += 1
-            return {node.block_id}
+            key = placement if by_visit else node.block_id
+            placements[key] += 1
+            return {key}
 
         completed = set()
         sequential = node.type in ("root", "group", "branch")

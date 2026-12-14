@@ -218,11 +218,11 @@ class OrderLayout:
             return START
         return END
 
-    def always_before(self, parent, child):
-        """Whether every permitted order asks ``parent`` before ``child``."""
+    def always_before(self, parent, child, *, allow_omission=False):
+        """Require the parent to precede the child, optionally only when present."""
         if parent not in self.positions or child not in self.positions:
             return False
-        if any(
+        if not allow_omission and any(
             parent in members and child not in members
             for members in self.sampled_blocks
         ):
@@ -289,6 +289,38 @@ def skips_only_itself(rule):
     return rule.before_rule and rule.next_q == rule.current_q + 1
 
 
+def _guarded_answer(rule, name):
+    """Every read must supply a literal fallback for a missing answer.
+
+    Match the complete interpolation in the rule AST. A single guarded
+    occurrence cannot excuse another unguarded read, even in quoted text.
+    """
+    import ast
+
+    guarded = set()
+    for node in ast.walk(rule.ast_tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and "{{" in node.value:
+            return False
+        # Python parses {{ x.answer if x else 'None' }} as two nested sets.
+        if not isinstance(node, ast.Set) or len(node.elts) != 1:
+            continue
+        inner = node.elts[0]
+        if not isinstance(inner, ast.Set) or len(inner.elts) != 1:
+            continue
+        expr = inner.elts[0]
+        if (
+            isinstance(expr, ast.IfExp) and isinstance(expr.orelse, ast.Constant)
+            and isinstance(expr.test, ast.Name) and expr.test.id == name
+            and isinstance(expr.body, ast.Attribute) and expr.body.attr == "answer"
+            and isinstance(expr.body.value, ast.Name) and expr.body.value.id == name
+        ):
+            guarded.update((expr.test, expr.body.value))
+    return bool(guarded) and all(
+        node in guarded for node in ast.walk(rule.ast_tree)
+        if isinstance(node, ast.Name) and node.id == name
+    )
+
+
 def validate_order_rules(plan, sequence, rule_collection, names):
     """Check that each skip, stop and jump rule means the same in every order.
 
@@ -310,6 +342,12 @@ def validate_order_rules(plan, sequence, rule_collection, names):
         for index in rule.named_questions_by_index:
             read = names[index]
             if read == question or (rule.block_exit and read in exit_members) or layout.always_before(read, question):
+                continue
+            if (
+                skips_only_itself(rule) and layout.sampled_blocks
+                and layout.always_before(read, question, allow_omission=True)
+                and _guarded_answer(rule, read)
+            ):
                 continue
             if skips_only_itself(rule):
                 raise SurveyError(

@@ -44,7 +44,7 @@ from .hot_spots import hot_spot
 from .loops import compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
 from .logic import (
     absent_selection, boolean_expression, constant_display_condition, contradictory_selection,
-    inactive_question_test, question_exposure,
+    inactive_question_test, legacy_page_selection, question_exposure,
 )
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import (
@@ -1040,6 +1040,9 @@ class _Compiler:
         self.active_answer_branch = None
         self.branch_answers = {}
         self.preceding_blocks = preceding_flow_blocks(order_root)
+        self.preceding_visits = (
+            preceding_flow_blocks(order_root, by_visit=True) if self.has_repeats else {}
+        )
         self.block_answer_pipes = {}
         self.text_entry_guards = {}
         self.block_choice_answers = {}
@@ -1960,7 +1963,9 @@ class _Compiler:
                 ))
         return expr
 
-    def condition_test(self, test, *, flow_branch=False, prior_entry=False, preceding=()):
+    def condition_test(
+        self, test, *, flow_branch=False, prior_entry=False, preceding=(), preceding_visits=()
+    ):
         if not isinstance(test, dict) or test.get("Type") != "Expression":
             return None
         if test.get("LogicType") == "BooleanValue":
@@ -2073,17 +2078,19 @@ class _Compiler:
                 seen = self.round_exposures[qid]
                 return seen if operator == "Displayed" else f"not ({seen})"
             # A message has a deterministic response on each served visit.
-            # An unqualified flow test asks whether any visit was displayed.
-            # Require a binding for every placement, including sampled arms.
+            # A later display rule can read all copies only after every
+            # possible source visit. Authored order alone is insufficient
+            # when the target can shuffle ahead of another copy.
             visits = self.submitted_messages.get(qid)
             if (
-                flow_branch and visits and len(visits) > 1
+                visits and len(visits) > 1
+                and (flow_branch or all(visit in preceding_visits for visit, _ in visits))
                 and len(visits) == self.question_placements[qid] == self.referenced[qid]
                 and question_exposure(test, self.questions)
             ):
                 seen = " or ".join(
                     "{{ " + name + ".answer if " + name + " else 'None' }} == 'continued'"
-                    for name in visits
+                    for _, name in visits
                 )
                 return f"({seen})" if operator == "Displayed" else f"not ({seen})"
             source = self.flow_exposures.get(qid)
@@ -6186,6 +6193,7 @@ class _Compiler:
             return self.condition_test(
                 test, prior_entry=prior_entry,
                 preceding=self.preceding_blocks.get((block.id, node.id), ()),
+                preceding_visits=self.preceding_visits.get((block.id, node.id), ()),
             ) or selected_on_visit(test)
 
         def unconditional_source(test, source):
@@ -6238,6 +6246,11 @@ class _Compiler:
 
         def page_selection(test):
             source = test.get("QuestionID")
+            if "Operator" not in test:
+                test = legacy_page_selection(test, self.raw)
+                if not test:
+                    return None
+                recovered.append({"locator": test["ChoiceLocator"], "operator": test["Operator"]})
             if test.get("Operator") == "NotEmpty":
                 if source not in page_answers or source in eligibility:
                     return None
@@ -6352,6 +6365,7 @@ class _Compiler:
                 and display.get("inPage") in (True, "true", "True")
             ):
                 reactive = display
+            recovered = []
             page_test = None
             if reactive:
                 show = None
@@ -6755,6 +6769,7 @@ class _Compiler:
                     export_tag=q.export_tag,
                     edsl_names=[item.question_name for item in items],
                     **self.numeric_row_mapping(q, items),
+                    **({"recovered_page_tests": recovered} if recovered and page_test else {}),
                     **({"row_text_questions": {cid: entry.question_name for cid, entry in companions.items()}}
                        if companions else {}),
                 )
@@ -6988,7 +7003,9 @@ class _Compiler:
                         self.question_placements[qid] > 1 and qid not in eligibility
                         and len(items) == 1 and items[0].question_type == "survey_message"
                     ):
-                        self.submitted_messages[qid].append(items[0].question_name)
+                        self.submitted_messages[qid].append(
+                            ((block.id, node.id), items[0].question_name)
+                        )
                     if (
                         known_placement and self.choice_path
                         and self.question_placements[qid] > 1 and qid not in eligibility

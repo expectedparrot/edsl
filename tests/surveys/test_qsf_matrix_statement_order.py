@@ -549,3 +549,30 @@ def test_column_rule_rejects_invalid_parameters(option, op, n):
     grid = import_qsf(cell_branch_source()).survey["rating"]
     with pytest.raises(ValueError):
         matrix_column_condition(grid, option, op, n)
+
+
+@pytest.mark.parametrize("edit", ["valid", "swap", "unissued", "reordered", "missing_counter", "one_survivor"])
+def test_edited_identity_grid_requires_consistent_live_rows(edit):
+    data, raw = pinned_matrix_source()
+    raw["Choices"] = {k: {"Display": f"Row {k}"} for k in ["1", "3", "4", "9", "10"]}
+    raw["ChoiceOrder"] = [1, 9, 3, 10, 4]
+    raw["NextChoiceId"] = 11
+    layout = raw["Randomization"]["Advanced"]
+    layout.update(FixedOrder=[1, 2, 3, 4, 5], RandomizeAll=[])
+    if edit == "swap":
+        raw["ChoiceOrder"] = [3, 9, 1, 10, 4]
+    if edit == "unissued":
+        raw["NextChoiceId"] = 10
+    if edit == "reordered":
+        layout["FixedOrder"] = [1, 3, 2, 4, 5]
+    if edit == "missing_counter":
+        del raw["NextChoiceId"]
+    if edit == "one_survivor":
+        layout["FixedOrder"] = [1, 2]
+    report = import_qsf(data)
+    assert any(d.feature == "Randomization" for d in report.diagnostics) == (edit != "valid")
+    if edit == "valid":
+        (grid,) = Survey.from_dict(report.survey.to_dict()).questions
+        assert not grid.randomize_items
+        assert grid.question_items == ["Row 1", "Row 9", "Row 3", "Row 10", "Row 4"]
+        assert report.assignments[-1]["fixed_ids"] == ["9", "10"]

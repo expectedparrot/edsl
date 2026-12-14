@@ -786,3 +786,62 @@ def test_ordinary_text_comparison_creates_submit_before_feedback():
     for value in ("Blue", "red", ""):
         after = survey.next_group(first["group_name"], {"entry": value})
         assert after["question_names"] == (["closing"] if value == "Blue" else ["detail"])
+
+
+def _legacy_page_test(negative=False):
+    data = local_display_source()
+    target = data["SurveyElements"][2]["Payload"]
+    target.pop("DisplayLogic")
+    action = "Is Not Selected" if negative else "Is Selected"
+    test = dict(
+        Type="Expression", LogicType="Question", QuestionID="QIDchoice",
+        QuestionIDFromLocator="QIDchoice", LeftOperand="q://QIDchoice/SelectableChoice/2",
+        Description=(
+            '<span class="ConjDesc">If</span> <span class="QuestionDesc">choice</span> '
+            '<span class="LeftOpDesc">No</span> '
+            f'<span class="OpDesc">{action}</span> '
+        ),
+    )
+    target["InPageDisplayLogic"] = {
+        "Type": "BooleanExpression", "inPage": True, "0": {"Type": "If", "0": test}
+    }
+    return data, test
+
+
+@pytest.mark.parametrize("negative", [False, True])
+def test_legacy_editor_choice_is_recoverable_with_matching_ids_and_labels(negative, tmp_path):
+    import json
+    from tests.test_cli_qsf import invoke
+    from edsl.surveys.in_page_conditions import is_visible
+
+    data, test = _legacy_page_test(negative)
+    report = import_qsf(data)
+    assert "Operator" not in test and "ChoiceLocator" not in test
+    condition = report.in_page_conditions["followup"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    for answer in ("Yes", "No"):
+        expected = (answer == "No") != negative
+        assert is_visible(condition, {"choice": answer}) == expected
+        reached = survey.next_question("choice", {"route": "Yes", "choice": answer})
+        assert reached.question_name == ("followup" if expected else "closing")
+    source = tmp_path / "legacy.qsf"
+    source.write_text(json.dumps(data))
+    result, env = invoke(source, tmp_path / "legacy.ep")
+    assert result.exit_code == 0, result.output
+    assert env["data"]["recovered_page_tests"] == [{
+        "locator": test["LeftOperand"], "operator": "NotSelected" if negative else "Selected",
+        "flow_id": "FL_1", "qid": "QIDfollowup",
+    }]
+
+
+@pytest.mark.parametrize("change", [
+    {"QuestionIDFromLocator": "QIDwrong"}, {"LeftOperand": "q://QIDchoice/SelectableChoice/1"},
+    {"RightOperand": "1"}, {"ChoiceLocator": "q://QIDchoice/SelectableChoice/2"},
+    {"Description": "If choice No Is Selected"}, {"Operator": "Unknown"},
+])
+def test_incomplete_page_test_stays_under_review_when_ambiguous(change):
+    data, test = _legacy_page_test()
+    test.update(change)
+    report = import_qsf(data)
+    assert not report.in_page_conditions
+    assert any(d.feature == "DisplayLogic" for d in report.diagnostics)

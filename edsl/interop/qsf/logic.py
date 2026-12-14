@@ -226,3 +226,49 @@ def contradictory_selection(logic, questions, placements):
 
     result = boolean_expression(logic, choice, combine)
     return result is not None and not result[1]
+
+
+def legacy_page_selection(test, questions):
+    """Read a missing live choice operator only from matching editor spans."""
+    from .questions import display
+
+    if set(test) != {
+        "Type", "LogicType", "QuestionID", "QuestionIDFromLocator",
+        "LeftOperand", "Description",
+    } or test["Type"] != "Expression" or test["LogicType"] != "Question":
+        return None
+    qid = test["QuestionID"]
+    locator = test["LeftOperand"]
+    if (
+        not isinstance(qid, str) or test["QuestionIDFromLocator"] != qid
+        or not isinstance(locator, str) or not isinstance(test["Description"], str)
+    ):
+        return None
+    match = re.fullmatch(re.escape(f"q://{qid}/SelectableChoice/") + r"([0-9]+)", locator)
+    source = questions.get(qid)
+    if not match or not source or source.get("QuestionType") != "MC":
+        return None
+    choices = source.get("Choices")
+    if not isinstance(choices, dict) or match[1] not in choices:
+        return None
+    fields = re.fullmatch(
+        r'\s*<span class="ConjDesc">If</span>\s*'
+        r'<span class="QuestionDesc">([^<>]+)</span>\s*'
+        r'<span class="LeftOpDesc">([^<>]+)</span>\s*'
+        r'<span class="OpDesc">Is (Not )?Selected</span>\s*',
+        test["Description"],
+    )
+    if not fields or not isinstance(source.get("QuestionText"), str):
+        return None
+    labels = {
+        key: display(value["Display"]) for key, value in choices.items()
+        if isinstance(value, dict) and isinstance(value.get("Display"), str)
+    }
+    label = display(fields[2])
+    if (
+        not label or not display(fields[1]) or len(labels) != len(choices)
+        or display(fields[1]) != display(source["QuestionText"])
+        or labels[match[1]] != label or list(labels.values()).count(label) != 1
+    ):
+        return None
+    return dict(test, ChoiceLocator=locator, Operator="NotSelected" if fields[3] else "Selected")

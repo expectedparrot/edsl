@@ -101,6 +101,7 @@ def import_qsf_command(
     report before running the survey; unsupported questions may be omitted.
     For independent numeric boxes, data.numeric_rows maps original choice IDs
     to numerical answers. The optional running total is display-only.
+    Inspect data.recovered_page_tests for live choice operators restored from editor labels.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For shuffled field assignments, check data.field_shuffles for the order
@@ -234,6 +235,10 @@ def import_qsf_command(
     review_required = bool(diagnostic_count)
     summary = {
         "question_count": len(report.survey.questions),
+        "recovered_page_tests": [
+            {"flow_id": row["flow_id"], "qid": row["qid"], **test}
+            for row in report.questions for test in row.get("recovered_page_tests", ())
+        ],
         "in_page_sources": {
             name: list(dict.fromkeys(term.source for term in choice_tests(test)))
             for name, test in report.in_page_conditions.items()

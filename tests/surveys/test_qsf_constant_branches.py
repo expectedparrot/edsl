@@ -570,3 +570,47 @@ def test_only_local_random_number_service_preserves_closed_inventory():
     assert any(p.get("kind") == "random_integer" for p in report.assignments)
     service["Headers"] = [{"key": "X-Test", "value": "other"}]
     assert not import_qsf(data).inactive_branch_sources
+
+
+def _repeated_display(operator):
+    data = _repeated_message(operator)
+    elements = data["SurveyElements"]
+    flow = elements[-1]["Payload"]["Flow"]
+    elements[2]["Payload"]["DisplayLogic"] = flow[1]["BranchLogic"]
+    flow[1] = flow[1]["Flow"][0]
+    return data
+
+
+@pytest.mark.parametrize("operator", ["Displayed", "NotDisplayed"])
+def test_question_display_after_a_draw_reads_each_submitted_message(operator):
+    report = import_qsf(_repeated_display(operator))
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    names = [r["edsl_names"][0] for r in report.questions if r["qid"] == "QIDnotice"]
+    assert len(set(names)) == 2
+    (draw,) = report.assignments
+    for value, source in [(0.1, names[0]), (0.5, "other"), (0.9, names[1])]:
+        session = survey.start_session()
+        session.answer(draw["draw"], value)
+        session.forward()
+        assert session.current_name == source
+        seen = source != "other"
+        session.answer(source, "continued" if seen else "ok")
+        session.forward()
+        assert session.current_name == ("follow" if seen == (operator == "Displayed") else "finish")
+
+
+@pytest.mark.parametrize("ambiguity", ["later", "same_shuffle", "duplicate_id"])
+def test_display_cannot_read_a_message_without_a_known_predecessor(ambiguity):
+    data = _repeated_display("NotDisplayed")
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    draw = flow[0]
+    if ambiguity == "later":
+        flow.append(dict(draw["Flow"][0], FlowID="FL_later"))
+    if ambiguity == "same_shuffle":
+        draw["Flow"].append(flow.pop(1))
+        draw["SubSet"] = 4
+    if ambiguity == "duplicate_id":
+        draw["Flow"][2]["FlowID"] = draw["Flow"][0]["FlowID"]
+    report = import_qsf(data)
+    assert any(d.feature == "DisplayLogic" for d in report.diagnostics)

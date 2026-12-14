@@ -801,7 +801,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 22
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 23
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -821,6 +821,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
 
 
 @pytest.mark.parametrize("brief, recipe", [
+    ("Sample pages and ask a follow up if any repeated notice was displayed", "message-exposure"),
     ("Shuffle numeric rows within a commuting questionnaire and display the running total", "numeric-rows"),
     ("Balance topics and shuffle a random sample of questions", "mixed-nested-draws"),
     ("Balance topics and pick two questions at random", "mixed-nested-draws"),
@@ -922,13 +923,16 @@ def test_numeric_row_recipe_reopens_both_files_and_checks_all_orders(tmp_path):
         assert result.exit_code == 0, result.output
 
 
-def test_all_loop_ratings_recipe_checks_plans_and_served_items(tmp_path):
+@pytest.mark.parametrize("recipe_name, filename", [
+    ("all-loop-ratings", "waits.ep"), ("message-exposure", "notice.ep"),
+])
+def test_recipe_checks_plans_and_served_items(tmp_path, recipe_name, filename):
     import re
     import runpy
     from edsl.__main__ import app
 
     runner = CliRunner()
-    command = "ep skills show edsl-surveys --reference references/all-loop-ratings.md"
+    command = f"ep skills show edsl-surveys --reference references/{recipe_name}.md"
     response = runner.invoke(app, command.split()[1:])
     assert response.exit_code == 0, response.output
     recipe = json.loads(response.output)["data"]["files"][0]["content"]
@@ -937,7 +941,7 @@ def test_all_loop_ratings_recipe_checks_plans_and_served_items(tmp_path):
         Path("build.py").write_text(build)
         Path("check.py").write_text(check)
         runpy.run_path("build.py")
-        result = runner.invoke(app, ["surveys", "show", "waits.ep"])
+        result = runner.invoke(app, ["surveys", "show", filename])
         assert result.exit_code == 0, result.output
         data = json.loads(result.output)["data"]
         assert command in data["randomization_guides"]

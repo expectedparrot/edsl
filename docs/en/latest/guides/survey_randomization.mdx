@@ -69,6 +69,22 @@ The example saves and reloads the survey, checks all three drink pairs
 and rehearses nine shoppers. Six reach products. Their twelve ratings
 can be unevenly distributed across drinks.
 
+## Follow up on a message in a sampled block
+
+Suppose two pages show the same notice and the third asks a question.
+Draw one page. Ask about clarity only if a respondent advanced past a
+notice. Give the copies separate answer names and check for `continued`
+after the draw. Use
+`ep skills show edsl-surveys --reference references/message-exposure.md`
+to build this design and replay all three paths.
+
+A skip rule after a sample may read a missing answer if every read
+supplies a fallback, as in `{{ notice.answer if notice else 'None' }}`.
+A source that could appear later in the shuffle is still invalid. Piping
+a sampled answer into the prompt also requires that answer to be present.
+When testing the saved plan with `next_group`, pass both `order` and
+`unselected` from the same draw.
+
 ## Shuffle all choices, or show only a few
 
 A shopper chooses a delivery window. Keep “No preference” last and shuffle the other three. This example uses a scripted model that always picks position zero, so you can check how EDSL decodes that position back to the label the shopper saw.
@@ -492,6 +508,7 @@ received a reservation and which questions they actually saw.
 | Shuffle choices with repeating labels | `ep skills show edsl-surveys --reference references/shuffled-choice-labels.md` |
 | Sample one prompt between two shuffled ratings | `ep skills show edsl-surveys --reference references/page-slots.md` |
 | Keep each follow-up with its screener as the blocks move | `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md` |
+| Follow up if any sampled copy of a message appeared | `ep skills show edsl-surveys --reference references/message-exposure.md` |
 | Shuffle numeric boxes within a page and move the whole page | `ep skills show edsl-surveys --reference references/numeric-rows.md` |
 | Keep a write-in beside Other when rating rows shuffle | `ep skills show edsl-surveys --reference references/matrix-write-ins.md` |
 | Ask a follow-up when every shuffled rating equals zero | `ep skills show edsl-surveys --reference references/all-loop-ratings.md` |

@@ -251,6 +251,26 @@ def static_row_layout(q, raw, *, allow_write_in=False):
         and isinstance(raw.get("ChoiceOrder"), list)
         and ids == list(map(str, raw["ChoiceOrder"]))
     )
+    # An old identity layout can outlive deleted rows. With no draw or
+    # custom order, keep later insertions in the authored ChoiceOrder if
+    # every surviving original row still agrees with that identity layout.
+    if (
+        complete and raw.get("QuestionType") == "Matrix"
+        and raw.get("Selector") == "Likert" and not pool
+        and pinned == [str(i + 1) for i in range(len(slots))]
+        and set(pinned) - set(ids) and set(ids) - set(pinned)
+    ):
+        originals, live = set(pinned), set(ids)
+        survivors = [cid for cid in ids if cid in originals]
+        counter = str(raw.get("NextChoiceId", ""))
+        if (
+            len(survivors) >= 2
+            and survivors == [cid for cid in pinned if cid in live]
+            and re.fullmatch(r"[1-9][0-9]{0,11}", counter)
+            and all(re.fullmatch(r"[1-9][0-9]{0,11}", cid) and int(cid) < int(counter)
+                    for cid in ids + pinned)
+        ):
+            return ids, set(ids)
     # Choices added after saving a shuffle can be absent from its slots.
     # Require an intact prefix of ChoiceOrder and a strictly newer suffix.
     # Removed entries within a single matrix pool consume no positions.

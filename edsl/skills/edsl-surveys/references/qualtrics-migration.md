@@ -8,6 +8,13 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
+For a later display condition on a repeated notice, replay each sampled
+copy and a path that skips them all. See `references/message-exposure.md`.
+For live choice tests, inspect `data.recovered_page_tests` for operators
+restored from an editor description. Check the locator and both answer
+paths. In `data.appended_choices`, a fixed grid can have new rows inserted
+between surviving ones. Compare their positions with `ChoiceOrder`.
+
 For Constant Sum text boxes, inspect `data.numeric_rows` and run
 `data.numeric_row_guide` from the import response. Test the two levels of
 randomization separately. The page can move among the blocks, and the

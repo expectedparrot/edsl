@@ -256,6 +256,12 @@ a Qualtrics task ends with a timer and a conditional feedback message,
 check that the timer ends before the message. If two timed tasks share
 one exported page, verify each timer's group separately.
 
+For an imported live choice rule, `data.recovered_page_tests` lists
+operators recovered from the editor description when the question and
+choice labels agree with the source locator. Verify both the matching
+and nonmatching answer in the browser. For a question that follows a
+sample, see [follow-ups on sampled messages](/en/latest/guides/survey_randomization#follow-up-on-a-message-in-a-sampled-block).
+
 For a same-page follow-up on a write-in choice, use group presentation
 and an `in_page_conditions` entry such as
 `{"why": {"source": "plans", "option": "Other", "operator": "write_in_selected"}}`.

@@ -158,7 +158,9 @@ def _local_quota_reads(survey, reads):
     return found
 
 
-def execution_dependencies(survey, written_order: bool = True) -> dict[str, set[str]]:
+def execution_dependencies(
+    survey, written_order: bool = True, *, include_skip_rules: bool = True,
+) -> dict[str, set[str]]:
     """Return the prerequisite question names for each dependent question.
 
     A skip rule makes its question wait only for the questions its condition
@@ -169,7 +171,9 @@ def execution_dependencies(survey, written_order: bool = True) -> dict[str, set[
     separately, as for a survey with question-order blocks. Its runner asks
     questions one at a time in that order, so stop and jump rules need no edges
     to questions written after them, and edges in written order could contradict
-    the respondent's order.
+    the respondent's order. For order validation only, skip rules can be
+    checked separately so an optional read does not weaken a required
+    content or state dependency on the very same question.
     """
     from ..block_order import skips_only_itself
 
@@ -181,7 +185,7 @@ def execution_dependencies(survey, written_order: bool = True) -> dict[str, set[
     if not written_order:
         rule_dag = content_dependencies(survey)
         for rule in survey.rule_collection.non_default_rules:
-            if rule.before_rule:
+            if include_skip_rules and rule.before_rule:
                 reads = set(rule.named_questions_by_index) - {rule.current_q}
                 if reads:
                     rule_dag.setdefault(rule.current_q, set()).update(reads)

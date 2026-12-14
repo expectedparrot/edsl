@@ -48,11 +48,11 @@ piped message templates require separate handling.
 
 ### Recorded screening outcomes
 
-For a supported ending with a `Screened` or `QuotaMet` response flag,
-For a message repeated across randomized arms, a later flow branch with
+For a message repeated across randomized arms, a later branch or display rule with
 `Displayed` checks whether any visit recorded `continued`. `NotDisplayed`
 requires that none did. This mapping requires a native message for every
-placement and the branch must follow them all. It does not infer exposure
+placement and the decision must follow them all. A question in the same
+shuffle can come first and cannot safely use this test. It does not infer exposure
 from a blank answer to a response question.
 
 A positive `Selected` test can also point to a choice removed from a
@@ -83,6 +83,7 @@ operator and whether the export still includes a definition. Check that
 the missing placement was intentional. Negative tests, conflicting IDs,
 loop references and incomplete block inventories still require review.
 
+For a supported ending with a `Screened` or `QuotaMet` response flag,
 `report.flow_endings` identifies the hidden compute question and its
 `response_flag`. The question records that value only when the exit is
 reached. Use the question name in the report to find it in results. This
@@ -201,6 +202,18 @@ repeated block, a message counts as displayed if any of its completed
 visits showed it. This requires a known order and a translated visibility
 rule at every visit. An earlier jump that could bypass the message prevents
 this inference.
+
+Some exports keep an in-page choice locator in `LeftOperand` but the action
+only in the editor's `OpDesc` span. The importer recovers `Is Selected`
+or `Is Not Selected` only if both source IDs, the original question wording
+and a unique choice label agree. It never overrides an explicit operator.
+Inspect `data.recovered_page_tests` and try both answers before launch.
+
+When a Likert grid has an old fixed layout numbered from one with no
+random pool, the importer can preserve an edited `ChoiceOrder`. The
+definitions and order must agree, every ID must be below `NextChoiceId`
+and at least two original rows must survive in their original relative
+order. Review the inserted IDs in `data.appended_choices`.
 
 For a static form selected by a draw, a field's visibility follows the
 selected form. Leaving the field blank does not change whether it appeared.

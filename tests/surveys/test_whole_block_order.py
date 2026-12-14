@@ -382,3 +382,62 @@ def test_separate_row_pages_keep_boundaries_across_independent_orders():
     with pytest.raises(SurveyError, match="intersects display group"):
         restored.randomize_block_order("first", {"A": ["a1"], "B": ["a2", "b"]})
     assert restored.question_order == survey.question_order
+
+
+def test_guarded_skip_after_sampling_runs_for_models_and_restored_pages():
+    survey = questionnaire()
+    for name in NAMES:
+        survey.add_question_group(name, name, name + "_page")
+    survey.add_skip_rule("debrief", "{{ a1.answer if a1 else 'absent' }} != 'ok'")
+    survey.randomize_block_order("blocks", BLOCKS, sample_size=1)
+    saved = Survey.from_dict(survey.to_dict())
+    visited = set()
+    for seed in range(32):
+        plan = saved.draw_question_plan(order_seed=seed, sampling_seed=seed)
+        answers = {}
+        page = saved.next_group(answers=answers, order=plan["order"], unselected=plan["unselected"])
+        while not page["is_end"]:
+            assert not answers.keys() & set(page["question_names"])
+            answers.update(dict.fromkeys(page["question_names"], "ok"))
+            page = saved.next_group(
+                page["group_name"], answers, order=plan["order"], unselected=plan["unselected"]
+            )
+        visited.add("debrief" in answers)
+        assert ("debrief" in answers) == ("a1" in answers)
+    assert visited == {True, False}
+    results = saved.by(Model("test", canned_response="ok")).run(
+        n=5, cache=False, disable_remote_inference=True, disable_remote_cache=True,
+        progress_bar=False,
+    )
+    for row in results:
+        served = row["randomization"]["exposure_order"]
+        assert ("debrief" in served) == ("a1" in served)
+        assert bool(row.answer.get("debrief")) == ("a1" in served)
+
+
+@pytest.mark.parametrize("bad_read", [
+    "{{ a1.answer if a1 else 'absent' }} == 'ok' or {{ a1.answer }} == 'no'",
+    "{{ a1.answer if intro else 'absent' }} == 'ok'",
+    "{{ a1.answer if a1 else a1.answer }} == 'ok'",
+    "'{{ a1.answer }}' == 'ok'",
+])
+def test_unsafe_reads_still_require_the_source_block(bad_read):
+    survey = questionnaire()
+    survey.add_skip_rule("debrief", bad_read)
+    with pytest.raises(SurveyError):
+        survey.randomize_block_order("blocks", BLOCKS, sample_size=1)
+
+
+def test_guarded_skip_cannot_erase_a_required_prompt_dependency():
+    survey = questionnaire()
+    survey["debrief"].question_text = "Explain {{ a1.answer }}."
+    survey.add_skip_rule("debrief", "{{ a1.answer if a1 else 'absent' }} == 'absent'")
+    with pytest.raises(SurveyError, match="depends"):
+        survey.randomize_block_order("blocks", BLOCKS, sample_size=1)
+
+
+def test_guarded_answer_cannot_be_read_while_the_source_can_still_follow():
+    survey = questionnaire()
+    survey.add_skip_rule("b", "{{ a1.answer if a1 else 'absent' }} == 'absent'")
+    with pytest.raises(SurveyError, match="can ask"):
+        survey.randomize_block_order("blocks", BLOCKS, sample_size=2)

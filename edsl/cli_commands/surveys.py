@@ -1724,6 +1724,13 @@ def _balanced_child_guides(survey, allocations):
 def _randomization_guides(survey, allocations, *, field_shuffles=()):
     """Return runnable help commands for the design features we can identify."""
     guides = []
+    messages = {i for i, q in enumerate(survey.questions) if q.question_type == "survey_message"}
+    if len(messages) >= 2 and any(
+        rule.before_rule and "continued" in rule.expression
+        and len(messages.intersection(rule.named_questions_by_index)) >= 2
+        for rule in _non_default_rules(survey)
+    ):
+        guides.append(_guide_command("message-exposure"))
     if _has_randomized_ending(survey, allocations):
         guides.append(_guide_command("randomized-endings"))
     shuffled = set(survey.questions_to_randomize or ())

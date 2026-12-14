@@ -2377,7 +2377,8 @@ class Survey(Base):
             self._validate_block_order_sampling(plan, self.question_sampling)
 
         if plan["blocks"]:
-            dependencies = execution_dependencies(self, written_order=False)
+            if page_slot_blocks:
+                dependencies = execution_dependencies(self, written_order=False)
             for block, positions in page_slot_blocks:
                 self._validate_fixed_page_slots(
                     plan, block, sequence_names, positions, dependencies
@@ -2385,7 +2386,8 @@ class Survey(Base):
             validate_order_rules(
                 plan, sequence_names, self.rule_collection, self.question_names
             )
-            validate_order_dependencies(plan, sequence_names, dependencies)
+            required = execution_dependencies(self, written_order=False, include_skip_rules=False)
+            validate_order_dependencies(plan, sequence_names, required)
 
     def add_block_exit_rule(
         self,
