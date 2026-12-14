@@ -138,3 +138,33 @@ def test_unresolved_stimulus_keeps_the_whole_draw_under_review(problem):
     assert any(d.feature == "Randomizer" for d in result.diagnostics)
     assert not any("prompt_fields" in a for a in result.assignments)
     assert result.scenario_list is None
+
+
+def test_fixed_sheet_and_randomized_sheet_share_files_and_preserve_grid_order():
+    data, _ = treatment_source()
+    source = data["SurveyElements"][0]["Payload"]
+    source.update(
+        QuestionType="DB",
+        Selector="TB",
+        QuestionText="Order<br>"
+        + picture("A")
+        + picture("B")
+        + "<br>"
+        + picture("B")
+        + picture("A"),
+    )
+    report = import_qsf(data, graphics=library(), allocation_scope="study")
+    assert {d.feature for d in report.diagnostics} == {"StimulusContext"}
+    assert len(report.scenario_list[0]) == 2
+    values = {k: v.base64_string for k, v in report.scenario_list[0].items()}
+    message = report.survey["intro"].render({"scenario": values})
+    assert message.question_text.splitlines() == [
+        "Order",
+        "![](QQ==)",
+        "![](Qg==)",
+        "![](Qg==)",
+        "![](QQ==)",
+    ]
+    assert "repeat(2," in report.message_css["intro"]
+    missing = import_qsf(data, graphics={}, allocation_scope="study")
+    assert any(d.feature == "Media" for d in missing.diagnostics)

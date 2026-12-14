@@ -726,6 +726,10 @@ the original assignment values under `alternatives`. The survey reads the
 reservation once and uses the saved index in every later prompt. A separate
 ScenarioList carries the reusable FileStores.
 
+A display message can also introduce a fixed image sheet before a draw.
+Supply all of its images using the same graphics map. Fixed and selected
+instances of the same image share the same Scenario column.
+
 A field can contain passive inline emphasis or an image sheet with equal
 dimensions across arms. The sheet preserves row order, repeated images
 and uniform pixel widths. Multiple columns require a display message.

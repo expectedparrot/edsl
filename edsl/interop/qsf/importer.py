@@ -31,7 +31,7 @@ from .distinct_rounds import (
 from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
 from .display_graphics import graphic_message
-from .treatment_prompts import treatment_prompts, bind_treatment_prompts
+from .treatment_prompts import treatment_prompts, bind_treatment_prompts, fixed_sheet
 from .heat_maps import heat_map
 from .hot_spots import hot_spot
 from .loops import compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
@@ -5747,6 +5747,16 @@ class _Compiler:
             ))
             content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
         treatment_css = []
+        if (
+            raw.get("QuestionType") == "DB" and raw.get("Selector") == "TB"
+            and q.id not in self.loop_positions and not has_static_prompt
+            and "<img" in q.raw_text.lower() and not re.search(r"<(?:video|audio|iframe|embed|object)\b", q.raw_text, re.I)
+        ):
+            sheet = fixed_sheet(self, q.raw_text)
+            if sheet:
+                q = replace(q, raw_text=sheet.text)
+                treatment_css.extend(sheet.css)
+                content = " ".join([sheet.text] + [str(c.text) for c in q.choices + q.scale])
         if self.fields and "${e://Field/" in q.raw_text:
 
             def render_field(match):

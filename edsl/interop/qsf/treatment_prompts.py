@@ -5,7 +5,7 @@ from html import unescape
 import json
 import re
 
-from .loops import bind_prompt_graphic, has_graphic, prompt_images
+from .loops import bind_prompt_graphic, has_graphic, prompt_graphic, prompt_images
 from .static_messages import markdown_passage
 from .treatment import treatment_rows
 
@@ -166,20 +166,43 @@ def bind_treatment_prompts(compiler, bank, draw):
                 "scenario." + bind_prompt_graphic(compiler, tag) for tag in cells
             ]
             slots.append("![](" + _choose(expressions, draw) + ")")
-        rules = []
-        if width:
-            rules.append(
-                f".edsl-question-image {{ width: {width}px; max-width: 100%; height: auto; }}"
+        yield key, TreatmentPrompt(
+            "\n".join(slots), _sheet_css(columns, width, centered)
+        )
+
+
+def _sheet_css(columns, width, centered):
+    rules = []
+    if width:
+        rules.append(
+            f".edsl-question-image {{ width: {width}px; max-width: 100%; height: auto; }}"
+        )
+    if centered:
+        rules.append(".edsl-question-image { margin-inline: auto; }")
+    if columns > 1:
+        rules.extend(
+            (
+                ".edsl-survey-message-question > div { display: grid; "
+                f"grid-template-columns: repeat({columns}, minmax(0, 1fr)); }}",
+                ".edsl-survey-message-question > div > div:has(.edsl-question-text) { grid-column: 1 / -1; }",
+                ".edsl-question-image { margin-inline: auto; }",
             )
-        if centered:
-            rules.append(".edsl-question-image { margin-inline: auto; }")
-        if columns > 1:
-            rules.extend(
-                (
-                    ".edsl-survey-message-question > div { display: grid; "
-                    f"grid-template-columns: repeat({columns}, minmax(0, 1fr)); }}",
-                    ".edsl-survey-message-question > div > div:has(.edsl-question-text) { grid-column: 1 / -1; }",
-                    ".edsl-question-image { margin-inline: auto; }",
-                )
-            )
-        yield key, TreatmentPrompt("\n".join(slots), tuple(rules))
+        )
+    return tuple(rules)
+
+
+def fixed_sheet(compiler, text):
+    """Bind a supplied image sheet in a display message with a literal caption."""
+    matches = prompt_images(text)
+    if not matches or not has_graphic(compiler.graphics, text):
+        return None
+    sheet = text[matches[0].start() : matches[-1].end()]
+    # An editor can wrap the second row in one or more new paragraphs.
+    sheet = re.sub(r"(?:\s*<div>\s*)+", "<br>", sheet, flags=re.I)
+    try:
+        (columns, _, width, centered), _ = _image_rows(sheet, compiler.graphics)
+    except ValueError:
+        return None
+    return TreatmentPrompt(
+        prompt_graphic(compiler, text), _sheet_css(columns, width, centered)
+    )

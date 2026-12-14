@@ -146,6 +146,10 @@ group code belongs to the same allocation's `fields`. Keep the ScenarioList
 from the import report for the files. A single scenario row can hold both
 pictures. The saved allocation selects which one appears.
 
+Check any introductory display messages for additional images outside
+the randomizer. Supply those library IDs too. Verify the column order,
+pixel widths and row breaks of both fixed and assigned pictures.
+
 Use two fresh respondent IDs on a new shared-state backend. Check each
 picture, description and route against its original arm. Refresh each
 attempt and check that the assignment and counts hold. If a file is
