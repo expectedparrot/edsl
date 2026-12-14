@@ -183,6 +183,25 @@ class OrderLayout:
             ]
             self.regions[policy["name"]] = (min(spots), max(spots)) if spots else None
 
+    def nested_orders(self):
+        """Map each inner order to its immediate enclosing order and block."""
+        parents = {}
+        # In a validated plan, intersecting orders nest inside one block.
+        # The smallest enclosing region is the direct parent, regardless
+        # of the sequence in which the orders were declared.
+        for child, members in self.block_by_question.items():
+            containers = [
+                name for name, other in self.block_by_question.items()
+                if members.keys() < other.keys()
+            ]
+            if containers:
+                parent = min(containers, key=lambda name: len(self.block_by_question[name]))
+                parents[child] = {
+                    "parent_order": parent,
+                    "parent_block": self.block_by_question[parent][next(iter(members))],
+                }
+        return parents
+
     def _shuffled(self, question):
         return question in self.shuffled
 

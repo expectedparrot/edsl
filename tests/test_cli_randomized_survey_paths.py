@@ -480,6 +480,22 @@ def test_case_selecting_a_whole_block(tmp_path, given):
     assert code == 0, result
 
 
+def test_show_reports_direct_parent_only_even_when_child_was_defined_first(tmp_path):
+    s = questionnaire("a", "b", "c", "d", "e", "f")
+    s.randomize_block_order("inner", {"A": ["a"], "B": ["b"]})
+    s.randomize_block_order("separate", {"E": ["e"], "F": ["f"]})
+    s.randomize_block_order("outer", {"ABC": ["a", "b", "c"], "D": ["d"]})
+    s.randomize_block_order("middle", {"AB": ["a", "b"], "C": ["c"]})
+    path = tmp_path / "survey.ep"
+    s.git.save(path, sync_coop=False)
+    result = CliRunner().invoke(app, ["surveys", "show", str(path)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["block_order_parents"] == {
+        "inner": {"parent_order": "middle", "parent_block": "AB"},
+        "middle": {"parent_order": "outer", "parent_block": "ABC"},
+    }
+
+
 def test_cli_build_and_replay_nested_block_samples(tmp_path):
     path = tmp_path / "survey.ep"
     questionnaire("intro", "a", "b", "c", "d", "e", "finish").git.save(path, sync_coop=False)
@@ -495,6 +511,11 @@ def test_cli_build_and_replay_nested_block_samples(tmp_path):
         assert result.exit_code == 0, result.output
         stored = json.loads(result.output)["data"]["question_order"]["block_order"][-1]
         assert stored["name"] == name and stored["sample_size"] == 2
+
+    parents = {"items": {"parent_order": "sections", "parent_block": "products"}}
+    assert json.loads(result.output)["data"]["block_order_parents"] == parents
+    shown = runner.invoke(app, ["surveys", "show", str(path)])
+    assert json.loads(shown.output)["data"]["block_order_parents"] == parents
 
     cases = [
         {"name": "nested", "block_order": {"sections": ["other", "products"], "items": ["C", "A"]},

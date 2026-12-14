@@ -267,8 +267,18 @@ Check `data.questions[].question_items` for the answer keys and `item_labels` fo
 
 Use `ep surveys set-block-order` once per level of a nested sample. Add
 `--sample-size` for a uniform draw without replacement. After saving, run
-`ep surveys show` and check `data.question_order.block_order`. Use
-`ep surveys check-paths` to test both selection and omission of the parent.
+`ep surveys show` and check `data.question_order.block_order`. For nested
+orders, `data.block_order_parents` maps each inner order to its immediate
+parent. For example, drawing drinks only within the products block of a
+topic sample gives this entry.
+
+```json
+{"drinks": {"parent_order": "topics", "parent_block": "products"}}
+```
+
+Independent orders have no entry. Use `ep surveys check-paths` to test
+both selection and omission of products. Omit the drinks order from the
+case where products is absent. Check Results separately for exposure.
 
 When counts must balance across respondents, use the shared-state recipe
 to construct the survey in Python. Verify each allocator's sample size

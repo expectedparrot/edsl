@@ -26,7 +26,11 @@ ep surveys show feedback.ep
 ```
 
 Check both entries under `question_order.block_order`. Each should have
-`sample_size` equal to 2. This is a uniform draw without replacement.
+`sample_size` equal to 2. Verify that `data.block_order_parents.drinks`
+has `parent_order` equal to `topics` and `parent_block` equal to `products`.
+If the entry is missing, check that the drinks are all inside products.
+
+This is a uniform draw without replacement.
 Omit `--sample-size` to show every block. To restrict the possible sequences
 when showing all blocks, use `--allowed-orders`.
 

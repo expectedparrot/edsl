@@ -6,7 +6,7 @@ tags: [edsl, shared-state, state-machine]
 
 # EDSL shared state
 
-For nested randomizers with balanced assignment (Qualtrics “Evenly Present Elements”), reserve a sample only on entry to its own section. Inspect the saved assignment separately from the pages served. Use the [balanced nested randomizers example](references/balanced-randomizers.md) to build both draws from a brief and rehearse nine respondents. Inspect `data.balanced_allocations` with `ep surveys show`. For uniform sampling or QSF import, run `ep skills show edsl-surveys --reference references/nested-randomizers.md`.
+To balance exposure across respondents with nested randomizers (Qualtrics “Evenly Present Elements”), reserve a sample only on entry to its own section. Counts track reservations, so check actual exposure separately. Inspect the saved assignment separately from the pages served. Use the [balanced nested randomizers example](references/balanced-randomizers.md) to build both draws from a brief and rehearse nine respondents. Inspect `data.balanced_allocations` with `ep surveys show`. For uniform sampling or QSF import, run `ep skills show edsl-surveys --reference references/nested-randomizers.md`.
 
 Use shared state when multiple interviews need to read or update durable, typed
 state through explicit transitions. Keep the machine definition, its scope, and

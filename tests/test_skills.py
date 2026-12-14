@@ -418,6 +418,16 @@ def test_nested_randomizers_recipe_is_discoverable_and_executable(tmp_path):
         assert len(json.loads(reply.output)["data"]["cases"]) == 2
 
 
+def test_block_sampling_recipes_are_discoverable_from_a_brief():
+    for brief, skill in [
+        ("show two of three blocks", "edsl-surveys"),
+        ("balance exposure across respondents", "edsl-shared-state"),
+    ]:
+        result = CliRunner().invoke(skills_command, ["search", brief, "--snippets"])
+        assert result.exit_code == 0, result.output
+        assert skill in [item["name"] for item in json.loads(result.output)["data"]["results"]]
+
+
 def test_qualtrics_even_presentation_finds_import_and_construction_skills():
     result = CliRunner().invoke(
         skills_command, ["search", "Evenly Present Elements", "--snippets"]
@@ -447,6 +457,9 @@ def test_balanced_randomizers_recipe_runs_from_saved_survey(tmp_path):
         response = runner.invoke(app, ["surveys", "show", "balanced.ep"])
         assert response.exit_code == 0, response.output
         data = json.loads(response.output)["data"]
+        assert data["block_order_parents"] == {
+            "items": {"parent_order": "sections", "parent_block": "products"}
+        }
         draws = data["balanced_allocations"]
         assert {d["question"] for d in draws} == {"topics", "beverages"}
         assert len({d["state_id"] for d in draws}) == 2

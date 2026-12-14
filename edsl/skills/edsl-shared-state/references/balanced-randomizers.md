@@ -74,7 +74,9 @@ ep surveys show balanced.ep
 Check `data.balanced_allocations` for two different state IDs, one anchored
 at `topics` and one at `beverages`. Each should have three alternatives and
 `sample_size` equal to 2. Check `data.question_order.blocks` for the
-`products` block. It must start with `beverages`. Use `data.rules` to check
+`products` block. It must start with `beverages`. Verify that
+`data.block_order_parents.items` has parent order `sections` and parent
+block `products`. This describes the shuffle. Use `data.rules` to check
 the skip condition. A scripted path alone cannot verify counter updates.
 
 ## Rehearse nine respondents locally

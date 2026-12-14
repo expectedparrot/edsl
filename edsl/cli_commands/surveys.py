@@ -971,8 +971,9 @@ def register(surveys_group: click.Group) -> None:
     ):
         """Read questions and routing from a local Survey, Jobs, or Results object, or a shared owner/alias.
 
-        For nested draws, inspect question_order for presentation order and
-        balanced_allocations for built-in shared-state reservations. These
+        For nested draws, block_order_parents maps inner orders to their
+        enclosing blocks. Inspect question_order for sampling and presentation
+        and balanced_allocations for built-in shared-state reservations. These
         describe the saved design. Use Results for respondent assignments.
 
         \b
@@ -1534,6 +1535,12 @@ def _survey_summary(survey, saved: dict | None = None) -> dict:
         "memory_plan": _memory_plan_summary(survey),
         "instructions": _instruction_summary(survey),
     }
+    if len(survey.question_order.get("block_order") or []) > 1:
+        from edsl.surveys.block_order import OrderLayout
+
+        parents = OrderLayout(survey.question_order, survey.question_names).nested_orders()
+        if parents:
+            data["block_order_parents"] = parents
     if survey._state_before_writes:
         allocations = list(_balanced_allocations(survey))
         if allocations:
