@@ -76,3 +76,56 @@ def test_empty_editor_flag_allows_a_contact_haystack_but_hidden_tests_stay_unres
     assert rule.evaluate({"qsf_codes.answer": "", "code.answer": "001"})
     test["_HiddenExpression"] = True
     assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
+
+
+def location_source():
+    data = source()
+    data["SurveyElements"][0]["Payload"].pop("Validation")
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[0]["EmbeddedData"].append({"Field": "tag", "Type": "Custom", "Value": "${loc://IPAddress}"})
+    flow[2]["BranchLogic"]["0"]["0"]["RightOperand"] = "${e://Field/tag}"
+    return data
+
+
+def test_explicit_location_copy_reads_only_the_provided_string(tmp_path):
+    from copy import deepcopy
+
+    data = location_source()
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert data == original
+    assert [d.feature for d in report.diagnostics] == ["LocationInput"]
+    plan, = [a for a in report.assignments if a["kind"] == "location_alias"]
+    name = plan["fields"]["tag"]
+    column = plan["scenario_fields"]["tag"]
+    path = tmp_path / "check.ep"
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    rule, = survey.rule_collection.non_default_rules
+    values = {}
+    for value in ["001", "D'Angelo", "{{ code }}", "", None]:
+        row = {column: value} if value is not None else {}
+        for question in survey.questions[:2]:
+            values[question.question_name + ".answer"] = question.answer_question_directly(
+                {"scenario": row}
+            )["answer"]
+        assert values[name + ".answer"] == (value or "")
+        assert rule.evaluate(values) == (value not in ["001", "D'Angelo"])
+
+
+@pytest.mark.parametrize("case", ["hidden", "duplicate", "unknown", "prompt_only"])
+def test_location_alias_does_not_assume_unproven_inputs(case):
+    data = location_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    field = flow[0]["EmbeddedData"][-1]
+    if case == "hidden":
+        field["DataVisibility"] = "Private"
+    elif case == "duplicate":
+        flow.append(dict(flow[0], FlowID="FL_again"))
+    elif case == "unknown":
+        field["Value"] = "${loc://Unknown}"
+    else:
+        flow.pop(2)
+        data["SurveyElements"][0]["Payload"]["QuestionText"] = "Tag ${e://Field/tag}"
+    report = import_qsf(data)
+    assert not any(a["kind"] == "location_input" for a in report.assignments)

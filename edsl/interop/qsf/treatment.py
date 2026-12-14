@@ -24,8 +24,17 @@ def known_field_writers(flow, *, protected=None, panels=()):
         # The service remains an external action. We can reason about other
         # fields when the export explicitly enumerates its response targets.
         mapping = flow.raw.get("ResponseMap")
+        # Older exports omit the version. Restrict the proof to the
+        # simple request form with explicit response targets.
+        legacy = (
+            flow.raw.keys() <= {
+                "Type", "FlowID", "URL", "RequestParams", "ResponseMap", "FireAndForget",
+            }
+            and isinstance(flow.raw.get("URL"), str) and flow.raw["URL"].strip()
+            and flow.raw.get("FireAndForget") is False
+        )
         return (
-            not flow.children and flow.raw.get("SchemaVersion") == 0
+            not flow.children and (flow.raw.get("SchemaVersion") == 0 or legacy)
             and isinstance(mapping, list)
             and (bool(mapping) or flow.raw.get("FireAndForget") is True)
             and all(

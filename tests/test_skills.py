@@ -461,6 +461,10 @@ def test_balanced_randomizers_recipe_runs_from_saved_survey(tmp_path):
         assert data["block_order_parents"] == {
             "items": {"parent_order": "sections", "parent_block": "products"}
         }
+        assert data["randomization_guides"] == [
+            "ep skills show edsl-surveys --reference references/nested-randomizers.md",
+            "ep skills show edsl-shared-state --reference references/balanced-randomizers.md",
+        ]
         draws = data["balanced_allocations"]
         assert {d["question"] for d in draws} == {"topics", "beverages"}
         assert len({d["state_id"] for d in draws}) == 2
@@ -600,7 +604,12 @@ def test_eligible_randomizer_recipe_reopens_and_runs_all_screening_paths(tmp_pat
         runpy.run_path("build.py")
         shown = runner.invoke(app, ["surveys", "show", "services.ep"])
         assert shown.exit_code == 0, shown.output
-        draw, = json.loads(shown.output)["data"]["balanced_allocations"]
+        data = json.loads(shown.output)["data"]
+        for command in data["randomization_guides"]:
+            guide = runner.invoke(app, command.split()[1:])
+            assert guide.exit_code == 0, guide.output
+        assert data["randomization_guides"][-1].endswith("/eligible-randomizers.md")
+        draw, = data["balanced_allocations"]
         assert draw["question"] == "assigned" and draw["with_eligibility"]
         assert draw["eligible_question"] == "pool"
         runpy.run_path("rehearse.py")

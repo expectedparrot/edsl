@@ -324,8 +324,23 @@ def recipient_with_prompt():
     return data
 
 
-def test_prompt_for_missing_recipient_value_preserves_incoming_text():
+def standalone_prompt():
+    from copy import deepcopy
+
     data = recipient_with_prompt()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    prompt = flow[1]["Flow"].pop(0)
+    flow.insert(1, prompt)
+    display = deepcopy(flow[2]["BranchLogic"])
+    display["inPage"] = False
+    display["0"]["0"]["_HiddenExpression"] = False
+    data["SurveyElements"][0]["Payload"]["DisplayLogic"] = display
+    return data
+
+
+@pytest.mark.parametrize("build", [recipient_with_prompt, standalone_prompt])
+def test_prompt_for_missing_recipient_value_preserves_incoming_text(build):
+    data = build()
     report = import_qsf(data)
     assert not report.diagnostics
     (write,) = [a for a in report.assignments if a.get("kind") == "conditional_piped_write"]
@@ -469,3 +484,50 @@ def test_split_field_reference_uses_the_declared_input_only_in_text():
         result = import_qsf(data)
         assert any(d.feature == "PipedText" for d in result.diagnostics)
         assert not any(p["kind"] == "contact_scenario_input" for p in result.assignments)
+
+
+@pytest.mark.parametrize("case", ["missing", "other", "inline", "intervening", "repeated", "wrong", "script"])
+def test_separate_copy_requires_matching_adjacent_prompt(case):
+    data = standalone_prompt()
+    question = data["SurveyElements"][0]["Payload"]
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if case == "missing":
+        question.pop("DisplayLogic")
+    elif case == "other":
+        question["DisplayLogic"]["0"]["0"]["Operator"] = "NotEmpty"
+    elif case == "inline":
+        question["DisplayLogic"]["inPage"] = True
+    elif case == "intervening":
+        flow.insert(2, flow.pop())
+    elif case == "repeated":
+        flow.append(dict(flow[1], FlowID="FL_again"))
+    elif case == "script":
+        question["QuestionJS"] = "alert('change');"
+    else:
+        flow[2]["Flow"][0]["EmbeddedData"][0]["Value"] = "${q://QID2/ChoiceTextEntryValue}"
+    report = import_qsf(data)
+    assert report.diagnostics
+    assert not any(a["kind"] == "recipient_scenario_input" for a in report.assignments)
+
+
+@pytest.mark.parametrize("case", ["disjoint", "overlap", "empty", "unknown", "version", "url"])
+def test_legacy_service_preserves_only_provably_disjoint_inputs(case):
+    data = display_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    service = dict(Type="WebService", FlowID="FL_send", URL="https://example.invalid",
+                   FireAndForget=False, RequestParams=[],
+                   ResponseMap=[{"key": "response", "value": "flag"}])
+    if case == "overlap":
+        service["ResponseMap"][0]["value"] = "SITE"
+    elif case == "empty":
+        service["ResponseMap"] = []
+    elif case == "unknown":
+        service["OtherWrites"] = ["site"]
+    elif case == "version":
+        service["SchemaVersion"] = 2
+    elif case == "url":
+        service["URL"] = ""
+    flow.insert(2, service)
+    report = import_qsf(data)
+    assert any(d.feature == "WebService" for d in report.diagnostics)
+    assert any(d.feature == "DisplayLogic" for d in report.diagnostics) == (case != "disjoint")

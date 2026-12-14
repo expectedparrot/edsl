@@ -14,7 +14,10 @@ from pathlib import Path
 from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
-from .country import country_alias_test, country_aliases, country_condition, country_operand
+from .country import (
+    LOCATION_TEXT, country_alias_test, country_aliases, country_condition,
+    country_operand, location_aliases,
+)
 from .response_quality import quality_expression, quality_inputs, quality_predicate
 from ...coop.completion_redirects import static_https_url
 from ...questions import QuestionCheckBox, QuestionCompute, QuestionRandom, SurveyMessage
@@ -752,6 +755,7 @@ class _Compiler:
         self.device_types_field = None
         self.country_code_field = None
         self.country_aliases = {}
+        self.location_columns = {}
         self.country_branch_fields = {}
         self.quality_bindings = {}
         self.elapsed_seconds_field = None
@@ -883,6 +887,7 @@ class _Compiler:
         self.integer_scores = set()
         self.score_write_complements = {}
         self.conditional_fields = set()
+        self.recipient_prompt_copies = {}
         self.ordered_literals = set()
         self.routing_inputs = set()
         self.rankings = {}
@@ -2985,7 +2990,19 @@ class _Compiler:
                     alternatives=self.selected_blocks(draw, arms, name, None, rows),
                 )
             children = children[1:]
+        locations = {}
         if self.literal_writes:
+            # Analyze the remaining literal writes without treating an
+            # adjacent location copy as an unknown calculation.
+            for i, child in enumerate(children):
+                columns = dict(location_aliases(child, inputs, spellings, routing))
+                if columns:
+                    remaining = [
+                        entry for entry in child.raw["EmbeddedData"]
+                        if not isinstance(entry, dict) or entry.get("Field") not in columns
+                    ]
+                    children[i] = replace(child, raw={**child.raw, "EmbeddedData": remaining})
+                    locations[i] = columns
             self.conditional_fields = self.conditional_literal_fields(children, spellings)
             self.conditional_fields.update(fallback_keys)
             self.routing_inputs = {
@@ -3001,6 +3018,14 @@ class _Compiler:
         preserved = set()
         ordered = iter(enumerate(children))
         for index, child in ordered:
+            if index in locations:
+                columns = {
+                    key: self.location_column(kind, child.id)
+                    for key, kind in locations[index].items()
+                }
+                self.bind_recipient_fields(child, columns, location_columns=columns)
+                if not child.raw["EmbeddedData"]:
+                    continue
             if self.literal_writes and id(child) in self.panel_inputs:
                 self.bind_panel_input(child, routing)
                 continue
@@ -3101,16 +3126,20 @@ class _Compiler:
     def recipient_answer_defaults(self, children, inputs, spellings):
         """Recognize a declared scenario value filled in by an empty-field branch."""
         declared, defaults = set(), set()
-        for node in children:
+        for index, node in enumerate(children):
             if node.type == "embedded_data":
                 declared.update(recipient_inputs(node))
                 continue
             if (
-                node.type != "branch" or len(node.children) != 2
+                node.type != "branch" or len(node.children) not in (1, 2)
                 or node.raw.keys() - {"Type", "FlowID", "Description", "BranchLogic", "Flow"}
             ):
                 continue
-            block, write = node.children
+            separate = len(node.children) == 1
+            if separate and index == 0:
+                continue
+            block = children[index - 1] if separate else node.children[0]
+            write = node.children[-1]
             values = initial_literals(write, branch=True)
             if (
                 block.type not in ("standard", "block") or not values or len(values) != 1
@@ -3122,7 +3151,7 @@ class _Compiler:
             if key not in declared or key not in inputs or spellings[key.casefold()] != 2:
                 continue
             pipe = BRANCH_PIPE.fullmatch(value)
-            if not pipe or not pipe[1] or not self.single_text_prompt(block, pipe[1]):
+            if not pipe or not pipe[1]:
                 continue
 
             def is_empty(test):
@@ -3136,12 +3165,22 @@ class _Compiler:
                 ):
                     return "empty"
 
-            if boolean_expression(node.branch_logic, is_empty) == "empty":
-                defaults.add(key)
+            if boolean_expression(node.branch_logic, is_empty) != "empty":
+                continue
+            if not self.single_text_prompt(block, pipe[1], separate=separate):
+                continue
+            if separate:
+                # A standalone prompt followed by a copy is equivalent only
+                # if they test the same incoming value with no step between.
+                display = self.raw[pipe[1]].get("DisplayLogic")
+                if boolean_expression(display, is_empty) != "empty":
+                    continue
+                self.recipient_prompt_copies[id(write)] = pipe[1]
+            defaults.add(key)
         return defaults
 
-    def single_text_prompt(self, node, qid):
-        """The branch must unconditionally ask the exact value it copies."""
+    def single_text_prompt(self, node, qid, *, separate=False):
+        """Check the one text entry whose answer can supply the missing field."""
         block = self.blocks.get(node.block_id)
         question = self.raw.get(qid) or {}
         if not block or self.question_placements[qid] != 1 or len(block.elements) != 1:
@@ -3157,7 +3196,8 @@ class _Compiler:
             and not options.get("LoopingOptions")
             and question.get("QuestionType") == "TE" and question.get("Selector") == "SL"
             and validation.get("Type") in (None, "None")
-            and not any(question.get(k) for k in ("DisplayLogic", "InPageDisplayLogic", "SkipLogic"))
+            and (separate or not question.get("DisplayLogic"))
+            and not question.get("InPageDisplayLogic") and not question.get("SkipLogic")
         )
 
     def visit_default_treatment(self, branch, writers):
@@ -3768,6 +3808,12 @@ class _Compiler:
                 qid, key = match.groups()
                 if qid:
                     previous = self.earlier_answers.get(qid)
+                    if self.recipient_prompt_copies.get(id(child)) == qid:
+                        # The preceding page and this exact write both test
+                        # the same missing input. Keep other reads guarded.
+                        exposure = self.flow_exposures.get(qid)
+                        if exposure and exposure[0] and qid in self.exposure_blocks:
+                            previous = exposure[1]
                     # An earlier direct block runs under this same branch guard.
                     # A skipped branch forwards the input without reading it.
                     local = self.branch_answers.get(qid)
@@ -4181,7 +4227,19 @@ class _Compiler:
         if values:
             self.bind_positioned_literals(child, values)
 
-    def bind_recipient_fields(self, node, keys, *, inferred=False):
+    def location_column(self, kind, flow_id):
+        if kind not in self.location_columns:
+            key = make_name("qsf_location_" + kind.lower(), "location", self.scenario_field_names)
+            self.location_columns[kind] = key
+            self.names.add(key)
+            self.assignments.append(dict(
+                kind="location_input", flow_id=flow_id, source=kind, scenario_field=key,
+            ))
+            self.report(flow_id, "LocationInput",
+                        f"Supply {kind} in scenario column {key} before deployment")
+        return self.location_columns[kind]
+
+    def bind_recipient_fields(self, node, keys, *, inferred=False, location_columns=None):
         start = len(self.items)
         mapping = {}
         for field in keys:
@@ -4191,7 +4249,7 @@ class _Compiler:
                     question_name=name,
                     question_text=(
                         "{% set value = (scenario | default({}))["
-                        + repr(field)
+                        + repr(location_columns[field] if location_columns else field)
                         + "] | default('') %}{{ (value if value is not none else '') | verbatim }}"
                     ),
                     result_type="text",
@@ -4204,8 +4262,10 @@ class _Compiler:
         self.field_windows.append((start, len(self.items) - 1))
         self.assignments.append(
             dict(
-                kind="contact_scenario_input" if inferred else "recipient_scenario_input",
+                kind=("location_alias" if location_columns else
+                      "contact_scenario_input" if inferred else "recipient_scenario_input"),
                 flow_id=node.id, fields=mapping,
+                **({"scenario_fields": location_columns} if location_columns else {}),
             )
         )
 
@@ -6527,6 +6587,19 @@ class _Compiler:
                 return match[0]
 
             text = PROMPT_FIELD.sub(render_field, q.raw_text)
+            q = replace(q, raw_text=text)
+            content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
+        if not archived and "${loc://" in q.raw_text:
+            def render_location(match):
+                if not match[1]:
+                    return match[0]
+                key = self.location_column(match[1], flow_id or q.id)
+                return (
+                    "{{ (scenario | default({}))[" + repr(key)
+                    + "] | default('', true) | verbatim }}"
+                )
+
+            text = LOCATION_TEXT.sub(render_location, q.raw_text)
             q = replace(q, raw_text=text)
             content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
         if drawn_prompt is not None:

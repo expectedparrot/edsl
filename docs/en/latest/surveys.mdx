@@ -158,6 +158,23 @@ randomized option labels and draws inside HTML attributes separately.
 
 ### Contact fields without a declaration
 
+When the survey asks for a missing contact value, test a supplied code such as
+`001` and a row without a code. The importer can preserve a single text prompt
+and copy inside a branch, or a separate prompt immediately before a copy
+when both use the same empty-field test. Check that the supplied value skips
+the prompt and the entered value controls later branches. An external service
+with independent response fields still requires separate review.
+
+For location text, inspect `data.location_inputs` in the import response.
+Region, city, postal code and area code can come from scenario columns.
+For example, if Region maps to `qsf_location_region`, rehearse with
+`{"qsf_location_region":"North"}` and `{}`. Missing or null values render
+as empty text. Supply only approved values. EDSL never performs a location
+lookup. An explicit copy of an address into a routed field can also require
+an IPAddress column. A copied value is stored as a compute answer in Results.
+Review access to those results before supplying identifiers. Country comparisons
+use a separate country code input.
+
 [Qualtrics supports contact fields](https://www.qualtrics.com/support/survey-platform/survey-module/survey-flow/standard-elements/embedded-data/) in prompts, display logic and branches even if Survey Flow omits their declaration. EDSL reads supported text columns at entry. Check `data.contact_inputs` from `ep surveys import-qsf` or find `contact_scenario_input` in the report. A missing value becomes empty text. The report retains a review warning because a field name may be a typo or require external data. The importer does not fetch a contact list or infer an alias.
 
 Use the exact field names in a ScenarioList. Test matching, nonmatching and missing rows, including timed pages where every question may be hidden. A page with no visible members records no timer. Check a later draw that pipes a field selected under the same branch condition on both the taken and skipped paths. Run `ep skills show edsl-surveys --reference references/contact-inputs.md` for a construction example.

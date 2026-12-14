@@ -1,4 +1,6 @@
-"""Translate country comparisons without interpolating user input into rules."""
+"""Country comparisons and externally supplied location text."""
+
+import re
 
 # ISO 3166-1 alpha-2. Use the same domain at import and on the respondent server.
 COUNTRY_CODES = frozenset("""
@@ -88,3 +90,41 @@ def country_alias_test(test, aliases):
     result = dict(test, LogicType="GeoIP", LeftOperand=aliases[key])
     result.pop("_HiddenExpression", None)
     return result
+
+
+# These are values supplied by the study, never inferred from the machine
+# running the importer. Country comparisons retain their separate ISO contract.
+LOCATION_TEXT = re.compile(
+    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{loc://(Region|City|PostalCode|AreaCode)\}""",
+    re.S,
+)
+
+
+def location_aliases(node, inputs, spellings, routing):
+    """Identify explicit copies of deployment inputs with no competing writers."""
+    from .treatment import supported_field_metadata
+
+    if (
+        node.type != "embedded_data" or node.children
+        or node.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description"}
+        or not isinstance(node.raw.get("EmbeddedData"), list)
+    ):
+        return
+    for entry in node.raw["EmbeddedData"]:
+        if not isinstance(entry, dict):
+            continue
+        key = entry.get("Field")
+        value = entry.get("Value")
+        if (
+            isinstance(key, str) and key in inputs and spellings[key.casefold()] == 1
+            and isinstance(value, str)
+            and entry.get("Type") == "Custom"
+            and entry.get("VariableType") in (None, "String", "Nominal")
+            and not entry.get("DataVisibility") and entry.get("AnalyzeText") in (None, False)
+            and supported_field_metadata(entry)
+        ):
+            match = LOCATION_TEXT.fullmatch(value)
+            if match and match[1]:
+                yield key, match[1]
+            elif key in routing and value == "${loc://IPAddress}":
+                yield key, "IPAddress"

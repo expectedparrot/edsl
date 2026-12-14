@@ -37,6 +37,7 @@ def test_clean_import_round_trip_and_source_mappings(source, tmp_path, suffix):
     assert result.exit_code == 0, result.output
     data = envelope["data"]
     assert data["question_count"] == 2
+    assert "randomization_guides" not in data
     assert data["requires_review"] is False
     assert data["diagnostic_count"] == 0
     assert envelope["warnings"] == []
@@ -598,6 +599,7 @@ def test_reports_sparse_field_shuffle_before_a_balanced_draw(tmp_path):
     result, envelope = invoke(source, tmp_path / "sites.ep", "--allocation-scope", "sites")
     assert result.exit_code == 0, result.output
     data = envelope["data"]
+    assert "ep skills show edsl-surveys --reference references/field-shuffles.md" in data["randomization_guides"]
     shuffle, = data["field_shuffles"]
     assert shuffle["flow_id"] == "FL_draw_0"
     assert shuffle["written_fields"] == {
@@ -639,3 +641,24 @@ def test_saved_eligible_pool_matches_strict_import_report(tmp_path):
     assert reservation["with_eligibility"] is True
     assert reservation["eligible_question"] == plan["eligible_question"]
     assert reservation["question"] == plan["question"]
+
+
+def test_location_input_columns_are_explicit_and_reusable(tmp_path):
+    from tests.surveys.test_qsf_native_randomization import instrument as build
+
+    raw = build([["entry"], ["end"]])
+    for element in raw["SurveyElements"][:2]:
+        element["Payload"]["QuestionText"] = "Region ${loc://Region}."
+    path = tmp_path / "location.qsf"
+    path.write_text(json.dumps(raw))
+    output = tmp_path / "survey.ep"
+    result, envelope = invoke(path, output)
+    assert result.exit_code == 0, result.output
+    data = envelope["data"]
+    assert data["requires_review"]
+    assert data["location_inputs"] == {"Region": "qsf_location_region"}
+    survey = load_any_object(str(output), expected_object_type="Survey")
+    for row, expected in [({}, ""), ({"qsf_location_region": None}, ""),
+                          ({"qsf_location_region": "{{ other }}"}, "{{ other }}")]:
+        for question in survey.questions:
+            assert question.render({"scenario": row}).question_text == "Region " + expected + "."

@@ -102,9 +102,12 @@ def import_qsf_command(
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For shuffled field assignments, check data.field_shuffles for the order
     question and the fields each child writes.
+    For build and rehearsal examples, run the matching ep skills show
+    commands in data.randomization_guides when present.
     For shared-state draws, check data.allocations. Later steps after an
     unconditional root stop appear in data.after_end_flow_ids.
     Check data.contact_inputs for undeclared fields that need scenario columns.
+    Inspect data.location_inputs for text the study must supply per respondent.
     For panel lookups, data.panel_lookups lists the external verification
     flag and recipient columns used for routing, question text and choices.
     Check data.score_visits for quiz attempts and their source questions.
@@ -235,6 +238,10 @@ def import_qsf_command(
             a for a in report.assignments if a.get("kind") == "score_field_write" and "visit_flow_id" in a
         ],
         "choice_keys": [a for a in report.assignments if a.get("kind") == "choice_keys"],
+        "location_inputs": {
+            a["source"]: a["scenario_field"] for a in report.assignments
+            if a.get("kind") == "location_input"
+        },
         "contact_inputs": {
             key: name for a in report.assignments
             if a.get("kind") == "contact_scenario_input"
@@ -258,6 +265,13 @@ def import_qsf_command(
         ],
         "report": {"path": str(report_path), "format": "json"},
     }
+    from .surveys import _randomization_guides
+
+    guides = _randomization_guides(
+        report.survey, summary["allocations"], field_shuffles=summary["field_shuffles"]
+    )
+    if guides:
+        summary["randomization_guides"] = guides
     if report.scenario_list is not None:
         summary["scenario_attachment"] = {
             "rows": len(report.scenario_list),

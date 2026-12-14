@@ -346,6 +346,21 @@ concepts = Survey([
 
 Give equal numbers of respondents each form using the treatment schedule pattern above, with one condition per form. All four positions are fixed in the survey. Join `answer.score1` to `scenario.p1` to learn which concept the first rating describes. If the goal is simply to draw a smaller **input population** before running a job, use `AgentList.sample(n, seed=...)` or `ScenarioList.sample(n, seed=...)`. That selects rows once for the job.
 
+## Find a worked example for your design
+
+Open the saved survey with `ep surveys show study.ep`. Look for
+`data.randomization_guides` and run the commands there to retrieve
+the matching construction and rehearsal examples. A survey that balances
+a sample and then shuffles its blocks uses both mechanisms. Check who
+received a reservation and which questions they actually saw.
+
+| Research brief | Example to build and check |
+| --- | --- |
+| Show two topics and sample drinks only inside the products topic | `ep skills show edsl-surveys --reference references/nested-randomizers.md` |
+| Balance both draws across respondents | `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` |
+| Balance reviews only among services each shopper used | `ep skills show edsl-shared-state --reference references/eligible-randomizers.md` |
+| Shuffle two assignments before deciding whether to draw an upgrade | `ep skills show edsl-surveys --reference references/field-shuffles.md` |
+
 ## Configure a saved design with the CLI
 
 Use the command for the object that owns the draw. The examples below assume the named questions already exist in your survey. Run `ep surveys show` after editing a Survey and `ep validate --file` on the edited Survey or Jobs package. [CLI reference](/en/latest/cli#create-and-validate-study-objects)

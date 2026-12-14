@@ -976,6 +976,8 @@ def register(surveys_group: click.Group) -> None:
         and balanced_allocations for built-in shared-state reservations.
         For a draw filtered by a question answer, eligible_question names
         the source of the candidate list. Use Results for actual assignments.
+        Run the commands in randomization_guides for matching build and
+        rehearsal examples.
 
         \b
         Examples:
@@ -1517,6 +1519,20 @@ def _balanced_allocations(survey):
             yield step
 
 
+def _randomization_guides(survey, allocations, *, field_shuffles=()):
+    """Return runnable help commands for the design features we can identify."""
+    guides = []
+    if survey.question_order.get("block_order"):
+        guides.append("ep skills show edsl-surveys --reference references/nested-randomizers.md")
+    if field_shuffles:
+        guides.append("ep skills show edsl-surveys --reference references/field-shuffles.md")
+    if allocations:
+        guides.append("ep skills show edsl-shared-state --reference references/balanced-randomizers.md")
+        if any(a.get("with_eligibility") or a.get("eligible_question") for a in allocations):
+            guides.append("ep skills show edsl-shared-state --reference references/eligible-randomizers.md")
+    return guides
+
+
 def _survey_summary(survey, saved: dict | None = None) -> dict:
     from edsl.surveys.revision_diff import sampling_assignment
 
@@ -1550,6 +1566,9 @@ def _survey_summary(survey, saved: dict | None = None) -> dict:
         allocations = list(_balanced_allocations(survey))
         if allocations:
             data["balanced_allocations"] = allocations
+    guides = _randomization_guides(survey, data.get("balanced_allocations"))
+    if guides:
+        data["randomization_guides"] = guides
     if data["scale_direction_randomization"]:
         data["scale_direction_results"] = {
             "model_assignment_unit": "agent_scenario_iteration",
