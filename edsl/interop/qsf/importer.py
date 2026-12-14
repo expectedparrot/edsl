@@ -37,7 +37,9 @@ from .logic import (
     boolean_expression, constant_display_condition, inactive_question_test, question_exposure,
 )
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
-from .timing import bind_timers, deleted_timer_template, standalone_timer_pages
+from .timing import (
+    bind_timers, deleted_timer_template, page_submit_comparison, standalone_timer_pages,
+)
 from .prompt_content import styled_prompt
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
@@ -791,6 +793,7 @@ class _Compiler:
         self.earlier_answers = {}
         self.submitted_answers = {}
         self.submitted_blocks = {}
+        self.page_submit_fields = {}
         self.optional_score_answers = {}
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
         self.fixed_visits = ordered_flow_blocks(parsed.flow, include_repeated=True)
@@ -1031,6 +1034,8 @@ class _Compiler:
             elif skip["status"] == "review":
                 self.report(skip["qid"] or skip["flow_id"], "SkipLogic", skip["reason"])
         for record in timers:
+            if "timer" in record and record["qid"] in self.page_submit_fields:
+                record["timer"]["page_submit_field"] = self.page_submit_fields[record["qid"]]
             self.report(
                 record["qid"],
                 "Timing",
@@ -1631,6 +1636,32 @@ class _Compiler:
         if test.get("QuestionIsInLoop") == "yes":
             return row_condition(self, test, preceding)
         qid = test.get("QuestionID")
+        raw = self.raw.get(qid, {})
+        if raw.get("QuestionType") == "Timing":
+            comparison = page_submit_comparison(test, raw)
+            # Only a unique completed placement can own this measurement.
+            # A timer in the same shuffle may still be in the future.
+            if (
+                not comparison or self.scripted
+                or self.question_placements[qid] != 1 or self.referenced[qid] != 1
+                or not any(
+                    block.id in preceding and qid in rows and qid not in eligibility
+                    for block, _, _, rows, eligibility, _ in self.occurrences
+                )
+            ):
+                return None
+            if qid not in self.page_submit_fields:
+                self.page_submit_fields[qid] = make_name(
+                    "qsf_page_submit_" + qid[:48], "qsf_timer", self.scenario_field_names
+                )
+            name = "scenario." + self.page_submit_fields[qid]
+            op, threshold = comparison
+            # Missing visits must fail even a less-than comparison against
+            # a positive threshold. A real zero-second visit is distinct.
+            return (
+                "'{{ scenario is defined and " + name + " is number and "
+                + name + f" {op} {threshold}" + " }}' == 'True'"
+            )
         previous = self.earlier_answers.get(qid)
         # A completed sample can supply an answer even when inclusion was
         # optional. For display logic the entire source block must precede

@@ -104,6 +104,18 @@ ep humanize schema create --survey survey.ep --base-schema pilot.json.gz \
 
       Set `show_timer` to `{"direction": "up"}` for elapsed time or `{"direction": "down", "start_seconds": 30}` for a countdown from 30 seconds. A countdown stops at zero. Its starting value has no effect on navigation or the elapsed times recorded in exports. With `show_timer: true`, an automatic deadline supplies the countdown starting value and a page without a deadline shows elapsed time.
       With `end_if_submit_before_seconds`, a submission strictly below the cutoff ends the human attempt. At the cutoff normal routing continues.
+      Set `page_submit_field` to a distinct scenario field name to use the submitted duration in later routing rules. Include `page_submit` in `metrics`. Coopr supplies this value to rule evaluation only after the browser submits the timed page. It rebuilds the input from the saved visit on refresh. For example, to skip a follow-up only when the respondent submitted the reading page in under five seconds, set `page_submit_field` to `reading_seconds` and use this rule.
+
+      ```python
+      survey.add_skip_rule(
+          "follow_up",
+          "'{{ scenario is defined and scenario.reading_seconds is number "
+          "and scenario.reading_seconds < 5 }}' == 'True'",
+      )
+      ```
+
+      Skipping the reading page leaves the field absent. Reserve the field for this timer. Use a separate field for the elapsed time since the attempt began.
+
       For imported studies, `source` can retain a Qualtrics `qid`, `export_tag`, and a `choice_ids` mapping from metric names to source IDs. If distinct timers share a tag, response tables use the Qualtrics ImportId, such as `timing.QID21_PAGE_SUBMIT`, for each source column. A unique tag keeps its readable alias, such as `timing.ReadTime_Page Submit`.
 
       When the flow shows the same timed block more than once, give each page its own timer key and put its flow ID in `source.placement`. Timers sharing a source question must have distinct placement IDs and matching metrics and choice IDs. Each placement retains its own timing columns. The shared source columns use the latest submitted placement in respondent order, including for partial responses. They are empty until a placement is submitted.

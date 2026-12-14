@@ -26,6 +26,8 @@ Review `inactive_branch_sources` for a deleted or unplaced question before using
 
 Check `browser_metadata` for an `inactive_template`. Verify the source item was alone on its page, including implicit breaks after skip logic. Confirm that Humanize has no capture for its key and that both branches keep their original page sequence. Moving the capture onto a visible page changes what data is collected.
 
+For a condition on Page Submit, check the timer’s `source.choice_ids.page_submit` against the QSF locator. The block must finish before the condition can run, even after shuffling. Verify the `page_submit_field` rule below, at and above the cutoff. Replay a sample that omits the page, check that no comparison matches, and test a refresh after a measured submission. For model simulations explicitly supply the scenario value in seconds.
+
 For a timer with `standalone_message`, check that only the timer occupies the source page. Include implicit breaks after skip logic. Preview both the skip route and the blank page in Humanize, confirm the minimum wait and deadline, and verify the timing export uses the original tag. Investigate any lost neighboring prompt before launch.
 
 For advanced question shuffles, check the page boundaries in `FixedOrder` using `QuestionsPerPage`. A timer alone in a fixed slot keeps its own page even when the questions on either side change places. For example, with five shuffled questions followed by a timer and five slots per page, the timer occupies the second page. Check `slot_pages` against the timer's `source_page` and preview two different orders. A timer that can move between pages still needs review.

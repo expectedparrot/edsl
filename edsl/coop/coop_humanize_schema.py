@@ -453,11 +453,15 @@ class PageTimer(TimingModel):
     end_if_submit_before_seconds: TimingSeconds | None = None
     show_timer: bool | ElapsedClock | CountdownClock = False
     source: TimerSource | None = None
+    # Optional rule input in seconds, populated only on page submission.
+    page_submit_field: TimerKey | None = None
 
     @model_validator(mode="after")
     def valid_controls(self):
         if len(set(self.metrics)) != len(self.metrics):
             raise ValueError("Each timing metric can be declared once.")
+        if self.page_submit_field and "page_submit" not in self.metrics:
+            raise ValueError("page_submit_field requires the page_submit metric.")
         if self.auto_advance_seconds == 0:
             self.auto_advance_seconds = None
         return self
@@ -532,11 +536,18 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     elapsed_seconds_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
 
     @model_validator(mode="after")
-    def distinct_country_field(self):
+    def distinct_routing_fields(self):
         if self.country_code_field and self.country_code_field in (
             self.device_types_field, self.elapsed_seconds_field
         ):
             raise ValueError("Country routing needs its own scenario field")
+        reserved = {self.device_types_field, self.country_code_field, self.elapsed_seconds_field}
+        for timer in self.page_timers:
+            name = timer.page_submit_field
+            if name:
+                if name in reserved:
+                    raise ValueError("Each page timer needs its own routing field.")
+                reserved.add(name)
         return self
 
     browser_metadata: list[BrowserMetadataCapture] = Field(default_factory=list)

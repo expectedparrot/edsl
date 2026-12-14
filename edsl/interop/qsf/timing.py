@@ -248,6 +248,37 @@ def controls(raw, element):
     return timer
 
 
+def page_submit_comparison(test, raw):
+    """Match the authored Page Submit choice ID, even when IDs are nonstandard."""
+    qid = test.get("QuestionID")
+    operators = {
+        "GreaterThan": ">", "GreaterThanOrEqual": ">=",
+        "LessThan": "<", "LessThanOrEqual": "<=",
+    }
+    locator = test.get("ChoiceLocator")
+    choices = raw.get("Choices")
+    if (
+        not isinstance(choices, dict)
+        or not isinstance(locator, str)
+        or test.get("LeftOperand", locator) != locator
+        or test.get("QuestionIDFromLocator", qid) != qid
+        or test.get("QuestionIsInLoop") not in (None, "no")
+        or test.get("Operator") not in operators
+    ):
+        return None
+    metric_ids = [
+        key for key, choice in choices.items()
+        if isinstance(choice, dict) and choice.get("Display") in METRIC_LABELS["page_submit"]
+    ]
+    if len(metric_ids) != 1 or locator != f"q://{qid}/ChoiceNumericEntryValue/{metric_ids[0]}":
+        return None
+    try:
+        threshold = seconds(test.get("RightOperand"))
+    except ValueError:
+        return None
+    return operators[test["Operator"]], threshold
+
+
 def deleted_timer_template(raw, element):
     """Translate a discarded timer without inventing its former page or eligibility."""
     if element.raw.keys() - {"Type", "QuestionID", "SkipLogic"} or any(
