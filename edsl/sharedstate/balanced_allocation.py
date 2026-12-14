@@ -29,6 +29,22 @@ from .dsl import (
 )
 
 
+def allocation_answer_template(machine_name, sample_size):
+    """Consume just this reservation, keeping IDs such as 1 and 10 distinct."""
+    view = "shared_state." + machine_name + ".alternative"
+    if sample_size == 1:
+        return "{{ " + view + " }}"
+    return (
+        "{{ ('|' ~ "
+        + view
+        + " | join('|') ~ '|') if shared_state is defined and "
+        + view
+        + " | default([], true) | length == "
+        + str(sample_size)
+        + " else '' }}"
+    )
+
+
 def balanced_allocator(
     alternatives,
     *,
@@ -86,6 +102,9 @@ def balanced_allocator(
     requirements = [require(rid.stripped().length() > 0, code="missing_respondent_id")]
     first_visit = ~assignments.contains(rid)
     constants = {"alternatives": alternatives, "seed": seed}
+    if sample_size > 1:
+        # Keep the reservation shape available after a survey round trip.
+        constants["sample_size"] = sample_size
     priority = local("n")
     if isinstance(uniform_rounds, (str, bytes)) or (uniform_rounds and rounds is None):
         raise ValueError("uniform_rounds requires a sequence of declared round IDs")

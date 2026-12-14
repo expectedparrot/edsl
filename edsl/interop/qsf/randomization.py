@@ -154,15 +154,17 @@ def block_arm_steps(node, blocks, allocation_scope, *, nested=False, branch_draw
             "EvenPresentation",
         }:
             return []
-        if len(node.children) < 2 or not (
-            full_block_shuffle(node)
-            or (
-                node.randomizer.present == 1
-                and (
-                    node.randomizer.evenly is False
-                    or (allocation_scope and node.randomizer.evenly is True)
-                )
-            )
+        # Keep each draw as a complete executable step. A sample occupies a
+        # single position in its parent, even when its own pages vary by visit.
+        # Only a partial balanced draw needs a ledger for membership.
+        count = node.randomizer.present
+        if (
+            len(node.children) < 2
+            or type(count) is not int
+            or not 1 <= count <= len(node.children)
+            or node.randomizer.evenly is None
+            or (node.randomizer.evenly and count < len(node.children) and not allocation_scope)
+            or ("Count" in node.raw and str(node.raw["Count"]).strip() != str(count))
         ):
             return []
     elif node.type != "group" or node.raw.keys() - {
@@ -176,7 +178,8 @@ def block_arm_steps(node, blocks, allocation_scope, *, nested=False, branch_draw
     # its source branches so eligibility is checked when that draw is reached.
     branches = (
         branch_draw(node)
-        if branch_draw and node.type == "randomizer" and node.randomizer.evenly
+        if (branch_draw and node.type == "randomizer" and node.randomizer.evenly
+            and node.randomizer.present == 1)
         else None
     )
     children = branches[0].children if branches else node.children

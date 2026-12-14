@@ -454,10 +454,19 @@ full-shuffle randomizers are supported. Each block travels as a unit.
 [Qualtrics randomizer settings](https://www.qualtrics.com/support/survey-platform/survey-module/survey-flow/standard-elements/randomizer/)
 
 A full shuffle can sit inside a branch and contain its own groups, branches,
-full shuffles and one-of-N draws. The importer checks nested branch conditions
+full shuffles, samples and one-of-N draws. The importer checks nested branch conditions
 against the inputs available before the outer shuffle. A condition that depends
 on an answer in a movable sibling still needs review. Balanced selections use
 the shared-state allocator only when their draw is reached.
+
+A sampled alternative may itself draw a subset of blocks. For example,
+choose two of three sections, then draw two of three product pages inside
+the first section if selected. Each draw keeps its own membership policy.
+The inner pages stay together in the outer order. In the report, match
+each `block_order` and any `balanced_block_subset` to the original
+`flow_id`. Give repeated placements distinct flow IDs. The allocator's
+private result travels with its compute question. An additional question
+reading the same shared snapshot can make the order unsafe.
 
 Basic block settings can shuffle all questions (`RandomWithXPerPage`) or draw a
 specified number without replacement (`RandomWithOnlyX`). The importer uses the

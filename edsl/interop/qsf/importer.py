@@ -3009,6 +3009,20 @@ class _Compiler:
             or str(node.raw["Count"]).strip() == str(node.randomizer.present)
         )
 
+    @staticmethod
+    def distinct_draw_visits(node):
+        """Each moved placement needs its own crosswalk and draw receipt."""
+        placements = set()
+        pending = list(node.children)
+        while pending:
+            child = pending.pop()
+            if child.type in ("block", "standard", "randomizer"):
+                if child.id in placements:
+                    return False
+                placements.add(child.id)
+            pending.extend(child.children)
+        return True
+
     def full_draw_with_conditional_arms(self, node):
         """A permutation visits every eligible child; each child keeps its own draws."""
         if (
@@ -3016,6 +3030,7 @@ class _Compiler:
             or self.scripted
             or node.randomizer.evenly is None
             or node.randomizer.present != len(node.children)
+            or not self.distinct_draw_visits(node)
         ):
             return False
 
@@ -4126,11 +4141,9 @@ class _Compiler:
             and policy.evenly is not None
             and 1 < (policy.present or 0) < len(node.children)
             and self.plain_draw(node)
+            and self.distinct_draw_visits(node)
             and all(
-                full_block_shuffle(child)
-                and block_arm_steps(
-                    child, self.blocks, self.allocation_scope, nested=True
-                )
+                block_arm_steps(child, self.blocks, self.allocation_scope, nested=True)
                 for child in node.children
             )
         ):
@@ -4401,6 +4414,7 @@ class _Compiler:
             balanced_allocator,
             current,
         )
+        from ...sharedstate.balanced_allocation import allocation_answer_template
 
         if alternatives is None:
             alternatives = [str(i) for i in range(len(node.children))]
@@ -4425,23 +4439,12 @@ class _Compiler:
             ),
             handle.read(),
         ]
-        view = "shared_state." + machine_name + ".alternative"
         answer = "{{ " + name + ".answer }}"
+        text = allocation_answer_template(machine_name, sample_size)
         if sample_size == 1:
-            text = "{{ " + view + " }}"
             invalid = answer + " not in " + repr(alternatives)
         else:
-            # Delimit indices so arm 1 cannot match arm 10. An unavailable
-            # shared-state reader or malformed compute result must stop the run.
-            text = (
-                "{{ ('|' ~ "
-                + view
-                + " | join('|') ~ '|') if shared_state is defined and "
-                + view
-                + " | default([], true) | length == "
-                + str(sample_size)
-                + " else '' }}"
-            )
+            # A missing or incomplete reservation must stop the interview.
             invalid = "not " + answer + " or " + answer + "[:1] != '|'"
         item = QuestionCompute(
             question_name=name, question_text=text, result_type="text"

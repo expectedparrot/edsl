@@ -57,6 +57,13 @@ pools, and unsafe dependencies still require review. Rehearse imported native
 policies locally and inspect `randomization.planned_question_order` and
 `randomization.exposure_order`; do not assume hosted execution supports them.
 
+For nested samples, keep a child draw inside its parent alternative. Test
+one respondent who reaches it and another who skips it. Check the saved
+order and the `balanced_block_subset` receipts by `flow_id`. Only the
+first respondent should affect the child counts. Refresh a selected page
+and verify both the selected members and their order stay the same. A
+uniform draw uses native block sampling and needs no count ledger.
+
 A pick-one randomizer can select an ordered group that asks a question
 and then branches on its answer. For example, draw one product, ask whether
 the respondent has used it, then show the follow-up only for a Yes answer.

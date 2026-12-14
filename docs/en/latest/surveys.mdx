@@ -285,6 +285,14 @@ the assigned product when balancing. If groups reuse a question, check
 that the follow-up reads its own visit and that an early exit in an
 unselected group cannot end the interview.
 
+A sampled section can contain its own block sample. For example, select
+two of three sections. Inside the product section, select two of three
+products. If the product section is skipped, the product allocator records
+no assignments. If both draws use even presentation, each keeps a separate
+count. Use the same saved survey, allocation scope and respondent ID on
+resume. Check the selected pages against the two `balanced_block_subset`
+entries in the import report. Their `flow_id` values identify the draws.
+
 For a uniform draw of several conditional blocks, put one branch around
 each block directly under the randomizer. For example, ask which products
 a respondent has tried and draw up to three of those products for follow-up.

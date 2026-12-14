@@ -53,6 +53,8 @@ def _independent_allocations(survey, reads):
     qualifies. Distinct rounds share a binding only when each reads its
     own reservation. Other consumers still require snapshot barriers.
     """
+    from ...sharedstate.balanced_allocation import allocation_answer_template
+
     before = survey._state_before_writes
     if (
         survey._state_writes
@@ -84,13 +86,18 @@ def _independent_allocations(survey, reads):
                 return False
             if not _round_allocation(read, write, question, rounds):
                 return False
-        elif (
-            question.question_text
-            != "{{ shared_state." + read.target + ".alternative }}"
-            or read.state_id in bindings
-            or read.target in targets
-        ):
-            return False
+        else:
+            machine = read.definition.machines.get(read.target)
+            if machine is None or write.scope != read.scope:
+                return False
+            count = machine.constants.get("sample_size", 1)
+            if (
+                type(count) is not int or count < 1
+                or question.question_text != allocation_answer_template(read.target, count)
+                or read.state_id in bindings
+                or read.target in targets
+            ):
+                return False
         bindings.add(read.state_id)
         targets.add(read.target)
     return True

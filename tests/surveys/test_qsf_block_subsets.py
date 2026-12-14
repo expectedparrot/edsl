@@ -104,3 +104,98 @@ def test_conditional_allocation_counts_only_reached_respondents(tmp_path):
         for e in b["events"]
         if e["kind"] == "write"
     )
+
+
+def nested_source(outer_count, outer_even, inner_count, inner_even):
+    data = instrument([["a"], ["b"], ["c"], ["d"], ["e"], ["end"]])
+    root = data["SurveyElements"][-1]["Payload"]
+    a, b, c, d, e, end = root["Flow"]
+    inner = randomizer([a, b, c], "FL_inner", SubSet=inner_count, EvenPresentation=inner_even)
+    outer = randomizer([inner, d, e], "FL_outer", SubSet=outer_count, EvenPresentation=outer_even)
+    root["Flow"] = [outer, end]
+    return data
+
+
+@pytest.mark.parametrize("outer_count,inner_count", [(3, 2), (2, 1), (2, 2), (1, 2)])
+@pytest.mark.parametrize("outer_even,inner_even", [(True, True), (False, True), (True, False), (False, False)])
+def test_nested_draws_run_only_for_reached_arms(outer_count, inner_count, outer_even, inner_even):
+    data = nested_source(outer_count, outer_even, inner_count, inner_even)
+    report = import_qsf(data, allocation_scope="nested")
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    gates = {
+        plan["flow_id"]: plan["question"] for plan in report.assignments
+        if plan.get("kind") in ("balanced_block_subset", "balanced_allocation")
+    }
+    assert ("FL_outer" in gates) == (outer_even and outer_count < 3)
+    assert ("FL_inner" in gates) == inner_even
+    results = run(survey, [(str(i), "Woman", None) for i in range(9)])
+    counts = Counter()
+    for row in results:
+        answered = {q for q in "abcde" if row.answer.get(q) == "ok"}
+        inner = answered.intersection("abc")
+        assert row.answer["end"] == "ok"
+        assert len(inner) in (0, inner_count)
+        assert len(answered - inner) + bool(inner) == outer_count
+        if inner_even:
+            gate = row.answer.get(gates["FL_inner"])
+            assert (gate is not None) == bool(inner)
+            if gate is not None:
+                assert {int(i) for i in gate.strip("|").split("|")} == {
+                    "abc".index(q) for q in inner
+                }
+        if "FL_outer" in gates:
+            chosen = row.answer[gates["FL_outer"]].strip("|").split("|")
+            assert ("0" in chosen) == bool(inner)
+        counts.update(inner)
+    if inner_even:
+        assert max(counts[q] for q in "abc") - min(counts[q] for q in "abc") <= 1
+
+
+def test_nested_sampling_preserves_each_occurrence_and_replays_page_order():
+    data = nested_source(3, False, 2, False)
+    first, second = data["SurveyElements"][-1]["Payload"]["Flow"][0]["Flow"][:2]
+    # The same block may be reached in both draws under distinct flow IDs.
+    second["ID"] = first["Flow"][0]["ID"]
+    report = import_qsf(data)
+    assert not report.diagnostics
+    copies = [q["edsl_names"][0] for q in report.questions if q["qid"] == "QIDa"]
+    assert len(set(copies)) == 2
+    survey = Survey.from_dict(report.survey.to_dict())
+    seen = set()
+    for seed in range(60):
+        plan = survey.draw_question_plan(order_seed=seed, sampling_seed=seed)
+        assert plan == report.survey.draw_question_plan(order_seed=seed, sampling_seed=seed)
+        order = plan["order"]
+        assert order[-1] == "end" and copies[1] in order and "e" in order
+        selected = [q for q in order if q in (copies[0], "b", "c")]
+        assert len(selected) == 2
+        assert order.index(selected[1]) == order.index(selected[0]) + 1
+        seen.add(tuple(selected))
+    assert len(seen) == 6
+
+
+@pytest.mark.parametrize("change", ["scope", "count", "action", "custom"])
+def test_nested_sample_with_unresolved_policy_cannot_commit_parent_order(change):
+    data = nested_source(3, False, 2, True)
+    inner = data["SurveyElements"][-1]["Payload"]["Flow"][0]["Flow"][0]
+    if change == "count":
+        inner["Count"] = 1
+    elif change == "action":
+        inner["Flow"][0] = {"Type": "WebService", "FlowID": "FL_call"}
+    elif change == "custom":
+        inner["ExtraSetting"] = True
+    report = import_qsf(data, allocation_scope=None if change == "scope" else "study")
+    assert any(d.feature == "Randomizer" and d.source_id == "FL_outer" for d in report.diagnostics)
+    assert not any(p.get("source_id") == "FL_outer" for p in report.assignments)
+
+
+def test_nested_reservation_with_another_snapshot_consumer_requires_order():
+    from edsl.surveys.dag.execution import execution_dependencies
+
+    report = import_qsf(nested_source(3, True, 2, True), allocation_scope="study")
+    survey = Survey.from_dict(report.survey.to_dict())
+    gate = next(iter(survey._state_reads))
+    assert gate not in execution_dependencies(survey, written_order=False).get("d", ())
+    survey["d"].question_text = "{{ shared_state.extra }}"
+    assert gate in execution_dependencies(survey, written_order=False)["d"]
