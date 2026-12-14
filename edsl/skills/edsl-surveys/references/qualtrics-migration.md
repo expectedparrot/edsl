@@ -15,6 +15,11 @@ restored from an editor description. Check the locator and both answer
 paths. In `data.appended_choices`, a fixed grid can have new rows inserted
 between surviving ones. Compare their positions with `ChoiceOrder`.
 
+For sliders, inspect `data.midpoint_keyboard_starts` and run
+`data.slider_start_guide` when present. A partial table can leave the
+thumb at the minimum while the keyboard starts at the midpoint. Reopen
+the survey and match source row IDs to the saved names after shuffling.
+
 For matrix budgets, match the row and column IDs in `data.budget_cells`
 to the source. Run `data.budget_guide` to build and validate two budgets
 on one page. In the report, see `questions[].budget_cells` for each

@@ -1596,6 +1596,7 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
 
     appearance: Literal["slider", "bar", "thermometer", "gauge"] = "slider"
     initial_position: Optional[float] = None
+    keyboard_start: Optional[Literal["midpoint"]] = None
     default_value: Optional[float] = Field(default=None, allow_inf_nan=False)
     show_value: bool = True
     show_prompt: bool = True
@@ -1613,6 +1614,17 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
             raise ValueError("Slider step must not exceed (max - min).")
         if self.initial_position is not None and not self.min <= self.initial_position <= self.max:
             raise ValueError("Slider starting position must lie within its bounds.")
+        if self.keyboard_start == "midpoint":
+            from fractions import Fraction
+
+            if (
+                self.appearance not in ("slider", "bar")
+                or self.initial_position is not None or self.default_value is not None
+            ):
+                raise ValueError("A midpoint keyboard start requires an unanswered slider or bar without a custom position.")
+            low, high, step = (Fraction(str(n)) for n in (self.min, self.max, self.step))
+            if (high - low) % (2 * step):
+                raise ValueError("The slider midpoint must be a selectable step.")
         if self.default_value is not None:
             from fractions import Fraction
 

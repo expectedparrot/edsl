@@ -118,15 +118,22 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
         defaults = {key: entry for key, entry in defaults.items() if entry != []}
         if defaults.keys() - {choice.id for choice in question.choices}:
             return {}
-        # The respondent control starts at min when the entire position map is
-        # absent. A present map missing this row takes a different renderer path.
         positions = config.get("SliderStartPositions") if config.get("CustomStart") else None
+        if positions is not None and not isinstance(positions, dict):
+            return {}
         result, styles = {}, {}
         for choice, item in zip(question.choices, items):
             fmt = base.copy()
             if len(items) == 1 and not display(question.raw_text) and not display(choice.text):
                 fmt["show_prompt"] = False
-            if positions is not None:
+            if positions is not None and choice.id not in positions:
+                # In a partial table the visible handle stays at the minimum
+                # while the native range starts halfway along the track.
+                # With no table at all both start at the minimum.
+                if choice.id in defaults or (high - low) % (2 * step):
+                    return {}
+                fmt["keyboard_start"] = "midpoint"
+            elif positions is not None:
                 start = Decimal(str(positions[choice.id]))
                 position = low + (high - low) * start
                 if not 0 <= start <= 1:
@@ -146,7 +153,7 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
                 value = Decimal(str(entry["Value"]))
                 if not value.is_finite() or not low <= value <= high or (value - low) % step:
                     return {}
-                if positions is not None and abs(position - value) > step / 2:
+                if "initial_position" in fmt and abs(position - value) > step / 2:
                     return {}
                 fmt["default_value"] = float(value)
             if captions:

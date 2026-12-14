@@ -272,10 +272,31 @@ def test_absent_slider_position_map_starts_unanswered_at_the_scale_minimum(selec
         fmt = report.humanize_schema["questions"][name]["format"]
         assert fmt["min"] == 1
         assert "initial_position" not in fmt and "default_value" not in fmt
-    # If the map is present, keep a missing entry under review. Qualtrics'
-    # visible handle and the underlying range can disagree on that row.
+        assert "keyboard_start" not in fmt
     raw["Configuration"]["SliderStartPositions"] = {"4": 0.5}
-    assert not set(names).intersection(import_qsf(data).slider_settings)
+    partial = import_qsf(data)
+    formats = [partial.humanize_schema["questions"][n]["format"] for n in names]
+    assert formats[0]["initial_position"] == 3 and "keyboard_start" not in formats[0]
+    assert formats[1]["keyboard_start"] == "midpoint"
+    assert "initial_position" not in formats[1] and "default_value" not in formats[1]
+
+
+@pytest.mark.parametrize("positions,limit,defaults", [
+    ({"4": 0}, 4, {}),  # 1..4 in whole units has no selectable midpoint
+    ({"4": 0}, 5, {"2": {"Value": 3}}),
+    ({"4": 0, "2": None}, 5, {}),
+    ({"4": 0, "2": "bad"}, 5, {}),
+    ([0, 0], 5, {}),
+])
+def test_partial_slider_map_requires_valid_unanswered_rows(positions, limit, defaults):
+    data, _ = slider_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.update(Choices={"4": {"Display": "A"}, "2": {"Display": "B"}}, ChoiceOrder=[4, 2],
+               DefaultChoices=defaults)
+    raw["Configuration"].update(CustomStart=True, CSSliderMin=1, CSSliderMax=limit, NumDecimals=0,
+                                SliderStartPositions=positions)
+    report = import_qsf(data)
+    assert not set(report.questions[0]["edsl_names"]).intersection(report.slider_settings)
 
 
 @pytest.mark.parametrize("grid,expected_step", [(4, 0.25), (3, None)])

@@ -7103,6 +7103,13 @@ class _Compiler:
 
     def numeric_row_mapping(self, question, items):
         raw = self.raw.get(question.id, {})
+        if raw.get("QuestionType") == "Slider" and len(question.choices) == len(items):
+            starts = {
+                c.id: item.question_name for c, item in zip(question.choices, items)
+                if self.slider_settings.get(item.question_name, {}).get("format", {}).get("keyboard_start")
+                == "midpoint"
+            }
+            return {"midpoint_keyboard_starts": starts} if starts else {}
         if raw.get("Selector") == "CS" and items and items[0].question_type == "budget":
             return {"budget_cells": budget_cells(
                 question, items, vertical=raw.get("SubSelector") == "WVTB"

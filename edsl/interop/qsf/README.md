@@ -684,6 +684,14 @@ absent from the export or belong exclusively to inactive Trash. A reference
 to another live block, a missing live member, or a split pool requires review.
 The original block stays in the report.
 
+For a horizontal slider or bar, a missing `SliderStartPositions` table
+starts at the minimum. If `CustomStart` is active and the table omits an
+individual row, the visual handle still starts at the minimum but keyboard
+input starts at the midpoint. See [browser measurements](https://github.com/expectedparrot/osf-qsf-search/blob/main/question_progress/slider_start_replay.csv).
+Inspect `questions[].midpoint_keyboard_starts` for the original row ID
+and the saved answer name. Neither start supplies a submitted response.
+A conflicting default or a midpoint between selectable steps needs review.
+
 A full slider row shuffle can likewise retain surplus slots. EDSL checks
 the live rows against both the authored order and the shuffle pool. A lone
 remaining row stays in place. When its stem and row label contain only

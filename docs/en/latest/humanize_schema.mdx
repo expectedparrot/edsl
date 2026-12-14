@@ -304,6 +304,15 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
     The default must fall on a selectable step within the bounds. Without a default,
     the thumb starts at `initial_position` (or the minimum) and the answer starts empty.
 
+    Some imported sliders have a custom position table with missing rows.
+    For those rows, `"keyboard_start": "midpoint"` leaves the visible handle at
+    the minimum and starts the native range at its midpoint. On a 1–5 scale,
+    Right Arrow records 4. Leaving the control untouched records no answer.
+    The midpoint must be selectable. Use this setting only for a slider or
+    bar without `initial_position` or `default_value`. Open
+    `ep skills show edsl-human-survey --reference references/slider-starts.md`
+    for a comparison you can build and test.
+
     For a “No opinion” checkbox, set `not_applicable_label="No opinion"` on
     the numerical question itself. This adds the string `"NA"` to the allowed
     answers. The checkbox disables the slider when selected and counts as a

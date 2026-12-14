@@ -101,6 +101,8 @@ def import_qsf_command(
     report before running the survey; unsupported questions may be omitted.
     For independent numeric boxes, data.numeric_rows maps original choice IDs
     to numerical answers. The optional running total is display-only.
+    For incomplete slider position tables, data.midpoint_keyboard_starts lists
+    the rows with a minimum visual start and midpoint keyboard start.
     For fixed-total matrices, data.budget_cells maps budget options to row and column IDs.
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
@@ -328,6 +330,13 @@ def import_qsf_command(
     if summary["score_fields"] or summary["redirects_to_review"]:
         summary["score_exit_guide"] = "ep skills show edsl-surveys --reference references/score-based-exits.md"
     summary.update(_answer_piping_guidance(report.survey))
+    starts = [
+        {key: record[key] for key in ("qid", "flow_id", "midpoint_keyboard_starts")}
+        for record in report.questions if record.get("midpoint_keyboard_starts")
+    ]
+    if starts:
+        summary["midpoint_keyboard_starts"] = starts
+        summary["slider_start_guide"] = "ep skills show edsl-human-survey --reference references/slider-starts.md"
     budgets = [
         {key: record[key] for key in ("qid", "flow_id", "budget_cells")}
         for record in report.questions if record.get("budget_cells")

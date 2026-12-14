@@ -133,3 +133,45 @@ def test_surplus_slider_slots_cannot_discard_a_live_row():
     report = import_qsf(data)
     assert any(d.feature == "Randomization" for d in report.diagnostics)
     assert not report.assignments
+
+
+@pytest.mark.parametrize("overrides", [
+    {"default_value": 0}, {"initial_position": 0}, {"appearance": "gauge"},
+    {"max": 9, "step": 1}, {"keyboard_start": "left"},
+])
+def test_midpoint_keyboard_start_requires_an_unanswered_selectable_midpoint(overrides):
+    from edsl.coop.coop_humanize_schema import NumericalFormatSliderSchema
+
+    with pytest.raises(ValueError):
+        NumericalFormatSliderSchema(**{"keyboard_start": "midpoint", **overrides})
+
+
+def test_midpoint_start_keeps_shuffled_row_id_and_links_to_runnable_guide(tmp_path):
+    import json
+    import re
+    import shlex
+    from pathlib import Path
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+    from tests.test_cli_qsf import invoke
+
+    data = slider_source({"Type": "All"})
+    raw = data["SurveyElements"][1]["Payload"]
+    raw["Configuration"]["SliderStartPositions"] = {"1": 0, "3": 1, "8": 0.25}
+    path = tmp_path / "slider.qsf"
+    path.write_text(json.dumps(data))
+    result, response = invoke(path, tmp_path / "slider.ep")
+    assert result.exit_code == 0, result.output
+    start, = response["data"]["midpoint_keyboard_starts"]
+    assert start["midpoint_keyboard_starts"] == {"2": "rating_2"}
+    runner = CliRunner()
+    guide = runner.invoke(app, shlex.split(response["data"]["slider_start_guide"])[1:])
+    assert guide.exit_code == 0, guide.output
+    text = json.loads(guide.output)["data"]["files"][0]["content"]
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("starts.json").write_text(re.search(r"```json\n(.*?)\n```", text, re.S)[1])
+        commands = re.findall(r"^ep .*", text, re.MULTILINE)
+        assert len(commands) == 5
+        for command in commands:
+            reply = runner.invoke(app, shlex.split(command)[1:])
+            assert reply.exit_code == 0, reply.output
