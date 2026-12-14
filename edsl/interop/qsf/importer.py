@@ -1324,6 +1324,25 @@ class _Compiler:
     def install_randomization(self, survey):
         from ...surveys.exceptions import SurveyError
 
+        # A loop can create hundreds of independent block draws. A fresh
+        # policy has no existing shuffled blocks to reuse. Validate the whole
+        # policy once, retaining per-draw diagnostics on the fallback path.
+        if (
+            len(self.order_plans) > 1 and not self.question_plans
+            and all(plan["kind"] == "block_order" for plan in self.order_plans)
+            and not survey.question_order["blocks"]
+        ):
+            try:
+                survey._add_block_orders(
+                    (plan["name"], plan["blocks"], plan.get("sample_size"))
+                    for plan in self.order_plans
+                )
+            except (SurveyError, ValueError):
+                pass
+            else:
+                self.assignments.extend(self.order_plans)
+                return survey
+
         sampling = [
             p for p in self.question_plans if p["sample_size"] < len(p["questions"])
         ]
@@ -1334,11 +1353,12 @@ class _Compiler:
         for plan in [*self.question_plans, *self.order_plans]:
             # A failed mapping must leave both the saved policy and pages intact.
             candidate = copy.deepcopy(survey)
+            question_names = candidate.question_names
             try:
                 if plan["kind"] == "slider_row_order":
                     rows = set(plan["rows"])
                     if not any(
-                        rows <= set(candidate.question_names[a : b + 1])
+                        rows <= set(question_names[a : b + 1])
                         for a, b in candidate.question_groups.values()
                     ):
                         raise ValueError("Slider rows require a shared source page")
@@ -1350,7 +1370,7 @@ class _Compiler:
                     if plan.get("page_questions"):
                         page_names = plan["page_questions"]
                         if not any(
-                            candidate.question_names[a : b + 1] == page_names
+                            question_names[a : b + 1] == page_names
                             for a, b in candidate.question_groups.values()
                         ):
                             raise ValueError(
@@ -1358,7 +1378,7 @@ class _Compiler:
                             )
                     elif plan.get("slot_pages"):
                         groups = {
-                            tuple(candidate.question_names[a : b + 1])
+                            tuple(question_names[a : b + 1])
                             for a, b in candidate.question_groups.values()
                         }
                         if any(

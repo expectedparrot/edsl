@@ -1753,3 +1753,72 @@ def test_ambiguous_extra_slots_require_review(case):
     report = import_qsf(source)
     assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
     assert not report.survey.question_order["blocks"]
+
+
+def test_independent_draws_validate_once_and_replay_like_separate_orders(monkeypatch):
+    data = instrument([(n,) for n in "abcdef"])
+    root = data["SurveyElements"][-1]["Payload"]
+    children = root["Flow"]
+    root["Flow"] = [
+        randomizer(children[:3], "FL_first", SubSet=2),
+        randomizer(children[3:], "FL_second"),
+    ]
+    calls = []
+    validate = Survey._validate_question_order
+
+    def record(self, plan):
+        if plan.get("block_order"):
+            calls.append(len(plan["block_order"]))
+        return validate(self, plan)
+
+    with monkeypatch.context() as m:
+        m.setattr(Survey, "_validate_question_order", record)
+        report = import_qsf(data)
+    assert report.diagnostics == []
+    assert calls == [2]
+    survey = report.as_survey(strict=True)
+    expected = import_qsf(instrument([(n,) for n in "abcdef"])).survey
+    for order in report.assignments:
+        expected.randomize_block_order(
+            order["name"], order["blocks"], sample_size=order.get("sample_size")
+        )
+    assert survey.question_order == expected.question_order
+    for seed in range(12):
+        seeds = dict(order_seed=seed, sampling_seed=seed)
+        assert survey.draw_question_plan(**seeds) == expected.draw_question_plan(**seeds)
+
+
+def test_invalid_batch_keeps_original_order_and_reports_failed_draw(monkeypatch):
+    from edsl.surveys.exceptions import SurveyError
+
+    survey = import_qsf(instrument([(n,) for n in "abcdef"])).survey
+    survey.randomize_block_order("initial", {"x": ["a"], "y": ["b"]})
+    initial = deepcopy(survey.question_order)
+    good = ("new", {"i": ["c"], "j": ["d"]}, None)
+    for bad in [good, ("invalid", {"u": ["e"], "v": ["missing"]}, None)]:
+        with pytest.raises(SurveyError):
+            survey._add_block_orders([good, bad])
+        assert survey.question_order == initial
+
+    data = instrument([(n,) for n in "abcd"])
+    root = data["SurveyElements"][-1]["Payload"]
+    children = root["Flow"]
+    root["Flow"] = [
+        randomizer(children[:2], "FL_first"),
+        randomizer(children[2:], "FL_second"),
+    ]
+    validate = Survey._validate_question_order
+
+    def reject_second(self, plan):
+        if len(plan.get("block_order", [])) == 2:
+            raise SurveyError("incompatible second draw")
+        return validate(self, plan)
+
+    monkeypatch.setattr(Survey, "_validate_question_order", reject_second)
+    report = import_qsf(data)
+    assert [a["source_id"] for a in report.assignments] == ["FL_first"]
+    assert len(report.survey.question_order["block_order"]) == 1
+    assert any(
+        d.source_id == "FL_second" and "incompatible second draw" in d.message
+        for d in report.diagnostics
+    )

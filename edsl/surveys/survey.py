@@ -2663,13 +2663,20 @@ class Survey(Base):
             survey.randomize_block_order("sections", {"a": [...], "b": [...]})
             survey.randomize_block_order("pages", {"p1": [...], "p2": [...]})  # inside "a"
         """
+        candidate = self._without_block_order(name)
+        self._append_block_order(candidate, name, blocks, allowed_orders, sample_size)
+        self._validate_question_order(candidate)
+        self._question_order = candidate
+        return self
+
+    @staticmethod
+    def _append_block_order(candidate, name, blocks, allowed_orders, sample_size):
         from .exceptions import SurveyError
 
         if not isinstance(name, str) or not name.strip():
             raise SurveyError("Name the block order with a non-empty string.")
         if not isinstance(blocks, dict):
             raise SurveyError("blocks must map block names to lists of question names.")
-        candidate = self._without_block_order(name)
         existing = {b["name"]: b for b in candidate["blocks"]}
         order_of = {
             block: o["name"]
@@ -2703,9 +2710,20 @@ class Survey(Base):
                 **({"sample_size": sample_size} if sample_size is not None else {}),
             },
         ]
+
+    def _add_block_orders(self, orders):
+        """Validate a set of new block orders together and install it atomically."""
+        from .exceptions import SurveyError
+
+        candidate = self.question_order
+        names = {o["name"] for o in candidate.get("block_order", [])}
+        for name, blocks, sample_size in orders:
+            if name in names:
+                raise SurveyError(f"Duplicate block order {name!r}.")
+            names.add(name)
+            self._append_block_order(candidate, name, blocks, None, sample_size)
         self._validate_question_order(candidate)
         self._question_order = candidate
-        return self
 
     @staticmethod
     def _validate_block_order_sampling(plan, sampling):
