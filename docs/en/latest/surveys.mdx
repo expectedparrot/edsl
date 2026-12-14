@@ -612,6 +612,13 @@ To [build this design from a brief](/en/latest/shared-state/balanced-assignment#
 
 ### Check imported loop rows
 
+A check such as `BL_drinks,2 EqualTo lm://CurrentLoop` applies to the
+source row with ID `2`, wherever it appears in the draw. A reference to
+another block or a missing ID requires review. A same-page choice test
+uses the answer from its own row and visit. Check that changing Yes to
+No hides the follow-up before advancing. The [randomization guide](/en/latest/guides/survey_randomization)
+includes a runnable example for this design.
+
 Suppose two branches show the same Qualtrics Loop & Merge tasting block in different parts of a survey. In both branches the row for tea has ID `M2` and the source question has export tag `M2_tried`. Each placement needs its own answer, draw and page timer. Use the flow ID to distinguish the placements. Keep the row ID even if tea comes last on screen.
 
 ```python

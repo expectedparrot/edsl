@@ -1614,6 +1614,7 @@ _RANDOMIZATION_GUIDES = {
     "shuffled-choice-labels": ("edsl-surveys", "Shuffle choices with repeating labels"),
     "page-slots": ("edsl-surveys", "Sample one prompt between two shuffled ratings"),
     "shuffled-follow-ups": ("edsl-surveys", "Keep each follow-up with its screener as the blocks move"),
+    "live-loop-rows": ("edsl-surveys", "Shuffle repeated pages and reveal a follow-up on the same page"),
     "group-rank": ("edsl-surveys", "Shuffle cards then rank them within named groups"),
     "conditional-matrix-rows": ("edsl-surveys", "Shuffle only the matrix rows with names entered earlier"),
     "matrix-rows": ("edsl-surveys", "Shuffle days in an activity grid and keep Tuesday second"),
@@ -1634,6 +1635,7 @@ _GUIDE_TERMS = {
     "shuffled-choice-labels": "duplicate identical option wording label",
     "page-slots": "fixed position page slot anchor",
     "shuffled-follow-ups": "paired dependent followup together screener linked",
+    "live-loop-rows": "loop merge current iteration same page live immediate reactive reveal",
     "group-rank": "card sort placement pile drag drop ranking",
     "conditional-matrix-rows": "conditional visible entered previously named roster",
     "matrix-rows": "matrix row grid fixed position pin",
@@ -1662,7 +1664,7 @@ def _guides_for_brief(brief):
 
     query = _SearchQuery(brief)
     # Counts and connective words should not outrank a design term like "cards".
-    ignored = set("one two both each within up then when only before after keep show".split())
+    ignored = set("one two both each within up on then when only before after keep show".split())
     terms = {query.stem(w) for w in query.keywords - ignored}
     ranked = []
     for guide in guides:
@@ -1724,6 +1726,11 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             guides.append(_guide_command("moving-quotas"))
         if _has_block_follow_up(survey, allocations):
             guides.append(_guide_command("shuffled-follow-ups"))
+            # A package stores groups and skip rules. The live form
+            # settings are separate, so suggest a recipe without inferring
+            # that it was deployed with group presentation.
+            if survey.question_groups:
+                guides.append(_guide_command("live-loop-rows"))
     if any(b.get("fixed_page_slots") for b in survey.question_order["blocks"]):
         guides.append(_guide_command("page-slots"))
     if any(q.question_type == "group_rank" for q in survey.questions):

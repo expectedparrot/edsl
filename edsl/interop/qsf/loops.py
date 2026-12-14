@@ -20,7 +20,7 @@ from .questions import labels, make_name
 from .randomization import question_layout, uses_source_order
 from .treatment import exclude_when
 
-_FIELD = re.compile(r"\$\{lm://Field/([1-9][0-9]*)\}")
+_FIELD = re.compile(r"\$\{lm://Field/([1-9][0-9]*)/?\}")
 # Each source is a lookup key for a supplied FileStore. Ignore passive
 # editor styles only. An unrecognized attribute leaves the entire row for review.
 _EXTERNAL = re.compile(r'https?://[A-Za-z0-9.-]+/[^\s<>"{}]+', re.I)
@@ -211,20 +211,62 @@ def row_test(compiler, test, answer):
     return compiler.entry_condition(local, answer)
 
 
-def bind_display(logic, prior, row_key, *, block_id, fixed, single, compiler):
+def bind_display(
+    logic, prior, row_key, *, block_id, row_id, table, fixed, single, compiler, reactive
+):
     """Bind current-row tests and validate the scope of any-row selections."""
     logic = deepcopy(logic)
+    if not isinstance(logic, dict):
+        raise ValueError("Malformed loop display condition")
 
     def bind(test):
         source = test.get("QuestionID")
+        kind = test.get("LogicType")
+        if source is not None and not isinstance(source, str):
+            return None
+        if not reactive and kind == "LoopAndMerge":
+            # The condition names a table row, independent of the position
+            # at which this respondent encounters it in a shuffle.
+            left = test.get("LeftOperand")
+            if (
+                test.keys() - {"Type", "LogicType", "LeftOperand", "RightOperand",
+                               "Operator", "Conjunction", "Conjuction", "Description"}
+                or test.get("Type") != "Expression"
+                or test.get("RightOperand") != "lm://CurrentLoop"
+                or test.get("Operator") not in ("EqualTo", "NotEqualTo")
+                or not isinstance(left, str)
+                or not isinstance(block_id, str)
+                or not left.startswith(block_id + ",")
+                or left.split(",", 1)[1] not in table
+            ):
+                return None
+            matches = left == f"{block_id},{row_id}"
+            value = matches if test["Operator"] == "EqualTo" else not matches
+            joins = {k: test[k] for k in ("Conjunction", "Conjuction") if k in test}
+            test.clear()
+            test.update(Type="Expression", LogicType="BooleanValue", Value=value, **joins)
+            return "True"
+        if not reactive and (
+            (kind == "EmbeddedField" and isinstance(test.get("LeftOperand"), str)
+             and test["LeftOperand"] in compiler.fields)
+            or (kind == "Question" and test.get("QuestionIsInLoop") == "no"
+                and isinstance(source, str) and source in compiler.earlier_answers
+                and test.get("Operator") == "Selected")
+        ):
+            # An earlier field or answer stays fixed throughout the loop.
+            # Validate it before expanding, then let the ordinary display
+            # compiler bind it in the context of each visit.
+            test.pop("Description", None)
+            return compiler.condition_test(test)
         locator = test.get("ChoiceLocator", "")
         scope = loop_reference(test)
-        if scope and scope[1] == "any":
+        if not reactive and scope and scope[1] == "any":
             # Copied one-row blocks can retain the original block ID. Only
             # the unique local QID can supply the answer in that case.
             if (
                 not fixed
                 or source not in prior
+                or compiler.raw[source].get("DisplayLogic")
                 or compiler.question_placements[source] != 1
                 or (
                     scope[0] != block_id
@@ -254,6 +296,9 @@ def bind_display(logic, prior, row_key, *, block_id, fixed, single, compiler):
             or not isinstance(locator, str)
             or not locator.startswith(f"q://{source}/SelectableChoice/")
             or locator.split("/")[-1] not in prior[source]
+            or (compiler.raw[source].get("DisplayLogic") and (
+                reactive or test["Operator"] != "Selected"
+            ))
         ):
             return None
         virtual = f"{source}_loop_{row_key}"
@@ -272,7 +317,10 @@ def bind_display(logic, prior, row_key, *, block_id, fixed, single, compiler):
             test.pop(key, None)
         return "True"
 
-    if not boolean_expression(logic, bind):
+    # Only rewrite the locators. Preserve inPage on the returned payload
+    # so the ordinary page compiler emits a live Humanize condition.
+    validated = {**logic, "inPage": False} if reactive else logic
+    if not boolean_expression(validated, bind):
         raise ValueError("Unsupported loop display condition")
     return logic
 
@@ -569,6 +617,25 @@ def visit_prefix(compiler, node, block):
     return f"{node.id}_"
 
 
+def _literal_cells(compiler, cells):
+    """Use only a single guaranteed earlier value, never a guessed treatment."""
+    result = cells.copy()
+    for key, value in cells.items():
+        field = isinstance(value, str) and re.fullmatch(r"\$\{e://Field/([^/{}]+)\}", value)
+        if not field or field[1] not in compiler.fields:
+            continue
+        _, domain = compiler.fields[field[1]]
+        if (
+            domain and len(domain) == 1
+            and compiler.guaranteed_field_domains.get(field[1]) == domain
+            and field[1] not in compiler.recipient_fields
+        ):
+            literal = next(iter(domain))
+            if isinstance(literal, str) and not re.search(r"[<>]|\$\{|\{[{%#]", unescape(literal)):
+                result[key] = literal
+    return result
+
+
 def prepare_rows(compiler, block, prior_answers, prefix):
     options = block.raw.get("Options") or {}
     spec = options.get("LoopingOptions")
@@ -698,7 +765,6 @@ def prepare_rows(compiler, block, prior_answers, prefix):
                 for k in (
                     "SkipLogic",
                     "ChoiceDisplayLogic",
-                    "InPageDisplayLogic",
                     "QuestionJS",
                     "Language",
                 )
@@ -730,6 +796,7 @@ def prepare_rows(compiler, block, prior_answers, prefix):
         if not driven and all(key.isdecimal() for key in row_ids):
             row_ids.sort(key=int)
         for row_id in row_ids:
+            cells = _literal_cells(compiler, table[row_id])
             row_key = prefix + row_id
             row = {}
             prior = {}
@@ -738,17 +805,28 @@ def prepare_rows(compiler, block, prior_answers, prefix):
                 if virtual in compiler.questions:
                     return None
                 tag = f"{row_key}_{raw['DataExportTag']}"
-                if raw.get("DisplayLogic"):
+                for key in ("DisplayLogic", "InPageDisplayLogic"):
+                    logic = raw.get(key)
+                    if not logic:
+                        continue
+                    if not isinstance(logic, dict):
+                        return None
+                    live = logic.get("inPage") in (True, "true", "True")
+                    if (key == "InPageDisplayLogic" and not live) or (live and row_draw):
+                        return None
                     raw = {
                         **raw,
-                        "DisplayLogic": bind_display(
-                            raw["DisplayLogic"],
+                        key: bind_display(
+                            logic,
                             prior,
                             row_key,
                             block_id=block.id,
+                            row_id=row_id,
+                            table=table,
                             fixed=policy == "None" and not row_draw,
                             single=len(row_ids) == 1,
                             compiler=compiler,
+                            reactive=live,
                         ),
                     }
                 source = selected_choice_source(raw)
@@ -762,7 +840,7 @@ def prepare_rows(compiler, block, prior_answers, prefix):
                 payload = bind_row(
                     qid,
                     raw,
-                    table[row_id],
+                    cells,
                     prior_answers,
                     compiler.loop_references[qid]
                     or qid in compiler.loop_specific_sources,
@@ -800,7 +878,7 @@ def prepare_rows(compiler, block, prior_answers, prefix):
                     return None
                 if (
                     raw.get("QuestionType") == "MC"
-                    and not raw.get("DisplayLogic")
+                    and not raw.get("InPageDisplayLogic")
                     and not raw.get("Randomization")
                     and isinstance(raw.get("Choices"), dict)
                 ):

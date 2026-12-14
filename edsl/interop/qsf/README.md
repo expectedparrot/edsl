@@ -272,6 +272,18 @@ Numeric row keys use numeric order. Named rows such as `M2` and `M10`
 keep their authored order before any draw. Repeated blocks with missing
 or duplicate flow IDs and references to an unspecified visit require review.
 
+A check such as `BL_drinks,2 EqualTo lm://CurrentLoop` applies to the
+source row with ID `2`, wherever it appears in the draw. A reference to
+another block or a missing ID requires review. A same-page choice test
+uses the answer from its own row and visit. Check that changing Yes to
+No hides the follow-up before advancing.
+
+The importer can also reuse an earlier selection or a bound field in a
+row display rule. A cell consisting of one embedded field can use its
+single guaranteed literal value. Recipient values and fields with multiple
+possible assignments still require review. Both `${lm://Field/1}` and
+`${lm://Field/1/}` select the first column.
+
 ### Refer to one earlier iteration
 
 A later block can use a display condition or a flow branch that names a

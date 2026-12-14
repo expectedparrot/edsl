@@ -315,6 +315,19 @@ def import_qsf_command(
     if summary["score_fields"] or summary["redirects_to_review"]:
         summary["score_exit_guide"] = "ep skills show edsl-surveys --reference references/score-based-exits.md"
     summary.update(_answer_piping_guidance(report.survey))
+    loops = [a for a in report.assignments if a.get("kind") == "loop_rows"]
+    if loops:
+        summary["loop_rows"] = [
+            {
+                "flow_id": plan["flow_id"], "block_id": plan["block_id"],
+                "policy": plan["policy"], "row_ids": list(plan["rows"]),
+                "live_follow_ups": [
+                    name for row in plan["rows"].values() for name in row["questions"]
+                    if name in report.in_page_conditions
+                ],
+            }
+            for plan in loops
+        ]
 
     if report.quotas:
         policy = ((report.humanize_schema or {}).get("survey") or {}).get("entry_quota")
@@ -342,6 +355,10 @@ def import_qsf_command(
     guides = _randomization_guides(
         report.survey, summary["allocations"], field_shuffles=summary["field_shuffles"]
     )
+    if any(p["live_follow_ups"] for p in summary.get("loop_rows", [])):
+        command = _guide_command("live-loop-rows")
+        if command not in guides:
+            guides.append(command)
     if summary["uniform_block_assignments"] or summary["numeric_recipient_inputs"]:
         guides.append(_guide_command("assigned-block-fields"))
     slots = "ep skills show edsl-surveys --reference references/page-slots.md"

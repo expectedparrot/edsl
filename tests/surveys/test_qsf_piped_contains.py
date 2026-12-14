@@ -50,11 +50,12 @@ def test_unresolved_needle_remains_in_review():
     assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
 
 
-def test_bound_embedded_needle_and_missing_input():
+@pytest.mark.parametrize("spelling", ["Field", "field"])
+def test_bound_embedded_needle_and_missing_input(spelling):
     data = source()
     flow = data["SurveyElements"][-1]["Payload"]["Flow"]
     flow[0]["EmbeddedData"].append({"Field": "tag", "Type": "Custom", "Value": "001"})
-    flow[2]["BranchLogic"]["0"]["0"]["RightOperand"] = "${e://Field/tag}"
+    flow[2]["BranchLogic"]["0"]["0"]["RightOperand"] = "${e://" + spelling + "/tag}"
     report = import_qsf(data)
     assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
     rule, = report.survey.rule_collection.non_default_rules

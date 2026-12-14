@@ -801,7 +801,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 15
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 16
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -882,6 +882,7 @@ def test_card_sort_recipe_reopens_and_checks_both_routes(tmp_path):
     ("Balance eligible products separately in each city", "eligible-by-group"),
     ("Draw without replacement across rounds", "distinct-rounds"),
     ("Stop at the quota limit even when sections are shuffled", "moving-quotas"),
+    ("Loop and merge with a live follow up on the same page", "live-loop-rows"),
     ("Collect an email address", None),
 ])
 def test_find_randomization_guide_from_a_paraphrased_brief(brief, design):
@@ -934,3 +935,32 @@ def test_moving_quota_recipe_reopens_and_counts_only_completed_buyers(tmp_path):
         data = json.loads(result.output)["data"]
         assert command in data["randomization_guides"]
         assert data["completion_quotas"][0]["record_questions"] == ["receipt"]
+
+
+def test_live_loop_guide_import_and_authoring(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+    from tests.surveys.test_qsf_loop_rows import with_live_choice
+
+    runner = CliRunner()
+    command = "ep skills show edsl-surveys --reference references/live-loop-rows.md"
+
+    def invoke(*args):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)["data"]
+
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("input.qsf").write_text(json.dumps(with_live_choice()))
+        data = invoke("surveys", "import-qsf", "input.qsf", "--output", "loop.ep")
+        plan, = data["loop_rows"]
+        assert plan["row_ids"] == ["2", "10"]
+        assert plan["live_follow_ups"] == ["loop_2_feedback", "loop_10_feedback"]
+        assert data["in_page_sources"]["loop_2_feedback"] == ["loop_2_consent"]
+        assert data["randomization_guides"].count(command) == 1
+        guide = invoke(*command.split()[1:])["files"][0]["content"]
+        code, = re.findall(r"```python\n(.*?)\n```", guide, re.S)
+        Path("drinks.py").write_text(code)
+        runpy.run_path("drinks.py")
+        assert command in invoke("surveys", "show", "drinks.ep")["randomization_guides"]

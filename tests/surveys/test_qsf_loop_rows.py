@@ -1049,3 +1049,141 @@ def test_deleted_reference_cannot_block_a_live_loop():
         dict(Type="Block", ID="BL_old", FlowID="FL_old")
     )
     assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)
+
+
+def row_is(row="2", block="BL_1"):
+    return {
+        "Type": "BooleanExpression",
+        "0": {
+            "Type": "If",
+            "0": {
+                "Type": "Expression",
+                "LogicType": "LoopAndMerge",
+                "LeftOperand": f"{block},{row}",
+                "Operator": "EqualTo",
+                "RightOperand": "lm://CurrentLoop",
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize("operator", ["EqualTo", "NotEqualTo"])
+def test_current_loop_is_an_id_even_after_shuffling(tmp_path, operator):
+    data = source("All")
+    logic = row_is()
+    logic["0"]["0"]["Operator"] = operator
+    data["SurveyElements"][0]["Payload"].update(
+        DisplayLogic=logic, QuestionText="Why ${lm://Field/1/}?"
+    )
+    report = import_qsf(data)
+    path = tmp_path / "loop.ep"
+    report.survey.git.save(path, sync_coop=False)
+    saved = Survey.git.load(path, sync_coop=False)
+    assert saved["loop_2_feedback"].question_text == "Why Coffee?"
+    assert saved["loop_10_feedback"].question_text == "Why Tea?"
+    orders = {tuple(saved.draw_question_plan(order_seed=i)["order"]) for i in range(20)}
+    assert len(orders) == 2
+    for row in ("2", "10"):
+        rule, = [
+            r for r in saved.rule_collection if r.before_rule
+            and r.current_q == saved.question_name_to_index[f"loop_{row}_feedback"]
+        ]
+        assert rule.evaluate({}) == ((row == "2") != (operator == "EqualTo"))
+
+
+@pytest.mark.parametrize("change", [
+    {"LeftOperand": "BL_1,3"}, {"LeftOperand": "BL_other,2"},
+    {"RightOperand": "lm://CurrentLoopNumber"}, {"Operator": "LessThan"},
+    {"_HiddenExpression": True},
+])
+def test_ambiguous_loop_selector_does_not_expand(change):
+    data = source("All")
+    logic = row_is()
+    logic["0"]["0"].update(change)
+    data["SurveyElements"][0]["Payload"]["DisplayLogic"] = logic
+    result = import_qsf(data)
+    assert any(d.feature == "Looping" for d in result.diagnostics)
+    assert not any(p["kind"] == "loop_rows" for p in result.assignments)
+
+
+def with_live_choice(key="InPageDisplayLogic"):
+    data = source("All")
+    follow, _, blocks, _ = [e["Payload"] for e in data["SurveyElements"]]
+    del blocks[0]["BlockElements"][1]
+    follow[key] = {**current_row_condition(), "inPage": True}
+    return data
+
+
+@pytest.mark.parametrize("key", ["InPageDisplayLogic", "DisplayLogic"])
+def test_live_choice_in_shuffled_loop_binds_only_its_own_row(key):
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+
+    data = with_live_choice(key)
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    validate_humanize_schema(survey, report.humanize_schema)
+    conditions = report.humanize_schema["survey"]["in_page_conditions"]
+    for row in ("2", "10"):
+        target = f"loop_{row}_feedback"
+        name = f"loop_{row}_consent"
+        assert conditions[target] == {"source": name, "option": "Oui"}
+        rule, = [
+            r for r in survey.rule_collection if r.before_rule
+            and r.current_q == survey.question_name_to_index[target]
+        ]
+        assert rule.evaluate({"loop_2_consent.answer": "Oui", "loop_10_consent.answer": "Non"}) == (row == "10")
+        assert rule.evaluate({"loop_2_consent.answer": "Non", "loop_10_consent.answer": "Oui"}) == (row == "2")
+    assert data["SurveyElements"][0]["Payload"][key]["0"]["0"]["QuestionID"] == "QID1"
+
+
+def test_live_choice_cannot_read_another_row():
+    data = with_live_choice()
+    data["SurveyElements"][0]["Payload"]["InPageDisplayLogic"]["0"]["0"]["LoopAndMergeLoops"] = "previous"
+    assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)
+
+
+def test_prior_field_in_a_loop_cell_and_display_predicate():
+    data = source("All")
+    follow, choice, blocks, root = [e["Payload"] for e in data["SurveyElements"]]
+    blocks[0]["Options"]["LoopingOptions"]["Static"]["2"]["1"] = "${e://Field/drink}"
+    root["Flow"].insert(0, dict(
+        Type="EmbeddedData", FlowID="FL_field",
+        EmbeddedData=[dict(Field="drink", Type="Custom", Value="Coffee", VariableType="String")],
+    ))
+    follow["DisplayLogic"] = row_is()
+    follow["DisplayLogic"]["0"]["0"].update(
+        LogicType="EmbeddedField", LeftOperand="drink", RightOperand="Coffee"
+    )
+    report = import_qsf(data)
+    assert report.survey["loop_2_consent"].question_text == "Do you like Coffee?"
+    assert report.survey["loop_10_consent"].question_text == "Do you like Tea?"
+    for row in ("2", "10"):
+        rule, = [
+            r for r in report.survey.rule_collection if r.before_rule
+            and r.current_q == report.survey.question_name_to_index[f"loop_{row}_feedback"]
+        ]
+        assert not rule.evaluate({"qsf_drink.answer": "Coffee"})
+        assert rule.evaluate({"qsf_drink.answer": "Tea"})
+
+
+def test_loop_same_row_selection_requires_the_controller_to_remain_visible():
+    data, cell = prior_choice_loop()
+    cell["1"] = "Coffee"
+    follow, choice = [e["Payload"] for e in data["SurveyElements"][:2]]
+    follow["DisplayLogic"] = current_row_condition()
+    choice["DisplayLogic"] = current_row_condition()
+    locator = "q://QID3/SelectableChoice/7"
+    test = choice["DisplayLogic"]["0"]["0"]
+    del test["LoopAndMergeLoops"], test["LoopTarget"]
+    test.update(QuestionID="QID3", QuestionIDFromLocator="QID3", QuestionIsInLoop="no",
+                LeftOperand=locator, ChoiceLocator=locator)
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    rule, = [
+        r for r in survey.rule_collection if r.before_rule
+        and r.current_q == survey.question_name_to_index["loop_2_feedback"]
+    ]
+    answers = {"campus.answer": "Oui", "loop_2_consent.answer": "Oui"}
+    assert not rule.evaluate(answers)
+    answers["campus.answer"] = "Non"
+    assert rule.evaluate(answers)

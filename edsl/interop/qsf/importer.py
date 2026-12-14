@@ -859,8 +859,10 @@ class _Compiler:
                 if selected_choice_source(raw):
                     index_references(raw["DynamicChoices"], qid)
                     raw = {k: v for k, v in raw.items() if k != "DynamicChoices"}
-                index_references({k: v for k, v in raw.items() if k != "DisplayLogic"})
-                index_references(raw.get("DisplayLogic"), qid, logic=True)
+                displays = ("DisplayLogic", "InPageDisplayLogic")
+                index_references({k: v for k, v in raw.items() if k not in displays})
+                for key in displays:
+                    index_references(raw.get(key), qid, logic=True)
 
         scripts = [
             script
@@ -2395,7 +2397,7 @@ class _Compiler:
             return None
         right = test["RightOperand"]
         question = re.fullmatch(r"\$\{q://([^/{}]+)/ChoiceTextEntryValue\}", right)
-        embedded = re.fullmatch(r"\$\{e://Field/([^/{}]+)\}", right)
+        embedded = re.fullmatch(r"\$\{e://[Ff]ield/([^/{}]+)\}", right)
         if question:
             earlier = self.earlier_answers.get(question[1])
             if not earlier:
@@ -5967,6 +5969,10 @@ class _Compiler:
             # A page break establishes that the answer has been submitted.
             # Same-page reactions require a separate Humanize condition.
             source = test.get("QuestionID")
+            if row_block is not None and source in rows and local_visibility.get(source):
+                # An edit can hide an earlier question while its saved
+                # answer is still present. Keep its own visibility guard.
+                return visible_selection(test)
             if (
                 group_prefix and source not in rows and source in group_sources
                 and test.get("Type") == "Expression" and test.get("LogicType") == "Question"

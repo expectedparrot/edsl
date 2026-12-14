@@ -320,6 +320,12 @@ to build a two-item quiz and check the cutoff after reopening it.
 
 ### Sample or balance whole blocks
 
+For a repeated block, inspect `data.loop_rows` after `ep surveys import-qsf`.
+Each placement lists its flow ID, block ID, row IDs and live follow-ups.
+Compare the controllers in `data.in_page_sources` with the row mappings
+in the import report. Run `ep skills show edsl-surveys --reference references/live-loop-rows.md`
+to build the grouped form and check both orders.
+
 Try `ep surveys randomization-guides --brief "Stop at the quota limit even when sections are shuffled"`.
 Run the first matching `show_command` to build a survey and test both orders.
 For an imported moving check, inspect the block and steps in
