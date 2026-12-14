@@ -753,6 +753,7 @@ class _Compiler:
         self.recipient_fields = set()
         self.piped_text_fields = set()
         self.guaranteed_field_domains = {}
+        self.subset_memberships = []
         self.assigned_rows = []
         self.branch_domains = {}
         self.writers = writer_counts(self.execution_flow)
@@ -2471,7 +2472,7 @@ class _Compiler:
             }
             self.ordered_literals = self.ordered_routing_literals(children, routing, spellings)
         defaults, subsets = (
-            self.root_subset_writes(children)
+            self.root_subset_writes(children, spellings)
             if self.literal_writes and self.allocation_scope
             else ({}, {})
         )
@@ -2611,8 +2612,8 @@ class _Compiler:
         self.recipient_fields.difference_update(rows[0])
         return True
 
-    def root_subset_writes(self, children):
-        """Prove which earlier literal a disjoint subset write can leave intact."""
+    def root_subset_writes(self, children, spellings):
+        """Prove each unselected field has one earlier literal or no other writer."""
         defaults, subsets, prior = {}, {}, {}
 
         def row(node):
@@ -2643,11 +2644,16 @@ class _Compiler:
             fields = [key for values in rows for key in values]
             keys = set(fields)
             if len(fields) != len(keys) or not all(
-                key in prior and self.writers[key] == 2 and prior[key][1].keys() <= keys
+                self.writers[key] == spellings[key.casefold()]
+                and (
+                    self.writers[key] == 2 and prior[key][1].keys() <= keys
+                    if key in prior
+                    else self.writers[key] == 1 and not key.startswith("Q_")
+                )
                 for key in keys
             ):
                 continue
-            defaults.update({prior[key][0]: prior[key][1] for key in keys})
+            defaults.update(prior[key] for key in keys if key in prior)
             subsets[index] = rows
         return defaults, subsets
 
@@ -2657,11 +2663,20 @@ class _Compiler:
         draw = plan["question"]
         fields = {}
         start = len(self.items)
+        arms = []
         for index, row in enumerate(rows):
+            arm = []
             for field, value in row.items():
-                previous, old_values = self.fields[field]
+                if self.writers[field] == 1:
+                    plan.setdefault("blank_defaults", []).append(field)
+                    fallback, old_values = "''", {""}
+                else:
+                    previous, old_values = self.fields[field]
+                    fallback = f"{previous}.answer"
                 name = make_name(f"qsf_{field}", node.id, self.names)
-                expression = f"{json.dumps(value, ensure_ascii=False)} if '|{index}|' in {draw}.answer else {previous}.answer"
+                (default,) = old_values
+                arm.append((field, name, default, value))
+                expression = f"{json.dumps(value, ensure_ascii=False)} if '|{index}|' in {draw}.answer else {fallback}"
                 self.items.append(
                     QuestionCompute(
                         question_name=name,
@@ -2673,6 +2688,8 @@ class _Compiler:
                 self.fields[field] = name, domain
                 self.guaranteed_field_domains[field] = domain
                 fields[field] = name
+            arms.append(arm)
+        self.subset_memberships.append((count, arms))
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(fields)
         plan.update(
@@ -2722,10 +2739,11 @@ class _Compiler:
                 if step.raw.keys() - allowed or not step.children:
                     return False
                 return all(movable(child) for child in step.children)
-            if step.type == "randomizer" and len(step.children) > 1 and (
-                step.randomizer.present == len(step.children)
-            ):
-                return self.full_draw_with_conditional_arms(step)
+            if step.type == "randomizer" and len(step.children) > 1:
+                if step.randomizer.present == len(step.children):
+                    return self.full_draw_with_conditional_arms(step)
+                if self.exhausts_eligible_branches(step):
+                    return True
             return bool(block_arm_steps(step, self.blocks, self.allocation_scope, nested=True))
 
         return all(movable(child) for child in node.children)
@@ -2769,8 +2787,27 @@ class _Compiler:
             if matches is None:
                 return False
             coverage[key].update(matches)
-        # Count each field separately, so independent fields can vary freely.
+        # Start with all defaults. Choosing any k arms gives a constant
+        # count iff swapping one selected arm for any other has zero net
+        # effect. Include untested arms (delta zero) in that proof too.
         total = 0
+        for count, arms in self.subset_memberships:
+            deltas = set()
+            for arm in arms:
+                delta = 0
+                for key, name, default, selected in arm:
+                    if key not in coverage:
+                        continue
+                    if self.fields[key][0] != name:
+                        return False
+                    counts = coverage.pop(key)
+                    total += counts[default]
+                    delta += counts[selected] - counts[default]
+                deltas.add(delta)
+            if len(deltas) != 1:
+                return False
+            total += count * deltas.pop()
+        # Other fields can vary independently.
         for key, counts in coverage.items():
             frequencies = {
                 counts[value] for value in self.guaranteed_field_domains[key]
@@ -3721,9 +3758,10 @@ class _Compiler:
             and not uncertain
             and (
                 (
-                    (full_block_shuffle(node) or self.exhausts_eligible_branches(node))
+                    full_block_shuffle(node)
                     and (not guard or block_arm_steps(node, self.blocks, self.allocation_scope))
                 )
+                or self.exhausts_eligible_branches(node)
                 or self.full_draw_with_conditional_arms(node)
             )
         ):

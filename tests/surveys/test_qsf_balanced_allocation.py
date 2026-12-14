@@ -486,14 +486,26 @@ def subset_field_source():
     return data
 
 
-def test_balanced_subset_fields_choose_and_shuffle_all_eligible_blocks(tmp_path):
+def sparse_subset_source(defaults=0):
     data = subset_field_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    del flow[defaults:4]
+    pages = flow[-1]
+    pages["Flow"] = pages["Flow"][1::2]
+    pages["SubSet"] = 2
+    return data
+
+
+@pytest.mark.parametrize("defaults", [0, 2, 4])
+def test_balanced_subset_fields_choose_and_shuffle_all_eligible_blocks(tmp_path, defaults):
+    data = subset_field_source() if defaults == 4 else sparse_subset_source(defaults)
     report = import_qsf(data, allocation_scope="subset")
     (plan,) = [p for p in report.assignments if p["kind"] == "balanced_subset_writes"]
     assert any(
         p.get("flow_id") == "FL_pages" and p["kind"] == "block_order"
         for p in report.assignments
     )
+    assert plan.get("blank_defaults", []) == [f"item{i}" for i in range(defaults, 4)]
     path = str(tmp_path / "subset.ep")
     report.survey.save(path, sync_coop=False)
     survey = Survey.git.load(path, sync_coop=False)
@@ -505,9 +517,9 @@ def test_balanced_subset_fields_choose_and_shuffle_all_eligible_blocks(tmp_path)
         assert len(set(indices)) == len(indices) == 2
         assignments[result.agent.traits["respondent_id"]] = indices
         for i in range(4):
-            value = "B" if str(i) in indices else "A"
+            value = "B" if str(i) in indices else ("A" if i < defaults else "")
             assert answer[plan["fields"][f"item{i}"]] == value
-            for label in ("A", "B"):
+            for label in (("A", "B") if defaults == 4 else ("B",)):
                 assert answer.get(f"item_{i}_{label}") == (
                     "ok" if label == value else None
                 )
@@ -518,6 +530,48 @@ def test_balanced_subset_fields_choose_and_shuffle_all_eligible_blocks(tmp_path)
         assert (
             result.answer[plan["question"]].strip("|").split("|") == assignments[ids[0]]
         )
+
+
+@pytest.mark.parametrize("case", ["duplicate", "missing", "wrong count", "alias", "no scope"])
+def test_sparse_subset_rejects_unproved_membership(case):
+    data = sparse_subset_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    pages = flow[-1]
+    if case == "duplicate":
+        pages["Flow"][0]["BranchLogic"]["0"]["0"]["LeftOperand"] = "item1"
+    elif case == "missing":
+        pages["Flow"].pop()
+    elif case == "wrong count":
+        pages["SubSet"] = 3
+    elif case == "alias":
+        flow.append({
+            "Type": "EmbeddedData", "FlowID": "FL_extra",
+            "EmbeddedData": [{"Field": "Item0", "Value": "X", "Type": "Custom"}],
+        })
+    report = import_qsf(data, allocation_scope=None if case == "no scope" else "subset")
+    assert not any(
+        p["kind"] == "block_order" and p["flow_id"] == "FL_pages"
+        for p in report.assignments
+    )
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)
+
+
+def test_guarded_sparse_subset_inside_full_shuffle():
+    data = sparse_subset_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    pages = flow.pop()
+    guard = subset_field_source()["SurveyElements"][-1]["Payload"]["Flow"][-1]["Flow"][0]
+    guard["BranchLogic"]["0"]["0"]["RightOperand"] = "B"
+    sibling = guard["Flow"][0]
+    guard["Flow"] = [pages]
+    flow.append(randomizer([guard, sibling], "FL_outer", SubSet=2))
+    report = import_qsf(data, allocation_scope="subset")
+    assert {p["flow_id"] for p in report.assignments if p["kind"] == "block_order"} == {
+        "FL_outer", "FL_pages"
+    }
+    for result in run(report.survey, ["first", "second"]):
+        shown = [key for key, answer in result.answer.items() if key.endswith("_B") and answer]
+        assert len(shown) == (2 if result.answer["qsf_item0"] == "B" else 0)
 
 
 @pytest.mark.parametrize(

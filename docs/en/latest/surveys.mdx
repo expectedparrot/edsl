@@ -127,8 +127,13 @@ who enter a branch are allocated there; the report records its `eligibility`.
 For group presentation, each balanced allocation occupies a background compute group before its alternatives. A page timer belongs to the source page inside the selected block. Deployment requires a Humanize runner that executes grouped shared-state steps.
 The QSF branch structure supplies the strata, with no additional trait list.
 Unmatched answers do not allocate, and overlapping branches remain overlapping.
-Unsupported predicates, balanced subsets, and randomizers with branch/randomizer
-alternatives still require review. Retry identity is per randomizer; changed
+
+For a balanced draw of two out of four topics, each alternative can set its
+own embedded field to "1". Unselected fields retain an earlier literal default
+or stay blank when the draw is the only writer. Check `blank_defaults` in the
+`balanced_subset_writes` assignment. A second draw can shuffle the two matching
+follow-ups when the importer proves exactly two are eligible for every selection.
+Overlapping writes and variable eligibility counts require review. Retry identity is per randomizer; changed
 blocking answers can enter a different ledger. See the importer's [counting and persistence contract](https://github.com/expectedparrot/edsl/blob/main/edsl/interop/qsf/README.md#balanced-one-of-n-blocks-through-shared-state).
 
 `native_gap` identifies a verified limitation of the native question type. `import_review` covers source features that need translation or verification. For exact-count rank items, `report.rankings[name].decode(cells)` converts a mapping of source choice IDs to rank strings into an ordered list of EDSL labels. `encode(answer)` maps the labels back to source IDs, including blank cells. The report holds this source mapping separately from the saved EDSL survey.

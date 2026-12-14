@@ -53,7 +53,11 @@ independent ledgers. Only reached branches allocate; the report records their
 may both allocate. Preserve original blocking answers on resume when strata
 must be immutable: retry identity is per randomizer, so changed answers can
 enter a different ledger. A balanced subset of disjoint literal writes can overwrite earlier root defaults.
-The shared-state allocator reserves each selected element once per respondent.
+Check `blank_defaults` in each `balanced_subset_writes` entry. An unselected
+field with no other writer is blank. For a draw of two out of four flags,
+verify two distinct flags are set, only their follow-ups appear and a refresh
+preserves both selections. The shared-state allocator reserves each selected
+element once per respondent.
 A subsequent shuffle of branches can use their field predicates when exactly
 the requested number are eligible for every respondent. Check the import
 report for unresolved predicates and other subset shapes.

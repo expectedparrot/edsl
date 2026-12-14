@@ -671,13 +671,23 @@ field assignments. A missing map or a conflicting target prevents this
 inference. The importer never calls the service.
 
 For a balanced subset of disjoint embedded-field writes, the importer retains
-the preceding literal defaults and calls `balanced_allocator(sample_size=k)`
-at the draw. Each selected element receives one count. The saved allocation
+any preceding root literal defaults and calls `balanced_allocator(sample_size=k)`
+at the draw. If the draw is the only writer, an unselected field is blank.
+The `balanced_subset_writes` entry lists these fields in `blank_defaults`.
+Conflicting writers or case aliases require review. Each selected element receives one count. The saved allocation
 question lists its zero-based arm IDs between vertical bars (for example,
 `|2|0|`). A following draw can shuffle guarded blocks when the known field
 values prove that its requested count equals the number of eligible branches
 for every respondent. Each eligible branch then appears once, with its blocks
 and page timers kept together.
+
+For example, suppose two of four arms set a different flag to "1" and the
+next draw requests two branches, one per flag equal to "1". Although any
+one flag can be blank, exactly two branches are eligible. The importer
+counts matches with all defaults, then checks that choosing any one arm
+changes the count by the same amount. It does this separately for each
+independent subset. A duplicated condition or missing branch that makes
+the total vary prevents this translation.
 
 **Counting contract:** these are reservations made on reaching the randomizer,
 not confirmed browser displays or completed responses. A respondent who stops
