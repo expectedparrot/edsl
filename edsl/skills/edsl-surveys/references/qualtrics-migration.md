@@ -116,6 +116,15 @@ the assigned product when balancing. If groups reuse a question, check
 that the follow-up reads its own visit and that an early exit in an
 unselected group cannot end the interview.
 
+For a balanced pick-one draw with different eligibility rules, match
+`data.allocations[].eligible_question` from `ep surveys import-qsf` to
+`data.balanced_allocations[].eligible_question` from `ep surveys show`.
+Inspect that answer in Results. A nonempty list should contain the reserved
+alternative. An empty list should have no reservation. If all alternatives
+share a predicate, check the common gate in `eligibility` instead. To build
+the design from a brief, run
+`ep skills show edsl-shared-state --reference references/eligible-randomizers.md`.
+
 For a uniform draw of several conditional blocks, put one branch around
 each block directly under the randomizer. For example, ask which products
 a respondent has tried and draw up to three of those products for follow-up.
@@ -123,7 +132,7 @@ EDSL evaluates the conditions at entry, uses saved random numbers to sample
 without replacement and permutes the blocks with native block order.
 The `uniform_eligible_subset` receipt identifies the eligible pool and sample.
 If two products qualify, both appear. If none qualify, the survey continues
-past the draw. Balanced sampling from a changing pool still needs review.
+past the draw. Importing a balanced sample of several blocks from a changing pool still needs review.
 
 If the brief says “Evenly Present Elements”, first identify the unit being
 balanced. For nested blocks, inspect both draws in `data.allocations`. For an

@@ -44,6 +44,8 @@ To shuffle choices with repeating labels, use fixed answer keys with `--option-l
 
 To extend an existing answer-order experiment, use `ep surveys set-option-randomization pilot.ep --add --question stall --pin-options '{"stall":["No preference"]}' --output updated.ep`. Check both `questions_to_randomize` and `options_to_pin` in the response. Each interview’s recorded options and prompt establish which label an answer code selected.
 
+To randomize among eligible blocks after a screener, build the list of eligible alternatives before reserving a place. Skip the draw for an empty list. Run `ep skills show edsl-shared-state --reference references/eligible-randomizers.md` for a working example and check `eligible_question` with `ep surveys show`.
+
 For nested randomizers, use `ep surveys set-block-order` once per level. To show two of three blocks, supply all three blocks and add `--sample-size 2` for a uniform draw without replacement. Inspect `data.block_order_parents` in `ep surveys show` to see which block contains each inner draw. For Qualtrics “Evenly Present Elements”, use `ep surveys import-qsf` with `--allocation-scope` for supported block draws. Inspect the allocation rules in `data.allocations` and check actual reservations in Results. Follow the [nested randomizers recipe](references/nested-randomizers.md) to build the survey from a brief and check both paths. For balanced draws from scratch, run `ep skills show edsl-shared-state --reference references/balanced-randomizers.md`.
 
 For [contact list fields](references/contact-inputs.md), build the routing rule with a scenario column. Inspect `data.contact_inputs` when an imported survey reads fields without a Survey Flow declaration.

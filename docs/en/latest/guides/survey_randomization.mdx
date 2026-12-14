@@ -258,6 +258,30 @@ ep skills show edsl-surveys --reference references/field-shuffles.md
 
 For an imported QSF, check `data.field_shuffles` in [the CLI](/en/latest/cli) for the order and the answer names. For a balanced upgrade draw, inspect `data.allocations` and verify that a skipped draw never reserves an upgrade.
 
+## Randomize among eligible blocks after a screener
+
+Suppose shoppers can review only services they used. Ask which services
+they tried. A shopper who tried only pickup must review pickup. Someone
+who tried both pickup and delivery can review either. Someone who tried
+neither goes straight to the closing question.
+
+Use `balanced_allocator(["pickup", "delivery"], with_eligibility=True)` for
+one shared set of reservation counts. Pass a list of eligible IDs through
+`eligible=pool.answer` when allocating. Skip the allocation when the list
+is empty. Drawing first and hiding ineligible blocks later can leave a
+qualified shopper without a question.
+
+Run the example below to build and reopen the survey. The rehearsal covers
+all four responses and checks the question each shopper saw.
+
+```bash
+ep skills show edsl-shared-state --reference references/eligible-randomizers.md
+```
+
+In `ep surveys show`, inspect `data.balanced_allocations[].eligible_question`.
+For an imported QSF, match it to the pool in the allocation report. Counts
+advance when a place is reserved. Restricted pools can force unequal totals.
+
 ## Assign exactly half the respondents to each treatment
 
 A treatment schedule maps each assignment unit to a scenario. Here four shoppers evaluate two prices. Shuffle two “free” and two “paid” labels with a seed, save the resulting allocation on the job, and use the shopper ID to keep that allocation stable across models.

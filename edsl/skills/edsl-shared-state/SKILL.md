@@ -6,6 +6,8 @@ tags: [edsl, shared-state, state-machine]
 
 # EDSL shared state
 
+To randomize among eligible blocks after a screener, build the list of eligible alternatives before reserving a place. Skip the draw for an empty list. Follow the [eligible randomizers example](references/eligible-randomizers.md) and check `eligible_question` with `ep surveys show`.
+
 To balance exposure across respondents with nested randomizers (Qualtrics “Evenly Present Elements”), reserve a sample only on entry to its own section. Counts track reservations, so check actual exposure separately. Inspect the saved assignment separately from the pages served. Use the [balanced nested randomizers example](references/balanced-randomizers.md) to build both draws from a brief and rehearse nine respondents. Inspect `data.balanced_allocations` with `ep surveys show`. For uniform sampling or QSF import, run `ep skills show edsl-surveys --reference references/nested-randomizers.md`.
 
 Use shared state when multiple interviews need to read or update durable, typed

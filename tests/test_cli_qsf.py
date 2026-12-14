@@ -621,3 +621,21 @@ def test_contact_inputs_visible_in_cli_and_require_review(tmp_path):
     assert summary["requires_review"]
     strict, _ = invoke(path, tmp_path / "review.ep", "--strict")
     assert strict.exit_code != 0
+
+
+def test_saved_eligible_pool_matches_strict_import_report(tmp_path):
+    from tests.surveys.test_qsf_stratified_allocation import eligible_source
+
+    data = eligible_source()
+    qsf = tmp_path / "eligible.qsf"
+    qsf.write_text(json.dumps(data))
+    saved = tmp_path / "eligible.ep"
+    result, envelope = invoke(qsf, saved, "--allocation-scope", "services", "--strict")
+    assert result.exit_code == 0, result.output
+    (plan,) = envelope["data"]["allocations"]
+    shown = CliRunner().invoke(app, ["surveys", "show", str(saved)])
+    assert shown.exit_code == 0, shown.output
+    (reservation,) = json.loads(shown.output)["data"]["balanced_allocations"]
+    assert reservation["with_eligibility"] is True
+    assert reservation["eligible_question"] == plan["eligible_question"]
+    assert reservation["question"] == plan["question"]

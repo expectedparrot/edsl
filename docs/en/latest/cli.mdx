@@ -283,11 +283,15 @@ case where products is absent. Check Results separately for exposure.
 When counts must balance across respondents, use the shared-state recipe
 to construct the survey in Python. Verify each allocator's sample size
 and state ID in `data.balanced_allocations` from `ep surveys show`.
-These recipes include complete examples and checks.
+For screening, `with_eligibility` indicates a filtered pool. When a prior
+answer supplies the list, `eligible_question` names that question. Compare
+the list and assignment in Results for each respondent. Literal pools have
+no source question. These recipes include complete examples and checks.
 
 ```bash
 ep skills show edsl-surveys --reference references/nested-randomizers.md
 ep skills show edsl-shared-state --reference references/balanced-randomizers.md
+ep skills show edsl-shared-state --reference references/eligible-randomizers.md
 ```
 
 ### Import a Qualtrics QSF

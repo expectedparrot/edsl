@@ -973,8 +973,9 @@ def register(surveys_group: click.Group) -> None:
 
         For nested draws, block_order_parents maps inner orders to their
         enclosing blocks. Inspect question_order for sampling and presentation
-        and balanced_allocations for built-in shared-state reservations. These
-        describe the saved design. Use Results for respondent assignments.
+        and balanced_allocations for built-in shared-state reservations.
+        For a draw filtered by a question answer, eligible_question names
+        the source of the candidate list. Use Results for actual assignments.
 
         \b
         Examples:
@@ -1477,6 +1478,7 @@ def _load_survey(path: str, *, preview=False):
 def _balanced_allocations(survey):
     """Describe built-in reservations without exposing seeds or participant data."""
     from edsl.sharedstate import balanced_allocator
+    from edsl.sharedstate.refs import AnswerRef
 
     for question, writes in survey._state_before_writes.items():
         for write in writes:
@@ -1504,6 +1506,9 @@ def _balanced_allocations(survey):
                 "sample_size": config.get("sample_size", 1),
                 "with_eligibility": eligible,
             }
+            pool = write.inputs.get("eligible")
+            if isinstance(pool, AnswerRef):
+                step["eligible_question"] = pool.question_name
             if "rounds" in config:
                 round_id = write.inputs.get("round_id")
                 if isinstance(round_id, str):

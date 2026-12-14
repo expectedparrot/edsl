@@ -576,3 +576,31 @@ def test_contact_input_recipe_builds_both_routes(tmp_path):
             assert value == row.get("site", "")
             next_item = job.survey.next_question("feedback", {"site_code": value})
             assert (getattr(next_item, "question_name", None) == "detail") == (value == "east")
+
+
+def test_eligible_randomizer_recipe_reopens_and_runs_all_screening_paths(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    search = runner.invoke(skills_command, ["search", "randomize among eligible blocks", "--snippets"])
+    assert search.exit_code == 0, search.output
+    matches = {item["name"] for item in json.loads(search.output)["data"]["results"]}
+    assert {"edsl-surveys", "edsl-shared-state"} <= matches
+    ref = runner.invoke(skills_command, [
+        "show", "edsl-shared-state", "--reference", "references/eligible-randomizers.md",
+    ])
+    assert ref.exit_code == 0, ref.output
+    content = json.loads(ref.output)["data"]["files"][0]["content"]
+    build, rehearse = re.findall(r"```python\n(.*?)\n```", content, re.DOTALL)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("build.py").write_text(build)
+        Path("rehearse.py").write_text(rehearse)
+        runpy.run_path("build.py")
+        shown = runner.invoke(app, ["surveys", "show", "services.ep"])
+        assert shown.exit_code == 0, shown.output
+        draw, = json.loads(shown.output)["data"]["balanced_allocations"]
+        assert draw["question"] == "assigned" and draw["with_eligibility"]
+        assert draw["eligible_question"] == "pool"
+        runpy.run_path("rehearse.py")

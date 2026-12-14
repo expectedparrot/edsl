@@ -905,9 +905,7 @@ def test_balanced_draw_filters_branch_alternatives_before_allocating(
     assert len(seen) == 2
 
 
-def test_distinct_branch_predicates_generate_eligible_pool_and_skip_empty_draw(
-    tmp_path,
-):
+def eligible_source():
     data = source()
     root = data["SurveyElements"][-1]["Payload"]
     intro, first, *_, end = root["Flow"]
@@ -917,6 +915,14 @@ def test_distinct_branch_predicates_generate_eligible_pool_and_skip_empty_draw(
         for i, block in enumerate(draw["Flow"], 1)
     ]
     root["Flow"] = [intro, draw, end]
+    return data
+
+
+def test_distinct_branch_predicates_generate_eligible_pool_and_skip_empty_draw(
+    tmp_path,
+):
+    data = eligible_source()
+    draw = data["SurveyElements"][-1]["Payload"]["Flow"][1]
     report = import_qsf(data, allocation_scope="eligible")
     (plan,) = report.assignments
     assert not report.diagnostics
