@@ -571,7 +571,48 @@ def compact_question_layout(block, mode, layout):
     }
 
 
-def question_layout(block, raw_questions=None, *, allow_balanced=False):
+def live_question_slots(block, layout, reserved_ids):
+    """Restrict a single contiguous permutation to its surviving members."""
+    if (
+        reserved_ids is None or str(layout.get("QuestionsPerPage")) != "0"
+        or layout.get("Undisplayed") or layout.get("RandomSubSet")
+        or layout.get("TotalRandSubset") not in (None, "", 0, "0")
+        or any(e.kind != "question" for e in block.elements)
+    ):
+        return layout
+    pool = position_list(layout.get("RandomizeAll"))
+    slots = position_list(layout.get("FixedOrder"))
+    if not isinstance(pool, list) or not isinstance(slots, list):
+        return layout
+    marker = "{~Randomized~}"
+    ids = [e.question_id for e in block.elements]
+    count = slots.count(marker)
+    if (
+        len(slots) <= len(ids) or not pool or count < len(pool)
+        or not all(isinstance(x, str) and x for x in slots + pool)
+        or len(set(pool)) != len(pool)
+    ):
+        return layout
+    start = slots.index(marker)
+    fixed = [s for s in slots if s != marker]
+    live = [qid for qid in pool if qid in ids]
+    removed = set(pool) - set(live)
+    if (
+        slots[start:start + count] != [marker] * count
+        or len(live) < 2 or set(ids) != set(live + fixed)
+        or len(live) + len(fixed) != len(ids) or len(set(ids)) != len(ids)
+        or removed & reserved_ids
+        or any(not (qid.startswith("QID") and qid[3:].isascii() and qid[3:].isdigit())
+               for qid in removed)
+    ):
+        return layout
+    return {
+        **layout, "RandomizeAll": live,
+        "FixedOrder": slots[:start] + [marker] * len(live) + slots[start + count:],
+    }
+
+
+def question_layout(block, raw_questions=None, *, allow_balanced=False, reserved_ids=None):
     """Return the execution block and any native draw needed for its question order."""
     options = block.raw.get("Options") or {}
     if options.get("RandomizeQuestions") in (None, False, "false", "None"):
@@ -596,6 +637,8 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False):
     }
     if not isinstance(advanced, dict) or set(advanced) - fields:
         raise ValueError("unrecognized advanced randomization layout")
+    if mode == "Advanced":
+        advanced = live_question_slots(block, advanced, reserved_ids)
     balanced = evenly is True or evenly == "true"
     # With exactly one subset slot the entire bank yields a single visible
     # question. A page size of one therefore also fits the balanced page

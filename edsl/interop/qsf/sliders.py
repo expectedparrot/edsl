@@ -28,7 +28,7 @@ def slider_row_pool(q, raw):
     """Return the row IDs that may trade slots in this expanded question."""
     if (
         raw.get("Selector") not in ("HSLIDER", "HBAR")
-        or len(q.choices) < 2
+        or not q.choices
         or not isinstance(raw.get("Randomization"), dict)
         or raw["Randomization"].get("Type") not in ("All", "Advanced")
     ):
@@ -106,6 +106,8 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
         result, styles = {}, {}
         for choice, item in zip(question.choices, items):
             fmt = base.copy()
+            if len(items) == 1 and not display(question.raw_text) and not display(choice.text):
+                fmt["show_prompt"] = False
             if positions is not None:
                 start = Decimal(str(positions[choice.id]))
                 position = low + (high - low) * start

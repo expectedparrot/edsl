@@ -628,12 +628,17 @@ class _Compiler:
                 )
         self.block_placements = _block_placements(parsed)
         self.question_placements = Counter()
+        trash_ids, retained_ids = set(), set()
         for block in parsed.blocks:
+            in_trash = block.type == "trash" and not self.block_placements.get(block.id)
             for element in block.elements:
                 if element.kind == "question":
                     self.question_placements[
                         element.question_id
                     ] += self.block_placements.get(block.id, 0)
+                    (trash_ids if in_trash else retained_ids).add(element.question_id)
+        # A reference to an unused definition or another block is ambiguous.
+        self.reserved_question_ids = (set(self.raw) - trash_ids) | retained_ids
         self.loop_aliases = {}
         self.loop_positions = {}
         self.loop_answers = {}
@@ -4309,6 +4314,7 @@ class _Compiler:
                 self.raw,
                 allow_balanced=bool(self.allocation_scope)
                 and self.block_placements[block.id] == 1,
+                reserved_ids=self.reserved_question_ids,
             )
         except ValueError as exc:
             self.report(block.id, "RandomizeQuestions", str(exc))

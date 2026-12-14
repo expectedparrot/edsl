@@ -62,6 +62,16 @@ A subsequent shuffle of branches can use their field predicates when exactly
 the requested number are eligible for every respondent. Check the import
 report for unresolved predicates and other subset shapes.
 
+## Verify nested shuffles and standalone sliders
+
+For an advanced shuffle inside a shuffled block, replay several order seeds
+after reloading the survey. Check that fixed questions keep their positions
+within the page and each live candidate appears once. Deleted placeholders
+can remain in the export. Investigate any reference to another live block.
+For a single slider with blank source labels, inspect `format.show_prompt`.
+When false, the range is the screen reader label and model prompt. Verify the
+surrounding stimulus, scale captions and initial position in group mode.
+
 ## Verify country screening
 
 If `report.country_code_field` is set, keep the Humanize schema and check the Coopr country provider before collecting responses. Replay the branch with the expected two-letter code, another code and a blank value in that scenario field. Check both the first page and resume. Unknown country data should never trigger a foreign-country exclusion by itself. Review region maps and untranslated names separately.

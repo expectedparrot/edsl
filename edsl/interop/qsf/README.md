@@ -507,6 +507,21 @@ exactly once across the fixed positions and candidate list. Timers cannot
 be candidates. A timer alone on a fixed page keeps that page before or
 after the sample, regardless of which candidate is drawn.
 
+A one-page full shuffle can contain slots left over after deletions. EDSL
+shortens one contiguous run of shuffle slots when the surviving pool and
+fixed items cover every question exactly once. An extra pool ID must be
+absent from the export or belong exclusively to inactive Trash. A reference
+to another live block, a missing live member, or a split pool requires review.
+The original block stays in the report.
+
+A full slider row shuffle can likewise retain surplus slots. EDSL checks
+the live rows against both the authored order and the shuffle pool. A lone
+remaining row stays in place. When its stem and row label contain only
+spacing, the numerical question uses its range as an accessible label.
+Humanize sets `format.show_prompt` to `false` to keep the visible prompt
+blank while preserving the slider captions. Check the preceding stimulus
+and supply relevant context to model respondents.
+
 For one question per page, a narrowly defined `Advanced` layout also maps to native APIs:
 the entire block must belong to one `RandomizeAll` or `RandomSubSet` pool,
 `FixedOrder` must consist solely of the matching random placeholders, and

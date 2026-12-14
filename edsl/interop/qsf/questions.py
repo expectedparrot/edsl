@@ -348,6 +348,15 @@ def profile_cells(q, raw, row_names):
     return cells
 
 
+def _blank_slider_text(value):
+    # The editor commonly wraps an intentional nonbreaking space in a
+    # paragraph or font-size span. Do not infer a label for missing content.
+    return isinstance(value, str) and bool(value) and bool(re.fullmatch(
+        r'(?:\s|</?p>|</?span>|<span style="font-size: ?[0-9]+px;?">)+',
+        unescape(value), re.I,
+    ))
+
+
 def convert_item(
     q, raw, name, notes, *, option_sample_size=None, archived=False, message_css=None, message_prompts=None
 ):
@@ -536,6 +545,16 @@ def convert_item(
             key = name if len(q.choices) == 1 else f"{name}_{c.id}"
             if sliders:
                 config = raw["Configuration"]
+                if (
+                    not text and len(q.choices) == 1
+                    and raw.get("Selector") in ("HSLIDER", "HBAR")
+                    and _blank_slider_text(q.raw_text) and _blank_slider_text(c.text)
+                ):
+                    # A standalone scale can follow a separate stimulus. Give
+                    # the model and screen readers a label without adding a
+                    # new visible instruction to the human survey.
+                    text = f"Select a value from {config['CSSliderMin']} to {config['CSSliderMax']}."
+                    notes.append("Unlabelled slider uses its range as an accessible prompt")
                 result.append(
                     QuestionNumerical(
                         question_name=key,

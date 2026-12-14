@@ -1517,6 +1517,7 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
     initial_position: Optional[float] = None
     default_value: Optional[float] = Field(default=None, allow_inf_nan=False)
     show_value: bool = True
+    show_prompt: bool = True
     grid_intervals: int = Field(default=0, ge=0)
     center_labels: bool = False
     labels: list[Union[str, list[Union[str, PromptElement]]]] = Field(default_factory=list)

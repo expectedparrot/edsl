@@ -1695,3 +1695,61 @@ def test_nps_export_note_preserves_randomization(sample):
     assert report.questions[0]["notes"]
     orders = {tuple(survey.draw_question_plan(order_seed=i)["order"]) for i in range(64)}
     assert len(orders) == (2 if sample else 6)
+
+
+def deleted_slot_source():
+    data = instrument([["intro", "a", "b", "end"], ["other"]])
+    options = set_options(data, ["a", "b", "99"])
+    options["Randomization"]["Advanced"].update(
+        FixedOrder=["QIDintro", *(["{~Randomized~}"] * 4), "QIDend"],
+        QuestionsPerPage=0, TotalRandSubset=0,
+    )
+    shuffle(data)
+    return data
+
+
+@pytest.mark.parametrize("trash", [False, True])
+def test_contiguous_one_page_draw_drops_only_deleted_slots(trash):
+    source = deleted_slot_source()
+    if trash:
+        deleted = instrument([["99"]])["SurveyElements"][0]
+        source["SurveyElements"].insert(0, deleted)
+        source["SurveyElements"][-2]["Payload"].append({
+            "ID": "BL_trash", "Type": "Trash",
+            "BlockElements": [{"Type": "Question", "QuestionID": "QID99"}],
+        })
+    before = deepcopy(source)
+    report = import_qsf(source)
+    assert not report.diagnostics
+    assert source == before
+    survey = Survey.from_dict(report.survey.to_dict())
+    seen = set()
+    for seed in range(48):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        start = order.index("intro")
+        assert order[start + 3] == "end"
+        assert set(order[start + 1:start + 3]) == {"a", "b"}
+        assert order.index("other") in (0, 4)
+        seen.add(tuple(order))
+    assert len(seen) == 4
+
+
+@pytest.mark.parametrize("case", ["split", "missing", "elsewhere", "duplicate", "pages", "unused"])
+def test_ambiguous_extra_slots_require_review(case):
+    source = deleted_slot_source()
+    layout = source["SurveyElements"][-2]["Payload"][0]["Options"]["Randomization"]["Advanced"]
+    if case == "split":
+        layout["FixedOrder"][0], layout["FixedOrder"][1] = layout["FixedOrder"][1], "QIDintro"
+    elif case == "missing":
+        layout["RandomizeAll"].remove("QIDb")
+    elif case == "elsewhere":
+        layout["RandomizeAll"][-1] = "QIDother"
+    elif case == "duplicate":
+        layout["RandomizeAll"][-1] = "QIDa"
+    elif case == "pages":
+        layout["QuestionsPerPage"] = 3
+    else:
+        source["SurveyElements"].insert(0, instrument([["99"]])["SurveyElements"][0])
+    report = import_qsf(source)
+    assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
+    assert not report.survey.question_order["blocks"]

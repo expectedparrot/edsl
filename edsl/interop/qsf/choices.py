@@ -179,7 +179,7 @@ def static_row_layout(q, raw, *, allow_write_in=False):
     # IDs in an all-random layout. Restrict the permutation to the live rows
     # only when the definitions, authored order and pool agree on every row.
     if (
-        raw.get("QuestionType") == "Matrix" and not pinned and not hidden
+        raw.get("QuestionType") in ("Matrix", "Slider") and not pinned and not hidden
         and len(slots) > len(ids) and len(slots) >= len(pool)
         and len(pool) == len(set(pool))
         and all(cid.isascii() and cid.isdecimal() for cid in pool)

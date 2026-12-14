@@ -103,3 +103,33 @@ def test_multi_row_question_moves_as_a_unit_inside_shuffled_blocks(size, row_shu
         assert len(permutations) == 6
     else:
         assert permutations == {tuple(rows)}
+
+
+@pytest.mark.parametrize("blank", ["&nbsp;", "&nbsp", '<p><span style="font-size: 22px;">&nbsp;</span></p>'])
+def test_single_unlabelled_row_survives_deleted_slider_slots(blank):
+    data = slider_source({"Type": "Advanced", "Advanced": {
+        "FixedOrder": ["{~Randomized~}"] * 2,
+        "RandomizeAll": ["1", "2"],
+    }})
+    source = data["SurveyElements"][1]["Payload"]
+    source.update(QuestionText=blank, Choices={"1": {"Display": "&nbsp;"}}, ChoiceOrder=[1])
+    source["Configuration"]["SliderStartPositions"] = {"1": 0.25}
+    report = import_qsf(data)
+    assert not any(d.feature == "Randomization" for d in report.diagnostics)
+    assert not report.assignments
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert survey["rating"].question_text == "Select a value from 0 to 100."
+    fmt = report.humanize_schema["questions"]["rating"]["format"]
+    assert fmt["show_prompt"] is False
+    assert fmt["initial_position"] == 25
+    assert "default_value" not in fmt
+
+
+def test_surplus_slider_slots_cannot_discard_a_live_row():
+    data = slider_source({"Type": "Advanced", "Advanced": {
+        "FixedOrder": ["{~Randomized~}"] * 4,
+        "RandomizeAll": ["1", "2", "4"],
+    }})
+    report = import_qsf(data)
+    assert any(d.feature == "Randomization" for d in report.diagnostics)
+    assert not report.assignments
