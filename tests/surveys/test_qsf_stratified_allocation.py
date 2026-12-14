@@ -688,6 +688,9 @@ def test_assignment_alone_cannot_prove_ambiguous_exposure(variant):
     elif variant == "choice":
         test["ChoiceLocator"] = "q://QIDmarker/DisplayableChoice/1"
     result = import_qsf(data, allocation_scope="display")
+    if variant == "repeat":
+        assert_repeated_message_exposure(result)
+        return
     if variant in ("earlier_skip", "sample", "display_logic"):
         # The allocation alone cannot prove exposure. An acknowledgement
         # after the actual skip or sample does, even after a reload.
@@ -1203,6 +1206,20 @@ def test_displayed_control_is_independent_of_its_answer(tmp_path, even, control)
                for d in result.diagnostics)
 
 
+def assert_repeated_message_exposure(report):
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    saved = Survey.from_dict(report.survey.to_dict())
+    copies = [row["edsl_names"][0] for row in report.questions if row["qid"] == "QIDmarker"]
+    assert len(set(copies)) == 2
+    for seen in ([], copies[:1], copies[1:], copies):
+        answers = {name + ".answer": "continued" for name in seen}
+        for name in ("shown", "hidden"):
+            skipped = saved.rule_collection.skip_question_before_running(
+                saved.question_names.index(name), answers
+            )
+            assert skipped == ((name == "shown") != bool(seen))
+
+
 def test_later_reuse_does_not_erase_earlier_exposure():
     data = display_source(True)
     flow = data["SurveyElements"][-1]["Payload"]["Flow"]
@@ -1218,7 +1235,7 @@ def test_later_reuse_does_not_erase_earlier_exposure():
         assert [n for n in route if n in ("shown", "hidden")] == [expected]
     flow.insert(1, flow.pop())
     report = import_qsf(data, allocation_scope="display")
-    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+    assert_repeated_message_exposure(report)
 
 
 @pytest.mark.parametrize("trailing", [False, True])
