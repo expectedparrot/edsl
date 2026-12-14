@@ -181,6 +181,15 @@ surrounding stimulus, scale captions and initial position in group mode.
 For graphic scales, inspect the exported ticks. An eleven-tick thermometer
 or dial maps to a numerical question from 0 through 10 with whole-number
 responses. Test an untouched optional item, an explicit zero and a ten.
+For [Hot Spot](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/specialty-questions/hot-spot/)
+items with on/off regions, supply the versioned raster in `graphics`. EDSL
+uses a `QuestionCheckBox` with the source selection limits. Coopr overlays
+the polygons on the scenario image and keeps the region names out of the
+visible prompt. Convert a response back to source choice IDs with
+`report.checkboxes[name].encode(answer)["selected"]`. Check the imported
+image and region boundaries at both narrow and wide viewport sizes.
+Like/dislike, defaults, custom validation and ambiguous shapes need review.
+
 For a standalone library graphic with a formatted caption, supply the raster
 as a `FileStore` keyed by the image ID and version, for example
 `graphics={("IM_abc", "2"): image}`. Keep the returned ScenarioList and Humanize

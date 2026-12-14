@@ -715,6 +715,31 @@ Ensure your humanize schema matches the parameters above for each question type 
 
 Run `ep humanize schema validate --survey survey.ep --schema web.json` and read the JSON `warnings`. A slider can be configured correctly yet offer values outside the saved numerical question’s answer bounds. Each warning names the question and a selectable value to check. For example, a slider from 0 to 52 by fives offers 50, which a question capped at 45 rejects. A narrower slider can be intentional. The check uses fixed answer bounds and also runs during local schema creation.
 
+### Select regions of an image
+
+Use a checkbox for named areas and `QuestionImageClick` for free coordinates.
+For a checkbox named `areas` with options `["West", "East"]`, end the prompt in
+`![]({{ scenario.map }})` and supply the image as a scenario file. A Humanize
+schema for two adjacent triangles on a 200 by 100 canvas looks like this.
+
+```python
+schema = {"questions": {"areas": {
+    "select_all": None,
+    "hot_spot": {
+        "width": 200, "height": 100, "show_outlines": True,
+        "regions": {
+            "West": [[0, 0], [100, 0], [50, 100]],
+            "East": [[100, 0], [200, 0], [150, 100]],
+        },
+    },
+}}}
+```
+
+Each polygon uses image coordinates from the top left. Include exactly
+one polygon per option. With `show_outlines=False`, outlines appear on
+hover, keyboard focus or selection. The response is the usual list of
+selected checkbox values. The question's minimum and maximum still apply.
+
 ### Show a formatted caption above a scenario image
 
 For a `SurveyMessage` ending in `![Map]({{ scenario.map }})`, attach a scenario

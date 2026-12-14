@@ -1,0 +1,112 @@
+"""Map named Qualtrics On/Off regions to a native checkbox and Humanize polygons."""
+
+import re
+
+from ...coop.coop_humanize_schema import HotSpot
+from ...questions import QuestionCheckBox
+from ...scenarios import FileStore
+from .display_graphics import bind_graphic
+from .prompt_content import styled_prompt
+from .questions import display, labels, static_message_text
+
+
+def _coordinate(value, bound):
+    # Resizing a region can export an edge as e.g. -5.3e-15 pixels.
+    if type(value) not in (float, int) or type(bound) is not int or not -1e-9 <= value <= bound + 1e-9:
+        raise ValueError("Hot Spot point outside its image")
+    return min(bound, max(0, value))
+
+
+def _limits(validation, count):
+    if not isinstance(validation, dict) or not isinstance(validation.get("Settings", {}), dict):
+        raise ValueError("Invalid Hot Spot validation")
+    settings = validation.get("Settings") or {}
+    if validation.keys() - {"Settings"} or settings.keys() - {
+        "Type", "MinChoices", "MaxChoices", "ForceResponse", "ForceResponseType", "CustomValidation",
+    }:
+        raise ValueError("Unsupported Hot Spot validation")
+    mode = settings.get("Type")
+    if (
+        mode not in (None, "None", "MinChoices", "MaxChoices", "ChoiceRange")
+        or settings.get("ForceResponse") not in (None, "ON", "OFF")
+        or settings.get("ForceResponseType") not in (None, "ON", "OFF")
+    ):
+        raise ValueError("Custom Hot Spot validation requires review")
+    # Inactive validation editors can leave old ranges and custom logic behind.
+    low = int(str(settings["MinChoices"])) if mode in ("MinChoices", "ChoiceRange") else 0
+    high = int(str(settings["MaxChoices"])) if mode in ("MaxChoices", "ChoiceRange") else count
+    if settings.get("ForceResponse") == "ON":
+        low = max(low, 1)
+    if not 0 <= low <= high <= count or high == 0:
+        raise ValueError("Invalid Hot Spot selection limits")
+    return low, high
+
+
+def hot_spot(q, raw, name, graphics, fields, used, css):
+    if (
+        raw.get("Selector") != "OnOff"
+        or raw.get("Visibility") not in ("AlwaysVisible", "HiddenUntilHover")
+        or raw.get("Answers") != {"1": {"Display": "Off"}, "2": {"Display": "On"}}
+        or any(raw.get(key) for key in (
+            "Language", "QuestionJS", "DefaultChoices", "Randomization", "DynamicChoices",
+            "GradingData", "ChoiceDisplayLogic",
+        ))
+        or not isinstance(raw.get("DataVisibility") or {}, dict)
+        or any((raw.get("DataVisibility") or {}).values())
+        or not isinstance(raw.get("Configuration") or {}, dict)
+        or (raw.get("Configuration") or {}).keys() - {"QuestionDescriptionOption"}
+    ):
+        raise ValueError("Unsupported Hot Spot interaction or settings")
+    graphic = raw.get("GraphicID")
+    if not re.fullmatch(r"IM_[A-Za-z0-9]+", graphic or ""):
+        raise ValueError("Hot Spot requires a source library graphic")
+    key = graphic, str(raw.get("GraphicVersion", ""))
+    image = graphics.get(key, graphics.get(graphic))
+    if not isinstance(image, FileStore) or image.mime_type not in (
+        "image/png", "image/jpeg", "image/gif", "image/webp",
+    ) or not image.base64_string:
+        raise ValueError("Supply the Hot Spot raster in graphics")
+    options = labels(q.choices)
+    by_id = {choice.id: label for choice, label in zip(q.choices, options)}
+    if (
+        not options or set(by_id) != set(raw["Choices"])
+        or list(by_id) != [str(i) for i in raw["ChoiceOrder"]]
+        or any(token in text for text in [q.raw_text, *options] for token in ("${", "{{", "{%", "{#"))
+    ):
+        raise ValueError("Unresolved Hot Spot choices or caption")
+    polygons = {}
+    for region in raw["Regions"]:
+        cid = str(region["ChoiceID"])
+        if (
+            region["Type"] != "Polygon" or not isinstance(region["Shapes"], list) or len(region["Shapes"]) != 1
+            or region["Description"] != raw["Choices"][cid]["Display"]
+            or by_id[cid] in polygons
+        ):
+            raise ValueError("Hot Spot needs one polygon per choice")
+        polygons[by_id[cid]] = [
+            [_coordinate(p["X"], raw["Width"]), _coordinate(p["Y"], raw["Height"])]
+            for p in region["Shapes"][0]
+        ]
+    low, high = _limits(raw.get("Validation") or {}, len(options))
+    rules = {}
+    caption = static_message_text(raw, display(q.raw_text), name, rules)
+    content = None
+    if caption is None:
+        content, rules[name] = styled_prompt(q.raw_text, name)
+        caption = display(q.raw_text)
+    shape = HotSpot(
+        width=raw["Width"], height=raw["Height"], regions=polygons,
+        show_outlines=raw["Visibility"] == "AlwaysVisible", prompt_content=content,
+    )
+    shape.validate_options(options)
+    field = bind_graphic(key, image, fields, used)
+    prompt = (caption + "\n\n" if caption else "") + "![]({{ scenario." + field + " }})"
+    item = QuestionCheckBox(
+        question_name=name, question_text=prompt, question_options=options,
+        min_selections=low, max_selections=high,
+    )
+    css.update(rules)
+    return item, {
+        "hot_spot": shape.model_dump(mode="json", exclude_none=True),
+        "optional": low == 0, "select_all": None,
+    }

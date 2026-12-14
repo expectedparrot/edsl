@@ -872,9 +872,50 @@ class SelectAllControl(HumanizeSchemaBase):
     label: Optional[Literal["Select all"]] = None
 
 
+class PromptElement(HumanizeSchemaBase):
+    """A passive prompt element. Numbered styles are defined in survey custom_css."""
+
+    tag: Literal["p", "div", "span", "br", "strong", "b", "em", "i", "u", "s"]
+    children: list[Union[str, "PromptElement"]] = Field(default_factory=list)
+    lang: Optional[str] = Field(default=None, pattern=r"^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$")
+    style_id: Optional[int] = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def check_line_break(self):
+        if self.tag == "br" and self.children:
+            raise ValueError("A line break cannot contain prompt content.")
+        return self
+
+
+class HotSpot(HumanizeSchemaBase):
+    """Draw one selectable polygon per checkbox option on the final prompt image."""
+
+    width: int = Field(gt=0, strict=True)
+    height: int = Field(gt=0, strict=True)
+    regions: dict[str, list[tuple[float, float]]] = Field(min_length=1)
+    show_outlines: bool = False
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
+
+    @model_validator(mode="after")
+    def check_polygons(self):
+        for name, points in self.regions.items():
+            if not name.strip() or len(set(points)) < 3:
+                raise ValueError("Each hot spot needs a name and three distinct vertices.")
+            if any(not (0 <= x <= self.width and 0 <= y <= self.height) for x, y in points):
+                raise ValueError("Hot spot vertices must fall within the image.")
+            if not sum(x * points[i - 1][1] - y * points[i - 1][0] for i, (x, y) in enumerate(points)):
+                raise ValueError("A hot spot polygon must have nonzero area.")
+        return self
+
+    def validate_options(self, options):
+        if not isinstance(options, list) or len(options) != len(self.regions) or set(options) != set(self.regions):
+            raise ValueError("Hot spot regions must match the checkbox options exactly.")
+
+
 class CheckboxHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the checkbox question type."""
 
+    hot_spot: Optional[HotSpot] = None
     time_limit: Optional[TimeLimit] = None
     # The Select all box beneath the options; None removes it. Present by
     # default, because that is what every checkbox question rendered before this
@@ -949,21 +990,6 @@ class ComputeHumanizeSchema(QuestionHumanizeSchemaBase):
     """
 
     pass
-
-
-class PromptElement(HumanizeSchemaBase):
-    """A passive prompt element. Numbered styles are defined in survey custom_css."""
-
-    tag: Literal["p", "div", "span", "br", "strong", "b", "em", "i", "u", "s"]
-    children: list[Union[str, "PromptElement"]] = Field(default_factory=list)
-    lang: Optional[str] = Field(default=None, pattern=r"^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$")
-    style_id: Optional[int] = Field(default=None, gt=0)
-
-    @model_validator(mode="after")
-    def check_line_break(self):
-        if self.tag == "br" and self.children:
-            raise ValueError("A line break cannot contain prompt content.")
-        return self
 
 
 class ImageClickHumanizeSchema(QuestionHumanizeSchemaBase):
@@ -1813,6 +1839,12 @@ def _validate_preselection_targets(
     literal, a typo would otherwise be a silent no-op that previews fine and
     preselects nothing in the field.
     """
+    if isinstance(question_schema, CheckboxHumanizeSchema) and question_schema.hot_spot is not None:
+        try:
+            question_schema.hot_spot.validate_options(question.question_options)
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
+        return
     if isinstance(question_schema, MultipleChoiceHumanizeSchema):
         selected = question_schema.preselected_option
         options = getattr(question, "question_options", None)

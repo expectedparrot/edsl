@@ -32,6 +32,7 @@ from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
 from .display_graphics import graphic_message
 from .heat_maps import heat_map
+from .hot_spots import hot_spot
 from .loops import compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
 from .logic import (
     boolean_expression, constant_display_condition, inactive_question_test, question_exposure,
@@ -365,6 +366,7 @@ class QSFArchivedQuestions:
     group_ranks: dict[str, GroupRankColumns] = field(default_factory=dict)
     group_rank_settings: dict[str, dict] = field(default_factory=dict)
     drill_down_settings: dict[str, dict] = field(default_factory=dict)
+    hot_spot_settings: dict[str, dict] = field(default_factory=dict)
 
     scenario_list: ScenarioList | None = None
     scenario_list_method: str | None = None
@@ -385,7 +387,8 @@ class QSFArchivedQuestions:
             self.preselected_choices,
             self.map_prompts | self.message_prompts,
             self.graphic_captions,
-            self.group_rank_settings | self.drill_down_settings | self.slider_settings | self.matrix_settings,
+            self.group_rank_settings | self.drill_down_settings | self.slider_settings
+            | self.matrix_settings | self.hot_spot_settings,
             self.response_reminders,
         )
 
@@ -436,6 +439,7 @@ class QSFImportResult:
     group_ranks: dict[str, GroupRankColumns] = field(default_factory=dict)
     group_rank_settings: dict[str, dict] = field(default_factory=dict)
     drill_down_settings: dict[str, dict] = field(default_factory=dict)
+    hot_spot_settings: dict[str, dict] = field(default_factory=dict)
 
     @property
     def captcha_ids(self):
@@ -461,7 +465,8 @@ class QSFImportResult:
             self.preselected_choices,
             self.map_prompts | self.message_prompts,
             self.graphic_captions,
-            self.group_rank_settings | self.drill_down_settings | self.slider_settings | self.matrix_settings,
+            self.group_rank_settings | self.drill_down_settings | self.slider_settings
+            | self.matrix_settings | self.hot_spot_settings,
             self.response_reminders,
         )
         if schema is None or any("reason" in record for record in self.page_timers):
@@ -760,6 +765,7 @@ class _Compiler:
         self.group_ranks = {}
         self.group_rank_settings = {}
         self.drill_down_settings = {}
+        self.hot_spot_settings = {}
         self.map_prompts = {}
         self.message_prompts = {}
         self.graphic_captions = set()
@@ -1086,6 +1092,7 @@ class _Compiler:
             group_ranks=self.group_ranks,
             group_rank_settings=self.group_rank_settings,
             drill_down_settings=self.drill_down_settings,
+            hot_spot_settings=self.hot_spot_settings,
             map_prompts=self.map_prompts,
             message_prompts=self.message_prompts,
             graphic_captions=self.graphic_captions,
@@ -1313,6 +1320,7 @@ class _Compiler:
             group_ranks=self.group_ranks,
             group_rank_settings=self.group_rank_settings,
             drill_down_settings=self.drill_down_settings,
+            hot_spot_settings=self.hot_spot_settings,
             map_prompts=self.map_prompts,
             message_prompts=self.message_prompts,
             graphic_captions=self.graphic_captions,
@@ -5631,7 +5639,7 @@ class _Compiler:
                     "Validation",
                     "Additional source rank validation settings require review",
                 )
-        elif raw.get("QuestionType") != "PGR" and q.validation and (
+        elif raw.get("QuestionType") not in ("PGR", "HotSpot") and q.validation and (
             q.validation.force_response
             or (
                 q.validation.type not in (None, "None")
@@ -5774,6 +5782,14 @@ class _Compiler:
                     graphic_captions=self.graphic_captions,
                 )]
                 self.names.update(field for field, _ in self.graphic_fields.values())
+            elif raw.get("QuestionType") == "HotSpot":
+                self.scenario_field_names.update(self.names)
+                item, settings = hot_spot(
+                    q, raw, name, self.graphics, self.graphic_fields, self.scenario_field_names, self.message_css,
+                )
+                self.names.update(field for field, _ in self.graphic_fields.values())
+                self.hot_spot_settings[name] = settings
+                items = [item]
             elif raw.get("QuestionType") == "HeatMap":
                 items = [heat_map(q, raw, name, self.graphics, self.message_css, self.map_prompts)]
             elif raw.get("QuestionType") == "SS":
