@@ -411,6 +411,11 @@ a `state_id`, `machine` and `scope_group` and have different `round_id` values. 
 `data.balanced_allocations` entry from `ep surveys show`. Both commands
 suggest the distinct rounds example.
 
+For balanced topics with a full shuffle inside each, look for the
+`balanced-section-shuffles` guide. Verify the parent skip rule on every
+child question and check that the child block order has no sample limit.
+Additional display rules can still hide individual questions.
+
 When a shared reservation guards every question in a nested uniform
 sample, `ep surveys import-qsf` and `ep surveys show` suggest the mixed
 example. Check the parent assignment in `data.balanced_allocations` and
@@ -429,6 +434,7 @@ ep skills show edsl-surveys --reference references/group-rank.md
 ep skills show edsl-surveys --reference references/conditional-matrix-rows.md
 ep skills show edsl-surveys --reference references/nested-randomizers.md
 ep skills show edsl-shared-state --reference references/balanced-randomizers.md
+ep skills show edsl-shared-state --reference references/balanced-section-shuffles.md
 ep skills show edsl-shared-state --reference references/mixed-nested-draws.md
 ep skills show edsl-shared-state --reference references/eligible-randomizers.md
 ep skills show edsl-shared-state --reference references/distinct-rounds.md

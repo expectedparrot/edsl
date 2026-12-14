@@ -22,7 +22,9 @@ When a screener limits the choices and each group needs independent counts, guar
 
 After a screener, list the eligible alternatives before reserving a place. Skip the draw for an empty list. Follow the [eligible randomizers example](references/eligible-randomizers.md) and check `eligible_question` with `ep surveys show`.
 
-When only the outer draw must balance, use the [mixed nested example](references/mixed-nested-draws.md). Reserve topics once, guard every child question by topic and sample items uniformly within the selected topic. Verify counts at each level separately.
+When all items in each assigned topic must appear in random order, use the [balanced topics with shuffled questions example](references/balanced-section-shuffles.md). Set the number of topics on the allocator alone. Check that each topic’s questions stay together.
+
+When only the outer draw must balance and each topic shows a subset of items, use the [mixed nested example](references/mixed-nested-draws.md). Reserve topics once, guard every child question by topic and sample items uniformly within the selected topic. Verify counts at each level separately.
 
 To balance exposure across respondents with nested randomizers (Qualtrics “Evenly Present Elements”), reserve a sample only on entry to its own section. Counts track reservations, so check actual exposure separately. Inspect the saved assignment separately from the pages served. Use the [balanced nested randomizers example](references/balanced-randomizers.md) to build both draws from a brief and rehearse nine respondents. Inspect `data.balanced_allocations` with `ep surveys show`. For uniform sampling or QSF import, run `ep skills show edsl-surveys --reference references/nested-randomizers.md`.
 

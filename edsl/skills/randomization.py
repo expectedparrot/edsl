@@ -13,6 +13,7 @@ _RANDOMIZATION_GUIDES = {
     "nested-randomizers": ("edsl-surveys", "Show two topics and sample drinks only inside the products topic"),
     "randomized-endings": ("edsl-surveys", "Shuffle a stop with two optional sections"),
     "moving-quotas": ("edsl-shared-state", "Keep a quota check with its shuffled section"),
+    "balanced-section-shuffles": ("edsl-shared-state", "Balance topics and shuffle all questions within each topic"),
     "mixed-nested-draws": ("edsl-shared-state", "Balance the outer draw and take a uniform sample inside one section"),
     "balanced-randomizers": ("edsl-shared-state", "Balance both draws across respondents"),
     "distinct-rounds": ("edsl-shared-state", "Draw a different show each round with one balanced and one uniform draw"),
@@ -38,6 +39,7 @@ _GUIDE_TERMS = {
     "nested-randomizers": "nested inner outer subblock block section within inside level choose",
     "randomized-endings": "exit ending termination finish random position",
     "moving-quotas": "quota check gate stop limit full shuffled section",
+    "balanced-section-shuffles": "shuffle order every all item question",
     "mixed-nested-draws": "mixed nested inner outer uniform uniformly independently topic drink product",
     "balanced-randomizers": "balanced evenly present equal exposure allocation",
     "distinct-rounds": "without replacement distinct repeat round unique",
@@ -55,31 +57,45 @@ def _design_terms(query):
     return {query.stem(w) for w in query.keywords - ignored}
 
 
-def _mixed_draw_terms(query, terms):
-    """Recognize a second random sample, keeping random ordering separate."""
-    balance = {query.stem("balance"), query.stem("evenly")}
+def _nested_policy(query, terms):
+    """Find evidence of a second draw or a full shuffle after allocation."""
+    def stems(*words):
+        return set(map(query.stem, words))
+
+    balance = stems("balance", "evenly")
     if not terms & balance:
-        return None
-    if terms.intersection(map(query.stem, ("uniform", "uniformly", "mixed"))):
-        return terms.intersection(map(query.stem, ("evenly", "present")))
-    # Require an outer allocation followed by a sampling verb and an
-    # indication of nesting. A single balanced draw can also be random.
+        return None, set()
     words = [query.stem(w) for w in query.words]
-    outer = set(map(query.stem, ("block", "section", "topic", "outer")))
-    inner = set(map(query.stem, ("within", "inside", "each", "inner", "per")))
-    sampling = set(map(query.stem, ("sample", "select", "choose", "draw", "pick")))
-    for i, word in enumerate(words[:-1]):
-        if (
-            word in {query.stem("randomly"), query.stem("random")}
-            and words[i + 1] in sampling
-            and outer.intersection(words[:i])
-            and inner.intersection(words[i + 2:])
-            and balance.isdisjoint(words[i:])
+    outer = stems("block", "section", "topic", "outer")
+    inner = stems("within", "inside", "each", "inner", "per")
+    sampling = stems("sample", "select", "choose", "draw", "pick")
+    items = stems("item", "question")
+    random = query.stem("random")
+    # Look for a second operation after the outer allocation. "Randomly
+    # select balanced topics within each region" has only one draw.
+    topic = next((i for i, w in enumerate(words) if w in outer), len(words))
+    allocation = max(i for i, w in enumerate(words) if w in balance)
+    child = words[max(topic, allocation) + 1:]
+    context = terms & (balance | outer | inner | items | stems("present"))
+    if (inner | items).intersection(child):
+        pairs = set(zip(child, child[1:]))
+        # Selecting a subset takes priority if the brief also asks for
+        # the chosen questions to be shuffled.
+        verbs = sampling.intersection(child)
+        if any((random, verb) in pairs for verb in verbs) or (
+            verbs and ("at", random) in pairs
         ):
-            return terms.intersection(
-                {word, words[i + 1], *outer, *inner, *balance, query.stem("present")}
-            )
-    return None
+            return "mixed-nested-draws", context | {random} | verbs
+        # 'Selected topic' describes the parent, not another sample.
+        if query.stem("sample") not in child and (
+            query.stem("shuffle") in child or {random, query.stem("order")} <= set(child)
+        ):
+            return "balanced-section-shuffles", context | ({random} & terms)
+    if terms & stems("uniform", "uniformly", "mixed"):
+        return "mixed-nested-draws", terms & stems("evenly", "present")
+    if stems("outer", "inner") <= terms or ("both" in query.words and query.stem("level") in terms):
+        return "balanced-randomizers", terms & stems("outer", "inner", "randomizer", "level", "nested")
+    return None, set()
 
 
 def guides_for_brief(brief):
@@ -95,15 +111,13 @@ def guides_for_brief(brief):
 
     query = _SearchQuery(brief)
     terms = _design_terms(query)
+    policy, policy_terms = _nested_policy(query, terms)
     ranked = []
     for guide in guides:
-        # A mixed design needs evidence of both policies. Otherwise
-        # ordinary nested samples and fully balanced draws are better fits.
-        extra_terms = set()
-        if guide["design"] == "mixed-nested-draws":
-            extra_terms = _mixed_draw_terms(query, terms)
-            if extra_terms is None:
-                continue
+        design = guide["design"]
+        if design in {"mixed-nested-draws", "balanced-section-shuffles"} and design != policy:
+            continue
+        extra_terms = policy_terms if design == policy else set()
         example = guide["brief"]
         words = _words(example + " " + _GUIDE_TERMS[guide["design"]])
         hits = terms.intersection(map(query.stem, words)) | extra_terms

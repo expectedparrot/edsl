@@ -34,6 +34,18 @@ ep skills show edsl-surveys --reference references/nested-randomizers.md
 ep skills show edsl-shared-state --reference references/balanced-randomizers.md
 ```
 
+### Balance topics and shuffle every question inside them
+
+Suppose each shopper gets two of three topics and answers both questions in
+each assigned topic. Use a single allocator with `sample_size=2` for the
+topics. Shuffle the topics and the items inside each topic with separate
+block orders. Omit `sample_size` on all those orders.
+
+Run `ep skills show edsl-shared-state --reference references/balanced-section-shuffles.md`.
+This example checks that the questions in each pair stay together in either
+order. Nine shoppers each answer four items. With six assignments per topic,
+each item should receive six answers if everyone finishes.
+
 ### Balance topics and sample items uniformly
 
 Try a design brief in the CLI and open the returned `show_command`.
@@ -489,6 +501,7 @@ received a reservation and which questions they actually saw.
 | Show two topics and sample drinks only inside the products topic | `ep skills show edsl-surveys --reference references/nested-randomizers.md` |
 | Shuffle a stop with two optional sections | `ep skills show edsl-surveys --reference references/randomized-endings.md` |
 | Keep a quota check with its shuffled section | `ep skills show edsl-shared-state --reference references/moving-quotas.md` |
+| Balance topics and shuffle every question in each | `ep skills show edsl-shared-state --reference references/balanced-section-shuffles.md` |
 | Balance the outer draw and take a uniform sample inside one section | `ep skills show edsl-shared-state --reference references/mixed-nested-draws.md` |
 | Balance both draws across respondents | `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` |
 | [Draw a different show each round](/en/latest/shared-state/balanced-assignment#draw-distinct-items-across-rounds) with one balanced and one uniform draw | `ep skills show edsl-shared-state --reference references/distinct-rounds.md` |

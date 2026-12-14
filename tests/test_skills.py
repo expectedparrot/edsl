@@ -801,7 +801,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 20
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 21
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -821,6 +821,14 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
 
 
 @pytest.mark.parametrize("brief, recipe", [
+    ("Balance topics and shuffle a random sample of questions", "mixed-nested-draws"),
+    ("Balance topics and pick two questions at random", "mixed-nested-draws"),
+    ("Balance topic exposure and sample questions at random per topic", "mixed-nested-draws"),
+    ("Balance sections and within each section randomly sample two items", "mixed-nested-draws"),
+    ("Balance both the outer and inner randomizers", "balanced-randomizers"),
+    ("Balance across topics then shuffle every question in each selected topic", "balanced-section-shuffles"),
+    ("Evenly present blocks and shuffle the questions within each block", "balanced-section-shuffles"),
+    ("Balance topics and randomly order the items inside each topic", "balanced-section-shuffles"),
     ("Balance topics across respondents and randomly sample items within each topic", "mixed-nested-draws"),
     ("Evenly present two of three blocks and randomly select two questions in each", "mixed-nested-draws"),
     ("Loop and merge and follow up when all slider ratings match", "all-loop-ratings"),
@@ -855,6 +863,17 @@ def test_single_balanced_draw_does_not_suggest_uniform_inner_sampling(brief):
     from edsl.skills.randomization import guides_for_brief
 
     assert "mixed-nested-draws" not in {g["design"] for g in guides_for_brief(brief)}
+
+
+@pytest.mark.parametrize("brief", [
+    "Balance each topic across respondents and shuffle topics",
+    "Balance topics and shuffle a random sample of questions",
+    "Balance both the outer and inner randomizers",
+])
+def test_full_shuffle_requires_an_inner_permutation(brief):
+    from edsl.skills.randomization import guides_for_brief
+
+    assert "balanced-section-shuffles" not in {g["design"] for g in guides_for_brief(brief)}
 
 
 def test_unrelated_search_does_not_suggest_randomization():
@@ -902,13 +921,21 @@ def test_all_loop_ratings_recipe_checks_plans_and_served_items(tmp_path):
         runpy.run_path("check.py")
 
 
-def test_mixed_nested_draws_recipe_checks_plans_and_served_items(tmp_path):
+@pytest.mark.parametrize("recipe, filename, children, sample_size", [
+    ("mixed-nested-draws", "mixed.ep", {"items": "products"}, 2),
+    ("balanced-section-shuffles", "shop.ep", {
+        "food_order": "food", "drinks_order": "drinks", "service_order": "service",
+    }, None),
+])
+def test_balanced_parent_recipes_check_plans_and_served_items(
+    tmp_path, recipe, filename, children, sample_size
+):
     import re
     import runpy
     from edsl.__main__ import app
 
     runner = CliRunner()
-    command = "ep skills show edsl-shared-state --reference references/mixed-nested-draws.md"
+    command = f"ep skills show edsl-shared-state --reference references/{recipe}.md"
     response = runner.invoke(app, command.split()[1:])
     assert response.exit_code == 0, response.output
     recipe = json.loads(response.output)["data"]["files"][0]["content"]
@@ -917,13 +944,13 @@ def test_mixed_nested_draws_recipe_checks_plans_and_served_items(tmp_path):
         Path("build.py").write_text(build)
         Path("check.py").write_text(check)
         runpy.run_path("build.py")
-        result = runner.invoke(app, ["surveys", "show", "mixed.ep"])
+        result = runner.invoke(app, ["surveys", "show", filename])
         assert result.exit_code == 0, result.output
         data = json.loads(result.output)["data"]
-        assert command in data["randomization_guides"]
+        assert data["randomization_guides"].count(command) == 1
         assert [a["question"] for a in data["balanced_allocations"]] == ["topics"]
-        assert data["block_order_parents"]["items"]["parent_block"] == "products"
-        assert [d.get("sample_size") for d in data["question_order"]["block_order"]] == [None, 2]
+        assert {k: v["parent_block"] for k, v in data["block_order_parents"].items()} == children
+        assert [d.get("sample_size") for d in data["question_order"]["block_order"]] == [None] + [sample_size] * len(children)
         runpy.run_path("check.py")
 
 

@@ -1678,17 +1678,14 @@ def _has_randomized_ending(survey, allocations):
     )
 
 
-def _has_balanced_parent_sample(survey, allocations):
-    """Suggest a recipe when a reservation guards a nested uniform sample."""
+def _balanced_child_guides(survey, allocations):
+    """Suggest recipes for nested block orders guarded by a reservation."""
     from edsl.surveys.block_order import OrderLayout
 
     order = survey.question_order
-    samples = {
-        draw["name"]: draw["blocks"] for draw in order.get("block_order", ())
-        if draw.get("sample_size") and draw["sample_size"] < len(draw["blocks"])
-    }
-    if not samples or len(order["block_order"]) < 2:
-        return False
+    draws = order.get("block_order", ())
+    if len(draws) < 2:
+        return []
     names = survey.question_names
     parents = OrderLayout(order, names).nested_orders()
     blocks = {block["name"]: block["questions"] for block in order["blocks"]}
@@ -1699,11 +1696,29 @@ def _has_balanced_parent_sample(survey, allocations):
             for i in rule.named_questions_by_index:
                 if 0 <= i < rule.current_q and names[i] in reservations:
                     guarded.setdefault(names[i], set()).add(names[rule.current_q])
-    for sample in samples.keys() & parents.keys():
-        members = {q for block in samples[sample] for q in blocks[block]}
-        if any(members <= targets for targets in guarded.values()):
-            return True
-    return False
+    guides = []
+    for draw in draws:
+        if draw["name"] not in parents:
+            continue
+        members = {q for block in draw["blocks"] for q in blocks[block]}
+        # A reservation inside the enclosing block chooses the child
+        # sample. Only an earlier reservation can choose the parent.
+        parent = blocks[parents[draw["name"]]["parent_block"]]
+        guards = {name for name, targets in guarded.items() if targets & members}
+        if not any(members <= guarded[name] for name in guards.difference(parent)):
+            continue
+        if draw.get("sample_size") and draw["sample_size"] < len(draw["blocks"]):
+            recipe = "mixed-nested-draws"
+        elif not draw.get("allowed_orders") and len(guards) == 1 and not members & reservations:
+            # A second allocator can select only some of the children
+            # even when their order itself is a full permutation.
+            recipe = "balanced-section-shuffles"
+        else:
+            continue
+        command = _guide_command(recipe)
+        if command not in guides:
+            guides.append(command)
+    return guides
 
 
 def _randomization_guides(survey, allocations, *, field_shuffles=()):
@@ -1754,8 +1769,7 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         guides.append(_guide_command("field-shuffles"))
     if allocations:
         guides.append(_guide_command("balanced-randomizers"))
-        if _has_balanced_parent_sample(survey, allocations):
-            guides.append(_guide_command("mixed-nested-draws"))
+        guides.extend(_balanced_child_guides(survey, allocations))
         if any(a.get("with_eligibility") or a.get("eligible_question") for a in allocations):
             guides.append(_guide_command("eligible-randomizers"))
         if any("round_id" in a for a in allocations):
