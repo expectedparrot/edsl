@@ -2328,3 +2328,30 @@ def test_leading_and_trailing_clocks_with_optional_followup_stay_unresolved():
     report = import_qsf(data)
     assert len(report.page_timers) == 2
     assert all("reason" in record for record in report.page_timers)
+
+
+@pytest.mark.parametrize("balanced", [True, False])
+@pytest.mark.parametrize("position", [0, 2, 3])
+def test_sample_preserves_isolated_timer_in_its_fixed_slot(balanced, position):
+    data, block, layout = shuffled_prompts_page()
+    slots = ["QIDintro", "{~SubSet~}", "QIDoutro"]
+    slots.insert(position, "QID3")
+    layout.update(
+        QuestionsPerPage=1,
+        RandomSubSet=layout.pop("RandomizeAll"),
+        TotalRandSubset=1,
+        FixedOrder=slots,
+    )
+    block["Options"]["Randomization"]["EvenPresentation"] = balanced
+    report = import_qsf(data, allocation_scope="timer_sample")
+    (record,) = report.page_timers
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    name = record["standalone_message"]
+    assert record["source_page"] == position + 1
+    plan = next(p for p in report.assignments if "slot_pages" in p)
+    assert plan["slot_pages"][position] == [name]
+    assert set(plan["slot_pages"][slots.index("{~SubSet~}")]) == {"a", "b"}
+    index = survey.question_names.index(name)
+    assert survey.question_groups[timer["page"]["group"]] == (index, index)
+    assert index == position + (2 if position > slots.index("{~SubSet~}") else 0)

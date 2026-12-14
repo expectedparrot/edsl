@@ -489,7 +489,8 @@ earlier fixed pages. Uniform draws use a native random question. Even
 presentation uses a shared-state allocator and requires an allocation scope.
 Only the selected candidate is shown. Each source question must appear
 exactly once across the fixed positions and candidate list. Timers cannot
-be candidates. A timer on its own page still requires review.
+be candidates. A timer alone on a fixed page keeps that page before or
+after the sample, regardless of which candidate is drawn.
 
 For one question per page, a narrowly defined `Advanced` layout also maps to native APIs:
 the entire block must belong to one `RandomizeAll` or `RandomSubSet` pool,

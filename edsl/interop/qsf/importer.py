@@ -4396,7 +4396,10 @@ class _Compiler:
         )
         standalone = set()
         if (
-            fixed_display_pages and not per_page and row_block is None
+            # A positioned sample expands its candidate bank only after
+            # cutting the fixed slots into pages. Timers cannot be candidates.
+            known_placement and (draw is None or positioned_sample)
+            and no_script and not per_page and row_block is None
             and any(self.raw.get(e.question_id, {}).get("QuestionType") == "Timing"
                     for e in block.elements)
         ):
