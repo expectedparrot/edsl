@@ -102,6 +102,8 @@ def import_qsf_command(
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For shuffled field assignments, check data.field_shuffles for the order
     question and the fields each child writes.
+    Check data.missing_library_blocks for placed references without local
+    content. Each entry identifies the block in the source QSF.
     Check data.placement_shuffles for repeated source IDs in a single-page
     shuffle. Each occurrence gets a separate answer name.
     For build and rehearsal examples, run the matching ep skills show
@@ -250,6 +252,9 @@ def import_qsf_command(
             for key, name in a["fields"].items()
         },
         "panel_lookups": [a for a in report.assignments if a.get("kind") == "panel_lookup"],
+        "missing_library_blocks": sorted({
+            d.source_id for d in report.diagnostics if d.feature == "LibraryBlock"
+        }),
         "placement_shuffles": [
             {key: a[key] for key in ("flow_id", "source_id", "source_placements", "questions")}
             for a in report.assignments if "source_placements" in a

@@ -15,6 +15,11 @@ For [data labeling](/en/latest/guides/data_labeling), a survey might ask about e
 
 ## Import a Qualtrics survey file
 
+Check `data.missing_library_blocks` after `ep surveys import-qsf`. These
+source block IDs point to library content absent from the export. Obtain
+a copy with the questions included and check its routes before fielding.
+Never substitute an empty control arm for a missing library block.
+
 For a full single-page shuffle with repeated question IDs, the importer
 keeps each placement as a separate answer. Match `source_placements` and
 `questions` by position in the report's question order assignment. A later

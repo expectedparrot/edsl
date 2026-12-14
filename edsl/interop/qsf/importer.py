@@ -5370,6 +5370,12 @@ class _Compiler:
         if block is None:
             self.report(node.id, "Block", f"unresolved block ID {node.block_id!r}")
             return
+        if block.raw.get("ReferencedBlockID") and not block.elements:
+            self.report(
+                block.id, "LibraryBlock",
+                "Referenced library block has no local questions. Supply its contents before deployment.",
+            )
+            return
         options = block.raw.get("Options") or {}
         if row_block is None and options.get("LoopingOptions") and compile_loop(
             self, node, block, guard, uncertain, arm_guard

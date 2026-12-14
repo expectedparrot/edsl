@@ -677,3 +677,25 @@ def test_repeated_shuffle_reports_ordered_source_to_answer_mapping(tmp_path):
     assert plan["source_placements"] == ["QIDa", "QIDb", "QIDc", "QIDa"]
     assert plan["questions"] == survey.question_names[:-1]
     assert len(set(plan["questions"])) == 4
+
+
+@pytest.mark.parametrize("case", ["reference", "unused", "local", "empty"])
+def test_import_names_only_placed_library_blocks_without_content(tmp_path, case):
+    from tests.surveys.test_qsf_native_randomization import instrument as build
+
+    data = build([["first"], ["second"]])
+    block = data["SurveyElements"][-2]["Payload"][1]
+    if case != "empty":
+        block.update(ReferencedBlockID="BL_private", LibraryID="library")
+    if case != "local":
+        block.pop("BlockElements")
+    if case == "unused":
+        data["SurveyElements"][-1]["Payload"]["Flow"].pop()
+    path = tmp_path / "external.qsf"
+    path.write_text(json.dumps(data))
+    result, envelope = invoke(path, tmp_path / "draft.ep")
+    assert result.exit_code == 0, result.output
+    summary = envelope["data"]
+    assert summary["missing_library_blocks"] == (["BL_1"] if case == "reference" else [])
+    if case == "reference":
+        assert summary["requires_review"]
