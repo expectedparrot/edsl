@@ -6,6 +6,8 @@ tags: [edsl, shared-state, state-machine]
 
 # EDSL shared state
 
+To screen respondents using completed interviews, read after the screener and record at the qualifying exit. See the [completion quota recipe](references/completion-quotas.md) for a saved survey and three rehearsals.
+
 For randomization without repeats across rounds, use one allocator with separate round IDs. The shared history prevents repeats even when some rounds are uniform and others balanced. See [distinct rounds example](references/distinct-rounds.md).
 
 For stratified randomization, balance treatments separately within each group. Put a skip rule on each reservation, carry the selected answer forward and check counts within each group. See the [stratified randomizers example](references/stratified-randomizers.md).

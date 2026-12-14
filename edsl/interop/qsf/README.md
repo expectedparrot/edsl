@@ -113,7 +113,18 @@ at entry, see the EDSL shared-state `survey_quota` example. An abandoned
 reservation in that example still occupies a place.
 
 Inspect `report.quotas` and the import diagnostics. A check without a
-corresponding record question is incomplete. Automatic actions, scheduled
+corresponding record question is incomplete.
+
+For `EndCurrentSurvey` without a quota branch, a supported question condition
+triggers a check after its last required page. For example, if an East
+shopper selects delivery, read the East delivery counter before showing the
+next page. A full counter sends the shopper to a `QuotaMet` ending. By
+default that exit records each match made so far, including overlapping
+`PlaceInAll` quotas. `CountQuotas=No` on that exit suppresses these writes.
+Inspect `checks[].after`, `exit_question`, `exit_records` and the normal
+completion `question`. Restore library messages through `completion_messages`.
+Independent counters must have the same ending options. Keep disjunctions
+on a single page. Checks inside randomized sections, other automatic actions, scheduled
 resets, cross quotas, and groups that choose among multiple matches require
 review. For a simple `Q_TotalDuration < N` screen, Humanize supplies whole
 seconds since the attempt opened, including time away. The survey saves

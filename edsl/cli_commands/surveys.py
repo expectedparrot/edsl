@@ -1495,6 +1495,35 @@ def _load_survey(path: str, *, preview=False):
     return survey
 
 
+def _completion_quotas(survey):
+    """List the saved write anchors for built-in completion counters."""
+    from edsl.sharedstate import completion_quota
+
+    counters = {}
+    for question, writes in survey._state_before_writes.items():
+        for write in writes:
+            if write.command != "record":
+                continue
+            machine = write.definition.machines.get(write.target)
+            if machine is None or machine.name != "CompletionQuota":
+                continue
+            limit = machine.constants.get("limit")
+            if type(limit) is not int or limit < 0:
+                continue
+            if machine.to_dict() != completion_quota(limit).to_dict():
+                continue
+            key = (write.state_id, write.scope, write.target)
+            row = counters.setdefault(key, dict(
+                state_id=write.state_id, scope=write.scope, machine=write.target,
+                limit=limit, record_questions=[],
+            ))
+            row["record_questions"].append(question)
+    return list(counters.values())
+
+
+QUOTA_GUIDE = "ep skills show edsl-shared-state --reference references/completion-quotas.md"
+
+
 def _balanced_allocations(survey):
     """Describe built-in reservations without exposing seeds or participant data."""
     from edsl.sharedstate import balanced_allocator
@@ -1626,6 +1655,8 @@ def _survey_summary(survey, saved: dict | None = None) -> dict:
         if parents:
             data["block_order_parents"] = parents
     if survey._state_before_writes:
+        if quotas := _completion_quotas(survey):
+            data.update(completion_quotas=quotas, quota_guide=QUOTA_GUIDE)
         allocations = list(_balanced_allocations(survey))
         if allocations:
             data["balanced_allocations"] = allocations

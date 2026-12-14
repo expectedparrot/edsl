@@ -58,7 +58,8 @@ def _scenario_attachment(package):
         'Enable shared-state balancing for Qualtrics “Evenly Present Elements” '
         'on supported pick-one and subset draws, including nested blocks. '
         'Supply stable agent.respondent_id values and a persistent backend. '
-        'Counts start at zero and increase on entry. Inspect data.allocations. '
+        'Reservations count on entry. Inspect data.allocations. The same scope '
+        'enables completion quotas starting at zero. Inspect data.completion_quotas. '
         'For grouped arms, match alternatives[].write_branches to '
         'branch_flow_id in the report to audit conditional field values.'
     ),
@@ -293,7 +294,17 @@ def import_qsf_command(
         ],
         "report": {"path": str(report_path), "format": "json"},
     }
-    from .surveys import _randomization_guides
+    from .surveys import QUOTA_GUIDE, _randomization_guides
+
+    if report.quotas:
+        summary["completion_quotas"] = [
+            {key: plan[key] for key in (
+                "quota_id", "action", "machine", "limit", "initial_count", "checks",
+                "exit_records", "exit_question", "question", "excluded_endings",
+            ) if key in plan}
+            for plan in report.quotas
+        ]
+        summary["quota_guide"] = QUOTA_GUIDE
 
     guides = _randomization_guides(
         report.survey, summary["allocations"], field_shuffles=summary["field_shuffles"]

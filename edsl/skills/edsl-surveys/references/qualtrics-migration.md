@@ -521,6 +521,8 @@ If `report.country_code_field` is set, keep the Humanize schema and check the Co
 
 ## Verify Loop & Merge and completion quotas
 
+For automatic quota exits, check `EndCurrentSurvey` even when Survey Flow has no explicit branch. Supply `--allocation-scope`, inspect `data.completion_quotas` and run `ep skills show edsl-shared-state --reference references/completion-quotas.md`. Verify the correct last submitted page, the full-counter stop and whether over-quota completions should increment the count.
+
 - For each `loop_rows` assignment, compare source row IDs and fields with the expanded prompts. Identify a response by `flow_id`, `block_id`, `loop_row` and `qid`. Use `edsl_names` to find its columns. The export tag and screen position can each repeat. Check both branch orders, current-row rules and page timers after resume. Missing or duplicate placement IDs on a reused block need review.
 - If a later branch or display rule names a row, check `LoopAndMergeLoops` and the row prefix in `LeftOperand` against the same source ID. Test the row first, last and sampled out. Check that another row with the same answer cannot trigger the follow-up. For a sampled loop read `selection_question` when present. Replay after refresh. Keep all-row predicates and ambiguous visits under review.
 - For an “any iteration” selection, try no matches, one early match and one late match. Skip or sample out the matching row and check that it no longer triggers the follow-up. Inside a fixed loop, only answers through the current row count. Inspect copied one-row blocks for stale block IDs and verify the referenced question occurs only there.

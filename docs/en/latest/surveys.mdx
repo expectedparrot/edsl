@@ -590,6 +590,19 @@ Numeric source rows sort by number. Named rows keep their authored order before 
 
 For a supported Qualtrics completion quota, supply `allocation_scope` on import and inspect `report.quotas` and the diagnostics. Reuse the saved survey, scope and storage across respondents. The counter starts at zero. An early branch checks the count, and an eligible completion increments it once per respondent. Two people can pass the last check before either finishes. If a study must reserve a place before the main questions, use [admission quotas](/en/latest/shared-state/survey-quotas). An abandoned reservation still occupies a place.
 
+For an automatic `EndCurrentSurvey` quota, the QSF can define an exit
+without an explicit Survey Flow branch. For example, after the first page
+asks which store someone visited, check whether that store has enough
+completed responses. Once full, matching shoppers receive a `QuotaMet`
+ending. By default that exit increments matching counters.
+`CountQuotas=No` suppresses the exit writes.
+
+Run `ep skills show edsl-shared-state --reference references/completion-quotas.md`
+to build and test this design with counting disabled for over-quota exits.
+For imported surveys, check the terminal recording question as well as
+the early exit in `data.completion_quotas`. Conditions inside a moving block,
+different exit settings among counters, and response deletion require review.
+
 ### Use verified panel data
 
 Suppose a follow-up survey asks participants about a goal they identified

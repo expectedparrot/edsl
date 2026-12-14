@@ -514,6 +514,7 @@ def install_block_skips(
     raw_questions,
     *,
     variable_successor=False,
+    terminal=None,
 ):
     """Install unambiguous jumps. Keep the entire source decision for review on ambiguity."""
     names = survey.question_names
@@ -557,7 +558,7 @@ def install_block_skips(
                 )
                 target = rule.get("SkipToDestination")
                 if target == "ENDOFSURVEY":
-                    destination = EndOfSurvey
+                    destination = terminal or EndOfSurvey
                 elif target == "ENDOFBLOCK":
                     destination = (
                         names[end_index] if end_index < len(names) else EndOfSurvey

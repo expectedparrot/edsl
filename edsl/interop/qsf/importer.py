@@ -72,6 +72,7 @@ from .choices import (
     simple_order,
 )
 from .quotas import QuotaPlan
+from .direct_quotas import direct_quota_plan
 from .rankings import RankColumns, shuffles_all_choices
 from .randomization import (
     block_arm_steps,
@@ -694,7 +695,7 @@ def import_qsf(
 
     ``allocation_scope`` opts into shared-state balanced one-of-N blocks using
     stable ``agent.respondent_id`` traits. Counts start at zero and advance on
-    allocation. The same scope enables simple branching quotas, which count
+    allocation. The same scope enables branching and automatic exit quotas, which count
     qualifying completions independently of allocation. Reuse the saved
     survey identity and backend when resuming. Set ``include_archived_questions``
     to collect native definitions outside the source flow in a separate bank.
@@ -1024,7 +1025,7 @@ class _Compiler:
         root = self.execution_flow
         if root.type != "root":
             self.report(root.id, "Flow", "source flow has no Root wrapper")
-        self.quotas = QuotaPlan.prepare(self) if _uses_quota(root.raw) else None
+        self.quotas = QuotaPlan.prepare(self) if _uses_quota(root.raw) else direct_quota_plan(self)
         for element in self.source.metadata["qsf_misc_elements"]:
             if self.quotas and element.get("Element") in ("QO", "QG"):
                 continue
@@ -1103,6 +1104,7 @@ class _Compiler:
             install_block_skips(
                 survey, block, rows, end, ambiguous, eligibility, skip_audit, self.raw,
                 variable_successor=flow_id in shuffled or revisited,
+                terminal=self.quotas.terminal if self.quotas else None,
             )
             skips.extend(dict(flow_id=flow_id, **skip) for skip in skip_audit)
 

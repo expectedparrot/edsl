@@ -387,6 +387,14 @@ unconditional stop. Look up those IDs in the report's `source.flow` to see
 any nested draws. Use `--include-archived-questions` to inspect unused
 question definitions.
 
+For [completion quotas](/en/latest/surveys#check-when-a-quota-counts), use
+`--allocation-scope` and inspect `data.completion_quotas` in the import
+receipt. For an automatic exit, check the triggering page in `checks[].after`,
+the stop in `exit_question` and early writes in `exit_records`. The final
+write appears in `question`. After saving, `ep surveys show` lists
+`record_questions` by counter. Run the command in `data.quota_guide` to
+rehearse matching and nonmatching paths.
+
 After `ep surveys import-qsf`, inspect `data.in_page_sources`. Each key
 names a live follow-up and its value lists the questions that control it.
 For example, `{"detail":["screen"],"reason":["screen","detail"]}` describes

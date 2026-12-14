@@ -1,4 +1,4 @@
-"""Translate simple ForBranching quotas into ordinary survey state steps."""
+"""Translate branching and automatic screen-out quotas into ordinary survey state steps."""
 
 from dataclasses import dataclass
 
@@ -9,7 +9,7 @@ from .questions import make_name
 from .treatment import initial_literals
 
 
-def _definitions(elements):
+def _definitions(elements, action_type):
     """Accept independent counters only. A group's multiple-match rule matters."""
     counters, groups = {}, []
     for element in elements:
@@ -31,6 +31,11 @@ def _definitions(elements):
             or key in counters
             or element.get("PrimaryAttribute") != key
             or data.keys()
+            - (
+                {"EndSurveyOptions", "OverQuotaAction"}
+                if action_type == "EndCurrentSurvey"
+                else set()
+            )
             - {
                 "ID",
                 "Name",
@@ -44,7 +49,7 @@ def _definitions(elements):
                 "QuotaSchedule",
             }
             or data.get("LogicType") != "Simple"
-            or data.get("QuotaAction") != "ForBranching"
+            or data.get("QuotaAction") != action_type
             or data.get("QuotaRealm", "Survey") != "Survey"
             or data.get("QuotaSchedule") is not None
             or type(data.get("Occurrences")) is not int
@@ -58,7 +63,7 @@ def _definitions(elements):
             "0": {
                 "Type": "If",
                 "0": {
-                    "ActionType": "ForBranching",
+                    "ActionType": action_type,
                     "Type": "Expression",
                     "LogicType": "QuotaAction",
                 },
@@ -98,6 +103,8 @@ class QuotaPlan:
     handles: dict
     audit: dict
     finished: bool = False
+    action_type = "ForBranching"
+    terminal = None
 
     @classmethod
     def prepare(cls, compiler):
@@ -109,11 +116,13 @@ class QuotaPlan:
             or not root.children
         ):
             return None
-        counters = _definitions(compiler.source.metadata["qsf_misc_elements"])
+        counters = _definitions(
+            compiler.source.metadata["qsf_misc_elements"], cls.action_type
+        )
         if not counters:
             return None
-        # This subset has exactly one possible counting exit. Every earlier
-        # ending must explicitly opt out, including screen-outs.
+        # Branch-only plans count at the final exit. Automatic exit plans
+        # also install writes before any reached, countable early ending.
         last = root.children[-1]
         final = last if last.type == "end_survey" else None
         excluded = set()
@@ -129,7 +138,9 @@ class QuotaPlan:
                 and node.raw.get("EndingType") == "Advanced"
             ):
                 excluded.add(node.id)
-            else:
+            elif cls.action_type == "ForBranching" or options.get(
+                "CountQuotas"
+            ) not in (None, "", "Yes"):
                 return None
         handles, audit = {}, {}
         for key, data in counters.items():
