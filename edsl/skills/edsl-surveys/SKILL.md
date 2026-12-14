@@ -56,6 +56,8 @@ For stratified randomization, balance treatments separately within each group. P
 
 To randomize among eligible blocks after a screener, build the list of eligible alternatives before reserving a place. Skip the draw for an empty list. Run `ep skills show edsl-shared-state --reference references/eligible-randomizers.md` for a working example and check `eligible_question` with `ep surveys show`.
 
+For [conditional follow-ups in shuffled blocks](references/shuffled-follow-ups.md), keep each screener and its follow-up in a fixed sequence inside the moving block. Use separate answer keys per visit. Run `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md` to build and test both orders from a brief.
+
 For nested randomizers, use `ep surveys set-block-order` once per level. To show two of three blocks, supply all three blocks and add `--sample-size 2` for a uniform draw without replacement. Inspect `data.block_order_parents` in `ep surveys show` to see which block contains each inner draw. For Qualtrics “Evenly Present Elements”, use `ep surveys import-qsf` with `--allocation-scope` for supported block draws. Inspect the allocation rules in `data.allocations` and check actual reservations in Results. Follow the [nested randomizers recipe](references/nested-randomizers.md) to build the survey from a brief and check both paths. For balanced draws from scratch, run `ep skills show edsl-shared-state --reference references/balanced-randomizers.md`.
 
 For [contact list fields](references/contact-inputs.md), build the routing rule with a scenario column. Inspect `data.contact_inputs` when an imported survey reads fields without a Survey Flow declaration.

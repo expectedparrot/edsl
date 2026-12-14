@@ -508,9 +508,9 @@ def test_text_only_message_with_legacy_input_locator_uses_its_draw_guard(operato
     assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
 
 
-def test_each_shuffled_group_uses_its_own_earlier_block_answers():
+def shuffled_follow_up_source():
     from tests.surveys.test_qsf_native_randomization import instrument, randomizer
-    from tests.surveys.test_qsf_stratified_allocation import branch, exposure_route
+    from tests.surveys.test_qsf_stratified_allocation import branch
 
     data = instrument([["pick"], ["message"], ["follow"], ["other"], ["finish"]])
     elements = data["SurveyElements"]
@@ -534,6 +534,13 @@ def test_each_shuffled_group_uses_its_own_earlier_block_answers():
         section = {"Type": "Group", "FlowID": f"FL_section_{i}", "Flow": [pick, message, follow]}
         orders.append(randomizer([section, other], f"FL_shuffle_{i}"))
     flow[:] = [randomizer(orders, "FL_pick", SubSet=1, EvenPresentation=True), flow[-1]]
+    return data
+
+
+def test_each_shuffled_group_uses_its_own_earlier_block_answers():
+    from tests.surveys.test_qsf_stratified_allocation import exposure_route
+
+    data = shuffled_follow_up_source()
     report = import_qsf(data, allocation_scope="test")
     assert not any(d.feature in ("Randomizer", "DisplayLogic") for d in report.diagnostics)
     survey = Survey.from_dict(report.survey.to_dict())

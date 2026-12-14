@@ -1,0 +1,53 @@
+# Conditional follow-ups in shuffled blocks
+
+## Build from a brief
+
+Ask about bus and train use in random order. After each Yes, ask what
+could be improved about that service. Finish with a general comment.
+
+Keep each screener and its follow-up together. Give each visit its own
+answer keys even when the wording repeats. Shuffle the two blocks and
+preserve the question order inside each one. The skip rule describes
+when to hide a question, so use `!= 'Yes'` for a Yes-only follow-up.
+
+```sh
+ep surveys create --question-type multiple_choice --question-name bus --question-text "Did you take a bus?" --option Yes --option No --output travel.ep
+ep surveys add-question travel.ep --question-type free_text --question-name bus_detail --question-text "What could improve the bus service?"
+ep surveys add-question travel.ep --question-type multiple_choice --question-name train --question-text "Did you take a train?" --option Yes --option No
+ep surveys add-question travel.ep --question-type free_text --question-name train_detail --question-text "What could improve the train service?"
+ep surveys add-question travel.ep --question-type free_text --question-name finish --question-text "Any other comments?"
+ep surveys set-block-order travel.ep --name services --blocks '{"road":["bus","bus_detail"],"rail":["train","train_detail"]}'
+ep surveys add-skip-rule travel.ep --question bus_detail --expression "{{ bus.answer }} != 'Yes'"
+ep surveys add-skip-rule travel.ep --question train_detail --expression "{{ train.answer }} != 'Yes'"
+ep surveys show travel.ep
+```
+
+Check `data.question_order.block_order` and the two skip rules. If the brief
+requires a draw of only one service, use `--sample-size 1` on the same
+order and test only the selected block in each case. For even presentation
+across people see [balanced draws](../../edsl-shared-state/references/balanced-randomizers.md).
+
+## Verify both orders
+
+Save the cases as `paths.json`. Opposite answers catch a rule reading the
+other service's answer. The last two cases check that both follow-ups can
+appear and both can be skipped.
+
+```json
+{"cases":[
+  {"name":"bus first","block_order":{"services":["road","rail"]},"answers":{"bus":"Yes","train":"No"},"expected_path":["bus","bus_detail","train","finish"]},
+  {"name":"train first","block_order":{"services":["rail","road"]},"answers":{"bus":"No","train":"Yes"},"expected_path":["train","train_detail","bus","finish"]},
+  {"name":"both","block_order":{"services":["rail","road"]},"answers":{"bus":"Yes","train":"Yes"},"expected_path":["train","train_detail","bus","bus_detail","finish"]},
+  {"name":"neither","block_order":{"services":["road","rail"]},"answers":{"bus":"No","train":"No"},"expected_path":["bus","train","finish"]}
+]}
+```
+
+```sh
+ep surveys check-paths travel.ep --cases paths.json
+```
+
+Read the JSON status and warnings after each command. For a human survey,
+submit the screener before its follow-up and preview both responses.
+If importing a QSF that reuses a group across arms, match the source
+question to the answer name in each visit. Confirm that switching arms
+cannot make a follow-up read the other arm's answer.

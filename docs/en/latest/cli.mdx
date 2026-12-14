@@ -308,6 +308,12 @@ complete `ep skills show` command with an example you can build and test.
 the report identifies shuffled writes. Keep the report alongside the survey
 because it preserves the original field names and write order.
 
+For conditional follow-ups in shuffled blocks, run
+`ep skills show edsl-surveys --reference references/shuffled-follow-ups.md`.
+The example builds two independent screeners and checks four paths. Both
+`show` and `import-qsf` suggest this guide when a skip rule reads an earlier
+answer inside the same moving block.
+
 Use `ep surveys set-block-order` once per level of a nested sample. Add
 `--sample-size` for a uniform draw without replacement. After saving, run
 `ep surveys show` and check `data.question_order.block_order`. For nested

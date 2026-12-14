@@ -890,6 +890,7 @@ def register(surveys_group: click.Group) -> None:
         when showing every block. For balanced QSF draws, use import-qsf
         with --allocation-scope. For examples built from scratch, see
         ep skills show edsl-surveys --reference references/nested-randomizers.md
+        ep skills show edsl-surveys --reference references/shuffled-follow-ups.md
         and ep skills show edsl-shared-state --reference references/balanced-randomizers.md.
 
         
@@ -1534,11 +1535,37 @@ def _balanced_allocations(survey):
             yield step
 
 
+def _has_block_follow_up(survey, allocations):
+    """Find a skip based on an earlier answer in the same moving block."""
+    order = survey.question_order
+    moving = {name for draw in order["block_order"] for name in draw["blocks"]}
+    scopes = [
+        set(block["questions"])
+        for block in order["blocks"]
+        if block["name"] in moving and len(block["questions"]) > 1
+    ]
+    # A nested reservation also guards downstream questions in its block.
+    # Point those rules to the allocation guides instead.
+    reservations = {a["question"] for a in allocations or ()}
+    names = survey.question_names
+    for rule in _non_default_rules(survey):
+        if not rule.before_rule or rule.current_q not in range(len(names)):
+            continue
+        sources = {
+            names[i] for i in rule.named_questions_by_index if 0 <= i < rule.current_q
+        } - reservations
+        if any(names[rule.current_q] in scope and sources & scope for scope in scopes):
+            return True
+    return False
+
+
 def _randomization_guides(survey, allocations, *, field_shuffles=()):
     """Return runnable help commands for the design features we can identify."""
     guides = []
     if survey.question_order.get("block_order"):
         guides.append("ep skills show edsl-surveys --reference references/nested-randomizers.md")
+        if _has_block_follow_up(survey, allocations):
+            guides.append("ep skills show edsl-surveys --reference references/shuffled-follow-ups.md")
     if any(b.get("fixed_page_slots") for b in survey.question_order["blocks"]):
         guides.append("ep skills show edsl-surveys --reference references/page-slots.md")
     if any(getattr(q, "randomize_items", False) for q in survey.questions):

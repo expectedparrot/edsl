@@ -1107,6 +1107,25 @@ survey.add_skip_rule("b1", "{{ a1.answer }} == 'No'")
 # SurveyError: 'b1' is skipped based on 'a1', but a permitted order can ask 'b1' first.
 ```
 
+To shuffle topics with conditional follow-ups, move each screener together
+with its follow-up. Keep their internal order fixed. For example, given
+questions authored in the order below, ask for details only about services
+the respondent used.
+
+```python
+survey.randomize_block_order("services", {
+    "road": ["bus", "bus_detail"],
+    "rail": ["train", "train_detail"],
+})
+survey.add_skip_rule("bus_detail", "{{ bus.answer }} != 'Yes'")
+survey.add_skip_rule("train_detail", "{{ train.answer }} != 'Yes'")
+```
+
+If the same group appears in two arms, give the second visit separate
+answer names and use those names in its rules. For a complete build and
+four path checks, run
+`ep skills show edsl-surveys --reference references/shuffled-follow-ups.md`.
+
 A skipped question waits only for the questions its condition reads, so skip rules don't limit which orders are possible.
 
 To check routes through a randomized survey, `ep surveys check-paths --cases` accepts `block_order`, `question_order`, or `sampled_questions` on each case. Give `block_order` as a mapping, such as `{"sections": ["B", "A"]}`; a plain list is accepted when the survey has one block order. A case without them must hold in every permitted order, up to 24. Past that, name the order the case is about.

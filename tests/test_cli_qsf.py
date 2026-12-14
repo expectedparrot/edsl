@@ -437,6 +437,23 @@ def test_cli_balanced_stimulus_attaches_graphics_and_reports_fields(tmp_path):
     assert set(summary["allocations"][0]["fields"]) == {"art", "description", "group"}
 
 
+def test_shuffled_follow_up_guide_survives_qsf_import(tmp_path):
+    from tests.surveys.test_qsf_constant_branches import shuffled_follow_up_source
+
+    path = tmp_path / "groups.qsf"
+    path.write_text(json.dumps(shuffled_follow_up_source()))
+    destination = tmp_path / "groups.ep"
+    # The display-only messages require a model context review. Check the draft.
+    result, envelope = invoke(path, destination, "--allocation-scope", "study")
+    assert result.exit_code == 0, result.output
+    assert envelope["data"]["requires_review"]
+    shown = CliRunner().invoke(app, ["surveys", "show", str(destination)])
+    assert shown.exit_code == 0, shown.output
+    guide = "ep skills show edsl-surveys --reference references/shuffled-follow-ups.md"
+    assert guide in envelope["data"]["randomization_guides"]
+    assert guide in json.loads(shown.output)["data"]["randomization_guides"]
+
+
 def test_show_distinguishes_uniform_and_balanced_rounds(tmp_path):
     from tests.surveys.test_qsf_distinct_rounds import source
 
