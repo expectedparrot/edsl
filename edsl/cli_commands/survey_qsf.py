@@ -249,6 +249,14 @@ def import_qsf_command(
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,
         "country_branch_fields": report.country_branch_fields,
+        "redirects_to_review": [
+            {"flow_id": e["flow_id"], "question": e["question"]}
+            for e in report.flow_endings if e.get("review_redirect")
+        ],
+        "score_fields": [
+            {"flow_id": a["flow_id"], "fields": a["fields"]}
+            for a in report.assignments if a.get("kind") == "score_field_write"
+        ],
         "score_visits": [
             a for a in report.assignments if a.get("kind") == "score_field_write" and "visit_flow_id" in a
         ],
@@ -304,6 +312,8 @@ def import_qsf_command(
     }
     from .surveys import QUOTA_GUIDE, _answer_piping_guidance, _guide_command, _randomization_guides
 
+    if summary["score_fields"] or summary["redirects_to_review"]:
+        summary["score_exit_guide"] = "ep skills show edsl-surveys --reference references/score-based-exits.md"
     summary.update(_answer_piping_guidance(report.survey))
 
     if report.quotas:

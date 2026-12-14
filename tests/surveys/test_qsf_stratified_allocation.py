@@ -1166,7 +1166,7 @@ def test_skipped_inner_draw_does_not_imply_exposure(even):
 
 
 @pytest.mark.parametrize("even", [False, True])
-@pytest.mark.parametrize("control", ["text", "converted_text", "slider", "choice", "shuffled_choice"])
+@pytest.mark.parametrize("control", ["text", "converted_text", "slider", "choice", "shuffled_choice", "shuffled_options"])
 def test_displayed_control_is_independent_of_its_answer(tmp_path, even, control):
     data = display_source(even)
     marker = data["SurveyElements"][1]["Payload"]
@@ -1192,6 +1192,8 @@ def test_displayed_control_is_independent_of_its_answer(tmp_path, even, control)
             ChoiceOrder=["9", "7"],
         )
         locator, operand = "SelectableChoice/9", "ChoiceDisplayed/9"
+        if control == "shuffled_options":
+            marker["Randomization"] = {"Type": "All", "TotalRandSubset": "", "Advanced": None}
         if control == "shuffled_choice":
             from tests.surveys.test_qsf_native_randomization import set_options
 
@@ -1437,3 +1439,22 @@ def test_literal_display_expression_is_checked_like_a_branch(value):
     assert not report.diagnostics
     row, = run(Survey.from_dict(report.survey.to_dict()), [("r", "Woman", None)])
     assert bool(row.answer.get("end")) == (value is True)
+
+
+@pytest.mark.parametrize("policy", [
+    {"Type": "SubSet", "TotalRandSubset": "1"},
+    {"Type": "All", "Advanced": {"Undisplayed": ["9"]}},
+])
+def test_choice_visibility_cannot_be_inferred_from_subset(policy):
+    data = display_source(False)
+    marker = data["SurveyElements"][1]["Payload"]
+    marker.update(QuestionType="MC", Selector="SAVR",
+                  Choices={"9": {"Display": "Yes"}, "7": {"Display": "No"}},
+                  ChoiceOrder=["9", "7"], Randomization=policy)
+    for node in data["SurveyElements"][-1]["Payload"]["Flow"][1:]:
+        node["BranchLogic"]["0"]["0"].update(
+            ChoiceLocator="q://QIDmarker/SelectableChoice/9",
+            LeftOperand="q://QIDmarker/ChoiceDisplayed/9",
+        )
+    result = import_qsf(data, allocation_scope="visibility")
+    assert any(d.feature == "BranchLogic" for d in result.diagnostics)

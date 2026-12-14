@@ -639,8 +639,9 @@ def _end_settings(source, node, *, quotas=False):
         mode = options.get("SurveyTermination")
         ending_type = node.raw.get("EndingType")
         if (ending_type == "Advanced" and options == {"Advanced": "true"}
-                and source.options.raw.get("SurveyTermination") in (None, "", "DefaultMessage")):
-            # Either interpretation of the omitted mode yields the default screen.
+                and source.options.raw.get("SurveyTermination") in (None, "", "DefaultMessage", "Redirect")):
+            # The stop is certain. If a survey redirect exists, end_survey
+            # must suppress it on this path until the destination is reviewed.
             plain = True
         elif ending_type == "Default" and options.get("Advanced") in (None, "", False, "false"):
             plain = mode in (None, "", "DefaultMessage", "DisplayMessage", "Redirect")
@@ -2351,12 +2352,17 @@ class _Compiler:
                 or choice_id not in options
                 or not isinstance(options[choice_id], dict)
                 or choice_id not in {str(choice.id) for choice in question.choices}
-                or options[choice_id].keys() - {"Display"}
+                or options[choice_id].keys() - {"Display", "Image"}
+                # A full permutation changes position, never visibility.
+                # Never infer exposure from an option subset or a row filter.
+                or (raw.get("Randomization") and not simple_order(raw["Randomization"], "All"))
+                or getattr(items[0], "option_sample_size", None)
+                or any(not isinstance(v, dict) or v.get("DisplayLogic") for v in options.values())
                 or test.get("LeftOperand") != f"q://{qid}/ChoiceDisplayed/{choice_id}"
                 or any(
                     raw.get(key)
                     for key in (
-                        "Randomization",
+                        "DynamicChoices",
                         "DynamicChoicesData",
                         "ChoiceDisplayLogic",
                         "CarryForwardChoices",
@@ -2710,6 +2716,16 @@ class _Compiler:
             )
             return
         options, flag, advanced, redirect_mode, redirect, message = settings
+        review_redirect = (
+            advanced and options == {"Advanced": "true"}
+            and self.source.options.raw.get("SurveyTermination") == "Redirect"
+        )
+        if review_redirect:
+            self.report(
+                node.id, "EndSurvey",
+                "Exit has no termination mode. The survey redirect is disabled here. "
+                "Confirm the destination before deployment.",
+            )
         if redirect_mode and redirect is None:
             self.report(
                 node.id,
@@ -2728,7 +2744,9 @@ class _Compiler:
         overrides_default = advanced and (
             message or redirect_mode or options.get("SurveyTermination") == "DefaultMessage"
         )
-        marker_redirect = redirect is not None or (overrides_default and completion_url(self.source.options.raw))
+        marker_redirect = redirect is not None or (
+            (overrides_default or review_redirect) and completion_url(self.source.options.raw)
+        )
         # An explicit end mode suppresses any inherited text. A reached message
         # needs a marker even at the natural end so Coopr can pin it on submit.
         marker_text = text is not None or (advanced and self.default_completion_text is not None)
@@ -2737,7 +2755,7 @@ class _Compiler:
         elif isinstance(self.quotas, EntryQuotaPlan):
             self.quotas.at_exit(self, node, guard)
         if (
-            not self.keep_terminal_marker and not flag and not marker_redirect and not marker_text
+            not self.keep_terminal_marker and not flag and not marker_redirect and not marker_text and not review_redirect
             and self.execution_flow.children
             and node is selected_single_child(self.execution_flow.children[-1])
         ):
@@ -2753,6 +2771,8 @@ class _Compiler:
             ending["response_flag"] = flag
         if marker_text:
             ending["completion_text"] = text
+        if review_redirect:
+            ending["review_redirect"] = True
         if marker_redirect:
             ending["redirect_url"] = redirect
         self.flow_endings.append(ending)

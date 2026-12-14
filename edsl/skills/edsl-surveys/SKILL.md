@@ -44,6 +44,8 @@ When two shuffled choices may have the same label, use fixed answer keys with `-
 
 To extend an existing answer-order experiment, use `ep surveys set-option-randomization pilot.ep --add --question stall --pin-options '{"stall":["No preference"]}' --output updated.ep`. Check both `questions_to_randomize` and `options_to_pin` in the response. Each interview’s recorded options and prompt establish which label an answer code selected.
 
+For [score-based exits](references/score-based-exits.md), compute points from answer labels and test both sides of the cutoff. Check whether an early exit should suppress the survey-wide redirect.
+
 For [a shuffled card sort with a conditional follow-up](references/group-rank.md), use `QuestionGroupRank` and test placement with `group_rank_condition`. Verify that changing rank within a group keeps the same route.
 
 To [randomize ratings for previously named people](references/conditional-matrix-rows.md), filter stable row keys in `question_items`, render names with `item_labels` and skip an empty grid. Test two identical names and one blank entry.

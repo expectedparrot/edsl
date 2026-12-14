@@ -122,6 +122,18 @@ A Qualtrics branch can end the survey early. The importer translates a standard 
 
 A static HTTPS redirect in a survey's completion settings becomes the Humanize default destination. An End of Survey flow element can override that destination on its own route. The imported survey stops model interviews at the same point. Browser respondents follow the configured URL after their response is saved.
 
+An advanced exit can omit the termination mode even when a survey has a
+redirect. EDSL retains the stop, disables the redirect on that route and
+reports the missing mode for review. Check `data.redirects_to_review` in
+`ep surveys import-qsf`. A submitted compute marker can record `Screened`
+or `QuotaMet` and select a route-specific destination. For an example,
+run `ep skills show edsl-surveys --reference references/score-based-exits.md`.
+
+A full option shuffle preserves which choices appear. A later choice
+visibility test follows the question's display rule even if the respondent
+left it blank. An option sample requires separate evidence of which
+choices appeared.
+
 A branch after a sampled or conditional block can check whether a respondent selected a specific option. If the question was skipped, the positive test is false. For a negative test, EDSL also needs to know that the question appeared. Try both skipping the question and leaving it blank on a visible page. For a descriptive message with a single placement, EDSL can use its saved `continued` acknowledgement to determine whether the respondent advanced past it. Check the report for any remaining issues with the original draw or display settings.
 
 Suppose a balanced draw picks one of two topics and routes on the respondent's earlier rating of the selected topic. Import the QSF with an `allocation_scope` and inspect the draw's `field_inputs` in `report.assignments`. EDSL uses the same allocation to choose the topic and copy its rating. A single-choice answer can supply either the displayed label or an explicit integer recode. For instance, selecting “No opinion” can write `"4"` when the QSF requests the recode. An omitted answer writes blank text. Check any separate web service findings before launch.

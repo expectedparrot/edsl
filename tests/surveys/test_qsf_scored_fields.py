@@ -273,3 +273,23 @@ def test_optional_selected_label_copy_handles_absent_and_skipped_visits():
     for value in (None, PlaceholderAnswer(), "No", "001", "{{ untouched }}"):
         expected = value if isinstance(value, str) else ""
         assert copy.answer_question_directly({"choice": {"answer": value}})["answer"] == expected
+
+
+def test_score_names_remain_distinct_after_identifier_normalization():
+    data = score_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    first, second = flow[1]["EmbeddedData"]
+    first["Field"], second["Field"] = "Section-1 Total", "Section 1 Total"
+    for branch in flow[2:4]:
+        branch["BranchLogic"]["0"]["0"]["LeftOperand"] = first["Field"]
+    result = import_qsf(data)
+    assert not any(d.feature == "BranchLogic" for d in result.diagnostics)
+    fields = result.assignments[0]["fields"]
+    assert set(fields) == {first["Field"], second["Field"]}
+    assert len(set(fields.values())) == 2
+    survey = Survey.from_dict(result.survey.to_dict())
+    skip, = survey.rule_collection.applicable_rules(survey.question_names.index("yes"), before_rule=True)
+    for label, expected in [("High", False), ("Low", True)]:
+        ctx = {"rating": {"answer": {"A": label}}}
+        answers = {name: survey[name].answer_question_directly(ctx)["answer"] for name in fields.values()}
+        assert bool(skip.evaluate(answers)) == expected

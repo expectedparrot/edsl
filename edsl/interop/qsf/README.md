@@ -1480,3 +1480,18 @@ A submitted placement can gate a later block at any rank. Pipe
 one placement. Review ambiguous labels, active content, subset draws and
 custom validation. Rehearse the design with
 `ep skills show edsl-surveys --reference references/group-rank.md`.
+
+### Score fields, visibility and exit destinations
+
+A single-writer category score can retain spaces and hyphens in its
+exported field name. Use the exact key in the assignment's `fields` map
+to find the corresponding compute question. The compiler resolves naming
+collisions before generating rules. A full choice shuffle preserves
+membership for `Displayed` tests. A subset or filtered list needs its
+own evidence of exposure.
+
+When the survey uses a redirect and the only advanced setting on a
+terminal step is the override switch, the stop still applies. EDSL
+suppresses the default redirect there and reports `review_redirect` in
+`flow_endings`. Check `data.redirects_to_review` and `data.score_fields`
+in the CLI. Keep strict import findings until the destination is resolved.

@@ -1,0 +1,62 @@
+# Route on a score and stop before the completion redirect
+
+A quiz asks two questions with shuffled options. Give one point for each
+correct answer. Participants scoring two see a follow-up. Others see the
+end screen and must never reach the completion URL.
+
+Use stable answer values to score the quiz. Put the early stop on its own
+compute question so Humanize can select the right destination. A visible
+choice may be unanswered. A full shuffle leaves every option visible when
+the question is presented. A subset can omit an option.
+
+```python
+from edsl import Survey, QuestionMultipleChoice, QuestionFreeText
+from edsl.questions import QuestionCompute
+from edsl.coop.coop_humanize_schema import validate_humanize_schema
+
+questions = [
+    QuestionMultipleChoice("animal", "Which is a bird?", ["Robin", "Rabbit"]),
+    QuestionMultipleChoice("fruit", "Which is a citrus fruit?", ["Apple", "Lime"]),
+    QuestionCompute(question_name="points", question_text=(
+        "{{ (1 if animal.answer == 'Robin' else 0) + (1 if fruit.answer == 'Lime' else 0) }}"
+    )),
+    QuestionCompute(question_name="screen", question_text="Screened", result_type="text"),
+    QuestionFreeText("reason", "How did you choose?"),
+]
+study = Survey(questions, questions_to_randomize=["animal", "fruit"])
+study.add_skip_rule("screen", "{{ points.answer }} >= 2")
+study.add_stop_rule("screen", "{{ screen.answer }} == 'Screened'")
+schema = {"survey": {"completion_redirects": {
+    "default_url": "https://example.org/complete",
+    "by_question": {"screen": None},
+}}}
+validate_humanize_schema(study, schema)
+study.git.save("quiz.ep", sync_coop=False)
+```
+
+Reopen and rehearse all four combinations. Also check both destinations
+in the browser before inviting people. A local stop test only establishes
+whether the follow-up is reachable.
+
+```python
+from edsl import Survey
+from edsl.surveys.base import EndOfSurvey
+
+quiz = Survey.git.load("quiz.ep", sync_coop=False)
+for animal in quiz["animal"].question_options:
+    for fruit in quiz["fruit"].question_options:
+        ctx = {"animal": {"answer": animal}, "fruit": {"answer": fruit}}
+        points = quiz["points"].answer_question_directly(ctx)["answer"]
+        assert points == int(animal == "Robin") + int(fruit == "Lime")
+        target = quiz.next_question("points", {"points.answer": points})
+        assert target.question_name == ("reason" if points == 2 else "screen")
+        if points < 2:
+            assert quiz.next_question("screen", {"screen.answer": "Screened"}) == EndOfSurvey
+```
+
+For `ep surveys import-qsf`, read `data.score_fields` for each flow step's
+mapping from original score field to compute question. Use the mapped name
+in rules, including for names with spaces and hyphens. Check
+`data.redirects_to_review` for advanced exits whose destination is missing.
+The importer disables the survey redirect on those paths. Confirm the
+intended URL or end screen with the study owner before launch.

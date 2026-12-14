@@ -307,6 +307,17 @@ The arm index is zero-based. In both cases `qid` identifies the source
 and `display_qid` identifies the follow-up. Verify the intended source with the author. Exercise
 any other conditions that can still show the follow-up.
 
+### Check score fields and early exits
+
+After `ep surveys import-qsf`, inspect `data.score_fields` for original
+field names and their EDSL compute questions. Use `data.score_visits` to
+distinguish repeated attempts. Each entry in `data.redirects_to_review`
+names a stop whose export omits the destination mode while the survey
+uses a redirect. Confirm its destination before deployment.
+
+Run `ep skills show edsl-surveys --reference references/score-based-exits.md`
+to build a two-item quiz and check the cutoff after reopening it.
+
 ### Sample or balance whole blocks
 
 Use `ep surveys randomization-guides --brief "Shuffle cards and route by placement"`

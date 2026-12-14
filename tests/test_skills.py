@@ -889,3 +889,20 @@ def test_find_randomization_guide_from_a_paraphrased_brief(brief, design):
         assert guides[0]["design"] == design
         assert guides[0]["matched_terms"]
         assert guides[0]["show_command"].endswith(f"references/{design}.md")
+
+
+def test_score_exit_recipe_reopens_and_rehearses_the_threshold(tmp_path):
+    import re
+    import runpy
+
+    runner = CliRunner()
+    reply = runner.invoke(skills_command, [
+        "show", "edsl-surveys", "--reference", "references/score-based-exits.md",
+    ])
+    assert reply.exit_code == 0, reply.output
+    recipe = json.loads(reply.output)["data"]["files"][0]["content"]
+    build, rehearse = re.findall(r"```python\n(.*?)\n```", recipe, re.S)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        for code in (build, rehearse):
+            Path("quiz.py").write_text(code)
+            runpy.run_path("quiz.py")

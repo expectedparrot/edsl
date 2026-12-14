@@ -871,3 +871,33 @@ def test_group_rank_import_recommends_rehearsal_and_keeps_export_names(tmp_path)
     assert any(s.endswith("references/group-rank.md") for s in info["randomization_guides"])
     report = json.loads(Path(info["report"]["path"]).read_text())
     assert report["group_ranks"]["consent"]["variable_names"] == raw["VariableNaming"]
+
+
+def test_qsf_cli_exposes_exit_review_and_score_field_names(tmp_path):
+    from tests.surveys.test_qsf_completion_redirects import redirect_survey, FINISH
+    from tests.surveys.test_qsf_scored_fields import score_source
+
+    source = tmp_path / "branch.qsf"
+    data = redirect_survey()
+    data["SurveyElements"][-1]["Payload"]["Flow"][1]["Flow"][0]["Options"] = {"Advanced": "true"}
+    data["SurveyElements"].append({"Element": "SO", "Payload": {
+        "SurveyTermination": "Redirect", "EOSRedirectURL": FINISH,
+    }})
+    source.write_text(json.dumps(data))
+    result, reply = invoke(source, tmp_path / "redirect.ep", "--allocation-scope", "study")
+    assert result.exit_code == 0, result.output
+    info = reply["data"]
+    assert info["requires_review"]
+    assert info["score_exit_guide"].endswith("references/score-based-exits.md")
+    marker, = info["redirects_to_review"]
+    assert marker["flow_id"] == "FL_out"
+    report = json.loads(Path(info["report"]["path"]).read_text())
+    step = next(e for e in report["flow_endings"] if e["flow_id"] == "FL_out")
+    assert step["question"] == marker["question"] and step["redirect_url"] is None
+
+    source.write_text(json.dumps(score_source()))
+    result, reply = invoke(source, tmp_path / "scores.ep")
+    assert result.exit_code == 0, result.output
+    score, = reply["data"]["score_fields"]
+    assert score["flow_id"] == "FL_score" and set(score["fields"]) == {"score", "other"}
+    assert reply["data"]["redirects_to_review"] == []

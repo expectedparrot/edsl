@@ -12,6 +12,7 @@ from typing import Literal
 from urllib.parse import unquote_plus
 
 from .conditional_math import formula
+from .scoring import _SCORE
 
 from .logic import boolean_expression
 
@@ -972,7 +973,12 @@ def numeric_field_values(node, writers):
         key, value = field.get("Field"), field.get("Value")
         if (
             not isinstance(key, str)
-            or not _computed_key(key)
+            # Preserve exported score names as lookup keys. Only make_name's
+            # unique identifier is interpolated into an EDSL rule.
+            or not (_computed_key(key) or (
+                isinstance(value, str) and _SCORE.fullmatch(value)
+                and re.fullmatch(r"\w+(?:[ -]\w+)+", key)
+            ))
             or key.startswith("_")
             or key in {"scenario", "agent", "model", "shared_state"}
             or writers[key] != 1

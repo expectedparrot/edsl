@@ -221,11 +221,24 @@ def test_final_flag_is_retained_without_a_redirect():
 
 
 @pytest.mark.parametrize("default", ["DefaultMessage", "Redirect", "DisplayMessage"])
-def test_absent_mode_is_safe_only_with_default_screen(default):
+def test_absent_mode_preserves_stop_and_suppresses_ambiguous_redirect(default):
     data = redirect_survey()
     data["SurveyElements"][-1]["Payload"]["Flow"][1]["Flow"][0]["Options"] = {"Advanced": "true"}
     data["SurveyElements"].append({"Element": "SO", "Payload": {
         "SurveyTermination": default, "EOSRedirectURL": FINISH,
     }})
     report = import_qsf(data, allocation_scope="flags")
-    assert any(e["flow_id"] == "FL_out" for e in report.flow_endings) == (default == "DefaultMessage")
+    exits = [e for e in report.flow_endings if e["flow_id"] == "FL_out"]
+    assert bool(exits) == (default != "DisplayMessage")
+    if default == "Redirect":
+        exit_step, = exits
+        name = exit_step["question"]
+        assert exit_step["review_redirect"] and exit_step["redirect_url"] is None
+        redirects = report.humanize_schema["survey"]["completion_redirects"]
+        assert redirects["default_url"] == FINISH
+        assert redirects["by_question"][name] is None
+        validate_humanize_schema(report.survey, report.humanize_schema)
+        assert any(d.source_id == "FL_out" and d.feature == "EndSurvey" for d in report.diagnostics)
+        from edsl.surveys.base import EndOfSurvey
+        survey = Survey.from_dict(report.survey.to_dict())
+        assert survey.next_question(name, {name + ".answer": "end"}) == EndOfSurvey
