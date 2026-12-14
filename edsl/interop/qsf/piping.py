@@ -126,6 +126,29 @@ class ChoiceRecode:
         return "(" + bank + ").get(" + text_answer_expression(self.name) + ", '')"
 
 
+@dataclass(frozen=True)
+class SelectedLabel:
+    """Recover a submitted key's displayed text without evaluating participant input."""
+
+    name: str
+    labels: dict[str, str]
+
+    def expression(self):
+        # Only splice compiler-generated answer variables into the expression.
+        # Quote literal segments even if they resemble Jinja syntax.
+        pairs = []
+        for key, label in self.labels.items():
+            pieces = re.split(r"\{\{ (\w+)\.answer \| verbatim \}\}", label)
+            if any("{{" in part for part in pieces[::2]):
+                return None
+            values = [
+                text_answer_expression(part) if i % 2 else json.dumps(part).replace("&", r"\u0026").replace("'", r"\u0027")
+                for i, part in enumerate(pieces)
+            ]
+            pairs.append(json.dumps(key) + ": (" + " ~ ".join(values) + ")")
+        return "({" + ", ".join(pairs) + "}).get(" + text_answer_expression(self.name) + ", '')"
+
+
 def pipe_text(text, answers):
     if not isinstance(text, str) or "${q://" not in text:
         return text
@@ -134,6 +157,9 @@ def pipe_text(text, answers):
         name = answers.get(match.groups())
         if name is None:
             return match[0]
+        if isinstance(name, SelectedLabel):
+            expression = name.expression()
+            return "{{ " + expression + " | verbatim }}" if expression else match[0]
         if isinstance(name, ChoiceRecode):
             return "{{ " + name.expression() + " | verbatim }}"
         if isinstance(name, SliderValues):
@@ -193,6 +219,53 @@ def pipe_choices(choices, answers, *, used_as_keys):
 
 
 _FIELD = re.compile(r"\$\{e://Field/([^{}]+)\}")
+
+
+def stable_choice_labels(q, raw, answers, fields, eligible_fields):
+    """Translate text-only labels for a single answer with a fixed ID inventory."""
+    definitions = raw.get("Choices")
+    if (
+        q.type != "single_choice" or raw.get("QuestionType") != "MC"
+        or raw.get("Selector") not in ("SAVR", "SAHR", "SACOL", "DL")
+        or not isinstance(definitions, dict) or len(definitions) != len(q.choices)
+        or set(definitions) != {c.id for c in q.choices}
+        or any(not re.fullmatch(r"[0-9]+", c.id) for c in q.choices)
+        or any(not isinstance(v, dict) or v.get("TextEntry") or v.get("DisplayLogic")
+               or v.get("Image") for v in definitions.values())
+        or any(raw.get(k) for k in (
+            "DefaultChoices", "ChoiceDisplayLogic", "DynamicChoices", "DynamicChoicesData",
+            "ChoiceRandomization", "GradingData", "DynamicAnswers", "DynamicAnswersData",
+        ))
+        or f"q://{q.id}/" in str(raw.get("DisplayLogic"))
+    ):
+        return None
+
+    def substitute(match):
+        key = match[1]
+        if key not in eligible_fields or key not in fields:
+            return match[0]
+        return "{{ " + fields[key][0] + ".answer | verbatim }}"
+
+    labels = {}
+    for choice in q.choices:
+        text = choice.text
+        if not isinstance(text, str):
+            return None
+        plain = display(text)
+        tokens = re.findall(r"\$\{[^{}]*\}", text)
+        if (
+            _ACTIVE.search(unescape(text)) or re.search(r"<img\b", unescape(text), re.I)
+            or any(t in v for v in (unescape(text), plain) for t in ("{{", "{%", "{#", "$e{"))
+            or tokens != re.findall(r"\$\{[^{}]*\}", plain)
+            or len(tokens) != text.count("${")
+        ):
+            return None
+        resolved = pipe_text(text, answers or {})
+        value = display(_FIELD.sub(substitute, resolved))
+        if "${" in value or not value or value.count("{{") != len(tokens):
+            return None
+        labels["choice_" + choice.id] = value
+    return labels
 
 
 def _label_domains(keys, fields, guaranteed, assigned_rows):

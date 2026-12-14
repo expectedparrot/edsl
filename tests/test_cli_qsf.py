@@ -571,3 +571,20 @@ def test_panel_lookup_shows_required_external_inputs_and_strict_review(source, t
     strict = tmp_path / "strict.ep"
     assert invoke(source, strict, "--strict")[0].exit_code == 5
     assert not strict.exists()
+
+
+def test_import_shows_key_crosswalk(tmp_path):
+    from tests.surveys.test_qsf_choice_keys import keyed_survey
+
+    def invoke(*args):
+        reply = CliRunner().invoke(app, ["surveys", *map(str, args)])
+        assert reply.exit_code == 0, reply.output
+        return json.loads(reply.output)["data"]
+
+    src = tmp_path / "study.qsf"
+    src.write_text(json.dumps(keyed_survey()))
+    report = invoke("import-qsf", src, "--output", tmp_path / "study.ep")
+    assert report["choice_keys"] == [{
+        "kind": "choice_keys", "source_id": "QIDpick", "target": "pick",
+        "keys": {"7": "choice_7", "2": "choice_2", "9": "choice_9"},
+    }]

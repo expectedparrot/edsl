@@ -103,7 +103,8 @@ def import_qsf_command(
     For shared-state draws, check data.allocations. Later steps after an
     unconditional root stop appear in data.after_end_flow_ids.
     For panel lookups, data.panel_lookups lists the external verification
-    flag and recipient columns used for routing and question text.
+    flag and recipient columns used for routing, question text and choices.
+    Inspect data.choice_keys for source choice IDs mapped to stable answer keys.
     Existing output files are never replaced.
     """
     from edsl import FileStore
@@ -225,6 +226,7 @@ def import_qsf_command(
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,
         "country_branch_fields": report.country_branch_fields,
+        "choice_keys": [a for a in report.assignments if a.get("kind") == "choice_keys"],
         "panel_lookups": [a for a in report.assignments if a.get("kind") == "panel_lookup"],
         "allocations": [
             a

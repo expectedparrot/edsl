@@ -267,7 +267,7 @@ def test_joint_declaration_with_unknown_writer_cannot_supply_an_empty_default():
     )
 
 
-def test_conditional_domain_supplies_only_distinct_labels():
+def test_conditional_domain_uses_fixed_keys_when_labels_can_repeat():
     data, flow = nested_writes()
     flow[-1] = flow[-1]["Flow"][0]
     end = next(
@@ -287,7 +287,11 @@ def test_conditional_domain_supplies_only_distinct_labels():
         item = report.survey["end"].render({name: {"answer": value}})
         assert item.question_options == [value, "other"]
     end["Choices"]["2"]["Display"] = "001"
-    assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
+    report = import_qsf(data)
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    item = report.survey["end"].render({name: {"answer": "001"}})
+    assert item.question_options == ["choice_1", "choice_2"]
+    assert item.option_labels == {"choice_1": "001", "choice_2": "001"}
 
 
 def piped_source():

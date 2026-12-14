@@ -358,7 +358,8 @@ def choice_slot_order(q, raw):
         or q.type not in ("single_choice", "multi_choice")
         or not isinstance(policy, dict)
         or policy.get("Type") != "Advanced"
-        or any("${" in str(c.text) or "{{" in str(c.text) for c in q.choices)
+        or any("{{" in str(c.text) for c in q.choices)
+        or (q.type != "single_choice" and any("${" in str(c.text) for c in q.choices))
     ):
         return q, None
     variants = choice_definitions(raw)
@@ -374,6 +375,9 @@ def choice_slot_order(q, raw):
     if len(ordered) < 2:
         return q, None
     choices = {choice.id: choice for choice in q.choices}
+    if len(ordered) != len(choices) and any("${" in str(c.text) for c in q.choices):
+        # Keep hidden or missing choices under review for piped option sets.
+        return q, None
     return replace(q, choices=[choices[cid] for cid in ordered]), pinned
 
 

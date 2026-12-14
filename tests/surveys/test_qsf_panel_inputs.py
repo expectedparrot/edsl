@@ -85,3 +85,17 @@ def test_unknown_panel_action_remains_unresolved(case):
     result = import_qsf(data)
     assert not any(a.get("kind") == "panel_lookup" for a in result.assignments)
     assert {"Authenticator", "BranchLogic"} <= {d.feature for d in result.diagnostics}
+
+
+def test_panel_column_used_only_by_a_choice_is_bound():
+    data = panel_source()
+    follow = data["SurveyElements"][1]["Payload"]
+    follow.update(QuestionType="MC", Selector="SAVR", QuestionText="Choose",
+                  Choices={"1": {"Display": "${e://Field/detail}"}, "2": {"Display": "Other"}},
+                  ChoiceOrder=["1", "2"])
+    result = import_qsf(data)
+    panel, inputs = result.assignments[:2]
+    assert panel["recipient_fields"] == ["site", "detail"]
+    field = inputs["fields"]["detail"]
+    item = result.survey["followup"].render({field: {"answer": "Other"}})
+    assert item.option_labels == {"choice_1": "Other", "choice_2": "Other"}

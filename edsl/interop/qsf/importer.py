@@ -48,8 +48,8 @@ from .questions import convert_item, display, has_numeric_validation, labels, ma
 from .capabilities import QSFDiagnostic
 from .sliders import graphic_rating, slider_row_pool, slider_settings
 from .piping import (
-    SliderValues, NumericalEntry, ChoiceRecode, choice_field_values,
-    pipe_choices, pipe_field_labels, pipe_text,
+    SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, choice_field_values,
+    pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
     text_answer_expression, expand_prompt, prompt_sources, static_prompt,
 )
 from .choices import (
@@ -770,8 +770,8 @@ class _Compiler:
                 text = static_prompt(self.raw.get(qid, {}))
                 if text and (not re.search(r"<img\b", text, re.I) or has_graphic(self.graphics, text)):
                     self.static_prompts[qid] = text
-        # Choice-based routing compares against the source label. Keep those
-        # labels for review until the predicate can use the served value.
+        # Dynamic labels cannot serve as static routing keys. When a choice
+        # feeds a rule, retain its ID separately from its displayed text.
         self.choice_logic_targets = set()
         if any(
             re.search(r"\$\{[qe]://", str(raw.get("Choices", "")))
@@ -3821,6 +3821,8 @@ class _Compiler:
             ]
             if len(sources) != 1:
                 return False
+            if not isinstance(sources[0], str):
+                return False
             source = inputs[key] = sources[0]
             expression = text_answer_expression(source)
             recode = match[2] == "SelectedChoicesRecode"
@@ -4052,9 +4054,16 @@ class _Compiler:
         for qid, count in self.question_placements.items():
             if not count:
                 continue
-            text = self.raw.get(qid, {}).get("QuestionText")
-            if isinstance(text, str):
-                used.update(self.field_key(k) for k in re.findall(r"\$\{e://Field/([^{}]+)\}", text))
+            raw = self.raw.get(qid, {})
+            texts = [raw.get("QuestionText")]
+            choices = raw.get("Choices")
+            if raw.get("QuestionType") == "MC" and raw.get("Selector") in (
+                "SAVR", "SAHR", "SACOL", "DL"
+            ) and isinstance(choices, dict):
+                texts.extend(c.get("Display") for c in choices.values() if isinstance(c, dict))
+            for text in texts:
+                if isinstance(text, str):
+                    used.update(self.field_key(k) for k in re.findall(r"\$\{e://Field/([^{}]+)\}", text))
         keys = [key for key in recipients if key in used]
         child, = node.children
         self.assignments.append(dict(
@@ -5702,7 +5711,10 @@ class _Compiler:
                       and isinstance(raw.get("Choices"), dict)
                       and not any(c.get("TextEntry") for c in raw["Choices"].values())
                       and isinstance(items[0].question_options, list)):
-                    fields[qid, "ChoiceGroup/SelectedChoices", None] = items[0].question_name
+                    fields[qid, "ChoiceGroup/SelectedChoices", None] = (
+                        SelectedLabel(items[0].question_name, items[0].option_labels)
+                        if items[0].option_labels else items[0].question_name
+                    )
                     if raw.get("RecodeValues"):
                         codes = choice_field_values(q, items[0], raw, recode=True)
                         if codes:
@@ -6260,6 +6272,8 @@ class _Compiler:
             raw = {**raw, "QuestionText": text}
             content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
         stable_matrix_rows = False
+        choice_labels = None
+        original_choices = q.choices
         if text_answers and "${q://" in content:
             q = replace(q, raw_text=pipe_text(q.raw_text, text_answers))
             # Field names remain stable when a slider or form expands into
@@ -6308,6 +6322,22 @@ class _Compiler:
                 q.choices, self.fields, self.guaranteed_field_domains, self.assigned_rows
             ))
             content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
+        if (
+            not archived and not (carry or subset or sample_size)
+            and q.type == "single_choice"
+            and any("${" in str(c.text) for c in q.choices)
+        ):
+            eligible = self.recipient_fields | {
+                k for k, (_, domain) in self.fields.items()
+                if domain and self.guaranteed_field_domains.get(k) == domain
+                and k not in self.stimulus_fields
+                and all(isinstance(v, str) and not re.search(r"[{}<>]", v) for v in domain)
+            }
+            choice_labels = stable_choice_labels(
+                replace(q, choices=original_choices), raw, text_answers, self.fields, eligible
+            )
+            if choice_labels:
+                content = " ".join([q.raw_text, *choice_labels.values(), *(str(c.text) for c in q.scale)])
         treatment_css = []
         if (
             raw.get("QuestionType") == "DB" and raw.get("Selector") == "TB"
@@ -6420,6 +6450,7 @@ class _Compiler:
                     message_css=self.message_css,
                     message_prompts=self.message_prompts,
                     stable_matrix_rows=stable_matrix_rows,
+                    choice_labels=choice_labels,
                     option_sample_size=sample_size,
                     archived=archived,
                 )
@@ -6541,6 +6572,11 @@ class _Compiler:
                     category="question_content" if items else "import_review",
                 )
         if not archived and len(items) == 1:
+            if choice_labels:
+                self.assignments.append(dict(
+                    kind="choice_keys", source_id=q.id, target=items[0].question_name,
+                    keys={c.id: key for c, key in zip(q.choices, choice_labels, strict=True)},
+                ))
             appended = appended_choice_ids(q, raw, pinned_choices)
             if appended:
                 self.assignments.append(dict(

@@ -177,7 +177,7 @@ def test_piped_labels_render_from_saved_survey(kind, tmp_path):
 
 
 @pytest.mark.parametrize("variant", ["blank", "overlap", "skip", "media"])
-def test_piped_answer_labels_with_unstable_keys_stay_in_review(variant):
+def test_piped_answer_labels_separate_keys_from_text(variant):
     data, block, follow = source()
     follow.update(QuestionType="MC", Selector="SAVR", QuestionText="Choose",
                   Choices={"1": {"Display": "Team " + PIPE}, "2": {"Display": "Team A"}},
@@ -192,8 +192,20 @@ def test_piped_answer_labels_with_unstable_keys_stay_in_review(variant):
         skip = instrument()["SurveyElements"][2]["Payload"][0]["BlockElements"][0]["SkipLogic"][0]
         block["BlockElements"][-1]["SkipLogic"] = [{**skip, "ChoiceLocator": "q://QID2/SelectableChoice/1"}]
     report = import_qsf(data)
-    assert any(PIPE in option for option in report.survey["feedback"].question_options)
-    assert any(d.feature == "PipedText" for d in report.diagnostics)
+    item = report.survey["feedback"]
+    if variant == "media":
+        assert any(PIPE in option for option in item.question_options)
+        assert any(d.feature == "PipedText" for d in report.diagnostics)
+        return
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    assert item.question_options == ["choice_1", "choice_2"]
+    labels = item.render({"my_goal": {"answer": "A"}}).option_labels
+    assert labels == {
+        "choice_1": "A" if variant == "blank" else "Team A",
+        "choice_2": "Neither" if variant == "skip" else "Team A",
+    }
+    if variant == "blank":
+        assert item.render({}).option_labels["choice_1"] == ""
 
 
 def test_number_entry_spelling_with_typed_model_fallback(tmp_path):
@@ -262,7 +274,7 @@ def test_embedded_label_uses_the_selected_scenario_after_reload(kind, tmp_path):
 
 
 @pytest.mark.parametrize("case", ["collision", "unknown", "late", "default", "media", "logic", "graded"])
-def test_ambiguous_field_labels_are_left_for_review(case):
+def test_field_labels_require_known_sources_and_supported_choices(case):
     data = field_label_source(values=("red", "green" if case == "collision" else "blue"))
     raw = data["SurveyElements"][0]["Payload"]
     flow = data["SurveyElements"][-1]["Payload"]["Flow"]
@@ -279,7 +291,13 @@ def test_ambiguous_field_labels_are_left_for_review(case):
     elif case == "graded":
         raw["GradingData"] = [{"ChoiceID": "7", "Grades": {"SC_x": 1}}]
     report = import_qsf(data)
-    assert any(d.feature == "PipedText" for d in report.diagnostics)
+    if case == "collision":
+        name = report.assignments[0]["fields"]["color"]
+        item = report.survey["pick"].render({name: {"answer": "green"}})
+        assert item.option_labels == {"choice_2": "green", "choice_7": "green"}
+        assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    else:
+        assert any(d.feature == "PipedText" for d in report.diagnostics)
 
 
 DISPLAYED = "${q://QID1/ChoiceGroup/DisplayedChoices}"
@@ -369,7 +387,7 @@ def test_swapped_field_labels_remain_distinct_in_every_assignment(kind, mode):
 
 
 @pytest.mark.parametrize("case", ["same", "blank", "independent", "sparse"])
-def test_real_or_possible_label_collisions_stay_under_review(case):
+def test_possible_label_collisions_preserve_keys_for_bound_fields(case):
     data, draw = swapped_labels()
     if case == "independent":
         from copy import deepcopy
@@ -386,7 +404,14 @@ def test_real_or_possible_label_collisions_stay_under_review(case):
     else:
         draw["Flow"][1]["EmbeddedData"][1]["Value"] = "blue" if case == "same" else ""
     report = import_qsf(data, attach_random_rows=False)
-    assert any(d.feature == "PipedText" for d in report.diagnostics)
+    if case == "blank":
+        assert any(d.feature == "PipedText" for d in report.diagnostics)
+        return
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    item = report.survey["pick"]
+    assert item.question_options == ["choice_2", "choice_7"]
+    assert set(item.option_labels) == set(item.question_options)
+    assert item.option_labels["choice_2"] != item.option_labels["choice_7"]
 
 
 def recoded_choice():

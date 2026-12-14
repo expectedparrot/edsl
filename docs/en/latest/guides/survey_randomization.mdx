@@ -63,6 +63,29 @@ for shown, answer in results.select("question_options.window", "answer.window").
 
 Pinning preserves a choice's **original slot**. Put “No preference” last in the source list if it must always appear last. Two interviews may draw the same order. Each model interview gets its own draw, including when two models answer for the same shopper.
 
+### Keep answer keys stable when labels repeat
+
+Suppose two plans can both be called “Standard”. Shuffle the plans, keep “Neither” last, and ask a follow-up only for the second plan. Give each option a fixed string key. Humans see the labels. A model sees each key with its label and returns the key.
+
+```python
+from edsl import QuestionFreeText, QuestionMultipleChoice, Survey
+
+pick = QuestionMultipleChoice(
+    question_name="pick", question_text="Which plan?",
+    question_options=["first", "second", "neither"],
+    option_labels={"first": "{{ scenario.a | verbatim }}",
+                   "second": "{{ scenario.b | verbatim }}", "neither": "Neither"},
+)
+why = QuestionFreeText(question_name="why", question_text="Why that plan?")
+plans = Survey([pick, why], questions_to_randomize=["pick"],
+               options_to_pin={"pick": ["neither"]})
+plans.add_skip_rule("why", "{{ pick.answer }} != 'second'")
+```
+
+Supply scenario fields `a` and `b`. Check both orders with matching names and with different names. The second plan still records `second` when it appears first. Labels require a fixed list of string keys, a label for every key, and no enumeration or option sampling. For CLI instructions run `ep skills show edsl-surveys --reference references/shuffled-choice-labels.md`.
+
+### Sample a menu
+
 To **show two choices out of a larger menu**, set the sample size on the question. Here each scenario supplies a different store's menu.
 
 ```python

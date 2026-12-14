@@ -468,3 +468,28 @@ def test_balanced_randomizers_recipe_runs_from_saved_survey(tmp_path):
         products = next(b for b in data["question_order"]["blocks"] if b["name"] == "products")
         assert products["questions"] == ["beverages", "tea", "coffee", "juice"]
         runpy.run_path("rehearse.py")
+
+
+def test_shuffled_choice_recipe_is_discoverable_and_runs(tmp_path):
+    import re
+    import shlex
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    search = runner.invoke(skills_command, ["search", "shuffle choices with repeating labels", "--snippets"])
+    assert search.exit_code == 0
+    assert "edsl-surveys" in [r["name"] for r in json.loads(search.output)["data"]["results"]]
+    ref = runner.invoke(skills_command, [
+        "show", "edsl-surveys", "--reference", "references/shuffled-choice-labels.md",
+    ])
+    assert ref.exit_code == 0, ref.output
+    recipe = json.loads(ref.output)["data"]["files"][0]["content"]
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        for command in re.findall(r"^ep surveys .*", recipe, re.MULTILINE):
+            reply = runner.invoke(app, shlex.split(command)[1:])
+            assert reply.exit_code == 0, reply.output
+        shown = json.loads(reply.output)["data"]
+        assert shown["questions"][0]["option_labels"]["second"] == "{{ scenario.b | verbatim }}"
+        assert shown["option_order_check"]["verified_fixed_shuffles"][0]["pinned_slots"] == [
+            {"value": "neither", "position": 3}
+        ]
