@@ -174,7 +174,7 @@ def initial_literals(node, writers=None, *, branch=False):
             or not isinstance(key, str)
             or not (
                 (_computed_key(key) if branch else key.isidentifier())
-                or (branch and all(part.isidentifier() for part in re.split("[ /]", key)))
+                or (branch and all(_computed_key(part) for part in re.split("[ /]", key)))
             )
             or key.startswith("_")
             or key in {"scenario", "agent", "model", "shared_state"}
@@ -856,14 +856,20 @@ def field_predicate(test, fields, guaranteed_domains, *, recipient_fields=()):
         ):
             return None
     elif value not in domain:
-        # A comparison may deliberately name an arm absent from this version
-        # of the survey. Canonical integer codes have unambiguous equality.
-        if (
-            guaranteed_domains.get(field) != domain
-            or not domain
-            or not all(
-                re.fullmatch(r"0|[1-9][0-9]*", code) for code in (*domain, value)
-            )
+        # An export may retain a comparison to an arm that is no longer
+        # offered. Require a closed domain and no ambiguous case or coercion.
+        if not domain or guaranteed_domains.get(field) != domain:
+            return None
+        codes = (*domain, value)
+        integers = all(re.fullmatch(r"0|[1-9][0-9]*", code) for code in codes)
+        labels = all(
+            re.fullmatch(r"[A-Za-z0-9]+(?:[ _/-][A-Za-z0-9]+)*", code)
+            and re.search(r"[A-Za-z]", code)
+            for code in codes
+        )
+        if not integers and not (
+            labels and matching_field_values(test, domain) is not None
+            and all(code.casefold() != value.casefold() for code in domain)
         ):
             return None
     elif any(x.casefold() == value.casefold() and x != value for x in domain):

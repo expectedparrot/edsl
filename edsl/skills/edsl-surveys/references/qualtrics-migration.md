@@ -56,11 +56,13 @@ If `report.country_code_field` is set, keep the Humanize schema and check the Co
 - When rounds draw from independent pools, group `distinct_round` entries by `state_id`. Check that identical pools share a ledger and disjoint pools have separate ledgers. Shuffle the round order and reverse the alternative order within one round. Verify that a topic is never repeated, including after refresh.
 - Check the `round_completion` fields after the draw. A topic gated by a “not seen” test starts blank if no other assignment supplies its value. Only selected topics receive the authored marker.
 
+- Replay a branch before and after a repeated root assignment. Verify the field names in `report.assignments` and retain diagnostics for unsupported neighboring calculations. For a stale arm label, test both equality and inequality against the actual assigned values.
+
 ## Verify carried choices and text lookups
 
 - For a checkbox that narrows an earlier selection, submit zero, one and several options. Verify that an empty list skips the follow-up. Check shuffled labels on refresh and change the selection on the next loop row to detect leakage.
 - For a deleted follow-up, inspect `report.archived_questions.carry_forward_blocks[qid]` separately. Keep its own survey, scenarios and Humanize settings together. Check that the live flow still omits the deleted QID.
-- Attach the imported scenario list when testing an embedded-field lookup. Try an exact match, a substring, a different case, a blank and a skipped answer. Both containment tests require nonempty input. Use synthetic examples when recording results.
+- Attach the imported scenario list when testing an embedded-field lookup. Supply recipient fields used only as search terms in the scenario too. Try an exact match, a substring, a different case, a blank and a skipped answer. Both containment tests require nonempty input. Use synthetic examples when recording results.
 
 ## Verify Loop & Merge and completion quotas
 

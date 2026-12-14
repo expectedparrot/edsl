@@ -258,6 +258,17 @@ answer, `Contains` and `DoesNotContain` require a nonempty answer. Both
 are false for empty or missing answers. This is the importer's convention
 for optional inputs. It preserves leading zeros, punctuation and case.
 
+An embedded search term can also come from a recipient scenario column
+declared before the branch. Supply its exact field name, even if the field
+appears only on the right side of the comparison. The same blank rule applies.
+
+For routing fields such as `Earlier study 2`, the crosswalk preserves the
+source label and gives each unconditional write a separate compute name.
+Only plain, ordered writes qualify for this fallback. Ambiguous spellings,
+duplicate keys within a declaration and unrecognized writers stay under review.
+A literal can be used alongside an unsupported calculation on another field.
+Inspect the remaining EmbeddedData findings before publishing.
+
 ### Row images
 
 Supply a raster `FileStore` for each image in `graphics`. An exact source

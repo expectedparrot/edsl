@@ -686,6 +686,7 @@ class _Compiler:
         self.integer_scores = set()
         self.score_write_complements = {}
         self.conditional_fields = set()
+        self.ordered_literals = set()
         self.rankings = {}
         self.checkboxes = {}
         self.side_by_side = {}
@@ -1736,6 +1737,8 @@ class _Compiler:
         field = test.get("LeftOperand")
         if not isinstance(field, str) or field not in self.fields:
             return None
+        if field not in self.recipient_fields and field not in self.guaranteed_field_domains:
+            return None
         right = test["RightOperand"]
         question = re.fullmatch(r"\$\{q://([^/{}]+)/ChoiceTextEntryValue\}", right)
         embedded = re.fullmatch(r"\$\{e://Field/([^/{}]+)\}", right)
@@ -1757,7 +1760,10 @@ class _Compiler:
         elif embedded and embedded[1] in self.fields:
             key = embedded[1]
             needle, domain = self.fields[key]
-            if key in self.numeric_fields or not domain or "" in domain or self.guaranteed_field_domains.get(key) != domain:
+            if key in self.numeric_fields or (
+                key not in self.recipient_fields
+                and (not domain or "" in domain or self.guaranteed_field_domains.get(key) != domain)
+            ):
                 return None
         else:
             return None
@@ -2304,7 +2310,11 @@ class _Compiler:
                     if draw.randomizer.evenly and not last_field
                     else "randomize"
                 )
-        inputs = self.recipient_branch_fields(root) if self.literal_writes else set()
+        routing = self.routing_fields(root) if self.literal_writes else set()
+        inputs = {
+            key for key in routing
+            if key.isidentifier() and not key.startswith(("_", "Q_"))
+        }
         spellings = Counter()
         for field, count in self.writers.items():
             if isinstance(field, str):
@@ -2361,6 +2371,7 @@ class _Compiler:
             children = children[1:]
         if self.literal_writes:
             self.conditional_fields = self.conditional_literal_fields(children)
+            self.ordered_literals = self.ordered_routing_literals(children, routing, spellings)
         defaults, subsets = (
             self.root_subset_writes(children)
             if self.literal_writes and self.allocation_scope
@@ -2420,7 +2431,10 @@ class _Compiler:
             elif not (
                 self.literal_writes
                 and child.type == "embedded_data"
-                and self.bind_computed_fields(child)
+                and (
+                    self.bind_computed_fields(child)
+                    or self.bind_routing_literals(child)
+                )
             ):
                 self.visit(child, root_writers=writers)
             if not self.scripted:
@@ -2718,6 +2732,49 @@ class _Compiler:
         return {
             **writers,
             **{k: n for k, n in local.items() if k in self.stratified_fields},
+        }
+
+    def bind_routing_literals(self, node):
+        if not self.ordered_literals or random_integer_fields(node, self.writers) is not None:
+            return False
+        values = self.independent_literals(node, self.ordered_literals)
+        if not values:
+            return False
+        self.bind_positioned_literals(node, values)
+        return True
+
+    def independent_literals(self, node, keys):
+        """A computed sibling must not erase an unrelated literal in the same declaration."""
+        fields = node.raw.get("EmbeddedData")
+        if (
+            node.type != "embedded_data" or not isinstance(fields, list)
+            or not all(isinstance(f, dict) and isinstance(f.get("Field"), str) for f in fields)
+            or not self.supports_positioned_literal(node)
+        ):
+            return {}
+        counts = Counter(f["Field"] for f in fields)
+        values = {}
+        for field in fields:
+            key = field["Field"]
+            if (
+                key not in keys or counts[key] != 1 or field.get("Type") != "Custom"
+                or field.get("VariableType") not in (None, "String", "Nominal")
+            ):
+                continue
+            single = replace(node, raw={**node.raw, "EmbeddedData": [field]})
+            literal = initial_literals(single, branch=True)
+            if literal and "{" not in literal[key] and "}" not in literal[key]:
+                values.update(literal)
+        return values
+
+    def ordered_routing_literals(self, children, routing, spellings):
+        """Every writer must be an unconditional, ordered assignment of the same spelling."""
+        counts = Counter()
+        for child in children:
+            counts.update(self.independent_literals(child, routing).keys())
+        return {
+            key for key in counts
+            if counts[key] == self.writers[key] == spellings[key.casefold()]
         }
 
     def conditional_literal_fields(self, children):
@@ -3061,7 +3118,7 @@ class _Compiler:
             # domain includes the empty string until a default is established.
             if domain and (
                 field in self.conditional_fields or field in self.stratified_fields
-                or self.writers[field] == 1
+                or field in self.ordered_literals or self.writers[field] == 1
             ):
                 self.guaranteed_field_domains[field] = domain
             fields[field] = name
@@ -3087,13 +3144,16 @@ class _Compiler:
                 "EmbeddedData",
                 (
                     "additional embedded fields require review"
-                    if marker
+                    if marker or any(
+                        f.get("Type") != "Recipient" and f.get("Field") not in values
+                        for f in node.raw["EmbeddedData"]
+                    )
                     else "recipient fields require external inputs"
                 ),
             )
 
     @staticmethod
-    def recipient_branch_fields(root):
+    def routing_fields(root):
         """Read text inputs that the authored flow actually uses for routing."""
         fields = set()
         nodes = [root]
@@ -3113,12 +3173,15 @@ class _Compiler:
                     ):
                         continue
                     key = test.get("LeftOperand")
-                    if (
-                        isinstance(key, str)
-                        and key.isidentifier()
-                        and not key.startswith(("_", "Q_"))
-                    ):
+                    if isinstance(key, str):
                         fields.add(key)
+                    right = test.get("RightOperand")
+                    if isinstance(right, str) and test.get("Operator") in (
+                        "Contains", "DoesNotContain"
+                    ):
+                        ref = re.fullmatch(r"\$\{e://Field/([^/{}]+)\}", right)
+                        if ref:
+                            fields.add(ref[1])
         return fields
 
     def bind_recipient_fields(self, node, keys):
@@ -3132,7 +3195,7 @@ class _Compiler:
                     question_text=(
                         "{% set value = (scenario | default({}))["
                         + repr(field)
-                        + "] | default('') %}{{ value if value is not none else '' }}"
+                        + "] | default('') %}{{ (value if value is not none else '') | verbatim }}"
                     ),
                     result_type="text",
                 )
