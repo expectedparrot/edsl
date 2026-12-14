@@ -725,7 +725,9 @@ class _Compiler:
         self.assigned_rows = []
         self.branch_domains = {}
         self.writers = writer_counts(self.execution_flow)
-        self.literal_writes = not self.scripted and known_field_writers(self.execution_flow)
+        self.literal_writes = not self.scripted and known_field_writers(
+            self.execution_flow, protected={key.casefold() for key in self.writers}
+        )
         self.stratified_fields = (
             self.stratified_draw_fields(self.execution_flow) if self.literal_writes else set()
         )
@@ -3001,11 +3003,38 @@ class _Compiler:
             )
         return True
 
+    def choice_field_values(self, qid, source, recode):
+        """Bind a static label bank to the original choice IDs, independent of display order."""
+        answer = self.submitted_answers.get(qid)
+        if not answer:
+            return None
+        question, (item,) = answer
+        raw = self.raw[qid]
+        options = [display(c.text) for c in question.choices]
+        if (
+            item.question_type != "multiple_choice" or item.question_name != source
+            or item.question_options != options or not options
+            or any(not label or re.search(r"[{}<>]", label) for label in options)
+            or len(set(options)) != len(options)
+            or raw.get("DynamicChoices") or raw.get("DynamicChoicesData")
+        ):
+            return None
+        if not recode:
+            return dict(zip(options, options))
+        codes = raw.get("RecodeValues")
+        if not isinstance(codes, dict) or set(codes) != {str(c.id) for c in question.choices}:
+            return None
+        if any(not re.fullmatch(r"-?[0-9]+", str(code)) for code in codes.values()):
+            return None
+        return {label: str(codes[str(c.id)]) for label, c in zip(options, question.choices)}
+
     def bind_selected_choices(self, node, values):
-        """Copy original single-choice labels, including skipped optional sections."""
-        inputs = {}
+        """Copy a submitted single-choice label or its explicit Qualtrics code."""
+        inputs, expressions, domains = {}, {}, {}
         for key, value in values.items():
-            match = re.fullmatch(r"\$\{q://([^/{}]+)/ChoiceGroup/SelectedChoices\}", value)
+            match = re.fullmatch(
+                r"\$\{q://([^/{}]+)/(ChoiceGroup/SelectedChoices|SelectedChoicesRecode)\}", value
+            )
             if not match or self.question_placements[match[1]] != 1:
                 return False
             locator = (match[1], "ChoiceGroup/SelectedChoices", None)
@@ -3014,19 +3043,31 @@ class _Compiler:
             ]
             if len(sources) != 1:
                 return False
-            inputs[key] = sources[0]
+            source = inputs[key] = sources[0]
+            expression = text_answer_expression(source)
+            recode = match[2] == "SelectedChoicesRecode"
+            bank = self.choice_field_values(match[1], source, recode)
+            if recode:
+                if not bank:
+                    return False
+                expression = "(" + json.dumps(bank, ensure_ascii=False) + ").get(" + expression + ", '')"
+            expressions[key] = expression
+            domains[key] = {*bank.values(), ""} if bank else set()
         start = len(self.items)
         fields = {}
-        for key, source in inputs.items():
+        for key, expression in expressions.items():
             name = make_name(f"qsf_{key}", node.id, self.names)
             self.items.append(QuestionCompute(
                 question_name=name,
-                question_text="{{ " + text_answer_expression(source) + " | verbatim }}",
+                question_text="{{ " + expression + " | verbatim }}",
                 result_type="text",
             ))
             fields[key] = name
-            self.fields[key] = name, set()
-            self.piped_text_fields.add(key)
+            self.fields[key] = name, domains[key]
+            if domains[key]:
+                self.guaranteed_field_domains[key] = domains[key]
+            else:
+                self.piped_text_fields.add(key)
         self.positioned_fields.update(fields)
         self.field_windows.append((start, len(self.items) - 1))
         self.assignments.append(dict(
@@ -3481,7 +3522,8 @@ class _Compiler:
                 if gated:
                     candidate, conditions = gated
                     if len(set(conditions)) == 1:
-                        eligible = exclude_when(guard, f"not ({conditions[0]})")
+                        if conditions[0] != "True":
+                            eligible = exclude_when(guard, f"not ({conditions[0]})")
                         conditions = None
                 grouped = self.treatment_group_arms(candidate, writers, target="balanced")
                 if grouped:
@@ -3935,6 +3977,9 @@ class _Compiler:
             for arm in node.children
         )
         arms, rows, sources = [], [], []
+        # Read only completed writes outside the draw. Never bind a pipe to
+        # a value produced by this arm, a sibling arm, or a later question.
+        prior_fields = self.draw_sources(node) if leading else None
         counts = Counter()
         for group in node.children:
             if group.type == "group":
@@ -3966,13 +4011,15 @@ class _Compiler:
             row = {}
             for write in writes:
                 try:
-                    values = literal_field_row(write, scenario_rows=False)
+                    values = literal_field_row(write, scenario_rows=False, sources=prior_fields)
                 except ValueError:
                     return False
                 if not values or not self.supports_positioned_literal(write):
                     return False
                 if any(
-                    key.startswith("Q_") or "{" in value or "}" in value
+                    key.startswith("Q_") or (
+                        isinstance(value, str) and ("{" in value or "}" in value)
+                    )
                     for key, value in values.items()
                 ):
                     return False
@@ -4009,7 +4056,8 @@ class _Compiler:
         if leading:
             alternatives = self.selected_blocks(node, arms, audit["question"], guard, None)
         for alternative, row, ids in zip(alternatives, rows, sources):
-            alternative.update(values=row, fields_flow_ids=ids)
+            alternative.update(values=source_row(row), fields_flow_ids=ids)
+        self.record_pipes(audit, rows)
         audit.update(alternatives=alternatives, fields_after_blocks=not leading)
         self.assignments.append(audit)
         return True

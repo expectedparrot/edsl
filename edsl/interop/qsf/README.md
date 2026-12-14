@@ -627,6 +627,24 @@ distinct questions even if the names normalize to the same identifier.
 Piped prompts and branch tests still use the original names. A field that
 cannot be a Scenario column can use this route with an allocation scope.
 
+A balanced alternative can start with one or more assignments that read
+an earlier field with a known set of values. For example, two arms can
+copy different prior ratings to the same field. The allocation selects
+both the treatment label and the corresponding rating. The assignment
+report lists the earlier compute questions in `field_inputs`. An arm cannot
+read a value assigned inside the same draw.
+
+For a static single-choice question, `ChoiceGroup/SelectedChoices` copies
+the label. `SelectedChoicesRecode` uses the explicit `RecodeValues` entry
+for the original choice ID. The importer requires a complete integer code
+map and unique labels. It preserves text codes such as `007`. A skipped
+or unanswered question contributes an empty string.
+
+A web service remains a review finding. An explicit version-zero
+`ResponseMap` with independent field targets permits analysis of other
+field assignments. A missing map or a conflicting target prevents this
+inference. The importer never calls the service.
+
 For a balanced subset of disjoint embedded-field writes, the importer retains
 the preceding literal defaults and calls `balanced_allocator(sample_size=k)`
 at the draw. Each selected element receives one count. The saved allocation

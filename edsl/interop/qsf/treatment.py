@@ -14,8 +14,23 @@ from urllib.parse import unquote_plus
 from .logic import boolean_expression
 
 
-def known_field_writers(flow):
-    """Opaque flow actions (such as web services) may also update embedded data."""
+def known_field_writers(flow, *, protected=None):
+    """Keep opaque actions out of field analysis unless their outputs are disjoint."""
+    if protected is not None and flow.raw.get("Type") == "WebService":
+        # The service remains an external action. We can reason about other
+        # fields when the export explicitly enumerates its response targets.
+        mapping = flow.raw.get("ResponseMap")
+        return (
+            not flow.children and flow.raw.get("SchemaVersion") == 0
+            and isinstance(mapping, list) and bool(mapping)
+            and all(
+                isinstance(entry, dict) and entry.keys() == {"key", "value"}
+                and isinstance(entry["key"], str) and entry["key"]
+                and isinstance(entry["value"], str) and entry["value"].isidentifier()
+                and entry["value"].casefold() not in protected
+                for entry in mapping
+            )
+        )
     return flow.type in {
         "root",
         "block",
@@ -25,7 +40,7 @@ def known_field_writers(flow):
         "randomizer",
         "embedded_data",
         "end_survey",
-    } and all(known_field_writers(child) for child in flow.children)
+    } and all(known_field_writers(child, protected=protected) for child in flow.children)
 
 
 def writer_counts(flow):
@@ -867,8 +882,14 @@ def field_predicate(test, fields, guaranteed_domains, *, recipient_fields=()):
             and re.search(r"[A-Za-z]", code)
             for code in codes
         )
+        # Some exports test both the displayed label and its numeric
+        # recode. Positive integer codes and plain words cannot alias.
+        distinct = value and all(
+            re.fullmatch(r"[1-9][0-9]*|[A-Za-z]+(?: [A-Za-z]+)*", code)
+            for code in codes if code
+        )
         if not integers and not (
-            labels and matching_field_values(test, domain) is not None
+            (labels or distinct) and matching_field_values(test, domain) is not None
             and all(code.casefold() != value.casefold() for code in domain)
         ):
             return None
