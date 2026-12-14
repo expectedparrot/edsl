@@ -263,6 +263,24 @@ ep surveys show rating.ep
 
 Check `data.questions[].question_items` for the answer keys and `item_labels` for the displayed text templates.
 
+### Shuffle selected positions on a page
+
+Define the page before applying `--fixed-page-slots`. List only the questions
+that can trade places, in their original order. Each occurrence needs a unique
+name, even when two prompts have the same wording.
+
+```bash
+ep surveys add-question-group visits.ep --name ratings --start service_a --end service_b
+ep surveys add-question-order-block visits.ep --name prompts --question service_a --question price --question service_b --fixed-page-slots
+ep surveys show visits.ep
+```
+
+The [complete recipe](/en/latest/guides/survey_randomization#shuffle-selected-page-slots)
+includes a comment box that stays in the second slot. When importing a QSF,
+inspect `data.placement_shuffles`. Pair each source ID in `source_placements`
+with the answer name at the same index in `questions`. A dictionary keyed
+by source ID alone would discard repeated placements.
+
 ### Check display rules across randomized arms
 
 After `ep surveys import-qsf`, check `data.inactive_display_sources` for

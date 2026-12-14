@@ -662,3 +662,18 @@ def test_location_input_columns_are_explicit_and_reusable(tmp_path):
                           ({"qsf_location_region": "{{ other }}"}, "{{ other }}")]:
         for question in survey.questions:
             assert question.render({"scenario": row}).question_text == "Region " + expected + "."
+
+
+def test_repeated_shuffle_reports_ordered_source_to_answer_mapping(tmp_path):
+    from tests.surveys.test_qsf_native_randomization import repeated_shuffle
+
+    path = tmp_path / "repeats.qsf"
+    path.write_text(json.dumps(repeated_shuffle()[0]))
+    output = tmp_path / "survey.ep"
+    result, envelope = invoke(path, output, "--strict")
+    assert result.exit_code == 0, result.output
+    plan, = envelope["data"]["placement_shuffles"]
+    survey = load_any_object(str(output), expected_object_type="Survey")
+    assert plan["source_placements"] == ["QIDa", "QIDb", "QIDc", "QIDa"]
+    assert plan["questions"] == survey.question_names[:-1]
+    assert len(set(plan["questions"])) == 4

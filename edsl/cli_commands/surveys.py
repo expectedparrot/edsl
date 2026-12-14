@@ -812,16 +812,29 @@ def register(surveys_group: click.Group) -> None:
         default=None,
         help="Output package or file; defaults to SURVEY_PATH.",
     )
+    @click.option(
+        "--fixed-page-slots", is_flag=True,
+        help="Shuffle only the listed slots inside existing page groups. Other prompts stay fixed.",
+    )
     def add_question_order_block(
         survey_path: str,
+        fixed_page_slots: bool,
         block_name: str,
         questions: tuple[str, ...],
         output_path: str | None,
     ):
-        """Declare a contiguous block of independent questions to permute per interview."""
+        """Shuffle independent questions per interview.
+
+        By default the questions are contiguous. For nonadjacent slots, define
+        page groups first and use --fixed-page-slots. Give repeated prompts
+        distinct question names. See ep skills show edsl-surveys --reference
+        references/page-slots.md for a complete example.
+        """
         try:
             survey = _load_survey(survey_path, preview=True)
-            survey.randomize_question_order(block_name, list(questions))
+            survey.randomize_question_order(
+                block_name, list(questions), fixed_page_slots=fixed_page_slots
+            )
             saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
@@ -1524,6 +1537,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
     guides = []
     if survey.question_order.get("block_order"):
         guides.append("ep skills show edsl-surveys --reference references/nested-randomizers.md")
+    if any(b.get("fixed_page_slots") for b in survey.question_order["blocks"]):
+        guides.append("ep skills show edsl-surveys --reference references/page-slots.md")
     if field_shuffles:
         guides.append("ep skills show edsl-surveys --reference references/field-shuffles.md")
     if allocations:

@@ -346,6 +346,26 @@ concepts = Survey([
 
 Give equal numbers of respondents each form using the treatment schedule pattern above, with one condition per form. All four positions are fixed in the survey. Join `answer.score1` to `scenario.p1` to learn which concept the first rating describes. If the goal is simply to draw a smaller **input population** before running a job, use `AgentList.sample(n, seed=...)` or `ScenarioList.sample(n, seed=...)`. That selects rows once for the job.
 
+## Shuffle selected page slots
+
+Suppose the same rating appears twice to measure consistency, a price rating
+appears once and a comment box must always stay second. Create independent
+questions named `service_a`, `note`, `price` and `service_b` in that order.
+Use the same text for the two service ratings. Once the page group is defined,
+shuffle its three rating positions.
+
+```python
+survey.add_question_group("service_a", "service_b", "ratings")
+survey.randomize_question_order(
+    "prompts", ["service_a", "price", "service_b"], fixed_page_slots=True,
+)
+```
+
+The three answer names can occupy the open slots in six orders. Keep the
+comment box independent of earlier answers because it shares a page with
+the ratings. Run `ep skills show edsl-surveys --reference references/page-slots.md`
+to build the survey from scratch and test all six orders after reopening it.
+
 ## Find a worked example for your design
 
 Open the saved survey with `ep surveys show study.ep`. Look for

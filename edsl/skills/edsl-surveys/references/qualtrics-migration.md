@@ -40,6 +40,10 @@ Check `data.options_to_pin.brand` and confirm both labels stay in place
 over several interviews. For shuffled matrix statements inspect
 `data.questions[].randomize_items` and `items_to_pin` instead.
 
+For repeated questions in a full single-page shuffle, pair each entry in `data.placement_shuffles[].source_placements` with the corresponding entry in `questions`. Keep the source order and all repeated IDs. Each placement needs an independent answer. Run `ep skills show edsl-surveys --reference references/page-slots.md` for an example.
+
+For a choice description, compare the copied text to the original choice ID under both answer orders. With two required alternatives, verify that the unselected label switches when the respondent changes the answer. For inline text, try a blank, a different choice and a comment containing braces. Use `{{ feedback.answer | write_in_text("Other") | verbatim }}` to display only the text entered for Other.
+
 Check empty randomizers in context. A zero-of-zero step in a full permutation contributes no pages. In a pick-one draw it is a real alternative. Run the blank and nonblank routes after reload, check the next page and verify that a skipped module never starts its timer. For balanced allocation, verify that the empty alternative keeps its index in the saved state machine.
 
 Test screening exits in both directions. A rejected respondent must stop. For a continuing respondent, check whether the follow-up reacts to a choice on the same page or reads an answer already submitted on an earlier page. A post-answer end-of-survey skip adds a page break even when the QSF has no explicit break element.

@@ -1822,3 +1822,62 @@ def test_invalid_batch_keeps_original_order_and_reports_failed_draw(monkeypatch)
         d.source_id == "FL_second" and "incompatible second draw" in d.message
         for d in report.diagnostics
     )
+
+
+def repeated_shuffle():
+    data = instrument([["a", "b", "c"], ["end"]])
+    block = data["SurveyElements"][-2]["Payload"][0]
+    block["Options"] = {
+        "RandomizeQuestions": "RandomWithXPerPage",
+        "Randomization": {"Advanced": {"QuestionsPerPage": "0", "FixedOrder": ["QIDold"]}},
+    }
+    block["BlockElements"].append(dict(block["BlockElements"][0]))
+    return data, block
+
+
+def test_repeated_shuffle_keeps_a_separate_answer_for_every_position(tmp_path):
+    data, block = repeated_shuffle()
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert data == original
+    survey = report.as_survey(strict=True)
+    path = tmp_path / "repeated.ep"
+    survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    shuffle, = [a for a in report.assignments if "source_placements" in a]
+    assert shuffle["source_placements"] == ["QIDa", "QIDb", "QIDc", "QIDa"]
+    names = shuffle["questions"]
+    assert names == survey.question_names[:-1]
+    assert len(set(names)) == 4 and [survey[n].question_text for n in names] == ["a", "b", "c", "a"]
+    shown = set()
+    for seed in range(200):
+        plan = survey.draw_question_plan(order_seed=seed)
+        first = survey.next_group(order=plan["order"])
+        shown.add(tuple(first["question_names"]))
+        assert plan["order"][-1] == "end"
+    assert shown == set(permutations(names))
+
+
+@pytest.mark.parametrize("case", ["subset", "pages", "display", "timing", "script", "skip", "balanced"])
+def test_ambiguous_repeated_slots_stay_in_review(case):
+    data, block = repeated_shuffle()
+    options = block["Options"]
+    raw = data["SurveyElements"][0]["Payload"]
+    if case == "subset":
+        options["RandomizeQuestions"] = "RandomWithOnlyX"
+        options["Randomization"]["Advanced"]["TotalRandSubset"] = 2
+    elif case == "pages":
+        options["Randomization"]["Advanced"]["QuestionsPerPage"] = 1
+    elif case == "display":
+        raw["DisplayLogic"] = {"Type": "BooleanExpression"}
+    elif case == "script":
+        raw["QuestionJS"] = "alert(1)"
+    elif case == "skip":
+        block["BlockElements"][0]["SkipLogic"] = [{"Condition": "Selected"}]
+    elif case == "balanced":
+        options["Randomization"]["EvenPresentation"] = True
+    else:
+        raw.update(QuestionType="Timing", Selector="PageTimer")
+    report = import_qsf(data, allocation_scope="check")
+    assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
+    assert not any("source_placements" in a for a in report.assignments)

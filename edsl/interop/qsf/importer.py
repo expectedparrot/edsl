@@ -52,6 +52,7 @@ from .capabilities import QSFDiagnostic
 from .sliders import graphic_rating, slider_row_pool, slider_settings
 from .piping import (
     SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, choice_field_values,
+    static_choice, write_in_sources,
     pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
     text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
 )
@@ -771,12 +772,14 @@ class _Compiler:
         self.static_prompts = {}
         if referenced_prompts:
             counts = Counter(question.id for question in parsed.questions)
-            for qid in referenced_prompts:
+            for key in referenced_prompts:
+                qid = key[0] if isinstance(key, tuple) else key
                 if counts[qid] != 1:
                     continue
-                text = static_prompt(self.raw.get(qid, {}))
+                raw = self.raw.get(qid, {})
+                text = static_choice(raw, key[1]) if isinstance(key, tuple) else static_prompt(raw)
                 if text and (not re.search(r"<img\b", text, re.I) or has_graphic(self.graphics, text)):
-                    self.static_prompts[qid] = text
+                    self.static_prompts[key] = text
         # Dynamic labels cannot serve as static routing keys. When a choice
         # feeds a rule, retain its ID separately from its displayed text.
         self.choice_logic_targets = set()
@@ -5922,6 +5925,20 @@ class _Compiler:
                         SelectedLabel(items[0].question_name, items[0].option_labels)
                         if items[0].option_labels else items[0].question_name
                     )
+                    if (
+                        q.validation and q.validation.force_response is True
+                        and q.validation.raw.get("ForceResponseType") in (None, "ON")
+                        and len(q.choices) == 2 and not subset and not carry
+                        and not items[0].option_sample_size
+                        and not raw.get("ChoiceDisplayLogic")
+                        and not any(c.get("DisplayLogic") for c in raw["Choices"].values())
+                    ):
+                        pair = choice_field_values(q, items[0], raw, recode=False)
+                        if pair:
+                            a, b = pair
+                            fields[qid, "ChoiceGroup/UnselectedChoices", None] = ChoiceRecode(
+                                items[0].question_name, {a: b, b: a}
+                            )
                     if raw.get("RecodeValues"):
                         codes = choice_field_values(q, items[0], raw, recode=True)
                         if codes:
@@ -5936,6 +5953,14 @@ class _Compiler:
                         and q.validation.raw.get("ForceResponseType") in (None, "ON")
                     ):
                         fields[qid, "ChoiceGroup/DisplayedChoices", None] = items[0].question_name
+                elif (
+                    raw.get("QuestionType") == "MC" and len(items) == 1
+                    and items[0].question_type in ("multiple_choice_with_other", "checkbox_with_other")
+                    and isinstance(raw.get("Choices"), dict)
+                    and isinstance(items[0].question_options, list)
+                    and not items[0].use_code and not carry
+                ):
+                    fields.update(write_in_sources(q, items[0], raw))
                 if entry_order_known and not page_test and raw.get("QuestionType") == "TE":
                     for name in fields.values():
                         if isinstance(name, str):
@@ -6096,7 +6121,13 @@ class _Compiler:
                         and self.raw[qid].get("QuestionType") == "Timing"
                     )
                 )
-                or len(rows) != sum(e.kind == "question" for e in block.elements)
+                or (draw.by_placement and (
+                    not collect_permutation or grouped
+                    or len(self.items) - block_start != len(draw.qids)
+                ))
+                or (not draw.by_placement and len(rows) != sum(
+                    e.kind == "question" for e in block.elements
+                ))
             ):
                 self.report(
                     block.id,
@@ -6186,9 +6217,15 @@ class _Compiler:
                     source_id=block.id,
                     flow_id=node.id,
                     name=make_name("qsf_questions", block.id, self.names),
-                    questions=[rows[qid][1][0].question_name for qid in draw.qids],
+                    questions=(
+                        [item.question_name for item in self.items[block_start:]]
+                        if draw.by_placement else
+                        [rows[qid][1][0].question_name for qid in draw.qids]
+                    ),
                     sample_size=draw.count,
                 )
+                if draw.by_placement:
+                    plan["source_placements"] = list(draw.qids)
                 if draw.single_page:
                     plan["page_questions"] = [
                         q.question_name for q in self.items[block_start:]
@@ -6282,7 +6319,7 @@ class _Compiler:
             self.active_answer_branch is not None
             and any(node is child for child in self.active_answer_branch.children)
             and row_block is None and known_placement and not self.scripted
-            and full_order
+            and full_order and not (draw and draw.by_placement)
             and not any(skip_statements(e) for e in block.elements)
         ):
             for qid, (question, items) in rows.items():
@@ -6455,7 +6492,7 @@ class _Compiler:
         has_static_prompt = False
         if self.static_prompts and q.id not in self.loop_positions:
             text = q.raw_text
-            if "/QuestionText}" in text:
+            if "${q://" in text:
                 text = expand_prompt(text, self.static_prompts)
             # Both the original and every copy use the same scenario file.
             has_static_prompt = q.id in self.static_prompts or text != q.raw_text
@@ -6485,7 +6522,7 @@ class _Compiler:
         choice_labels = None
         original_choices = q.choices
         if text_answers and "${q://" in content:
-            q = replace(q, raw_text=pipe_text(q.raw_text, text_answers))
+            q = replace(q, raw_text=pipe_text(q.raw_text, text_answers, prompt=True))
             # Field names remain stable when a slider or form expands into
             # separate questions. MC answers and matrix rows are keyed by label.
             expanded = q.type == "slider" or raw.get("Selector") == "FORM"

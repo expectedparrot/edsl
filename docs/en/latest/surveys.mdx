@@ -15,6 +15,25 @@ For [data labeling](/en/latest/guides/data_labeling), a survey might ask about e
 
 ## Import a Qualtrics survey file
 
+For a full single-page shuffle with repeated question IDs, the importer
+keeps each placement as a separate answer. Match `source_placements` and
+`questions` by position in the report's question order assignment. A later
+reference to a repeated ID needs review when its intended answer is ambiguous.
+
+A static choice description uses its source ID regardless of shuffled order.
+For a required question with two visible choices, a follow-up can display
+the unselected alternative after submission. For a choice with inline text,
+the importer can show just the comment from the specified choice. In a new
+survey, use the following template for a choice labeled Other.
+
+```text
+{{ feedback.answer | write_in_text("Other") | verbatim }}
+```
+
+The filter reads a single selection or a checkbox list. An absent answer,
+a different selection or a bare label gives empty text. The verbatim filter
+keeps braces typed by a respondent literal.
+
 Use the CLI to save a draft and a companion conversion report:
 
 ```bash

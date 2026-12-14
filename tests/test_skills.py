@@ -613,3 +613,27 @@ def test_eligible_randomizer_recipe_reopens_and_runs_all_screening_paths(tmp_pat
         assert draw["question"] == "assigned" and draw["with_eligibility"]
         assert draw["eligible_question"] == "pool"
         runpy.run_path("rehearse.py")
+
+
+def test_fixed_page_slots_recipe_keeps_identical_prompts_separate(tmp_path):
+    import re
+    import runpy
+    import shlex
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    command = "ep skills show edsl-surveys --reference references/page-slots.md"
+    guide = runner.invoke(app, shlex.split(command)[1:])
+    assert guide.exit_code == 0, guide.output
+    text = json.loads(guide.output)["data"]["files"][0]["content"]
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        for line in re.findall(r"^ep surveys .*", text, re.MULTILINE):
+            result = runner.invoke(app, shlex.split(line)[1:])
+            assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert command in data["randomization_guides"]
+        block, = data["question_order"]["blocks"]
+        assert block["questions"] == ["service_a", "price", "service_b"]
+        assert block["fixed_page_slots"] is True
+        Path("check.py").write_text(re.search(r"```python\n(.*?)\n```", text, re.S)[1])
+        runpy.run_path("check.py")

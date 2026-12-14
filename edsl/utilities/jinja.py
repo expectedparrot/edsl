@@ -10,6 +10,19 @@ from types import BuiltinMethodType, MethodType
 from .verbatim import verbatim
 
 
+def write_in_text(answer, label):
+    """Extract one inline write-in from a single or multiple selection."""
+    if not isinstance(label, str) or not label:
+        return ""
+    values = answer if isinstance(answer, list) else [answer]
+    prefix = label + ":"
+    for value in values:
+        if isinstance(value, str) and value.startswith(prefix):
+            # Remove only the delimiter space. The rest is respondent text.
+            return value[len(prefix):].removeprefix(" ")
+    return ""
+
+
 _MISSING_TRAIT = object()
 
 
@@ -91,6 +104,7 @@ class EDSLSandboxedEnvironment(SandboxedEnvironment):
         super().__init__(*args, **kwargs)
         self.allowed_methods = tuple(allowed_methods)
         self.filters["verbatim"] = verbatim
+        self.filters["write_in_text"] = write_in_text
 
     def _get_agent_trait(self, obj, attribute):
         # Import lazily: Agent itself uses the shared template environment.

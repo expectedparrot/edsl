@@ -11,14 +11,14 @@ from .questions import display, labels
 
 # Leave HTML attributes, media URLs and comments to their respective renderers.
 _TEXT = re.compile(
-    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(ChoiceTextEntryValue|ChoiceGroup/(?:SelectedChoices|DisplayedChoices)|ChoiceNumericEntryValue|SelectedChoicesRecode|TotalSum)(?:/([^/{}]+))?\}""",
+    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(ChoiceTextEntryValue|ChoiceGroup/(?:SelectedChoices|DisplayedChoices|UnselectedChoices)|ChoiceNumericEntryValue|SelectedChoicesRecode|TotalSum)(?:/([^/{}]+))?\}""",
     re.S,
 )
 _SUBSTITUTION = re.compile(r"({{.*?}})", re.S)
 
 
 _PROMPT = re.compile(
-    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/QuestionText\}""", re.S,
+    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(?:QuestionText|ChoiceDescription/([0-9]+))\}""", re.S,
 )
 _ACTIVE = re.compile(
     r"<(?:script|style|iframe|video|audio|object|embed|form|input|svg|a)\b"
@@ -44,10 +44,31 @@ def prompt_field_key(token):
     return key
 
 
+def _prompt_key(match):
+    return (match[1], match[2]) if match[2] else match[1]
+
+
+def static_choice(raw, choice_id):
+    """A description references the authored ID, independent of the served order."""
+    if (
+        raw.get("QuestionType") not in ("MC", "Matrix")
+        or not isinstance(raw.get("Choices"), dict)
+        or raw.get("DynamicChoices") or raw.get("DynamicChoicesData")
+    ):
+        return None
+    choice = raw["Choices"].get(choice_id)
+    if not isinstance(choice, dict) or choice.get("TextEntry") or choice.get("Language"):
+        return None
+    text = static_prompt({**raw, "QuestionText": choice.get("Display")})
+    if text and not re.search(r"<(?:img|source)\b", text, re.I):
+        return text
+    return None
+
+
 def prompt_sources(text):
     """Static question text is a definition reference, independent of visit order."""
-    if isinstance(text, str) and "/QuestionText}" in text:
-        return {m[1] for m in _PROMPT.finditer(text) if m[1]}
+    if isinstance(text, str) and "${q://" in text:
+        return {_prompt_key(m) for m in _PROMPT.finditer(text) if m[1]}
     return set()
 
 
@@ -55,7 +76,7 @@ def expand_prompt(text, sources):
     """Only substitute whole tokens in text nodes. Never evaluate the result again."""
     if _ACTIVE.search(text):
         return text
-    expanded = _PROMPT.sub(lambda m: sources.get(m[1], m[0]) if m[1] else m[0], text)
+    expanded = _PROMPT.sub(lambda m: sources.get(_prompt_key(m), m[0]) if m[1] else m[0], text)
     # Substitution can join two otherwise harmless braces.
     if any(tag in display(expanded) for tag in ("{{", "{%", "{#")):
         return text
@@ -167,13 +188,51 @@ class SelectedLabel:
         return "({" + ", ".join(pairs) + "}).get(" + text_answer_expression(self.name) + ", '')"
 
 
-def pipe_text(text, answers):
+@dataclass(frozen=True)
+class WriteInText:
+    name: str
+    label: str
+
+
+def write_in_sources(question, item, raw):
+    """Bind source IDs only when each written answer identifies one label."""
+    from .choices import flagged
+    from .skips import _write_in
+
+    try:
+        _write_in(question, item, raw)
+    except ValueError:
+        return {}
+    return {
+        (question.id, "ChoiceTextEntryValue", choice.id): WriteInText(item.question_name, label)
+        for choice, label in zip(question.choices, item.question_options, strict=True)
+        if flagged(raw["Choices"].get(choice.id, {}).get("TextEntry"))
+        and not re.search(r"[{}<>]", label)
+        and not any(
+            opt != label and opt.startswith(label + ":") for opt in item.question_options
+        )
+    }
+
+
+def pipe_text(text, answers, *, prompt=False):
     if not isinstance(text, str) or "${q://" not in text:
         return text
 
     def substitute(match):
         name = answers.get(match.groups())
         if name is None:
+            return match[0]
+        # Text for an individual write-in or the complementary choice is
+        # display content. It cannot safely become another option's key.
+        if isinstance(name, WriteInText):
+            if not prompt:
+                return match[0]
+            label = json.dumps(name.label).replace("&", r"\u0026").replace("'", r"\u0027")
+            return (
+                "{{ (" + name.name + ".answer if " + name.name + " is defined else none)"
+                " | write_in_text(" + label + ") | verbatim }}"
+            )
+        if match[2] == "ChoiceGroup/UnselectedChoices" and not prompt:
             return match[0]
         if isinstance(name, SelectedLabel):
             expression = name.expression()

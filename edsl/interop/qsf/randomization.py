@@ -15,6 +15,7 @@ class QuestionDraw:
     fixed_page_slots: bool = False
     other_pool: list[str] | None = None
     sample_page: int | None = None
+    by_placement: bool = False
 
 
 def selected_single_child(node):
@@ -583,7 +584,9 @@ def compact_question_layout(block, mode, layout):
         not qids
         or not isinstance(layout, dict)
         or layout.keys() - fields
-        or len(set(qids)) != len(qids)
+        or (len(set(qids)) != len(qids) and (
+            subset or str(layout.get("QuestionsPerPage")) != "0"
+        ))
     ):
         raise ValueError("unrecognized basic question-randomization layout")
     # Basic mode always draws from the current block. The editor can retain
@@ -672,6 +675,23 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False, reserved
     }
     if not isinstance(advanced, dict) or set(advanced) - fields:
         raise ValueError("unrecognized advanced randomization layout")
+    if mode == "RandomWithXPerPage" and evenly in (False, "false"):
+        pool = advanced["RandomizeAll"]
+        if len(set(pool)) != len(pool):
+            # The same definition may occupy multiple slots. A full shuffle
+            # on one page needs an independent answer for every placement.
+            # Never infer which answer a dependent question should reuse.
+            if not raw_questions or any(
+                e.kind != "question" or e.raw.get("SkipLogic")
+                or e.question_id not in raw_questions
+                or raw_questions[e.question_id].get("QuestionType") in ("Timing", "Meta")
+                or any(raw_questions[e.question_id].get(k) for k in (
+                    "DisplayLogic", "InPageDisplayLogic", "SkipLogic", "QuestionJS",
+                ))
+                for e in block.elements
+            ):
+                raise ValueError("repeated shuffle slots require independent questions")
+            return block, QuestionDraw(pool, len(pool), single_page=True, by_placement=True)
     if mode == "Advanced":
         advanced = live_question_slots(block, advanced, reserved_ids)
     balanced = evenly is True or evenly == "true"

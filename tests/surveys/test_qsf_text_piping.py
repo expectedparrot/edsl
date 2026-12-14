@@ -529,3 +529,72 @@ def test_question_shuffle_never_assumes_prior_answer_order(case):
     token = "${q://QIDone/ChoiceTextEntryValue}"
     data["SurveyElements"][1 if case == "same_draw" else 2]["Payload"]["QuestionText"] = token
     assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
+
+
+def binary_followup():
+    data = recoded_choice()
+    follow, source, _, _ = data["SurveyElements"]
+    source["Payload"]["Validation"] = {"Settings": {"ForceResponse": "ON"}}
+    follow["Payload"]["QuestionText"] = "Alternative [${q://QID1/ChoiceGroup/UnselectedChoices}]"
+    return data
+
+
+def test_complement_uses_the_actual_selection_after_choice_shuffle():
+    report = import_qsf(binary_followup())
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert survey.questions_to_randomize == ["consent"]
+    for selected, other in [("Oui", "Non"), ("Non", "Oui"), (None, "")]:
+        context = {"consent": {"answer": selected}} if selected else {}
+        assert survey["feedback"].render(context).question_text == f"Alternative [{other}]"
+
+
+@pytest.mark.parametrize("case", ["optional", "three", "same_page", "checkbox"])
+def test_complement_requires_one_proven_alternative(case):
+    data = binary_followup()
+    _, source, blocks, _ = data["SurveyElements"]
+    raw = source["Payload"]
+    if case == "optional":
+        raw.pop("Validation")
+    elif case == "three":
+        raw["Choices"]["5"] = {"Display": "Maybe"}
+        raw["ChoiceOrder"].append("5")
+    elif case == "same_page":
+        blocks["Payload"][0]["BlockElements"].pop(1)
+    else:
+        raw["Selector"] = "MAVR"
+    assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+def test_individual_choice_write_in_survives_reload(multiple):
+    data = recoded_choice()
+    follow, source, _, _ = data["SurveyElements"]
+    source["Payload"].pop("Randomization")
+    if multiple:
+        source["Payload"]["Selector"] = "MAVR"
+    source["Payload"]["Choices"]["7"]["TextEntry"] = "true"
+    follow["Payload"]["QuestionText"] = "Detail [${q://QID1/ChoiceTextEntryValue/7}]"
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    for answer, text in [
+        ("Oui: A: {{ other }}", "A: {{ other }}"), ("Oui", ""), ("Non", ""), (None, ""),
+    ]:
+        value = [answer] if multiple else answer
+        context = {"consent": {"answer": value}, "other": "bad"} if answer else {}
+        assert survey["feedback"].render(context).question_text == f"Detail [{text}]"
+    follow["Payload"]["QuestionText"] = "Detail [${q://QID1/ChoiceTextEntryValue/3}]"
+    assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
+
+
+def test_choice_description_uses_authored_id_without_reading_a_response():
+    data = recoded_choice()
+    follow, source, blocks, _ = data["SurveyElements"]
+    blocks["Payload"][0]["BlockElements"].reverse()
+    source["Payload"]["Choices"]["7"]["Display"] = "<span>Tea &amp; coffee</span>"
+    follow["Payload"]["QuestionText"] = "Rate ${q://QID1/ChoiceDescription/7}."
+    report = import_qsf(data)
+    assert report.survey["feedback"].question_text == "Rate Tea & coffee."
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    for bad in ("{{ other }}", "${e://Field/unsafe}", "<img src='x'>", "<script>bad()</script>"):
+        source["Payload"]["Choices"]["7"]["Display"] = bad
+        assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
