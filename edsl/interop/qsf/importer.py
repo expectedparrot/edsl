@@ -87,6 +87,8 @@ from .treatment import (
     unused_editor_fields,
     without_editor_fields,
     random_integer_fields,
+    integer_expression,
+    prompt_integers,
     random_integer_service,
     numeric_field_predicate,
     numeric_field_values,
@@ -3184,15 +3186,11 @@ class _Compiler:
             text_result = self.service_text.get(node.id, False)
             self.items.append(QuestionRandom(question_name=draw))
             width = high - low + 1
-            # Work in integers after recovering the draw's 53-bit numerator.
-            # Float multiplication can round a large range into the next bucket.
-            precision = 2**53
-            bucket = f"((({draw}.answer * {precision}) | int) * {width} // {precision})"
             self.items.append(
                 QuestionCompute(
                     question_name=name,
                     result_type="text" if text_result else "auto",
-                    question_text="{{ " + f"{low} + {bucket}" + " }}",
+                    question_text=integer_expression(draw, low, high),
                 )
             )
             self.field_windows.append((len(self.items) - 1, len(self.items) - 1))
@@ -4392,6 +4390,46 @@ class _Compiler:
                 )
         return mapping
 
+    def prompt_draws(self, node, block):
+        """Draw once per expression and placement before forming respondent pages."""
+        prompts = {}
+        if self.scripted:
+            return prompts
+        ids = Counter(e.question_id for e in block.elements if e.kind == "question")
+        for qid, count in ids.items():
+            q = self.questions.get(qid)
+            if count != 1 or not q or "${rand:" not in q.raw_text:
+                continue
+            raw = self.raw[qid]
+            if raw.get("QuestionType") not in ("Slider", "TE", "MC") and (
+                raw.get("QuestionType") != "DB" or raw.get("Selector") != "TB"
+            ):
+                continue
+            text = q.raw_text
+            draws = prompt_integers(text)
+            if not draws or len(draws) != len(prompt_integers(display(text))):
+                continue
+            pieces = []
+            last = 0
+            for start, end, low, high, scale, offset in draws:
+                draw = make_name(f"qsf_draw_{qid}", node.id, self.names)
+                name = make_name(f"qsf_integer_{qid}", node.id, self.names)
+                self.items.append(QuestionRandom(question_name=draw))
+                self.items.append(QuestionCompute(
+                    question_name=name, result_type="auto",
+                    question_text=integer_expression(draw, low, high, scale, offset),
+                ))
+                self.field_windows.append((len(self.items) - 1, len(self.items) - 1))
+                self.assignments.append(dict(
+                    kind="prompt_integer", source_id=qid, flow_id=node.id,
+                    draw=draw, question=name, minimum=low, maximum=high,
+                    scale=scale, offset=offset,
+                ))
+                pieces.extend((text[last:start], "{{ " + name + ".answer }}"))
+                last = end
+            prompts[qid] = "".join(pieces) + text[last:]
+        return prompts
+
     def block(self, node, guard, uncertain, arm_guard=None, *, row_block=None):
         block = row_block or self.blocks.get(node.block_id)
         if block is None:
@@ -4426,6 +4464,7 @@ class _Compiler:
             if options.get(key) not in (None, False, "false", "None", {}, []):
                 self.report(block.id, key, "block behavior requires review")
                 uncertain = uncertain or f"Untranslated block option {key}"
+        prompts = self.prompt_draws(node, block) if row_block is None else {}
         block_start = len(self.items)
         findings_start = len(self.diagnostics)
         page_start = len(self.items)
@@ -4730,7 +4769,7 @@ class _Compiler:
                 []
                 if raw.get("QuestionType") in {"Timing", "Meta"}
                 else self.question(
-                    q, raw, flow_id=node.id,
+                    q, raw, flow_id=node.id, drawn_prompt=prompts.get(qid),
                     text_answers=(text_answers | page_text_answers) if submitted else text_answers,
                     pinned_choices=pins, subset=subset, carry=carry
                 )
@@ -5177,7 +5216,7 @@ class _Compiler:
         options = ["{{ " + lookup + "[" + key + "] }}" for key in keys]
         return type(item)(**{**item.data, "question_options": options})
 
-    def question(self, q, raw, *, archived=False, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None):
+    def question(self, q, raw, *, archived=False, drawn_prompt=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None):
         if raw.get("QuestionType") == "Captcha":
             supported = (
                 raw.get("Selector") in {"V2", "Captcha"}
@@ -5288,6 +5327,9 @@ class _Compiler:
                 "source text contains EDSL template delimiters; item omitted",
             )
             return []
+        if drawn_prompt is not None:
+            q = replace(q, raw_text=drawn_prompt)
+            content = " ".join([drawn_prompt] + [str(c.text) for c in q.choices + q.scale])
         has_static_prompt = False
         if self.static_prompts and q.id not in self.loop_positions:
             text = q.raw_text
@@ -5366,6 +5408,8 @@ class _Compiler:
             text = re.sub(r"\$\{e://Field/([^{}]+)\}", render_field, q.raw_text)
             q = replace(q, raw_text=text)
             content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
+        if drawn_prompt is not None:
+            raw = {**raw, "QuestionText": q.raw_text}
         # A currency sign can precede an EDSL expression inserted above.
         # Authored template delimiters were already rejected before piping.
         if re.search(r"\$\{(?!\{)", content):

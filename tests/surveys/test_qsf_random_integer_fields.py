@@ -169,3 +169,66 @@ def test_conflicting_integer_writes_stay_under_review(case):
     report = import_qsf(data)
     assert not any(p.get("kind") == "random_integer" for p in report.assignments)
     assert any(d.feature == "PipedText" for d in report.diagnostics)
+
+
+def prompt_source(text):
+    from tests.surveys.test_qsf_native_randomization import instrument, randomizer
+
+    data = instrument([("banner",), ("second",), ("finish",)])
+    elements = data["SurveyElements"]
+    elements[0]["Payload"].update(QuestionType="DB", Selector="TB", QuestionText=text)
+    flow = elements[-1]["Payload"]["Flow"]
+    flow[:2] = [randomizer(flow[:2])]
+    return data
+
+
+def test_random_integers_in_shuffled_prompts_survive_reload(tmp_path):
+    result = import_qsf(prompt_source(
+        "<div>Code ${rand://int/001:009} and ${rand://int/001:009}</div>"
+        "<p>Price $e{${rand://int/1:9}*10}. Weight $e{-1 + 2 * ${rand://int/1:20}}</p>"
+    ))
+    assert not [d for d in result.diagnostics if d.feature != "StimulusContext"]
+    path = tmp_path / "prompt.ep"
+    result.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    draws = [p for p in result.assignments if p.get("kind") == "prompt_integer"]
+    assert len(draws) == len({p["draw"] for p in draws}) == 4
+    text = survey["banner"].question_text
+    assert "${" not in text and "$e{" not in text
+    for plan, expected in zip(draws, [(1, 9), (1, 9), (10, 90), (1, 39)], strict=True):
+        assert "{{ " + plan["question"] + ".answer }}" in text
+        compute = survey[plan["question"]]
+        for value, bound in zip((0, 1 - 2**-53), expected, strict=True):
+            assert compute.answer_question_directly({plan["draw"]: {"answer": value}})["answer"] == bound
+    starts = set()
+    for seed in range(20):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        starts.add(next(name for name in order if name in {"banner", "second"}))
+        for plan in draws:
+            assert order.index(plan["draw"]) < order.index(plan["question"]) < order.index("banner")
+    assert starts == {"banner", "second"}
+
+
+@pytest.mark.parametrize("text", [
+    "${rand://int/5:1}", "${rand://int/1:9007199254740992}",
+    "$e{${rand://int/1:9} / 2}", "${rand://float/1:9}",
+    "$e{some_function(${rand://int/1:9})}",
+    '<a href="https://example.org/${rand://int/1:9}">Go</a>',
+])
+def test_unsupported_inline_draws_keep_the_source_finding(text):
+    result = import_qsf(prompt_source(text))
+    assert not any(p.get("kind") == "prompt_integer" for p in result.assignments)
+    assert any(d.feature == "PipedText" for d in result.diagnostics)
+
+
+def test_revisited_prompt_draws_are_independent():
+    data = prompt_source("Code ${rand://int/1:2}")
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    first = flow[0]["Flow"][0]
+    flow[:] = [first, dict(first, FlowID="FL_return"), flow[-1]]
+    result = import_qsf(data)
+    draws = [p for p in result.assignments if p.get("kind") == "prompt_integer"]
+    assert len(draws) == 2
+    assert draws[0]["draw"] != draws[1]["draw"]
+    for name, draw in zip(["banner", "banner_2"], draws, strict=True):
+        assert result.survey[name].question_text == "Code {{ " + draw["question"] + ".answer }}"

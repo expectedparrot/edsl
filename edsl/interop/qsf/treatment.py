@@ -300,6 +300,69 @@ def random_integer_service(node):
     }
 
 
+_INTEGER_DRAW = re.compile(r"\$\{rand://int/(-?[0-9]+):(-?[0-9]+)\}")
+_INTEGER_MATH = re.compile(r"\$e\{([^{}]*)(\$\{rand://int/-?[0-9]+:-?[0-9]+\})([^{}]*)\}")
+
+
+def _integer_bounds(match):
+    try:
+        low, high = map(int, match.groups())
+    except ValueError:
+        return None
+    if -(2**53) < low <= high < 2**53 and high - low + 1 <= 2**53:
+        return low, high
+    return None
+
+
+def prompt_integers(text):
+    """Recognize standalone or linearly scaled draws in the visible prompt.
+
+    Only accept literal integer ranges and integer arithmetic. Never partially
+    replace a draw inside an unsupported Qualtrics expression.
+    """
+    if "${rand:" not in text or any(tag in text for tag in ("{{", "{%", "{#")):
+        return []
+    if re.search(r"\$\{[^{}]*\$\{rand:", text):
+        return []
+    draws = []
+    for match in re.finditer(r"\$e\{(?:[^{}]|\$\{[^{}]*\})*\}|" + _INTEGER_DRAW.pattern, text):
+        token = match[0]
+        offset, scale = 0, 1
+        if token.startswith("$e{"):
+            math = _INTEGER_MATH.fullmatch(token)
+            if not math:
+                return []
+            left, token, right = (part.strip() for part in math.groups())
+            prefix = re.fullmatch(r"(?:(-?[0-9]{1,9})\s*\+\s*)?(-?[0-9]{1,9})\s*\*", left)
+            suffix = re.fullmatch(r"\*\s*(-?[0-9]{1,9})", right)
+            if prefix and not right:
+                offset, scale = int(prefix[1] or 0), int(prefix[2])
+            elif suffix and not left:
+                scale = int(suffix[1])
+            else:
+                return []
+        bounds = _integer_bounds(_INTEGER_DRAW.fullmatch(token))
+        if not bounds or any(abs(offset + scale * value) >= 2**53 for value in bounds):
+            return []
+        draws.append((match.start(), match.end(), *bounds, scale, offset))
+    if len(draws) != text.count("${rand:") or sum(
+        text.startswith("$e{", start) for start, *_ in draws
+    ) != text.count("$e{"):
+        return []
+    return draws
+
+
+def integer_expression(draw, low, high, scale=1, offset=0):
+    """Scale the native draw's 53-bit numerator using integer operations."""
+    precision = 2**53
+    width = high - low + 1
+    bucket = f"((({draw}.answer * {precision}) | int) * {width} // {precision})"
+    expression = f"{low} + {bucket}"
+    if (scale, offset) != (1, 0):
+        expression = f"({expression}) * {scale} + {offset}"
+    return "{{ " + expression + " }}"
+
+
 def random_integer_fields(node, writers):
     """Read independent integer draws, preserving literal siblings and recipient declarations."""
     if node.type != "embedded_data" or node.children:
@@ -341,16 +404,12 @@ def random_integer_fields(node, writers):
             or field.get("VariableType") not in (None, "String", "Nominal", "Scale")
         ):
             return None
-        match = re.fullmatch(r"\$\{rand://int/(-?[0-9]+):(-?[0-9]+)\}", value)
+        match = _INTEGER_DRAW.fullmatch(value)
         if match:
-            try:
-                low, high = map(int, match.groups())
-            except ValueError:
+            bounds = _integer_bounds(match)
+            if bounds is None:
                 return None
-            # A native uniform draw has 53 bits of precision.
-            if not (-(2**53) < low <= high < 2**53) or high - low + 1 > 2**53:
-                return None
-            draws[key] = (low, high)
+            draws[key] = bounds
         elif (
             value == value.strip()
             and not any(c in value for c in "{}<")

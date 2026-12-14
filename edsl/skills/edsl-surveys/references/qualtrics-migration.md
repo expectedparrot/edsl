@@ -106,6 +106,21 @@ and a blank answer. All three have empty text for this comparison. For an
 inline checkbox write-in, test whether the text is empty or filled. Review
 dynamic comparison values and references to repeated questions separately.
 
+### Random integers in prompts
+
+An imported prompt such as `Code ${rand://int/100:999}` uses a hidden
+`QuestionRandom` followed by a `QuestionCompute` with inclusive bounds.
+Each occurrence has its own draw, even when the ranges match. A second visit
+to a source block gets fresh names. Refreshing a saved page keeps its values.
+To reuse the same number in several places, draw it once into an embedded
+field and pipe that field into each prompt.
+
+Inspect `report.assignments` for `kind="prompt_integer"`. Check both bounds
+and any scale or offset. For example, `$e{${rand://int/1:9}*10}` produces
+multiples of ten from 10 through 90. The importer recognizes literal integer
+bounds and simple integer scaling in prompt text. Review other formulas,
+randomized option labels and draws inside HTML attributes separately.
+
 ## Verify nested shuffles and standalone sliders
 
 For an advanced shuffle inside a shuffled block, replay several order seeds
