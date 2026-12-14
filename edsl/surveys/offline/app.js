@@ -8,7 +8,10 @@
   const sessions = new Map();
   const acknowledged = new Set();
   let dirty = false;
-  const recoveryKey = "edsl.offline.recovery:" + JSON.stringify([location.pathname, identity.survey_id, identity.survey_version]);
+  // A replaced fieldworker link changes the page's address but not its sync address,
+  // so hosted pages save under the latter to find the same interviews again.
+  const collection = el("offline-readiness") ? el("sync-panel").dataset.endpoint : location.pathname;
+  const recoveryKey = "edsl.offline.recovery:" + JSON.stringify([collection, identity.survey_id, identity.survey_version]);
   let recoveryStorage;
   const now = () => new Date().toISOString();
   const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
