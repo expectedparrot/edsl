@@ -266,8 +266,9 @@ For routing fields such as `Earlier study 2`, the crosswalk preserves the
 source label and gives each unconditional write a separate compute name.
 Only plain, ordered writes qualify for this fallback. Ambiguous spellings,
 duplicate keys within a declaration and unrecognized writers stay under review.
-A literal can be used alongside an unsupported calculation on another field.
-Inspect the remaining EmbeddedData findings before publishing.
+An `answer_text_write` can copy a prior free-text answer alongside a literal
+in one declaration. A formula or an unavailable answer keeps the declaration
+under review. Verify the `answer_inputs` crosswalk after saving the survey.
 
 ### Row images
 

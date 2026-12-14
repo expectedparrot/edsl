@@ -687,6 +687,7 @@ class _Compiler:
         self.score_write_complements = {}
         self.conditional_fields = set()
         self.ordered_literals = set()
+        self.routing_inputs = set()
         self.rankings = {}
         self.checkboxes = {}
         self.side_by_side = {}
@@ -1761,7 +1762,7 @@ class _Compiler:
             key = embedded[1]
             needle, domain = self.fields[key]
             if key in self.numeric_fields or (
-                key not in self.recipient_fields
+                key not in self.recipient_fields and key not in self.piped_text_fields
                 and (not domain or "" in domain or self.guaranteed_field_domains.get(key) != domain)
             ):
                 return None
@@ -2371,6 +2372,9 @@ class _Compiler:
             children = children[1:]
         if self.literal_writes:
             self.conditional_fields = self.conditional_literal_fields(children)
+            self.routing_inputs = {
+                key for key in routing if self.writers[key] == spellings[key.casefold()] == 1
+            }
             self.ordered_literals = self.ordered_routing_literals(children, routing, spellings)
         defaults, subsets = (
             self.root_subset_writes(children)
@@ -2735,46 +2739,48 @@ class _Compiler:
         }
 
     def bind_routing_literals(self, node):
-        if not self.ordered_literals or random_integer_fields(node, self.writers) is not None:
+        """Keep a declaration atomic, including copies of earlier free-text answers."""
+        values = initial_literals(node, branch=True)
+        if (
+            not values or not self.supports_positioned_literal(node)
+            or any(f.get("VariableType") == "Scale" for f in node.raw["EmbeddedData"])
+        ):
             return False
-        values = self.independent_literals(node, self.ordered_literals)
-        if not values:
+        if not values.keys() & (self.routing_inputs | self.ordered_literals):
             return False
-        self.bind_positioned_literals(node, values)
+        if len(values) == 1 and values.keys() <= self.ordered_literals:
+            self.bind_positioned_literals(node, values)
+            return True
+        if any(self.writers[k] != 1 for k in values):
+            return False
+        # Unlike conditional writes, direct copies need no fallback. Keep
+        # calculations and dependencies within the declaration under review.
+        for value in values.values():
+            if "{" in value:
+                ref = BRANCH_PIPE.fullmatch(value)
+                if not ref or not ref[1]:
+                    return False
+        pipes = self.branch_pipes(node, values)
+        if pipes is None:
+            return False
+        self.bind_positioned_literals(node, values, pipes=pipes)
         return True
 
-    def independent_literals(self, node, keys):
-        """A computed sibling must not erase an unrelated literal in the same declaration."""
-        fields = node.raw.get("EmbeddedData")
-        if (
-            node.type != "embedded_data" or not isinstance(fields, list)
-            or not all(isinstance(f, dict) and isinstance(f.get("Field"), str) for f in fields)
-            or not self.supports_positioned_literal(node)
-        ):
-            return {}
-        counts = Counter(f["Field"] for f in fields)
-        values = {}
-        for field in fields:
-            key = field["Field"]
-            if (
-                key not in keys or counts[key] != 1 or field.get("Type") != "Custom"
-                or field.get("VariableType") not in (None, "String", "Nominal")
-            ):
-                continue
-            single = replace(node, raw={**node.raw, "EmbeddedData": [field]})
-            literal = initial_literals(single, branch=True)
-            if literal and "{" not in literal[key] and "}" not in literal[key]:
-                values.update(literal)
-        return values
-
     def ordered_routing_literals(self, children, routing, spellings):
-        """Every writer must be an unconditional, ordered assignment of the same spelling."""
+        """Every repeated writer must be an unconditional, standalone literal."""
         counts = Counter()
         for child in children:
-            counts.update(self.independent_literals(child, routing).keys())
+            values = initial_literals(child, branch=True)
+            if (
+                values and len(values) == len(child.raw["EmbeddedData"]) == 1
+                and self.supports_positioned_literal(child)
+                and child.raw["EmbeddedData"][0].get("VariableType") != "Scale"
+                and "{" not in next(iter(values.values()))
+            ):
+                counts.update(values.keys())
         return {
-            key for key in counts
-            if counts[key] == self.writers[key] == spellings[key.casefold()]
+            key for key in routing
+            if counts[key] > 1 and counts[key] == self.writers[key] == spellings[key.casefold()]
         }
 
     def conditional_literal_fields(self, children):
@@ -3099,13 +3105,13 @@ class _Compiler:
                 fallback = f"{prior}.answer" if prior else "''"
                 expression += f" if {marker} is defined and {marker}.answer == 'taken' else {fallback}"
                 domain.update(old_values)
-                # Either side can forward respondent text. Keep it literal across
-                # repeated renders and never infer a finite routing domain.
-                if field in expressions or field in self.piped_text_fields:
-                    self.piped_text_fields.add(field)
-                    self.guaranteed_field_domains.pop(field, None)
-                    domain.clear()
-                    expression = f"({expression}) | verbatim"
+            # Either side can forward respondent text. Keep it literal across
+            # repeated renders and never infer a finite routing domain.
+            if field in expressions or (marker and field in self.piped_text_fields):
+                self.piped_text_fields.add(field)
+                self.guaranteed_field_domains.pop(field, None)
+                domain.clear()
+                expression = f"({expression}) | verbatim"
             self.items.append(
                 QuestionCompute(
                     question_name=name,
@@ -3137,6 +3143,8 @@ class _Compiler:
                     field_inputs=field_inputs,
                     answer_inputs=answer_inputs,
                 )
+        elif expressions:
+            plan.update(kind="answer_text_write", answer_inputs=answer_inputs)
         self.assignments.append(plan)
         if len(values) != len(node.raw["EmbeddedData"]):
             self.report(
@@ -3144,10 +3152,7 @@ class _Compiler:
                 "EmbeddedData",
                 (
                     "additional embedded fields require review"
-                    if marker or any(
-                        f.get("Type") != "Recipient" and f.get("Field") not in values
-                        for f in node.raw["EmbeddedData"]
-                    )
+                    if marker
                     else "recipient fields require external inputs"
                 ),
             )

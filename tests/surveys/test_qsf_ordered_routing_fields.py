@@ -16,19 +16,15 @@ def reload_survey(report, tmp_path):
     return Survey.git.load(path, sync_coop=False)
 
 
-def test_mixed_root_declaration_keeps_literal_and_flags_formula(tmp_path):
+def test_numbered_root_declaration_keeps_literal(tmp_path):
     data = source()
     declaration, _, branch, _ = data["SurveyElements"][-1]["Payload"]["Flow"]
     declaration["EmbeddedData"][0]["Field"] = "Earlier study 2"
-    declaration["EmbeddedData"].append(
-        {"Field": "amount", "Type": "Custom", "Value": "$e{unsupported}"}
-    )
     branch["BranchLogic"]["0"]["0"]["LeftOperand"] = "Earlier study 2"
     original = deepcopy(data)
     report = import_qsf(data)
     assert original == data
     assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
-    assert any(d.source_id == "FL_data" and "review" in d.message for d in report.diagnostics)
     write, = report.assignments
     assert set(write["fields"]) == {"Earlier study 2"}
     survey = reload_survey(report, tmp_path)
@@ -106,3 +102,47 @@ def test_missing_named_arm_requires_a_known_unambiguous_domain(op):
     for label in ("Stage_1", "01", "stage_1 ", "${e://Field/site}", ""):
         assert field_predicate(dict(test, RightOperand=label), fields, {"arm": domain}) is None
     assert field_predicate(dict(test, IgnoreCase=True), fields, {"arm": domain}) is None
+
+
+def mixed_lookup():
+    data = source()
+    question = data["SurveyElements"][0]
+    question["PrimaryAttribute"] = question["Payload"]["QuestionID"] = "QID1"
+    data["SurveyElements"][-2]["Payload"][0]["BlockElements"][0]["QuestionID"] = "QID1"
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[0], flow[1] = flow[1], flow[0]
+    flow[1]["EmbeddedData"].append({
+        "Field": "tag", "Type": "Custom", "Value": "${q://QID1/ChoiceTextEntryValue}",
+    })
+    flow[2]["BranchLogic"]["0"]["0"]["RightOperand"] = "${e://Field/tag}"
+    return data, flow
+
+
+def test_answer_copy_and_literal_in_one_declaration(tmp_path):
+    data, _ = mixed_lookup()
+    report = import_qsf(data)
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    write, = report.assignments
+    assert write["kind"] == "answer_text_write"
+    assert write["answer_inputs"] == {"QID1": "code"}
+    survey = reload_survey(report, tmp_path)
+    rule, = survey.rule_collection.non_default_rules
+    codes = survey["qsf_codes"].answer_question_directly({})["answer"]
+    for code in ("001", "absent", "", None, "{{ 2 + 2 }}"):
+        tag = survey["qsf_tag"].answer_question_directly({"code": {"answer": code}})["answer"]
+        assert tag == (code or "")
+        assert rule.evaluate({"qsf_codes.answer": codes, "qsf_tag.answer": tag}) == (code != "001")
+
+
+@pytest.mark.parametrize("change", ["formula", "late", "self"])
+def test_unresolved_mixed_declarations_stay_in_review(change):
+    data, flow = mixed_lookup()
+    if change == "late":
+        flow[0], flow[1] = flow[1], flow[0]
+    else:
+        flow[1]["EmbeddedData"][1]["Value"] = (
+            "$e{unsupported}" if change == "formula" else "${e://Field/codes}"
+        )
+    report = import_qsf(data)
+    assert not report.assignments
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
