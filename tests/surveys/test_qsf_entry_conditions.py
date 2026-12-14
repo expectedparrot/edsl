@@ -97,7 +97,7 @@ def test_unsupported_entry_stays_in_review(operator, value, options):
 
 
 @pytest.mark.parametrize("separate_pages", [True, False])
-def test_entry_display_needs_a_submitted_page(separate_pages):
+def test_entry_display_uses_explicit_or_implicit_submit(separate_pages):
     data = instrument([("entry", "matched"), ("everyone",)])
     elements = data["SurveyElements"]
     logic = source("EqualTo", "001")["SurveyElements"][-1]["Payload"]["Flow"][1][
@@ -107,16 +107,14 @@ def test_entry_display_needs_a_submitted_page(separate_pages):
     if separate_pages:
         elements[-2]["Payload"][0]["BlockElements"].insert(1, {"Type": "Page Break"})
     report = import_qsf(data)
-    assert any(d.feature == "DisplayLogic" for d in report.diagnostics) == (
-        not separate_pages
-    )
-    if separate_pages:
-        survey = Survey.from_dict(report.survey.to_dict())
-        for answer, name in (("001", "matched"), ("1", "everyone"), (None, "everyone")):
-            assert (
-                survey.next_question("entry", {"entry.answer": answer}).question_name
-                == name
-            )
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    first = survey.next_group()
+    assert first["question_names"] == ["entry"]
+    for answer, name in (("001", "matched"), ("1", "everyone"), (None, "everyone")):
+        assert survey.next_question("entry", {"entry.answer": answer}).question_name == name
+        after = survey.next_group(first["group_name"], {"entry": answer})
+        assert after["question_names"] == [name]
 
 
 def nested_source(numeric=False):
