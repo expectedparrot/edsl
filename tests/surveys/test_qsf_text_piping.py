@@ -447,3 +447,10 @@ def test_recode_uses_native_choice_id_when_source_labels_are_blank():
     for option, code in zip(report.survey["consent"].question_options, ["007", "-12"]):
         rendered = report.survey["feedback"].render({"consent": {"answer": option}})
         assert rendered.question_text == f"Rating: [{code}]"
+
+
+def test_arithmetic_with_a_bare_answer_reference_stays_under_review():
+    data = recoded_choice()
+    data["SurveyElements"][0]["Payload"]["QuestionText"] += " Sum $e{ q://QID1/SelectedChoicesRecode + 1 }"
+    report = import_qsf(data)
+    assert any(d.feature == "PipedText" and d.source_id == "QID2" for d in report.diagnostics)

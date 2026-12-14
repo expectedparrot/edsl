@@ -5751,7 +5751,8 @@ class _Compiler:
             raw = {**raw, "QuestionText": q.raw_text}
         # A currency sign can precede an EDSL expression inserted above.
         # Authored template delimiters were already rejected before piping.
-        if re.search(r"\$\{(?!\{)", content):
+        # A Qualtrics arithmetic expression can contain bare answer locators.
+        if re.search(r"\$\{(?!\{)|\$e\{[^{}]*q://", content):
             self.report(q.id, "PipedText", "Qualtrics piped text retained literally")
         if re.search(r"<(?:img|iframe|video|audio|object|embed)\b", content, re.I):
             self.report(

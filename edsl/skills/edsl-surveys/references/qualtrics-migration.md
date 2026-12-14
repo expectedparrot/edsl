@@ -147,7 +147,9 @@ ep surveys preview-prompt rating.ep feedback --answers '{}' --expect-text 'Ratin
 
 Use the codes from your own report. Never infer a code from display order.
 If the table is incomplete or a shuffled sibling could appear first, inspect
-the `PipedText` diagnostic before launch.
+the `PipedText` diagnostic before launch. Check for literal arithmetic such
+as `$e{ q://QID1/SelectedChoicesRecode + 1 }` too. An imported individual
+code does not establish that the survey's running total works.
 
 ### Random integers in prompts
 

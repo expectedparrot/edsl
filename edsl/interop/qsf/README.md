@@ -1162,6 +1162,8 @@ Leading zeroes and negative signs survive option shuffles. A blank source
 label uses its stable `[id]` answer key. Missing or incomplete code tables,
 duplicate nonempty labels, dynamic choices, write-ins and references across
 unordered siblings stay under review. A skipped source renders as empty.
+A literal `$e{ q://QID1/SelectedChoicesRecode + 1 }` formula still needs
+review even when the individual answer has a known code.
 
 An ordinary display condition can require a submit before a follow-up even
 when the block has no page break element. The follow-up can then quote the
