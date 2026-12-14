@@ -450,3 +450,18 @@ def test_show_distinguishes_uniform_and_balanced_rounds(tmp_path):
     assert len(steps) == 3 and len({d["state_id"] for d in steps}) == 1
     assert len({d["round_id"] for d in steps}) == 3
     assert sum(d["uniform"] for d in steps) == 1
+
+
+def test_report_lists_absent_choices_in_live_display_conditions(tmp_path):
+    from tests.surveys.test_qsf_constant_branches import absent_choice_source
+
+    data, _ = absent_choice_source("display")
+    source = tmp_path / "choices.qsf"
+    source.write_text(json.dumps(data))
+    result, envelope = invoke(source, tmp_path / "choices.ep", "--strict")
+    assert result.exit_code == 0, result.output
+    summary = envelope["data"]
+    saved = json.loads(Path(summary["report"]["path"]).read_text())
+    assert summary["inactive_choices"] == saved["inactive_choices"] == [
+        {"flow_id": "FL_next", "qid": "QID1", "choice_id": "2", "display_qid": "QID2"}
+    ]

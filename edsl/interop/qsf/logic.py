@@ -149,3 +149,41 @@ def inactive_question_test(test):
     ):
         return qid
     return None
+
+
+def absent_selection(test, questions):
+    """Identify a positive test against an ID outside a complete static menu."""
+    if test.get("Operator") != "Selected":
+        return None
+    qid = inactive_question_test(test)
+    if not qid:
+        return None
+    raw = questions.get(qid, {})
+    choices = raw.get("Choices")
+    order = raw.get("ChoiceOrder")
+    if (
+        raw.get("QuestionType") != "MC"
+        or raw.get("QuestionID", qid) != qid
+        or raw.get("Selector") not in ("SAVR", "SAHR", "MAVR", "MAHR")
+        or not isinstance(choices, dict) or not choices
+        or raw.get("DefaultChoices")
+        or not isinstance(order, list) or len(order) != len(choices)
+        or set(map(str, order)) != set(choices)
+        or any(not isinstance(c, dict) or not isinstance(c.get("Display"), str)
+               for c in choices.values())
+        # Carry-forward, dynamic sources and unknown extensions can add
+        # choices at runtime. Only accept plain authored menus.
+        or raw.keys() - {
+            "QuestionID", "DataExportTag", "QuestionType", "Selector", "SubSelector",
+            "Configuration", "QuestionText", "QuestionText_Unsafe", "QuestionDescription",
+            "Language", "Validation", "GradingData", "Choices", "ChoiceOrder",
+            "NextChoiceId", "NextAnswerId", "DefaultChoices", "DataVisibility",
+        }
+    ):
+        return None
+    cid = test["ChoiceLocator"].rsplit("/", 1)[1]
+    if cid in choices or not re.fullmatch(r"[1-9][0-9]*", cid):
+        return None
+    if any(not re.fullmatch(r"[1-9][0-9]*", str(key)) for key in choices):
+        return None
+    return qid, cid

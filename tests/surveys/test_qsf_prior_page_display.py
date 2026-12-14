@@ -703,3 +703,26 @@ def test_page_local_choice_inside_an_external_gate_preserves_the_gate_finding(la
     else:
         assert any(d.feature == "DisplayLogic" for d in report.diagnostics)
         assert not report.in_page_conditions
+
+
+@pytest.mark.parametrize("operator", ["Selected", "NotSelected"])
+def test_display_on_later_block_checks_guard_on_earlier_choice(operator):
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = local_display_source()
+    elements = data["SurveyElements"]
+    entry, outer, end = elements[-1]["Payload"]["Flow"]
+    elements[-1]["Payload"]["Flow"] = [entry, outer["Flow"][0], end]
+    elements[1]["Payload"]["DisplayLogic"] = branch("QIDroute", 1, [], "unused")["BranchLogic"]
+    elements[3]["Payload"]["DisplayLogic"] = elements[2]["Payload"].pop("DisplayLogic")
+    elements[3]["Payload"]["DisplayLogic"]["0"]["0"]["Operator"] = operator
+    report = import_qsf(data)
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    for route in ("Yes", "No"):
+        for choice in ("Yes", "No", None):
+            answers = {"route.answer": route, "choice.answer": choice}
+            visible = route == "Yes" and ((choice == "Yes") == (operator == "Selected"))
+            assert survey.rule_collection.skip_question_before_running(
+                survey.question_names.index("closing"), answers,
+            ) == (not visible)

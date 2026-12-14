@@ -35,6 +35,8 @@ old Red answer retained. Only the current arm should control visibility.
 
 For a flow branch testing whether a repeated message appeared, exercise each possible visit and the route that skips all copies. Verify that `Displayed` and `NotDisplayed` use all earlier message submissions after a refresh.
 
+Inspect `data.inactive_choices` after `ep surveys import-qsf`. Match each `qid` and `choice_id` against the authored list and its order. For a display rule, `display_qid` identifies the follow-up. Check any remaining OR term with `ep surveys check-paths` and verify that a removed option alone cannot cause an exit. When a prior choice can be hidden, test the hidden route separately from a visible blank response. Change the route after answering to catch stale selections.
+
 Review `inactive_branch_sources` for a deleted or unplaced question before using the survey. Verify that a missing screener was intentionally retired. A positive test on that item contributes false. Exercise both outcomes of any remaining OR term and check the saved survey stops at the correct exit.
 
 Check `browser_metadata` for an `inactive_template`. Verify the source item was alone on its page, including implicit breaks after skip logic. Confirm that Humanize has no capture for its key and that both branches keep their original page sequence. Moving the capture onto a visible page changes what data is collected.

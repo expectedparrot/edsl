@@ -294,3 +294,70 @@ def test_an_unvisited_later_copy_cannot_supply_a_message_answer():
     flow.append(dict(flow[0]["Flow"][0], FlowID="FL_later"))
     report = import_qsf(data)
     assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+def absent_choice_source(placement):
+    data, group = _inactive_gate()
+    elements = data["SurveyElements"]
+    locator = "q://QID1/SelectableChoice/2"
+    group["0"] = dict(
+        displayed("QID1", "Selected"), LeftOperand=locator, ChoiceLocator=locator,
+    )
+    if placement == "display":
+        gate = elements[3]["Payload"]["Flow"].pop(1)
+        elements[0]["Payload"]["DisplayLogic"] = gate["BranchLogic"]
+    return data, group
+
+
+@pytest.mark.parametrize("placement", ["branch", "display"])
+@pytest.mark.parametrize("alternative", [False, True])
+def test_absent_choice_is_false_and_preserves_live_disjunct(placement, alternative):
+    data, group = absent_choice_source(placement)
+    if alternative:
+        live = "q://QID1/SelectableChoice/7"
+        group["1"] = dict(group["0"], Conjuction="Or", ChoiceLocator=live, LeftOperand=live)
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert data == original
+    assert not report.diagnostics and not report.inactive_branch_sources
+    target = {"flow_id": "FL_gate"} if placement == "branch" else {
+        "flow_id": "FL_next", "display_qid": "QID2",
+    }
+    assert report.inactive_choices == [dict(qid="QID1", choice_id="2", **target)]
+    survey = Survey.from_dict(report.survey.to_dict())
+    for answer in ("Oui", "Non"):
+        session = survey.start_session()
+        session.answer("consent", answer)
+        session.forward()
+        match = alternative and answer == "Oui"
+        visible = not match if placement == "branch" else match
+        assert (session.current_name == "feedback") == visible
+
+
+@pytest.mark.parametrize("placement", ["branch", "display"])
+@pytest.mark.parametrize("case", [
+    "conflict", "order", "dynamic", "extension", "script", "loop", "negative", "compound",
+])
+def test_absent_choice_does_not_hide_uncertain_logic(placement, case):
+    data, group = absent_choice_source(placement)
+    source = data["SurveyElements"][1]["Payload"]
+    if case == "conflict":
+        group["0"]["QuestionIDFromLocator"] = "QID2"
+    elif case == "order":
+        source["ChoiceOrder"].append("2")
+    elif case == "dynamic":
+        source["DynamicChoices"] = {"Type": "Dynamic", "DynamicType": "ChoiceGroup"}
+    elif case == "extension":
+        source["ExtraChoices"] = [2]
+    elif case == "script":
+        data["SurveyElements"][0]["Payload"]["QuestionJS"] = "custom()"
+    elif case == "loop":
+        group["0"]["QuestionIsInLoop"] = "yes"
+    elif case == "negative":
+        group["0"]["Operator"] = "NotSelected"
+    else:
+        group["1"] = dict(group["0"], Operator="NotSelected", Conjunction="Or")
+    report = import_qsf(data)
+    assert not report.inactive_choices
+    feature = "BranchLogic" if placement == "branch" else "DisplayLogic"
+    assert any(d.feature == feature for d in report.diagnostics)

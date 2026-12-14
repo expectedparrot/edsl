@@ -36,7 +36,7 @@ from .heat_maps import heat_map
 from .hot_spots import hot_spot
 from .loops import compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
 from .logic import (
-    boolean_expression, constant_display_condition, inactive_question_test, question_exposure,
+    absent_selection, boolean_expression, constant_display_condition, inactive_question_test, question_exposure,
 )
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import (
@@ -437,6 +437,7 @@ class QSFImportResult:
 
     flow_endings: list[dict] = field(default_factory=list)
     inactive_branch_sources: list[dict] = field(default_factory=list)
+    inactive_choices: list[dict] = field(default_factory=list)
     quotas: list[dict] = field(default_factory=list)
     default_completion_text: str | None = None
 
@@ -753,6 +754,7 @@ class _Compiler:
         self.allocation_gates = []
         self.flow_endings = []
         self.inactive_branch_sources = []
+        self.inactive_choices = []
         self.closed_inventory = not self.scripted and _closed_question_inventory(parsed)
         self.scenario_list = None
         self.scenario_list_method = None
@@ -1096,6 +1098,7 @@ class _Compiler:
             page_timers=timers,
             flow_endings=self.flow_endings,
             inactive_branch_sources=self.inactive_branch_sources,
+            inactive_choices=self.inactive_choices,
             quotas=list(self.quotas.audit.values()) if self.quotas else [],
             default_completion_text=self.default_completion_text,
             browser_metadata=metadata,
@@ -1593,8 +1596,17 @@ class _Compiler:
             parts.append(f"({active} and ({expression}))")
         return "(" + " or ".join(parts) + ")"
 
+    def absent_choice(self, test):
+        if not self.closed_inventory:
+            return None
+        choice = absent_selection(test, self.raw)
+        if choice and self.question_placements[choice[0]]:
+            return choice
+        return None
+
     def branch_condition(self, logic, *, preceding=(), branch_id=None):
         inactive = set()
+        absent = set()
 
         def compile_test(test):
             # Check the entire source flow, including later blocks and every
@@ -1604,10 +1616,16 @@ class _Compiler:
                 if qid and not self.question_placements[qid]:
                     inactive.add((qid, test["Operator"]))
                     return "False"
+                choice = self.absent_choice(test)
+                if choice:
+                    absent.add(choice)
+                    return "False"
             return self.condition_test(test, flow_branch=True, preceding=preceding)
 
         expr = constant_display_condition(logic, self.raw) or boolean_expression(logic, compile_test)
         if expr:
+            for qid, cid in sorted(absent):
+                self.inactive_choices.append(dict(flow_id=branch_id, qid=qid, choice_id=cid))
             for qid, operator in sorted(inactive):
                 self.inactive_branch_sources.append(dict(
                     flow_id=branch_id, qid=qid, operator=operator,
@@ -1816,11 +1834,24 @@ class _Compiler:
                         return f"(not ({exposure[0]}) and ({negative}))"
         if (
             not flow_branch and not previous and submitted
-            and operator == "Selected" and test.get("QuestionIDFromLocator", qid) == qid
+            and operator in ("Selected", "NotSelected")
+            and test.get("QuestionIDFromLocator", qid) == qid
         ):
-            # A missing answer cannot distinguish a blank from an omitted
-            # question. Only a recorded positive choice is conclusive.
-            return self.answer_test(test, submitted, allow_missing=True)
+            # An earlier fixed page can distinguish a skipped controller
+            # from an unanswered one. Reevaluate its guard on edits.
+            exposure = self.flow_exposures.get(qid)
+            result = self.answer_test(test, submitted, allow_missing=True)
+            if exposure and exposure[0] and result:
+                if operator == "NotSelected" and any(
+                    raw.get(key) for key in (
+                        "DynamicChoices", "DynamicChoicesData", "ChoiceDisplayLogic",
+                        "CarryForwardChoices",
+                    )
+                ):
+                    return None
+                return f"(not ({exposure[0]}) and ({result}))"
+            if operator == "Selected":
+                return result
         return self.answer_test(test, previous)
 
     @staticmethod
@@ -2115,6 +2146,16 @@ class _Compiler:
         ):
             return None
         question, items = answer
+        raw = self.raw.get(question.id, {})
+        locator = test.get("ChoiceLocator")
+        prefix = f"q://{question.id}/SelectableChoice/"
+        if raw.get("QuestionType") == "MC" and isinstance(locator, str) and locator.startswith(prefix):
+            # The parser can retain an order-only ID with a placeholder
+            # label. It is neither an authored answer nor provably absent.
+            cid = locator[len(prefix):]
+            choices = raw.get("Choices")
+            if isinstance(choices, dict) and cid not in choices and cid not in map(str, choices):
+                return None
         if len(items) == 1 and items[0].question_type == "matrix":
             cell = self.matrix_cell(test, question, items[0])
             return cell.expression(selected=test["Operator"] == "Selected") if cell else None
@@ -4914,6 +4955,10 @@ class _Compiler:
                     current = (block.id, answer)
                 return row_condition(self, test, self.preceding_blocks.get((block.id, node.id), ()),
                                      current=current)
+            choice = self.absent_choice(test)
+            if choice:
+                absent.add(choice)
+                return "False"
             # A page break establishes that the answer has been submitted.
             # Same-page reactions require a separate Humanize condition.
             source = test.get("QuestionID")
@@ -5107,7 +5152,13 @@ class _Compiler:
                             ),
                         )
             else:
+                absent = set()
                 show = boolean_expression(display, display_test)
+                if show:
+                    for source, cid in sorted(absent):
+                        self.inactive_choices.append(dict(
+                            flow_id=node.id, display_qid=qid, qid=source, choice_id=cid,
+                        ))
             current_guard = exclude_when(guard, f"not ({show})") if show else guard
             display_unknown = (display or reactive) and not (show or page_test)
             if display_unknown:

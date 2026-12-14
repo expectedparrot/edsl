@@ -55,6 +55,19 @@ requires that none did. This mapping requires a native message for every
 placement and the branch must follow them all. It does not infer exposure
 from a blank answer to a response question.
 
+A positive `Selected` test can also point to a choice removed from a
+remaining question. If the static menu has the same IDs in `Choices` and
+`ChoiceOrder`, an ID missing from both cannot be selected. EDSL replaces
+just that term with false. Check `report.inactive_choices` for the flow ID,
+source question, choice ID and, for ordinary display conditions, target
+`display_qid`. Dynamic menus, conflicting locators and negative tests
+cannot use this shortcut.
+
+For a live option on a conditional question in a prior block, an explicit
+visibility rule can establish whether a blank came from a visible question.
+The importer rechecks the visibility rule before evaluating `NotSelected`.
+Skipping the source leaves that follow-up hidden.
+
 Check `report.inactive_branch_sources` before launch. A positive `Selected`
 or `Displayed` test cannot match a question with no placement anywhere in
 a self-contained survey flow. This can happen after removing a screener.
