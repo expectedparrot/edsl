@@ -39,7 +39,7 @@ from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template, standalone_timer_pages
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
-from .sliders import numeric_bar, slider_row_pool, slider_settings
+from .sliders import graphic_rating, slider_row_pool, slider_settings
 from .piping import (
     SliderValues, NumericalEntry, pipe_choices, pipe_field_labels, pipe_text,
     text_answer_expression,
@@ -5278,7 +5278,7 @@ class _Compiler:
                 items = [heat_map(q, raw, name, self.graphics, self.message_css, self.map_prompts)]
             elif raw.get("QuestionType") == "SS":
                 self.scenario_field_names.update(self.names)
-                item, settings = numeric_bar(raw, q, name, self.graphic_fields, self.scenario_field_names)
+                item, settings = graphic_rating(raw, q, name, self.graphic_fields, self.scenario_field_names)
                 self.names.update(field for field, _ in self.graphic_fields.values())
                 self.slider_settings[name] = settings
                 items = [item]

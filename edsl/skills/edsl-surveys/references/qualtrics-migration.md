@@ -72,6 +72,11 @@ For a single slider with blank source labels, inspect `format.show_prompt`.
 When false, the range is the screen reader label and model prompt. Verify the
 surrounding stimulus, scale captions and initial position in group mode.
 
+For graphic scales, inspect the exported ticks. An eleven-tick thermometer
+or dial maps to a numerical question from 0 through 10 with whole-number
+responses. Test an untouched optional item, an explicit zero and a ten.
+Verify the source prompts in archived blocks separately from live pages.
+
 ## Verify country screening
 
 If `report.country_code_field` is set, keep the Humanize schema and check the Coopr country provider before collecting responses. Replay the branch with the expected two-letter code, another code and a blank value in that scenario field. Check both the first page and resume. Unknown country data should never trigger a foreign-country exclusion by itself. Review region maps and untranslated names separately.

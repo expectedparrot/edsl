@@ -606,14 +606,20 @@ A timer placed immediately after the choice measures only the decision.
 Live follow-ups that change on the same page keep the original page timer. A respondent
 who skips an optional choice or dismisses its reminder skips the second stage.
 
-### Graphic rating bars
+### Graphic rating bars and gauges
 
 A Qualtrics SS bar with the prompt above it and consecutive numeric choices
 from 1 through 5, 7 or 9 becomes one integer numerical question. Humanize
 uses the bar slider with a step of one. The importer keeps an inline PNG in
 the scenario attachment and preserves a Qualtrics HTTPS library image as a
 remote Markdown image. Check that the remote image remains accessible before
-fielding. Custom scoring, gauges and nonnumeric scales still need review.
+fielding. The `Gauges` scales `Thermometer` and `TenGauge` require exactly
+eleven choices in order from 0 through 10. Humanize uses `thermometer` and
+`gauge` slider appearances respectively. The respondent must interact to
+select a value, including zero. A blank source heading uses a range label
+for screen readers and model interviews. The graphic is a native rendering.
+Review any stimulus that depends on the exact Qualtrics artwork. Custom
+scoring and nonnumeric scales still need review.
 
 ### Human verification
 

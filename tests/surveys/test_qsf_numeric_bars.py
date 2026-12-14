@@ -71,3 +71,39 @@ def test_unrecognized_bars_require_review(change):
     result = import_qsf(data)
     assert "feedback" not in result.survey.question_names
     assert any(d.source_id == "QID2" and d.feature == "SS" for d in result.diagnostics)
+
+
+@pytest.mark.parametrize("scale,appearance", [("TenGauge", "gauge"), ("Thermometer", "thermometer")])
+@pytest.mark.parametrize("blank", [True, False])
+def test_gauge_keeps_all_eleven_ticks_and_does_not_preselect_zero(scale, appearance, blank):
+    data, raw = source()
+    raw.update(
+        Category="Gauges", Scale=scale,
+        Choices=[{"Display": str(i) if i == 0 else i} for i in range(11)],
+        QuestionText="<div><b>&nbsp;</b></div>" if blank else "Move the marker",
+        Validation={"Settings": {"ForceResponse": "ON" if blank else "OFF"}},
+    )
+    report = import_qsf(data)
+    item = Survey.from_dict(report.survey.to_dict())["feedback"]
+    settings = report.humanize_schema["questions"]["feedback"]
+    fmt = settings["format"]
+    assert settings["optional"] is not blank
+    assert fmt.get("show_prompt", True) is not blank
+    assert fmt["appearance"] == appearance
+    assert (fmt["min"], fmt["max"], fmt["step"]) == (0, 10, 1)
+    assert "default_value" not in fmt
+    assert item.question_text == (
+        f"Select a value from 0 to 10 on the {appearance}." if blank else "Move the marker"
+    )
+    for value in range(11):
+        assert item._validate_answer({"answer": value})["answer"] == value
+    for invalid in (-1, 0.5, 11):
+        with pytest.raises(QuestionAnswerValidationError):
+            item._validate_answer({"answer": invalid})
+
+
+@pytest.mark.parametrize("ticks", [range(10), range(1, 12), range(10, -1, -1)])
+def test_gauge_does_not_guess_ticks(ticks):
+    data, raw = source()
+    raw.update(Category="Gauges", Scale="TenGauge", Choices=[{"Display": i} for i in ticks])
+    assert "feedback" not in import_qsf(data).survey.question_names

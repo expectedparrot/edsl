@@ -151,8 +151,8 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
         return {}
 
 
-def numeric_bar(raw, question, name, fields, used):
-    """Translate the integer ticks of a Qualtrics graphic bar rating."""
+def graphic_rating(raw, question, name, fields, used):
+    """Translate a graphic rating with a known numeric tick sequence."""
     import base64
     from hashlib import sha256
 
@@ -165,12 +165,24 @@ def numeric_bar(raw, question, name, fields, used):
     validation = raw.get("Validation") or {}
     settings = validation.get("Settings", {}) if isinstance(validation, dict) else None
     visibility = raw.get("DataVisibility") or {}
+    scale = raw.get("Scale")
     if (
-        raw.get("Category") != "Bars"
-        or raw.get("Selector") != "TA"
-        or not isinstance(choices, dict)
-        or len(choices) not in (5, 7, 9)
-        or raw.get("Scale") != f"Bar{len(choices)}"
+        raw.get("Category") == "Bars" and isinstance(choices, dict)
+        and len(choices) in (5, 7, 9) and scale == f"Bar{len(choices)}"
+    ):
+        low, high, appearance = 1, len(choices), "bar"
+        ticks = [choices.get(str(i)) for i in range(low, high + 1)]
+    elif (
+        raw.get("Category") == "Gauges" and scale in ("Thermometer", "TenGauge")
+        and isinstance(choices, list) and len(choices) == 11
+    ):
+        low, high = 0, 10
+        appearance = "thermometer" if scale == "Thermometer" else "gauge"
+        ticks = choices
+    else:
+        raise ValueError("Unsupported graphic scale or tick count")
+    if (
+        raw.get("Selector") != "TA"
         or not isinstance(config, dict)
         or config.keys() - {"QuestionDescriptionOption"}
         or not isinstance(settings, dict)
@@ -199,8 +211,7 @@ def numeric_bar(raw, question, name, fields, used):
         )
     ):
         raise ValueError("Graphic scale or scoring requires review")
-    for i in range(1, len(choices) + 1):
-        tick = choices.get(str(i))
+    for i, tick in enumerate(ticks, start=low):
         if (
             not isinstance(tick, dict)
             or set(tick) != {"Display"}
@@ -238,21 +249,30 @@ def numeric_bar(raw, question, name, fields, used):
     prompt = re.sub(r"<img\b[^>]*>", image, prompt, flags=re.I)
     if re.search(r"<(?:img|iframe|video|audio|object|embed)\b", prompt, re.I):
         raise ValueError("Unsupported graphic bar media")
+    label = display(prompt)
+    hide_prompt = not label and appearance != "bar" and bool(re.fullmatch(
+        r"(?:\s|&nbsp;?|</?(?:p|b|strong|span|div)(?: style=\"[^\"]*\")?>)+",
+        prompt, re.I,
+    ))
+    if hide_prompt:
+        label = f"Select a value from {low} to {high} on the {appearance}."
     item = QuestionNumerical(
         question_name=name,
-        question_text=display(prompt),
-        min_value=1,
-        max_value=len(choices),
+        question_text=label,
+        min_value=low,
+        max_value=high,
         max_decimal_places=0,
     )
     fmt = dict(
         type="slider",
-        min=1,
-        max=len(choices),
+        min=low,
+        max=high,
         step=1,
-        grid_intervals=len(choices) - 1,
-        appearance="bar",
+        grid_intervals=high - low,
+        appearance=appearance,
     )
+    if hide_prompt:
+        fmt["show_prompt"] = False
     return item, {
         "format": fmt,
         "optional": not bool(

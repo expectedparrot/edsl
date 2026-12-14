@@ -79,6 +79,12 @@ sets `format.show_prompt` to `false` for that slider. The default is `true`.
 Check that the separate instruction appears on the same page and include
 the instruction in model memory when needed.
 
+For a 0–10 graphic rating, use a numerical question with integer responses.
+In the Humanize slider format set `min` to 0, `max` to 10, `step` to 1 and
+`appearance` to `thermometer` or `gauge`. The QSF importer recognizes these
+scales from the ordered values in the export. A blank optional response
+remains distinct from selecting zero.
+
 A later page can reuse an earlier answer in its question text, multiple-choice options, matrix rows, or individual form and slider row labels. For example, if QID1 is a text entry and the respondent enters `training`, the Qualtrics matrix row `Before ${q://QID1/ChoiceTextEntryValue}` displays as **Before training**. If QID1 was skipped, the row displays as **Before**.
 
 A display condition that first submits the answer also gives the follow-up access to it. For example, a feedback message can quote `${q://QID1/ChoiceGroup/SelectedChoices}` after the respondent chooses an option. Check that the answer and feedback stay together when you shuffle blocks. A live condition on the same open page cannot supply that submitted answer.

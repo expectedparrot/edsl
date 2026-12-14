@@ -1513,7 +1513,7 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
     max: float = 100.0
     step: float = 1.0
 
-    appearance: Literal["slider", "bar"] = "slider"
+    appearance: Literal["slider", "bar", "thermometer", "gauge"] = "slider"
     initial_position: Optional[float] = None
     default_value: Optional[float] = Field(default=None, allow_inf_nan=False)
     show_value: bool = True
