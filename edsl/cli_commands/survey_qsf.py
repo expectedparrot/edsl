@@ -101,6 +101,7 @@ def import_qsf_command(
     report before running the survey; unsupported questions may be omitted.
     For independent numeric boxes, data.numeric_rows maps original choice IDs
     to numerical answers. The optional running total is display-only.
+    For fixed-total matrices, data.budget_cells maps budget options to row and column IDs.
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
@@ -327,6 +328,13 @@ def import_qsf_command(
     if summary["score_fields"] or summary["redirects_to_review"]:
         summary["score_exit_guide"] = "ep skills show edsl-surveys --reference references/score-based-exits.md"
     summary.update(_answer_piping_guidance(report.survey))
+    budgets = [
+        {key: record[key] for key in ("qid", "flow_id", "budget_cells")}
+        for record in report.questions if record.get("budget_cells")
+    ]
+    if budgets:
+        summary["budget_guide"] = "ep skills show edsl-surveys --reference references/matrix-budgets.md"
+        summary["budget_cells"] = budgets
     numeric_rows = [
         {key: record[key] for key in ("qid", "flow_id", "numeric_rows")}
         for record in report.questions if record.get("numeric_rows")

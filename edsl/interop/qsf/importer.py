@@ -35,7 +35,7 @@ from .distinct_rounds import (
 )
 from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
-from .numeric_rows import independent_numbers, numeric_rows
+from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, numeric_rows
 from .matrix_entries import bind_entries, entry_choices, entry_visibility
 from .display_graphics import graphic_message
 from .treatment_prompts import treatment_prompts, bind_treatment_prompts, fixed_sheet
@@ -358,8 +358,10 @@ def _question_schema(
             settings["request_response"] = True
         entries[name] = settings
     schema = {"questions": entries}
-    if any(isinstance(entry.get("format"), dict) and entry["format"].get("type") == "numeric_row"
-           for entry in choice_settings.values()):
+    if any(len(row.get("budget_cells", {})) > 1 for row in questions) or any(
+        isinstance(entry.get("format"), dict) and entry["format"].get("type") == "numeric_row"
+        for entry in choice_settings.values()
+    ):
         schema["survey"] = {"presentation": "group"}
     if message_css:
         schema.setdefault("survey", {})["custom_css"] = "\n".join(message_css.values())
@@ -1558,14 +1560,15 @@ class _Compiler:
         bank = survey_class(self.items, questions_to_randomize=self.shuffled_questions, options_to_pin=self.pinned_options)
         if self.reversed_scales:
             bank.randomize_scale_direction(*self.reversed_scales)
-        if self.numeric_row_settings:
+        if self.numeric_row_settings or any(len(r.get("budget_cells", {})) > 1 for r in self.crosswalk):
             # An archive normally serves one item at a time. Keep the
             # individual fields of a single numeric prompt on one page.
             for i, row in enumerate(self.crosswalk):
                 names = row["edsl_names"]
                 if not names:
                     continue
-                pages = [names] if names[0] in self.numeric_row_settings else [[n] for n in names]
+                grouped = row.get("budget_cells") or names[0] in self.numeric_row_settings
+                pages = [names] if grouped else [[n] for n in names]
                 for j, page in enumerate(pages):
                     bank.add_question_group(page[0], page[-1], make_name(
                         f"archive_{i}_{j}", row["qid"], self.names
@@ -7099,6 +7102,11 @@ class _Compiler:
         return type(item)(**{**item.data, "question_options": options})
 
     def numeric_row_mapping(self, question, items):
+        raw = self.raw.get(question.id, {})
+        if raw.get("Selector") == "CS" and items and items[0].question_type == "budget":
+            return {"budget_cells": budget_cells(
+                question, items, vertical=raw.get("SubSelector") == "WVTB"
+            )}
         if not items or items[0].question_name not in self.numeric_row_settings:
             return {}
         return {"numeric_rows": {
@@ -7144,6 +7152,7 @@ class _Compiler:
             )
             if not supported:
                 return []
+        sum_matrix = raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "CS"
         row_pool = slider_row_pool(q, raw) if q.type == "slider" and not archived else None
         number_formats = None
         if independent_numbers(raw) and simple_order(raw.get("Randomization"), "All"):
@@ -7176,6 +7185,7 @@ class _Compiler:
                 ))
                 or row_pool is not None
                 or (independent_numbers(raw) and simple_order(raw.get(key), "None"))
+                or (sum_matrix and fixed_matrix_order(q, raw))
                 or matrix_row_layout(q, raw) is not None
                 or (
                     q.type == "side_by_side"
@@ -7211,7 +7221,7 @@ class _Compiler:
                     "Validation",
                     "Additional source rank validation settings require review",
                 )
-        elif raw.get("QuestionType") not in ("PGR", "HotSpot") and q.validation and (
+        elif not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot") and q.validation and (
             q.validation.force_response
             or (
                 q.validation.type not in (None, "None")
@@ -7438,6 +7448,8 @@ class _Compiler:
                 self.names.update(field for field, _ in self.graphic_fields.values())
                 self.hot_spot_settings[name] = settings
                 items = [item]
+            elif sum_matrix:
+                items, number_formats = constant_sum_matrix(q, raw, name)
             elif independent_numbers(raw):
                 items, number_formats = numeric_rows(q, raw, name)
             elif raw.get("QuestionType") == "HeatMap":

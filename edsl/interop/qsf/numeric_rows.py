@@ -1,10 +1,11 @@
-"""Independent constant-sum text boxes, with optional display of a running total."""
+"""Constant-sum matrices and independent text boxes with optional running totals."""
 
+from dataclasses import replace
 import re
 
-from ...questions import QuestionNumerical
+from ...questions import QuestionBudget, QuestionNumerical
 from .choices import choice_definitions, simple_order
-from .questions import display, source_number
+from .questions import display, labels, source_number
 
 
 def independent_numbers(raw):
@@ -84,3 +85,113 @@ def numeric_rows(q, raw, name):
             show_total=raw["Selector"] == "VRTL",
         ))
     return items, formats
+
+
+def _matrix_axis(raw, axis, choices):
+    entries = raw.get(axis + "s")
+    order = raw.get(axis + "Order")
+    ids = [c.id for c in choices]
+    if (
+        not ids or len(ids) != len(set(ids))
+        or not isinstance(order, list) or list(map(str, order)) != ids
+        or not isinstance(entries, dict) or set(entries) != set(ids)
+        or any(not re.fullmatch(r"[0-9]+", key) for key in ids)
+        or any(not isinstance(entry, dict) or set(entry) != {"Display"}
+               or not isinstance(entry["Display"], str) for entry in entries.values())
+    ):
+        raise ValueError(f"Constant-sum matrix requires static ordered {axis} IDs")
+
+
+def fixed_matrix_order(q, raw):
+    policy = raw.get("Randomization")
+    return (
+        not policy or simple_order(policy, "None")
+        or (len(q.choices) == 1 and simple_order(policy, "All"))
+    )
+
+
+def constant_sum_matrix(q, raw, name):
+    """WTB totals run across a row. WVTB totals run down a column."""
+    config = raw.get("Configuration") or {}
+    validation = raw.get("Validation") or {}
+    check = validation.get("Settings") if isinstance(validation, dict) else None
+    vertical = raw.get("SubSelector") == "WVTB"
+    if (
+        raw.get("SubSelector") not in ("WTB", "WVTB")
+        or not isinstance(check, dict) or set(validation) != {"Settings"}
+        or set(check) - {"Type", "ChoiceTotal", "EnforceRange", "ForceResponse", "ForceResponseType"}
+        or check.get("ForceResponse", "OFF") not in ("ON", "OFF")
+        or check.get("ForceResponseType", "ON") not in ("ON", "OFF")
+        or check.get("EnforceRange", "OFF") not in ("ON", "OFF")
+        or not isinstance(config, dict)
+        or set(config) - {
+            "QuestionDescriptionOption", "TextPosition", "ChoiceColumnWidth",
+            "ChoiceColumnWidthPixels", "RepeatHeaders", "MobileFirst",
+            "CSSliderMin", "CSSliderMax", "Transpose",
+        }
+        or config.get("Transpose") not in (None, "transposeTable")
+        or raw.get("ClarifyingSymbolType") not in (None, "None")
+        or not fixed_matrix_order(q, raw)
+        or any(raw.get(k) for k in (
+            "AnswerRandomization", "ChoiceRandomization", "DefaultChoices", "QuestionJS",
+            "ChoiceDisplayLogic", "AnswerDisplayLogic", "CarryForwardChoices",
+            "DynamicChoices", "DynamicChoicesData", "DynamicAnswers", "DynamicAnswersData",
+            "Labels", "Language", "GradingData",
+        ))
+    ):
+        raise ValueError("Customized constant-sum matrix requires review")
+    _matrix_axis(raw, "Choice", q.choices)
+    _matrix_axis(raw, "Answer", q.scale)
+    groups, options = (q.scale, q.choices) if vertical else (q.choices, q.scale)
+    heading = display(q.raw_text)
+    text = [q.raw_text, *(c.text for c in [*groups, *options])]
+    if (
+        any(re.search(r"\$\{|\{[{%#]|<(?:img|video|audio|iframe|script|object)\b", t, re.I) for t in text)
+        or any(not display(c.text) for c in options)
+        or (len(groups) > 1 and any(not display(c.text) for c in groups))
+        or (not heading and not display(groups[0].text))
+    ):
+        raise ValueError("Missing or dynamic constant-sum matrix labels")
+    # A visible column total need not be an enforced answer constraint.
+    if check.get("Type") == "None" and vertical and len(groups) == 1:
+        column = display(groups[0].text)
+        prompt = "\n".join(filter(None, [heading, column]))
+        return numeric_rows(replace(q, raw_text=prompt), {
+            **raw, "Selector": "VRTL", "Randomization": None,
+            "Configuration": {k: v for k, v in config.items() if k in ("CSSliderMin", "CSSliderMax")},
+        }, name)
+    if check.get("Type") != "ChoicesTotal":
+        raise ValueError("Unsupported constant-sum matrix validation")
+    total = source_number(check.get("ChoiceTotal"))
+    if not isinstance(total, int) or not 0 < total <= 2**53 - 1:
+        raise ValueError("Expected a positive whole matrix total")
+    if check.get("EnforceRange") == "ON" and (
+        source_number(config.get("CSSliderMin")) != 0
+        or source_number(config.get("CSSliderMax")) < total
+    ):
+        raise ValueError("Additional matrix entry bounds require review")
+    captions = labels(groups) if len(groups) > 1 else [display(groups[0].text)]
+    return [
+        QuestionBudget(
+            question_name=name if len(groups) == 1 else f"{name}_{group.id}",
+            question_text="\n".join(filter(None, [heading, caption])),
+            question_options=labels(options),
+            budget_sum=total,
+        )
+        for group, caption in zip(groups, captions, strict=True)
+    ], None
+
+
+def budget_cells(question, items, *, vertical):
+    """Keep source IDs after name collision handling and label disambiguation."""
+    groups, options = (
+        (question.scale, question.choices) if vertical else (question.choices, question.scale)
+    )
+    return {
+        item.question_name: [
+            {"choice_id": option.id if vertical else group.id,
+             "answer_id": group.id if vertical else option.id, "option": label}
+            for option, label in zip(options, item.question_options, strict=True)
+        ]
+        for group, item in zip(groups, items, strict=True)
+    }

@@ -120,6 +120,8 @@ To use a supplied panel of test readers, run `ep run study.ep --models readers.e
 
 For an offline regression test that supplies the same new replies to each assignment, run `ep jobs test-case study.ep --interview-index 0 --responses replies.json --expect answers.json -o checked.ep`. For a full rehearsal, use `ep jobs test-case study.ep --all -n 4 --responses replies.json -o rehearsal.ep` to run four iterations per assignment and save their prompts, raw test replies and decoded answers. For a saved treatment schedule, omit `-n` to use its planned iterations. `ep run --local` runs on this machine and still calls the provider for a hosted model. Both JSON objects map question names to values. Write each expected answer from the research brief before running the case. A budget reply can name the options directly, e.g. `{"bus":75,"rail":25}`. The corresponding final answer to check in `--expect` is `[{"bus":75},{"rail":25}]`. The command exercises the actual interview, returns a nonzero exit for a mismatch or validation error, and saves the completed case as Results on success.
 
+For a constant-sum matrix, use [one budget per required total](references/matrix-budgets.md). Check that a surplus in one row cannot make up for a shortfall in another. Inspect `data.budget_cells` after QSF import to recover both source IDs.
+
 For a ratings grid based on an earlier checkbox named `used`, create a matrix with
 `--param 'question_items={{ used.answer }}'` and repeat `--option` for the rating scale.
 This supplies the complete row list for each respondent. Use repeated `--question-item`

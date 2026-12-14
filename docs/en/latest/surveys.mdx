@@ -81,6 +81,21 @@ are separate answers. This works for table layouts of `matrix` and
 For a runnable example, use
 `ep skills show edsl-surveys --reference references/matrix-write-ins.md`.
 
+### Allocate a separate total for each row or column
+
+Suppose respondents divide five workdays between Home and Office for
+each of two weeks. Use two `QuestionBudget` questions with `budget_sum=5`
+and group them on one page. This checks each week independently.
+Run `ep skills show edsl-surveys --reference references/matrix-budgets.md`
+to build and validate the page from scratch.
+
+For a Qualtrics constant-sum matrix with fixed totals, the importer
+creates one budget per row or column. Inspect `data.budget_cells` in
+`ep surveys import-qsf` to match each option to the original row and
+column IDs. The browser displays grouped budgets and accepts fractional
+allocations. Check any custom validation or randomization diagnostics
+before using the survey.
+
 ### Shuffle numeric inputs on a moving page
 
 To ask for travel times by mode, create one `QuestionNumerical` per mode.

@@ -15,6 +15,11 @@ restored from an editor description. Check the locator and both answer
 paths. In `data.appended_choices`, a fixed grid can have new rows inserted
 between surviving ones. Compare their positions with `ChoiceOrder`.
 
+For matrix budgets, match the row and column IDs in `data.budget_cells`
+to the source. Run `data.budget_guide` to build and validate two budgets
+on one page. In the report, see `questions[].budget_cells` for each
+placement and the corresponding questions in the archive.
+
 For Constant Sum text boxes, inspect `data.numeric_rows` and run
 `data.numeric_row_guide` from the import response. Test the two levels of
 randomization separately. The page can move among the blocks, and the

@@ -1318,6 +1318,17 @@ draw. The selected tuple stays together, including numeric-looking text. When
 the branch is skipped, the fields have blank values for subsequent piping,
 equality and emptiness tests. Each field must have a single source of values.
 
+### Constant-sum matrices
+
+With a positive whole `ChoicesTotal`, static `Matrix/CS` grids become
+one budget per row for `WTB` or one per column for `WVTB`. Each
+`questions[].budget_cells` entry maps the final name to options with
+their original `choice_id` and `answer_id`. Browser respondents see
+the budgets together. A single-column `WVTB` with validation type
+`None` gets independent numeric inputs with a running total, even if
+a stale `ChoiceTotal` remains. Additional range constraints, custom
+validation, write-ins and active draws require review.
+
 ### Constant-sum entry limits
 
 A text-entry constant sum with a positive whole-number total and a range from
