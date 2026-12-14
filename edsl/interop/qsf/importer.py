@@ -105,6 +105,7 @@ from .treatment import (
     write_domain,
     shuffled_field_writes,
     write_order_template,
+    eligible_sample_template,
     treatment_rows,
     literal_field_row,
     writer_counts,
@@ -3815,6 +3816,12 @@ class _Compiler:
         ):
             return self.shuffle_flow_blocks(node, guard)
         if (
+            not uncertain and not self.scripted and policy.evenly is False
+            and 1 < (policy.present or 0) < len(node.children)
+            and self.uniform_eligible_blocks(node, guard)
+        ):
+            return True
+        if (
             policy.evenly is not False
             or policy.present != 1
             or not node.children
@@ -3873,8 +3880,45 @@ class _Compiler:
             return False
         return self.uniform_fields(node, draw, rows, guard)
 
-    def shuffle_flow_blocks(self, node, guard, *, sample_size=None, visit_round=None):
-        allocation = None
+    def uniform_eligible_blocks(self, node, guard):
+        """Sample only eligible direct branch alternatives, before visiting their blocks."""
+        if not all(
+            arm.type == "branch" and len(arm.children) == 1
+            and arm.children[0].type in ("block", "standard")
+            and block_arm_steps(arm.children[0], self.blocks, self.allocation_scope, nested=True)
+            for arm in node.children
+        ):
+            return False
+        gated = self.conditional_draw_arms(node)
+        if not gated:
+            return False
+        candidate, conditions = gated
+        pool, empty = self.eligible_pool(node, conditions, guard)
+        start = len(self.items)
+        draws = []
+        for i in range(node.randomizer.present):
+            name = make_name(f"qsf_sample_{i+1}", node.id, self.names)
+            draws.append(name)
+            self.items.append(QuestionRandom(question_name=name))
+            self.rules.append((name, empty))
+        name = make_name("qsf_selected_arms", node.id, self.names)
+        self.items.append(QuestionCompute(
+            question_name=name, result_type="text",
+            question_text=eligible_sample_template(pool.question_name, draws),
+        ))
+        self.rules.append((name, empty))
+        self.field_windows.append((start, len(self.items) - 1))
+        # The persisted sample supplies membership. Native block order
+        # independently permutes the selected pages for this interview.
+        sample = dict(question=name, pool=pool.question_name, draws=draws)
+        return self.shuffle_flow_blocks(
+            candidate, guard, sample_size=node.randomizer.present, uniform_sample=sample,
+        )
+
+    def shuffle_flow_blocks(
+        self, node, guard, *, sample_size=None, visit_round=None, uniform_sample=None
+    ):
+        allocation = uniform_sample
         if sample_size and node.randomizer.evenly:
             allocation = self.allocate_at_entry(node, guard, sample_size=sample_size)
         blocks = {}
@@ -3923,10 +3967,9 @@ class _Compiler:
                 plan["sample_size"] = sample_size
             self.order_plans.append(plan)
         if allocation:
-            # The ledger selects members. The native block permutation gives
-            # the selected members a uniform order, pinned for the interview.
             allocation.update(
-                kind="balanced_block_subset",
+                kind="uniform_eligible_subset" if uniform_sample else "balanced_block_subset",
+                flow_id=node.id,
                 sample_size=sample_size,
                 alternatives=[
                     dict(alternative=str(i), flow_id=arm.id, questions=members)

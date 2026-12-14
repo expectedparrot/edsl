@@ -561,8 +561,17 @@ def write_order_template(flow_ids, draws, last_field=None):
         final = "scenario[" + repr(last_field) + "]"
         pool += " | reject('equalto', " + final + ") | list"
         last = "[" + final + "]"
+    steps = draw_steps(pool, draws)
+    steps.append("{{ (ordered + pool + " + last + ") | join('|') }}")
+    return "".join(steps)
+
+
+def draw_steps(pool, draws, *, allow_short=False):
+    """Remove one uniformly selected member for each persisted random number."""
     steps = ["{% set pool = " + pool + " %}", "{% set ordered = [] %}"]
     for name in draws:
+        if allow_short:
+            steps.append("{% if pool %}")
         steps.extend(
             [
                 "{% set i = (" + name + ".answer * (pool | length)) | int %}",
@@ -570,7 +579,14 @@ def write_order_template(flow_ids, draws, last_field=None):
                 "{% set pool = pool[:i] + pool[i+1:] %}",
             ]
         )
-    steps.append("{{ (ordered + pool + " + last + ") | join('|') }}")
+        if allow_short:
+            steps.append("{% endif %}")
+    return steps
+
+
+def eligible_sample_template(pool, draws):
+    steps = draw_steps(pool + ".answer", draws, allow_short=True)
+    steps.append("{{ '|' ~ (ordered | join('|')) ~ '|' }}")
     return "".join(steps)
 
 

@@ -422,6 +422,15 @@ the assigned product when balancing. If groups reuse a question, check
 that the follow-up reads its own visit and that an early exit in an
 unselected group cannot end the interview.
 
+For a uniform draw of several conditional blocks, put one branch around
+each block directly under the randomizer. For example, ask which products
+a respondent has tried and draw up to three of those products for follow-up.
+EDSL evaluates the conditions at entry, uses saved random numbers to sample
+without replacement and permutes the blocks with native block order.
+The `uniform_eligible_subset` receipt identifies the eligible pool and sample.
+If two products qualify, both appear. If none qualify, the survey continues
+past the draw. Balanced sampling from a changing pool still needs review.
+
 A pick-one treatment can assign a literal row and then run another pick-one
 draw. Each level keeps its own policy. Even draws use independent shared-state
 allocators and uniform draws use saved random questions. Only a reached
