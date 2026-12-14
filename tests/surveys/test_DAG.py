@@ -63,3 +63,26 @@ def test_restore_rejects_cycle_between_memory_and_skip_rule():
     with pytest.raises(ValueError, match="Cycles detected"):
         Survey(survey.questions, memory_plan=survey.memory_plan,
                rule_collection=survey.rule_collection)
+
+
+def test_contiguous_page_dependencies_agree_with_rendering_dag():
+    from edsl import QuestionFreeText, Survey
+    from edsl.surveys.dag import ConstructDAG
+
+    survey = Survey([
+        QuestionFreeText(question_name=f"q{i}", question_text=f"Q{i}") for i in range(12)
+    ])
+    survey.add_stop_rule("q1", "q1 == 'stop'")
+    survey.add_rule("q3", "q3 == 'jump'", "q8")
+    survey.add_skip_rule("q9", "q6 == 'skip'")
+    survey.add_targeted_memory("q11", "q7")
+    dag = ConstructDAG(survey)
+    full, compact = dag.rendering_dag(), dag.page_dependencies()
+
+    def conflict(graph, start, end):
+        return any(start <= p < end for i in range(start, end) for p in graph.get(i, ()))
+
+    assert 1 in full[10] and 1 not in compact.get(10, ())
+    for start in range(len(survey)):
+        for end in range(start + 1, len(survey) + 1):
+            assert conflict(full, start, end) == conflict(compact, start, end)

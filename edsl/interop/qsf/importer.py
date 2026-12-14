@@ -920,7 +920,9 @@ class _Compiler:
 
         # Block and explicit page-break windows are disjoint. Check rendering
         # dependencies once for all windows before registering native groups.
-        dag = survey.rendering_dag() if self.pages else {}
+        from ...surveys.dag import ConstructDAG
+
+        dag = ConstructDAG(survey).page_dependencies() if self.pages else {}
         for block, page_start, page_end in self.pages:
             boundaries = [page_start]
             boundaries.extend(

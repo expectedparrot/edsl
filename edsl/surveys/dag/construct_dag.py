@@ -40,6 +40,18 @@ class ConstructDAG:
         """
         return self._dag(self.survey.rule_collection.rendering_dag, textify)
 
+    def page_dependencies(self) -> DAG:
+        """Return enough edges to detect conflicts within contiguous pages.
+
+        Use the complete rendering DAG if memory can refer forward. In that
+        case even a long jump could close a cycle across different pages.
+        """
+        memory = self.survey.memory_plan.dag
+        if any(parent >= child for child, parents in memory.items() for parent in parents):
+            return self.rendering_dag()
+        rules = self.survey.rule_collection._rendering_dependencies(contiguous_pages=True)
+        return memory + rules + self.piping_dag
+
     def _dag(self, rule_dag: DAG, textify: bool) -> DAG:
         memory_dag = self.survey.memory_plan.dag
         piping_dag = self.piping_dag

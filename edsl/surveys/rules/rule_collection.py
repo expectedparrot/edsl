@@ -461,12 +461,19 @@ class RuleCollection(UserList):
         >>> rule_collection.rendering_dag    # only the one the expression reads
         {3: {0}}
         """
+        return self._rendering_dependencies()
+
+    def _rendering_dependencies(self, *, contiguous_pages=False):
         children_to_parents = defaultdict(set)
         for rule in self.non_default_rules:
             if not rule.before_rule:
-                current_q, next_q = rule.current_q, rule.next_q
-                for q in self.keys_between(current_q, next_q):
-                    children_to_parents[q].add(current_q)
+                children = self._key_range(rule.current_q, rule.next_q)
+                # Any contiguous page containing a jump source and a later
+                # affected question also contains its immediate successor.
+                # For a yes/no page check that first edge suffices, even for
+                # a stop rule spanning thousands of remaining questions.
+                for q in children[:1] if contiguous_pages else children:
+                    children_to_parents[q].add(rule.current_q)
             else:
                 for q in rule.named_questions_by_index:
                     children_to_parents[rule.current_q].add(q)
