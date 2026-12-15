@@ -174,6 +174,25 @@ ep surveys randomization-guides --brief "Assign one arm then shuffle the eligibl
 ep skills show edsl-surveys --reference references/conditional-arm-shuffles.md
 ```
 
+## Ask once in the first eligible section
+
+Suppose bus, train and ferry each have a section. Ask for the cost of the
+whole trip in the first section the commuter qualifies for, even when the
+first section in the draw is skipped. Use `randomize_block_order` for a
+full shuffle. In a `QuestionCompute` before the sections, filter
+`run.block_positions` by the commuter’s selections and take the smallest
+remaining position. Show the cost prompt only in that section. A skipped
+or unanswered cost question elsewhere cannot establish eligibility.
+
+The example checks all six orders against all eight combinations of
+services, including an empty selection. Use this when eligibility is
+known before the sections and no later rule can bypass a chosen prompt.
+
+```sh
+ep surveys randomization-guides --brief "Ask a shared question once in the first eligible shuffled section"
+ep skills show edsl-surveys --reference references/first-eligible-section.md
+```
+
 ## Save the code of the last eligible page
 
 Suppose each section writes its own code when it ends. Draw the order once
@@ -814,6 +833,7 @@ received a reservation and which questions they actually saw.
 | Screen everyone before a uniform draw | `ep skills show edsl-surveys --reference references/screened-draws.md` |
 | Assign one arm and shuffle its eligible pages | `ep skills show edsl-surveys --reference references/conditional-arm-shuffles.md` |
 | Save the last eligible page in a shuffled survey | `ep skills show edsl-surveys --reference references/last-eligible-page.md` |
+| Ask a shared question once in the first eligible shuffled section | `ep skills show edsl-surveys --reference references/first-eligible-section.md` |
 | Show a break between two shuffled sections | `ep skills show edsl-surveys --reference references/between-blocks.md` |
 | Keep each follow-up with its screener as the blocks move | `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md` |
 | Follow up if any sampled copy of a message appeared | `ep skills show edsl-surveys --reference references/message-exposure.md` |

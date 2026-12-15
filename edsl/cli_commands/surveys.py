@@ -1930,6 +1930,12 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             guides.append(_guide_command("between-blocks"))
         if any(
             q.question_type == "compute" and "run.block_positions" in q.question_text
+            and "|min|last" in "".join(q.question_text.split())
+            for q in survey.questions
+        ):
+            guides.append(_guide_command("first-eligible-section"))
+        if any(
+            q.question_type == "compute" and "run.block_positions" in q.question_text
             and "| max | last" in q.question_text
             for q in survey.questions
         ):

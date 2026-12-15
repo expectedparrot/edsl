@@ -355,6 +355,10 @@ to rank examples by matching words. Inspect `data.guides[].matched_terms` and
 run the relevant `show_command`. A partial match can omit constraints.
 If the list is empty, omit `--brief` to browse the catalog.
 
+Try `ep surveys randomization-guides --brief "Ask a shared question once in the first eligible shuffled section"`.
+Run the returned `show_command` for a survey that asks about trip cost
+once even if the commuter skips the first section or leaves cost blank.
+
 Try `ep surveys randomization-guides --brief "Balance topic assignments, then take a uniform sample within products"`.
 The mixed example combines a shared reservation with a uniform child sample.
 When a direct skill search misses, `ep skills search` can return a
