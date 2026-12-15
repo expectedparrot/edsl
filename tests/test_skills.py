@@ -1321,9 +1321,9 @@ def test_card_sort_recipe_reopens_and_checks_both_routes(tmp_path):
     result = runner.invoke(app, command.split()[1:])
     assert result.exit_code == 0, result.output
     guide = json.loads(result.output)["data"]["files"][0]["content"]
-    build, rehearse = re.findall(r"```python\n(.*?)\n```", guide, re.S)
+    build, rehearse, write_in = re.findall(r"```python\n(.*?)\n```", guide, re.S)
     with runner.isolated_filesystem(temp_dir=tmp_path):
-        for code in (build, rehearse):
+        for code in (build, rehearse, write_in):
             Path("projects.py").write_text(code)
             runpy.run_path("projects.py")
         result = runner.invoke(app, ["surveys", "show", "projects.ep"])
