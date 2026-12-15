@@ -1370,7 +1370,10 @@ def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename
         result = runner.invoke(app, ["surveys", "show", filename])
         assert result.exit_code == 0, result.output
         if recipe in ("shuffle-exits", "treatment-scales", "integer-routes", "visit-pipes", "eligible-loop-sample", "shuffled-budgets", "independent-samples", "between-blocks", "balanced-arms"):
-            assert json.loads(result.output)["data"]["randomization_guides"][0] == command
+            guides = json.loads(result.output)["data"]["randomization_guides"]
+            assert guides[0] == command
+            if recipe == "integer-routes":
+                assert not any(g.endswith("/shuffle-exits.md") for g in guides)
 
 
 @pytest.mark.parametrize("brief", [

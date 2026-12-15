@@ -1808,7 +1808,12 @@ def _has_skip_before_shuffle(survey, orders):
     starts = {b["name"]: b["questions"][0] for b in survey.question_order["blocks"]}
     guards = {}
     for rule in _non_default_rules(survey):
-        if rule.before_rule and rule.named_questions_by_index:
+        # A shared allocation or integer threshold can gate an entire
+        # preceding arm. Look for an exit based on a respondent action.
+        if rule.before_rule and any(
+            survey.questions[i].question_type not in ("compute", "random")
+            for i in rule.named_questions_by_index if 0 <= i < rule.current_q
+        ):
             guards.setdefault(rule.current_q, set()).add(rule.expression)
     indices = survey.question_name_to_index
     for order in orders:
