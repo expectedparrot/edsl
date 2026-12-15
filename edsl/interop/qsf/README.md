@@ -2132,3 +2132,28 @@ keeps its authored pages. It applies the saved orders before the enclosing
 block draws. If the combined plan fails, it retries the individual draws
 to preserve diagnostics and independent valid shuffles. Samples and draws
 that change page boundaries still use individual validation.
+
+### Reuse the scale from a deleted question
+
+Qualtrics can leave a stem, scale and start positions in Trash after every
+row has been deleted. With `include_archived_questions=True`, inspect
+`report.archived_questions.scale_templates`. A template needs exactly one
+Trash placement, an explicitly empty choice list and order, and a static
+horizontal slider or single-answer Likert scale. Dynamic choices, custom
+validation and display conditions require review. Live and unused-block
+questions never become scale templates.
+
+```python
+from edsl.interop.qsf import restore_scale_rows
+
+template = report.archived_questions.scale_templates["QID12"]
+restored = restore_scale_rows(template, {"7": "Clarity", "2": "Accuracy"})
+print(restored.survey, restored.humanize_schema)
+```
+
+Provide distinct plain labels in display order. Each row ID is a string.
+A slider start position follows its ID even after reordering. A handle
+position alone supplies no answer. Check the new survey and its companion
+settings together. The original survey and the archive retain zero rows
+for that definition. Verify any historical row labels against study records
+before trying to reproduce the old instrument.

@@ -53,6 +53,7 @@ from .logic import (
     inactive_question_test, legacy_page_selection, question_exposure,
 )
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
+from .scale_templates import deleted_scale_template
 from .timing import (
     bind_timers, deleted_timer_template, page_submit_comparison, standalone_timer_pages,
 )
@@ -431,6 +432,7 @@ class QSFArchivedQuestions:
     timer_templates: dict[str, dict] = field(default_factory=dict)
     unplaced_timer_templates: dict[str, dict] = field(default_factory=dict)
     metadata_templates: dict[str, dict] = field(default_factory=dict)
+    scale_templates: dict[str, dict] = field(default_factory=dict)
     metadata_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
     side_by_side: dict[str, dict] = field(default_factory=dict)
@@ -839,7 +841,9 @@ def import_qsf(
     result.source = original
     result.after_end_flow_ids = after_end
     if include_archived_questions:
-        result.archived_questions = _Compiler(parsed, raw_questions, graphics=graphics).archived_bank(
+        result.archived_questions = _Compiler(
+            parsed, raw_questions, graphics=graphics, duplicate_qids=duplicate_qids
+        ).archived_bank(
             survey_class, compiler.excluded_placements
         )
     return result
@@ -1618,6 +1622,7 @@ class _Compiler:
         unplaced_templates = {}
         carry_forward_blocks = {}
         metadata_templates = {}
+        scale_templates = {}
         for qid, question in self.questions.items():
             if qid in active_questions:
                 continue
@@ -1633,6 +1638,14 @@ class _Compiler:
                     carry_forward_blocks[qid] = restored
             if qid in carry_forward_blocks:
                 self.report(qid, kind, f"Deleted follow-up retained with checkbox {source} in a separate survey")
+                items = []
+            elif (
+                kind in ("Slider", "Matrix") and qid not in self.duplicate_qids
+                and qid in discarded and len(locations[qid]) == 1
+                and (template := deleted_scale_template(raw, discarded[qid]))
+            ):
+                scale_templates[qid] = template
+                self.report(qid, kind, "Deleted scale has no rows. Supply row IDs and labels with restore_scale_rows.")
                 items = []
             elif kind == "Meta":
                 note = timer_notes.get(
@@ -1734,6 +1747,7 @@ class _Compiler:
             timer_templates=templates,
             unplaced_timer_templates=unplaced_templates,
             metadata_templates=metadata_templates,
+            scale_templates=scale_templates,
             metadata_blocks=metadata_blocks,
             optional_budgets=self.optional_budgets,
             group_ranks=self.group_ranks,

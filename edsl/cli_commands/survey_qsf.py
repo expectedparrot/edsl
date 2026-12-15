@@ -564,6 +564,10 @@ def import_qsf_command(
     }
     if report.archived_questions is not None:
         archive = report.archived_questions
+        if archive.scale_templates:
+            summary["scale_restoration_guide"] = (
+                "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
+            )
         if archive.timer_templates or archive.unplaced_timer_templates:
             summary["timer_restoration_guide"] = (
                 "ep skills show edsl-human-survey --reference references/archived-timers.md"
@@ -575,6 +579,7 @@ def import_qsf_command(
             "timer_templates": archive.timer_templates,
             "unplaced_timer_templates": archive.unplaced_timer_templates,
             "metadata_templates": archive.metadata_templates,
+            "scale_templates": archive.scale_templates,
             **{
                 field: {
                     block_id: {

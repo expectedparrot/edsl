@@ -8,6 +8,16 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
+For a brief that reuses an old scale, run `ep surveys import-qsf` with
+`--include-archived-questions`. A deleted horizontal slider or Likert grid
+with no rows can appear in `archived_questions.scale_templates` in the JSON
+report. Read the requested question ID and supply distinct plain row labels
+in order. For example, import `restore_scale_rows` from `edsl.interop.qsf`
+and call `restore_scale_rows(template, {"7": "Clarity", "2": "Accuracy"})`.
+Check the returned survey and Humanize settings separately. Match the
+slider thumb position to each ID, including after swapping rows. Historical
+labels require source evidence. Never add the test rows to the live import.
+
 For a multiple-choice `SubSet`, compare the exported count with
 `option_sample_size` in `ep surveys show`. Rehearse a selection and a draw
 that omits the option. See [sampled options](sampled-options.md).

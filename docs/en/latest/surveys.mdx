@@ -121,6 +121,16 @@ before playing it separately. A slider that carries **all** choices
 uses the source labels independently of the respondent's selections.
 Its `carried_slider_rows` mapping identifies the inherited rows.
 
+### Reuse a deleted scale
+
+When a deleted slider or single-answer Likert grid has no rows left, look in
+`archived_questions.scale_templates` in the QSF report. To build a new
+question with the same scale, supply ordered row IDs and plain labels to
+`restore_scale_rows` from `edsl.interop.qsf`. For example,
+`restore_scale_rows(template, {"7": "Clarity", "2": "Accuracy"})` returns a
+separate survey and its Humanize settings. Slider starts follow the row IDs.
+The importer leaves the original survey unchanged and never guesses missing labels.
+
 ### Divide a fixed total between earlier answers
 
 To split 100 points between two projects named on earlier pages, use a
