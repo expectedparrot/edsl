@@ -103,6 +103,15 @@ precision, compare `data.slider_ticks` with every position. Test two
 neighboring stops that round to the same answer and a number that falls
 between selectable answers. Use `data.slider_tick_guide` to build one.
 
+For a uniform slider sample, inspect `data.slider_row_pools`. Compare
+`uniform_slider_subset.pool` and `sample_size` with the source. Follow
+`question` to the saved membership result. If `not_displayed` is present,
+leave one visible row unanswered. Check that the next bank shows exactly
+the remaining IDs and that refreshing either page preserves its order.
+For `hidden_slider_rows`, verify the named controls never appear. When a
+timed page samples whole banks, every row in the chosen bank must appear
+together with the fixed prompts and a single clock.
+
 For evenly presented rows, import with `--allocation-scope` and inspect
 `data.allocations`. Match each `balanced_matrix_subset` or
 `balanced_slider_subset` to its source question and map `rows` by choice ID.

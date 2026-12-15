@@ -549,6 +549,22 @@ fixed_form = Survey([fixed_window])
 
 Save the fixed form and run each model against it. For a small number of choices, `window.option_permutations()` creates a separately named question for every ordering. Four choices have 24 orders; ten have over three million. For larger lists, sample a manageable set of forms. [Question variants](/en/latest/questions)
 
+## Split a slider bank across two pages
+
+To show six of twelve ratings and then the six remaining ratings, give
+each row a stable ID. Save six `QuestionRandom` draws and use a
+`QuestionCompute` to select from a shrinking list of IDs. At each step,
+take the integer part of the draw times the remaining count and remove
+the ID at that zero-based index. Save the result with delimiters such as
+`|1|11|3|7|9|2|` so a lookup for `|1|` cannot match `|11|`.
+
+Create two groups with distinct numerical question names. Skip IDs outside
+the sample on page one and skip the sampled IDs on page two. Shuffle each
+group independently with `fixed_page_slots=True`. Test by leaving a rating
+blank on page one. Its ID must still be absent on page two. For imported
+surveys, inspect `data.slider_row_pools` in the CLI receipt to find the
+saved draw and both mappings.
+
 ## Balance a subset of rating rows
 
 Suppose each respondent rates nine of sixteen services. Use a shared

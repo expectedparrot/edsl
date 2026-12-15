@@ -1113,6 +1113,22 @@ the gate with its bank. Inspect `sample_size` and `companion_order` in
 `balanced_page_sample`. Splitting a partial sample across multi-question
 pages needs a separate layout check because filtering could move a boundary.
 
+For an explicitly uniform horizontal slider subset, the importer saves
+one random number per selected row and a computed list of source IDs.
+Each draw removes its row from the pool. The page shuffles the controls
+independently and skips rows outside the sample. No allocation scope is
+needed for this draw. A following `NotDisplayedChoices` slider can reuse
+the complement when both questions occupy consecutive single-question
+blocks under the same ordered parent. Leaving a visible slider unanswered
+does not move it to the second page. Inspect `uniform_slider_subset` and
+its optional `not_displayed` mapping in `data.slider_row_pools`.
+
+An advanced permutation with explicit `Undisplayed` IDs keeps those rows
+permanently skipped and outside the shuffle. See `hidden_slider_rows` in
+the same receipt. A single uniform question slot on a timed page can
+choose an entire bank of sliders. Fixed neighbors and the timer stay on
+that page. Missing or overlapping IDs still require review.
+
 For a static Likert or horizontal slider bank, an evenly presented
 `RandomSubSet` reserves the sampled IDs on entry to the ordered page.
 Pass `allocation_scope` and a stable respondent ID. Inspect the

@@ -301,3 +301,118 @@ def test_slider_retained_reversal_switch_requires_explicit_empty_pool(reversal):
     report = import_qsf(slider_source(dict(Type="Advanced", ConsistentScaleReversal=True, Advanced=layout)))
     assert bool(report.assignments) == (reversal == [])
     assert any(d.feature == "Randomization" for d in report.diagnostics) == (reversal != [])
+
+
+def split_sliders(size=2):
+    from copy import deepcopy
+
+    data = instrument([("rating",), ("later",)])
+    source = row_sample(size)["SurveyElements"][1]["Payload"]
+    source["Randomization"]["EvenPresentation"] = False
+    data["SurveyElements"][0]["Payload"] = source
+    target = data["SurveyElements"][1]["Payload"]
+    config = deepcopy(source["Configuration"])
+    config["SliderStartPositions"] = {"x" + k: v for k, v in config["SliderStartPositions"].items()}
+    target.update(
+        QuestionType="Slider", Selector="HSLIDER", ChoiceOrder=[], Configuration=config,
+        Randomization={"Type": "All"},
+        DynamicChoices=dict(Type="Dynamic", DynamicType="ChoiceGroup",
+                            Locator="q://QIDrating/ChoiceGroup/NotDisplayedChoices"),
+    )
+    return data
+
+
+@pytest.mark.parametrize("size", [1, 2])
+def test_uniform_slider_complement_uses_the_saved_draw_without_a_response(tmp_path, size):
+    import json
+    import shlex
+    from click.testing import CliRunner
+    from jinja2 import Environment
+    from edsl.__main__ import app
+    from tests.test_cli_qsf import invoke
+
+    path = tmp_path / "split.qsf"
+    path.write_text(json.dumps(split_sliders(size)))
+    result, response = invoke(path, tmp_path / "split.ep")
+    assert result.exit_code == 0, result.output
+    summary = response["data"]
+    assert not summary["allocations"]
+    plan, = summary["slider_row_pools"]
+    assert plan["kind"] == "uniform_slider_subset"
+    assert plan["pool"] == ["3", "1", "2"]
+    assert len(plan["draws"]) == size
+    assert "not_displayed" in CliRunner().invoke(app, shlex.split(summary["row_sample_guide"])[1:]).output
+    survey = Survey.load(str(tmp_path / "split.ep"))
+    assert len(survey.question_order["blocks"]) == 2
+    gate = plan["question"]
+    template = Environment().from_string(survey[gate].question_text)
+    for fraction in (0, 0.51, 0.99999):
+        value = template.render({n: {"answer": fraction} for n in plan["draws"]})
+        pool = plan["pool"].copy()
+        chosen = [pool.pop(int(fraction * len(pool))) for _ in range(size)]
+        assert value == "|" + "|".join(chosen) + "|"
+        for bank, visible in [(plan, chosen), (plan["not_displayed"], pool)]:
+            assert set(bank["rows"]) == set(plan["pool"])
+            for cid, name in bank["rows"].items():
+                index = survey.question_names.index(name)
+                rule, = survey.rule_collection.applicable_rules(index, before_rule=True)
+                assert rule.evaluate({gate + ".answer": value}) == (cid not in visible)
+                assert rule.evaluate({gate + ".answer": None})
+
+
+@pytest.mark.parametrize("change", ["missing_flag", "reversed", "separated", "different_filter", "incomplete"])
+def test_ambiguous_complement_stays_under_review(change):
+    data = split_sliders()
+    first, second, blocks, flow = [e["Payload"] for e in data["SurveyElements"]]
+    if change == "reversed":
+        flow["Flow"].reverse()
+    if change == "missing_flag":
+        del first["Randomization"]["EvenPresentation"]
+    if change == "separated":
+        flow["Flow"].insert(1, {"Type": "EmbeddedData", "FlowID": "FL_set",
+                               "EmbeddedData": [{"Field": "new", "Value": "x", "Type": "Custom"}]})
+    if change == "different_filter":
+        second["DynamicChoices"]["Locator"] = "q://QIDrating/ChoiceGroup/UnselectedChoices"
+    if change == "incomplete":
+        first["Randomization"]["Advanced"]["RandomSubSet"].pop()
+    report = import_qsf(data)
+    assert any(d.feature == "DynamicChoices" for d in report.diagnostics)
+    assert not any("not_displayed" in a for a in report.assignments)
+
+
+def test_hidden_rows_never_join_the_permutation_and_overlap_is_rejected():
+    layout = dict(FixedOrder=["{~Randomized~}"] * 2, RandomizeAll=["1", "3"], Undisplayed=["2"])
+    data = slider_source({"Type": "Advanced", "Advanced": layout})
+    report = import_qsf(data)
+    hidden, shuffle = report.assignments
+    assert hidden["rows"] == {"2": "rating_2"}
+    assert shuffle["questions"] == [shuffle["rows"][0], shuffle["rows"][2]]
+    saved = Survey.from_dict(report.survey.to_dict())
+    rules = saved.rule_collection.applicable_rules(saved.question_names.index("rating_2"), before_rule=True)
+    assert any(r.evaluate({}) for r in rules)
+    layout["Undisplayed"] = ["3"]
+    assert any(d.feature == "Randomization" for d in import_qsf(data).diagnostics)
+
+
+def test_uniform_slot_preserves_fixed_neighbors_and_moves_all_rows_together():
+    from tests.surveys.test_qsf_native_randomization import set_options
+
+    data = instrument([("first", "a", "b", "last")])
+    for index in (1, 2):
+        raw = data["SurveyElements"][index]["Payload"]
+        slider = slider_source({"Type": "None"})["SurveyElements"][1]["Payload"]
+        raw.update({k: v for k, v in slider.items() if k not in ("QuestionID", "DataExportTag")})
+    layout = set_options(data, ["a", "b"], 1)["Randomization"]["Advanced"]
+    layout.update(FixedOrder=["QIDfirst", "{~SubSet~}", "QIDlast"], QuestionsPerPage=0)
+    report = import_qsf(data)
+    plan, = report.assignments
+    assert plan["kind"] == "uniform_page_sample"
+    saved = Survey.from_dict(report.survey.to_dict())
+    assert plan["page_questions"] == saved.question_names[1:]
+    for qid, names in plan["alternatives"].items():
+        assert len(names) == 3
+        for name in names:
+            rules = saved.rule_collection.applicable_rules(saved.question_names.index(name), before_rule=True)
+            rule, = rules
+            for draw in (0.25, 0.75):
+                assert rule.evaluate({plan["draw"] + ".answer": draw}) == ((draw < .5) != (qid == "QIDa"))

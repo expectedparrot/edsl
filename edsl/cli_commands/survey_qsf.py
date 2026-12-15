@@ -467,6 +467,9 @@ def import_qsf_command(
             {key: a[key] for key in ("flow_id", "name", "treatment_sections")}
             for a in report.assignments if "treatment_sections" in a
         ],
+        "slider_row_pools": [
+            a for a in report.assignments if a.get("kind") in ("uniform_slider_subset", "hidden_slider_rows")
+        ],
         "allocations": [
             a
             for a in report.assignments
@@ -477,7 +480,9 @@ def import_qsf_command(
     from edsl.skills.randomization import guide_command as _guide_command
     from .surveys import QUOTA_GUIDE, _answer_piping_guidance, _randomization_guides
 
-    if any(a.get("kind") in ("balanced_slider_subset", "balanced_matrix_subset") for a in summary["allocations"]):
+    if summary["slider_row_pools"] or any(
+        a.get("kind") in ("balanced_slider_subset", "balanced_matrix_subset") for a in summary["allocations"]
+    ):
         summary["row_sample_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
     discard = [e["question"] for e in report.flow_endings if e.get("discard_response")]
     if discard:

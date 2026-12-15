@@ -6,7 +6,7 @@ import re
 from .randomization import position_list
 
 
-def all_choice_bank(question, raw, questions, definitions, *, slider=False, label_only=False):
+def all_choice_bank(question, raw, questions, definitions, *, slider=False, label_only=False, undisplayed=False):
     """Resolve an explicit unfiltered copy in definition order, never respondent order."""
     from .questions import display
 
@@ -24,7 +24,8 @@ def all_choice_bank(question, raw, questions, definitions, *, slider=False, labe
         ))
     ):
         return None
-    match = re.fullmatch(r"q://([^/{}]+)/ChoiceGroup/AllChoices\?displayLogic=0", str(dynamic.get("Locator")))
+    group = "NotDisplayedChoices" if undisplayed else r"AllChoices\?displayLogic=0"
+    match = re.fullmatch(r"q://([^/{}]+)/ChoiceGroup/" + group, str(dynamic.get("Locator")))
     if not match or match[1] == question.id or match[1] not in questions:
         return None
     parent = definitions.get(match[1], {})
@@ -687,8 +688,8 @@ def choice_subset(q, raw):
     return static_subset(q, raw)
 
 
-def balanced_row_subset(q, raw):
-    """Balanced samples of whole slider rows or Likert rows with fixed slots."""
+def row_subset(q, raw):
+    """Sample whole slider rows or balance Likert rows with fixed slots."""
     matrix = (
         q.type == "matrix_single" and raw.get("Selector") == "Likert"
         and raw.get("SubSelector") == "SingleAnswer"
@@ -697,11 +698,15 @@ def balanced_row_subset(q, raw):
     if not (matrix or slider) or raw.get("AnswerRandomization"):
         return None
     policy = _row_policy(raw.get("Randomization"))
-    if not isinstance(policy, dict) or policy.get("EvenPresentation") not in (True, "true"):
+    if not isinstance(policy, dict):
+        return None
+    if slider and raw["Randomization"].get("EvenPresentation") in (False, "false"):
+        policy["EvenPresentation"] = False
+    elif policy.get("EvenPresentation") not in (True, "true"):
         return None
     sample = static_subset(q, {**raw, "Randomization": policy}, allow_fixed=matrix)
     if (
-        sample and sample.balanced and not policy["Advanced"].get("Undisplayed")
+        sample and sample.count < len(sample.ids) and not policy["Advanced"].get("Undisplayed")
         and all(c.id.isascii() and c.id.isdecimal() for c in q.choices)
     ):
         return sample

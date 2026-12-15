@@ -10,11 +10,11 @@ from .questions import display
 from .prompt_content import styled_prompt
 
 
-def carried_slider_rows(question, raw, questions, definitions, *, archived):
-    """Expand an unfiltered choice bank independently of the parent's answer."""
+def carried_slider_rows(question, raw, questions, definitions, *, archived, undisplayed=False):
+    """Copy the source labels. A verified draw can separately gate their visibility."""
     if raw.get("Selector") not in ("HSLIDER", "HBAR"):
         return None
-    bank = all_choice_bank(question, raw, questions, definitions, slider=True)
+    bank = all_choice_bank(question, raw, questions, definitions, slider=True, undisplayed=undisplayed)
     if not bank:
         return None
     source, choices = bank
@@ -55,7 +55,7 @@ def slider_labels(captions, name):
     return labels, "\n".join(rules)
 
 
-def slider_row_pool(q, raw):
+def slider_row_pool(q, raw, *, allow_hidden=False):
     """Return the row IDs that may trade slots in this expanded question."""
     if (
         raw.get("Selector") not in ("HSLIDER", "HBAR")
@@ -69,6 +69,16 @@ def slider_row_pool(q, raw):
         return None
     slots, fixed = layout
     ids = [choice.id for choice in q.choices]
+    if allow_hidden and len(slots) < len(ids):
+        # static_row_layout has already proved that fixed, shuffled and
+        # undisplayed IDs partition this bank. Keep hidden answer identities
+        # in the survey, outside the permutation and permanently skipped.
+        visible = set(slots)
+        if (not visible - fixed or set(ids) != set(raw.get("Choices") or {})
+                or not isinstance(raw.get("ChoiceOrder"), list)
+                or list(map(str, raw["ChoiceOrder"])) != ids):
+            return None
+        ids = [cid for cid in ids if cid in visible]
     if len(slots) != len(ids) or any(
         slot != cid for slot, cid in zip(slots, ids) if slot in fixed
     ):

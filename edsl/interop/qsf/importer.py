@@ -76,7 +76,7 @@ from .piping import (
     text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
 )
 from .choices import (
-    balanced_row_subset,
+    row_subset,
     CheckboxChoices,
     appended_choice_ids,
     choice_definitions,
@@ -101,6 +101,7 @@ from .direct_quotas import DirectQuotaPlan, direct_quota_plan
 from .entry_quotas import EntryQuotaPlan, entry_quota_plan
 from .rankings import RankColumns, shuffles_all_choices
 from .randomization import (
+    position_list,
     block_arm_steps,
     distinct_draw_visits,
     empty_flow_draw,
@@ -173,6 +174,7 @@ from .treatment import (
     shuffled_field_writes,
     write_order_template,
     eligible_sample_template,
+    draw_steps,
     treatment_rows,
     literal_field_row,
     writer_counts,
@@ -226,6 +228,11 @@ def _compiler_payload(raw):
                 and (policy.get("EvenPresentation") is True or policy.get("EvenPresentation") == "true")
             )
         ):
+            # Distinguish an explicit uniform row sample from an export
+            # missing the presentation flag.
+            if (raw.get("QuestionType") == "Slider" and key == "Randomization"
+                    and isinstance(policy.get("Advanced"), dict) and policy["Advanced"].get("RandomSubSet")):
+                continue
             raw = {
                 **raw,
                 key: {k: v for k, v in policy.items() if k != "EvenPresentation"},
@@ -8886,9 +8893,11 @@ class _Compiler:
                     uncertain or "Untranslated question display predicate"
                 )
             subset = choice_subset(q, raw)
-            row_sample = balanced_row_subset(q, raw)
+            row_sample = row_subset(q, raw)
             if (row_sample or (subset and subset.balanced)) and not (
-                self.allocation_scope and ordered_page and not (display or reactive)
+                (self.allocation_scope or (row_sample and not row_sample.balanced))
+                and ordered_page and not (display or reactive)
+                and not (row_sample and not row_sample.balanced and (display_unknown or uncertain))
                 and self.question_placements[qid] == 1
                 and not any(i in self.display_page_breaks for i in range(page_start, len(self.items) + 1))
             ):
@@ -9008,6 +9017,9 @@ class _Compiler:
                     submitted = matrix_carry["source_id"] in page_answers
                     if q.type == "slider":
                         slider_conditions, row_conditions = row_conditions, None
+            complement = None
+            if ordered_page and row_block is None and not (display or reactive or display_unknown or uncertain or matrix_carry):
+                complement = self.adjacent_slider_sample(node, q, raw)
             entry_rows = entry_choices(q, raw)
             visibility = {}
             if entry_rows and not row_conditions and draw is None and not subset:
@@ -9031,7 +9043,8 @@ class _Compiler:
                         key: answer for key, answer in self.earlier_answers.items()
                         if key in rows and key not in page_answers
                     } if fixed_within_block and not draw and "${gr://" in q.raw_text else None,
-                    pinned_choices=pins, subset=subset, carry=carry, row_sample=row_sample
+                    pinned_choices=pins, subset=subset, carry=carry, row_sample=row_sample,
+                    complement=complement
                 )
             )
             if slider_conditions and (
@@ -9069,8 +9082,7 @@ class _Compiler:
                 elif q.type == "slider" and len(items) == len(q.choices) and all(
                     item.question_name in self.slider_settings for item in items
                 ):
-                    self.allocate_slider_rows(node, q, items, row_sample, page_start, guard)
-                    page_start += 1
+                    page_start += self.allocate_slider_rows(node, q, items, row_sample, page_start, guard)
                 else:
                     self.report(q.id, "Randomization", "Incomplete sampled row bank")
             if subset and len(items) == 1:
@@ -9407,7 +9419,14 @@ class _Compiler:
         windows.append((page_start, len(self.items)))
         full_order = draw is None
         if draw is not None:
-            uniform_one = one_slot and not draw.balanced
+            # One authored slot can hold several numerical rows. Keep
+            # the fixed prompts on the same page and gate each row of a
+            # selected alternative together, just as for a full-page draw.
+            expanded_slot = (
+                draw.single_page and draw.count == 1 and len(draw.qids) > 1
+                and any(len(rows[qid][1]) > 1 for qid in draw.qids if qid in rows)
+            )
+            uniform_one = (one_slot or expanded_slot) and not draw.balanced
             gate_inserted = False
             gate_position = block_start
             sample_end = len(self.items)
@@ -9499,6 +9518,8 @@ class _Compiler:
                 self.assignments.append(dict(
                     kind="uniform_page_sample", flow_id=node.id, source_id=block.id,
                     draw=name, alternatives=alternatives,
+                    **({"page_questions": [item.question_name for item in self.items[gate_position + 1:]]}
+                       if expanded_slot and not positioned_sample else {}),
                 ))
             elif draw.balanced:
                 gate_inserted = True
@@ -9788,25 +9809,72 @@ class _Compiler:
             "randomize_items": sample.count > 1, "items_to_pin": pins,
         })
 
+    def adjacent_slider_sample(self, node, q, raw):
+        """Only reuse a sample on the immediately following, equally guarded page."""
+        dynamic = raw.get("DynamicChoices")
+        if not isinstance(dynamic, dict) or raw.get("QuestionType") != "Slider":
+            return None
+        match = re.fullmatch(r"q://([^/{}]+)/ChoiceGroup/NotDisplayedChoices", str(dynamic.get("Locator")))
+        if not match:
+            return None
+        source = match[1]
+        if any(self.question_placements[key] != 1 or key in self.duplicate_qids for key in (source, q.id)):
+            return None
+        plans = [a for a in self.assignments if a.get("kind") == "uniform_slider_subset"
+                 and a["source_id"] == source]
+        if len(plans) != 1:
+            return None
+        plan, = plans
+
+        def single(step, qid):
+            block = self.blocks.get(step.block_id)
+            return (step.type in ("block", "standard") and block and len(block.elements) == 1
+                    and block.elements[0].question_id == qid)
+
+        def adjacent(parent):
+            if parent.type in ("root", "branch", "group"):
+                for first, second in zip(parent.children, parent.children[1:]):
+                    if (first.id == plan["flow_id"] and second.id == node.id
+                            and single(first, source) and single(second, q.id)):
+                        return True
+            return any(adjacent(child) for child in parent.children)
+
+        return plan if adjacent(self.execution_flow) else None
+
     def allocate_slider_rows(self, node, q, items, sample, page_start, guard):
         """Reserve membership at page entry. Shuffle the original row slots independently."""
         rows = {c.id: item.question_name for c, item in zip(q.choices, items, strict=True)}
-        plan = self.allocate_at_entry(
-            node, guard, list(sample.ids), position=page_start, sample_size=sample.count
-        )
+        if sample.balanced:
+            plan = self.allocate_at_entry(
+                node, guard, list(sample.ids), position=page_start, sample_size=sample.count
+            )
+            inserted = 1
+            plan.update(kind="balanced_slider_subset", count_basis="allocation_at_page_entry")
+        else:
+            draws = [make_name(f"qsf_row_draw_{i+1}", q.id, self.names) for i in range(sample.count)]
+            steps = draw_steps(json.dumps(sample.ids), draws)
+            steps.append("{{ '|' ~ (ordered | join('|')) ~ '|' }}")
+            gate = make_name("qsf_selected_rows", q.id, self.names)
+            prefix = [QuestionRandom(question_name=name) for name in draws]
+            prefix.append(QuestionCompute(question_name=gate, result_type="text", question_text="".join(steps)))
+            self.items[page_start:page_start] = prefix
+            inserted = len(prefix)
+            self.field_windows.append((page_start, page_start + inserted - 1))
+            if guard:
+                self.rules.extend((item.question_name, guard) for item in prefix)
+            plan = dict(kind="uniform_slider_subset", flow_id=node.id, question=gate,
+                        draws=draws, pool=list(sample.ids))
         gate = plan["question"]
         answer = "{{ " + gate + ".answer if " + gate + " else None }}"
         for cid, name in rows.items():
-            if sample.count == 1:
+            if sample.balanced and sample.count == 1:
                 skip = f"{answer} != {cid!r}"
             else:
                 skip = f"{'|' + cid + '|'!r} not in ({answer} or '')"
             self.rules.append((name, skip))
-        plan.update(
-            kind="balanced_slider_subset", source_id=q.id, rows=rows,
-            sample_size=sample.count, count_basis="allocation_at_page_entry",
-        )
+        plan.update(source_id=q.id, rows=rows, sample_size=sample.count)
         self.assignments.append(plan)
+        return inserted
 
     def subset_question(self, node, q, item, subset, page_start, guard):
         by_id = dict(zip((c.id for c in q.choices), item.question_options, strict=True))
@@ -9888,10 +9956,12 @@ class _Compiler:
             c.id: item.question_name for c, item in zip(question.choices, items, strict=True)
         }}
 
-    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None, row_sample=None):
+    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None, row_sample=None, complement=None):
         inherited = None
         if raw.get("QuestionType") == "Slider" and raw.get("DynamicChoices"):
-            inherited = carried_slider_rows(q, raw, self.questions, self.raw, archived=archived)
+            inherited = carried_slider_rows(
+                q, raw, self.questions, self.raw, archived=archived, undisplayed=complement is not None
+            )
             if inherited:
                 _, choices, fields = inherited
                 q = replace(q, choices=choices)
@@ -9943,7 +10013,7 @@ class _Compiler:
         if separate_scales:
             q = replace(q, type="slider")
         sum_matrix = raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "CS"
-        row_pool = slider_row_pool(q, raw) if q.type == "slider" else None
+        row_pool = slider_row_pool(q, raw, allow_hidden=not archived) if q.type == "slider" else None
         if row_sample and q.type == "slider":
             row_pool = row_sample.ids
         number_formats = None
@@ -10752,10 +10822,25 @@ class _Compiler:
             if inherited and not settings:
                 self.report(q.id, "DynamicChoices", "Inherited slider settings require review")
                 return []
+            if inherited and complement:
+                gate = complement["question"]
+                answer = "{{ " + gate + ".answer if " + gate + " else None }}"
+                rows = {c.id[1:]: item.question_name for c, item in zip(q.choices, items, strict=True)}
+                for cid, target in rows.items():
+                    self.rules.append((target, f"not {answer} or {'|' + cid + '|'!r} in ({answer} or '')"))
+                complement["not_displayed"] = dict(source_id=q.id, flow_id=flow_id, rows=rows)
             self.slider_settings.update(settings)
             if defaults and not settings:
                 self.report(q.id, "DefaultChoices", "source slider defaults require review")
         if raw.get("QuestionType") == "Slider" or number_formats is not None:
+            if row_pool and raw.get("QuestionType") == "Slider" and not row_sample and not archived:
+                advanced = raw["Randomization"].get("Advanced") or {}
+                hidden = set(map(str, position_list(advanced.get("Undisplayed", []))))
+                if hidden and len(items) == len(q.choices):
+                    omitted = {c.id: item.question_name for c, item in zip(q.choices, items) if c.id in hidden}
+                    self.rules.extend((name, "True") for name in omitted.values())
+                    self.assignments.append(dict(kind="hidden_slider_rows", flow_id=flow_id,
+                                                 source_id=q.id, rows=omitted))
             if row_pool and len(row_pool) > 1 and len(items) == len(q.choices):
                 pool_ids = set(row_pool)
                 self.question_plans.append(dict(
