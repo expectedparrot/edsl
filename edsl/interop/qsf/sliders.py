@@ -277,7 +277,13 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
                     return {}
                 if ticks is not None and float(value) not in ticks:
                     return {}
-                if "initial_position" in fmt and abs(position - value) > step / 2:
+                # HSLIDER initializes the handle, then applies the saved
+                # choice value. Zero is a selected answer even when the
+                # initial fraction points to a negative lower bound.
+                if (
+                    raw["Selector"] != "HSLIDER" and "initial_position" in fmt
+                    and abs(position - value) > step / 2
+                ):
                     return {}
                 fmt["default_value"] = float(value)
             if captions:

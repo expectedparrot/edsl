@@ -67,6 +67,10 @@ match the row by source ID even when the page shuffles. Test zero, blank,
 the boundary value and a skipped source. For [counts of matching rows](numeric-row-counts.md),
 inspect `data.numeric_row_counts` and run `data.numeric_row_count_guide`.
 
+For a horizontal slider with both a start and a default, continue without
+moving the handle. The submitted answer should equal the default, including
+zero. Check each row by choice ID after shuffling.
+
 When the distance between stops cannot be expressed at the configured
 precision, compare `data.slider_ticks` with every position. Test two
 neighboring stops that round to the same answer and a number that falls

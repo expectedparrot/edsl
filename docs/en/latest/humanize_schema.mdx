@@ -335,6 +335,9 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
     with `"default_value": 0`, continuing without moving the slider submits zero.
     The default must fall on a selectable step within the bounds. Without a default,
     the thumb starts at `initial_position` (or the minimum) and the answer starts empty.
+    When a Qualtrics horizontal slider supplies both, the selected answer
+    takes precedence. A 0 start fraction on a −100 to 100 scale places an
+    unanswered thumb at −100. An explicit default of 0 selects the center.
 
     Some imported sliders have a custom position table with missing rows.
     For those rows, `"keyboard_start": "midpoint"` leaves the visible handle at

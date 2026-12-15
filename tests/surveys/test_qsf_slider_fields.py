@@ -218,11 +218,18 @@ def test_invalid_or_dynamic_slider_default_stays_under_review(entry):
     assert any(d.source_id == "QID1" and d.feature == "DefaultChoices" for d in report.diagnostics)
 
 
-def test_mismatched_slider_position_and_default_are_reported():
+@pytest.mark.parametrize("value", [75, "0", 0, "-12.5"])
+def test_slider_default_takes_precedence_over_an_unanswered_position(value):
     data, _ = slider_source()
     raw = data["SurveyElements"][0]["Payload"]
-    raw["DefaultChoices"] = {"1": {"Value": 75}}
-    raw["Configuration"].update(CustomStart=True, SliderStartPositions={"1": 0})
+    raw["DefaultChoices"] = {"1": {"Value": value}}
+    raw["Configuration"].update(CSSliderMin=-100, CustomStart=True, SliderStartPositions={"1": 0})
+    report = import_qsf(data)
+    fmt = report.humanize_schema["questions"]["a"]["format"]
+    assert fmt["initial_position"] == -100
+    assert fmt["default_value"] == float(value)
+    assert not any(d.feature == "DefaultChoices" for d in report.diagnostics)
+    raw["Selector"] = "HBAR"
     assert "a" not in import_qsf(data).slider_settings
 
 
