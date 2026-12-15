@@ -512,6 +512,16 @@ a respondent who reaches neither site. When both copies can be answered,
 a later unqualified reference may be ambiguous. Review negative tests
 separately because skipping a question and leaving it blank can differ.
 
+## Verify a balanced question bank
+
+Run `ep skills show edsl-shared-state --reference references/balanced-question-samples.md`.
+For a multi-question reservation in `data.sampled_page_shuffles`, match the
+sample size to the number of subset slots and the companion permutation to
+the entire bank. Check that each respondent sees exactly the reserved IDs
+and that resuming reuses them. Rehearse both orders of the enclosing sections.
+Multiple fixed timers on a randomized page should share a group and retain
+distinct export keys. Check the advanced layout before counting page breaks.
+
 ## Verify a sampled slot beside a full shuffle
 
 For `data.sampled_page_shuffles`, look up `companion_order` in the saved

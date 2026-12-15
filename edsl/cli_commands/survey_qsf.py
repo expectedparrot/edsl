@@ -133,6 +133,8 @@ def import_qsf_command(
     commands in data.randomization_guides when present.
     For a sampled slot alongside a full permutation, follow
     data.sampled_page_shuffles and match companion_order to the saved shuffle.
+    For balanced question banks, sample_size counts reserved questions.
+    The companion shuffle permutes the full bank before skip rules apply.
     For shared-state draws, check data.allocations. Later steps after an
     unconditional root stop appear in data.after_end_flow_ids.
     Check data.contact_inputs for undeclared fields that need scenario columns.
@@ -305,7 +307,7 @@ def import_qsf_command(
         "sampled_page_shuffles": [
             {key: a[key] for key in (
                 "kind", "flow_id", "source_id", "question", "draw",
-                "alternatives", "companion_order", "slot_pages",
+                "alternatives", "companion_order", "slot_pages", "sample_size", "page_questions",
             ) if key in a}
             for a in report.assignments if "companion_order" in a
         ],

@@ -7615,6 +7615,9 @@ class _Compiler:
                     and self.order_unresolved_since(findings_start)
                 )
                 or eligibility
+                or (draw.balanced and draw.count > 1 and any(
+                    qid not in rows or len(rows[qid][1]) != 1 for qid in draw.qids
+                ))
                 or (positioned_sample and draw.other_pool and any(
                     qid not in rows or len(rows[qid][1]) != 1 for qid in draw.other_pool
                 ))
@@ -7667,18 +7670,22 @@ class _Compiler:
                 gate_inserted = True
                 names = [q.question_name for q in self.items[gate_position:sample_end]]
                 audit = self.allocate_at_entry(
-                    node, guard, draw.qids, position=gate_position
+                    node, guard, draw.qids, position=gate_position, sample_size=draw.count
                 )
                 alternatives = {}
                 for qid in draw.qids:
                     members = [item.question_name for item in rows[qid][1]]
                     gate = audit["question"]
-                    skip = "{{ " + gate + ".answer }} != " + repr(qid)
+                    if draw.count > 1:
+                        answer = "{{ " + gate + ".answer if " + gate + " else None }}"
+                        skip = f"{'|' + qid + '|'!r} not in ({answer} or '')"
+                    else:
+                        skip = "{{ " + gate + ".answer }} != " + repr(qid)
                     self.rules.extend((name, skip) for name in members)
                     if track_draw:
                         exposure_skips[qid] = (
                             "{{ " + gate + ".answer if " + gate + " else 'None' }} != " + repr(qid)
-                            if guard else skip
+                            if guard and draw.count == 1 else skip
                         )
                     self.earlier_answers.pop(qid, None)
                     alternatives[qid] = members
@@ -7689,6 +7696,21 @@ class _Compiler:
                     alternatives=alternatives,
                     page_questions=names,
                 )
+                if draw.count > 1:
+                    order = make_name("qsf_questions", block.id, self.names)
+                    audit.update(sample_size=draw.count, companion_order=order)
+                    plan = dict(
+                        kind="question_order", name=order,
+                        source_id=block.id, flow_id=node.id,
+                        questions=[members[0] for members in alternatives.values()],
+                        sample_size=len(draw.qids),
+                    )
+                    if draw.single_page:
+                        plan["page_questions"] = names
+                    else:
+                        del audit["page_questions"]
+                        audit["slot_pages"] = list(alternatives.values())
+                    self.question_plans.append(plan)
                 self.assignments.append(audit)
             elif grouped:
                 units = {

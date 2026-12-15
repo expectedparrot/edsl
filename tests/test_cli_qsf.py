@@ -1178,3 +1178,30 @@ def test_fixed_pool_sample_does_not_suggest_answer_filter(tmp_path):
         cmd.endswith("/eligible-loop-sample.md")
         for cmd in reply["data"]["randomization_guides"]
     )
+
+
+@pytest.mark.parametrize("size", [0, 1])
+def test_qsf_balanced_question_bank_reports_membership_and_display_order(tmp_path, size):
+    from tests.surveys.test_qsf_balanced_allocation import balanced_questions
+
+    path = tmp_path / "bank.qsf"
+    path.write_text(json.dumps(balanced_questions(size)))
+    dest = tmp_path / "bank.ep"
+    result, receipt = invoke(path, dest, "--allocation-scope", "study", "--strict")
+    assert result.exit_code == 0, result.output
+    sample, = receipt["data"]["sampled_page_shuffles"]
+    assert sample["sample_size"] == 2
+    assert sample["question"] == receipt["data"]["allocations"][0]["question"]
+    if size:
+        assert sample["slot_pages"] == [["a"], ["ab"], ["c"]]
+    else:
+        assert sample["page_questions"] == ["intro", "a", "ab", "c", "outro"]
+    saved = CliRunner().invoke(app, ["surveys", "show", str(dest)])
+    assert saved.exit_code == 0, saved.output
+    details = json.loads(saved.output)["data"]
+    command = "ep skills show edsl-shared-state --reference references/balanced-question-samples.md"
+    for view in [receipt["data"], details]:
+        assert view["randomization_guides"][0] == command
+    policy, = details["question_order"]["blocks"]
+    assert policy["name"] == sample["companion_order"]
+    assert policy["questions"] == ["a", "ab", "c"]

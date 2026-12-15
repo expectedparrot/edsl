@@ -817,6 +817,19 @@ The importer uses native block order for adjacent units. A separate slider
 row shuffle can still reorder rows inside that unit. Layouts that split a
 unit across pages or draw only some multi-row questions require review.
 
+With even presentation and an allocation scope, a partial sample of
+several questions can occupy consecutive positions on one page or an
+entire bank with one question per page. Each candidate needs one native
+question. The reservation at entry chooses the IDs. A full permutation
+orders them. Skip rules remove the unreserved IDs. A section shuffle moves
+the gate with its bank. Inspect `sample_size` and `companion_order` in
+`balanced_page_sample`. Splitting a partial sample across multi-question
+pages needs a separate layout check because filtering could move a boundary.
+
+Several fixed timers can refer to the same randomized page. The advanced
+layout overrides manual breaks. Each timer retains its key and source ID.
+Conflicting controls or clocks still require review.
+
 A single `RandomSubSet` slot may sit between fixed pages. The importer
 divides the authored slots into pages before expanding the candidate bank.
 The draw runs immediately before the page containing that slot, after any

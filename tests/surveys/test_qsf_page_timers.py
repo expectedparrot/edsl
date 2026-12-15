@@ -2679,3 +2679,30 @@ def test_cli_returns_executable_timer_restoration_guide(tmp_path, monkeypatch):
     content = json.loads(result.output)["data"]["files"][0]["content"]
     (code,) = re.findall(r"```python\n(.*?)\n```", content, re.S)
     exec(code, {})
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_fixed_timers_on_one_shuffled_page(conflict):
+    data, block, layout = shuffled_prompts_page()
+    first = data["SurveyElements"][-1]["Payload"]
+    first["Configuration"] = {"MinSeconds": 12, "MaxSeconds": 30}
+    second = deepcopy(first)
+    second.update(QuestionID="QID4", DataExportTag="second")
+    if conflict:
+        second["Configuration"]["MinSeconds"] = 10
+    data["SurveyElements"].append({"Element": "SQ", "PrimaryAttribute": "QID4", "Payload": second})
+    block["BlockElements"].extend([{"Type": "Page Break"}, {"Type": "Question", "QuestionID": "QID4"}])
+    layout["FixedOrder"].append("QID4")
+    report = import_qsf(data)
+    if conflict:
+        assert all("Multiple timers" in t["reason"] for t in report.page_timers)
+        return
+    a, b = report.humanize_schema["survey"]["page_timers"]
+    assert a["page"] == b["page"] and a["key"] != b["key"]
+    assert a["min_seconds"] == b["min_seconds"] == 12
+    assert a["auto_advance_seconds"] == b["auto_advance_seconds"] == 30
+    for seed in range(8):
+        order = report.survey.draw_question_plan(order_seed=seed)["order"]
+        page = report.survey.next_group(order=order)
+        assert page["group_name"] == a["page"]["group"]
+        assert page["question_names"][0::3] == ["intro", "outro"]

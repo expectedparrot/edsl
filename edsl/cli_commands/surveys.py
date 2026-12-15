@@ -1746,6 +1746,30 @@ def _balanced_child_guides(survey, allocations):
     return guides
 
 
+def _balanced_question_sample(survey, allocations):
+    """A reservation controls every member of a fully permuted bank."""
+    guards = {}
+    for rule in _non_default_rules(survey):
+        if rule.before_rule:
+            for index in rule.named_questions_by_index:
+                if 0 <= index < rule.current_q:
+                    guards.setdefault(survey.question_names[index], set()).add(
+                        survey.question_names[rule.current_q]
+                    )
+    for draw in allocations:
+        pool = draw.get("alternatives") or ()
+        if not 1 < draw.get("sample_size", 1) < len(pool):
+            continue
+        guarded = guards.get(draw["question"], set())
+        if any(
+            block["method"] == "permute" and len(block["questions"]) == len(pool)
+            and guarded.issuperset(block["questions"])
+            for block in survey.question_order["blocks"]
+        ):
+            return True
+    return False
+
+
 def _independent_sample_order(survey, allocations):
     """Look for a full shuffle of separate reservations and their computed flags."""
     samples = {
@@ -2105,6 +2129,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             guides.append(_guide_command("eligible-randomizers"))
             if any(a.get("allow_shortfall") for a in allocations):
                 guides.insert(0, _guide_command("eligible-block-samples"))
+        if _balanced_question_sample(survey, allocations):
+            guides.insert(0, _guide_command("balanced-question-samples"))
         if quota_guide := _quota_draw_guide(survey, allocations):
             guides.insert(0, _guide_command(quota_guide))
         round_pools = {

@@ -863,3 +863,70 @@ def test_shuffled_assignment_import_recommends_recipe(tmp_path, source, recipe):
     else:
         write, = receipt["shuffled_literal_writes"]
         assert write["parent_flow_id"] == "FL_order" and set(write["fields"]) == {"flag"}
+
+
+def balanced_questions(size):
+    bank = ["a", "ab", "c"]
+    names = ["intro", *bank, "outro"] if size == 0 else bank
+    data = instrument([names, ["after"]])
+    block = data["SurveyElements"][-2]["Payload"][0]
+    slots = ["{~SubSet~}"] * 2
+    block["Options"] = {
+        "RandomizeQuestions": "Advanced",
+        "Randomization": {"EvenPresentation": True, "Advanced": {
+            "QuestionsPerPage": size,
+            "FixedOrder": ["QIDintro", *slots, "QIDoutro"] if size == 0 else slots,
+            "RandomSubSet": ["QIDc", "QIDa", "QIDab"],
+            "TotalRandSubset": 2,
+        }},
+    }
+    return data
+
+
+@pytest.mark.parametrize("size", [0, 1])
+def test_balance_question_membership_before_shuffling(tmp_path, size):
+    data = balanced_questions(size)
+    root = data["SurveyElements"][-1]["Payload"]
+    root["Flow"] = [randomizer(root["Flow"])]
+    report = import_qsf(data, allocation_scope="reviews")
+    assert report.diagnostics == []
+    sample, order, outer = report.assignments
+    assert outer["kind"] == "block_order"
+    assert sample["sample_size"] == 2
+    assert sample["companion_order"] == order["name"]
+    assert order["sample_size"] == 3
+    gate = sample["question"]
+    path = str(tmp_path / "reviews.ep")
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    seen = set()
+    for seed in range(16):
+        plan = survey.draw_question_plan(order_seed=seed)["order"]
+        start = plan.index(gate)
+        bank = plan[start + 1:start + (4 if size else 6)]
+        if not size:
+            assert bank[0] == "intro" and bank[-1] == "outro"
+            bank = bank[1:-1]
+        assert set(bank) == {"a", "ab", "c"}
+        seen.add((start, tuple(bank)))
+    assert {start for start, _ in seen} == {0, 1}
+    assert len({bank for _, bank in seen}) > 1
+    results = run(survey, [f"R{i}" for i in range(6)])
+    counts = Counter()
+    for row in results:
+        chosen = row.answer[gate].strip("|").split("|")
+        assert len(set(chosen)) == len(chosen) == 2
+        counts.update(chosen)
+        for qid, (name,) in sample["alternatives"].items():
+            assert row.answer.get(name) == ("ok" if qid in chosen else None)
+    assert counts == {"QIDa": 4, "QIDab": 4, "QIDc": 4}
+
+
+def test_balanced_questions_require_scope_and_stable_page_boundaries():
+    data = balanced_questions(0)
+    assert any(d.feature == "RandomizeQuestions" for d in import_qsf(data).diagnostics)
+    layout = data["SurveyElements"][-2]["Payload"][0]["Options"]["Randomization"]["Advanced"]
+    layout["QuestionsPerPage"] = 2
+    report = import_qsf(data, allocation_scope="reviews")
+    assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
+    assert not report.assignments

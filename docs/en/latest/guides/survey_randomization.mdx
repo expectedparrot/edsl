@@ -674,6 +674,24 @@ In `ep surveys show`, inspect `data.balanced_allocations[].eligible_question`.
 For an imported QSF, match it to the pool in the allocation report. Counts
 advance when a place is reserved. Restricted pools can force unequal totals.
 
+## Balance questions within a page
+
+Ask every visitor about two of five services in random order. Keep an
+opening and closing prompt on the page. Use a shared allocator with
+`sample_size=2` and keep all five services in the order policy. The
+reservation controls which two prompts survive the skip rules. The
+permutation controls which of those two appears first.
+
+```sh
+ep surveys randomization-guides --brief "Balance two of five questions and shuffle their order"
+ep skills show edsl-shared-state --reference references/balanced-question-samples.md
+```
+
+The example checks both orders for a fixed pair after reloading. For one
+prompt per page, put each candidate in its own group. If you also shuffle
+sections, keep the reservation and all its prompts in the same section.
+Check the count on entry and reuse the same respondent ID when resuming.
+
 ## Balance up to two eligible blocks
 
 Suppose a commuter knows one, two or three routes. Ask about up to two
@@ -945,6 +963,7 @@ received a reservation and which questions they actually saw.
 | Balance both draws across respondents | `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` |
 | Shuffle rounds from independent story pools without repeats | `ep skills show edsl-shared-state --reference references/interleaved-rounds.md` |
 | [Draw a different show each round](/en/latest/shared-state/balanced-assignment#draw-distinct-items-across-rounds) with one balanced and one uniform draw | `ep skills show edsl-shared-state --reference references/distinct-rounds.md` |
+| Balance two of five questions and shuffle their order | `ep skills show edsl-shared-state --reference references/balanced-question-samples.md` |
 | Balance up to two eligible blocks per respondent | `ep skills show edsl-shared-state --reference references/eligible-block-samples.md` |
 | Reassign to another arm when a quota fills | `ep skills show edsl-shared-state --reference references/quota-fallback.md` |
 | Balance assignments only among arms with open quotas | `ep skills show edsl-shared-state --reference references/quota-filtered-draws.md` |

@@ -387,7 +387,9 @@ def single_page_draw(block, layout, raw_questions):
     timers = [
         q for q in qids if raw_questions.get(q, {}).get("QuestionType") == "Timing"
     ]
-    if len(timers) > 1:
+    # Multiple fixed timers can share a visit. bind_timers checks the
+    # controls and source keys together after the page order is installed.
+    if len(timers) > 1 and set(timers).intersection(pool):
         return None
     # Keep every eligible question in the bank, including the unselected ones.
     # Fixed items take their positions from FixedOrder, including the hidden timer.
@@ -433,6 +435,32 @@ def single_page_draw(block, layout, raw_questions):
             return None
         return resolved, QuestionDraw(members, count, fixed_page_slots=True)
     return resolved, QuestionDraw(members, count, single_page=True)
+
+
+def balanced_question_sample(block, layout, raw_questions):
+    """Reserve several IDs, then filter a full permutation of the bank."""
+    slots = position_list(layout.get("FixedOrder"))
+    size = str(layout.get("QuestionsPerPage"))
+    if not isinstance(slots, list) or slots.count("{~SubSet~}") < 2:
+        return None
+    # A skipped candidate must never push a fixed item onto a new page.
+    # Use the single-page coverage checks for a bank of singleton pages too.
+    singleton_pages = size == "1" and slots == ["{~SubSet~}"] * len(slots)
+    if singleton_pages:
+        layout = {**layout, "QuestionsPerPage": 0}
+    result = single_page_draw(block, layout, raw_questions)
+    if not result:
+        return None
+    page, draw = result
+    if not draw or not 1 < draw.count < len(draw.qids) or any(
+        "|" in qid or not qid.strip()
+        or raw_questions.get(qid, {}).get("QuestionType") in (None, "Timing", "Meta")
+        for qid in draw.qids
+    ):
+        return None
+    if singleton_pages:
+        page = materialize_slots(block, draw.qids, 1)
+    return page, replace(draw, balanced=True, single_page=not singleton_pages)
 
 
 def positioned_sample(block, layout, raw_questions, *, balanced):
@@ -803,6 +831,10 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False, reserved
             full = full_question_pools(block, advanced, raw_questions)
             if full is not None:
                 return full
+    if balanced and allow_balanced and advanced.get("RandomSubSet"):
+        reservation = balanced_question_sample(block, advanced, raw_questions)
+        if reservation:
+            return reservation
     if evenly not in (False, "false"):
         if (
             allow_balanced
