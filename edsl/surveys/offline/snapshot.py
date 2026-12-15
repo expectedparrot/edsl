@@ -90,9 +90,55 @@ def safe_number(value):
     )
 
 
+class OfflineSurveyError(ValueError):
+    """A survey that offline interviews can't run, and every reason why.
+
+    ``issues`` is a list of dicts, each with ``code`` (what kind of problem),
+    ``question`` (its name, or None for the whole survey), ``setting`` (the
+    survey or question setting, if one is to blame) and ``message``. An
+    unsupported question type also gives ``question_type``. The exception's
+    text is the messages, one per line.
+    """
+
+    def __init__(self, issues):
+        self.issues = list(issues)
+        super().__init__("\n".join(issue["message"] for issue in self.issues))
+
+
+def _issue(code, message, question=None, setting=None):
+    return {"code": code, "question": question, "setting": setting, "message": message}
+
+
+def _fail(code, message, question=None, setting=None):
+    raise OfflineSurveyError([_issue(code, message, question, setting)])
+
+
+def _options_issue(opts):
+    """Why a question's options can't be served offline, or None if they can."""
+    if isinstance(opts, str) and TAG.search(opts):
+        return "options_templated"
+    if not isinstance(opts, list) or not opts:
+        return "options_invalid"
+    for v in opts:
+        if isinstance(v, str):
+            if TAG.search(v):
+                return "options_templated"
+            if MEDIA.search(v):
+                return "options_media"
+        elif not safe_number(v):
+            return "options_invalid"
+    if len(set(opts)) != len(opts):
+        return "options_duplicate"
+    return None
+
+
 def _check_definition(data):
     """Reject unsupported features before reconstructing anything from HTML."""
     issues = []
+
+    def add(code, message, question=None, setting=None):
+        issues.append(_issue(code, message, question, setting))
+
     for field in sorted(
         set(data)
         - {
@@ -105,26 +151,38 @@ def _check_definition(data):
             "question_order",
         }
     ):
-        issues.append(
-            f"{field}: this survey setting requires an unsupported execution policy."
+        add(
+            "survey_setting",
+            f"{field}: this survey setting requires an unsupported execution policy.",
+            setting=field,
         )
     if data.get("memory_plan", {}).get("data"):
-        issues.append(
-            "memory_plan: use explicit answer piping for respondent-visible context."
+        add(
+            "memory_plan",
+            "memory_plan: use explicit answer piping for respondent-visible context.",
+            setting="memory_plan",
         )
     if data.get("question_groups"):
-        issues.append(
-            "question_groups: grouped pages require a different navigation policy."
+        add(
+            "question_groups",
+            "question_groups: grouped pages require a different navigation policy.",
+            setting="question_groups",
         )
     order = data.get("question_order") or {}
     unknown = sorted(set(order) - {"version", "blocks", "memory"})
     for field in unknown:
-        issues.append(
-            f"question_order.{field}: the offline runtime cannot reproduce this setting."
+        add(
+            "survey_setting",
+            f"question_order.{field}: the offline runtime cannot reproduce this setting.",
+            setting=f"question_order.{field}",
         )
     # The runtime shuffles the questions inside every block it is given.
     if not unknown and any(b.get("method") != "permute" for b in order.get("blocks", [])):
-        issues.append("question_order: only shuffling within a block is supported.")
+        add(
+            "question_order_method",
+            "question_order: only shuffling within a block is supported.",
+            setting="question_order",
+        )
     for q in data["questions"]:
         if q.get("edsl_class_name") == "Instruction" and set(q) <= {
             "edsl_class_name",
@@ -138,40 +196,49 @@ def _check_definition(data):
         name = q.get("question_name", "unnamed item")
         kind = q.get("question_type")
         if kind not in TYPE_FIELDS:
-            issues.append(f"{name}: {kind} has no offline input control.")
+            add(
+                "question_type",
+                f"{name}: {kind} has no offline input control.",
+                name,
+                "question_type",
+            )
+            issues[-1]["question_type"] = kind
             continue
         allowed = FIELDS.union(TYPE_FIELDS[kind])
         if q.get("permissive") is False:
             allowed.add("permissive")
         for key in sorted(set(q) - allowed):
-            issues.append(
-                f"{name}.{key}: the offline runtime cannot reproduce this setting."
+            add(
+                "question_setting",
+                f"{name}.{key}: the offline runtime cannot reproduce this setting.",
+                name,
+                key,
             )
         if TAG.search(name):
-            issues.append(
-                f"{name}: dynamic question names require rendering before export."
+            add(
+                "dynamic_name",
+                f"{name}: dynamic question names require rendering before export.",
+                name,
             )
         if name in {"__proto__", "prototype", "constructor"}:
-            issues.append(f"{name}: reserved offline field name.")
+            add("reserved_name", f"{name}: reserved offline field name.", name)
         if "question_options" in q:
             opts = q.get("question_options")
-            if (
-                not isinstance(opts, list)
-                or not opts
-                or not all(
-                    isinstance(v, str)
-                    and not TAG.search(v)
-                    and not MEDIA.search(v)
-                    or safe_number(v)
-                    for v in opts
-                )
-                or len(set(opts)) != len(opts)
-            ):
-                issues.append(
-                    f"{name}: choices must be distinct, fixed strings or numbers."
+            problem = _options_issue(opts)
+            if problem:
+                add(
+                    problem,
+                    f"{name}: choices must be distinct, fixed strings or numbers.",
+                    name,
+                    "question_options",
                 )
             elif len(set(choice_texts(opts))) != len(opts):
-                issues.append(f"{name}: choices must have distinct respondent labels.")
+                add(
+                    "options_duplicate_labels",
+                    f"{name}: choices must have distinct respondent labels.",
+                    name,
+                    "question_options",
+                )
         for field in ("answer_keys", "question_items", "question_options_details"):
             if field in q and not (
                 isinstance(q[field], list)
@@ -180,17 +247,27 @@ def _check_definition(data):
                     for v in q[field]
                 )
             ):
-                issues.append(
-                    f"{name}.{field}: the offline respondent needs fixed text values."
+                add(
+                    "fixed_text_required",
+                    f"{name}.{field}: the offline respondent needs fixed text values.",
+                    name,
+                    field,
                 )
         for field in ("text_to_edit", "other_option_text"):
             if field in q and TAG.search(q[field]):
-                issues.append(f"{name}.{field}: dynamic content is unsupported here.")
+                add(
+                    "dynamic_content",
+                    f"{name}.{field}: dynamic content is unsupported here.",
+                    name,
+                    field,
+                )
         keys = [*q.get("answer_keys", []), *q.get("question_items", [])]
         if kind in {"budget", "rank", "distribution", "dict"}:
-            keys.extend(q.get("question_options", []))
+            options = q.get("question_options", [])
+            keys.extend(options if isinstance(options, list) else [])
         if any(k in ("__proto__", "constructor", "prototype") for k in keys):
-            issues.append(f"{name}: reserved object field in response keys.")
+            add("reserved_key", f"{name}: reserved object field in response keys.", name)
+        options = q.get("question_options", [])
         if kind in {
             "rank",
             "top_k",
@@ -198,20 +275,33 @@ def _check_definition(data):
             "checkbox_with_other",
             "multiple_choice_with_other",
             "dropdown",
-        } and any(not isinstance(v, str) for v in q.get("question_options", [])):
-            issues.append(f"{name}: this respondent control requires text options.")
+        } and isinstance(options, list) and any(not isinstance(v, str) for v in options):
+            add(
+                "text_options_required",
+                f"{name}: this respondent control requires text options.",
+                name,
+                "question_options",
+            )
         if "option_labels" in q and not isinstance(q["option_labels"], dict):
-            issues.append(f"{name}: option labels must be a fixed mapping.")
+            add(
+                "option_labels_invalid",
+                f"{name}: option labels must be a fixed mapping.",
+                name,
+                "option_labels",
+            )
         for key in ("min_value", "max_value"):
             if key in q and not safe_number(q[key]):
-                issues.append(
-                    f"{name}.{key}: bound exceeds the portable numeric range."
+                add(
+                    "bound_out_of_range",
+                    f"{name}.{key}: bound exceeds the portable numeric range.",
+                    name,
+                    key,
                 )
     if issues:
-        raise ValueError("\n".join(issues))
+        raise OfflineSurveyError(issues)
 
 
-def _condition(rule, questions):
+def _condition(rule, questions, name=None):
     expression = rule.expression.strip()
     if expression in {"True", "False"}:
         return {"always": expression == "True"}
@@ -240,8 +330,10 @@ def _condition(rule, questions):
                 "op": op,
                 "value": list(expected) if isinstance(expected, tuple) else expected,
             }
-    raise ValueError(
-        f"Unsupported offline rule {expression!r}. Use a single prior-answer comparison or membership test."
+    _fail(
+        "rule_unsupported",
+        f"Unsupported offline rule {expression!r}. Use a single prior-answer comparison or membership test.",
+        name,
     )
 
 
@@ -249,7 +341,7 @@ def compile_plan(survey):
     questions = {}
     names = survey.question_names
     if not names:
-        raise ValueError("The survey needs at least one question.")
+        _fail("no_questions", "The survey needs at least one question.")
     blocks = [block["questions"] for block in survey.question_order["blocks"]]
     for i, q in enumerate(survey.questions):
         item = q.to_dict(add_edsl_version=False)
@@ -257,8 +349,10 @@ def compile_plan(survey):
         for wording in [q.question_text, *instructions]:
             refs = PIPE.findall(wording)
             if TAG.search(PIPE.sub("", wording)) or MEDIA.search(wording):
-                raise ValueError(
-                    f"{q.name}: wording requires unsupported templating or embedded media."
+                _fail(
+                    "wording_templating",
+                    f"{q.name}: wording requires unsupported templating or embedded media.",
+                    q.name,
                 )
             for ref in refs:
                 if (
@@ -266,8 +360,10 @@ def compile_plan(survey):
                     or survey.get(ref).question_type not in SCALAR_TYPES
                     or any(ref in block and q.name in block for block in blocks)
                 ):
-                    raise ValueError(
-                        f"{q.name}: piping requires a preceding scalar answer ({ref})."
+                    _fail(
+                        "piping_unsupported",
+                        f"{q.name}: piping requires a preceding scalar answer ({ref}).",
+                        q.name,
                     )
         if q.question_type == "distribution":
             from edsl.questions.distribution_intervals import parse_bins
@@ -297,18 +393,23 @@ def compile_plan(survey):
     from edsl.instructions import Instruction
 
     if isinstance(survey.recombined_questions_and_instructions()[-1], Instruction):
-        raise ValueError(
-            "Trailing instructions need a question on which the offline app can display them."
+        _fail(
+            "trailing_instruction",
+            "Trailing instructions need a question on which the offline app can display them.",
         )
     shuffles = survey.questions_to_randomize
-    if any(
-        name not in questions or "question_options" not in questions[name]
-        for name in shuffles
-    ):
-        raise ValueError("An option shuffle must name a fixed-choice question.")
+    for name in shuffles:
+        if name not in questions or "question_options" not in questions[name]:
+            _fail(
+                "shuffle_not_fixed",
+                "An option shuffle must name a fixed-choice question.",
+                name if name in questions else None,
+                "questions_to_randomize",
+            )
     if blocks and survey.rule_collection.non_default_rules:
-        raise ValueError(
-            "Combining branching with randomized question order is unsupported."
+        _fail(
+            "branching_with_shuffle",
+            "Combining branching with randomized question order is unsupported.",
         )
     # Before-rules use authored order. After-rules choose the highest matching
     # priority, retaining authored order for ties.
@@ -320,7 +421,7 @@ def compile_plan(survey):
             or default[0].expression != "True"
             or default[0].next_q != i + 1
         ):
-            raise ValueError(f"{name}: expected a sequential EDSL default rule.")
+            _fail("rule_sequence", f"{name}: expected a sequential EDSL default rule.", name)
         before = survey.rule_collection.applicable_rules(i, before_rule=True)
         after = sorted(
             (r for r in rules if r.priority != -1), key=lambda r: -r.priority
@@ -328,9 +429,13 @@ def compile_plan(survey):
         for phase, selected in (("before", before), ("after", after)):
             for rule in selected:
                 target = rule.next_q
-                condition = _condition(rule, questions)
+                condition = _condition(rule, questions, name)
                 if condition.get("key") not in (None, *names[: i + (phase == "after")]):
-                    raise ValueError(f"{name}: rule references an unavailable answer.")
+                    _fail(
+                        "rule_reference",
+                        f"{name}: rule references an unavailable answer.",
+                        name,
+                    )
                 questions[name][phase].append(
                     {
                         "condition": condition,
