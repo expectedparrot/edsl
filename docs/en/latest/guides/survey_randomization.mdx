@@ -70,6 +70,24 @@ ep surveys randomization-guides --brief "Shuffle ratings and count matching rows
 ep skills show edsl-surveys --reference references/numeric-row-counts.md
 ```
 
+## Rate selected services and ask about the rest
+
+Ask commuters which services they used. On a later page, ask for satisfaction
+ratings for the services they checked. Ask about interest in the others on a
+separate page. Use a conditional list of row keys in `question_items`, store
+the service names in `item_labels` and set `randomize_items=True`. EDSL
+filters the rows before shuffling them. Skip each grid if no rows qualify.
+
+If this is one treatment arm, keep all three pages together. Someone who
+submitted an empty selection should see every service in the interest grid.
+Someone assigned to another arm should see neither grid. The example saves
+and reopens a survey and checks all eight subsets of three services.
+
+```sh
+ep surveys randomization-guides --brief "Shuffle unchecked rows in a matrix"
+ep skills show edsl-surveys --reference references/selected-matrix-rows.md
+```
+
 ## Give respondents a second attempt
 
 Assign one fare quiz per person. Offer a retry only after a miss, then
@@ -634,6 +652,7 @@ received a reservation and which questions they actually saw.
 | Ask a follow-up when every shuffled rating equals zero | `ep skills show edsl-surveys --reference references/all-loop-ratings.md` |
 | Shuffle repeated pages and reveal a follow-up on the same page | `ep skills show edsl-surveys --reference references/live-loop-rows.md` |
 | Shuffle cards then rank them within named groups | `ep skills show edsl-surveys --reference references/group-rank.md` |
+| Shuffle matrix rows based on earlier checkbox selections | `ep skills show edsl-surveys --reference references/selected-matrix-rows.md` |
 | Shuffle only the matrix rows with names entered earlier | `ep skills show edsl-surveys --reference references/conditional-matrix-rows.md` |
 | Shuffle days in an activity grid and keep Tuesday second | `ep skills show edsl-surveys --reference references/matrix-rows.md` |
 | Shuffle sections and every question within each section | `ep skills show edsl-surveys --reference references/nested-shuffles.md` |

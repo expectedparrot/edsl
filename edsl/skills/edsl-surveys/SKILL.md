@@ -60,6 +60,8 @@ To [shuffle boxes inside a moving page](references/numeric-rows.md), group the i
 
 For a [write-in beside a shuffled matrix row](references/matrix-write-ins.md), put a native free-text question after the grid on its page. Map its exact row key in `row_text_questions`. Test changes to the rating and the write-in independently.
 
+To [rate the services a commuter used and ask about the rest](references/selected-matrix-rows.md), filter service keys before shuffling, and skip the grid if the filter is empty. Test none, some and all selected. In a sampled arm keep the screener and both grids under the same guard.
+
 To [randomize ratings for previously named people](references/conditional-matrix-rows.md), filter stable row keys in `question_items`, render names with `item_labels` and skip an empty grid. Test two identical names and one blank entry.
 
 For a matrix column count after submission, use `matrix_column_condition` from `edsl.surveys.rules`. For a randomized grid, use `matrix` for one response per row or `checkbox_matrix` for several. The [matrix rows recipe](references/matrix-rows.md) pins one row and verifies the other rows can swap without moving the columns.

@@ -922,17 +922,19 @@ def test_eligible_draws_by_group_suggest_combined_guide_on_import_and_reopen(tmp
     assert guide in json.loads(shown.output)["data"]["randomization_guides"]
 
 
-def test_conditional_row_guide_available_on_import_and_reopen(tmp_path):
+@pytest.mark.parametrize("design", ["conditional-matrix-rows", "selected-matrix-rows"])
+def test_conditional_row_guide_available_on_import_and_reopen(tmp_path, design):
+    from tests.surveys.test_qsf_selected_matrix_rows import make_grid
     from tests.surveys.test_qsf_conditional_rows import form
 
     path = tmp_path / "names.qsf"
-    path.write_text(json.dumps(form()))
+    path.write_text(json.dumps(form() if design == "conditional-matrix-rows" else make_grid()[0]))
     dest = tmp_path / "names.ep"
     result, reply = invoke(path, dest)
     assert result.exit_code == 0, result.output
     shown = CliRunner().invoke(app, ["surveys", "show", str(dest)])
     assert shown.exit_code == 0, shown.output
-    guide = "ep skills show edsl-surveys --reference references/conditional-matrix-rows.md"
+    guide = f"ep skills show edsl-surveys --reference references/{design}.md"
     for data in (reply["data"], json.loads(shown.output)["data"]):
         assert guide in data["randomization_guides"]
 

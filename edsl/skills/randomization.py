@@ -8,6 +8,7 @@ _RANDOMIZATION_GUIDES = {
     "live-loop-rows": ("edsl-surveys", "Shuffle repeated pages and reveal a follow-up on the same page"),
     "all-loop-ratings": ("edsl-surveys", "Shuffle rating pages and follow up only if every score is zero"),
     "group-rank": ("edsl-surveys", "Shuffle cards then rank them within named groups"),
+    "selected-matrix-rows": ("edsl-surveys", "Shuffle matrix rows based on earlier checkbox selections"),
     "conditional-matrix-rows": ("edsl-surveys", "Shuffle only the matrix rows with names entered earlier"),
     "message-exposure": ("edsl-surveys", "Sample pages and follow up if a repeated message was shown"),
     "numeric-row-counts": ("edsl-surveys", "Shuffle ratings and count matching rows for a follow-up"),
@@ -42,6 +43,7 @@ _GUIDE_TERMS = {
     "live-loop-rows": "loop merge current iteration same page live immediate reactive reveal",
     "all-loop-ratings": "loop merge all slider rating score equal every match zero",
     "group-rank": "card sort placement pile drag drop ranking",
+    "selected-matrix-rows": "grid selected unselected checked unchecked picked choices rated filter ticked",
     "conditional-matrix-rows": "conditional visible entered previously named roster",
     "message-exposure": "displayed exposure notice stimulus copy continued seen message",
     "numeric-row-counts": "tally count matching numerical slider threshold followup",
@@ -184,6 +186,13 @@ def guides_for_brief(brief):
             continue
         if design == "between-blocks" and not terms.intersection(
             map(query.stem, ("break", "pause", "intermission", "whichever", "precedes"))
+        ):
+            continue
+        if design == "selected-matrix-rows" and not (
+            terms.intersection(map(query.stem, ("grid", "matrix", "row")))
+            and terms.intersection(map(query.stem, (
+                "checkbox", "selected", "unselected", "checked", "unchecked", "picked", "selections", "ticked",
+            )))
         ):
             continue
         extra_terms = policy_terms if design == policy else set()

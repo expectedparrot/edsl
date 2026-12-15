@@ -17,8 +17,8 @@ def entry_choices(q, raw):
     }
 
 
-def entry_visibility(compiler, q, raw):
-    """Use the same submitted selection for the grid row and its companion."""
+def entry_visibility(compiler, q, raw, *, prior_choice=None):
+    """Use the same submitted selection for row visibility and page skips."""
     rows = {}
     rules = {}
     if raw.get("Selector") != "Likert" or raw.get("SubSelector") not in (
@@ -27,11 +27,17 @@ def entry_visibility(compiler, q, raw):
     ):
         return rows, rules
 
+    operators = ("Selected", "NotSelected") if prior_choice else ("Selected",)
+
     def selection(test, *, template):
         qid = test.get("QuestionID")
         if not isinstance(qid, str):
             return None
-        source = compiler.earlier_answers.get(qid)
+        source = prior_choice(qid) if prior_choice else compiler.earlier_answers.get(qid)
+        if prior_choice and (
+            test.get("Type") != "Expression" or test.get("RightOperand") not in (None, "")
+        ):
+            return None
         locator = test.get("ChoiceLocator")
         if (
             not source
@@ -39,13 +45,13 @@ def entry_visibility(compiler, q, raw):
             or compiler.question_placements[qid] != 1
             or source[1][0].question_type not in ("checkbox", "multiple_choice")
             or test.get("LogicType") != "Question"
-            or test.get("Operator") != "Selected"
+            or test.get("Operator") not in operators
             or not isinstance(locator, str)
             or not locator.startswith(f"q://{qid}/SelectableChoice/")
             or not compiler.valid_entry_locator(test, qid, locator)
         ):
             return None
-        rule = compiler.answer_test(test, source)
+        rule = compiler.answer_test(test, source, allow_missing=bool(prior_choice and not template))
         if not template or not rule:
             return rule
         # The rule renderer supplies Python literals. The item template

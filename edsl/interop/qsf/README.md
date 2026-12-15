@@ -1705,3 +1705,21 @@ terminal step is the override switch, the stop still applies. EDSL
 suppresses the default redirect there and reports `review_redirect` in
 `flow_endings`. Check `data.redirects_to_review` and `data.score_fields`
 in the CLI. Keep strict import findings until the destination is resolved.
+
+### Shuffled ratings for selected and unselected choices
+
+For a single-answer Likert matrix, a row can test `Selected` or
+`NotSelected` on a static choice list submitted in a preceding block.
+The controller may be in an earlier direct block of the same sampled arm.
+The importer filters stable row IDs before shuffling. It skips a grid with
+no eligible rows unless an unconditional row remains. An unassigned arm
+skips the entire sequence. Same-page dependencies, unresolved sources and
+partial draws of the controlling choices still require review.
+
+Check the guide from `ep surveys import-qsf` or `ep surveys show` with
+`ep skills show edsl-surveys --reference references/selected-matrix-rows.md`.
+Test empty, partial and complete selections in each arm.
+
+A supported CAPTCHA inside a sampled block travels with its page. Publish
+the returned Humanize settings to enable Turnstile. The report keeps the
+verification notice, and an unsupported challenge still blocks the draw.

@@ -125,6 +125,8 @@ For a flow branch testing whether a repeated message appeared, exercise each pos
 
 Inspect `data.inactive_choices` after `ep surveys import-qsf`. Match each `qid` and `choice_id` against the authored list and its order. For a display rule, `display_qid` identifies the follow-up. Check any remaining OR term with `ep surveys check-paths` and verify that a removed option alone cannot cause an exit. When a prior choice can be hidden, test the hidden route separately from a visible blank response. Change the route after answering to catch stale selections. For timed follow-ups, verify that each remaining choice reaches the correct page and leaving the choice blank skips the follow-up clock.
 
+For Likert rows with `Selected` or `NotSelected` display logic, check that the choice question was submitted in a preceding block on the same route. Compare [selected and unselected rows](selected-matrix-rows.md) by key, including a blank submission. An omitted arm must skip both grids.
+
 Check matrix column conditions by source answer ID. Run the [matrix example](matrix-rows.md) for a submitted count. A row contributes once when it includes the option, regardless of row order. A skipped matrix fails even a comparison with zero.
 
 For repeated groups, check a positive selection and its follow-up messages on each visit. Put conflicting answers on the two paths to expose a stale binding. For `data.inactive_display_sources` with `reason="unplaced"`, verify there is no live placement for the original `qid`.

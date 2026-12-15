@@ -68,6 +68,7 @@ from .piping import (
 from .choices import (
     CheckboxChoices,
     appended_choice_ids,
+    choice_definitions,
     choice_slot_order,
     choice_subset,
     drag_drop_matrix_settings,
@@ -1667,11 +1668,21 @@ class _Compiler:
             qid for _, _, _, rows, _, _ in locations
             for qid, (_, items) in rows.items() if items
         }
+        challenges = {
+            qid for _, _, _, rows, _, _ in locations
+            for qid, (_, items) in rows.items()
+            if len(items) == 1 and items[0].question_type == "survey_message"
+            and self.raw[qid].get("QuestionType") == "Captcha"
+        }
         reviews = {}
         for finding in findings:
             qid, feature = finding.source_id, finding.feature
             if qid not in mapped:
                 return None
+            if feature == "Captcha" and qid in challenges and finding.category == "human_verification":
+                # The mapped Turnstile message travels with its page. Keep
+                # the human verification notice in the import report.
+                continue
             if feature in ("Randomization", "AnswerRandomization"):
                 # Only a local choice/row ordering. Unexpected policies on
                 # other types can signal missing definitions.
@@ -2338,13 +2349,13 @@ class _Compiler:
             return None
         return qid, "ChoiceTextEntryValue", choice
 
-    def matrix_entry_rows(self, q, raw, submitted):
-        """Compile submitted text predicates for both row selection and empty-page skips."""
+    def matrix_entry_rows(self, q, raw, submitted, prior_choice):
+        """Compile submitted text or selection predicates for both row selection and empty-page skips."""
         choices = raw.get("Choices")
         if (
             q.type != "matrix_single" or raw.get("Selector") != "Likert"
             or raw.get("SubSelector") != "SingleAnswer"
-            or not isinstance(choices, dict) or not submitted
+            or not isinstance(choices, dict)
             or q.id in self.choice_logic_targets
             or not all(isinstance(c, dict) for c in choices.values())
             or not any(c.get("DisplayLogic") for c in choices.values())
@@ -2358,6 +2369,18 @@ class _Compiler:
                 simple_order(raw["Randomization"], kind) for kind in ("All", "None")
             )
         ):
+            return None
+        if (
+            prior_choice and not entry_choices(q, raw)
+            and not any("${" in str(c.text) for c in q.choices)
+        ):
+            rows, rules = entry_visibility(self, q, raw, prior_choice=prior_choice)
+            if rows:
+                empty = None
+                if len(rows) == len(q.choices):
+                    empty = "not (" + " or ".join(f"({r})" for r in rules.values()) + ")"
+                return rows, empty
+        if not submitted:
             return None
         bound = pipe_choices(q.choices, submitted, used_as_keys=False)
         if any("${" in str(c.text) for c in bound):
@@ -6306,6 +6329,36 @@ class _Compiler:
         followup_page = set()
         followup_guard = None
 
+        def prior_matrix_choice(source):
+            # A negative selection needs proof of a submitted page. A
+            # skipped sibling arm cannot establish that a choice was declined.
+            raw_source = self.raw.get(source, {})
+            if (
+                raw_source.get("QuestionType") != "MC"
+                or any(raw_source.get(k) for k in (
+                    "ChoiceDisplayLogic", "DynamicChoices", "DynamicChoicesData",
+                    "CarryForwardChoices", "SkipLogic", "DisplayLogic", "InPageDisplayLogic",
+                ))
+                or raw_source.get("Randomization") and not any(
+                    simple_order(raw_source["Randomization"], kind) for kind in ("All", "None")
+                )
+                or any(
+                    c.get("DisplayLogic") or c.get("TextEntry") or "${" in str(c.get("Display"))
+                    for c in choice_definitions(raw_source).values() if isinstance(c, dict)
+                )
+            ):
+                return None
+            if source in preceding_choices and source in self.earlier_answers:
+                return self.earlier_answers[source]
+            local = self.branch_answers.get(source)
+            if (
+                local and local[0] == self.referenced[source]
+                and self.active_answer_branch is not None
+                and any(node is child for child in self.active_answer_branch.children)
+            ):
+                return local[1]
+            return None
+
         def selected_on_visit(test):
             # Each visit to a repeated block has its own native answer names.
             # A skipped or unanswered choice cannot satisfy a positive selection.
@@ -6813,7 +6866,10 @@ class _Compiler:
             # Compile references against the full source bank. The respondent
             # sees only the eligible labels, even when a branch uses a hidden ID.
             submitted_answers = (text_answers | page_text_answers) if submitted else text_answers
-            row_conditions, empty = self.matrix_entry_rows(q, raw, submitted_answers) or (None, None)
+            row_conditions, empty = self.matrix_entry_rows(
+                q, raw, submitted_answers,
+                prior_matrix_choice if fixed_within_block and row_block is None and not subset else None,
+            ) or (None, None)
             entry_rows = entry_choices(q, raw)
             visibility = {}
             if entry_rows and not row_conditions and draw is None and not subset:

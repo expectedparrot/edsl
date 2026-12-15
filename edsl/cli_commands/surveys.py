@@ -1820,11 +1820,17 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         guides.append(_guide_command("group-rank"))
     if any(getattr(q, "randomize_items", False) for q in survey.questions):
         guides.append(_guide_command("matrix-rows"))
-    if any(
-        q.question_type == "matrix" and isinstance(q.question_items, str) and q.item_labels
-        for q in survey.questions
-    ):
-        guides.append(_guide_command("conditional-matrix-rows"))
+    choice_names = {
+        q.question_name for q in survey.questions if q.question_type in ("checkbox", "multiple_choice")
+    }
+    for grid in survey.questions:
+        if grid.question_type != "matrix" or not isinstance(grid.question_items, str) or not grid.item_labels:
+            continue
+        references = grid.extract_parameters(grid.question_items)
+        selected = any((name, "answer") in references for name in choice_names)
+        command = _guide_command("selected-matrix-rows" if selected else "conditional-matrix-rows")
+        if command not in guides:
+            guides.append(command)
     if field_shuffles:
         guides.append(_guide_command("field-shuffles"))
     if allocations:
