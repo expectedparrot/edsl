@@ -3,8 +3,9 @@
 import re
 
 from ...questions import QuestionMatrix, QuestionSideBySide
-from ...surveys.qsf_parser import QSFParser
+from ...surveys.qsf_parser import Choice, QSFParser
 from .choices import simple_order
+from .piping import pipe_field_labels
 from .questions import display, labels
 
 
@@ -46,7 +47,32 @@ def _settings(raw, *, numeric_entry=False):
     return settings
 
 
-def _column(q, raw, column_id, column, notes, row_ids):
+def _bound_headings(columns, compiler):
+    """Resolve only guaranteed assignments, checking all headings as one tuple."""
+    headings = [
+        Choice(id=key, text=column.get("QuestionText") or "", order=index)
+        for index, (key, column) in enumerate(columns.items())
+    ]
+    if any(
+        token in text for heading in headings
+        for text in (heading.text, display(heading.text))
+        for token in ("{{", "{%", "{#")
+    ):
+        raise ValueError("Authored table templates require review")
+    if not compiler or not any("${e://Field/" in h.text for h in headings):
+        return {}
+    bound = pipe_field_labels(
+        headings, compiler.fields, compiler.guaranteed_field_domains, compiler.assigned_rows
+    )
+    if bound is headings or any(
+        re.search(r"<(?:script|style|iframe|video|audio|object|embed|svg)\b", h.text, re.I)
+        for h in headings
+    ):
+        raise ValueError("Side-by-side headings need distinct, guaranteed field values")
+    return {h.id: display(h.text) for h in bound}
+
+
+def _column(q, raw, column_id, column, notes, row_ids, bound_heading):
     if (
         not isinstance(column, dict)
         or column.get("QuestionType") != "Matrix"
@@ -117,7 +143,7 @@ def _column(q, raw, column_id, column, notes, row_ids):
     header = column.get("QuestionText") or ""
     source_text = " ".join(
         [
-            header,
+            header if bound_heading is None else "",
             *(v["Display"] for v in answers.values()),
             *(c.text for c in q.choices),
         ]
@@ -145,7 +171,7 @@ def _column(q, raw, column_id, column, notes, row_ids):
     )
     definition = dict(
         key=column_id,
-        label=display(header),
+        label=display(header) if bound_heading is None else bound_heading,
         kind=kind,
         required=not request and settings.get("ForceResponse") == "ON",
     )
@@ -227,15 +253,16 @@ def side_by_side_question(q, raw, name, notes, *, compiler=None):
         # references as authored templates. Only question_text carries files.
         q = replace(q, raw_text="\n".join(native))
     row_ids = _static_axis(raw["Choices"], raw.get("ChoiceOrder"))
+    headings = _bound_headings(columns, compiler)
     definitions, mappings = zip(
         *(
-            _column(q, raw, key, column, notes, row_ids)
+            _column(q, raw, key, column, notes, row_ids, headings.get(key))
             for key, column in columns.items()
         )
     )
     first = definitions[0]
     rows = list(mappings[0]["rows"].values())
-    if not media and len(columns) == 1 and first["kind"] in ("radio", "dropdown"):
+    if not media and not headings and len(columns) == 1 and first["kind"] in ("radio", "dropdown"):
         if first["kind"] == "dropdown":
             notes.append("Dropdown matrix rendered as a single-choice grid")
         prompt = "\n".join(filter(None, (display(q.raw_text), first["label"])))

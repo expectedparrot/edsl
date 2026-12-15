@@ -2279,7 +2279,9 @@ Humanize renders `prompt_content` above the table and `column_content`
 inside header cells by source column key. The native prompt includes the
 same file references with their column keys. The respondent still answers
 by row and column. Check the archived ScenarioList separately. Missing files,
-dynamic headings and pictures in answer options require review.
+picture headings with dynamic captions and pictures in answer options require review.
+
+For a side-by-side comparison, inspect `data.piped_table_headings` after import. Each entry lists the column keys whose labels depend on earlier embedded data. A balanced draw can swap two labels together. Test both orders, submit different ratings in adjacent columns and confirm the answers stay under their original keys. Missing assignments and headings that can coincide require review.
 
 ### Blank embedded-data editor rows
 

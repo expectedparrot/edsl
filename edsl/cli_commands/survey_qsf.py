@@ -527,6 +527,14 @@ def import_qsf_command(
     for key, bank in (("picture_tables", report), ("archived_picture_tables", report.archived_questions)):
         if bank is None:
             continue
+        dynamic_columns = {
+            name: [c["key"] for c in bank.survey[name].question_columns if "{{" in c["label"]]
+            for name in bank.side_by_side if bank.survey[name].question_type == "side_by_side"
+        }
+        if any(dynamic_columns.values()):
+            summary[key.replace("picture_tables", "piped_table_headings")] = {
+                name: ids for name, ids in dynamic_columns.items() if ids
+            }
         shuffled = [name for name in bank.side_by_side
                     if bank.survey[name].question_type == "side_by_side"
                     and bank.survey[name].randomize_items]

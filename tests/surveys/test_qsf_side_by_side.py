@@ -283,3 +283,120 @@ def test_full_row_shuffle_cannot_erase_a_sample_or_balancing_request(setting):
     raw["AdditionalQuestions"]["9"] = dict(col, QuestionID="QID2#9")
     raw.update(NumberOfQuestions=2, Randomization={"Type": "All", **setting})
     assert not import_qsf(data).side_by_side
+
+
+def comparison():
+    data, raw, left = table()
+    left["QuestionText"] = "<b>${e://Field/left}</b>"
+    right = dict(left, QuestionID="QID2#9", DataExportTag="feedback#9",
+                 QuestionText="Compare ${e://Field/right}")
+    raw.update(NumberOfQuestions=2, AdditionalQuestions={"4": left, "9": right},
+               Randomization={"Type": "All"})
+    draw = dict(
+        Type="BlockRandomizer", FlowID="FL_draw", SubSet=1, EvenPresentation=True,
+        Flow=[dict(Type="EmbeddedData", FlowID=f"FL_arm{i}", EmbeddedData=[
+            dict(Type="Custom", Field="left", Value=a),
+            dict(Type="Custom", Field="right", Value=b),
+        ]) for i, (a, b) in enumerate([("Train", "Bus"), ("Bus", "Train")])],
+    )
+    data["SurveyElements"][-1]["Payload"]["Flow"].insert(0, draw)
+    return data, raw, draw
+
+
+def test_saved_draw_changes_headings_without_changing_column_keys(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    data, _, _ = comparison()
+    source = tmp_path / "input.qsf"
+    path = tmp_path / "output.ep"
+    source.write_text(json.dumps(data))
+    result = CliRunner().invoke(app, ["surveys", "import-qsf", str(source),
+                                      "--output", str(path), "--allocation-scope", "commute"])
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.output)["data"]
+    assert receipt["piped_table_headings"] == {"feedback": ["4", "9"]}
+    table = Survey.git.load(path, sync_coop=False)["feedback"]
+    assert table.randomize_items
+    for a, b in (("Train", "Bus"), ("Bus", "Train")):
+        inputs = {"qsf_left": {"answer": a}, "qsf_right": {"answer": b}}
+        shown = table.render(inputs)
+        from edsl.runner.question_resolution import resolve_question_data
+
+        resolved = resolve_question_data(
+            table.to_dict(), {key: row["answer"] for key, row in inputs.items()}, {},
+            item_randomization_seed=3,
+        )
+        assert resolved["question_columns"] == shown.question_columns
+        assert shown.question_columns == table.render(inputs, return_dict=True)["question_columns"]
+        assert [(c["key"], c["label"]) for c in shown.question_columns] == [
+            ("4", a), ("9", "Compare " + b)
+        ]
+        answer = {"First": {"4": "Never", "9": "Always"}}
+        assert shown._validate_answer({"answer": answer})["answer"] == answer
+
+
+@pytest.mark.parametrize("bad", ["absent", "template", "attribute", "collision", "future"])
+def test_unsafe_or_ambiguous_table_headings_are_reviewed(bad):
+    data, raw, draw = comparison()
+    column = raw["AdditionalQuestions"]["9"]
+    if bad == "future":
+        data["SurveyElements"][-1]["Payload"]["Flow"].reverse()
+    elif bad == "collision":
+        column["QuestionText"] = "${e://Field/right}"
+        draw["Flow"][1]["EmbeddedData"][1]["Value"] = "Bus"
+    else:
+        column["QuestionText"] = {
+            "absent": "${e://Field/unknown}",
+            "template": "&#123;&#123; unsafe }} ${e://Field/right}",
+            "attribute": '<span title="${e://Field/right}">Title</span>',
+        }[bad]
+    report = import_qsf(data, allocation_scope="commute")
+    assert not report.side_by_side
+    assert any(d.feature == "SBS" for d in report.diagnostics)
+
+
+def test_comparison_model_prompt_keeps_the_assigned_headings():
+    import json
+    from edsl import Agent, Model
+
+    data, _, _ = comparison()
+    report = import_qsf(data, allocation_scope="commute")
+    prompts = []
+
+    def respond(user_prompt, system_prompt, files_list):
+        prompts.append(user_prompt)
+        if "Participer" in user_prompt:
+            return '"Oui"'
+        return json.dumps({"First": {"4": "Never", "9": "Always"}})
+
+    result = report.survey.by(report.scenario_list[0]).by(Agent(traits={"respondent_id": "one"})).by(
+        Model("test", func=respond)
+    ).run(cache=False, disable_remote_inference=True, disable_remote_cache=True,
+          progress_bar=False, stop_on_exceptions=True)[0]
+    assert (result.answer["qsf_left"], result.answer["qsf_right"]) == ("Train", "Bus")
+    assert '"4": ' + result.answer["qsf_left"] in prompts[-1]
+    assert '"9": Compare ' + result.answer["qsf_right"] in prompts[-1]
+
+
+def test_direct_agent_receives_assigned_headings():
+    from edsl import Agent, Model
+
+    data, _, _ = comparison()
+    report = import_qsf(data, allocation_scope="direct")
+
+    def answer(self, question, scenario):
+        if question.question_name == "consent":
+            return "Oui"
+        labels = {c["label"] for c in question.question_columns}
+        assert labels == {"Bus", "Compare Train"}
+        return {"First": {"4": "Never", "9": "Always"}}
+
+    person = Agent(traits={"respondent_id": "one"})
+    person.add_direct_question_answering_method(answer)
+    result = report.survey.by(report.scenario_list[1]).by(person).by(Model("test")).run(
+        cache=False, disable_remote_inference=True, disable_remote_cache=True,
+        progress_bar=False, stop_on_exceptions=True,
+    )[0]
+    assert result.answer["feedback"]["First"] == {"4": "Never", "9": "Always"}

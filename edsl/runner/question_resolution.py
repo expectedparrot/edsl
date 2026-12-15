@@ -21,6 +21,35 @@ def _is_template(value: Any) -> bool:
     return isinstance(value, dict) and "from" in value
 
 
+def _has_piped_headings(data):
+    return data.get("question_type") == "side_by_side" and any(
+        token in column["label"]
+        for column in data.get("question_columns", ())
+        for token in ("{{", "{%", "{#")
+    )
+
+
+def _has_templates(data):
+    return _has_piped_headings(data) or any(_is_template(value) for value in data.values())
+
+
+def resolve_table_headings(columns, answers, scenario):
+    """Render the display labels as text, preserving the column IDs and scales."""
+    from ..questions.question_base_gen_mixin import TemplateRenderer
+
+    row = dict(scenario or {})
+    context = {
+        **row,
+        **{key: {"answer": value} for key, value in answers.items()},
+        "scenario": {k: v for k, v in row.items() if not str(k).startswith("_")},
+    }
+    renderer = TemplateRenderer()
+    return [
+        {**column, "label": renderer.render_string(column["label"], context)}
+        for column in columns
+    ]
+
+
 def _as_prices(prices: Any) -> list:
     """Coerce resolved QuestionDemand prices to floats, as the prompt does."""
     if isinstance(prices, tuple):
@@ -75,6 +104,11 @@ def resolve_question_data(
                 resolved["question_items"], resolved["item_labels"]
             )
 
+    if _has_piped_headings(resolved):
+        resolved["question_columns"] = resolve_table_headings(
+            resolved["question_columns"], answer_dict, scenario
+        )
+
     if _is_template(resolved.get("prices")):
         resolved["prices"] = _as_prices(
             JobService._resolve_question_options(
@@ -106,7 +140,7 @@ def _needs_resolution(question_data: dict, option_permutation: Any) -> bool:
         return True
     if question_data.get("randomize_items") and "question_items" in question_data:
         return True
-    return any(_is_template(value) for value in question_data.values())
+    return _has_templates(question_data)
 
 
 def resolve_question_for_validation(
@@ -129,9 +163,7 @@ def resolve_question_for_validation(
 
     answer_dict: dict = {}
     scenario = None
-    if has_deferred_draw or _is_template(option_permutation) or any(
-        _is_template(value) for value in question_data.values()
-    ):
+    if has_deferred_draw or _is_template(option_permutation) or _has_templates(question_data):
         answers = job_service._answers.get_all_for_interview(job_id, interview_id)
         answer_dict = {a.question_name: a.answer for a in answers}
         if interview_def:

@@ -239,6 +239,10 @@ Check `data.inactive_branch_sources` for `before_first_placement`. A positive te
 
 Review `inactive_branch_sources` for a deleted or unplaced question before using the survey. Verify that a missing screener was intentionally retired. A positive test on that item contributes false. Exercise both outcomes of any remaining OR term and check the saved survey stops at the correct exit.
 
+For a side-by-side comparison, inspect `data.piped_table_headings` after import. Each entry lists the column keys whose labels depend on earlier embedded data. A balanced draw can swap two labels together. Test both orders, submit different ratings in adjacent columns and confirm the answers stay under their original keys. Missing assignments and headings that can coincide require review.
+
+When building from a brief, use fixed column keys on `QuestionSideBySide`. Set the label of column `"4"` to `"{{ left.answer | verbatim }}"` and column `"9"` to `"{{ right.answer | verbatim }}"` after assigning `left` and `right`. Use `randomize_items=True` to shuffle the rows together across both columns. A row answer such as `{"4": "Low", "9": "High"}` retains those keys in either order.
+
 For a comparison table with pictures, supply each original file with
 `--graphic IM_id file.png`. Inspect `data.picture_tables` and
 `data.archived_picture_tables`. Each value lists column keys with pictures.

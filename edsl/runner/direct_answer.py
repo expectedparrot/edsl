@@ -214,6 +214,12 @@ class DirectAnswerRegistry:
                     question.__dict__["_question_options"] = list(options)
                 else:
                     question.question_options = list(options)
+        if question.question_type == "side_by_side":
+            from .question_resolution import resolve_table_headings
+
+            question.question_columns = resolve_table_headings(
+                question.question_columns, current_answers, entry.scenario
+            )
         items = self._job_service._resolve_question_items(
             question_data,
             current_answers,
