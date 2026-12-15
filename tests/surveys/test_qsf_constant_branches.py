@@ -739,3 +739,59 @@ def test_empty_predicate_still_needs_review_when_it_controls_a_stop():
     report = import_qsf(data)
     assert any(d.feature == "BranchLogic" for d in report.diagnostics)
     assert not any(a.get("kind") == "empty_branch" for a in report.assignments)
+
+
+def after_library():
+    from tests.surveys.test_qsf_native_randomization import instrument
+
+    data = instrument([["intro"], ["follow"], ["finish"]])
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[1:2] = [
+        {"Type": "ReferenceSurvey", "ID": "LS_example", "LibraryID": "UR_example", "FlowID": "FL_library"},
+        {"Type": "EmbeddedData", "FlowID": "FL_write", "EmbeddedData": [
+            {"Type": "Custom", "Field": "Group", "Value": "Control"},
+        ]},
+        {"Type": "Branch", "FlowID": "FL_read", "BranchLogic": {
+            "Type": "BooleanExpression", "0": {"Type": "If", "0": {
+                "Type": "Expression", "LogicType": "EmbeddedField", "LeftOperand": "Group",
+                "Operator": "EqualTo", "RightOperand": "Control",
+            }},
+        }, "Flow": [flow[1]]},
+    ]
+    return data
+
+
+@pytest.mark.parametrize("value,shown", [("Control", True), ("Treatment", False)])
+@pytest.mark.parametrize("outline", [True, False])
+def test_local_write_after_opaque_action_keeps_library_warning(value, shown, outline):
+    from tests.surveys.test_qsf_stratified_allocation import exposure_route
+
+    data = after_library()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if outline:
+        flow[1]["Flow"] = [{"Type": "Standard", "ID": "BL_missing"}]
+    flow[2]["EmbeddedData"][0]["Value"] = value
+    result = import_qsf(data)
+    assert any(d.feature == "LibrarySurvey" for d in result.diagnostics)
+    assert not any(d.feature == "BranchLogic" for d in result.diagnostics)
+    saved = Survey.from_dict(result.survey.to_dict())
+    assert ("follow" in exposure_route(saved, {})) == shown
+
+
+@pytest.mark.parametrize("issue", ["gap", "pipe", "duplicate", "other", "metadata"])
+def test_ambiguous_assignment_keeps_branch_review(issue):
+    data = after_library()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    entries = flow[2]["EmbeddedData"]
+    if issue == "gap":
+        flow[1], flow[2] = flow[2], flow[1]
+    if issue == "pipe":
+        entries[0]["Value"] = "${e://Field/Group}"
+    if issue == "duplicate":
+        entries.append({"Type": "Custom", "Field": "group", "Value": "Other"})
+    if issue == "other":
+        flow[3]["BranchLogic"]["0"]["0"]["LeftOperand"] = "Other"
+    if issue == "metadata":
+        entries[0]["FlowOnly"] = True
+    result = import_qsf(data)
+    assert any(d.feature == "BranchLogic" for d in result.diagnostics)

@@ -2572,3 +2572,22 @@ position alone supplies no answer. Check the new survey and its companion
 settings together. The original survey and the archive retain zero rows
 for that definition. Verify any historical row labels against study records
 before trying to reproduce the old instrument.
+
+### Survey library references and nearby fields
+
+Check `data.missing_library_surveys` after `ep surveys import-qsf`. It lists
+Flow IDs where a survey library reference has no flow or its outline names
+blocks missing from the QSF. The `LibrarySurvey` diagnostic includes the
+library survey ID. Obtain the missing definitions and preserve the original
+placement before testing the full route.
+
+An opaque action elsewhere in the survey can prevent the importer from
+establishing a field's value. A root declaration that writes plain constants
+immediately before a branch still determines comparisons on those fields.
+Inspect `data.adjacent_field_branches` for the source step, branch, fields
+read and resulting predicate. The importer leaves later reads for separate
+analysis. The library warning remains even when this predicate resolves.
+
+For shuffled groups of fixed pages a submitted Likert answer can filter
+rows in a subsequent block of the same group. The group can move as a unit.
+A sibling group cannot supply that answer.

@@ -257,3 +257,26 @@ def test_flow_branch_checks_specific_filtered_row_after_an_edit():
         # Rail keeps the grid visible after Bus is hidden.
         answers = {"used.answer": {"Bus": bus, "Rail": "No"}, "rate.answer": {"row_8": "Low"}}
         assert rule.evaluate(answers) == (bus == "Yes")
+
+
+@pytest.mark.parametrize("together", [True, False])
+def test_matrix_source_is_private_to_the_ordered_group(together):
+    data, _, _ = grid_pair()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    other = instrument([["other"]])["SurveyElements"]
+    data["SurveyElements"].insert(2, other[0])
+    block = other[1]["Payload"][0]
+    block["ID"] = "BL_other"
+    data["SurveyElements"][-2]["Payload"].append(block)
+    end = {"Type": "Block", "ID": "BL_other", "FlowID": "FL_other"}
+    groups = [flow[:], [end]] if together else [[flow[0]], [flow[1], end]]
+    flow[:] = [randomizer([
+        {"Type": "Group", "FlowID": f"FL_group_{i}", "Flow": children}
+        for i, children in enumerate(groups)
+    ])]
+    result = import_qsf(data)
+    assert any(d.feature == "DisplayLogic" for d in result.diagnostics) != together
+    if together:
+        assert not any(d.feature == "Randomizer" for d in result.diagnostics)
+        saved = Survey.from_dict(result.survey.to_dict())
+        assert saved["rate"].render({"used": {"answer": {"Bus": "No"}}}).question_items == ["row_8"]

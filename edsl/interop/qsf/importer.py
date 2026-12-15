@@ -3565,6 +3565,19 @@ class _Compiler:
         ):
             return
         elif node.type not in ("root", "group"):
+            if node.type == "referencesurvey" and node.raw.get("ID") and node.raw.get("LibraryID"):
+                # A library export may retain an outline of the flow while
+                # omitting the actual blocks and their question definitions.
+                missing = [
+                    child.block_id for child in node.children
+                    if child.type in ("block", "standard") and child.block_id not in self.blocks
+                ]
+                if not node.children or missing:
+                    detail = "missing blocks " + ", ".join(map(str, missing)) if missing else "no local flow"
+                    self.report(
+                        node.id, "LibrarySurvey",
+                        f"Referenced survey {node.raw['ID']} has {detail}. Supply the original library survey.",
+                    )
             if node.type != "embedded_data":
                 # An opaque action may replace any incoming field. A later
                 # unconditional draw establishes fresh values at its own position.
@@ -3725,6 +3738,54 @@ class _Compiler:
         self.allocation_gates.append((name, answer + " < 0"))
         return f"{answer} {operator} {seconds}"
 
+    def adjacent_field_branch(self, branch):
+        """Fold a direct assignment only at its immediately following branch.
+
+        An opaque service or library elsewhere in the flow prevents global
+        field analysis. Nothing can intervene between these two root steps.
+        """
+        if self.scripted or not branch.branch_logic or self.source.flow.type != "root":
+            return None
+        siblings = self.source.flow.children
+        previous = next((a for a, b in zip(siblings, siblings[1:]) if b is branch), None)
+        if previous is None or previous.type != "embedded_data":
+            return None
+        values = initial_literals(previous)
+        if (
+            not values or not self.supports_positioned_literal(previous)
+            or len(values) != len(previous.raw["EmbeddedData"])
+            or len({key.casefold() for key in values}) != len(values)
+            or any(k.casefold().startswith("q_") for k in values)
+        ):
+            return None
+        reads = set()
+
+        def compare(test):
+            field = test.get("LeftOperand")
+            operand = test.get("RightOperand")
+            if (
+                test.get("LogicType") != "EmbeddedField" or test.get("Type") != "Expression"
+                or not isinstance(field, str) or field not in values
+                or operand is not None and (
+                    not isinstance(operand, str) or any(c in operand for c in "{}<>")
+                )
+            ):
+                return None
+            matches = matching_field_values(test, {values[field]})
+            if matches is None:
+                return None
+            reads.add(field)
+            return str(bool(matches))
+
+        result = boolean_expression(branch.branch_logic, compare)
+        if result and reads:
+            self.assignments.append(dict(
+                kind="adjacent_field_branch", flow_id=branch.id, source_id=previous.id,
+                read_fields=sorted(reads), expression=result,
+            ))
+            return result
+        return None
+
     def visit_branch(self, node, guard, uncertain, position_test=None, *, exit_fields=None):
         # A root branch with no actions cannot change the path. A branch
         # inside a draw can still affect which alternatives are eligible.
@@ -3748,6 +3809,8 @@ class _Compiler:
             )
         if not expr and not uncertain and node.branch_logic:
             expr = self.duration_branch(node, guard)
+        if not expr and not uncertain:
+            expr = self.adjacent_field_branch(node)
         enclosing = self.branch_domains
         outer_path = self.choice_path
         selection = (
@@ -8183,6 +8246,12 @@ class _Compiler:
                 ):
                     return None
                 answer = rows[source]
+            elif group_prefix and source in group_sources:
+                # The surrounding draw can move the entire group. Its
+                # individual blocks still execute in the authored order.
+                skipped, answer = group_sources[source]
+                if skipped or self.question_placements[source] != 1:
+                    return None
             elif self.exposure_blocks.get(source) in self.preceding_blocks.get((block.id, node.id), ()):
                 skipped, answer = self.flow_exposures.get(source, (None, None))
                 if skipped or source not in self.earlier_answers:
@@ -9145,8 +9214,13 @@ class _Compiler:
                     self.message_visits[qid].append((current_guard, (q, items)))
             if (
                 group_prefix and unique_for_visit and not (page_test or display_unknown)
-                and len(items) == 1 and items[0].question_type in (
-                    "multiple_choice", "checkbox", "linear_scale", "survey_message"
+                and len(items) == 1 and (
+                    items[0].question_type in ("multiple_choice", "checkbox", "linear_scale", "survey_message")
+                    or (
+                        items[0].question_type in ("matrix", "checkbox_matrix")
+                        and ordered_page and not (show or row_conditions or eligibility.get(qid))
+                        and self.question_placements[qid] == 1
+                    )
                 )
             ):
                 group_sources[qid] = (f"not ({show})" if show else None, (q, items))

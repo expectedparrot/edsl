@@ -1476,3 +1476,19 @@ def test_location_map_cli_keeps_exact_provider_codes(tmp_path):
     area, = summary["location_maps"]
     assert area == dict(field="qsf_location_match", country="US", regions=["OR", "WA"], metro_codes=["511"])
     assert json.loads(Path(summary["report"]["path"]).read_text())["location_maps"] == [area]
+
+
+def test_library_survey_and_adjacent_literal_report(tmp_path):
+    from tests.surveys.test_qsf_constant_branches import after_library
+
+    path = tmp_path / "external.qsf"
+    path.write_text(json.dumps(after_library()))
+    result, envelope = invoke(path, tmp_path / "draft.ep")
+    assert result.exit_code == 0, result.output
+    summary = envelope["data"]
+    assert summary["requires_review"]
+    assert summary["missing_library_surveys"] == ["FL_library"]
+    assert summary["adjacent_field_branches"] == [{
+        "kind": "adjacent_field_branch", "source_id": "FL_write", "flow_id": "FL_read",
+        "read_fields": ["Group"], "expression": "True",
+    }]

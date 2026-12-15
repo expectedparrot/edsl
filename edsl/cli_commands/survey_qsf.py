@@ -170,6 +170,9 @@ def import_qsf_command(
     test refers to a defined question outside the live survey flow.
     Check data.missing_library_blocks for placed references without local
     content. Each entry identifies the block in the source QSF.
+    data.missing_library_surveys lists Flow IDs for references with
+    no local survey or missing blocks. Check data.adjacent_field_branches
+    for conditions resolved by a literal written just before the branch.
     Check data.block_question_reviews for question settings still requiring
     review inside a saved block draw. Strict import still refuses the draft.
     Check data.placement_shuffles for repeated source IDs in a single-page
@@ -414,6 +417,12 @@ def import_qsf_command(
         "missing_library_blocks": sorted({
             d.source_id for d in report.diagnostics if d.feature == "LibraryBlock"
         }),
+        "missing_library_surveys": sorted({
+            d.source_id for d in report.diagnostics if d.feature == "LibrarySurvey" and d.source_id
+        }),
+        "adjacent_field_branches": [
+            a for a in report.assignments if a.get("kind") == "adjacent_field_branch"
+        ],
         "sampled_page_shuffles": [
             {key: a[key] for key in (
                 "kind", "flow_id", "source_id", "question", "draw",

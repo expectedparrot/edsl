@@ -174,6 +174,12 @@ source block IDs point to library content absent from the export. Obtain
 a copy with the questions included and check its routes before fielding.
 Never substitute an empty control arm for a missing library block.
 
+Check `data.missing_library_surveys` for Flow IDs of incomplete survey
+references. A list of block IDs can be present even when the questions
+are missing. Keep the reference in its original group or draw when
+restoring the contents. Verify `data.adjacent_field_branches` against the
+preceding literal write. That evidence applies only at the adjacent branch.
+
 For repeated questions in a full single-page shuffle, pair each entry in `data.placement_shuffles[].source_placements` with the corresponding entry in `questions`. Keep the source order and all repeated IDs. Each placement needs an independent answer. Run `ep skills show edsl-surveys --reference references/page-slots.md` for an example.
 
 For a choice description, compare the copied text to the original choice ID under both answer orders. With two required alternatives, verify that the unselected label switches when the respondent changes the answer. For inline text, try a blank, a different choice and a comment containing braces. Use `{{ feedback.answer | write_in_text("Other") | verbatim }}` to display only the text entered for Other.

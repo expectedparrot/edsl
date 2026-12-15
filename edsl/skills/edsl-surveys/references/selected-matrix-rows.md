@@ -100,5 +100,9 @@ For deselection, use `selected=False` on both. Reopen the survey, leave
 one row blank and check that its follow-up stays hidden. Change Yes to
 No and check again with the old rating still present in the answer map.
 
+A draw can shuffle whole groups of pages. Put the source and its follow-up
+in consecutive blocks of one group and shuffle the groups together. Test
+each possible group order. The follow-up must read its own group's grid.
+
 For drawing a balanced subset of eligible services across respondents,
 see the edsl-shared-state skill and its eligible-randomizers example.
