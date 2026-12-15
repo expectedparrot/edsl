@@ -52,6 +52,22 @@ The example reopens the saved survey and checks both orders, including
 a name containing template syntax. For a live follow-up on the same
 page, use a Humanize in-page condition instead.
 
+## Compare a bid with a sampled price
+
+Collect the bid in cents. Draw one price, save it and use that same price
+to route the participant and describe the offer in the follow-up. A bid
+equal to the price qualifies. Zero is a valid bid. A missing answer skips
+both routes.
+
+```sh
+ep surveys randomization-guides --brief "Compare a bid to a random price"
+ep skills show edsl-surveys --reference references/sampled-thresholds.md
+```
+
+The example reopens the design and checks each price at, above and below
+the boundary. A balanced offer can use a shared reservation in place of
+the independent draw. Save the amount separately from the allocation ID.
+
 ## Assign unequal probabilities and shuffle the selected pages
 
 For a 3-to-1 split, draw one ticket from 1 through 4. Send tickets 1 to 3
@@ -943,6 +959,7 @@ received a reservation and which questions they actually saw.
 | Ask a follow-up when every shuffled rating equals zero | `ep skills show edsl-surveys --reference references/all-loop-ratings.md` |
 | Sample two drinks from the drinks checked earlier | `ep skills show edsl-surveys --reference references/eligible-loop-sample.md` |
 | Skip the rest of a block before shuffled sections | `ep skills show edsl-surveys --reference references/shuffle-exits.md` |
+| Compare a bid to a random price | `ep skills show edsl-surveys --reference references/sampled-thresholds.md` |
 | Draw a random integer and route people to shuffled blocks | `ep skills show edsl-surveys --reference references/integer-routes.md` |
 | Shuffle visits and repeat a name from the previous page of each visit | `ep skills show edsl-surveys --reference references/visit-pipes.md` |
 | Shuffle repeated pages and reveal a follow-up on the same page | `ep skills show edsl-surveys --reference references/live-loop-rows.md` |

@@ -374,6 +374,12 @@ Try `ep surveys randomization-guides --brief "Balance blocks with open quotas"`.
 The clinic example checks two completions and an empty pool after reload.
 Look for `data.completion_quotas` and `eligible_question` in `data.balanced_allocations`.
 
+Try `ep surveys randomization-guides --brief "Compare a bid to a random price"`.
+The `sampled-thresholds` example checks equality, zero and missing bids.
+For QSF scores built from individual slider rows, inspect
+`data.slider_row_scores[].row_inputs` for each original locator and its
+saved question name.
+
 Try `ep surveys randomization-guides --brief "Balance two of five questions and shuffle their order"`.
 In `ep surveys show`, check for two reservations per visitor in
 `data.balanced_allocations` and five questions in the permutation.

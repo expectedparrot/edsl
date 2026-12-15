@@ -1920,6 +1920,33 @@ def _has_skip_before_shuffle(survey, orders):
     return False
 
 
+def _has_sampled_threshold(survey, allocations):
+    """Look for an ordered comparison between a draw and a numerical response."""
+    draws = {a["question"] for a in allocations}
+    draws.update(q.question_name for q in survey.questions if q.question_type == "random")
+    if not draws:
+        return False
+    sources = {name: {"draw"} for name in draws}
+    for q in survey.questions:
+        if q.question_type == "numerical":
+            sources[q.question_name] = {"answer"}
+        elif q.question_type == "compute" and q.question_name not in draws:
+            refs = q.extract_parameters(q.question_text)
+            sources[q.question_name] = set().union(*(
+                sources.get(ref[0], set()) for ref in refs if ref and ref[-1] == "answer"
+            ))
+    for rule in _non_default_rules(survey):
+        if not rule.before_rule or not any(op in rule.expression for op in ("<", ">")):
+            continue
+        controls = [
+            sources.get(survey.question_names[i]) for i in rule.named_questions_by_index
+            if 0 <= i < rule.current_q
+        ]
+        if {"answer"} in controls and {"draw"} in controls:
+            return True
+    return False
+
+
 def _has_integer_route(survey):
     """Find a rule on an integer computed from a saved random draw."""
     draws = {q.question_name for q in survey.questions if q.question_type == "random"}
@@ -2164,6 +2191,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
                 guides.insert(0, _guide_command("stratified-images"))
         if len(filtered) > 1:
             guides.append(_guide_command("eligible-by-group"))
+    if _has_sampled_threshold(survey, allocations or ()):
+        guides.insert(0, _guide_command("sampled-thresholds"))
     return guides
 
 

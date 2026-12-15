@@ -817,6 +817,23 @@ The importer uses native block order for adjacent units. A separate slider
 row shuffle can still reorder rows inside that unit. Layouts that split a
 unit across pages or draw only some multi-row questions require review.
 
+A branch can copy a submitted numerical text entry into a field and
+compare it with another numeric field. This includes amounts selected by
+an earlier randomizer. The source entry needs a unique placement. The
+importer checks both operands at each comparison. A skipped write keeps
+the previous value. Blank operands fail ordered comparisons, while zero
+remains a number. Free text, mixed text codes and ambiguous source visits
+still require review. Rehearse the [sampled price example](../../skills/edsl-surveys/references/sampled-thresholds.md).
+
+For integer sliders, an embedded calculation can add and subtract rows
+and integer constants, then divide the parenthesized sum by a positive
+integer. Each `ChoiceNumericEntryValue` locator binds to its authored row
+ID. A bare missing operand in this calculation contributes zero. To
+require complete answers, screen for missing rows first. Inspect
+`slider_field_write.row_inputs` in the report and test both sides of the
+cutoff with the saved row names. The importer rejects unknown rows,
+nonpositive divisors and unsupported operations.
+
 With even presentation and an allocation scope, a partial sample of
 several questions can occupy consecutive positions on one page or an
 entire bank with one question per page. Each candidate needs one native

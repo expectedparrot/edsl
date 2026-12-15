@@ -512,6 +512,16 @@ a respondent who reaches neither site. When both copies can be answered,
 a later unqualified reference may be ambiguous. Review negative tests
 separately because skipping a question and leaving it blank can differ.
 
+## Check numeric fields after a random draw
+
+Use `ep skills show edsl-surveys --reference references/sampled-thresholds.md`.
+For each branch and display rule, trace the most recent value on both
+paths. A skipped write should forward the previous amount. Check that
+a missing amount fails the comparison, zero survives and equality reaches
+the intended destination. When a score uses several slider rows,
+compare `data.slider_row_scores[].row_inputs` with the original row IDs.
+Rehearse one changed row at a time to check reversed scales and the divisor.
+
 ## Verify a balanced question bank
 
 Run `ep skills show edsl-shared-state --reference references/balanced-question-samples.md`.

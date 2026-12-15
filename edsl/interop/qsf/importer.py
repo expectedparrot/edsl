@@ -125,9 +125,12 @@ from .treatment import (
     prompt_integers,
     random_integer_service,
     numeric_field_predicate,
+    numeric_code_domain,
+    ordered_operands,
     category_defaults,
     numeric_field_values,
     slider_field_expressions,
+    slider_row_score,
     field_values_for_logic,
     matching_field_values,
     exclude_when,
@@ -1061,6 +1064,8 @@ class _Compiler:
         self.fields = {}
         self.recipient_fields = set()
         self.piped_text_fields = set()
+        self.numeric_pipe_names = set()
+        self.numeric_pipe_sources = {}
         self.guaranteed_field_domains = {}
         self.guarded_draw_answers = {}
         self.subset_memberships = []
@@ -2085,6 +2090,17 @@ class _Compiler:
                 ))
         return expr
 
+    def numeric_field_source(self, key):
+        if not isinstance(key, str) or key not in self.fields:
+            return None
+        name, domain = self.fields[key]
+        if (
+            self.numeric_fields.get(key) == name or name in self.numeric_pipe_names
+            or (domain == self.guaranteed_field_domains.get(key) and numeric_code_domain(domain))
+        ):
+            return name
+        return None
+
     def condition_test(
         self, test, *, flow_branch=False, prior_entry=False, preceding=(), preceding_visits=()
     ):
@@ -2137,17 +2153,32 @@ class _Compiler:
             field = test.get("LeftOperand")
             if isinstance(field, str) and field in self.quality_bindings:
                 return quality_predicate(test, self.quality_bindings[field])
-            if flow_branch and test.get("Operator") in (
+            right = test.get("RightOperand")
+            ref = arithmetic_field(right) if isinstance(right, str) else None
+            left = self.numeric_field_source(field)
+            if (ref or left in self.numeric_pipe_names) and test.get("Operator") in (
                 "LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual"
             ):
-                # A fixed cutoff is equivalent to its literal at this point
-                # in the flow. Never substitute a guessed or optional value.
-                right = test.get("RightOperand")
-                ref = arithmetic_field(right) if isinstance(right, str) else None
-                if ref and ref[1] in self.fields and self.literal_writes:
-                    domain = self.fields[ref[1]][1]
-                    if len(domain) == 1 and self.guaranteed_field_domains.get(ref[1]) == domain:
-                        test = dict(test, RightOperand=next(iter(domain)))
+                if test.keys() - {
+                    "Type", "LogicType", "LeftOperand", "RightOperand", "Operator",
+                    "Description", "Conjunction", "Conjuction", "_HiddenExpression",
+                } or test.get("_HiddenExpression") not in (None, False, ""):
+                    return None
+                # Keep exact decimal comparisons against known singleton
+                # cutoffs. A copied answer can take an open range of values.
+                if not ref:
+                    return ordered_operands(left, test["Operator"], right, literal=True)
+                domain = self.fields.get(ref[1], (None, set()))[1]
+                if (
+                    flow_branch and self.literal_writes and len(domain) == 1
+                    and self.guaranteed_field_domains.get(ref[1]) == domain
+                    and left not in self.numeric_pipe_names
+                ):
+                    test = dict(test, RightOperand=next(iter(domain)))
+                elif left and (cutoff := self.numeric_field_source(ref[1])):
+                    return ordered_operands(left, test["Operator"], cutoff)
+                else:
+                    return None
             if isinstance(field, str) and field in self.numeric_fields:
                 # Template rendering precedes Boolean short-circuiting. Even
                 # a skipped branch can encounter an unassigned integer here.
@@ -2580,7 +2611,13 @@ class _Compiler:
 
     def numeric_row_condition(self, test, answer):
         item = self.numeric_row_item(test, answer)
-        return entry_comparison(item, test) if item is not None else None
+        if item is None:
+            return None
+        right = test.get("RightOperand")
+        ref = arithmetic_field(right) if isinstance(right, str) else None
+        if ref and (cutoff := self.numeric_field_source(ref[1])):
+            return ordered_operands(item.question_name, test.get("Operator"), cutoff)
+        return entry_comparison(item, test)
 
     def entry_condition(self, test, previous, *, flow_branch=False):
         """Resolve scalar text or a static form field by its authored ID."""
@@ -4775,6 +4812,14 @@ class _Compiler:
                     local = self.branch_answers.get(qid)
                     if local and local[0] == self.referenced[qid]:
                         previous = local[1]
+                    if qid in self.numeric_pipe_sources and match[0] == value:
+                        name = self.numeric_pipe_sources[qid]
+                        answers[qid] = name
+                        parts.append(
+                            f"({name}.answer if {name} is defined and {name}.answer is number else '')"
+                        )
+                        start = match.end()
+                        continue
                     if not previous or self.question_placements[qid] != 1:
                         return None
                     _, items = previous
@@ -4968,6 +5013,19 @@ class _Compiler:
             self.score_domains[self.fields[key][0]] = domain
         return True
 
+    def score_slider_row(self, qid, row):
+        raw = self.raw.get(qid, {})
+        if (
+            raw.get("QuestionType") != "Slider" or not isinstance(raw.get("Configuration"), dict)
+            or str(raw["Configuration"].get("NumDecimals")) != "0"
+            or self.question_placements[qid] != 1 or qid not in self.earlier_answers
+        ):
+            return None
+        return self.numeric_row_item(
+            {"QuestionID": qid, "ChoiceLocator": f"q://{qid}/ChoiceNumericEntryValue/{row}"},
+            self.earlier_answers[qid],
+        )
+
     def bind_computed_fields(self, node, *, guard=None, local_draws=None, overwrite=None):
         if (
             not isinstance(node.raw.get("EmbeddedData"), list)
@@ -4996,6 +5054,11 @@ class _Compiler:
             expressions = slider_field_expressions(
                 values, self.raw, self.earlier_answers, self.question_placements
             )
+            if not expressions:
+                scores = {key: slider_row_score(v, self.score_slider_row) for key, v in values.items()}
+                if all(scores.values()):
+                    expressions = {key: score[0] for key, score in scores.items()}
+                    extra["row_inputs"] = {key: score[1] for key, score in scores.items()}
             if not expressions:
                 kind = "score_field_write"
                 inputs = {
@@ -5067,6 +5130,14 @@ class _Compiler:
                 fallback = f"{prior}.answer" if prior else "''"
                 expression += f" if {marker} is defined and {marker}.answer == 'taken' else {fallback}"
                 domain.update(old_values)
+            # Track the answer name, since a later write to the same field
+            # might introduce free text. Check both sides of a guarded copy.
+            ref = BRANCH_PIPE.fullmatch(value) if field in expressions else None
+            if ref and (
+                (ref[1] and ref[1] in self.numeric_pipe_sources)
+                or (ref[2] and self.numeric_field_source(self.field_key(ref[2])))
+            ) and (not marker or field not in self.fields or self.numeric_field_source(field)):
+                self.numeric_pipe_names.add(name)
             # Either side can forward respondent text. Keep it literal across
             # repeated renders and never infer a finite routing domain.
             if field in expressions or (marker and field in self.piped_text_fields):
@@ -7821,6 +7892,14 @@ class _Compiler:
             ):
                 for qid, answer in rows.items():
                     items = answer[1]
+                    if (
+                        known_placement and qid not in eligibility
+                        and self.question_placements[qid] == self.referenced[qid] == 1
+                        and self.raw[qid].get("QuestionType") == "TE"
+                        and self.raw[qid].get("Selector") != "FORM"
+                        and len(items) == 1 and items[0].question_type == "numerical"
+                    ):
+                        self.numeric_pipe_sources[qid] = items[0].question_name
                     if (
                         self.question_placements[qid] > 1 and qid not in eligibility
                         and len(items) == 1 and items[0].question_type == "survey_message"

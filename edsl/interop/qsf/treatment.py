@@ -1037,6 +1037,40 @@ def category_defaults(node, writes):
     return None
 
 
+def slider_row_score(value, lookup):
+    """Compile a sum or difference of whole slider rows, optionally normalized."""
+    if not (value.startswith("$e{") and value.endswith("}")):
+        return None
+    body = value[3:-1].strip()
+    normalized = re.fullmatch(r"\(([^()]+)\)\s*/\s*([1-9][0-9]{0,11})", body)
+    if normalized:
+        body = normalized[1]
+    tokens = re.split(r"([+-])", body)
+    if len(tokens) > 63:
+        return None
+    terms, inputs = [], {}
+    for sign, token in zip(["+"] + tokens[1::2], tokens[::2]):
+        token = token.strip()
+        if re.fullmatch(r"0|[1-9][0-9]{0,11}", token):
+            term = token
+        else:
+            ref = re.fullmatch(r"q://(QID[0-9]+)/ChoiceNumericEntryValue/([0-9]+)", token)
+            if not ref:
+                return None
+            item = lookup(ref[1], ref[2])
+            if item is None:
+                return None
+            inputs[token] = item.question_name
+            term = _slider_operand(item.question_name, "0")
+        terms.append(("-" if sign == "-" else "") + term)
+    if not inputs:
+        return None
+    total = "([" + ", ".join(terms) + "] | sum)"
+    if normalized:
+        total += " / " + normalized[2]
+    return "{{ " + total + " }}", inputs
+
+
 def slider_field_expressions(values, sources, earlier, placements):
     """Compile direct slider totals and their difference at an embedded-data step."""
     row = {}
@@ -1081,6 +1115,42 @@ def slider_field_expressions(values, sources, earlier, placements):
     return row
 
 
+def ordered_operands(left, op, right, *, literal=False):
+    """Compare numeric inputs, including saved string codes, without evaluating source text."""
+    symbols = {
+        "LessThan": "<", "LessThanOrEqual": "<=",
+        "GreaterThan": ">", "GreaterThanOrEqual": ">=",
+    }
+    if not isinstance(op, str) or op not in symbols:
+        return None
+
+    def number(name):
+        # Rule context represents strings with their surrounding quotes.
+        # A missing or blank operand has no order, even relative to zero.
+        value = f"{name}.answer"
+        return (
+            f"({value} if {value} is number else "
+            f"({value}[1:-1] | float(none)) if {value} is string else none)"
+        )
+
+    a = number(left)
+    present = f"{left} is defined and {a} is not none"
+    if literal:
+        if not isinstance(right, str) or not _DECIMAL_LITERAL.fullmatch(right):
+            return None
+        b = right
+    else:
+        b = number(right)
+        present += f" and {right} is defined and {b} is not none"
+    return "'{{ " + f"{present} and {a} {symbols[op]} {b}" + " }}' == 'True'"
+
+
+def numeric_code_domain(domain):
+    return bool(domain) and all(
+        isinstance(value, str) and (not value or _DECIMAL_LITERAL.fullmatch(value)) for value in domain
+    ) and any(domain)
+
+
 def numeric_field_predicate(test, name, *, optional=False):
     if test.keys() - {
         "Type",
@@ -1104,6 +1174,8 @@ def numeric_field_predicate(test, name, *, optional=False):
     value, op = test.get("RightOperand"), test.get("Operator")
     if value in (None, "") and op in ("Empty", "NotEmpty"):
         return answer + (" in [None, '']" if op == "Empty" else " not in [None, '']")
+    if isinstance(value, str) and re.fullmatch(r"-?\.[0-9]+", value):
+        value = value.replace(".", "0.")
     symbols = {
         "LessThan": "<",
         "LessThanOrEqual": "<=",
