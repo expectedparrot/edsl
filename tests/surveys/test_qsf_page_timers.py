@@ -2785,3 +2785,47 @@ def test_archived_choice_gate_checks_a_stale_copy_locator(identical):
     if identical:
         condition = bank.timer_templates["QID3"]["display_condition"]
         assert condition["qid"] == "QID1" and condition["options"]["7"] == "Oui"
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_timer_can_match_the_union_of_individual_retry_prompts(missing):
+    data, block, timer, feedback = conditional_source()
+    first = feedback["DisplayLogic"]["0"]
+    first.pop("1")
+    second = deepcopy(feedback)
+    second.update(QuestionID="QID5", DataExportTag="other")
+    second["DisplayLogic"]["0"]["0"]["ChoiceLocator"] = "q://QID1/SelectableChoice/3"
+    if not missing:
+        data["SurveyElements"].append(dict(Element="SQ", PrimaryAttribute="QID5", Payload=second))
+        block["BlockElements"].insert(3, dict(Type="Question", QuestionID="QID5"))
+    timer["DisplayLogic"]["0"]["1"].update(Operator="Selected", Conjuction="Or")
+    report = import_qsf(data)
+    if missing:
+        assert "different display predicates" in report.page_timers[0]["reason"]
+        return
+    group = report.humanize_schema["survey"]["page_timers"][0]["page"]["group"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    for answer, prompt in [("Oui", "feedback"), ("Non", "other")]:
+        page = survey.next_group(survey.next_group()["group_name"], {"consent": answer})
+        assert page["group_name"] == group and page["question_names"] == [prompt]
+
+
+def test_retry_coverage_keeps_pairs_of_misses_together():
+    from edsl.interop.qsf.timing import _page_matches_any_member
+
+    def misses(*pairs):
+        group = {"Type": "If"}
+        for pair in pairs:
+            for i, qid in enumerate(pair):
+                term = dict(Type="Expression", LogicType="Question", QuestionID=qid,
+                            ChoiceLocator=f"q://{qid}/SelectableChoice/1", Operator="NotSelected")
+                if "0" in group:
+                    term["Conjuction"] = "And" if i else "Or"
+                group[str(len(group) - 1)] = term
+        return {"Type": "BooleanExpression", "0": group}
+
+    guard = misses(("QID1", "QID2"), ("QID3", "QID4"))
+    retry = misses(("QID2", "QID1"))
+    assert _page_matches_any_member(guard, [retry, misses(("QID3", "QID4"))])
+    assert not _page_matches_any_member(guard, [retry, misses(("QID3",)), misses(("QID4",))])
+    assert not _page_matches_any_member(guard, [retry, misses(("QID3", "QID2"))])

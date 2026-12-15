@@ -2094,6 +2094,11 @@ when the export accounts for the blocks that can supply answers. These
 maps use original QIDs. Neither map supplies a page to the live survey.
 Conflicting placements and unsupported conditions still require review.
 
+For a live retry page, open the timer whenever at least one retry
+appears. EDSL can check that the timer condition is the union of the
+item conditions. If one item needs two consecutive misses, keep that
+pair together. Test no misses, each single miss and all misses.
+
 For a restored quiz timer, look for `display_condition.any_of`. Each
 inner list contains tests that must all hold. Any matching list enables
 the timed page. Pass `controller` as a dictionary mapping the original

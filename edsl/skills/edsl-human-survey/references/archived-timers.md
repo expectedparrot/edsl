@@ -50,6 +50,11 @@ preview, use the saved survey with its JSON schema and test each scenario.
 Only the long version should open a timed page. Check the minimum wait and
 the recorded Page Submit metric. Do not infer a former page from a timer ID.
 
+For a live retry page, open the timer whenever at least one retry
+appears. EDSL can check that the timer condition is the union of the
+item conditions. If one item needs two consecutive misses, keep that
+pair together. Test no misses, each single miss and all misses.
+
 For a restored quiz timer, look for `display_condition.any_of`. Each
 inner list contains tests that must all hold. Any matching list enables
 the timed page. Pass `controller` as a dictionary mapping the original

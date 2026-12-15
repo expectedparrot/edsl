@@ -709,6 +709,32 @@ def _page_predicate(logic):
     return {k: _page_predicate(v) for k, v in logic.items()}
 
 
+def _page_matches_any_member(guard, members):
+    """Prove timer visibility equals the union of the visible item predicates.
+
+    A retry page can open on any miss, while each repeated item appears
+    for its own miss only. Keep conjunctions intact, including the pair
+    of misses required for a second retry.
+    """
+    def atom(test):
+        return frozenset({tuple(sorted(
+            (k, v) for k, v in test.items() if k not in ("Description", "Conjuction", "Conjunction")
+        ))})
+
+    def combine(op, terms):
+        if op == "or":
+            return frozenset().union(*terms)
+        return frozenset({("and", frozenset(terms))})
+
+    try:
+        target = boolean_expression(guard, atom, combine)
+        clauses = [boolean_expression(member, atom, combine) for member in members]
+        return bool(target and clauses and all(clauses) and target == frozenset().union(*clauses))
+    except TypeError:
+        # Structured operands do not have a simple literal identity.
+        return False
+
+
 def check_page_visibility(
     timer,
     members,
@@ -755,7 +781,10 @@ def check_page_visibility(
                 # alone does not create a visit or measurements on an empty route.
                 return True
             raise ValueError("Unconditional timer has no always-visible page member")
-    elif any(_page_predicate(condition) != _page_predicate(guard) for condition in member_guards):
+    elif (
+        any(_page_predicate(condition) != _page_predicate(guard) for condition in member_guards)
+        and not _page_matches_any_member(guard, member_guards)
+    ):
         raise ValueError(
             "Conditional timer and page members have different display predicates"
         )
