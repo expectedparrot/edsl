@@ -3,7 +3,29 @@
 from ...questions import QuestionFreeText
 from .choices import flagged
 from .logic import boolean_expression
-from .questions import labels, make_name
+from .questions import display, labels, make_name
+
+
+def matrix_default(question, raw):
+    """Resolve a uniform single-choice grid default by source column ID."""
+    defaults = raw.get("DefaultChoices")
+    if (
+        question.type != "matrix_single" or raw.get("Selector") != "Likert"
+        or raw.get("SubSelector") != "SingleAnswer" or not isinstance(defaults, dict)
+        or not defaults or set(defaults) != {row.id for row in question.choices}
+        or any(raw.get(key) for key in (
+            "DynamicChoices", "DynamicChoicesData", "DynamicAnswers", "DynamicAnswersData",
+            "ChoiceDisplayLogic", "AnswerDisplayLogic",
+        ))
+    ):
+        return None
+    for column in question.scale:
+        expected = {column.id: {"Selected": True}}
+        if all(row == expected and row[column.id]["Selected"] is True for row in defaults.values()):
+            label = display(column.text)
+            if label and not any(c in label for c in "{}") and labels(question.scale).count(label) == 1:
+                return label
+    return None
 
 
 def entry_choices(q, raw):

@@ -1656,11 +1656,15 @@ def _has_block_follow_up(survey, allocations):
 def _answer_piping_guidance(survey):
     """Offer examples for structured filters and direct option piping."""
     import re
+    structured = re.compile(
+        r"\{\{(?:(?!\}\}).)*?\|\s*(?:matrix_rows_for|matrix_answer|first_ranked_choice|"
+        r"single_ranked_choice|selected_choice|write_in_text|answer_sum)\b", re.S,
+    )
     questions = [
         q.question_name for q in survey.questions
-        if isinstance(q.question_text, str) and re.search(
-            r"\{\{(?:(?!\}\}).)*?\|\s*(?:matrix_rows_for|single_ranked_choice|selected_choice|write_in_text|answer_sum)\b",
-            q.question_text, re.S,
+        if any(
+            isinstance(text, str) and structured.search(text)
+            for text in (q.question_text, *(getattr(q, "item_labels", None) or {}).values())
         ) or (
             q.question_type in ("rank", "checkbox", "multiple_choice")
             and isinstance(q.question_options, str)

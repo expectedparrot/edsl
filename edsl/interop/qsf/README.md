@@ -1702,6 +1702,23 @@ write-in cannot yet control a later branch. Inputs with separate validation,
 ambiguous row identities and unsupported question draws require review.
 A sequential interview uses the same named answers as separate questions.
 
+### Recall a submitted ranking or matrix answer
+
+For a full static ranking, `ChoiceGroup/ChoiceWithLowestValue` shows the
+label at position one. For a single-answer Likert matrix,
+`ChoiceGroup/SelectedAnswers/4` shows the answer for source row 4 and
+`SelectedAnswerRecode/4` uses its explicit column code. Unknown IDs,
+missing codes and same-page references stay under review. Follow-up
+row captions can repeat ratings while fixed keys preserve the row identity.
+A grid with the same selected column in every row uses Humanize
+`preselection`. Mixed or partial defaults need review.
+
+In passive text messages the importer removes plain text explicitly hidden
+by inline `display:none` before resolving answer references. The source
+retains the original HTML. Ambiguous visibility, such as a competing
+display rule or nested media, requires review. This does not run scripts
+or implement arbitrary page CSS.
+
 ### Piped matrix rows after a shuffle
 
 A completed question shuffle can supply earlier answers to a later block, including individual fields of a shuffled form. Reorder the source forms and check that each reference still uses the same source question and field ID. Keep references between members of the same shuffle under review.

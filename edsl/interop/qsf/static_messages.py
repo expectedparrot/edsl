@@ -5,6 +5,85 @@ from html.parser import HTMLParser
 import re
 
 
+_HIDDEN = re.compile(r"\s*display\s*:\s*none\s*;?\s*", re.I)
+
+
+class _MessageVisibility(HTMLParser):
+    """Locate text-only hidden elements without reserializing visible HTML."""
+
+    def __init__(self, text):
+        super().__init__(convert_charrefs=False)
+        self.text = text
+        self.lines = [0] + [m.end() for m in re.finditer("\n", text)]
+        self.hidden = None
+        self.ranges = []
+        self.visible_ids = set()
+        self.hidden_ids = set()
+
+    def _position(self):
+        line, column = self.getpos()
+        return self.lines[line - 1] + column
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        style = attributes.get("style") or ""
+        if (
+            self.hidden or len(attrs) != len(attributes)
+            or tag in ("script", "textarea", "title", "template", "noscript")
+        ):
+            raise ValueError
+        if tag == "style":
+            self.hidden = (tag, self._position())
+        elif re.search(r"display\s*:\s*none\b", style, re.I):
+            if (
+                tag not in ("p", "div", "span")
+                or set(attributes) - {"style", "id", "class"} or not _HIDDEN.fullmatch(style)
+            ):
+                raise ValueError
+            self.hidden = (tag, self._position())
+        elif attributes.get("id"):
+            self.visible_ids.add(attributes["id"])
+
+    def handle_endtag(self, tag):
+        if self.hidden:
+            opening, start = self.hidden
+            if opening != tag or not self.text.startswith("</", self._position()):
+                raise ValueError
+            end = self.text.index(">", self._position()) + 1
+            if opening == "style":
+                # A stylesheet can override inline visibility. Only discard
+                # empty sheets or rules that themselves hide elements by ID.
+                body = self.text[self.text.index(">", start) + 1:self._position()]
+                if not re.fullmatch(r"\s*(?:#[\w-]+\s*\{\s*display\s*:\s*none\s*;?\s*\}\s*)*", body, re.I):
+                    raise ValueError
+                self.hidden_ids.update(re.findall(r"#([\w-]+)", body))
+            self.ranges.append((start, end))
+            self.hidden = None
+
+
+def visible_message_html(text):
+    """Remove hidden text before binding answers. Leave ambiguous passages for review."""
+    if not re.search(r"(?i)<(?:p|div|span)\b[^>]*\bstyle\s*=[^>]*display\s*:\s*none\b", text):
+        return text
+    parser = _MessageVisibility(text)
+    try:
+        parser.feed(text)
+        parser.close()
+    except ValueError:
+        return None
+    if parser.hidden or parser.hidden_ids & parser.visible_ids:
+        return None
+    parts = []
+    previous = 0
+    for start, end in parser.ranges:
+        parts.append(text[previous:start])
+        previous = end
+    text = "".join([*parts, text[previous:]])
+    if any(mark in text for mark in ("{{", "{%", "{#")):
+        return None
+    return text
+
+
 def supported_markup(text):
     if not isinstance(text, str) or any(t in text for t in ("${", "{{", "{%", "{#")):
         return False

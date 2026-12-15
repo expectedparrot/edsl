@@ -57,6 +57,31 @@ which the respondent answered. A text-entry matrix uses two IDs in
 `ChoiceTextEntryValue/4/8`. Look for the free-text cell for row 4, column
 8 in the saved survey. Check both IDs even if the labels repeat.
 
+## Recall a rating or a first choice
+
+Put the source on an earlier page. For a single-answer matrix use
+`{{ used.answer | matrix_answer("Delivery", {"Yes": "1", "No": "0"}) | verbatim }}`.
+Use the stored row key, even when the displayed label changes. Map each
+scale label to itself to show the actual wording. On QSF import,
+`ChoiceGroup/SelectedAnswers/4` uses the label and `SelectedAnswerRecode/4`
+uses the explicit scale code for the selected column in row 4. Reverse the
+row order and test Yes, No and a skipped row. Expect 1, 0 and blank.
+
+To offer a second rating, give each follow-up row a fixed key and put
+the earlier score in its `item_labels` text. To start all rows at Keep,
+include Keep as an actual column and set the matrix Humanize entry to
+`{"preselection":{"rules":[{"match":{"type":"all"},"option":{"type":"text","value":"Keep"}}]}}`.
+Verify the initial selection and a changed answer on the respondent page.
+
+For a full two-item ranking, use
+`{{ topics.answer | first_ranked_choice(["Arts", "Sports"]) | verbatim }}`.
+Test a reversed order and a skipped question. Both the ordered EDSL
+labels and Coopr's positions by label give Sports when Sports ranks first.
+For an optional source use `(topics.answer if topics is defined else none)`
+as the filter input.
+
+## Totals and card sorts
+
 For a running total of previous entries, use
 `{{ [cost.answer, tax.answer] | answer_sum }}` on a later page. Test
 0.10 plus 0.20, a zero entry and a missing input. The expected results

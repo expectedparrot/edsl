@@ -12,7 +12,7 @@ from .questions import display, labels
 
 # Leave HTML attributes, media URLs and comments to their respective renderers.
 _TEXT = re.compile(
-    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(ChoiceTextEntryValue|ChoiceGroup/(?:SelectedChoices(?:TextEntry|ForAnswer)?|DisplayedChoices|UnselectedChoices)|ChoiceNumericEntryValue|SelectedChoicesRecode|TotalSum)(?:/([^/{}]+(?:/[0-9]+)?))?\}""",
+    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(ChoiceTextEntryValue|ChoiceGroup/(?:SelectedChoices(?:TextEntry|ForAnswer)?|DisplayedChoices|UnselectedChoices|ChoiceWithLowestValue|SelectedAnswers)|SelectedAnswerRecode|ChoiceNumericEntryValue|SelectedChoicesRecode|TotalSum)(?:/([^/{}]+(?:/[0-9]+)?))?\}""",
     re.S,
 )
 _SUBSTITUTION = re.compile(r"({{.*?}})", re.S)
@@ -87,6 +87,9 @@ def expand_prompt(text, sources):
 def static_prompt(raw):
     """Return passive source markup, leaving images for the file resolver."""
     text = raw.get("QuestionText")
+    if isinstance(text, str) and raw.get("QuestionType") == "DB" and raw.get("Selector") == "TB":
+        from .static_messages import visible_message_html
+        text = visible_message_html(text)
     if (
         not isinstance(text, str) or not text.strip()
         or raw.get("QuestionJS") or raw.get("Language")
@@ -243,6 +246,54 @@ def write_in_sources(question, item, raw):
     return sources
 
 
+def _answer_filter(name, function, *args):
+    literals = json.dumps(args, ensure_ascii=False).replace("&", r"\u0026").replace("'", r"\u0027")
+    return (
+        "(" + name + ".answer if " + name + " is defined else none)"
+        + " | " + function + "(" + literals[1:-1] + ")"
+    )
+
+
+@dataclass(frozen=True)
+class FirstRankedChoice:
+    name: str
+    options: tuple[str, ...]
+
+    def expression(self):
+        return _answer_filter(self.name, "first_ranked_choice", self.options)
+
+
+def rank_sources(question, item, raw):
+    """A full static ranking assigns the lowest position (1) to its first label."""
+    if any(not isinstance(c.text, str) for c in question.choices):
+        return {}
+    options = tuple(display(c.text) for c in question.choices)
+    if (
+        item.question_type != "rank" or item.choice_fields
+        or item.num_selections != len(options) or list(options) != item.question_options
+        or len(set(options)) != len(options) or any(not v or re.search(r"[{}<>]", v) for v in options)
+        or any(raw.get(k) for k in (
+            "RecodeValues", "ChoiceDisplayLogic", "DynamicChoices", "DynamicChoicesData",
+            "CarryForwardChoices", "Randomization",
+        ))
+    ):
+        return {}
+    return {
+        (question.id, "ChoiceGroup/ChoiceWithLowestValue", None):
+            FirstRankedChoice(item.question_name, options)
+    }
+
+
+@dataclass(frozen=True)
+class MatrixAnswer:
+    name: str
+    row: str
+    values: dict[str, str]
+
+    def expression(self):
+        return _answer_filter(self.name, "matrix_answer", self.row, self.values)
+
+
 @dataclass(frozen=True)
 class MatrixSelection:
     name: str
@@ -250,11 +301,7 @@ class MatrixSelection:
     column: str
 
     def expression(self):
-        args = json.dumps([self.column, self.rows], ensure_ascii=False).replace("&", r"\u0026").replace("'", r"\u0027")
-        return (
-            "(" + self.name + ".answer if " + self.name + " is defined else none)"
-            + " | matrix_rows_for(" + args[1:-1] + ")"
-        )
+        return _answer_filter(self.name, "matrix_rows_for", self.column, self.rows)
 
 
 def matrix_sources(question, items, raw):
@@ -297,11 +344,28 @@ def matrix_sources(question, items, raw):
         )
     ):
         return {}
-    return {
+    sources = {
         (question.id, "ChoiceGroup/SelectedChoicesForAnswer", col.id):
             MatrixSelection(item.question_name, rows, label)
         for col, label in zip(question.scale, cols)
     }
+    if item.question_type == "matrix":
+        # RecodeValues is keyed by the original scale ID, not by row ID
+        # or display position. Never infer missing codes from the order.
+        values = {"ChoiceGroup/SelectedAnswers": dict(zip(cols, cols))}
+        codes = raw.get("RecodeValues")
+        if (
+            isinstance(codes, dict) and set(codes) == {c.id for c in question.scale}
+            and not raw.get("AnswerRecodeValues")
+            and all(re.fullmatch(r"-?[0-9]+", str(code)) for code in codes.values())
+        ):
+            values["SelectedAnswerRecode"] = {
+                label: str(codes[c.id]) for label, c in zip(cols, question.scale)
+            }
+        for row, key in zip(question.choices, rows):
+            for locator, mapping in values.items():
+                sources[question.id, locator, row.id] = MatrixAnswer(item.question_name, key, mapping)
+    return sources
 
 
 _SUM = re.compile(r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$e\{([^{}]+)\}""", re.S)
@@ -352,8 +416,8 @@ def pipe_text(text, answers, *, prompt=False):
                 "{{ (" + name.name + ".answer if " + name.name + " is defined else none)"
                 " | single_ranked_choice | verbatim }}"
             )
-        if isinstance(name, MatrixSelection):
-            if not prompt:
+        if isinstance(name, (MatrixSelection, MatrixAnswer, FirstRankedChoice)):
+            if not prompt and not isinstance(name, MatrixAnswer):
                 return match[0]
             return "{{ " + name.expression() + " | verbatim }}"
         if isinstance(name, SelectedWriteIn):

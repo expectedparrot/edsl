@@ -42,6 +42,36 @@ def single_ranked_choice(answer):
     return labels[0] if len(labels) == 1 and isinstance(labels[0], str) else ""
 
 
+def first_ranked_choice(answer, options):
+    """Read a full EDSL ranking or Coopr's one-based positions by label."""
+    if not isinstance(options, (list, tuple)) or not options or not all(
+        isinstance(label, str) for label in options
+    ):
+        return ""
+    if isinstance(answer, dict):
+        if any(type(position) is not int for position in answer.values()):
+            return ""
+        if sorted(answer.values()) != list(range(1, len(options) + 1)):
+            return ""
+        order = sorted(answer, key=answer.get)
+    elif isinstance(answer, list) and all(isinstance(label, str) for label in answer):
+        order = answer
+    else:
+        return ""
+    if len(order) != len(options) or len(set(order)) != len(order) or set(order) != set(options):
+        return ""
+    return order[0]
+
+
+def matrix_answer(answer, row, values):
+    """Look up a submitted single-answer cell by row key and scale label."""
+    if not isinstance(answer, dict) or not isinstance(row, str) or not isinstance(values, dict):
+        return ""
+    label = answer.get(row)
+    value = values.get(label) if isinstance(label, str) else None
+    return value if isinstance(value, str) else ""
+
+
 def matrix_rows_for(answer, column, rows):
     """List matching rows in the supplied order, including partial checkbox answers."""
     if not isinstance(answer, dict) or not isinstance(column, str) or not isinstance(rows, (tuple, list)):
@@ -90,6 +120,8 @@ _TEXT_FILTERS = {
     "write_in_text": write_in_text,
     "selected_choice": selected_choice,
     "single_ranked_choice": single_ranked_choice,
+    "first_ranked_choice": first_ranked_choice,
+    "matrix_answer": matrix_answer,
     "matrix_rows_for": matrix_rows_for,
     "answer_sum": answer_sum,
 }

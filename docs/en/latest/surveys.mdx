@@ -83,6 +83,20 @@ after shuffling. For a text-entry matrix, the two IDs following
 `ChoiceTextEntryValue` identify a row and column. Each cell becomes a
 separate free-text answer.
 
+To recall one row, use
+`{{ used.answer | matrix_answer("Delivery", {"Yes": "1", "No": "0"}) | verbatim }}`.
+The mapping lets you repeat the label or display its code. The row key
+stays fixed after shuffling. Missing answers give empty text. To start a
+follow-up grid on Keep, include Keep in its options and use
+`{"preselection":{"rules":[{"match":{"type":"all"},"option":{"type":"text","value":"Keep"}}]}}`
+in the grid's Humanize settings.
+
+For a full ranking use
+`{{ topics.answer | first_ranked_choice(["Arts", "Sports"]) | verbatim }}`.
+This reads an ordered list of labels or Coopr's one-based positions.
+A skipped, incomplete or tied ranking gives empty text. Put each
+follow-up on a later page so the answer has been submitted.
+
 A rating row can also have a text box. Put a free-text question named
 `other_name` after the grid on the same page. Set group presentation and
 `"row_text_questions": {"Other": "other_name"}` on the grid's Humanize

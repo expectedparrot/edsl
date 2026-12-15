@@ -42,7 +42,7 @@ from .group_conditions import bind_positions, group_condition, valid_sources
 from .group_rank import GroupRankColumns, group_rank_question
 from .picture_options import picture_options
 from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, numeric_rows
-from .matrix_entries import bind_entries, entry_choices, entry_visibility
+from .matrix_entries import bind_entries, entry_choices, entry_visibility, matrix_default
 from .display_graphics import graphic_message
 from .treatment_prompts import treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .heat_maps import heat_map, region_index
@@ -56,6 +56,7 @@ from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import (
     bind_timers, deleted_timer_template, page_submit_comparison, standalone_timer_pages,
 )
+from .static_messages import visible_message_html
 from .prompt_content import styled_prompt
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
@@ -64,7 +65,7 @@ from .sliders import (
 )
 from .piping import (
     SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, SingleRankedChoice, choice_field_values,
-    static_choice, write_in_sources, matrix_sources,
+    static_choice, write_in_sources, matrix_sources, rank_sources,
     pipe_answer_sums, pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
     text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
 )
@@ -7710,6 +7711,8 @@ class _Compiler:
                     fields[qid, "ChoiceGroup/SelectedChoices", None] = SingleRankedChoice(
                         items[0].question_name
                     )
+                elif raw.get("QuestionType") == "RO" and len(items) == 1:
+                    fields = rank_sources(q, items[0], raw)
                 elif raw.get("QuestionType") == "Matrix":
                     fields = matrix_sources(q, items, raw)
                     fields.update({
@@ -8492,6 +8495,19 @@ class _Compiler:
         if drawn_prompt is not None:
             q = replace(q, raw_text=drawn_prompt)
             content = " ".join([drawn_prompt] + [str(c.text) for c in q.choices + q.scale])
+        if (
+            raw.get("QuestionType") == "DB" and raw.get("Selector") == "TB"
+            and not self.scripted and not raw.get("QuestionJS") and drawn_prompt is None
+            and not q.choices and not q.scale
+        ):
+            visible = visible_message_html(q.raw_text)
+            if visible is None:
+                self.report(q.id, "Visibility", "Cannot safely extract visible message text")
+                return []
+            if visible != q.raw_text:
+                q = replace(q, raw_text=visible)
+                raw = {**raw, "QuestionText": visible}
+                content = visible
         has_static_prompt = False
         # Bundles can be the fixed-choice arm of an experiment whose
         # other arm asks respondents to build their own set of cards.
@@ -8545,6 +8561,7 @@ class _Compiler:
             if text != q.raw_text:
                 q = replace(q, raw_text=text)
                 content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
+        default_column = matrix_default(q, raw) if raw.get("DefaultChoices") else None
         stable_matrix_rows = bool(row_conditions)
         choice_labels = None
         original_choices = q.choices
@@ -8559,13 +8576,20 @@ class _Compiler:
             keyed = (
                 q.type in ("single_choice", "multi_choice", "matrix_single")
                 and q.id not in self.choice_logic_targets
+                and (not raw.get("DefaultChoices") or default_column is not None)
                 and not any(raw.get(k) for k in (
-                    "DefaultChoices", "ChoiceDisplayLogic", "DynamicChoices",
+                    "ChoiceDisplayLogic", "DynamicChoices",
                     "DynamicChoicesData", "ChoiceRandomization",
                 ))
             )
             if expanded or keyed:
                 choices = pipe_choices(q.choices, text_answers, used_as_keys=keyed and not row_conditions)
+                # Recalled ratings may change on a backtrack. A row key must
+                # remain stable when its displayed score changes.
+                if keyed and q.type == "matrix_single" and any(
+                    " | matrix_answer(" in str(c.text) for c in choices
+                ):
+                    stable_matrix_rows = True
                 # Rows with the same displayed text must remain separate answers.
                 # Preserve existing label keys when distinctness is guaranteed.
                 if (
@@ -8890,7 +8914,24 @@ class _Compiler:
                 else:
                     self.report(q.id, "RequestResponse", "Humanize cannot request a response for this item")
         defaults = raw.get("DefaultChoices")
-        if defaults and raw.get("QuestionType") != "Slider":
+        if (
+            default_column is not None and len(items) == 1
+            and items[0].question_type == "matrix"
+            and items[0].question_options.count(default_column) == 1
+        ):
+            item = items[0]
+            self.preselected_choices[item.question_name] = {
+                "preselection": {"rules": [{
+                    "match": {"type": "all"},
+                    "option": {"type": "text", "value": default_column},
+                }]},
+                "optional": not (q.validation and q.validation.force_response is True),
+            }
+            item.question_presentation = (
+                str(item.question_presentation)
+                + "\nThe initially selected option in every row is: " + default_column + "."
+            )
+        elif defaults and raw.get("QuestionType") != "Slider":
             selected = None
             if (
                 isinstance(defaults, dict)

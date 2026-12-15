@@ -780,3 +780,112 @@ def test_prompt_sum_uses_recode_values_and_never_evaluates_arbitrary_math():
     for other in ["unknown()", "q://missing/SelectedChoicesRecode", "q://QID1/SelectedChoices", "1 * 2"]:
         follow["QuestionText"] = "No $e{q://QID1/SelectedChoicesRecode + " + other + "}"
         assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
+
+
+@pytest.mark.parametrize("same_page", [True, False])
+def test_first_ranked_choice_uses_submitted_order_in_both_runtimes(same_page):
+    data, block, follow = source()
+    if same_page:
+        block["BlockElements"].pop(1)
+    data["SurveyElements"][1]["Payload"].update(
+        QuestionType="RO", Selector="DND", SubSelector="TX",
+        Choices={"4": {"Display": "Tea"}, "2": {"Display": "Coffee"}},
+        ChoiceOrder=["4", "2"], Validation={"Settings": {"Type": "None", "ForceResponse": "ON"}},
+    )
+    follow["QuestionText"] = "Top [${q://QID1/ChoiceGroup/ChoiceWithLowestValue}]"
+    report = import_qsf(data)
+    if same_page:
+        assert any(d.feature == "PipedText" for d in report.diagnostics)
+        return
+    ranking, prompt = Survey.from_dict(report.survey.to_dict()).questions
+    for answer, label in [
+        (["Coffee", "Tea"], "Coffee"), ({"Tea": 2, "Coffee": 1}, "Coffee"),
+        (["Tea", "Coffee"], "Tea"), (None, ""), ({"Tea": 1, "Coffee": 1}, ""),
+        ({"Tea": True, "Coffee": 2}, ""), (["Tea"], ""), (["Tea", "Unknown"], ""),
+    ]:
+        context = {ranking.question_name: {"answer": answer}} if answer else {}
+        assert prompt.render(context).question_text == f"Top [{label}]"
+
+
+@pytest.mark.parametrize("mode", ["valid", "missing", "partial", "multi", "same_page"])
+def test_matrix_answer_and_recode_resolve_both_source_ids(mode):
+    data, block, follow = matrix_followup(multiple=mode == "multi")
+    if mode == "same_page":
+        block["BlockElements"].pop(1)
+    if mode != "missing":
+        data["SurveyElements"][1]["Payload"]["RecodeValues"] = (
+            {"8": "0"} if mode == "partial" else {"8": "0", "3": "-5"}
+        )
+    follow["QuestionText"] = "Tea [${q://QID1/ChoiceGroup/SelectedAnswers/2}] [${q://QID1/SelectedAnswerRecode/2}]"
+    report = import_qsf(data)
+    if mode != "valid":
+        assert any(d.feature == "PipedText" for d in report.diagnostics)
+        return
+    matrix, prompt = Survey.from_dict(report.survey.to_dict()).questions
+    for answer, expected in [
+        ({"Coffee": "No", "Tea": "Yes"}, "[Yes] [0]"),
+        ({"Tea": "No"}, "[No] [-5]"), ({"Tea": ["Yes"]}, "[] []"),
+        ({"Coffee": "Yes"}, "[] []"), ({}, "[] []"),
+    ]:
+        context = {matrix.question_name: {"answer": answer}} if answer else {}
+        assert prompt.render(context).question_text == f"Tea {expected}"
+
+
+@pytest.mark.parametrize("different", [True, False])
+def test_matrix_recall_keeps_fixed_keys_and_uniform_default(different):
+    from edsl.cli_commands.surveys import _answer_piping_guidance
+    data, _, follow = matrix_followup()
+    data["SurveyElements"][1]["Payload"]["RecodeValues"] = {"8": "42", "3": "0"}
+    follow.update(
+        QuestionType="Matrix", Selector="Likert", SubSelector="SingleAnswer",
+        QuestionText="Change rating?", ChoiceOrder=["6", "2"],
+        Choices={i: {"Display": f"Row {i} (${{q://QID1/SelectedAnswerRecode/{i}}})"} for i in ("2", "6")},
+        AnswerOrder=["9", "7"], Answers={"7": {"Display": "Keep"}, "9": {"Display": "Change"}},
+        DefaultChoices={"2": {"7": {"Selected": True}}, "6": {"9" if different else "7": {"Selected": True}}},
+        Randomization={"Type": "All"},
+    )
+    report = import_qsf(data)
+    if different:
+        assert any(d.feature == "DefaultChoices" for d in report.diagnostics)
+        return
+    survey = Survey.from_dict(report.survey.to_dict())
+    matrix, target = survey.questions
+    assert _answer_piping_guidance(survey)["answer_piping_questions"] == [target.question_name]
+    answer = {"Tea": "Yes", "Juice": "No"}
+    rendered = target.render({matrix.question_name: {"answer": answer}})
+    assert rendered.item_labels == {"row_6": "Row 6 (0)", "row_2": "Row 2 (42)"}
+    assert rendered.question_items == ["row_6", "row_2"]
+    settings = report.humanize_schema["questions"][target.question_name]
+    assert settings["preselection"]["rules"] == [
+        {"match": {"type": "all"}, "option": {"type": "text", "value": "Keep"}}
+    ]
+
+
+def test_passive_message_hides_answer_before_substitution_without_editing_source():
+    data, _, follow = source()
+    original = (
+        "<style>\n#unused { display:none; }\n</style>\nHello<br>"
+        "<div id='old' style='display:none'>${q://QID99/ChoiceTextEntryValue}</div>"
+        '<span style="DISPLAY: none;">' + PIPE + "</span>Done"
+    )
+    follow.update(QuestionType="DB", Selector="TB", QuestionText=original)
+    report = import_qsf(data)
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    assert report.survey["feedback"].question_text == "Hello\nDone"
+    assert next(q.raw_text for q in report.source.questions if q.id == "QID2") == original
+
+
+@pytest.mark.parametrize("fragment", [
+    '<p style="display:none" style="display:block">Hidden</p>',
+    '<p style="display:none; display:block">Hidden</p>',
+    '<div style="display:none"><img src="photo"></div>',
+    '<p style="display:none">Hidden',
+    '<style>p {display:block !important}</style><p style="display:none">Hidden</p>',
+    '<style>#live {display:none}</style><p id="live">Content</p><p style="display:none">Hidden</p>',
+])
+def test_uncertain_message_visibility_needs_review(fragment):
+    data, _, follow = source()
+    follow.update(QuestionType="DB", Selector="TB", QuestionText="Intro" + fragment)
+    report = import_qsf(data)
+    assert any(d.feature == "Visibility" for d in report.diagnostics)
+    assert "feedback" not in report.survey.question_names
