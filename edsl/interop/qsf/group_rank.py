@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass, field
 
+from ...questions.write_in_options import primary_write_in, split_write_in
+
 
 @dataclass
 class GroupRankColumns:
@@ -12,10 +14,13 @@ class GroupRankColumns:
     recode_values: dict[str, str | int] = field(default_factory=dict)
     variable_names: dict[str, str] = field(default_factory=dict)
     alternate_prompt: str | None = None
+    write_in_options: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
         if not self.choices or len(set(self.choices.values())) != len(self.choices):
             raise ValueError("A choice needs a unique label for group/rank export.")
+        if self.write_in_options:
+            primary_write_in(list(self.choices.values()), self.write_in_options, None, False)
         if self.recode_values and (
             not isinstance(self.recode_values, dict)
             or self.recode_values.keys() != self.choices.keys()
@@ -32,16 +37,28 @@ class GroupRankColumns:
         if not self.groups or len(set(self.groups)) != len(self.groups):
             raise ValueError("A group needs a unique label for group/rank export.")
 
-    def decode(self, group_cells, rank_cells, *, blank=""):
+    def decode(self, group_cells, rank_cells, *, text_cells=None, blank=""):
         """Decode a numeric export, retaining unassigned items and blank responses."""
         if (
             group_cells.keys() != self.choices.keys()
             or rank_cells.keys() != self.choices.keys()
         ):
             raise ValueError("Group and rank columns must match the source choice IDs.")
+        text_ids = {cid for cid, label in self.choices.items() if label in self.write_in_options}
+        if text_cells is None:
+            text_cells = dict.fromkeys(text_ids, blank)
+        if not isinstance(text_cells, dict) or text_cells.keys() != text_ids:
+            raise ValueError("Text columns must match the write-in choice IDs.")
         positions = {group: {} for group in self.groups}
         for cid, label in self.choices.items():
             group_cell, rank_cell = group_cells[cid], rank_cells[cid]
+            detail = text_cells.get(cid, blank)
+            if detail != blank:
+                if group_cell == blank or not isinstance(detail, str) or not detail.strip():
+                    raise ValueError("Only assigned cards can contain write-in text.")
+                label += ": " + detail
+            elif group_cell != blank and self.write_in_options.get(label) == "required":
+                raise ValueError("Missing required card text.")
             if group_cell == rank_cell == blank:
                 continue
             for cell in (group_cell, rank_cell):
@@ -75,11 +92,19 @@ class GroupRankColumns:
 
     def encode(self, answer, *, blank=""):
         """Return (group cells, rank cells), each keyed by the authored choice ID."""
+        groups, ranks, text = self.encode_with_text(answer, blank=blank)
+        if any(value != blank for value in text.values()):
+            raise ValueError("Use encode_with_text to preserve write-in details.")
+        return groups, ranks
+
+    def encode_with_text(self, answer, *, blank=""):
+        """Return group, rank and write-in columns keyed by original choice IDs."""
+        text = {cid: blank for cid, label in self.choices.items() if label in self.write_in_options}
         groups, ranks = dict.fromkeys(self.choices, blank), dict.fromkeys(
             self.choices, blank
         )
         if answer is None:
-            return groups, ranks
+            return groups, ranks, text
         if not isinstance(answer, dict) or answer.keys() != set(self.groups):
             raise ValueError("Answer must contain each source group.")
         ids = {label: cid for cid, label in self.choices.items()}
@@ -88,12 +113,18 @@ class GroupRankColumns:
             if not isinstance(answer[group], list):
                 raise ValueError("Each group needs an ordered list of choices.")
             for rank, label in enumerate(answer[group], start=1):
+                if self.write_in_options:
+                    label, detail = split_write_in(label, ids, self.write_in_options)
+                    if detail is not None:
+                        if detail == blank:
+                            raise ValueError("Write-in text conflicts with the blank marker.")
+                        text[ids[label]] = detail
                 if not isinstance(label, str) or label not in ids or label in assigned:
                     raise ValueError("Unknown or repeated group/rank choice.")
                 assigned.add(label)
                 groups[ids[label]] = str(index)
                 ranks[ids[label]] = str(rank)
-        return groups, ranks
+        return groups, ranks, text
 
 
 def _picture_attributes(attrs):
@@ -129,6 +160,23 @@ def _picture_attributes(attrs):
     return out
 
 
+def _starting_groups(defaults, mapping):
+    if not defaults:
+        return None
+    if not isinstance(defaults, dict) or defaults.keys() - mapping.choices.keys() - {"Groups"}:
+        raise ValueError("Unrecognized initial card placement")
+    if "Groups" in defaults and defaults["Groups"] != {"Number": len(mapping.groups)}:
+        raise ValueError("Wrong number of initial groups")
+    groups, ranks = dict.fromkeys(mapping.choices, ""), dict.fromkeys(mapping.choices, "")
+    for cid, position in defaults.items():
+        if cid == "Groups":
+            continue
+        if not isinstance(position, dict) or position.keys() != {"Group", "Rank"}:
+            raise ValueError("Expected a group and rank for a preassigned card")
+        groups[cid], ranks[cid] = position["Group"], position["Rank"]
+    return mapping.decode(groups, ranks)
+
+
 def group_rank_question(raw, name, css, *, compiler=None):
     """Compile an ordered choice pool with total or per-group count validation."""
     import re
@@ -160,7 +208,6 @@ def group_rank_question(raw, name, css, *, compiler=None):
                 "QuestionJS",
                 "Language",
                 "GradingData",
-                "DefaultChoices",
                 "DynamicChoices",
                 "DynamicChoicesData",
                 "ChoiceDisplayLogic",
@@ -245,8 +292,18 @@ def group_rank_question(raw, name, css, *, compiler=None):
             raise ValueError("Expected a single picture with no additional card wording")
         return found[0]
 
+    entries = {}
     for cid in map(str, order):
         item = definitions[cid]
+        if isinstance(item, dict) and item.get("TextEntry") in (True, "true", "1"):
+            item = item.copy()
+            item.pop("TextEntry")
+            required = item.pop("TextEntryForceResponse", False)
+            if required not in (True, False, "true", "false", "1", "0", "ON", "OFF"):
+                raise ValueError("Unknown card write-in requirement")
+            if item.get("TextEntryValidation") in (None, "", "None"):
+                item.pop("TextEntryValidation", None)
+            entries[cid] = "required" if required in (True, "true", "1", "ON") else "optional"
         if not isinstance(item, dict) or any(
             value for key, value in item.items() if key not in ("Display", "Image")
         ):
@@ -318,6 +375,9 @@ def group_rank_question(raw, name, css, *, compiler=None):
     if not isinstance(text, str):
         raise ValueError("Invalid group/rank prompt")
     prompt = display(text)
+    if not prompt and text.strip() == "&nbsp;" and raw.get("DefaultChoices"):
+        # Instructions can be on an earlier page. Keep the authored spacer.
+        prompt = "\u00a0"
     if not prompt or any(token in text for token in ("${", "{{", "{%", "{#")):
         raise ValueError("Group/rank prompt needs a static stimulus")
     if raw.get("QuestionText_Safe") and display(raw["QuestionText_Safe"]) != prompt:
@@ -347,12 +407,15 @@ def group_rank_question(raw, name, css, *, compiler=None):
             alt = re.sub(r"([\\\[\]])", r"\\\1", spec.get("alt", ""))
             model_text = model_text.replace(tag, "![" + alt + "]({{ scenario." + spec["field"] + " }})", 1)
         prompt = display(model_text)
-    question = QuestionGroupRank(
-        name, prompt, list(choices.values()), groups, choice_images=cards or None, **limits
-    )
+    modes = {choices[cid]: mode for cid, mode in entries.items()}
     mapping = GroupRankColumns(
         choices, groups, raw.get("RecodeValues") or {}, raw.get("VariableNaming") or {},
-        alternate_prompt=alternate,
+        alternate_prompt=alternate, write_in_options=modes,
+    )
+    question = QuestionGroupRank(
+        name, prompt, list(choices.values()), groups, choice_images=cards or None,
+        write_in_options=modes or None, initial_groups=_starting_groups(raw.get("DefaultChoices"), mapping),
+        **limits
     )
     presentation = {
         **{key: content for key, content in formatted.items() if content},

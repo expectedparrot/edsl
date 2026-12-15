@@ -203,8 +203,19 @@ class WriteInText:
 
 
 @dataclass(frozen=True)
-class SingleRankedChoice:
+class RankedChoices:
     name: str
+    write_ins: tuple[str, ...]
+    one_group: bool
+
+    def expression(self, use_text):
+        from ...surveys.in_page_conditions import literal
+
+        labels = "[" + ", ".join(map(literal, self.write_ins)) + "]"
+        return (
+            "{{ (" + self.name + ".answer if " + self.name + " is defined else none)"
+            + f" | ranked_selection({labels}, {self.one_group}, {use_text}) | verbatim" + " }}"
+        )
 
 
 @dataclass(frozen=True)
@@ -413,13 +424,10 @@ def pipe_text(text, answers, *, prompt=False):
         if name is None:
             return match[0]
         # An arbitrary write-in cannot safely become another option's key.
-        if isinstance(name, SingleRankedChoice):
+        if isinstance(name, RankedChoices):
             if not prompt:
                 return match[0]
-            return (
-                "{{ (" + name.name + ".answer if " + name.name + " is defined else none)"
-                " | single_ranked_choice | verbatim }}"
-            )
+            return name.expression(match[2] == "ChoiceGroup/SelectedChoicesTextEntry")
         if isinstance(name, (MatrixSelection, MatrixAnswer, FirstRankedChoice)):
             if not prompt and not isinstance(name, MatrixAnswer):
                 return match[0]

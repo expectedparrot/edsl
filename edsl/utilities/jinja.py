@@ -34,12 +34,39 @@ def selected_choice(answer, write_ins, use_text=False):
     return answer
 
 
+def ranked_card_labels(values, write_ins, use_text=False):
+    """Keep rank order while routing on card identities or piping entered details."""
+    if not isinstance(values, list) or not isinstance(write_ins, (list, tuple)):
+        return []
+    labels = []
+    for value in values:
+        if not isinstance(value, str):
+            return []
+        for label in write_ins:
+            if isinstance(label, str) and value.startswith(label + ": "):
+                value = value[len(label) + 2:] if use_text else label
+                break
+        labels.append(value)
+    return labels
+
+
 def single_ranked_choice(answer):
     """Return the sole assigned label. Empty or ambiguous responses have no label."""
     if not isinstance(answer, dict) or not all(isinstance(v, list) for v in answer.values()):
         return ""
     labels = [item for group in answer.values() for item in group]
     return labels[0] if len(labels) == 1 and isinstance(labels[0], str) else ""
+
+
+def ranked_selection(answer, write_ins, one_group, use_text=False):
+    """A single group has an unambiguous order. Across groups require one card."""
+    if one_group:
+        if not isinstance(answer, dict) or len(answer) != 1:
+            return ""
+        items = next(iter(answer.values()))
+    else:
+        items = [single_ranked_choice(answer)]
+    return ", ".join(ranked_card_labels(items, write_ins, use_text))
 
 
 def first_ranked_choice(answer, options):
@@ -120,6 +147,8 @@ _TEXT_FILTERS = {
     "write_in_text": write_in_text,
     "selected_choice": selected_choice,
     "single_ranked_choice": single_ranked_choice,
+    "ranked_card_labels": ranked_card_labels,
+    "ranked_selection": ranked_selection,
     "first_ranked_choice": first_ranked_choice,
     "matrix_answer": matrix_answer,
     "matrix_rows_for": matrix_rows_for,

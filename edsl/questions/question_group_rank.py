@@ -9,6 +9,7 @@ from .decorators import inject_exception
 from .exceptions import QuestionCreationValidationError
 from .question_base import QuestionBase
 from .response_validator_abc import ResponseValidatorABC
+from .write_in_options import primary_write_in, split_write_in
 
 
 class GroupRankResponseValidator(ResponseValidatorABC):
@@ -38,6 +39,8 @@ class QuestionGroupRank(QuestionBase):
         question_presentation: Optional[str] = None,
         answering_instructions: Optional[str] = None,
         choice_images: Optional[dict[str, dict]] = None,
+        write_in_options: Optional[dict[str, str]] = None,
+        initial_groups: Optional[dict[str, list[str]]] = None,
     ):
         self.question_name = question_name
         self.question_text = question_text
@@ -73,6 +76,12 @@ class QuestionGroupRank(QuestionBase):
                 "Total and per-group bounds do not permit any assignment."
             )
         self._question_options = question_options.copy()
+        if write_in_options is not None:
+            try:
+                primary_write_in(question_options, write_in_options, None, False)
+            except ValueError as exc:
+                raise QuestionCreationValidationError(str(exc)) from exc
+            self._write_in_options = write_in_options.copy()
         if choice_images is not None:
             if not isinstance(choice_images, dict) or not choice_images.keys() <= set(question_options):
                 raise QuestionCreationValidationError("Images must name existing group/rank choices.")
@@ -101,6 +110,16 @@ class QuestionGroupRank(QuestionBase):
         self.include_comment = include_comment
         self.question_presentation = question_presentation
         self.answering_instructions = answering_instructions
+        if initial_groups is not None:
+            try:
+                self._initial_groups = self.create_response_model()(answer=initial_groups).answer
+            except ValueError as exc:
+                raise QuestionCreationValidationError("Invalid initial card placement.") from exc
+
+    @property
+    def initial_groups(self):
+        """Authored starting placements, independent of the randomized pool order."""
+        return getattr(self, "_initial_groups", None)
 
     @property
     def question_options(self):
@@ -129,6 +148,11 @@ class QuestionGroupRank(QuestionBase):
     def choice_images(self):
         """Images follow the stable choice key as the pool is shuffled and sorted."""
         return getattr(self, "_choice_images", {})
+
+    @property
+    def write_in_options(self):
+        """Text modes follow the same stable card labels as the pictures."""
+        return getattr(self, "_write_in_options", {})
 
     @property
     def group_labels(self):
@@ -170,6 +194,8 @@ class QuestionGroupRank(QuestionBase):
                             "Number of choices in a group is outside its bounds."
                         )
                     for value in values:
+                        if self.write_in_options:
+                            value, _ = split_write_in(value, choices, self.write_in_options)
                         if value not in choices or value in selected:
                             raise ValueError(
                                 "Each selected choice must be known and occur only once."
@@ -185,7 +211,10 @@ class QuestionGroupRank(QuestionBase):
 
     def _simulate_answer(self, human_readable=False):
         # Fill the required minimum in every group before distributing extras.
-        choices = iter(self._question_options)
+        choices = iter(
+            label + ": Example" if self.write_in_options.get(label) == "required" else label
+            for label in self._question_options
+        )
         answer = {
             g: [next(choices) for _ in range(self._min_per_group)]
             for g in self._group_labels
@@ -200,22 +229,40 @@ class QuestionGroupRank(QuestionBase):
     def _markdown_answer(self, view):
         return (
             "Choices: "
-            + ", ".join(self.question_options)
+            + ", ".join(
+                label + " ______" if label in self.write_in_options else label
+                for label in self.question_options
+            )
             + "\n\n"
-            + "\n".join(f"- {label}: ______" for label in self.group_labels)
+            + "\n".join(f"- {label}: " + (", ".join((self.initial_groups or {}).get(label, [])) or "______")
+                        for label in self.group_labels)
         )
 
     @property
     def question_html_content(self):
-        groups = "".join(
-            f"<option>{escape(label)}</option>" for label in self.group_labels
-        )
-        return "".join(
-            f"<fieldset><legend>{escape(choice)}</legend>"
-            f'<label>Group <select><option value="">Unassigned</option>{groups}</select></label>'
-            f'<label>Rank <input type="number" min="1" max="{self.max_per_group}"></label></fieldset>'
-            for choice in self.question_options
-        )
+        placements = {}
+        for group, cards in (self.initial_groups or {}).items():
+            for rank, value in enumerate(cards, 1):
+                label, detail = split_write_in(value, self.question_options, self.write_in_options)
+                placements[label] = group, rank, detail or ""
+        rows = []
+        for choice in self.question_options:
+            group, rank, text = placements.get(choice, (None, "", ""))
+            groups = "".join(
+                f'<option{" selected" if label == group else ""}>{escape(label)}</option>'
+                for label in self.group_labels
+            )
+            details = (
+                f'<label>Details <input type="text" value="{escape(text)}"></label>'
+                if choice in self.write_in_options else ""
+            )
+            rows.append(
+                f"<fieldset><legend>{escape(choice)}</legend>"
+                f'<label>Group <select><option value="">Unassigned</option>{groups}</select></label>'
+                f'<label>Rank <input type="number" min="1" max="{self.max_per_group}" value="{rank}"></label>'
+                f"{details}</fieldset>"
+            )
+        return "".join(rows)
 
     @classmethod
     @inject_exception

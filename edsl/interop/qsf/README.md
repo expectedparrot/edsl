@@ -2184,10 +2184,19 @@ Humanize stores supported formatted card and group labels in
 `choice_content` and `group_content`. The report keeps choice IDs,
 identity recodes, complete export names and any verified alternate wording
 in `group_ranks`. Group indices begin at zero and ranks begin at one.
-A submitted placement can gate a later block at any rank. Pipe
-`ChoiceGroup/SelectedChoices` only when the entire task permits at most
-one placement. Review ambiguous labels, active content, subset draws and
-custom validation. Rehearse the design with
+A submitted placement can gate a later block at any rank. In one group,
+`ChoiceGroup/SelectedChoices` lists the original labels in rank order.
+`SelectedChoicesTextEntry` substitutes entered details where available.
+Across groups, these pipes require a maximum of one placement overall.
+
+Check `data.ranked_write_ins` and `data.initial_groups` in CLI output
+and the corresponding `archived_` fields for unused questions. Starting
+placements keep their groups and ranks when the unassigned pool shuffles.
+For a text-enabled card, use `groups, ranks, text = mapping.encode_with_text(answer)`
+and `mapping.decode(groups, ranks, text_cells=text)`. All three dictionaries
+use source choice IDs. The third contains only text-enabled cards.
+Review ambiguous labels, active content, subset draws and custom validation.
+Rehearse the design with
 `ep skills show edsl-surveys --reference references/group-rank.md`.
 
 For library pictures, supply each original with `--graphic IM_id@version path`

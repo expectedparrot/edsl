@@ -17,13 +17,16 @@ def group_rank_condition(
     key = literal(group)
     cell = f"{name}.answer[{key}]"
     op = "in" if selected else "not in"
-    match = f"{literal(choice)} {op} {cell}"
+    labels = cell
+    if choice in question.write_in_options:
+        labels = f"({cell} | ranked_card_labels([{literal(choice)}]))"
+    match = f"{literal(choice)} {op} {labels}"
     if rank is not None:
         if not selected or type(rank) is not int or not 1 <= rank <= min(
             question.max_items, question.max_per_group
         ):
             raise ValueError("A placement needs a positive rank within the group limits.")
-        match = f"({cell} | length) >= {rank} and {cell}[{rank - 1}] == {literal(choice)}"
+        match = f"({labels} | length) >= {rank} and {labels}[{rank - 1}] == {literal(choice)}"
     return (
         f"'{{{{ {name} is defined and {name}.answer is mapping "
         f"and {key} in {name}.answer and {cell} is sequence and {cell} is not string "

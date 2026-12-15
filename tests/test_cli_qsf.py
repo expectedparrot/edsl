@@ -1367,3 +1367,16 @@ def test_qsf_reading_passage_counts(tmp_path):
     assert result.exit_code == 0, result.output
     assert envelope["data"]["reading_passages"] == {"consent": {"pictures": 0, "links": 1}}
     assert "qualtrics-migration.md" in envelope["data"]["passage_guide"]
+
+
+def test_cli_shows_starting_groups_and_card_details(tmp_path):
+    from tests.surveys.test_qsf_group_rank import write_in_deck
+
+    source = tmp_path / "cards.qsf"
+    source.write_text(json.dumps(write_in_deck()[0]))
+    result, reply = invoke(source, tmp_path / "cards.ep", "--strict")
+    assert result.exit_code == 0, result.output
+    info = reply["data"]
+    assert info["ranked_write_ins"]["consent"] == {"Blue": "optional", "Other:": "required"}
+    assert info["initial_groups"]["consent"] == {"A": ["Blue"], "B": ["Red"]}
+    assert info["group_rank_guide"].endswith("references/group-rank.md")

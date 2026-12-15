@@ -55,3 +55,33 @@ If the entire task allows just one card, set `min_items=1, max_items=1` and
 leave the per-group minimum at zero. Pipe the selected label on the next
 page with `{{ priorities.answer | single_ranked_choice | verbatim }}`.
 One card per group can yield several labels and needs a different prompt.
+
+## Start with placed cards and allow a new suggestion
+
+For a request to seed two lists, shuffle the remaining projects and ask
+for details on a new suggestion, use the card label as its stable key.
+
+```python
+from edsl import QuestionGroupRank, Survey
+from edsl.surveys.rules import group_rank_condition
+
+projects = QuestionGroupRank(
+    "projects", "Move projects between lists and order each list.",
+    ["Trees", "Lighting", "Shelters", "Signs", "New suggestion"],
+    ["Now", "Later"],
+    initial_groups={"Now": ["Trees"], "Later": ["Signs"]},
+    write_in_options={"New suggestion": "required"},
+)
+view = Survey([projects], questions_to_randomize=["projects"]).draw()
+assert view["projects"].initial_groups == projects.initial_groups
+answer = {"Now": ["New suggestion: Play area", "Trees"], "Later": ["Signs"]}
+view["projects"].create_response_model()(answer=answer)
+first = group_rank_condition(projects, "New suggestion", "Now", rank=1)
+```
+
+Use `first` in a skip rule to hide a later question when that card is
+first. The text is required only while the card is assigned. Use
+`"optional"` to accept the bare label too. In a single group, pipe
+`{{ projects.answer | ranked_selection(["New suggestion"], true, true) | verbatim }}`
+to display the details in rank order. Set the last flag to `false` for
+labels only. For multiple groups as above, test placements separately.

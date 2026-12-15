@@ -454,6 +454,17 @@ def import_qsf_command(
             and versioned.intersection(a["fields"])
         ]
         summary["score_replacement_guide"] = "ep skills show edsl-surveys --reference references/score-snapshots.md"
+    for prefix, bank in (("", report), ("archived_", report.archived_questions)):
+        if bank is None:
+            continue
+        for key, attr in (("ranked_write_ins", "write_in_options"), ("initial_groups", "initial_groups")):
+            values = {
+                name: getattr(bank.survey[name], attr) for name in bank.group_ranks
+                if getattr(bank.survey[name], attr)
+            }
+            if values:
+                summary[prefix + key] = values
+                summary["group_rank_guide"] = "ep skills show edsl-surveys --reference references/group-rank.md"
     image_cards = {
         q.question_name: q.choice_images for q in report.survey.questions
         if q.question_type == "group_rank" and q.choice_images

@@ -346,3 +346,91 @@ def test_bundle_arm_binds_each_occurrence_and_retains_display_rule(tmp_path):
     partial = import_qsf(data, graphics={"IM_a": file})
     assert any(d.feature == "Media" for d in partial.diagnostics)
     assert not partial.scenario_list
+
+
+def write_in_deck():
+    data, raw = survey_source()
+    raw["Choices"]["9"].update(Display="Other:", TextEntry="true", TextEntryForceResponse="ON")
+    raw["Choices"]["2"].update(TextEntry=True)
+    raw["DefaultChoices"] = {
+        "Groups": {"Number": 2},
+        "7": {"Group": "1", "Rank": "1"},
+        "2": {"Group": "0", "Rank": "1"},
+    }
+    return data, raw
+
+
+def test_card_details_and_starts_survive_reload_and_shuffle():
+    from edsl import Survey
+
+    report = import_qsf(write_in_deck()[0])
+    survey = Survey.from_dict(report.survey.to_dict())
+    q = survey.draw()["consent"]
+    assert q.write_in_options == {"Other:": "required", "Blue": "optional"}
+    assert q.initial_groups == {"A": ["Blue"], "B": ["Red"]}
+    assert '<option selected>A</option>' in q.question_html_content
+    assert q.question_html_content.count("Details") == 2
+    model = q.create_response_model()
+    assert model(**q._simulate_answer()).answer
+    detail = "  Oak: forest  "
+    answer = {"A": ["Blue"], "B": ["Other:: " + detail]}
+    assert model(answer=answer).answer == answer
+    columns = report.group_ranks["consent"]
+    groups, ranks, text = columns.encode_with_text(answer)
+    assert groups == {"9": "1", "2": "0", "7": ""}
+    assert ranks == {"9": "1", "2": "1", "7": ""}
+    assert text == {"9": detail, "2": ""}
+    assert columns.decode(groups, ranks, text_cells=text) == answer
+    with pytest.raises(ValueError, match="encode_with_text"):
+        columns.encode(answer)
+    with pytest.raises(ValueError, match="required"):
+        columns.decode(groups, ranks)
+    with pytest.raises(ValueError, match="assigned"):
+        columns.decode(dict.fromkeys(groups, ""), dict.fromkeys(ranks, ""), text_cells=text)
+    for a, b in [("Blue", "Other:"), ("Blue: ", "Red"), ("Other:: x", "Other:: y"), ("Red: x", "Blue")]:
+        with pytest.raises(ValueError):
+            model(answer={"A": [a], "B": [b]})
+
+
+@pytest.mark.parametrize("case", ["duplicate", "missing", "ambiguous", "validation", "unknown"])
+def test_bad_card_config_needs_review(case):
+    data, raw = write_in_deck()
+    if case == "duplicate":
+        raw["DefaultChoices"]["7"]["Group"] = "0"
+    elif case == "missing":
+        del raw["DefaultChoices"]["7"]["Rank"]
+    elif case == "ambiguous":
+        raw["Choices"]["7"]["Display"] = "Blue: sky"
+    elif case == "validation":
+        raw["Choices"]["2"]["TextEntryValidation"] = "Numeric"
+    else:
+        raw["DefaultChoices"]["42"] = {"Group": "1", "Rank": "2"}
+    assert "consent" not in import_qsf(data).group_ranks
+
+
+@pytest.mark.parametrize("rank", [None, 1, 2])
+def test_card_predicate_uses_original_label(rank):
+    from edsl import Survey, QuestionFreeText, QuestionGroupRank
+    from edsl.surveys.rules import group_rank_condition
+
+    cards = QuestionGroupRank("cards", "Sort", ["Blue", "Red"], ["A"], write_in_options={"Blue": "optional"})
+    study = Survey([cards, QuestionFreeText("why", "Why?")])
+    study.add_question_group("cards", "cards", "page")
+    study.add_question_group("why", "why", "next")
+    study.add_skip_rule("why", group_rank_condition(cards, "Blue", "A", rank=rank))
+    for answer, skip in [(["Red", "Blue: sky"], rank != 1), (["Blue"], rank != 2), (["Red"], False)]:
+        assert study.next_group("page", {"cards": {"A": answer}})["is_end"] == skip
+
+
+@pytest.mark.parametrize("suffix, display", [("", "Green"), ("TextEntry", "green: apple")])
+def test_single_group_pipe_obeys_rank_and_requested_value(suffix, display):
+    data = _sort_and_followup(None)
+    raw, later = [e["Payload"] for e in data["SurveyElements"][:2]]
+    raw.update(Groups=["A"], NumberOfGroups="1")
+    raw["Choices"]["9"]["TextEntry"] = True
+    raw["Validation"]["Settings"]["MaxChoices"] = "3"
+    later["QuestionText"] = later["QuestionText"].replace("SelectedChoices", "SelectedChoices" + suffix)
+    report = import_qsf(data)
+    assert not report.diagnostics
+    values = {"sort": {"answer": {"A": ["Blue", "Green: green: apple", "Red"]}}}
+    assert report.survey["later"].render(values).question_text == f"Recall Blue, {display}, Red"

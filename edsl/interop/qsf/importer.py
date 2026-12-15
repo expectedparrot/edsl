@@ -67,7 +67,7 @@ from .sliders import (
     archived_slider_label, carried_slider_rows, graphic_rating, slider_row_pool, slider_settings, star_slider,
 )
 from .piping import (
-    SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, SingleRankedChoice, choice_field_values,
+    SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, RankedChoices, choice_field_values,
     static_choice, write_in_sources, matrix_sources, rank_sources,
     pipe_answer_sums, pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
     text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
@@ -8159,12 +8159,17 @@ class _Compiler:
                     fields[qid, "ChoiceTextEntryValue", None] = NumericalEntry(items[0].question_name)
                 elif (
                     raw.get("QuestionType") == "PGR" and len(items) == 1
-                    and items[0].question_type == "group_rank" and items[0].max_items == 1
+                    and items[0].question_type == "group_rank"
+                    and (items[0].max_items == 1 or len(items[0].group_labels) == 1)
                     and not items[0].choice_images
                 ):
-                    fields[qid, "ChoiceGroup/SelectedChoices", None] = SingleRankedChoice(
-                        items[0].question_name
+                    cards = items[0]
+                    ranked = RankedChoices(
+                        cards.question_name, tuple(cards.write_in_options), len(cards.group_labels) == 1
                     )
+                    fields[qid, "ChoiceGroup/SelectedChoices", None] = ranked
+                    if cards.write_in_options:
+                        fields[qid, "ChoiceGroup/SelectedChoicesTextEntry", None] = ranked
                 elif raw.get("QuestionType") == "RO" and len(items) == 1:
                     fields = rank_sources(q, items[0], raw)
                 elif raw.get("QuestionType") == "Matrix":
@@ -9454,7 +9459,7 @@ class _Compiler:
                 str(item.question_presentation)
                 + "\nThe initially selected option in every row is: " + default_column + "."
             )
-        elif defaults and raw.get("QuestionType") not in ("Slider", "HotSpot"):
+        elif defaults and raw.get("QuestionType") not in ("Slider", "HotSpot", "PGR"):
             selected = None
             if (
                 isinstance(defaults, dict)
