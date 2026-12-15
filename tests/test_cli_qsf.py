@@ -29,6 +29,22 @@ def invoke(source, output, *args):
     return result, json.loads(result.stdout)
 
 
+def test_sampled_choice_import_links_to_the_same_recipe_as_the_saved_survey(source, tmp_path):
+    data = json.loads(source.read_text())
+    data["SurveyElements"][1]["Payload"]["Randomization"] = {"Type": "SubSet", "TotalRandSubset": "1"}
+    source.write_text(json.dumps(data))
+    path = tmp_path / "sample.ep"
+    result, imported = invoke(source, path, "--strict")
+    assert result.exit_code == 0, result.output
+    result = CliRunner().invoke(app, ["surveys", "show", str(path)])
+    assert result.exit_code == 0, result.output
+    saved = json.loads(result.output)["data"]
+    assert saved["questions"][0]["option_sample_size"] == 1
+    assert saved["randomization_guides"] == imported["data"]["randomization_guides"] == [
+        "ep skills show edsl-surveys --reference references/sampled-options.md"
+    ]
+
+
 @pytest.mark.parametrize("suffix", [".ep", ".json", ".json.gz"])
 def test_clean_import_round_trip_and_source_mappings(source, tmp_path, suffix):
     destination = tmp_path / ("draft" + suffix)

@@ -112,3 +112,27 @@ def test_export_piped_options_and_items_with_saved_additions(tmp_path):
     assert [row[2] for row in rows if row[0] == "ratings"] == [
         "Rate each place.", "{{ pool.answer }}", "Town hall"
     ]
+
+
+def test_add_sampled_options_and_reject_invalid_sizes_before_saving(tmp_path):
+    path = tmp_path / "survey.ep"
+    Survey([QuestionFreeText("intro", "Ready?")]).git.save(path, sync_coop=False)
+    runner = CliRunner()
+    add = ["surveys", "add-question", str(path), "--question-name", "pick",
+           "--question-text", "Which one?", "--option", "Mint", "--option", "Ginger",
+           "--option", "Lemon", "--option-sample-size"]
+    original = path.read_bytes()
+    for size, kind in [("0", "multiple_choice"), ("4", "multiple_choice"), ("2", "checkbox")]:
+        result = runner.invoke(app, [*add, size, "--question-type", kind])
+        assert result.exit_code != 0
+        assert json.loads(result.stdout)["status"] == "error"
+        assert path.read_bytes() == original
+    result = runner.invoke(app, [*add, "2", "--question-type", "multiple_choice"])
+    assert result.exit_code == 0, result.output
+    for command in ("show", "questions"):
+        result = runner.invoke(app, ["surveys", command, str(path)])
+        assert result.exit_code == 0, result.output
+        intro, pick = json.loads(result.stdout)["data"]["questions"]
+        assert "option_sample_size" not in intro
+        assert pick["option_sample_size"] == 2
+        assert pick["question_options"] == ["Mint", "Ginger", "Lemon"]

@@ -173,6 +173,7 @@ Try the first design from a brief, then compare the two designs with shared coun
 
 ```sh
 ep surveys randomization-guides --brief "Screen first, then randomly assign eligible respondents to a treatment arm"
+ep skills show edsl-surveys --reference references/screened-draws.md
 ep skills show edsl-shared-state --reference references/balanced-arms.md
 ep skills show edsl-shared-state --reference references/eligible-randomizers.md
 ```
@@ -423,6 +424,15 @@ When testing the saved plan with `next_group`, pass both `order` and
 `unselected` from the same draw.
 
 ## Shuffle all choices, or show only a few
+
+To show three of four drinks and ask a follow-up only when the customer
+chooses Mint, use `--option-sample-size 3`. Run the example below to check
+each possible answer and replay the displayed drinks using the saved seeds.
+
+```sh
+ep surveys randomization-guides --brief "Draw three answer options at random, then branch on the respondent's choice"
+ep skills show edsl-surveys --reference references/sampled-options.md
+```
 
 A shopper chooses a delivery window. Keep “No preference” last and shuffle the other three. This example uses a scripted model that always picks position zero, so you can check how EDSL decodes that position back to the label the shopper saw.
 
@@ -947,6 +957,7 @@ received a reservation and which questions they actually saw.
 | Research brief | Example to build and check |
 | --- | --- |
 | Shuffle rows in a fixed budget | `ep skills show edsl-surveys --reference references/shuffled-budgets.md` |
+| Sample three answer options and branch on the selected choice | `ep skills show edsl-surveys --reference references/sampled-options.md` |
 | Shuffle choices with repeating labels | `ep skills show edsl-surveys --reference references/shuffled-choice-labels.md` |
 | Shuffle sections and ratings while keeping a comment last on each page | `ep skills show edsl-surveys --reference references/fixed-section-endings.md` |
 | Sample one prompt between two shuffled ratings | `ep skills show edsl-surveys --reference references/page-slots.md` |

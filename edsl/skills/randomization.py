@@ -1,6 +1,7 @@
 """Shared catalog for ep surveys randomization-guides and ep skills search."""
 
 _RANDOMIZATION_GUIDES = {
+    "sampled-options": ("edsl-surveys", "Sample three answer options and branch on the selected choice"),
     "eligible-loop-sample": ("edsl-surveys", "Sample two drinks from the drinks checked earlier"),
     "shuffled-budgets": ("edsl-surveys", "Shuffle rows in a fixed budget"),
     "shuffled-choice-labels": ("edsl-surveys", "Shuffle choices with repeating labels"),
@@ -56,6 +57,7 @@ _RANDOMIZATION_GUIDES = {
 
 # Additional search terms for concepts that have several common names.
 _GUIDE_TERMS = {
+    "sampled-options": "subset random draw choices options multiple choice display question pool without replacement follow",
     "eligible-loop-sample": "loop merge subset draw eligible checkbox selected ticked picked products follow questions names entered form",
     "shuffled-budgets": "constant sum allocation amount allocate divide split percentage points options random order",
     "shuffled-choice-labels": "duplicate identical option wording label",
@@ -165,6 +167,25 @@ def _nested_policy(query, terms):
     counts = {"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"}
     count = next((w for w in query.words if w in counts or w.isdecimal()), None)
     subset = terms & stems("several", "multiple", "subset")
+    # Count the choices displayed in a question, separately from the
+    # number a person may select or the number of questions drawn.
+    options = stems("option", "choice")
+    if terms & options and not terms & (balance | stems("matrix", "grid", "loop", "checkbox")):
+        draws = stems("sample", "subset", "draw")
+        displays = stems("show", "display", "present")
+        if count and random in terms and not terms & stems("order", "shuffle"):
+            draws |= displays
+        units = outer | items | options | stems("page", "bank", "row")
+        # In “sample four questions and shuffle choices” the first
+        # sampling unit after the verb is questions.
+        if any(
+            next((unit for unit in words[i + 1:] if unit in units), None) in options
+            for i, verb in enumerate(words) if verb in draws
+        ):
+            context = options | draws | stems("random", "answer", "question", "branch", "pool")
+            if count:
+                context.add(count)
+            return "sampled-options", terms & context
     # Several eligible blocks share one reservation. A single eligible arm
     # with a shuffle inside it needs a different design.
     if terms & balance and terms & stems("eligible", "qualifying") and terms & (outer | stems("arm")):
@@ -215,9 +236,13 @@ def _nested_policy(query, terms):
         if terms & stems(*_PEOPLE) and random in terms:
             assignment.add(random)
         screen = stems("screen", "screener", "eligibility", "condition", "gate")
-        if (terms & arm and terms & assignment and terms & screen
+        # A brief may specify the lottery without naming its arms.
+        # A draw of questions or options is a different sampling unit.
+        lottery = (query.stem("draw") in terms and terms & stems("uniform", "random")
+                   and not terms & (page | stems("row", "choice", "option", "card")))
+        if ((terms & arm or lottery) and terms & assignment and terms & screen
                 and _common_screen(words, query.stem, arm, assignment)):
-            return "screened-draws", terms & (arm | screen | assignment | audience | stems("pass"))
+            return "screened-draws", terms & (arm | screen | assignment | audience | stems("pass", "uniform"))
         if (terms & arm and terms & page and terms & gates and terms & assignment
                 and (query.stem("shuffle") in terms or {random, query.stem("order")} <= terms)):
             boundary = next(i for i, w in enumerate(words) if w in arm)
@@ -228,6 +253,10 @@ def _nested_policy(query, terms):
                 and not terms & (gates | screen | page | stems("shuffle", "order"))):
             return "assigned-block-fields", terms & (arm | assignment | audience | {random})
         containers = outer | stems("group", "page")
+        # Ratings can be standalone prompts on a page. A grid shuffle
+        # moves rows within a single question instead.
+        if not terms & stems("grid", "matrix", "row"):
+            items |= stems("rating", "prompt")
         if not (terms & containers and terms & items) or terms & stems("choice", "option", "answer"):
             return None, set()
         # Either level can come first. "Shuffle questions within sections"
@@ -278,7 +307,7 @@ def _nested_policy(query, terms):
             )
             if ends_survey or ("end", "of", "survey") in zip(content, content[1:], content[2:]):
                 return "nested-shuffles", context | (terms & (closers | stems("survey", "comment")))
-            ending = terms & stems("last", "final")
+            ending = terms & stems("last", "final", "end")
             if ending and terms & stems("keep", "fixed", "anchor", "pin", "comment"):
                 return "fixed-section-endings", context | ending
             return "nested-shuffles", context
@@ -369,7 +398,7 @@ def guides_for_brief(brief):
     for guide in guides:
         design = guide["design"]
         if design in {
-            "screened-draws", "balanced-arms", "stratified-images", "quota-filtered-draws", "quota-fallback", "eligible-block-samples", "balanced-question-samples",
+            "sampled-options", "screened-draws", "balanced-arms", "stratified-images", "quota-filtered-draws", "quota-fallback", "eligible-block-samples", "balanced-question-samples",
             "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "fixed-section-endings", "conditional-arm-shuffles",
         } and design != policy:
             continue
@@ -477,7 +506,7 @@ def guide_skill(name):
 
 def suggested_guide(search, *, require_policy=False):
     """Use a stricter threshold outside the dedicated randomization catalog."""
-    triggers = ("balance", "shuffle", "randomize", "randomly", "randomizer",
+    triggers = ("balance", "shuffle", "randomize", "randomly", "randomizer", "subset",
                 "draw", "sample", "quota", "loop", "counterbalance")
     even_distribution = any(
         {search.stem(w) for w in phrase} <= search.stems

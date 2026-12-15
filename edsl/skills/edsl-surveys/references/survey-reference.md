@@ -620,6 +620,13 @@ q = QuestionMarkdown(
 
 ## Randomizing Answer-Option Order
 
+To show a subset of a multiple-choice pool, use
+`QuestionMultipleChoice(..., option_sample_size=3)` or
+`ep surveys create --option-sample-size 3` with the question fields.
+The sample is drawn when the question is reached. Inspect
+`randomization.option_orders` to recover the displayed choices. See
+[the worked example with a branch](sampled-options.md).
+
 Pass `questions_to_randomize` to the `Survey` constructor to shuffle the order of
 answer options per respondent (controls for position bias). This works for **any
 question type that has options** — multiple choice, checkbox, rank, top-k, etc. —

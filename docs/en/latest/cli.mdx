@@ -322,6 +322,19 @@ Check a reservation in each group and a response with no group. If the
 survey only collects demographics **after** assignment, use one allocation
 pool for everyone.
 
+### Sample the choices in a question
+
+```sh
+ep surveys create --question-type multiple_choice --question-name drink --question-text "Which drink would you try?" --option Mint --option Ginger --option Peach --option Lemon --option-sample-size 3 --output menu.ep
+ep surveys show menu.ep
+ep skills show edsl-surveys --reference references/sampled-options.md
+```
+
+Use the same flag with `ep surveys add-question`. The sample size sets how
+many options appear. Check the full pool and `option_sample_size` in
+`data.questions`. After an interview, inspect `randomization.option_orders`
+to see which options the respondent received.
+
 ### Review edited question orders
 
 Try `ep surveys randomization-guides --brief "Shuffle sections and questions within each section but keep the comment last"`.

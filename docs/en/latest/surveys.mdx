@@ -240,7 +240,10 @@ original value forward. To build this design and check all six outcomes, run
 A full option shuffle preserves which choices appear. A later choice
 visibility test follows the question's display rule even if the respondent
 left it blank. An option sample requires separate evidence of which
-choices appeared.
+choices appeared. For a multiple-choice question, set `option_sample_size` in
+Python or `--option-sample-size` in the CLI. Run
+`ep skills show edsl-surveys --reference references/sampled-options.md`
+to rehearse the branch and replay each draw.
 
 A branch after a sampled or conditional block can check whether a respondent selected a specific option. If the question was skipped, the positive test is false. For a negative test, EDSL also needs to know that the question appeared. Try both skipping the question and leaving it blank on a visible page. For a descriptive message with a single placement, EDSL can use its saved `continued` acknowledgement to determine whether the respondent advanced past it. Check the report for any remaining issues with the original draw or display settings.
 

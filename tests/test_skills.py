@@ -906,6 +906,43 @@ def test_interleaved_rounds_recipe_reopens_and_rehearses_retries(tmp_path):
         assert all(sorted(ids) == ["headline", "rate"] for ids in histories.values())
 
 
+@pytest.mark.parametrize("brief", [
+    "Let participants select two out of five choices",
+    "Display all five answer options in random order",
+    "Randomly show two blocks and shuffle the choices",
+    "Sample four questions and shuffle their choices",
+    "Sample the rows that correspond to earlier checkbox choices",
+])
+def test_option_sampling_requires_a_draw_of_choices(brief):
+    from edsl.skills.randomization import guides_for_brief
+
+    assert "sampled-options" not in {g["design"] for g in guides_for_brief(brief)}
+
+
+def test_randomization_docs_briefs_find_the_documented_recipe():
+    """Exercise the reader's wording, including paraphrases of catalog titles."""
+    import re
+    from edsl.__main__ import app
+    from edsl.skills.randomization import guides_for_brief
+
+    docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
+    table = docs.read_text(encoding="utf-8").split("| Research brief |", 1)[1].split("\n\n", 1)[0]
+    examples = re.findall(r"^\| (.*?) \| `(ep skills show [^`]+)` \|$", table, re.M)
+    catalog = {g["show_command"]: g["brief"] for g in guides_for_brief(None)}
+    assert {command for _, command in examples} == set(catalog)
+    runner = CliRunner()
+    for label, command in examples:
+        brief = re.sub(r"\[(.*?)\]\(.*?\)", r"\1", label)
+        if brief == catalog[command]:
+            continue  # Covered by the full catalog test below.
+        guides = guides_for_brief(brief)
+        assert guides and guides[0]["show_command"] == command, brief
+        result = runner.invoke(app, ["skills", "search", brief, "--snippets"])
+        assert result.exit_code == 0, result.output
+        matches = json.loads(result.output)["data"]["results"]
+        assert matches and matches[0]["snippet"]["show_command"] == command, brief
+
+
 def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     import shlex
     from edsl.__main__ import app
@@ -914,7 +951,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 50
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 51
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -1275,6 +1312,10 @@ def test_card_sort_recipe_reopens_and_checks_both_routes(tmp_path):
 
 
 @pytest.mark.parametrize("brief,design", [
+    ("Randomly show 3 of 10 options", "sampled-options"),
+    ("Show two of five answer choices at random", "sampled-options"),
+    ("Give everyone a random subset of the choices for a question", "sampled-options"),
+    ("Draw three answer options at random, then branch on the respondent's choice", "sampled-options"),
     ("Pick one block and record its code for each question", "assigned-block-fields"),
     ("Shuffle photos and ask why one picture was ranked first", "image-cards"),
     ("Randomize the order of cards and follow up based on where the participant put one", "group-rank"),
@@ -1400,6 +1441,7 @@ def test_live_loop_guide_import_and_authoring(tmp_path):
     ("edsl-shared-state", "treatment-scales", "checkout.ep"),
     ("edsl-shared-state", "balanced-arms", "offers.ep"),
     ("edsl-shared-state", "independent-samples", "menus.ep"),
+    ("edsl-surveys", "sampled-options", "menu.ep"),
     ("edsl-surveys", "numeric-row-counts", "ratings.ep"),
     ("edsl-surveys", "shuffled-page-fields", "campaign.ep"),
     ("edsl-surveys", "shuffled-budgets", "services.ep"),
@@ -1434,7 +1476,7 @@ def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename
                     assert result.exit_code == 0, result.output
         result = runner.invoke(app, ["surveys", "show", filename])
         assert result.exit_code == 0, result.output
-        if recipe in ("sampled-thresholds", "balanced-question-samples", "quota-fallback", "eligible-block-samples", "quota-filtered-draws", "stratified-images", "shuffle-exits", "treatment-scales", "integer-routes", "visit-pipes", "eligible-loop-sample", "shuffled-budgets", "independent-samples", "shuffled-timer-slots", "first-eligible-section", "between-blocks", "balanced-arms"):
+        if recipe in ("sampled-options", "sampled-thresholds", "balanced-question-samples", "quota-fallback", "eligible-block-samples", "quota-filtered-draws", "stratified-images", "shuffle-exits", "treatment-scales", "integer-routes", "visit-pipes", "eligible-loop-sample", "shuffled-budgets", "independent-samples", "shuffled-timer-slots", "first-eligible-section", "between-blocks", "balanced-arms"):
             guides = json.loads(result.output)["data"]["randomization_guides"]
             assert guides[0] == command
             if recipe == "eligible-block-samples":
@@ -1485,6 +1527,9 @@ def test_budget_label_guide_builds_and_rehearses_allocations(tmp_path):
     "Assign one arm before shuffling the eligible pages",
     "Screen respondents first then balance assignments between treatment arms",
     "Randomly assign an arm then screen participants before the follow-up",
+    "Screen everyone before a uniform draw of questions",
+    "Screen everyone before a random draw of answer choices",
+    "Take a uniform draw then screen respondents",
 ])
 def test_screened_draw_requires_a_common_gate_before_the_lottery(brief):
     from edsl.skills.randomization import guides_for_brief

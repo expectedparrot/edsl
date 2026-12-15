@@ -8,6 +8,11 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
+For a multiple-choice `SubSet`, compare the exported count with
+`option_sample_size` in `ep surveys show`. Rehearse a selection and a draw
+that omits the option. See [sampled options](sampled-options.md).
+A selection rule alone cannot establish which other options appeared.
+
 For a later display condition on a repeated notice, replay each sampled
 copy and a path that skips them all. See `references/message-exposure.md`.
 For live choice tests, inspect `data.recovered_page_tests` for operators

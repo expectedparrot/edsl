@@ -246,6 +246,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--value-type", "value_types", multiple=True, help="Value type for dict answer keys. Repeat in answer-key order.")
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
     @click.option("--answer-template", default=None, help="Answer template JSON string or path for extract questions.")
+    @click.option("--option-sample-size", type=int, help="Draw this many multiple-choice options without replacement when the question is reached.")
     @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix or every fixed multiple-choice or budget key.")
     @click.option("--min-value", default=None, type=float, help="Minimum numeric answer value.")
     @click.option("--max-value", default=None, type=float, help="Maximum numeric answer value.")
@@ -264,7 +265,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--param", "params", multiple=True, help="Escape hatch: extra constructor param as KEY=JSON.")
     @click.option("--question-json", default=None, help="Question spec JSON string or path. Merged after direct flags.")
     @click.option("--output", "-o", "output_path", required=True, help="Output .ep package, serialized file, or '-' for raw JSON stdout.")
-    def create_survey(question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], interview_guide_file: Path | None, max_turns: int | None, question_json: str | None, output_path: str):
+    def create_survey(question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], option_sample_size: int | None, min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], interview_guide_file: Path | None, max_turns: int | None, question_json: str | None, output_path: str):
         """Create a Survey with one question.
 
         \b
@@ -289,6 +290,7 @@ def register(surveys_group: click.Group) -> None:
                 value_descriptions=value_descriptions,
                 answer_template=answer_template,
                 option_labels=option_labels,
+                option_sample_size=option_sample_size,
                 min_value=min_value,
                 max_value=max_value,
                 num_selections=num_selections,
@@ -336,6 +338,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--value-type", "value_types", multiple=True, help="Value type for dict answer keys. Repeat in answer-key order.")
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
     @click.option("--answer-template", default=None, help="Answer template JSON string or path for extract questions.")
+    @click.option("--option-sample-size", type=int, help="Draw this many multiple-choice options without replacement when the question is reached.")
     @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix or every fixed multiple-choice or budget key.")
     @click.option("--min-value", default=None, type=float, help="Minimum numeric answer value.")
     @click.option("--max-value", default=None, type=float, help="Maximum numeric answer value.")
@@ -356,7 +359,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--index", default=None, type=int, help="Insert question at this zero-based index. Defaults to append.")
     @click.option("--replace", is_flag=True, default=False, help="Replace an existing question with the same --question-name.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
-    def add_question(survey_path: str, question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], interview_guide_file: Path | None, max_turns: int | None, question_json: str | None, index: int | None, replace: bool, output_path: str | None):
+    def add_question(survey_path: str, question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], option_sample_size: int | None, min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], interview_guide_file: Path | None, max_turns: int | None, question_json: str | None, index: int | None, replace: bool, output_path: str | None):
         """Add one question to an existing Survey.
 
         \b
@@ -385,6 +388,7 @@ def register(surveys_group: click.Group) -> None:
                 value_descriptions=value_descriptions,
                 answer_template=answer_template,
                 option_labels=option_labels,
+                option_sample_size=option_sample_size,
                 min_value=min_value,
                 max_value=max_value,
                 num_selections=num_selections,
@@ -1405,6 +1409,7 @@ def _build_question_from_fields(
     value_descriptions: tuple[str, ...] = (),
     answer_template: str | None = None,
     option_labels: tuple[str, ...] = (),
+    option_sample_size: int | None = None,
     min_value: float | None = None,
     max_value: float | None = None,
     num_selections: int | None = None,
@@ -1432,6 +1437,8 @@ def _build_question_from_fields(
     question_options = list(options) + [_parse_json_value(value) for value in json_options]
     if question_options:
         spec["question_options"] = question_options
+    if option_sample_size is not None:
+        spec["option_sample_size"] = option_sample_size
     _apply_direct_question_flags(
         spec,
         question_items=question_items,
@@ -1459,6 +1466,8 @@ def _build_question_from_fields(
     if question_json:
         spec.update(load_json_object(question_json))
     apply_interview_options(spec, spec.get("type") or spec["question_type"], interview_guide_file, max_turns)
+    if option_sample_size is not None and (spec.get("type") or spec["question_type"]) != "multiple_choice":
+        error("USAGE_ERROR", "--option-sample-size requires a multiple_choice question.", exit_code=EXIT_USAGE)
     return _build_question(spec)
 
 
@@ -2042,6 +2051,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         for q in survey.questions
     ):
         guides.append(_guide_command("shuffled-choice-labels"))
+    if any(getattr(q, "option_sample_size", None) is not None for q in survey.questions):
+        guides.append(_guide_command("sampled-options"))
     if survey.question_order.get("block_order"):
         orders = survey.question_order["block_order"]
         # In a response-dependent Loop & Merge sample the order contains
@@ -2287,6 +2298,8 @@ def _question_summary(question) -> dict:
         data["question_options"] = getattr(question, "question_options")
     if getattr(question, "option_labels", None):
         data["option_labels"] = question.option_labels
+    if getattr(question, "option_sample_size", None) is not None:
+        data["option_sample_size"] = question.option_sample_size
     if question.question_type == "numerical" and question.not_applicable_label:
         data["not_applicable_label"] = question.not_applicable_label
     if question.question_type == "matrix" and question.item_labels:
