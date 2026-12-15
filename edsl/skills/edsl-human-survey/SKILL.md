@@ -20,6 +20,8 @@ When the brief offers a numerical rating or “No opinion”, create a numerical
 
 To let a respondent retry a quiz or review an earlier multiple-choice answer, use `preselect_from`. The [answer review recipe](references/humanize-schema.md#review-an-earlier-answer) builds a conditional retry and checks the editable starting value with `ep humanize schema validate --answers`.
 
+For [an exit with no saved response](references/discard-on-exit.md), require an explicit decision to discard the attempt. Check the submitted compute marker and test the retained route. For an import, inspect `data.discard_on_exit` and follow `data.discard_guide`.
+
 For a scored screen or quota stop, check the saved route and the browser destination separately. Run `ep skills show edsl-surveys --reference references/score-based-exits.md`. Resolve any `data.redirects_to_review` entries from QSF import before inviting participants.
 
 Before fielding, run `ep humanize schema validate --survey survey.ep --schema humanize.json`. Compare `data.layout.pages` with the page boundaries the researcher requested and inspect `data.layout.pages[].assistant` for page-wide chat and later context, and `data.layout.assistant` for survey-wide answer filling. If the brief specifies the questions on each screen, assert them with `--expect-page consent --expect-page flavor,texture --expect-page comments`. For a total alone, use `--expect-page-count 3`. A mismatch returns the observed layout and exits with code 5. Use `runway check survey.ep --schema humanize.json --json` for local preview coverage.

@@ -188,7 +188,10 @@ survey.save("study.ep")
 
 A Qualtrics branch can end the survey early. The importer translates a standard completion screen into a stop on that route, including when the export explicitly sets `SurveyTermination` to `DefaultMessage`. The other route continues through the survey. If the ending refers to a custom Qualtrics library message, inspect the `EndSurvey` diagnostic and recover the original wording before fielding the imported survey.
 
-A static HTTPS redirect in a survey's completion settings becomes the Humanize default destination. An End of Survey flow element can override that destination on its own route. The imported survey stops model interviews at the same point. Browser respondents follow the configured URL after their response is saved.
+A static HTTPS redirect in a survey's completion settings becomes the Humanize default destination. An End of Survey flow element can override that destination on its own route. The imported survey stops model interviews at the same point. Browser respondents follow the configured URL when the attempt finishes.
+For a no-record exit, inspect `data.discard_on_exit` and the Humanize companion.
+Coopr removes the current response on that route. Use `data.discard_guide`
+to rehearse the saved and discarded paths before launch.
 
 An advanced exit can omit the termination mode even when a survey has a
 redirect. EDSL retains the stop, disables the redirect on that route and

@@ -1051,3 +1051,29 @@ def test_budget_label_keys_and_guide_survive_reopening(tmp_path):
     for data in (reply["data"], json.loads(shown.output)["data"]):
         assert data["labelled_budgets"] == ["allocate"]
         assert data["budget_label_guide"].endswith("/budget-labels.md")
+
+
+def test_no_record_exit_reports_discard_and_guide(tmp_path):
+    import re
+    import runpy
+    from tests.surveys.test_qsf_discard import screening
+
+    data, _ = screening()
+    path = tmp_path / "discard.qsf"
+    path.write_text(json.dumps(data))
+    result, body = invoke(path, tmp_path / "screen.ep", "--allocation-scope", "visits", "--strict")
+    assert result.exit_code == 0, result.output
+    markers = body["data"]["discard_on_exit"]
+    assert len(markers) == 2
+    assert any(w["code"] == "QSF_DISCARD_ON_EXIT" and w["questions"] == markers for w in body["warnings"])
+    runner = CliRunner()
+    reply = runner.invoke(app, body["data"]["discard_guide"].split()[1:])
+    assert reply.exit_code == 0, reply.output
+    guide = json.loads(reply.output)["data"]["files"][0]["content"]
+    code, = re.findall(r"```python\n(.*?)\n```", guide, re.S)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("visits.py").write_text(code)
+        runpy.run_path("visits.py")
+        command, = re.findall(r"^ep humanize .*", guide, re.M)
+        checked = runner.invoke(app, command.split()[1:])
+        assert checked.exit_code == 0, checked.output

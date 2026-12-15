@@ -531,6 +531,7 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     """Humanize options for the survey (e.g. custom styling)."""
 
     in_page_conditions: dict[str, ChoiceCondition] = Field(default_factory=dict)
+    discard_on_exit: list[str] = Field(default_factory=list)
     completion_redirects: Optional[CompletionRedirects] = None
     completion_messages: Optional[CompletionMessages] = None
     entry_quota: Optional[EntryQuota] = None
@@ -2390,6 +2391,13 @@ def validate_humanize_schema(
                 message += f" Did you mean {matches[0]!r}?"
             warnings.append(message)
     settings = validated_schema.survey
+    if settings and settings.discard_on_exit:
+        from .discard_on_exit import discard_markers
+
+        try:
+            discard_markers(survey, settings)
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(str(exc)) from exc
     if settings and settings.entry_quota:
         try:
             settings.entry_quota.read_step(survey)

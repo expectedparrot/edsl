@@ -125,6 +125,8 @@ For a flow branch testing whether a repeated message appeared, exercise each pos
 
 Inspect `data.inactive_choices` after `ep surveys import-qsf`. Match each `qid` and `choice_id` against the authored list and its order. For a display rule, `display_qid` identifies the follow-up. Check any remaining OR term with `ep surveys check-paths` and verify that a removed option alone cannot cause an exit. When a prior choice can be hidden, test the hidden route separately from a visible blank response. Change the route after answering to catch stale selections. For timed follow-ups, verify that each remaining choice reaches the correct page and leaving the choice blank skips the follow-up clock.
 
+Check `data.discard_on_exit` before fielding. Follow `data.discard_guide` and rehearse every listed route in Coopr. A quota exclusion and a decision to discard a submission are separate settings.
+
 For [constant sums labelled by earlier answers](budget-labels.md), check `data.labelled_budgets` and `data.choice_keys` on import. Follow `data.budget_label_guide` to check allocations after saving. Check the source IDs even when the labels match.
 
 For a [conditional shuffle inside a sampled arm](conditional-arm-shuffles.md), rehearse the control arm and every inner order. Check the skipped page in both the first and last position. Keep the parent assignment fixed when the screener hides a page.

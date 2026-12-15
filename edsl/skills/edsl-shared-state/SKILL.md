@@ -8,6 +8,8 @@ tags: [edsl, shared-state, state-machine]
 
 For a new design, run `ep surveys randomization-guides` before creating a file. Choose the closest brief in `data.guides` and run its `show_command`. Identify what moves, which items are eligible, and whether counts must balance across people. Rehearse the saved design and compare the assigned items with those actually shown.
 
+For [screening without a saved response](../edsl-human-survey/references/discard-on-exit.md), place the record step after the exit and check that the discarded path never writes. Discarding the response cannot undo a counter update.
+
 For a quota check inside a shuffled section, use the [moving quota example](references/moving-quotas.md). Keep the read with its qualifying page. Guard the final write against a skipped read and test a blank answer before filling the quota.
 
 To mix a study-wide stop with a segment-specific follow-up, use the [mixed quota example](references/mixed-quotas.md). Test the segment filling first, then the whole study. Check the writes on both counters at each exit.

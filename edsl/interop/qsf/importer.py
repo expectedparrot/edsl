@@ -284,6 +284,16 @@ def _ending_options(source, options, *, quotas=False):
                 "ResponseSummary", "Screenout", "ResponseFlag"):
         if options.get(key) == "":
             del options[key]
+    # A no-record exit implies no quota increment and no identifying
+    # response. Keep conflicting settings and standalone anonymization in review.
+    if (
+        options.get("IgnoreResponse") == "Yes" and options.get("CountQuotas") == "No"
+        and options.get("AnonymizeResponse") in (None, "Yes")
+        and options.get("ResponseFlag") in ("Screened", "QuotaMet")
+        and options.get("SurveyTermination") in ("Redirect", "DefaultMessage")
+    ):
+        del options["IgnoreResponse"]
+        options.pop("AnonymizeResponse", None)
     if options.get("IgnoreResponse") == "No":
         del options["IgnoreResponse"]
     if (
@@ -561,6 +571,9 @@ class QSFImportResult:
             schema.setdefault("survey", {})["completion_messages"] = {
                 "default_text": self.default_completion_text, "by_question": messages
             }
+        discard = [step["question"] for step in self.flow_endings if step.get("discard_response")]
+        if discard:
+            schema.setdefault("survey", {})["discard_on_exit"] = discard
         default_url = completion_url(self.source.options.raw)
         by_question = {
             step["question"]: step["redirect_url"] for step in self.flow_endings if "redirect_url" in step
@@ -3018,6 +3031,8 @@ class _Compiler:
         ending = {"flow_id": node.id, "question": name, "skip_if": guard}
         if flag:
             ending["response_flag"] = flag
+        if (node.raw.get("Options") or {}).get("IgnoreResponse") == "Yes":
+            ending["discard_response"] = True
         if marker_text:
             ending["completion_text"] = text
         if review_redirect:

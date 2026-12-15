@@ -61,13 +61,22 @@ class DirectQuotaPlan(QuotaPlan):
         """An unconditional literal becomes available where its reader executes."""
         points = {}
         guarded = {name for name, _ in compiler.rules}
+        prior_exits = defaultdict(list)
+        compiled = {step["flow_id"] for step in compiler.flow_endings}
         for node in compiler.execution_flow.children:
+            # A screening branch may set a different disposition just
+            # before an excluded stop. That value cannot reach the main path.
+            if node.type == "branch" and len(node.children) == 2:
+                write, stop = node.children
+                if stop.type == "end_survey" and stop.id in self.excluded and stop.id in compiled:
+                    for key, value in (initial_literals(write) or {}).items():
+                        prior_exits[key].append(value)
             for key in initial_literals(node) or {}:
-                if compiler.writers[key] != 1 or key not in compiler.fields:
+                if compiler.writers[key] != 1 + len(prior_exits[key]) or key not in compiler.fields:
                     continue
                 name, _ = compiler.fields[key]
                 if name in positions and name not in guarded:
-                    points[key] = positions[name] + 1
+                    points[key] = positions[name] + 1, tuple(prior_exits[key])
         return points
 
     def _checkpoint(self, compiler, data, pages, field_points, submitted):
@@ -89,7 +98,12 @@ class DirectQuotaPlan(QuotaPlan):
                     or not term.get("RightOperand")
                 ):
                     return None
-                first = last = field_points[key]
+                boundary, earlier = field_points[key]
+                if term["RightOperand"] in earlier:
+                    # The automatic quota could have fired before the
+                    # source's explicit exit, so a final check is too late.
+                    return None
+                first = last = boundary
             elif kind == "Question":
                 qid = term.get("QuestionID")
                 if not isinstance(qid, str) or term.get("Operator") not in (
@@ -276,7 +290,7 @@ class DirectQuotaPlan(QuotaPlan):
     def _validate_skips(self, compiler, checkpoints, positions):
         """A forward jump may cross ordinary pages but never an applicable check."""
         terminal = False
-        for block, _, _, rows, _, _ in compiler.occurrences:
+        for block, _, block_end, rows, _, _ in compiler.occurrences:
             for element in block.elements:
                 for rule in skip_statements(element):
                     pair = rows.get(element.question_id)
@@ -300,6 +314,11 @@ class DirectQuotaPlan(QuotaPlan):
                             if self.final:
                                 return None
                             terminal = True
+                    elif target == "ENDOFBLOCK" and uses_source_order(block):
+                        # Block exits resume at ends[block_end], immediately
+                        # before any check inserted at that same boundary.
+                        if any(idx < end < block_end for end in checkpoints):
+                            return None
                     else:
                         dest = rows.get(target) if isinstance(target, str) else None
                         if not dest or not dest[1]:

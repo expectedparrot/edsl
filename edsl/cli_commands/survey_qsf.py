@@ -99,6 +99,7 @@ def import_qsf_command(
 
     No model calls or Expected Parrot uploads are made. Review the companion
     report before running the survey; unsupported questions may be omitted.
+    Check data.discard_on_exit for server stops that remove the human response.
     For independent numeric boxes, data.numeric_rows maps original choice IDs
     to numerical answers. The optional running total is display-only.
     For incomplete slider position tables, data.midpoint_keyboard_starts lists
@@ -336,6 +337,10 @@ def import_qsf_command(
     from edsl.skills.randomization import guide_command as _guide_command
     from .surveys import QUOTA_GUIDE, _answer_piping_guidance, _randomization_guides
 
+    discard = [e["question"] for e in report.flow_endings if e.get("discard_response")]
+    if discard:
+        summary["discard_on_exit"] = discard
+        summary["discard_guide"] = "ep skills show edsl-human-survey --reference references/discard-on-exit.md"
     if summary["score_fields"] or summary["redirects_to_review"]:
         summary["score_exit_guide"] = "ep skills show edsl-surveys --reference references/score-based-exits.md"
     summary.update(_answer_piping_guidance(report.survey))
@@ -554,6 +559,12 @@ def import_qsf_command(
     except Exception as exc:
         error("QSF_WRITE_ERROR", str(exc), details=[summary], exit_code=EXIT_ERROR)
     warnings = []
+    if discard:
+        warnings.append({
+            "code": "QSF_DISCARD_ON_EXIT",
+            "message": "These exits remove the entire human response. Check the companion and rehearse each path.",
+            "questions": discard,
+        })
     if review_required:
         warnings.append(
             {

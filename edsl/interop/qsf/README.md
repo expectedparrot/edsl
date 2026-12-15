@@ -88,8 +88,22 @@ For a supported ending with a `Screened` or `QuotaMet` response flag,
 `response_flag`. The question records that value only when the exit is
 reached. Use the question name in the report to find it in results. This
 preserves the exit label independently of the deployment redirect.
-A quota label alone does not enforce a quota. Discarding or anonymizing
-responses requires separate handling.
+A quota label alone does not enforce a quota.
+
+For `IgnoreResponse=Yes` together with `CountQuotas=No`, a supported
+`Screened` or `QuotaMet` stop with a default screen or redirect adds a
+`discard_response` flag to the report and a marker to Humanize
+`survey.discard_on_exit`. The CLI reports `QSF_DISCARD_ON_EXIT`.
+Coopr removes the current attempt on that route and suppresses submission
+callbacks. Model results still show the exit. Standalone anonymization,
+conflicting actions and a summary or saved completion message on the
+discarded path need review. Test the retained route too.
+
+A final field assignment can trigger a quota even when earlier branches
+set a different literal before an excluded exit. Each earlier writer must
+lead directly to a compiled no-count stop and must not match the condition.
+A block-end jump may land immediately before the check at the block boundary.
+A jump that could bypass a required check stays in review.
 
 ### Completion quotas
 

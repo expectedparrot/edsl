@@ -167,7 +167,7 @@ def test_unresolved_exit_or_count_condition_never_writes():
         elif field == "BranchLogic":
             check["BranchLogic"]["0"]["1"]["QuotaID"] = "QO_missing"
         else:
-            check["Flow"][0]["Options"]["IgnoreResponse"] = "Yes"
+            check["Flow"][0]["Options"].update(IgnoreResponse="Yes", ResponseSummary="Yes")
         report = import_qsf(data, allocation_scope="unsupported")
         assert any(d.feature == "Quota" for d in report.diagnostics)
         assert not report.survey._state_before_writes
