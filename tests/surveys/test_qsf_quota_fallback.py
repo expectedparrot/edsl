@@ -178,3 +178,42 @@ def test_cli_reports_fallback_in_import_and_saved_survey(tmp_path):
         if args[0] == "import-qsf":
             assert data["completion_quotas"][1]["record_only"]
             assert data["completion_quotas"][0]["nonmatching_endings"] == ["FL_done"]
+
+
+@pytest.mark.parametrize("limit", [0, 10])
+def test_nested_quota_check_keeps_the_incoming_value_if_not_reached(tmp_path, limit):
+    data, flow = fallback()
+    data["SurveyElements"][-2]["Payload"]["Occurrences"] = limit
+    data["SurveyElements"][-1]["Payload"]["Occurrences"] = 0
+    outer = flow[-2]
+    # Observe East first, then West only if East is full. A skipped read
+    # must not let the nested arm fire or erase the saved assignment.
+    inner = deepcopy(outer)
+    inner["FlowID"] = "FL_inner"
+    inner["BranchLogic"]["0"] = {
+        "Type": "If",
+        "0": dict(
+            Type="Expression",
+            LogicType="Quota",
+            Operator="QuotaMet",
+            QuotaID="QO_B",
+            LeftOperand="qo://QO_B/QuotaMet",
+        ),
+    }
+    inner["Flow"] = [write(4, store="east")]
+    outer["Flow"].append(inner)
+    report = import_qsf(data, allocation_scope="nested")
+    assert not report.diagnostics
+    path = tmp_path / "nested.ep"
+    report.survey.git.save(path, sync_coop=False)
+    saved = Survey.git.load(path, sync_coop=False)
+    east, west = report.quotas
+    check = west["checks"][0]["question"]
+    for result in run(saved, [("1", "Woman", ""), ("2", "Woman", "")]):
+        row = result.answer
+        entered = not limit and row["qsf_store"] == "east"
+        assert (row.get(check) == "met") == entered
+        assert row["qsf_store_2"] == ("west" if entered else row["qsf_store"])
+        assert row["qsf_store_3"] == row["qsf_store"]
+        plan = east if row["qsf_store"] == "east" else west
+        assert row[plan["question"]] == "counted"

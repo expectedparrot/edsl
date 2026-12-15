@@ -327,7 +327,10 @@ class QuotaPlan:
             if key not in reads:
                 reads[key] = make_name("qsf_quota_check", key, compiler.names)
             value = "met" if op == "QuotaMet" else "open"
-            return "{{ " + reads[key] + ".answer }} == " + repr(value)
+            # An enclosing branch can skip this read. Rule templates
+            # render every operand before the boolean expression runs.
+            name = reads[key]
+            return "{{ " + name + ".answer if " + name + " else None }} == " + repr(value)
 
         return boolean_expression(node.branch_logic, translate)
 
