@@ -1632,6 +1632,23 @@ name. The original source remains in the import report. A declared value,
 custom metadata or a reference to that name keeps the field under review.
 The allocation still uses the original alternatives and balance policy.
 
+### Follow-ups in shuffled groups
+
+A screener and its dependent branch can move together. The importer
+checks the choice after the earlier block in that group. A branch that
+checks another group's answer requires a separate proof because that
+group may come later.
+
+For an `Empty` or `NotEmpty` test on a required single slider, the
+importer can compare the saved positions of two groups in a full
+shuffle. Every path through the source group must visit the slider
+once, including each alternative of a pick-one draw. A submitted zero
+counts as a response. Optional, conditional and auto-advanced sliders
+cannot supply this guarantee. Check each `block_precedence` record's
+`source_block`, `target_block`, `source_qid` and `operator` against the
+source export. Run `ep skills show edsl-surveys --reference references/between-blocks.md`
+to rehearse both orders.
+
 ### Drawing topics by prior display
 
 A full shuffle of pick-one draws can interleave several story pools.

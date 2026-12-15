@@ -87,6 +87,20 @@ The fare quiz example builds a survey and includes four paths to check
 with `ep surveys check-paths`. For a Qualtrics import, match each repeated
 source question to the answer key from its own visit before testing.
 
+## Show a break after whichever section comes first
+
+For two sections that everyone visits, compare their positions in the
+saved shuffle. Compute the answer before the first section and use it
+to hide the second break. For example, the first section is the bus
+section when `run.block_positions['travel']['bus'] < run.block_positions['travel']['train']`.
+Both EDSL and Coopr use the saved plan. A sampled section may be absent
+from this mapping.
+
+```sh
+ep surveys randomization-guides --brief "Show a break between two shuffled sections"
+ep skills show edsl-surveys --reference references/between-blocks.md
+```
+
 ## Sample sections within sections
 
 Suppose everyone rates two of three topics. People assigned products also rate two of three drinks. With independent uniform draws, each drink appears with probability 4/9. With balanced draws, each drink's count depends on how many people reach products.
@@ -611,6 +625,7 @@ received a reservation and which questions they actually saw.
 | --- | --- |
 | Shuffle choices with repeating labels | `ep skills show edsl-surveys --reference references/shuffled-choice-labels.md` |
 | Sample one prompt between two shuffled ratings | `ep skills show edsl-surveys --reference references/page-slots.md` |
+| Show a break between two shuffled sections | `ep skills show edsl-surveys --reference references/between-blocks.md` |
 | Keep each follow-up with its screener as the blocks move | `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md` |
 | Follow up if any sampled copy of a message appeared | `ep skills show edsl-surveys --reference references/message-exposure.md` |
 | Count matching ratings after a shuffle and branch on the count | `ep skills show edsl-surveys --reference references/numeric-row-counts.md` |

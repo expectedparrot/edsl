@@ -3,6 +3,7 @@
 _RANDOMIZATION_GUIDES = {
     "shuffled-choice-labels": ("edsl-surveys", "Shuffle choices with repeating labels"),
     "page-slots": ("edsl-surveys", "Sample one prompt between two shuffled ratings"),
+    "between-blocks": ("edsl-surveys", "Show a break between two shuffled sections"),
     "shuffled-follow-ups": ("edsl-surveys", "Keep each follow-up with its screener as the blocks move"),
     "live-loop-rows": ("edsl-surveys", "Shuffle repeated pages and reveal a follow-up on the same page"),
     "all-loop-ratings": ("edsl-surveys", "Shuffle rating pages and follow up only if every score is zero"),
@@ -36,6 +37,7 @@ _RANDOMIZATION_GUIDES = {
 _GUIDE_TERMS = {
     "shuffled-choice-labels": "duplicate identical option wording label",
     "page-slots": "fixed position page slot anchor instruction",
+    "between-blocks": "pause intermission whichever first block comes precedes randomize",
     "shuffled-follow-ups": "paired dependent followup together screener linked retry second attempt wrong assigned quiz",
     "live-loop-rows": "loop merge current iteration same page live immediate reactive reveal",
     "all-loop-ratings": "loop merge all slider rating score equal every match zero",
@@ -179,6 +181,10 @@ def guides_for_brief(brief):
     for guide in guides:
         design = guide["design"]
         if design in {"mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles"} and design != policy:
+            continue
+        if design == "between-blocks" and not terms.intersection(
+            map(query.stem, ("break", "pause", "intermission", "whichever", "precedes"))
+        ):
             continue
         extra_terms = policy_terms if design == policy else set()
         example = guide["brief"]

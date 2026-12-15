@@ -481,6 +481,25 @@ def test_cli_balanced_stimulus_attaches_graphics_and_reports_fields(tmp_path):
     assert set(summary["allocations"][0]["fields"]) == {"art", "description", "group"}
 
 
+def test_import_and_show_recognize_saved_group_positions(tmp_path):
+    from tests.surveys.test_qsf_group_conditions import fixture
+
+    raw, _, _ = fixture()
+    path = tmp_path / "positions.qsf"
+    path.write_text(json.dumps(raw))
+    destination = tmp_path / "positions.ep"
+    result, envelope = invoke(path, destination, "--allocation-scope", "study")
+    assert result.exit_code == 0, result.output
+    shown = CliRunner().invoke(app, ["surveys", "show", str(destination)])
+    assert shown.exit_code == 0, shown.output
+    guide = "ep skills show edsl-surveys --reference references/between-blocks.md"
+    for data in (envelope["data"], json.loads(shown.output)["data"]):
+        assert guide in data["randomization_guides"]
+    (gate,) = envelope["data"]["block_precedence"]
+    assert gate["source_qid"] == "QIDtrips" and gate["operator"] == "Empty"
+    assert gate["source_block"] != gate["target_block"]
+
+
 def test_shuffled_follow_up_guide_survives_qsf_import(tmp_path):
     from tests.surveys.test_qsf_constant_branches import shuffled_follow_up_source
 

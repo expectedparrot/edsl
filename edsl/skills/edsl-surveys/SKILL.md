@@ -88,6 +88,8 @@ To randomize among eligible blocks after a screener, build the list of eligible 
 
 For a second attempt after a missed quiz question, keep both attempts in the assigned block. Check both answers before showing a correction. See the [fare quiz and four test paths](references/shuffled-follow-ups.md).
 
+For [a break between two shuffled sections](references/between-blocks.md), compare their one-based positions in `run.block_positions` before either section starts. Verify that the first section shows its break and the second skips it.
+
 For [conditional follow-ups in shuffled blocks](references/shuffled-follow-ups.md), keep each screener and its follow-up in a fixed sequence inside the moving block. Use separate answer keys per visit. Run `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md` to build and test both orders from a brief.
 
 For a quota check that travels with a section, run `ep skills show edsl-shared-state --reference references/moving-quotas.md`. Check both orders after reopening the survey and verify that a skipped question never increments the counter.

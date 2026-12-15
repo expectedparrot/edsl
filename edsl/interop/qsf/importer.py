@@ -36,6 +36,7 @@ from .distinct_rounds import (
     compile_distinct_rounds, compile_display_rounds, compile_unseen_rounds,
 )
 from .drill_down import drill_down_question
+from .group_conditions import bind_positions, group_condition, valid_sources
 from .group_rank import GroupRankColumns, group_rank_question
 from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, numeric_rows
 from .matrix_entries import bind_entries, entry_choices, entry_visibility
@@ -2838,7 +2839,7 @@ class _Compiler:
 
     def visit(
         self, node, guard=None, uncertain=False, *, arm_guard=None, root_writers=None,
-        group_sources=None,
+        group_sources=None, position_tests=(),
     ):
         node = selected_single_child(node)
         if node.type == "randomizer":
@@ -2866,7 +2867,8 @@ class _Compiler:
                 else "Unresolved flow randomizer"
             )
         elif node.type == "branch":
-            self.visit_branch(node, guard, uncertain)
+            condition = next((expr for branch, expr in position_tests if branch is node), None)
+            self.visit_branch(node, guard, uncertain, condition)
             return
         elif node.type in ("block", "standard"):
             self.block(node, guard, uncertain, arm_guard, group_sources=group_sources)
@@ -2901,7 +2903,7 @@ class _Compiler:
         sources = {} if ordered else None
         for child in node.children:
             self.visit(
-                child, guard, uncertain, group_sources=sources,
+                child, guard, uncertain, group_sources=sources, position_tests=position_tests,
                 arm_guard=arm_guard if node.type == "group" else None,
             )
 
@@ -3037,8 +3039,10 @@ class _Compiler:
         self.allocation_gates.append((name, answer + " < 0"))
         return answer + " < " + seconds
 
-    def visit_branch(self, node, guard, uncertain):
-        if self.quotas and not uncertain and _uses_quota(node.branch_logic):
+    def visit_branch(self, node, guard, uncertain, position_test=None):
+        if position_test:
+            expr = position_test
+        elif self.quotas and not uncertain and _uses_quota(node.branch_logic):
             expr = self.quotas.branch(self, node, guard)
         else:
             expr = self.branch_condition(
@@ -3971,7 +3975,7 @@ class _Compiler:
             or str(node.raw["Count"]).strip() == str(node.randomizer.present)
         )
 
-    def full_draw_with_conditional_arms(self, node):
+    def full_draw_with_conditional_arms(self, node, positions=None):
         """A permutation visits every eligible child; each child keeps its own draws."""
         if (
             not self.plain_draw(node)
@@ -3982,20 +3986,23 @@ class _Compiler:
         ):
             return False
 
-        def movable(step):
+        def movable(step, group=None, *, top_level=False):
             if step.type == "end_survey":
                 return bool(_end_settings(self.source, step, quotas=bool(self.quotas)))
-            # Resolve each predicate against the state at entry to the *outer*
-            # shuffle. An answer from a sibling may not have been collected yet.
+            # Resolve at entry unless the controller precedes the branch
+            # within one group or its presence follows from the saved order.
             if step.type in ("branch", "group"):
                 allowed = {"Type", "FlowID", "Description", "Flow"}
                 if step.type == "branch":
                     allowed.add("BranchLogic")
-                    if not self.branch_condition(step.branch_logic):
+                    if not self.branch_condition(step.branch_logic) and not (
+                        group and group_condition(self, node, group, step, positions)
+                    ):
                         return False
                 if step.raw.keys() - allowed or not step.children:
                     return False
-                return all(movable(child) for child in step.children)
+                parent = step if top_level and step.type == "group" else None
+                return all(movable(child, parent) for child in step.children)
             if step.type == "randomizer" and len(step.children) > 1:
                 if step.randomizer.present == len(step.children):
                     return self.full_draw_with_conditional_arms(step)
@@ -4003,7 +4010,7 @@ class _Compiler:
                     return True
             return bool(block_arm_steps(step, self.blocks, self.allocation_scope, nested=True))
 
-        return all(movable(child) for child in node.children)
+        return all(movable(child, top_level=True) for child in node.children)
 
     def exhausts_eligible_branches(self, node):
         """A permutation of all arms restricts to a uniform permutation of the eligible arms."""
@@ -5436,6 +5443,7 @@ class _Compiler:
                 )
                 return False
             return self.shuffle_flow_blocks(node, guard, sample_size=policy.present)
+        positions = []
         if (
             len(node.children) >= 2
             and not uncertain
@@ -5445,13 +5453,14 @@ class _Compiler:
                     and (not guard or block_arm_steps(node, self.blocks, self.allocation_scope))
                 )
                 or self.exhausts_eligible_branches(node)
-                or self.full_draw_with_conditional_arms(node)
+                or self.full_draw_with_conditional_arms(node, positions)
             )
         ):
             # Plan a full permutation. A reached stop marker can end
             # execution before the remaining steps are served.
             return self.shuffle_flow_blocks(
-                node, guard, arm_guard=arm_guard if full_block_shuffle(node) else None
+                node, guard, arm_guard=arm_guard if full_block_shuffle(node) else None,
+                positions=positions,
             )
         if (
             not uncertain and not self.scripted and policy.evenly is False
@@ -5626,12 +5635,13 @@ class _Compiler:
 
     def shuffle_flow_blocks(
         self, node, guard, *, sample_size=None, visit_round=None, uniform_sample=None,
-        arm_guard=None,
+        arm_guard=None, positions=(),
     ):
         allocation = uniform_sample
         if sample_size and node.randomizer.evenly:
             allocation = self.allocate_at_entry(node, guard, sample_size=sample_size)
         blocks = {}
+        order, labels, tests = bind_positions(self, node, positions, guard)
         first_occurrence = len(self.occurrences)
         before = len(self.diagnostics)
         for index, child in enumerate(node.children):
@@ -5647,17 +5657,17 @@ class _Compiler:
             if visit_round:
                 visit_round(index)
             else:
-                self.visit(child, child_guard, arm_guard=arm_guard)
+                self.visit(child, child_guard, arm_guard=arm_guard, position_tests=tests)
             if sample_size and not allocation:
                 # A later predicate cannot assume an answer from an omitted block.
                 for _, _, _, rows, _, _ in self.occurrences[before_arm:]:
                     for qid in rows:
                         self.earlier_answers.pop(qid, None)
-            name = make_name("qsf_block", child.id, self.names)
+            name = labels.get(id(child)) or make_name("qsf_block", child.id, self.names)
             blocks[name] = [q.question_name for q in self.items[start:]]
         locations = self.occurrences[first_occurrence:]
         reviews = self.block_question_reviews(before, locations)
-        if reviews is None or not all(blocks.values()):
+        if reviews is None or not all(blocks.values()) or not valid_sources(self, positions, locations):
             self.unresolved_order(locations)
             self.report(
                 node.id,
@@ -5665,7 +5675,7 @@ class _Compiler:
                 "shuffled subtree contains unresolved or empty blocks",
             )
         else:
-            name = make_name("qsf_order", node.id, self.names)
+            name = order or make_name("qsf_order", node.id, self.names)
             self.order_occurrences[name] = locations
             plan = dict(
                 kind="block_order",

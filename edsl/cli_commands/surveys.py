@@ -1770,6 +1770,13 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         guides.append(_guide_command("shuffled-choice-labels"))
     if survey.question_order.get("block_order"):
         orders = survey.question_order["block_order"]
+        if any(
+            q.question_type == "compute"
+            and q.question_text.count("run.block_positions") >= 2
+            and (" < " in q.question_text or " > " in q.question_text)
+            for q in survey.questions
+        ):
+            guides.append(_guide_command("between-blocks"))
         if len(orders) > 1 and not allocations and all(
             not order.get("allowed_orders")
             and order.get("sample_size") in (None, len(order["blocks"]))

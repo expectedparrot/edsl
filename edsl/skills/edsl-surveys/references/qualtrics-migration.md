@@ -117,6 +117,8 @@ with a follow-up shown for Red, check A → Red → follow-up A and
 B → Blue → next common page. Also test changing from A to B with the
 old Red answer retained. Only the current arm should control visibility.
 
+Check each decision in `data.block_precedence` against both possible orders. The other group's slider must be required on every route. Submit zero, resume after the break and check that the graphic appears once. For an example built from scratch run `ep skills show edsl-surveys --reference references/between-blocks.md`.
+
 For shuffled `display_round` draws, group reservations by state ID and machine. Check that identical pools share a history and disjoint pools do not. Verify every `unreachable` alternative against its positive self-display condition. Reopen the attempt and confirm the same story appears without a second reservation. For a construction example run `ep skills show edsl-shared-state --reference references/interleaved-rounds.md`.
 
 For a flow branch testing whether a repeated message appeared, exercise each possible visit and the route that skips all copies. Verify that `Displayed` and `NotDisplayed` use all earlier message submissions after a refresh.
