@@ -18,6 +18,23 @@ Check the returned survey and Humanize settings separately. Match the
 slider thumb position to each ID, including after swapping rows. Historical
 labels require source evidence. Never add the test rows to the live import.
 
+### Read a field before and after a draw
+
+A respondent can arrive with a value for `arm` and later receive a random
+assignment to that field. For a new design, name the scenario reader
+`incoming_arm` and the allocation result `assigned_arm`. Route the opening
+page on the first value and use the second in all follow-ups. Test with
+opposite labels and with a missing input. Verify that the first page never
+changes when only the draw changes.
+
+For a QSF with display logic before a complete pick-one assignment, inspect
+`data.pre_draw_inputs` in the import receipt. Confirm the scenario column
+or the default blank value with the survey author. The `replaced_by` flow ID
+identifies the draw. Inside a branch, a comparison can use a score computed
+earlier on that path even if the score stays blank on other paths.
+For map-based scores, check `data.inactive_regions` and run
+`ep skills show edsl-surveys --reference references/image-regions.md`.
+
 For a multiple-choice `SubSet`, compare the exported count with
 `option_sample_size` in `ep surveys show`. Rehearse a selection and a draw
 that omits the option. See [sampled options](sampled-options.md).

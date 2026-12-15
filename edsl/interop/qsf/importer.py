@@ -45,7 +45,7 @@ from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order,
 from .matrix_entries import bind_entries, entry_choices, entry_visibility, matrix_default
 from .display_graphics import graphic_message
 from .treatment_prompts import treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
-from .heat_maps import heat_map, region_index
+from .heat_maps import heat_map, region_index, surplus_region_tests
 from .hot_spots import hot_spot
 from .loops import LOOP_PROMPTS, compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
 from .logic import (
@@ -520,6 +520,7 @@ class QSFImportResult:
     excluded_question_placements: list[dict] = field(default_factory=list)
     inactive_branch_sources: list[dict] = field(default_factory=list)
     inactive_choices: list[dict] = field(default_factory=list)
+    inactive_regions: list[dict] = field(default_factory=list)
     quotas: list[dict] = field(default_factory=list)
     default_completion_text: str | None = None
 
@@ -1004,7 +1005,13 @@ class _Compiler:
         self.pick_one_sources = {}
         self.inactive_branch_sources = []
         self.inactive_choices = []
+        self.inactive_regions = []
         self.closed_inventory = not self.scripted and _closed_question_inventory(parsed)
+        self.surplus_regions = (
+            surplus_region_tests(parsed.flow, self.raw)
+            if self.closed_inventory and any(q.get("QuestionType") == "HeatMap" for q in self.raw.values())
+            else {}
+        )
         self.scenario_list = None
         self.scenario_list_method = None
         self.field_windows = []
@@ -1445,6 +1452,7 @@ class _Compiler:
             ],
             inactive_branch_sources=self.inactive_branch_sources,
             inactive_choices=self.inactive_choices,
+            inactive_regions=self.inactive_regions,
             quotas=list(self.quotas.audit.values()) if self.quotas else [],
             default_completion_text=self.default_completion_text,
             browser_metadata=metadata,
@@ -2144,6 +2152,7 @@ class _Compiler:
     def branch_condition(self, logic, *, preceding=(), branch_id=None):
         inactive = set()
         absent = set()
+        regions = set()
 
         def compile_test(test):
             # Check the entire source flow, including later blocks and every
@@ -2153,6 +2162,17 @@ class _Compiler:
                 if qid and not self.question_placements[qid]:
                     inactive.add((qid, test["Operator"]))
                     return "False"
+                if id(test) in self.surplus_regions:
+                    source, index = self.surplus_regions[id(test)]
+                    earlier = self.earlier_answers.get(source)
+                    if (
+                        earlier and source not in self.duplicate_qids
+                        and self.question_placements[source] == self.referenced[source] == 1
+                        and len(earlier[1]) == 1 and earlier[1][0].question_type == "image_click"
+                        and len(earlier[1][0].data.get("regions", ())) == len(self.raw[source]["Regions"])
+                    ):
+                        regions.add((source, index))
+                        return "False"
                 choice = self.absent_choice(test)
                 if choice:
                     absent.add(choice)
@@ -2165,6 +2185,8 @@ class _Compiler:
             return "False"
         expr = constant_display_condition(logic, self.raw) or boolean_expression(logic, compile_test)
         if expr:
+            for qid, index in sorted(regions):
+                self.inactive_regions.append(dict(flow_id=branch_id, qid=qid, region_index=index))
             for qid, cid in sorted(absent):
                 self.inactive_choices.append(dict(flow_id=branch_id, qid=qid, choice_id=cid))
             for qid, operator in sorted(inactive):
@@ -2277,6 +2299,17 @@ class _Compiler:
                     field in self.recipient_fields or field == self.start_date_key
                 ):
                     return text_contains(test, self.fields[field][0], calendar=field == self.start_date_key)
+            if isinstance(field, str) and field in self.fields and test.get("Operator") in (
+                "LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual"
+            ):
+                name, domain = self.fields[field]
+                if (
+                    "" in domain and domain == self.guaranteed_field_domains.get(field)
+                    and self.branch_domains.get(name) and "" not in self.branch_domains[name]
+                ):
+                    # The empty value is possible only outside this branch.
+                    present = domain - {""}
+                    return field_predicate(test, {field: (name, present)}, {field: present})
             return field_predicate(
                 test,
                 self.fields,
@@ -3922,6 +3955,7 @@ class _Compiler:
         )
         copies = self.random_integer_copies(children)
         preserved = set()
+        incoming = self.before_draw_inputs(children, routing) if routing else {}
         ordered = iter(enumerate(children))
         for index, child in ordered:
             # A later date assignment could run after a midnight rollover.
@@ -4107,9 +4141,65 @@ class _Compiler:
                     or self.bind_routing_literals(child)
                 )
             ):
+                early = incoming.get(index, {})
+                if early:
+                    self.bind_recipient_fields(child, sorted(early))
+                    self.assignments[-1].update(kind="pre_draw_scenario_input", replaced_by=early)
+                    self.report(
+                        child.id, "EmbeddedData",
+                        "Display logic reads a field before its first random assignment. "
+                        "Check the incoming scenario value, which defaults to blank.",
+                    )
                 self.visit(child, root_writers=writers)
+                # Scope these readers to the earlier block. Even if the draw
+                # fails to compile, no later question may see a stale input.
+                for key in early:
+                    self.recipient_fields.discard(key)
+                    self.fields.pop(key, None)
+                    self.positioned_fields.pop(key, None)
             if not self.scripted:
                 writers.subtract(recipient_inputs(child))
+
+    def before_draw_inputs(self, children, routing):
+        """Find ordinary display tests before a complete root treatment assignment."""
+        if not self.closed_inventory or not any(c.type == "randomizer" for c in children):
+            return {}
+        incoming = {}
+        reads = defaultdict(set)
+        for index, node in enumerate(children):
+            if node.type in ("block", "standard") and node.block_id in self.blocks:
+                for element in self.blocks[node.block_id].elements:
+                    raw = self.raw.get(element.question_id, {})
+                    logic = raw.get("DisplayLogic")
+                    if not isinstance(logic, dict) or raw.get("InPageDisplayLogic"):
+                        continue
+                    for group in logic.values():
+                        if not isinstance(group, dict):
+                            continue
+                        for term in group.values():
+                            if (
+                                isinstance(term, dict) and term.get("LogicType") == "EmbeddedField"
+                                and isinstance(key := term.get("LeftOperand"), str)
+                                and key in routing and key not in self.fields
+                                and term.get("Operator") in ("EqualTo", "NotEqualTo", "Empty", "NotEmpty")
+                            ):
+                                reads[key].add(index)
+            elif reads and node.type == "randomizer" and node.id:
+                keys = self.complete_draw_fields(node) & reads.keys()
+                if not keys:
+                    continue
+                # All declarations must belong to this draw. Apply the same
+                # reserved-name and external-writer checks as contact inputs.
+                outside = replace(
+                    self.source.flow,
+                    children=[c for c in self.source.flow.children if c is not node],
+                )
+                for key in contact_fields(outside, keys):
+                    if self.writer_spellings[key.casefold()] != len(node.children):
+                        continue
+                    for position in reads[key]:
+                        incoming.setdefault(position, {})[key] = node.id
+        return incoming
 
     def ordered_panel_inputs(self, children, inputs):
         """Find direct copies and branch reads before an unconditional replacement."""
@@ -5332,6 +5422,10 @@ class _Compiler:
             if calculations and field in calculations:
                 expression, domain = calculations[field]
             if marker:
+                if branch_id and not shuffled_in and field not in expressions:
+                    # While visiting this branch the marker is true. Its
+                    # fallback belongs to the join, never to this path.
+                    self.branch_domains[name] = domain.copy()
                 prior, old_values = self.fields.get(field, (None, {""}))
                 fallback = f"{prior}.answer" if prior else "''"
                 expression += f" if {marker} is defined and {marker}.answer == 'taken' else {fallback}"

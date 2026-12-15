@@ -193,6 +193,10 @@ def compile_calculations(compiler, values, outputs, *, integers_only=False):
             domain = compiler.score_domains[name]
         elif not domain or compiler.guaranteed_field_domains.get(key) != domain:
             return None
+        # Within a taken branch an earlier write may have a blank
+        # fallback only on the other path. Keep outer/sibling reads optional.
+        if "" in domain and compiler.branch_domains.get(name) and "" not in compiler.branch_domains[name]:
+            domain = domain - {""}
         if any(v and not _NUMBER.fullmatch(v) for v in domain):
             return None
         inputs[key] = name

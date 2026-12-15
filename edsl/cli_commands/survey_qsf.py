@@ -271,6 +271,7 @@ def import_qsf_command(
         "inactive_display_sources": report.inactive_display_sources,
         "excluded_question_placements": report.excluded_question_placements,
         "inactive_choices": report.inactive_choices,
+        "inactive_regions": report.inactive_regions,
         "slider_alternatives": report.slider_alternatives,
         "block_question_reviews": [
             {"flow_id": a["flow_id"], "question_reviews": a["question_reviews"]}
@@ -326,6 +327,9 @@ def import_qsf_command(
             if a.get("kind") == "numeric_recipient_input"
             for key, name in a["fields"].items()
         },
+        "pre_draw_inputs": [
+            a for a in report.assignments if a.get("kind") == "pre_draw_scenario_input"
+        ],
         "contact_inputs": {
             key: name for a in report.assignments
             if a.get("kind") == "contact_scenario_input"
@@ -555,6 +559,7 @@ def import_qsf_command(
         "inactive_display_sources": report.inactive_display_sources,
         "excluded_question_placements": report.excluded_question_placements,
         "inactive_choices": report.inactive_choices,
+        "inactive_regions": report.inactive_regions,
         "slider_alternatives": report.slider_alternatives,
         "response_quality_fields": report.response_quality_fields,
         "after_end_flow_ids": report.after_end_flow_ids,

@@ -43,6 +43,50 @@ def region_index(test, qid, count):
     return None
 
 
+def surplus_region_tests(root, questions):
+    """Find trailing tests in a complete zero-based series of region branches.
+
+    A single unknown locator could be a corrupted reference. Only recognize
+    surplus slots when the source explicitly enumerates every polygon first.
+    The caller must still verify a unique, submitted native image question.
+    """
+    if root.type != "root":
+        return {}
+    found = {}
+    source, next_index = None, 0
+    for node in root.children:
+        logic = node.branch_logic if node.type == "branch" else None
+        group = logic.get("0") if isinstance(logic, dict) else None
+        test = group.get("0") if isinstance(group, dict) else None
+        qid = test.get("QuestionID") if isinstance(test, dict) else None
+        if not isinstance(qid, str) or logic != {
+            "Type": "BooleanExpression", "0": {"Type": "If", "0": test}
+        } or "Conjuction" in test or "Conjunction" in test:
+            source = None
+            continue
+        raw = questions.get(qid, {})
+        regions = raw.get("Regions")
+        if (
+            raw.get("QuestionType") != "HeatMap" or raw.get("Selector") != "Image"
+            or not isinstance(regions, list) or not regions
+            or any(not isinstance(r, dict) or r.keys() - {
+                "Type", "Description", "Shapes", "Width", "Height", "X", "Y",
+            } for r in regions)
+            or raw.get("DynamicChoices") or raw.get("DynamicChoicesData")
+        ):
+            source = None
+            continue
+        if region_index(test, qid, 1) == 0:
+            source, next_index = qid, 1
+        elif source == qid and region_index(test, qid, next_index + 1) == next_index:
+            if next_index >= len(regions):
+                found[id(test)] = qid, next_index
+            next_index += 1
+        else:
+            source = None
+    return found
+
+
 def _region_groups(validation, qid, count):
     if validation.get("Type") in (None, "None"):
         return []

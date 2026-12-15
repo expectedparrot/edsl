@@ -1381,8 +1381,13 @@ outputs. Importing its surrounding survey never calls the service.
 Suppose only eligible participants draw a version from 1 through 2.
 A Heat Map can require all configured clicks or a hit in any or every
 listed region. The importer maps a single `ClickedIn` clause with a
-consistent And or Or join. A reference to a missing region or a mixed
-expression needs review. For a branch or display rule, submit the image
+consistent And or Or join. In validation, a reference to a missing region
+or a mixed expression needs review. In the root flow, consecutive
+`ClickedIn` branches sometimes enumerate every polygon starting at zero
+and continue past the end. After a unique submitted map, a test for a
+surplus slot is false. Inspect the flow ID, QID and zero-based index in
+`report.inactive_regions`. Gaps, isolated invalid indices and incomplete
+maps still require review. For a branch or display rule, submit the image
 before evaluating the next page. Check both sides of each boundary.
 Run `ep skills show edsl-surveys --reference references/image-regions.md`
 for a working example. Coopr checks the original polygons on submission

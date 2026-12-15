@@ -57,3 +57,14 @@ two clicks. The answer preserves the order of the coordinates.
 For Qualtrics imports, check the source raster version, region order,
 click limits and saved predicates. Rehearse clicks inside each region
 and in the gaps. Inspect missing region references in the report.
+
+For a scoring brief, give each polygon a flag initialized to zero. Set it
+to one when `pick.region_condition(index)` matches. Sum the flags after the
+last test. Click the same polygon twice to verify it earns one point, then
+click two separate polygons. A guard on a later score must use the value
+computed on that path. Check the skipped path separately.
+
+In a QSF report, `inactive_regions` lists extra branch tests beyond the
+last available polygon in a complete zero-based sequence. They award no
+points. Check the source image and region definitions with the author.
+A missing region in required click validation still needs review.
