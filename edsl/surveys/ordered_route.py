@@ -17,6 +17,7 @@ A rule that reads an answer not given yet doesn't fire. Any other error in a
 rule is raised, as in the survey's own navigation, unless ``strict=False``.
 """
 
+from functools import cached_property
 from typing import Any, Iterable, Optional
 
 from .base import EndOfSurvey
@@ -184,12 +185,14 @@ class RespondentSequence:
 
         unselected = list(unselected or ())
         names = survey.question_names
-        unknown = [name for name in unselected if name not in names]
+        known = set(names)
+        omitted = set(unselected)
+        unknown = [name for name in unselected if name not in known]
         if unknown:
             raise SurveyError(f"unselected names unknown questions: {unknown}.")
         if order is not None:
-            asked = [name for name in order if name not in unselected]
-            expected = [name for name in names if name not in unselected]
+            asked = [name for name in order if name not in omitted]
+            expected = [name for name in names if name not in omitted]
             if sorted(asked) != sorted(expected):
                 raise SurveyError(
                     "order must list every question once, in the order this "
@@ -277,11 +280,9 @@ class RespondentSequence:
         env = self.route._env(answers)
         return self.route._settle(self.route.position[name_or_none], env)
 
-    def next_page(self, current_group, answers, include_instructions=True):
-        """The next page, as ``Survey.next_group`` returns it."""
-        from .exceptions import SurveyError
-
-        answers = answers or {}
+    @cached_property
+    def _page_layout(self):
+        """Group membership belongs to the saved order and never reads answers."""
         survey = self.survey
         groups = survey.question_groups
         indices = survey.question_page_indices(self.route.order)
@@ -291,14 +292,33 @@ class RespondentSequence:
         }
         group_of = {n: group for group, page in members.items() for n in page}
 
+        return members, group_of
+
+    def next_page(
+        self, current_group, answers, include_instructions=True, *, current_group_reached=False
+    ):
+        """Return the next page in this attempt's order.
+
+        A forward walk can set current_group_reached when this sequence
+        just returned that page with the same answers. For a single question
+        that establishes the last reachable item without replaying the prefix.
+        An arbitrary resume or a change of answers needs the ordinary check.
+        """
+        from .exceptions import SurveyError
+
+        answers = answers or {}
+        members, group_of = self._page_layout
         if current_group is None:
             start = 0
             target = self.route.first(answers)
         else:
-            if current_group not in groups:
+            if current_group not in members:
                 raise SurveyError(f"Group name {current_group!r} not found in survey.")
             page = members[current_group]
-            reached = [n for n in page if self.route.reaches(n, answers)]
+            reached = (
+                page if current_group_reached and len(page) == 1
+                else [n for n in page if self.route.reaches(n, answers)]
+            )
             last = reached[-1] if reached else (page[-1] if page else None)
             if last is None:
                 start, target = 0, self.route.first(answers)

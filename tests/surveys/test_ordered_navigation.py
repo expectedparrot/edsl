@@ -319,3 +319,48 @@ def test_group_preview_waits_for_current_page_before_testing_later_rules(monkeyp
     assert not calls
     page = survey.next_group("first", {"gate": "skip"}, order=order)
     assert calls and page["question_names"] == ["end"]
+
+
+def test_reused_sequence_only_reuses_layout_and_respects_edited_answers(monkeypatch):
+    from edsl.surveys.ordered_route import RespondentSequence
+
+    survey = Survey([q("intro"), q("omitted"), q("follow"), q("end")])
+    for name in survey.question_names:
+        survey.add_question_group(name, name, name + "_page")
+    survey.add_skip_rule("follow", "{{ intro.answer }} == 'skip'")
+    survey.add_stop_rule("follow", "{{ follow.answer }} == 'stop'")
+    sequence = RespondentSequence(survey, ["intro", "follow", "end"], ["omitted"])
+    calls = []
+    reaches = sequence.route.reaches
+
+    def track(name, answers):
+        calls.append(name)
+        return reaches(name, answers)
+
+    monkeypatch.setattr(sequence.route, "reaches", track)
+    answers = {"intro": "ask", "follow": "stop"}
+    first = sequence.next_page(None, answers)
+    follow = sequence.next_page(first["group_name"], answers, current_group_reached=True)
+    assert follow["question_names"] == ["follow"]
+    assert sequence.next_page(follow["group_name"], answers, current_group_reached=True)["is_end"]
+    assert not calls
+    # The old page is no longer reachable after Back. Its stop rule cannot fire.
+    answers["intro"] = "skip"
+    assert sequence.next_page("follow_page", answers)["question_names"] == ["end"]
+    assert calls == ["follow"]
+    assert sequence.next_page("intro_page", answers)["question_names"] == ["end"]
+
+
+def test_known_group_still_checks_multi_item_pages():
+    from edsl.surveys.ordered_route import RespondentSequence
+
+    survey = Survey([q("first"), q("hidden"), q("last")])
+    survey.add_question_group("first", "hidden", "start")
+    survey.add_question_group("last", "last", "finish")
+    survey.add_skip_rule("hidden", "True")
+    survey.add_stop_rule("hidden", "{{ hidden.answer }} == 'stop'")
+    sequence = RespondentSequence(survey, survey.question_names)
+    answers = {"hidden": "stop"}
+    page = sequence.next_page(None, answers)
+    assert page["question_names"] == ["first"]
+    assert sequence.next_page("start", answers, current_group_reached=True)["question_names"] == ["last"]
