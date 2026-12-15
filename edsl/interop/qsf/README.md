@@ -57,6 +57,16 @@ branch makes no reservation. A trailing field with `fields_after_blocks`
 must be computed after its page. Check the final value on both routes,
 including when a later sibling is skipped.
 
+When a declaration combines a literal default with unrelated recipient
+columns, the literal still takes effect at that location. A balanced group
+can replace it later. A group that is skipped keeps the earlier value.
+Read `data.allocations[].fields` for the resulting field questions and
+`data.recipient_inputs` for scenario keys. A Recipient entry named
+`group = 1` with no Value reads the whole key `scenario["group = 1"]`.
+It does not set `group` to `1`. To assign a value, use a Custom field
+with separate Field and Value entries. Check that labels differing only
+in case have been resolved before import.
+
 Rehearse the inner and outer orders independently. To build moving pages
 with a fixed ending, run `ep skills show edsl-surveys --reference references/fixed-section-endings.md`.
 When a quiz allows retries, try skipping a retry after entering a value in

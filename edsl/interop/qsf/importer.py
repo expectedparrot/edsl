@@ -4880,7 +4880,7 @@ class _Compiler:
                 if child.type in ("standard", "block"):
                     continue
                 try:
-                    row = literal_field_row(child, scenario_rows=False)
+                    row = literal_field_row(child, scenario_rows=False, allow_recipient=True)
                 except ValueError:
                     return None
                 if not row or not self.supports_positioned_literal(child):
@@ -4889,6 +4889,29 @@ class _Compiler:
         if any(self.writer_spellings[k.casefold()] != self.writers[k] for k in counts):
             return None
         return counts
+
+    def independent_default_inputs(self, node, literals):
+        """Keep a root default when adjacent contact columns are independent.
+
+        Quality and numeric inputs are split out later, when their use in
+        routing is known. They cannot overwrite any of these defaults.
+        """
+        remaining = len(node.raw["EmbeddedData"]) - len(literals)
+        if not remaining:
+            return True
+        for field in node.raw["EmbeddedData"]:
+            key = field.get("Field")
+            if field.get("Type") != "Recipient":
+                continue
+            if (
+                not isinstance(key, str) or not key or field.get("Value") is not None
+                or field.get("VariableType") not in (None, "String", "Nominal", "Scale")
+                or field.get("DataVisibility") or field.get("AnalyzeText") not in (None, False)
+                or self.writer_spellings[key.casefold()] != 1
+            ):
+                return False
+            remaining -= 1
+        return remaining == 0
 
     def stratified_draw_fields(self, root):
         """Version pick-one writes after an earlier draw, literal or full shuffle."""
@@ -4901,7 +4924,7 @@ class _Compiler:
             values = initial_literals(child)
             if (
                 values and self.supports_positioned_literal(child)
-                and len(values) == len(child.raw["EmbeddedData"])
+                and self.independent_default_inputs(child, values)
                 and not prior.intersection(values)
             ):
                 defaults.append(set(values))

@@ -723,6 +723,16 @@ def write_expression(value):
     )
 
 
+def arm_recipient_label(name):
+    """A label is a literal scenario key, even when it looks like a write."""
+    label, sep, suffix = name.partition(" = ")
+    return (
+        recipient_label(label)
+        and label not in {"agent", "scenario", "model", "shared_state"}
+        and (not sep or _computed_key(suffix))
+    )
+
+
 def literal_field_row(child, scenario_rows, *, sources=None, allow_recipient=False, allow_markup=False):
     if child.type != "embedded_data" or child.children or child.raw.get("BranchLogic"):
         raise ValueError("arm contains additional flow")
@@ -737,9 +747,7 @@ def literal_field_row(child, scenario_rows, *, sources=None, allow_recipient=Fal
         if (
             name in recipients
             and field.get("Type") == "Recipient"
-            and name.isidentifier()
-            and not name.startswith("_")
-            and name not in {"agent", "scenario", "model", "shared_state"}
+            and arm_recipient_label(name)
         ):
             # A declaration without a value keeps the incoming scenario field.
             row[name] = None

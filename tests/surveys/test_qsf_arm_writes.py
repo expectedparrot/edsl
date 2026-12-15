@@ -239,3 +239,99 @@ def test_uniform_draw_with_common_condition_writes_after_selected_pages():
             assert code == ("01", "02")[arm]
             assert answers[("control", "treatment")[arm]] == "ok"
             assert answers.get(("treatment", "control")[arm]) is None
+
+
+@pytest.mark.parametrize("trailing", [False, True])
+def test_mixed_declaration_preserves_default_across_group_and_skip(tmp_path, trailing):
+    from edsl import Scenario
+    from tests.surveys.test_qsf_stratified_allocation import field_and_block_source, run
+
+    data, groups = field_and_block_source(False)
+    elements = data["SurveyElements"]
+    initial = write("initial", code="00")
+    initial["EmbeddedData"].extend([
+        dict(Type="Recipient", Field="visitor", VariableType="String"),
+        dict(Type="Recipient", Field="Q_RecaptchaScore", VariableType="Scale"),
+    ])
+    elements[-1]["Payload"]["Flow"].insert(0, initial)
+    elements[0]["Payload"]["QuestionText"] = "Hello ${e://Field/visitor}"
+    elements[3]["Payload"]["QuestionText"] = "After ${e://Field/code}"
+    for group in groups:
+        if trailing:
+            group["Flow"].reverse()
+
+    report = import_qsf(data, allocation_scope=str(tmp_path))
+    assert not any(d.feature in {"Randomizer", "BranchLogic", "PipedText"} for d in report.diagnostics)
+    initial, pick = [a for a in report.assignments if "code" in a.get("fields", {})]
+    assert pick["fields_after_blocks"] is trailing
+    survey = Survey.from_dict(report.survey.to_dict())
+    rows = run(survey.by(Scenario({"code": "wrong", "visitor": "001"})), [
+        ("A", "Woman", ""), ("B", "Woman", ""), ("C", "Man", "")
+    ])
+    assert len(rows) == 3
+    assert {r.answer.get(pick["question"]) for r in rows} == {"0", "1", None}
+    for row in rows:
+        values = row.answer
+        arm = values.get(pick["question"])
+        assert (arm is None) == (values["gender"] == "Man")
+        assert values[initial["fields"]["code"]] == "00"
+        saved = {None: "00", "0": "01", "1": "02"}[arm]
+        assert values[pick["fields"]["code"]] == saved
+        context = {name: {"answer": value} for name, value in values.items()}
+        assert survey["end"].render(context).question_text == f"After {saved}"
+        assert survey["gender"].render(context).question_text == "Hello 001"
+        for i, page in enumerate(("control", "treatment")):
+            assert (values.get(page) == "ok") == (arm == str(i))
+            if arm == str(i):
+                expected = "00" if trailing else saved
+                assert survey[page].render(context).question_text == f"Code {expected}"
+
+
+@pytest.mark.parametrize("bad", [
+    dict(Field="CODE"), dict(Field="visitor", FlowOnly=True),
+    dict(Field="visitor", DataVisibility={"Private": True}),
+    dict(Field="visitor", VariableType="Other"),
+])
+def test_mixed_default_does_not_approve_ambiguous_or_hidden_declarations(bad):
+    from tests.surveys.test_qsf_stratified_allocation import field_and_block_source
+
+    data, _ = field_and_block_source(False)
+    initial = write("initial", code="00")
+    initial["EmbeddedData"].append(dict(Type="Recipient", **bad))
+    data["SurveyElements"][-1]["Payload"]["Flow"].insert(0, initial)
+    report = import_qsf(data, allocation_scope="study")
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)
+    assert not report.survey._state_before_writes
+
+
+def test_recipient_labels_are_lookup_keys_not_expressions(tmp_path):
+    from edsl import Scenario
+    from tests.surveys.test_qsf_stratified_allocation import field_and_block_source, run
+
+    data, groups = field_and_block_source(False)
+    keys = ["original group", "condition = 1", "condition = AI_Only"]
+    for group in groups:
+        group["Flow"][0]["EmbeddedData"].extend(
+            dict(Type="Recipient", Field=key) for key in keys
+        )
+    report = import_qsf(data, allocation_scope=str(tmp_path))
+    assert not report.diagnostics
+    pick, = [a for a in report.assignments if a.get("kind") == "balanced_allocation"]
+    assert "condition" not in pick["fields"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    scenario = Scenario({"original group": "002", "condition": "other", "condition = 1": "003"})
+    rows = run(survey.by(scenario), [("A", "Woman", ""), ("B", "Man", "")])
+    assert len(rows) == 2
+    for row in rows:
+        assert [row.answer[pick["fields"][k]] for k in keys] == ["002", "003", ""]
+
+
+@pytest.mark.parametrize("key", ["x = ", "Q_flag", "agent", "_private", "x = {{ answer }}", "x = 1 = 2"])
+def test_invalid_recipient_label_keeps_draw_unresolved(key):
+    from tests.surveys.test_qsf_stratified_allocation import field_and_block_source
+
+    data, groups = field_and_block_source(False)
+    groups[0]["Flow"][0]["EmbeddedData"].append(dict(Type="Recipient", Field=key))
+    report = import_qsf(data, allocation_scope="study")
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)
+    assert not report.survey._state_before_writes

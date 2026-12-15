@@ -909,6 +909,24 @@ def test_numeric_recipient_inputs_visible_in_cli(tmp_path):
     assert envelope["data"]["numeric_recipient_inputs"] == {"visits": "qsf_visits"}
 
 
+def test_balanced_group_retains_exact_recipient_keys_and_recommends_field_guide(tmp_path):
+    from tests.surveys.test_qsf_stratified_allocation import field_and_block_source
+
+    data, arms = field_and_block_source(False)
+    for arm in arms:
+        arm["Flow"][0]["EmbeddedData"].append(dict(Type="Recipient", Field="group = 1"))
+    src = tmp_path / "groups.qsf"
+    src.write_text(json.dumps(data))
+    result, reply = invoke(src, tmp_path / "groups.ep", "--strict", "--allocation-scope", "study")
+    assert result.exit_code == 0, result.output
+    receipt = reply["data"]
+    allocation, = receipt["allocations"]
+    assert not allocation["fields_after_blocks"]
+    assert "group = 1" in allocation["fields"] and "group" not in allocation["fields"]
+    assert "group = 1" in receipt["recipient_inputs"]
+    assert any(g.endswith("/assigned-block-fields.md") for g in receipt["randomization_guides"])
+
+
 def test_uniform_group_export_reports_one_index_for_pages_and_trailing_writes(tmp_path):
     from tests.surveys.test_qsf_stratified_allocation import field_and_block_source
 

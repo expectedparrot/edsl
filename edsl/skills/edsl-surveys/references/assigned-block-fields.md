@@ -74,3 +74,19 @@ such as a Boolean or numeric string ends the attempt at the reader. Look in
 index (`question`), arm membership and field readers. A trailing write
 (`fields_after_blocks`) cannot be used by a prompt inside its own block.
 An unassigned recipient declaration preserves the incoming scenario value.
+
+## Check a balanced draw
+
+Use `data.allocations` for a balanced group. Match the chosen index to both
+its page list and its `fields` mapping. A root declaration can include an
+initial code alongside visitor inputs. Try an initial code of `00` and two
+groups that set `01` and `02`. An eligible person sees one group. A skipped
+person keeps `00` and consumes no reservation. With `fields_after_blocks`
+enabled, the group sees `00` and the follow-up sees the chosen code. Reload
+each page and check that the shared count changes only once per eligible
+person.
+
+Use the exact labels from `data.recipient_inputs` as scenario keys. A
+recipient column named `condition = 1` is read with
+`scenario["condition = 1"]`. If the brief calls for setting `condition`,
+save the assigned code explicitly. Keep codes with leading zeros as text.

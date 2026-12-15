@@ -653,8 +653,13 @@ def import_qsf_command(
         command = _guide_command("live-loop-rows")
         if command not in guides:
             guides.append(command)
-    if summary["uniform_block_assignments"] or summary["numeric_recipient_inputs"]:
-        guides.append(_guide_command("assigned-block-fields"))
+    if (
+        summary["uniform_block_assignments"] or summary["numeric_recipient_inputs"]
+        or any("fields_after_blocks" in allocation for allocation in summary["allocations"])
+    ):
+        command = _guide_command("assigned-block-fields")
+        if command not in guides:
+            guides.append(command)
     slots = "ep skills show edsl-surveys --reference references/page-slots.md"
     if summary["placement_shuffles"] and slots not in guides:
         guides.append(slots)

@@ -699,6 +699,20 @@ offers.add_rule("standard", "True", "end")
 
 `QuestionRandom` generates a number from zero up to (but excluding) one without calling a model. Inspect `answer.offer_draw` to reconstruct the assignment. Branch expressions also accept `random()`, but each evaluation draws again. Use a named draw for routing that needs to be auditable. A 25% probability allows uneven realized counts. For a fixed count or an assignment that must stay the same across models, use a schedule.
 
+## Preserve a default when a group is skipped
+
+Give each respondent an initial code such as `00`. When eligible, reserve
+one group with the shared allocator. Use the same reservation for both
+page selection and the code written by the chosen group. If the group
+sets its code after the page, the questions on that page still see `00`.
+An ineligible respondent keeps `00` throughout and consumes no reservation.
+
+For a QSF import, check `data.allocations[].fields_after_blocks`. Use the
+literal keys in `data.recipient_inputs` for scenario columns, even when a
+key resembles an assignment. For worked examples, run
+`ep skills show edsl-surveys --reference references/assigned-block-fields.md`
+and `ep skills show edsl-shared-state --reference references/balanced-arms.md`.
+
 ## Shuffle field assignments before a conditional draw
 
 Suppose A sets delivery to standard and disables an upgrade. B enables the upgrade and leaves delivery alone. Shuffle both assignments. Only respondents eligible for an upgrade draw between free and express delivery.
