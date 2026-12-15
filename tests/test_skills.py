@@ -1345,3 +1345,24 @@ def test_eligible_arm_or_sample_is_not_a_conditional_page_shuffle(brief):
     from edsl.skills.randomization import guides_for_brief
 
     assert "conditional-arm-shuffles" not in {g["design"] for g in guides_for_brief(brief)}
+
+
+def test_budget_label_guide_builds_and_rehearses_allocations(tmp_path):
+    import re
+    import runpy
+    import shlex
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    guide = "ep skills show edsl-surveys --reference references/budget-labels.md"
+    reply = runner.invoke(app, guide.split()[1:])
+    assert reply.exit_code == 0, reply.output
+    content = json.loads(reply.output)["data"]["files"][0]["content"]
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        for command in re.findall(r"^ep surveys .*", content, re.MULTILINE):
+            reply = runner.invoke(app, shlex.split(command)[1:])
+            assert reply.exit_code == 0, reply.output
+        assert json.loads(reply.output)["data"]["budget_label_guide"] == guide
+        check, = re.findall(r"```python\n(.*?)\n```", content, re.S)
+        Path("check.py").write_text(check)
+        runpy.run_path("check.py")

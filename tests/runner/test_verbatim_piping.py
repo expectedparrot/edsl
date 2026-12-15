@@ -133,3 +133,24 @@ def test_verbatim_choice_survives_preparation_and_prompt_render(tmp_path, subjec
     assert saved.select("answer.review").to_list() == [subject]
     assert saved.select("question_options.review_question_options").to_list() == [[subject, "Other at Pine"]]
     assert "EDSL_QUOTE_" not in json.dumps(saved.to_dict(), default=str)
+
+
+def test_budget_prompt_preserves_repeated_verbatim_labels_and_stores_keys():
+    from edsl import QuestionBudget
+
+    literal = "{{ shop }} **literal**"
+    survey = Survey([
+        QuestionFreeText(question_name="name_it", question_text="Name it."),
+        QuestionBudget("split", "Split 100 at {{ shop }}.", ["a", "b"], 100,
+                       option_labels=dict.fromkeys(["a", "b"], "{{ name_it.answer | verbatim }}")),
+    ])
+
+    def respond(user_prompt, system_prompt, files_list):
+        return literal if user_prompt.startswith("Name it.") else "[10,90]"
+
+    results = survey.by(Scenario({"shop": "Pine"})).by(Model("test", func=respond)).run(
+        disable_remote_inference=True, disable_remote_cache=True, cache=False, stop_on_exception=True,
+    )
+    prompt = str(results.select("prompt.split_user_prompt").to_list()[0])
+    assert "0: " + literal in prompt and "1: " + literal in prompt
+    assert results[0].answer["split"] == [{"a": 10}, {"b": 90}]

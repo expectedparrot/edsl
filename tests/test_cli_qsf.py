@@ -1035,3 +1035,19 @@ def test_conditional_arm_guide_survives_qsf_reopening(tmp_path, balanced):
     assert shown.exit_code == 0, shown.output
     for summary in (reply["data"], json.loads(shown.output)["data"]):
         assert any(g.endswith("/conditional-arm-shuffles.md") for g in summary["randomization_guides"])
+
+
+def test_budget_label_keys_and_guide_survive_reopening(tmp_path):
+    from tests.surveys.test_qsf_budget_labels import source
+
+    path = tmp_path / "budget.qsf"
+    path.write_text(json.dumps(source()))
+    dest = tmp_path / "budget.ep"
+    result, reply = invoke(path, dest)
+    assert result.exit_code == 0, result.output
+    assert reply["data"]["choice_keys"][0]["keys"] == {"9": "choice_9", "2": "choice_2"}
+    shown = CliRunner().invoke(app, ["surveys", "show", str(dest)])
+    assert shown.exit_code == 0, shown.output
+    for data in (reply["data"], json.loads(shown.output)["data"]):
+        assert data["labelled_budgets"] == ["allocate"]
+        assert data["budget_label_guide"].endswith("/budget-labels.md")

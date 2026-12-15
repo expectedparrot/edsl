@@ -96,6 +96,18 @@ before playing it separately. A slider that carries **all** choices
 uses the source labels independently of the respondent's selections.
 Its `carried_slider_rows` mapping identifies the inherited rows.
 
+### Divide a fixed total between earlier answers
+
+To split 100 points between two projects named on earlier pages, use a
+`QuestionBudget` with `budget_sum=100` and stable `question_options` such as
+`["first", "second"]`. Supply one display label per key through `option_labels`.
+Use `verbatim` for respondent text. Equal or empty labels keep separate
+amounts. Any `remainder_option` must name a key.
+
+Run `ep skills show edsl-surveys --reference references/budget-labels.md`
+to build the survey and test it with repeated names, literal braces and
+a total below 100.
+
 ### Allocate a separate total for each row or column
 
 Suppose respondents divide five workdays between Home and Office for

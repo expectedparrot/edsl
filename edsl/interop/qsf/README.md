@@ -1406,6 +1406,14 @@ the choice order, marks optional budgets in the Humanize settings and retains
 percentage units in the prompt. A positive lower bound or a cap below the
 total can exclude otherwise valid allocations and still requires review.
 
+A fixed-total text-entry budget can label its options with answers from
+earlier pages, including fields of a text-entry form. Each label renders
+literally. Each amount stays tied to `choice_<id>` in source order. Inspect
+`data.choice_keys` for the crosswalk and `data.labelled_budgets` for the
+question names. Unsupported references, dynamic choice sets and draws
+still require review. Rehearse repeated and empty names with
+`ep skills show edsl-surveys --reference references/budget-labels.md`.
+
 ### Text boxes on Likert rows
 
 For a table with single-answer, dropdown or multiple-answer rows, a row

@@ -1,7 +1,7 @@
 {{question_text}}
 The options are 
 {% for option in question_options %}
-{{ loop.index0 }}: {{option}}
+{{ loop.index0 }}: {{ option_labels[option] if option_labels is defined and option_labels else option }}
 {% endfor %}                       
 Allocate your budget of {{budget_sum}} among the options. 
 

@@ -311,3 +311,20 @@ def test_QuestionBudget_extras():
     #     range(len(q.question_options))
     # )
     # # form elements
+
+
+@pytest.mark.parametrize("labels", [
+    {"a": "A"}, {"a": "A", "b": 1}, {"a": "A", "b": "B", "c": "C"}, ["a", "b"],
+])
+def test_budget_labels_require_complete_keyed_text(labels):
+    with pytest.raises(QuestionValueError, match="option_labels"):
+        QuestionBudget("budget", "Split", ["a", "b"], 100, option_labels=labels)
+
+
+def test_budget_labels_are_optional_and_literal_in_html():
+    assert "option_labels" not in QuestionBudget(**valid_question).to_dict()
+    budget = QuestionBudget("budget", "Split", ["a", "b"], 100,
+                            option_labels={"a": "<b>X</b>", "b": "<b>X</b>"})
+    html = budget.question_html_content
+    assert html.count("&lt;b&gt;X&lt;/b&gt;") == 2
+    assert 'name="budget[a]"' in html and 'name="budget[b]"' in html

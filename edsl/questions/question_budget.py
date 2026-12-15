@@ -505,6 +505,11 @@ class QuestionBudget(QuestionBase):
     response_validator_class = BudgetResponseValidator
 
     @property
+    def option_labels(self) -> dict[str, str] | None:
+        """Display text indexed by stable budget keys, in any language."""
+        return getattr(self, "_option_labels", None)
+
+    @property
     def remainder_option(self) -> Optional[str]:
         """Option that receives a valid unallocated budget residual."""
         return getattr(self, "_remainder_option", None)
@@ -527,6 +532,7 @@ class QuestionBudget(QuestionBase):
         answering_instructions: Optional[str] = None,
         permissive: bool = False,
         remainder_option: Optional[str] = None,
+        option_labels: dict[str, str] | None = None,
     ):
         """
         Initialize a new budget allocation question.
@@ -535,6 +541,8 @@ class QuestionBudget(QuestionBase):
             question_name: Identifier for the question, used in results and templates
             question_text: The actual text of the question to be asked
             question_options: The options for allocation of the budget sum
+            option_labels: Optional display text for every fixed option key.
+                Labels may repeat. Answers and remainder_option use the keys.
             budget_sum: The total amount of the budget to be allocated
             include_comment: Whether to allow comments with the answer
             question_presentation: Optional custom presentation template
@@ -557,6 +565,19 @@ class QuestionBudget(QuestionBase):
         self.question_name = question_name
         self.question_text = question_text
         self.question_options = question_options
+        if option_labels is not None:
+            from .exceptions import QuestionValueError
+
+            if (
+                not isinstance(option_labels, dict)
+                or not isinstance(question_options, list)
+                or not all(isinstance(key, str) and key.strip() and "{" not in key
+                           and "}" not in key for key in question_options)
+                or set(option_labels) != set(question_options)
+                or not all(isinstance(label, str) for label in option_labels.values())
+            ):
+                raise QuestionValueError("option_labels requires a string label for each fixed budget key.")
+            self._option_labels = dict(option_labels)
         if (
             remainder_option is not None
             and isinstance(question_options, list)
@@ -669,9 +690,12 @@ class QuestionBudget(QuestionBase):
 
     def _markdown_answer(self, view):
         instruction = f"Allocate a total of {md.text(self.budget_sum)} across these items."
+        labels = self.option_labels or {}
         if self.remainder_option is not None:
-            instruction += f" Any remainder goes to {md.text(self.remainder_option)}."
-        return f"{instruction}\n\n" + md.fill_in_table(("Item", "Amount"), self.question_options)
+            label = labels.get(self.remainder_option, self.remainder_option)
+            instruction += f" Any remainder goes to {md.text(label)}."
+        items = [labels.get(option, option) for option in self.question_options]
+        return f"{instruction}\n\n" + md.fill_in_table(("Item", "Amount"), items)
 
     @property
     def question_html_content(self) -> str:
@@ -694,8 +718,8 @@ class QuestionBudget(QuestionBase):
         <p>Remaining Budget: <span id="remainingBudget">{{ budget_sum }}</span></p>
         {% for option in question_options %}
         <div>
-            <label for="{{ option }}">{{ option }}</label>
-            <input type="number" id="{{ option }}" name="{{ question_name }}[{{ option }}]" value="0" min="0" max="{{ budget_sum }}" oninput="updateRemainingBudget()">
+            <label for="{{ option | e }}">{{ option_labels.get(option, option) | e }}</label>
+            <input type="number" id="{{ option | e }}" name="{{ question_name | e }}[{{ option | e }}]" value="0" min="0" max="{{ budget_sum }}" oninput="updateRemainingBudget()">
         </div>
         {% endfor %}
         </form>
@@ -705,14 +729,14 @@ class QuestionBudget(QuestionBase):
             let allocated = 0;
 
             {% for option in question_options %}
-            allocated += parseInt(document.getElementById("{{ option }}").value) || 0;
+            allocated += parseInt(document.getElementById({{ option | tojson }}).value) || 0;
             {% endfor %}
 
             let remaining = totalBudget - allocated;
             document.getElementById('remainingBudget').innerText = remaining;
 
             {% for option in question_options %}
-            document.getElementById("{{ option }}").max = remaining + parseInt(document.getElementById("{{ option }}").value);
+            document.getElementById({{ option | tojson }}).max = remaining + parseInt(document.getElementById({{ option | tojson }}).value);
             {% endfor %}
         }
         </script>
@@ -721,6 +745,7 @@ class QuestionBudget(QuestionBase):
             question_name=self.question_name,
             budget_sum=self.budget_sum,
             question_options=self.question_options,
+            option_labels=self.option_labels or {},
         )
         return question_html_content
 

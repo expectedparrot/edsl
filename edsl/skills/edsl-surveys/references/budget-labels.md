@@ -1,0 +1,53 @@
+# Divide 100 points between two earlier answers
+
+Ask for two project names. On the next page, let respondents split 100
+points between the projects. Allow the same name twice. Preserve which
+project received each amount, including when one gets zero.
+
+Use stable keys for the amounts and put the earlier answers in
+`option_labels`. The `verbatim` filter preserves text such as `{{ city }}`.
+Use a separate page for the budget so both answers have been submitted.
+
+## Build and save
+
+Run these commands in a fresh directory. Without a page group each
+question has its own page in question presentation mode.
+
+```sh
+ep surveys create --question-type free_text --question-name project_a --question-text "First project?" --output projects.ep
+ep surveys add-question projects.ep --question-type free_text --question-name project_b --question-text "Second project?"
+ep surveys add-question projects.ep --question-type budget --question-name split --question-text "Divide 100 points between your projects." --budget-sum 100 --option first --option second --option-label 'first={{ project_a.answer | verbatim }}' --option-label 'second={{ project_b.answer | verbatim }}'
+ep surveys show projects.ep
+```
+
+## Reopen and check
+
+The model supplies amounts in option order. The stored answer pairs each
+amount with its key. Check the pairing before using the amounts downstream.
+
+```python
+from edsl import Survey
+from edsl.questions.exceptions import QuestionAnswerValidationError
+
+survey = Survey.git.load("projects.ep", sync_coop=False)
+for a, b in [("Park", "School"), ("Park", "Park"), ("{{ city }}", "")]:
+    item = survey["split"].render({"project_a": {"answer": a}, "project_b": {"answer": b}})
+    assert item.option_labels == {"first": a, "second": b}
+    model = item.create_response_model()
+    for amounts in ([25, 75], [100, 0], [0, 100]):
+        checked = model(answer=amounts).answer
+        assert item._translate_answer_code_to_answer(checked, {}) == [
+            {"first": amounts[0]}, {"second": amounts[1]}
+        ]
+    try:
+        model(answer=[25, 70])
+    except QuestionAnswerValidationError:
+        pass
+    else:
+        raise AssertionError("Accepted a total of 95")
+```
+
+For a Qualtrics import, match each original choice ID to its budget key
+in `data.choice_keys`. Review the source's input limits and optional
+response settings. A skipped source may leave a blank label. Verify
+whether the new survey should skip the entire budget in that case.

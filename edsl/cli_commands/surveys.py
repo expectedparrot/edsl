@@ -246,7 +246,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--value-type", "value_types", multiple=True, help="Value type for dict answer keys. Repeat in answer-key order.")
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
     @click.option("--answer-template", default=None, help="Answer template JSON string or path for extract questions.")
-    @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix or every fixed multiple-choice key.")
+    @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix or every fixed multiple-choice or budget key.")
     @click.option("--min-value", default=None, type=float, help="Minimum numeric answer value.")
     @click.option("--max-value", default=None, type=float, help="Maximum numeric answer value.")
     @click.option("--num-selections", default=None, type=int, help="Exact number of ranked selections.")
@@ -336,7 +336,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--value-type", "value_types", multiple=True, help="Value type for dict answer keys. Repeat in answer-key order.")
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
     @click.option("--answer-template", default=None, help="Answer template JSON string or path for extract questions.")
-    @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix or every fixed multiple-choice key.")
+    @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix or every fixed multiple-choice or budget key.")
     @click.option("--min-value", default=None, type=float, help="Minimum numeric answer value.")
     @click.option("--max-value", default=None, type=float, help="Maximum numeric answer value.")
     @click.option("--num-selections", default=None, type=int, help="Exact number of ranked selections.")
@@ -1648,12 +1648,18 @@ def _answer_piping_guidance(survey):
             and re.fullmatch(r"\{\{\s*\w+\.answer\s*\}\}", q.question_options)
         )
     ]
-    if not questions:
-        return {}
-    return {
-        "answer_piping_questions": questions,
-        "answer_piping_guide": "ep skills show edsl-surveys --reference references/answer-piping.md",
-    }
+    guidance = {}
+    if questions:
+        guidance["answer_piping_questions"] = questions
+        guidance["answer_piping_guide"] = "ep skills show edsl-surveys --reference references/answer-piping.md"
+    budgets = [
+        q.question_name for q in survey.questions
+        if q.question_type == "budget" and getattr(q, "option_labels", None)
+    ]
+    if budgets:
+        guidance["labelled_budgets"] = budgets
+        guidance["budget_label_guide"] = "ep skills show edsl-surveys --reference references/budget-labels.md"
+    return guidance
 
 
 def _has_randomized_ending(survey, allocations):

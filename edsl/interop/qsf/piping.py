@@ -436,11 +436,20 @@ _FIELD = re.compile(r"\$\{e://Field/([^{}]+)\}")
 
 
 def stable_choice_labels(q, raw, answers, fields, eligible_fields):
-    """Translate text-only labels for a single answer with a fixed ID inventory."""
+    """Translate text-only labels while keeping a fixed inventory of answer keys."""
     definitions = raw.get("Choices")
+    single_choice = (
+        q.type == "single_choice" and raw.get("QuestionType") == "MC"
+        and raw.get("Selector") in ("SAVR", "SAHR", "SACOL", "DL")
+    )
+    budget = (
+        raw.get("QuestionType") == "CS" and raw.get("Selector") in ("VR", "HR", "VRTL", "HRTL")
+        and raw.get("SubSelector") == "TX" and not raw.get("Randomization")
+        and q.validation and isinstance(q.validation.raw, dict)
+        and q.validation.raw.get("Type") == "ChoicesTotal"
+    )
     if (
-        q.type != "single_choice" or raw.get("QuestionType") != "MC"
-        or raw.get("Selector") not in ("SAVR", "SAHR", "SACOL", "DL")
+        not (single_choice or budget)
         or not isinstance(definitions, dict) or len(definitions) != len(q.choices)
         or set(definitions) != {c.id for c in q.choices}
         or any(not re.fullmatch(r"[0-9]+", c.id) for c in q.choices)

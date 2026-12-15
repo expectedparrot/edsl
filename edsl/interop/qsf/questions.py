@@ -462,7 +462,8 @@ def convert_item(
                 QuestionBudget(
                     question_name=name,
                     question_text=prompt,
-                    question_options=opts,
+                    question_options=list(choice_labels) if choice_labels else opts,
+                    option_labels=choice_labels,
                     budget_sum=int(total),
                 )
             ]

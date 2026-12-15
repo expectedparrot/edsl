@@ -7795,7 +7795,7 @@ class _Compiler:
             content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
         if (
             not archived and not (carry or subset or sample_size)
-            and q.type == "single_choice"
+            and (q.type == "single_choice" or raw.get("QuestionType") == "CS")
             and any("${" in str(c.text) for c in q.choices)
         ):
             eligible = self.recipient_fields | {
