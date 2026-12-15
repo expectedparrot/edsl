@@ -1,4 +1,4 @@
-"""Map horizontal Qualtrics slider rows to Humanize range controls."""
+"""Map Qualtrics sliders and graphic ratings to Humanize range controls."""
 
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
@@ -265,7 +265,7 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
         return {}
 
 
-def graphic_rating(raw, question, name, fields, used):
+def graphic_rating(raw, question, name, fields, used, message_css):
     """Translate a graphic rating with a known numeric tick sequence."""
     import base64
     from hashlib import sha256
@@ -280,12 +280,32 @@ def graphic_rating(raw, question, name, fields, used):
     settings = validation.get("Settings", {}) if isinstance(validation, dict) else None
     visibility = raw.get("DataVisibility") or {}
     scale = raw.get("Scale")
+    direction = raw.get("Direction")
+    selector = raw.get("Selector")
     if (
         raw.get("Category") == "Bars" and isinstance(choices, dict)
-        and len(choices) in (5, 7, 9) and scale == f"Bar{len(choices)}"
+        and len(choices) in (5, 7, 9)
+        and scale in (f"Bar{len(choices)}", f"Bar{len(choices)}Text")
+        and direction in (None, "vertical", "horizontal")
     ):
-        low, high, appearance = 1, len(choices), "bar"
+        low, high = 1, len(choices)
         ticks = [choices.get(str(i)) for i in range(low, high + 1)]
+        if direction is None and scale.endswith("Text"):
+            # Some exports omit Direction. Require explicit endpoint cues.
+            text = display(question.raw_text)
+            if not (
+                re.search(rf"\btop\b[^.!?\n]{{0,60}}\({high}\)", text, re.I)
+                and re.search(r"\bbottom\b[^.!?\n]{0,60}\(1\)", text, re.I)
+            ):
+                raise ValueError("Ambiguous graphic bar direction")
+            direction = "vertical"
+        appearance = "vertical_bar" if direction == "vertical" else "bar"
+    elif (
+        raw.get("Category") == "Bars" and scale == "Bar9Text_Legos"
+        and direction == "vertical" and isinstance(choices, list) and len(choices) == 11
+    ):
+        low, high, appearance = 0, 10, "stacked_bar"
+        ticks = choices
     elif (
         raw.get("Category") == "Gauges" and scale in ("Thermometer", "TenGauge")
         and isinstance(choices, list) and len(choices) == 11
@@ -296,7 +316,8 @@ def graphic_rating(raw, question, name, fields, used):
     else:
         raise ValueError("Unsupported graphic scale or tick count")
     if (
-        raw.get("Selector") != "TA"
+        selector not in ("TA", "TL", "TRight")
+        or (selector != "TA" and appearance not in ("vertical_bar", "stacked_bar", "thermometer"))
         or not isinstance(config, dict)
         or config.keys() - {"QuestionDescriptionOption"}
         or not isinstance(settings, dict)
@@ -313,7 +334,6 @@ def graphic_rating(raw, question, name, fields, used):
             raw.get(k)
             for k in (
                 "DefaultChoices",
-                "RecodeValues",
                 "ChoiceOrder",
                 "ChoiceDisplayLogic",
                 "Randomization",
@@ -325,6 +345,13 @@ def graphic_rating(raw, question, name, fields, used):
         )
     ):
         raise ValueError("Graphic scale or scoring requires review")
+    recodes = raw.get("RecodeValues")
+    if recodes and (
+        not isinstance(choices, dict) or not isinstance(recodes, dict)
+        or recodes.keys() != choices.keys()
+        or any(str(value) != key for key, value in recodes.items())
+    ):
+        raise ValueError("Nonidentity or partial graphic rating recodes")
     for i, tick in enumerate(ticks, start=low):
         if (
             not isinstance(tick, dict)
@@ -337,8 +364,26 @@ def graphic_rating(raw, question, name, fields, used):
     if any(marker in prompt for marker in ("${", "{{", "{%", "{#")):
         raise ValueError("Dynamic graphic bar prompt requires review")
 
+    scope = f'.edsl-survey-item[data-question-name="{name}"] .edsl-numerical-question'
+    rules = []
+    if selector in ("TL", "TRight"):
+        rules.append(f"{scope} {{ display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }}")
+        rules.append(f"{scope} > .edsl-numerical-prompt {{ flex: 1 1 8rem; min-width: 0; }}")
+        if selector == "TRight":
+            rules.append(f"{scope} > .edsl-slider-control {{ order: -1; }}")
+
     # Preserve the media at its authored position. No network access at import.
     def image(match):
+        if selector != "TA":
+            from .group_rank import _picture_attributes
+
+            attrs = {key.lower(): value for key, _, value in re.findall(
+                r"""([\w:-]+)\s*=\s*(["'])(.*?)\2""", match[0], re.S
+            )}
+            spec = _picture_attributes(attrs)
+            size = " ".join(f"{k}: {spec[k]}px;" for k in ("width", "height") if k in spec)
+            if size:
+                rules.append(f"{scope} .edsl-numerical-prompt img {{ {size} }}")
         source = re.search(r"""\ssrc\s*=\s*(["'])(.*?)\1""", match[0], re.I)
         if source and source[2].startswith("data:image/png;base64,"):
             encoded = source[2].split(",", 1)[1]
@@ -369,7 +414,7 @@ def graphic_rating(raw, question, name, fields, used):
         prompt, re.I,
     ))
     if hide_prompt:
-        label = f"Select a value from {low} to {high} on the {appearance}."
+        label = f"Select a value from {low} to {high} on the {appearance.replace('_', ' ')}."
     item = QuestionNumerical(
         question_name=name,
         question_text=label,
@@ -387,6 +432,8 @@ def graphic_rating(raw, question, name, fields, used):
     )
     if hide_prompt:
         fmt["show_prompt"] = False
+    if rules:
+        message_css[name] = "\n".join(rules)
     return item, {
         "format": fmt,
         "optional": not bool(

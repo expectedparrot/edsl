@@ -107,3 +107,80 @@ def test_gauge_does_not_guess_ticks(ticks):
     data, raw = source()
     raw.update(Category="Gauges", Scale="TenGauge", Choices=[{"Display": i} for i in ticks])
     assert "feedback" not in import_qsf(data).survey.question_names
+
+
+@pytest.mark.parametrize("selector", ["TA", "TRight", "TL"])
+def test_vertical_numeric_bar_preserves_orientation_and_prompt(selector):
+    data, raw = source(9)
+    url = "https://example.qualtrics.com/CP/Graphic.php?IM=IM_abc"
+    raw.update(
+        Direction="vertical", Selector=selector, RecodeValues={str(i): i for i in range(1, 10)},
+        QuestionText=f'<img src="{url}" style="width: 72px; height: 126px;" />',
+    )
+    report = import_qsf(data)
+    entry = report.humanize_schema["questions"]["feedback"]
+    assert entry["format"] == dict(
+        type="slider", min=1, max=9, step=1, grid_intervals=8, appearance="vertical_bar"
+    )
+    assert entry["request_response"]
+    if selector != "TA":
+        css = report.humanize_schema["survey"]["custom_css"]
+        assert '[data-question-name="feedback"] .edsl-numerical-question' in css
+        assert "width: 72px; height: 126px;" in css
+        assert ("order: -1" in css) == (selector == "TRight")
+
+
+def test_vertical_direction_from_both_numeric_endpoints():
+    data, raw = source(9)
+    raw.update(Scale="Bar9Text", QuestionText="At the <b>top</b> (9) and bottom (1).")
+    report = import_qsf(data)
+    assert report.slider_settings["feedback"]["format"]["appearance"] == "vertical_bar"
+
+
+@pytest.mark.parametrize("change", [
+    dict(Scale="Bar9Text", QuestionText="At the top (9)."),
+    dict(Scale="Bar9Text", QuestionText="Top (1), bottom (9)."),
+    dict(Direction="unknown"),
+    dict(Direction="vertical", RecodeValues={"1": 1}),
+    dict(Direction="vertical", RecodeValues={str(i): 10 - i for i in range(1, 10)}),
+    dict(Direction="vertical", Scale="Bar9Text_Legos", Choices=[{"Display": i} for i in range(1, 12)]),
+    dict(Direction="vertical", Choices=[{"Display": i} for i in range(11)]),
+])
+def test_ambiguous_bars_stay_unmapped(change):
+    data, raw = source(9)
+    raw.update(change)
+    assert "feedback" not in import_qsf(data).survey.question_names
+
+
+@pytest.mark.parametrize("appearance", ["stacked_bar", "vertical_bar"])
+def test_bar_schema(appearance):
+    from edsl.coop.coop_humanize_schema import NumericalFormatSliderSchema
+
+    fmt = dict(appearance=appearance, min=0, max=10, step=1)
+    assert NumericalFormatSliderSchema(**fmt).default_value is None
+    for invalid in [
+        dict(step=.5), dict(max=1.5), dict(max=13), dict(min=float("-inf")),
+        dict(grid_intervals=8), dict(labels=["Low"]), dict(initial_position=3),
+    ]:
+        with pytest.raises(ValueError):
+            NumericalFormatSliderSchema(**{**fmt, **invalid})
+
+
+def test_cli_vertical_ratings(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    data, raw = source()
+    raw.update(Scale="Bar9Text_Legos", Direction="vertical",
+               Choices=[{"Display": i} for i in range(11)])
+    path = tmp_path / "rating.qsf"
+    path.write_text(json.dumps(data))
+    result = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(path), "--output", str(tmp_path / "rating.ep"),
+    ])
+    assert result.exit_code == 0, result.output
+    summary = json.loads(result.output)["data"]
+    assert summary["vertical_ratings"]["feedback"] == dict(appearance="stacked_bar", min=0, max=10)
+    guide = CliRunner().invoke(app, summary["vertical_rating_guide"].split()[1:])
+    assert guide.exit_code == 0 and "max_decimal_places=0" in guide.output

@@ -340,6 +340,14 @@ In the Humanize slider format set `min` to 0, `max` to 10, `step` to 1 and
 scales from the ordered values in the export. A blank optional response
 remains distinct from selecting zero.
 
+For a ladder from 1 at the bottom to 9 at the top, set the numerical bounds
+to 1 and 9 and `max_decimal_places=0`. Use the Humanize format
+`{"type":"slider","appearance":"vertical_bar","min":1,"max":9,"step":1}`.
+Choose `stacked_bar` for separate blocks. Both designs support 2 to 13
+integer ticks. Run
+`ep skills show edsl-human-survey --reference references/vertical-ratings.md`
+for the CLI example and checks for keyboard and pointer input.
+
 A prompt such as `Read this again: ${q://QID7/QuestionText}` quotes the
 authored stem of QID7. Static text can be reused even if shuffling puts
 the copy first. An answer reference still needs a submitted response.

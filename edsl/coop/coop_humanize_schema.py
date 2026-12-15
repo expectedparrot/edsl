@@ -1655,7 +1655,7 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
     max: float = 100.0
     step: float = 1.0
 
-    appearance: Literal["slider", "bar", "thermometer", "gauge", "stars"] = "slider"
+    appearance: Literal["slider", "bar", "vertical_bar", "stacked_bar", "thermometer", "gauge", "stars"] = "slider"
     initial_position: Optional[float] = None
     keyboard_start: Optional[Literal["midpoint"]] = None
     default_value: Optional[float] = Field(default=None, allow_inf_nan=False)
@@ -1667,6 +1667,16 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
 
     @model_validator(mode="after")
     def check_slider_bounds(self) -> "NumericalFormatSliderSchema":
+        if self.appearance in ("vertical_bar", "stacked_bar") and (
+            not self.min.is_integer() or not self.max.is_integer()
+            or not 1 <= self.max - self.min <= 12 or self.step != 1
+            or self.grid_intervals not in (0, self.max - self.min)
+            or self.initial_position is not None or self.labels
+        ):
+            raise ValueError(
+                "Vertical bars require 2–13 integer ticks, unit steps, a matching "
+                "or omitted grid and no custom labels or thumb position."
+            )
         if self.appearance == "stars" and (
             self.min != 0 or not self.max.is_integer() or not 1 <= self.max <= 100
             or self.step != 1 or self.initial_position is not None or self.grid_intervals

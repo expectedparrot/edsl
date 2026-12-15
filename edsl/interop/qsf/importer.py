@@ -9428,7 +9428,9 @@ class _Compiler:
                 items = [heat_map(q, raw, name, self.graphics, self.message_css, self.map_prompts)]
             elif raw.get("QuestionType") == "SS":
                 self.scenario_field_names.update(self.names)
-                item, settings = graphic_rating(raw, q, name, self.graphic_fields, self.scenario_field_names)
+                item, settings = graphic_rating(
+                    raw, q, name, self.graphic_fields, self.scenario_field_names, self.message_css,
+                )
                 self.names.update(field for field, _ in self.graphic_fields.values())
                 self.slider_settings[name] = settings
                 items = [item]

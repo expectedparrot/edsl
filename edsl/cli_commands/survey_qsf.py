@@ -118,6 +118,7 @@ def import_qsf_command(
     See data.shuffled_tables and data.archived_shuffled_tables for tables
     that shuffle whole rows using the same draw across every column.
     Check data.star_ratings for the maximum whole stars on each numerical row.
+    Check data.vertical_ratings for vertical bar styles and bounds.
     For incomplete slider position tables, data.midpoint_keyboard_starts lists
     the rows with a minimum visual start and midpoint keyboard start.
     Check data.numeric_row_counts for grouped increments on submitted ratings.
@@ -512,6 +513,17 @@ def import_qsf_command(
         if columns:
             summary[key] = columns
             summary["passage_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
+    for key, bank in (("vertical_ratings", report), ("archived_vertical_ratings", report.archived_questions)):
+        if bank is None:
+            continue
+        bars = {
+            name: {field: control["format"][field] for field in ("appearance", "min", "max")}
+            for name, control in bank.slider_settings.items()
+            if control["format"].get("appearance") in ("vertical_bar", "stacked_bar")
+        }
+        if bars:
+            summary[key] = bars
+            summary["vertical_rating_guide"] = "ep skills show edsl-human-survey --reference references/vertical-ratings.md"
     stars = {
         name: int(control["format"]["max"])
         for name, control in report.slider_settings.items()

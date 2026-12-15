@@ -1256,9 +1256,18 @@ Half-step and continuous stars need review.
 
 ### Graphic rating bars and gauges
 
-A Qualtrics SS bar with the prompt above it and consecutive numeric choices
-from 1 through 5, 7 or 9 becomes one integer numerical question. Humanize
-uses the bar slider with a step of one. The importer keeps an inline PNG in
+An SS bar with consecutive numeric choices from 1 through 5, 7 or 9
+becomes an integer numerical question. Humanize uses `bar` for horizontal
+scales and `vertical_bar` when Direction is vertical. A text bar without
+Direction needs explicit top and bottom numbers in the prompt. The vertical
+`Bar9Text_Legos` variant needs all eleven ticks from 0 to 10 and uses
+`stacked_bar`. Only complete identity recodes are accepted. The CLI reports
+the appearances and bounds in `data.vertical_ratings` and
+`data.archived_vertical_ratings`. See
+`ep skills show edsl-human-survey --reference references/vertical-ratings.md`.
+
+For vertical bars and thermometers, left and right prompts use scoped CSS
+and can wrap on small screens. The importer keeps an inline PNG in
 the scenario attachment and preserves a Qualtrics HTTPS library image as a
 remote Markdown image. Check that the remote image remains accessible before
 fielding. The `Gauges` scales `Thermometer` and `TenGauge` require exactly

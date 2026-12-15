@@ -780,6 +780,11 @@ Half-step and continuous stars need review.
 For graphic scales, inspect the exported ticks. An eleven-tick thermometer
 or dial maps to a numerical question from 0 through 10 with whole-number
 responses. Test an untouched optional item, an explicit zero and a ten.
+Check `data.vertical_ratings` and `data.archived_vertical_ratings` for
+vertical scales. Confirm that the maximum is at the top and that the
+ticks match the export. For an integer ladder or a stack of blocks run
+`ep skills show edsl-human-survey --reference references/vertical-ratings.md`.
+
 For a Likert matrix with one answer per row, distinguish statement order
 from answer column order. Set `randomize_items=True` on `QuestionMatrix`
 to shuffle rows. Put the question name in the survey’s `questions_to_randomize` list
