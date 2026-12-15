@@ -182,6 +182,7 @@ def import_qsf_command(
     Check data.service_inputs for branch values required from a trusted provider.
     Supply nonblank text in scenario_fields. The importer sends no requests.
     Check data.contact_inputs for undeclared fields that need scenario columns.
+    Check data.completion_quotas[].contact_inputs for counters that depend on them.
     Review data.location_maps for US region and metro selections. Supply Boolean
     membership in each field for simulations. Humanize requires a trusted provider.
     Inspect data.location_inputs for text the study must supply per respondent.
@@ -663,7 +664,7 @@ def import_qsf_command(
         summary["completion_quotas"] = [
             {key: plan[key] for key in (
                 "quota_id", "action", "machine", "limit", "initial_count", "checks",
-                "source_public_dashboard",
+                "source_public_dashboard", "contact_inputs",
                 "nonmatching_endings", "record_only", "review_redirect",
                 "exit_records", "moving_check", "exit_question", "question", "excluded_endings",
             ) if key in plan}
@@ -674,7 +675,7 @@ def import_qsf_command(
             summary["multi_page_quota_guide"] = (
                 "ep skills show edsl-shared-state --reference references/multi-page-quotas.md"
             )
-        if summary["recipient_inputs"]:
+        if summary["recipient_inputs"] or any(p.get("contact_inputs") for p in report.quotas):
             summary["recipient_quota_guide"] = (
                 "ep skills show edsl-shared-state --reference references/recipient-quotas.md"
             )

@@ -112,3 +112,75 @@ def test_cli_locates_and_runs_recipient_guide(tmp_path, monkeypatch):
     (tmp_path / "guide.py").write_text(guide.split("```python\n")[1].split("```")[0])
     runpy.run_path("guide.py")
     assert invoke("surveys", "show", "panel.ep")["completion_quotas"]
+
+
+def contact_quota():
+    data = automatic(1, CountQuotas="No")
+    row = data["SurveyElements"][-1]["Payload"]["Logic"]["0"]
+    row["0"] = dict(Type="Expression", LogicType="EmbeddedField",
+                    LeftOperand="region", Operator="EqualTo", RightOperand="East")
+    return data, row
+
+
+def test_optional_quota_columns_are_checked_together_at_entry(tmp_path):
+    from edsl import Agent, Model, Scenario
+    from tests.surveys.test_qsf_stratified_allocation import answer
+
+    data, row = contact_quota()
+    row["1"] = dict(row["0"], LeftOperand="segment", RightOperand="1", Conjunction="And")
+    report = import_qsf(data, allocation_scope="contacts")
+    assert [d.feature for d in report.diagnostics] == ["EmbeddedData"]
+    plan, = report.quotas
+    assert plan["checks"][0]["after"] == "qsf_segment"
+    assert plan["contact_inputs"] == {"region": "qsf_region", "segment": "qsf_segment"}
+    path = tmp_path / "contacts.ep"
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    validate_humanize_schema(survey, report.humanize_schema)
+
+    def visit(rid, **columns):
+        person = Agent(traits=dict(respondent_id=rid, scripted_gender="Woman", scripted_age=""))
+        person.add_direct_question_answering_method(answer)
+        return survey.by(Scenario(columns)).by(person).by(Model("test")).run(
+            cache=False, disable_remote_inference=True, disable_remote_cache=True,
+            progress_bar=False, stop_on_exceptions=True,
+        )[0].answer
+
+    assert visit("a", region="East", segment="1")[plan["question"]] == "counted"
+    full = visit("b", region="East", segment="1")
+    assert full[plan["exit_question"]] == "QuotaMet" and not full.get("gender")
+    for result in (visit("c"), visit("d", region="East"), visit("e", region="West", segment="1")):
+        assert result["end"] == "ok" and not result.get(plan["question"])
+        assert not result.get(plan["checks"][0]["question"])
+
+
+@pytest.mark.parametrize("change", ["alias", "reserved", "empty", "negative", "unknown"])
+def test_quota_contact_inference_never_assumes_a_missing_match(change):
+    data, row = contact_quota()
+    if change == "alias":
+        row["1"] = dict(row["0"], LeftOperand="Region", Conjunction="And")
+    elif change == "reserved":
+        row["0"]["LeftOperand"] = "ResponseID"
+    elif change == "empty":
+        row["0"]["RightOperand"] = ""
+    elif change == "negative":
+        row["0"]["Operator"] = "NotEqualTo"
+    else:
+        row["0"]["LeftOperand"] = "unmapped label"
+    report = import_qsf(data, allocation_scope="contacts")
+    assert any(d.feature == "Quota" for d in report.diagnostics)
+    assert not report.survey._state_before_writes
+
+
+def test_cli_identifies_quota_specific_contact_input(tmp_path):
+    data, _ = contact_quota()
+    path = tmp_path / "contacts.qsf"
+    path.write_text(json.dumps(data))
+    result = CliRunner().invoke(app, ["surveys", "import-qsf", str(path),
+                                      "--allocation-scope", "contacts",
+                                      "--output", str(tmp_path / "contacts.ep")])
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.output)["data"]
+    plan, = receipt["completion_quotas"]
+    assert plan["contact_inputs"] == receipt["contact_inputs"] == {"region": "qsf_region"}
+    assert "recipient-quotas.md" in receipt["recipient_quota_guide"]

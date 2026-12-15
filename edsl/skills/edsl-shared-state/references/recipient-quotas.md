@@ -54,6 +54,8 @@ Provide a value per row in the attached ScenarioList. If missing values should
 stop recruitment, add that rule explicitly. A nonmatching column alone
 does not screen someone out.
 
+An automatic quota can refer to a field with no assignment in Survey Flow. Inspect `data.completion_quotas[].contact_inputs` for each affected counter. For example, a check for `region == 'East'` can read the exact `region` column from a ScenarioList. A missing column reads as empty text and cannot satisfy that equality. An old quota may refer to a deleted field. Confirm the source of each column before supplying values. Rehearse a matching row, a missing value and a second matching row after the quota fills. If the condition also requires a submitted answer, the check waits for that answer.
+
 If a quota also requires a later completion flag, check it only when that
 flag is written. A timed screen before that point should leave the counter
 unchanged when the source excludes the screen from quota counts.

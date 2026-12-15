@@ -107,10 +107,24 @@ class DirectQuotaPlan(QuotaPlan):
     def _field_points(self, compiler, positions):
         """An unconditional literal becomes available where its reader executes."""
         points = {}
+        self.contact_inputs = {}
         guarded = {name for name, _ in compiler.rules}
         # A declaration may contain several columns on one hidden page.
         # Insert the check after the whole page, never between siblings.
         boundaries = {i: b + 1 for a, b in compiler.field_windows for i in range(a, b + 1)}
+        # Contact columns share one hidden entry page. They have no Flow
+        # declaration and are blank unless supplied by the scenario.
+        for plan in compiler.assignments:
+            if plan.get("kind") != "contact_scenario_input":
+                continue
+            for key, name in plan["fields"].items():
+                if (
+                    key in compiler.recipient_fields and not compiler.writer_spellings[key.casefold()]
+                    and compiler.fields.get(key, (None,))[0] == name
+                    and name not in guarded and positions.get(name) in boundaries
+                ):
+                    points[key] = boundaries[positions[name]], ()
+                    self.contact_inputs[key] = name
         prior_exits = defaultdict(list)
         compiled = {step["flow_id"] for step in compiler.flow_endings}
         for node in compiler.execution_flow.children:
@@ -276,7 +290,8 @@ class DirectQuotaPlan(QuotaPlan):
                 key = term.get("LeftOperand")
                 if (
                     isinstance(key, str) and key in field_points
-                    and key in compiler.recipient_fields and term.get("Operator") == "NotEmpty"
+                    and key in compiler.recipient_fields and key not in self.contact_inputs
+                    and term.get("Operator") == "NotEmpty"
                 ):
                     boundary, _ = field_points[key]
                     expr = compiler.condition_test(term, flow_branch=True)
@@ -343,6 +358,8 @@ class DirectQuotaPlan(QuotaPlan):
             else:
                 return None
             expr = compiler.condition_test(term, flow_branch=True)
+            if expr and kind == "EmbeddedField" and key in self.contact_inputs:
+                self.audit[data["ID"]].setdefault("contact_inputs", {})[key] = self.contact_inputs[key]
             return (first, last, expr) if expr else None
 
         def combine(op, tests):

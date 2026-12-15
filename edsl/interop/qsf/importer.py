@@ -93,7 +93,7 @@ from .choices import (
 )
 from .quotas import QuotaPlan
 from .inactive_quotas import inactive_quotas
-from .direct_quotas import direct_quota_plan
+from .direct_quotas import DirectQuotaPlan, direct_quota_plan
 from .entry_quotas import EntryQuotaPlan, entry_quota_plan
 from .rankings import RankColumns, shuffles_all_choices
 from .randomization import (
@@ -6090,15 +6090,21 @@ class _Compiler:
         """Find live branch, display and quota dependencies."""
         quality_reads = {}
         fields = set()
-        # Quota definitions can survive a deleted field. Only pull declared
-        # inputs into the survey on their account, never infer a contact key.
+        # Quota definitions can survive a deleted field. For automatic plans,
+        # allow an optional contact column only for positive literal matches.
+        # A blank input must leave an obsolete condition unsatisfied.
         if self.quotas:
             fields.update(
                 k for data in self.quotas.definitions.values()
                 for group in data["Logic"].values() if isinstance(group, dict)
                 for term in group.values()
                 if isinstance(term, dict) and term.get("LogicType") == "EmbeddedField"
-                and isinstance(k := term.get("LeftOperand"), str) and k in self.writers
+                and isinstance(k := term.get("LeftOperand"), str)
+                and (k in self.writers or (
+                    isinstance(self.quotas, DirectQuotaPlan)
+                    and term.get("Operator") == "EqualTo"
+                    and isinstance(term.get("RightOperand"), str) and term["RightOperand"]
+                ))
             )
         conditions = []
         for qid, count in self.question_placements.items():
