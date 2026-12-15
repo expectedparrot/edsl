@@ -601,3 +601,29 @@ def test_alternate_answer_reaches_the_model_and_results():
     )
     assert results[0].answer["rating"] == "NA"
     assert "NA for “No opinion”" in results[0]["prompt"]["rating_user_prompt"].text
+
+
+@pytest.mark.parametrize("values", [[], [1, 1], [2, 0], [True], ["2"], [1, float("inf")],
+                                   [1.23], [-1], [5]])
+def test_invalid_discrete_values(values):
+    with pytest.raises(QuestionCreationValidationError):
+        QuestionNumerical("level", "Level?", min_value=0, max_value=4,
+                          max_decimal_places=1, allowed_values=values)
+
+
+def test_discrete_numbers_persist_and_validate_exactly():
+    from pydantic import ValidationError
+
+    q = QuestionNumerical("level", "Level?", allowed_values=[-2, 0, 1.25], not_applicable_label="None")
+    restored = QuestionBase.from_dict(q.to_dict())
+    model = restored.create_response_model()
+    assert restored.allowed_values == [-2, 0, 1.25]
+    assert model(answer="1.250").answer == 1.25
+    assert model(answer="NA").answer == "NA"
+    for invalid in (True, -1, "1.250000000000000001", 3):
+        with pytest.raises(ValidationError):
+            model(answer=invalid)
+    for _ in range(10):
+        assert restored._simulate_answer()["answer"] in restored.allowed_values
+    assert "1.25" in restored._markdown_answer(None)
+    assert "allowed_values" not in QuestionNumerical.example().to_dict()

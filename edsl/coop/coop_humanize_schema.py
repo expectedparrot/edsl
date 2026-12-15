@@ -1653,6 +1653,33 @@ class NumericalRowSchema(HumanizeSchemaBase):
     show_total: bool = False
 
 
+def validate_slider_ticks(slider):
+    """Check the answer for each equally spaced thumb position."""
+    from math import isfinite
+
+    ticks = slider.tick_values
+    if ticks is None:
+        return
+    if (
+        slider.appearance != "slider" or slider.keyboard_start is not None
+        or len(ticks) < 2 or len(ticks) != slider.grid_intervals + 1
+        or ticks[0] != slider.min or ticks[-1] != slider.max
+        or not all(isfinite(v) for v in ticks)
+        or any(a > b for a, b in zip(ticks, ticks[1:]))
+    ):
+        raise ValueError("Slider tick_values must increase from min to max with one value per grid position. Ties are allowed.")
+    if any(v is not None and v not in ticks for v in (slider.initial_position, slider.default_value)):
+        raise ValueError("Slider start and default must be selectable tick values.")
+
+
+def validate_slider_answers(slider, allowed_values):
+    """A numerical scale and its renderer must offer the same choices."""
+    ticks = slider.tick_values
+    if ticks is not None or allowed_values is not None:
+        if ticks is None or list(dict.fromkeys(ticks)) != allowed_values:
+            raise ValueError("Distinct slider tick_values must match the numerical question's allowed_values.")
+
+
 class NumericalFormatSliderSchema(HumanizeSchemaBase):
     """Display as a slider with min, max, and step."""
 
@@ -1668,11 +1695,13 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
     show_value: bool = True
     show_prompt: bool = True
     grid_intervals: int = Field(default=0, ge=0)
+    tick_values: Optional[list[float]] = None
     center_labels: bool = False
     labels: list[Union[str, list[Union[str, PromptElement]]]] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def check_slider_bounds(self) -> "NumericalFormatSliderSchema":
+        validate_slider_ticks(self)
         if self.appearance in ("vertical_bar", "stacked_bar") and (
             not self.min.is_integer() or not self.max.is_integer()
             or not 1 <= self.max - self.min <= 12 or self.step != 1
@@ -2438,6 +2467,9 @@ def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> li
     from fractions import Fraction
     from math import isfinite
 
+    if slider.tick_values is not None:
+        # Every value has already passed the numerical question's constraints.
+        return []
     if question.permissive:
         return []
     if not all(isfinite(value) for value in (slider.min, slider.max, slider.step)):
@@ -2629,8 +2661,14 @@ def validate_humanize_schema(
             except ValueError as exc:
                 raise HumanizeSchemaValidationError(str(exc)) from exc
         _validate_attention_check_sampling(question_name, q, validated_entry)
-        if warnings is not None and isinstance(validated_entry, NumericalHumanizeSchema):
-            if isinstance(validated_entry.format, NumericalFormatSliderSchema):
+        if isinstance(validated_entry, NumericalHumanizeSchema) and isinstance(
+            validated_entry.format, NumericalFormatSliderSchema
+        ):
+            try:
+                validate_slider_answers(validated_entry.format, q.allowed_values)
+            except ValueError as exc:
+                raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
+            if warnings is not None:
                 warnings.extend(_slider_answer_warnings(q, validated_entry.format))
 
     try:

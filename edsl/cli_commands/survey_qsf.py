@@ -117,6 +117,7 @@ def import_qsf_command(
     and data.archived_picture_tables for the column keys with image headings.
     See data.shuffled_tables and data.archived_shuffled_tables for tables
     that shuffle whole rows using the same draw across every column.
+    Check data.slider_ticks for the answer at each rounded slider position.
     Check data.star_ratings for the maximum whole stars on each numerical row.
     Check data.vertical_ratings for vertical bar styles and bounds.
     For incomplete slider position tables, data.midpoint_keyboard_starts lists
@@ -549,6 +550,17 @@ def import_qsf_command(
         if bars:
             summary[key] = bars
             summary["vertical_rating_guide"] = "ep skills show edsl-human-survey --reference references/vertical-ratings.md"
+    for key, bank in (("slider_ticks", report), ("archived_slider_ticks", report.archived_questions)):
+        if bank is None:
+            continue
+        ticks = {
+            name: control["format"]["tick_values"]
+            for name, control in bank.slider_settings.items()
+            if control["format"].get("tick_values")
+        }
+        if ticks:
+            summary[key] = ticks
+            summary["slider_tick_guide"] = "ep skills show edsl-human-survey --reference references/slider-ticks.md"
     stars = {
         name: int(control["format"]["max"])
         for name, control in report.slider_settings.items()

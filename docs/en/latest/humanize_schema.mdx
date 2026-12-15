@@ -296,6 +296,14 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
     `vertical` and also accepts `horizontal`. The optional total is off by
     default and imposes no constraint on the sum. Use numbers only in these rows.
 
+    Use `tick_values` when evenly spaced positions submit uneven numbers.
+    For example, set `QuestionNumerical("level", "Level?", min_value=0, max_value=5, allowed_values=[0, 2, 3, 5])`
+    and use `{"type":"slider","min":0,"max":5,"step":1,"grid_intervals":3,"tick_values":[0,2,3,5]}`.
+    Supply one value per position in increasing order. Adjacent positions
+    may submit the same value. List each distinct value once in `allowed_values`.
+    The position index stays in the browser. The survey records the number.
+    On reload, a repeated answer displays at the first matching position.
+
     A numerical slider can show scale labels, tick marks, and an initial thumb position.
     The example below marks five intervals from 0 to 100. Respondents can select any
     whole number in that range. The thumb starts at 50 and the answer stays empty

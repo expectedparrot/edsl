@@ -1,7 +1,7 @@
 """Map Qualtrics sliders and graphic ratings to Humanize range controls."""
 
 from dataclasses import replace
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import re
 
 from .choices import simple_order, static_row_layout
@@ -130,6 +130,26 @@ def star_slider(raw):
     })
 
 
+def rounded_slider_ticks(low, high, grid, unit):
+    """Match the source widget's binary64 interpolation followed by toFixed."""
+    # A QSF can supply an arbitrary count. Bound the size of an explicit table.
+    if not 1 <= grid <= 10000 or low % unit or high % unit:
+        return None
+    minimum, maximum = float(low), float(high)
+    if max(abs(minimum), abs(maximum)) >= 1e21:
+        return None
+    ticks = []
+    for index in range(grid + 1):
+        point = index / grid * (maximum - minimum) + minimum
+        rounded = Decimal.from_float(point).quantize(unit, rounding=ROUND_HALF_UP)
+        if Decimal(str(float(rounded))) != rounded:
+            return None
+        ticks.append(float(rounded) if rounded else 0.0)
+    if Decimal(str(ticks[0])) != low or Decimal(str(ticks[-1])) != high:
+        return None
+    return ticks
+
+
 def slider_settings(raw, question, items, message_css, *, row_pool=None):
     if (
         raw.get("Selector") not in ("HSLIDER", "HBAR", "STAR")
@@ -183,10 +203,19 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
             return {}
         unit = Decimal(1).scaleb(-decimals)
         step = (high - low) / grid if grid and config.get("SnapToGrid") else unit
-        # A rounded display grid can have irregular increments in the export.
-        if step % unit or (high - low) % step or (step != unit and low % unit):
+        ticks = None
+        if step % unit:
+            if raw["Selector"] != "HSLIDER" or config.get("SnapToGrid") is not True:
+                return {}
+            ticks = rounded_slider_ticks(low, high, grid, unit)
+            if ticks is None:
+                return {}
+            step = unit
+        if (high - low) % step or (step != unit and low % unit):
             return {}
         base = dict(type="slider", min=float(low), max=float(high), step=float(step))
+        if ticks is not None:
+            base["tick_values"] = ticks
         if raw["Selector"] == "HBAR":
             base["appearance"] = "bar"
         elif raw["Selector"] == "STAR":
@@ -217,7 +246,7 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
                 # In a partial table the visible handle stays at the minimum
                 # while the native range starts halfway along the track.
                 # With no table at all both start at the minimum.
-                if choice.id in defaults or (high - low) % (2 * step):
+                if ticks is not None or choice.id in defaults or (high - low) % (2 * step):
                     return {}
                 fmt["keyboard_start"] = "midpoint"
             elif positions is not None:
@@ -225,6 +254,12 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
                 position = low + (high - low) * start
                 if not 0 <= start <= 1:
                     return {}
+                if ticks is not None:
+                    # An unsubmitted start must identify one exact thumb slot.
+                    if start * grid % 1 or ticks.count(float(position)) != 1:
+                        return {}
+                    if ticks[int(start * grid)] != float(position):
+                        return {}
                 if step != unit:
                     # The source keeps the authored thumb fraction but exposes a
                     # value at the configured decimal precision. A position that
@@ -240,6 +275,8 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
                 value = Decimal(str(entry["Value"]))
                 if not value.is_finite() or not low <= value <= high or (value - low) % step:
                     return {}
+                if ticks is not None and float(value) not in ticks:
+                    return {}
                 if "initial_position" in fmt and abs(position - value) > step / 2:
                     return {}
                 fmt["default_value"] = float(value)
@@ -252,6 +289,8 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
             item.max_decimal_places = decimals
             if na_label is not None:
                 item.not_applicable_label = na_label
+            if ticks is not None:
+                item.allowed_values = list(dict.fromkeys(ticks))
             if step != unit:
                 item.step = float(step)
             value = result[item.question_name]["format"].get("default_value")

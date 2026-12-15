@@ -487,6 +487,12 @@ message, supply the columns in `data.archived_passage_fields`. Archived
 messages have no prior answers. Required items, unbound live fields and
 unresolved choice lists still need review.
 
+For a slider with rounded stops, inspect `data.slider_ticks` for every
+answer in position order, including duplicates. The numerical question
+lists each distinct answer once in `allowed_values`. Archived rows appear
+in `data.archived_slider_ticks`. Run the command in `data.slider_tick_guide`
+to construct a scale and check its answers.
+
 For discrete star ratings, `ep surveys import-qsf` reports each live row
 and its maximum in `data.star_ratings`. Use `StarCount` even if the export
 still lists a 0–100 slider. Each row becomes a numerical question with

@@ -67,6 +67,11 @@ match the row by source ID even when the page shuffles. Test zero, blank,
 the boundary value and a skipped source. For [counts of matching rows](numeric-row-counts.md),
 inspect `data.numeric_row_counts` and run `data.numeric_row_count_guide`.
 
+When the distance between stops cannot be expressed at the configured
+precision, compare `data.slider_ticks` with every position. Test two
+neighboring stops that round to the same answer and a number that falls
+between selectable answers. Use `data.slider_tick_guide` to build one.
+
 For sliders, inspect `data.midpoint_keyboard_starts` and run
 `data.slider_start_guide` when present. A partial table can leave the
 thumb at the minimum while the keyboard starts at the midpoint. Reopen

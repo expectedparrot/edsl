@@ -321,7 +321,8 @@ def test_snapped_slider_preserves_selectable_values(grid, expected_step):
     row = next(row for row in result.questions if row["qid"] == raw["QuestionID"])
     name, = row["edsl_names"]
     if expected_step is None:
-        assert name not in result.slider_settings
+        assert result.slider_settings[name]["format"]["tick_values"] == [-0.1, 0.23, 0.57, 0.9]
+        assert result.survey[name].allowed_values == [-0.1, 0.23, 0.57, 0.9]
     else:
         assert result.survey[name].step == expected_step
         assert result.slider_settings[name]["format"]["step"] == expected_step
@@ -461,3 +462,74 @@ def test_legacy_slider_fragments_reject_unhandled_markup(caption):
     result = import_qsf(data)
     assert "a" not in result.slider_settings
     assert "a" not in result.message_css
+
+
+@pytest.mark.parametrize(("low", "high", "count", "ticks"), [
+    (1, 7, 7, [1, 2, 3, 4, 4, 5, 6, 7]),
+    (0, 11, 10, [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11]),
+    (-3, 0, 2, [-3, -2, 0]),
+])
+def test_irregular_slider_ticks_preserve_both_positions_and_answers(tmp_path, low, high, count, ticks):
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+    from edsl.coop.exceptions import HumanizeSchemaValidationError
+    from pydantic import ValidationError
+
+    data, _ = slider_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Configuration"].update(CSSliderMin=low, CSSliderMax=high, NumDecimals=0,
+                                GridLines=count, SnapToGrid=True)
+    report = import_qsf(data)
+    path = tmp_path / "rounded.ep"
+    report.survey.git.save(path)
+    saved = Survey.git.load(path, sync_coop=False)
+    name, = report.questions[0]["edsl_names"]
+    fmt = report.humanize_schema["questions"][name]["format"]
+    assert fmt["tick_values"] == ticks
+    assert saved[name].allowed_values == sorted(set(ticks))
+    validate_humanize_schema(saved, report.humanize_schema)
+    model = saved[name].create_response_model()
+    for value in range(low, high + 1):
+        if value in ticks:
+            assert model(answer=value).answer == value
+        else:
+            with pytest.raises(ValidationError):
+                model(answer=value)
+    changed = deepcopy(report.humanize_schema)
+    changed["questions"][name]["format"]["tick_values"][1] = low
+    with pytest.raises(HumanizeSchemaValidationError):
+        validate_humanize_schema(saved, changed)
+
+
+@pytest.mark.parametrize("change", [
+    {"GridLines": 1000000000}, {"CustomStart": True, "SliderStartPositions": {"1": 0.31}},
+])
+def test_irregular_grid_keeps_ambiguous_starts_and_excessive_counts_under_review(change):
+    data, _ = slider_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Configuration"].update(CSSliderMin=0, CSSliderMax=11, GridLines=10,
+                                NumDecimals=0, SnapToGrid=True)
+    raw["Configuration"].update(change)
+    report = import_qsf(data)
+    assert report.questions[0]["edsl_names"][0] not in report.slider_settings
+
+
+def test_rounded_slider_cli_links_to_reproducible_guide(tmp_path):
+    import json
+    import shlex
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+    from tests.test_cli_qsf import invoke
+
+    data, _ = slider_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Configuration"].update(CSSliderMin=1, CSSliderMax=7, NumDecimals=0,
+                                GridLines=7, SnapToGrid=True)
+    path = tmp_path / "slider.qsf"
+    path.write_text(json.dumps(data))
+    result, response = invoke(path, tmp_path / "slider.ep")
+    assert result.exit_code == 0, result.output
+    assert list(response["data"]["slider_ticks"].values()) == [[1, 2, 3, 4, 4, 5, 6, 7]]
+    guide = CliRunner().invoke(app, shlex.split(response["data"]["slider_tick_guide"])[1:])
+    assert guide.exit_code == 0, guide.output
+    text = json.loads(guide.output)["data"]["files"][0]["content"]
+    exec(text.split("```python")[1].split("```")[0], {})

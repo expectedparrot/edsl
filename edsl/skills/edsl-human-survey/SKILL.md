@@ -22,6 +22,8 @@ For a [vertical rating scale](references/vertical-ratings.md), pair an integer n
 
 For [whole-star ratings](references/star-ratings.md), pair an integer numerical question with the stars control. Test a blank response separately from zero.
 
+For [uneven slider answers](references/slider-ticks.md), pair numerical `allowed_values` with `tick_values` for every thumb position. Adjacent positions can submit the same number.
+
 For an [unanswered slider](references/slider-starts.md), use `initial_position` to move the thumb or `keyboard_start="midpoint"` to leave the thumb at the minimum and start keyboard input at the midpoint. Use `default_value` only when the brief calls for a preselected answer.
 
 For a passive timer assigned to a random page slot, run `ep skills show edsl-surveys --reference references/shuffled-timer-slots.md`. Pair `slot_question` with its original group. Test each possible destination.

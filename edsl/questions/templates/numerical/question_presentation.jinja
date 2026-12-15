@@ -9,3 +9,6 @@
 {% endif %}{% if step is defined and step is not none %}
     Use increments of {{ step }} starting at {{ min_value if min_value is defined and min_value is not none else 0 }}.
 {% endif %}
+{% if allowed_values is defined and allowed_values is not none %}
+    Select one of these values {{ allowed_values | join(', ') }}.
+{% endif %}
