@@ -30,7 +30,10 @@ def known_field_writers(flow, *, protected=None, panels=()):
         legacy = (
             flow.raw.keys() <= {
                 "Type", "FlowID", "URL", "RequestParams", "ResponseMap", "FireAndForget",
+                "Method", "Body", "EditBodyParams", "Headers", "ContentType",
             }
+            and flow.raw.get("Method", "GET") in ("GET", "POST")
+            and all(not flow.raw.get(k) for k in ("Body", "EditBodyParams", "Headers"))
             and isinstance(flow.raw.get("URL"), str) and flow.raw["URL"].strip()
             and flow.raw.get("FireAndForget") is False
         )
@@ -408,6 +411,78 @@ def panel_declaration(node, spellings):
     ):
         return None
     return recipients, values
+
+
+def service_routing_inputs(root, routing, spellings):
+    """Map flat service outputs that a trusted provider can supply before an interview.
+
+    Only consider unconditional calls with fixed inputs or preceding, immutable
+    recipient fields. All writers must have been checked by known_field_writers.
+    Never copy a URL, request parameter value or credential into the binding.
+    """
+    targets = Counter()
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        pending.extend(node.children)
+        if node.raw.get("Type") == "WebService":
+            targets.update(row["value"].casefold() for row in node.raw["ResponseMap"])
+    inputs = {}
+    recipients = set()
+    for node, following in zip(root.children, root.children[1:]):
+        recipients.update(
+            k for k in recipient_inputs(node)
+            if spellings[k.casefold()] == 1 and not targets[k.casefold()]
+        )
+        raw = node.raw
+        if (
+            raw.get("Type") != "WebService" or not node.id or node.children
+            or following.type != "branch" or not isinstance(following.branch_logic, dict)
+            or raw.get("FireAndForget") is not False
+            or raw.get("Method", "GET") not in ("GET", "POST")
+            or raw.get("StringifyValues", True) is not True
+            or raw.keys() - {
+                "Type", "FlowID", "URL", "RequestParams", "ResponseMap", "FireAndForget",
+                "Method", "Body", "EditBodyParams", "Headers", "ContentType",
+                "SchemaVersion", "StringifyValues",
+            }
+            or not isinstance(raw.get("URL"), str) or not raw["URL"].strip()
+            or not isinstance(raw.get("RequestParams"), list)
+            or any(
+                not isinstance(row, dict) or row.keys() != {"key", "value"}
+                or not isinstance(row["key"], str) or not isinstance(row["value"], str)
+                for row in raw["RequestParams"]
+            )
+            or any(raw.get(k) for k in ("Body", "EditBodyParams", "Headers"))
+        ):
+            continue
+        request = unquote_plus(json.dumps([raw["URL"], raw["RequestParams"]]))
+        for key in recipients:
+            request = request.replace("${e://Field/" + key + "}", "")
+        if any(token in request for token in ("${", "$e{", "{{", "{%", "q://", "e://Field/")):
+            continue
+        # Do not gate a service because of a read that precedes it. Empty
+        # results can have meaning in their own right for blank tests.
+        compared = {
+            term["LeftOperand"]
+            for group in following.branch_logic.values() if isinstance(group, dict)
+            for term in group.values() if isinstance(term, dict)
+            and term.get("LogicType") == "EmbeddedField"
+            and term.get("Operator") in ("EqualTo", "NotEqualTo")
+            and isinstance(term.get("LeftOperand"), str) and term.get("RightOperand")
+        }
+        outputs = {
+            row["value"]: row["key"] for row in raw["ResponseMap"]
+            if row["value"] in compared and row["value"] in routing and row["key"].isidentifier()
+            and targets[row["value"].casefold()] == 1
+            and not spellings[row["value"].casefold()]
+            and row["value"].casefold() not in _SYSTEM_FIELDS
+            and not row["value"].casefold().startswith(("_", "q_", "qsf_"))
+            and row["value"] not in {"scenario", "agent", "model", "shared_state"}
+        }
+        if outputs:
+            inputs[id(node)] = outputs
+    return inputs
 
 
 def random_integer_service(node):

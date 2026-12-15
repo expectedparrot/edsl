@@ -277,6 +277,7 @@ def test_qualtrics_import_search_surfaces_both_source_workflows():
     ref = runner.invoke(skills_command, ["show", "edsl:edsl-surveys", "--reference", "references/qualtrics-migration.md"])
     assert ref.exit_code == 0, ref.output
     assert "ChoiceOrder" in json.loads(ref.output)["data"]["files"][0]["content"]
+    assert "data.service_inputs" in json.loads(ref.output)["data"]["files"][0]["content"]
 
 
 def test_repeated_block_guidance_is_discoverable_without_a_qsf():

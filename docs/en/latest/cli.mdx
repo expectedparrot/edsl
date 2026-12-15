@@ -1212,6 +1212,12 @@ The importer never looks up locations.
 
 For a uniform block assignment with embedded fields, inspect `data.uniform_block_assignments` from `ep surveys import-qsf`. The random question is `draw`. Each selected index in `question` identifies both the assigned block and its writes. Check `fields_after_blocks` for their timing. Supply numeric scenario columns listed in `data.numeric_recipient_inputs` as numbers. Run `ep skills show edsl-surveys --reference references/assigned-block-fields.md` for a worked example.
 
+For external decisions, `data.service_inputs` links a flow ID and provider
+response keys to required scenario columns and computed questions.
+Supply trusted nonblank text before running and test the missing-input
+stop. EDSL sends no request to the provider. The external dependency
+keeps the import in review under `--strict`.
+
 For a QSF with undeclared contact fields, `ep surveys import-qsf` lists the exact scenario columns and corresponding reader questions in `data.contact_inputs`. Review the spelling and provide the values before deployment. Run `ep skills show edsl-surveys --reference references/contact-inputs.md` to build and check a survey using a contact list.
 
 For a QSF that shuffles embedded data, `ep surveys import-qsf` returns `data.field_shuffles`. Each entry identifies the flow, its saved `write_order` question, the field names written by each child in `written_fields` and the resulting answer names in `fields`. Read the recorded child IDs in order, separated by `|`. Use the matching assignment in the companion report for the values. A later draw or branch may replace an answer. Run `ep skills show edsl-surveys --reference references/field-shuffles.md` to [build and check an example](/en/latest/guides/survey_randomization#shuffle-field-assignments-before-a-conditional-draw).

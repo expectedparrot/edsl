@@ -1446,3 +1446,19 @@ def test_cli_distinguishes_empty_actions_from_a_question_on_a_later_page(source,
         flow_id="FL_gate", qid="QID99", definition_present=True,
         operator="Selected", reason="before_first_placement",
     )]
+
+
+def test_service_inputs_report_provider_columns_without_request_details(tmp_path):
+    from tests.surveys.test_qsf_service_inputs import service_source
+
+    path = tmp_path / "service.qsf"
+    path.write_text(json.dumps(service_source()[0]))
+    result, envelope = invoke(path, tmp_path / "service.ep")
+    assert result.exit_code == 0, result.output
+    plan, = envelope["data"]["service_inputs"]
+    assert plan["scenario_fields"] == {"site": "qsf_service_site"}
+    assert plan["response_keys"] == {"site": "decision"}
+    assert "private" not in json.dumps(plan)
+    assert envelope["data"]["requires_review"]
+    strict, _ = invoke(path, tmp_path / "strict.ep", "--strict")
+    assert strict.exit_code != 0

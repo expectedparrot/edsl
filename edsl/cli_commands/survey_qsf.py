@@ -173,6 +173,8 @@ def import_qsf_command(
     unconditional root stop appear in data.after_end_flow_ids.
     Inspect data.inactive_quotas for counters proven unreachable in a fresh study.
     For discarded attempts, a marker-specific message lasts only for the current browser visit.
+    Check data.service_inputs for branch values required from a trusted provider.
+    Supply nonblank text in scenario_fields. The importer sends no requests.
     Check data.contact_inputs for undeclared fields that need scenario columns.
     Inspect data.location_inputs for text the study must supply per respondent.
     For panel lookups, data.panel_lookups lists the external verification
@@ -344,6 +346,9 @@ def import_qsf_command(
             a for a in report.assignments if a.get("kind") == "score_field_write" and "visit_flow_id" in a
         ],
         "choice_keys": [a for a in report.assignments if a.get("kind") == "choice_keys"],
+        "service_inputs": [
+            a for a in report.assignments if a.get("kind") == "service_scenario_input"
+        ],
         "location_inputs": {
             a["source"]: a["scenario_field"] for a in report.assignments
             if a.get("kind") == "location_input"

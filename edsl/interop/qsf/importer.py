@@ -137,6 +137,7 @@ from .treatment import (
     integer_expression,
     prompt_integers,
     random_integer_service,
+    service_routing_inputs,
     numeric_field_predicate,
     numeric_code_domain,
     ordered_operands,
@@ -4161,6 +4162,7 @@ class _Compiler:
                     alternatives=self.selected_blocks(draw, arms, name, None, rows),
                 )
             children = children[1:]
+        service_inputs = service_routing_inputs(root, routing - quality_reads.keys(), spellings) if routing else {}
         locations = {}
         mixed_defaults, sums, score_defaults = {}, {}, {}
         if self.literal_writes:
@@ -4206,6 +4208,9 @@ class _Compiler:
                 and self.bind_rescaled_scores(child, children[index + 1])
             ):
                 next(ordered)
+                continue
+            if id(child) in service_inputs:
+                self.bind_service_inputs(child, service_inputs[id(child)])
                 continue
             if index in locations:
                 columns = {
@@ -5950,6 +5955,36 @@ class _Compiler:
                         if ref:
                             fields.add(ref[1])
         return fields, quality_reads
+
+    def bind_service_inputs(self, node, outputs):
+        """Read provider values at the original call site, stopping if absent."""
+        fields, columns = {}, {}
+        for key in outputs:
+            column = make_name(f"qsf_service_{key}", node.id, self.scenario_field_names)
+            self.names.add(column)
+            name = make_name(f"qsf_{key}", node.id, self.names)
+            self.items.append(QuestionCompute(
+                question_name=name,
+                question_text=(
+                    "{% set v = (scenario | default({}))[" + repr(column) + "] | default(none) %}"
+                    "{{ (v if v is string and v | trim else '') | verbatim }}"
+                ),
+                result_type="text",
+            ))
+            self.allocation_gates.append((name, "{{ " + name + ".answer }} == ''"))
+            self.fields[key] = name, set()
+            self.recipient_fields.add(key)
+            self.positioned_fields[key] = fields[key] = name
+            columns[key] = column
+        self.assignments.append(dict(
+            kind="service_scenario_input", flow_id=node.id, fields=fields,
+            scenario_fields=columns, response_keys=outputs,
+        ))
+        self.report(
+            node.id, "WebService",
+            "Supply verified nonempty text results in the scenario before running. "
+            "No request is sent. Review other service effects separately.",
+        )
 
     def bind_numeric_recipients(self, node, keys):
         """Keep missing values blank and reject malformed inputs before routing."""

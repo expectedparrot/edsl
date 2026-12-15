@@ -466,6 +466,24 @@ an IPAddress column. A copied value is stored as a compute answer in Results.
 Review access to those results before supplying identifiers. Country comparisons
 use a separate country code input.
 
+For a branch that checks an external service result, inspect
+`data.service_inputs` from `ep surveys import-qsf`. Match each
+`response_keys` entry to the provider result, then supply verified text in
+the corresponding `scenario_fields` column. For example, if the mapping is
+`{"eligible": "qsf_service_eligible"}`, put the provider's code in
+`Scenario({"qsf_service_eligible": "0"})`. Preserve text codes. Use a trusted
+row for each respondent and keep the column out of respondent-controlled
+URL parameters. Rehearse both routes and a missing result. A missing,
+blank or non-text value stops the interview at the service step. A stop
+alone does not discard the response. Review recording and completion
+settings before deployment.
+
+EDSL imports a flat result when an unconditional service step is followed
+by a branch comparing that field for equality or inequality. Request
+inputs must be fixed or drawn from earlier immutable recipient columns.
+The provider remains external. Calls depending on earlier answers,
+requests with headers or bodies and conflicting writes require review.
+
 [Qualtrics supports contact fields](https://www.qualtrics.com/support/survey-platform/survey-module/survey-flow/standard-elements/embedded-data/) in prompts, display logic and branches even if Survey Flow omits their declaration. EDSL reads supported text columns at entry. Check `data.contact_inputs` from `ep surveys import-qsf` or find `contact_scenario_input` in the report. A missing value becomes empty text. The report retains a review warning because a field name may be a typo or require external data. The importer does not fetch a contact list or infer an alias.
 
 Use the exact field names in a ScenarioList. Test matching, nonmatching and missing rows, including timed pages where every question may be hidden. A page with no visible members records no timer. Check a later draw that pipes a field selected under the same branch condition on both the taken and skipped paths. Run `ep skills show edsl-surveys --reference references/contact-inputs.md` for a construction example.
