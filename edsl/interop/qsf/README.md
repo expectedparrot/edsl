@@ -1441,11 +1441,12 @@ field assignments. A missing map or a conflicting target prevents this
 inference. The importer never calls the service.
 
 For a root request with a flat response map, an immediately following
-branch can compare the supplied result to a text code. Only fixed request
-parameters or earlier single-writer recipient columns qualify. The report
-records `service_scenario_input` with the flow ID, provider keys, scenario
-columns and reader questions. Headers, bodies, answer-dependent calls,
-ambiguous writers and nested calls require separate translation.
+branch can compare the supplied result to a text code. The report records
+`service_scenario_input` with the flow ID, provider keys, scenario columns
+and reader questions. In addition to fixed inputs and immutable contact
+fields, the importer recognizes version-zero flat JSON requests with
+whole-field inputs and session-IP lookups with static headers. Ambiguous
+writers, nested calls and unrecognized request formats still need review.
 
 For a branch that checks an external service result, inspect
 `data.service_inputs` from `ep surveys import-qsf`. Match each
@@ -1454,10 +1455,27 @@ the corresponding `scenario_fields` column. For example, if the mapping is
 `{"eligible": "qsf_service_eligible"}`, put the provider's code in
 `Scenario({"qsf_service_eligible": "0"})`. Preserve text codes. Use a trusted
 row for each respondent and keep the column out of respondent-controlled
-URL parameters. Rehearse both routes and a missing result. A missing,
-blank or non-text value stops the interview at the service step. A stop
-alone does not discard the response. Review recording and completion
-settings before deployment.
+URL parameters. Rehearse both routes and a missing result. A missing or
+non-text value stops the interview at the service step. Blank text also
+stops the interview unless the field is listed in `allow_empty`. An
+explicit empty string then takes the source's empty route. A stop alone
+does not discard the response. Review recording and completion settings
+before deployment.
+
+For a flat JSON lookup, `request_fields` maps each input to the saved
+question that holds its value at the service step. Supply that same text
+in the corresponding `expected_fields` scenario column, alongside the
+verified response. For example, if a code changes from `007` to `008`
+during the survey, a response for `007` must stop there. Check exact text,
+including leading zeros. This design requires a trusted result prepared
+for that participant. If the provider must be called after an edit, arrange
+that integration separately.
+
+When `requires_session_ip_provider` is true, the provider must supply the
+response for this attempt's IP address. Supply the derived text fields,
+such as a country name and eligibility code. The importer does not send
+the IP address or copy request credentials into the survey. Use
+`presence_checks` to verify missing data stops before any empty route.
 
 For a balanced subset of disjoint embedded-field writes, the importer retains
 any preceding root literal defaults and calls `balanced_allocator(sample_size=k)`

@@ -188,7 +188,9 @@ def import_qsf_command(
     Inspect data.inactive_quotas for counters proven unreachable in a fresh study.
     For discarded attempts, a marker-specific message lasts only for the current browser visit.
     Check data.service_inputs for branch values required from a trusted provider.
-    Supply nonblank text in scenario_fields. The importer sends no requests.
+    Supply verified text in scenario_fields. Match expected_fields to the
+    current request_fields. Only allow_empty columns accept explicit blanks.
+    Check requires_session_ip_provider before deployment. No requests are sent.
     Check data.contact_inputs for undeclared fields that need scenario columns.
     Check data.completion_quotas[].contact_inputs for counters that depend on them.
     Review data.location_maps for US region and metro selections. Supply Boolean
@@ -480,6 +482,8 @@ def import_qsf_command(
     from edsl.skills.randomization import guide_command as _guide_command
     from .surveys import QUOTA_GUIDE, _answer_piping_guidance, _randomization_guides
 
+    if summary["service_inputs"]:
+        summary["service_input_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
     if summary["slider_row_pools"] or any(
         a.get("kind") in ("balanced_slider_subset", "balanced_matrix_subset") for a in summary["allocations"]
     ):

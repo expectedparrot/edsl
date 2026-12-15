@@ -4335,6 +4335,11 @@ class _Compiler:
                     else "randomize"
                 )
         routing, quality_reads = self.routing_fields(root) if self.literal_writes else (set(), {})
+        service_inputs = service_routing_inputs(
+            root, routing - quality_reads.keys(), self.writer_spellings
+        ) if routing else {}
+        for _, dependencies, _, _ in service_inputs.values():
+            routing.update(dependencies)
         implicit, ordered_scores = quality_sources(
             quality_reads, self.writer_spellings, self.source.options.raw
         )
@@ -4449,7 +4454,6 @@ class _Compiler:
                     alternatives=self.selected_blocks(draw, arms, name, None, rows),
                 )
             children = children[1:]
-        service_inputs = service_routing_inputs(root, routing - quality_reads.keys(), spellings) if routing else {}
         locations = {}
         mixed_defaults, sums, score_defaults = {}, {}, {}
         if self.literal_writes:
@@ -4498,8 +4502,7 @@ class _Compiler:
             ):
                 next(ordered)
                 continue
-            if id(child) in service_inputs:
-                self.bind_service_inputs(child, service_inputs[id(child)])
+            if id(child) in service_inputs and self.bind_service_inputs(child, *service_inputs[id(child)]):
                 continue
             if index in locations:
                 columns = {
@@ -6463,35 +6466,76 @@ class _Compiler:
                             fields.add(ref[1])
         return fields, quality_reads
 
-    def bind_service_inputs(self, node, outputs):
+    def bind_service_inputs(self, node, outputs, dependencies, session_ip, nullable):
         """Read provider values at the original call site, stopping if absent."""
-        fields, columns = {}, {}
+        fields, columns, details = {}, {}, {}
+        if dependencies:
+            # Use the current version, including a correction typed on an
+            # earlier page. A result for the starting contact code is stale.
+            sources = {}
+            for key in dependencies:
+                current = self.fields.get(key)
+                if (not current or current[0] != self.positioned_fields.get(key)
+                        or self.writers[key] != self.writer_spellings[key.casefold()]):
+                    return False
+                sources[key] = current[0]
+            details["request_fields"] = sources
+            details["expected_fields"] = {
+                k: make_name(f"qsf_expected_{k}", node.id, self.scenario_field_names) for k in sources
+            }
+            self.names.update(details["expected_fields"].values())
+        if session_ip:
+            details["requires_session_ip_provider"] = True
+        if nullable:
+            details["allow_empty"] = nullable
         for key in outputs:
             column = make_name(f"qsf_service_{key}", node.id, self.scenario_field_names)
             self.names.add(column)
+            if key in nullable:
+                check = make_name(f"qsf_supplied_{key}", node.id, self.names)
+                self.items.append(QuestionCompute(
+                    question_name=check, result_type="text",
+                    question_text="{{ 'ok' if (scenario | default({}))[" + repr(column)
+                                  + "] is string else 'missing' }}",
+                ))
+                self.allocation_gates.append((check, "{{ " + check + ".answer }} != 'ok'"))
+                details.setdefault("presence_checks", {})[key] = check
+            conditions = ["v is string", "v | trim"] if key not in nullable else ["v is string"]
+            for source, expected in details.get("expected_fields", {}).items():
+                answer = details["request_fields"][source]
+                conditions.extend([
+                    f"{answer} is defined", f"{answer}.answer is string", f"{answer}.answer | trim",
+                    f"{answer}.answer == (scenario | default({{}}))[{expected!r}] | default(none)",
+                ])
             name = make_name(f"qsf_{key}", node.id, self.names)
             self.items.append(QuestionCompute(
                 question_name=name,
                 question_text=(
                     "{% set v = (scenario | default({}))[" + repr(column) + "] | default(none) %}"
-                    "{{ (v if v is string and v | trim else '') | verbatim }}"
+                    "{{ (v if " + " and ".join(conditions) + " else '') | verbatim }}"
                 ),
                 result_type="text",
             ))
-            self.allocation_gates.append((name, "{{ " + name + ".answer }} == ''"))
+            if key in nullable:
+                # The presence check owns the stop rule. Give the reader
+                # its own background page so prompt groups remain complete.
+                self.field_windows.append((len(self.items) - 1, len(self.items) - 1))
+            else:
+                self.allocation_gates.append((name, "{{ " + name + ".answer }} == ''"))
             self.fields[key] = name, set()
             self.recipient_fields.add(key)
             self.positioned_fields[key] = fields[key] = name
             columns[key] = column
         self.assignments.append(dict(
             kind="service_scenario_input", flow_id=node.id, fields=fields,
-            scenario_fields=columns, response_keys=outputs,
+            scenario_fields=columns, response_keys=outputs, **details,
         ))
         self.report(
             node.id, "WebService",
-            "Supply verified nonempty text results in the scenario before running. "
+            "Supply trusted text results for this attempt and match any expected request fields. "
             "No request is sent. Review other service effects separately.",
         )
+        return True
 
     def bind_numeric_recipients(self, node, keys):
         """Keep missing values blank and reject malformed inputs before routing."""

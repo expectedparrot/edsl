@@ -96,3 +96,88 @@ def test_service_input_requires_an_unambiguous_precomputed_result(case):
     report = import_qsf(data)
     assert not any(a.get("kind") == "service_scenario_input" for a in report.assignments)
     assert any(d.feature == "WebService" for d in report.diagnostics)
+
+
+def lookup_source():
+    data, flow = service_source()
+    body = {"code": "${e://Field/member}", "private": "secret"}
+    flow[2].update(Method="POST", SchemaVersion=0, ContentType="application/json",
+                   RequestParams=[], Body=body, Headers=[],
+                   EditBodyParams=[dict(key=k, value=v) for k, v in body.items()])
+    return data, flow
+
+
+def test_json_lookup_requires_matching_text_for_current_field_and_never_embeds_secrets():
+    data, _ = lookup_source()
+    report = import_qsf(data)
+    plan, = [a for a in report.assignments if a.get("kind") == "service_scenario_input"]
+    saved = Survey.from_dict(report.survey.to_dict())
+    assert "secret" not in json.dumps([plan, saved.to_dict()])
+    name = plan["request_fields"]["member"]
+    expected = plan["expected_fields"]["member"]
+    reader = plan["fields"]["site"]
+    for code in (None, "", " ", 7, "7", "007", "007 "):
+        scenario = {expected: code, plan["scenario_fields"]["site"]: "0"}
+        value = saved[reader].answer_question_directly(
+            {"scenario": scenario, name: {"answer": "007"}}
+        )["answer"]
+        if code == "007":
+            assert value == "0"
+            assert saved.next_question(reader, {reader: value}).question_name == "followup"
+        else:
+            assert value == ""
+            assert saved.next_question(reader, {reader: value}) == EndOfSurvey
+
+
+@pytest.mark.parametrize("change", ["inconsistent", "duplicate", "dynamic", "unknown", "header", "wrong_type"])
+def test_json_request_rejects_unresolved_inputs(change):
+    data, flow = lookup_source()
+    request = flow[2]
+    if change == "inconsistent":
+        request["Body"]["code"] = "other"
+    if change == "duplicate":
+        request["EditBodyParams"].append(request["EditBodyParams"][0])
+    if change in ("dynamic", "unknown"):
+        v = "${q://QIDentry/ChoiceTextEntryValue}" if change == "dynamic" else "${e://Field/missing}"
+        request["EditBodyParams"][0]["value"] = request["Body"]["code"] = v
+    if change == "header":
+        request["Headers"] = [{"key": "x", "value": "${e://Field/member}"}]
+    if change == "wrong_type":
+        request["ContentType"] = "text/plain"
+    report = import_qsf(data)
+    assert not any(a.get("kind") == "service_scenario_input" for a in report.assignments)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+def test_session_ip_response_distinguishes_missing_provider_from_explicit_blank():
+    from copy import deepcopy
+
+    data, flow = service_source()
+    call = flow[2]
+    call.update(Method="GET", SchemaVersion=0, RequestParams=[],
+                URL="https://example.invalid/${loc://IPAddress}",
+                Headers=[{"key": "example", "value": "private-token"}])
+    extra = deepcopy(flow[3])
+    extra["FlowID"] = "FL_blank"
+    extra["Flow"] = [flow.pop()]
+    extra["BranchLogic"]["0"]["0"].update(Operator="Empty", RightOperand="")
+    flow.append(extra)
+    report = import_qsf(data)
+    plan, = [a for a in report.assignments if a.get("kind") == "service_scenario_input"]
+    assert plan["requires_session_ip_provider"] and plan["allow_empty"] == ["site"]
+    saved = Survey.from_dict(report.survey.to_dict())
+    assert "private-token" not in json.dumps([plan, saved.to_dict()])
+    check = plan["presence_checks"]["site"]
+    reader = plan["fields"]["site"]
+    assert saved.get_question_group(reader)
+    assert saved.get_question_group(check) != saved.get_question_group(reader)
+    column = plan["scenario_fields"]["site"]
+    for value in (None, False, 0, "", "US"):
+        row = {column: value} if value is not None else {}
+        ok = saved[check].answer_question_directly({"scenario": row})["answer"]
+        target = saved.next_question(check, {check: ok})
+        if isinstance(value, str):
+            assert target.question_name == reader
+            assert saved[reader].answer_question_directly({"scenario": row})["answer"] == value
+        else:
+            assert target == EndOfSurvey

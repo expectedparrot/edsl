@@ -1492,3 +1492,20 @@ def test_library_survey_and_adjacent_literal_report(tmp_path):
         "kind": "adjacent_field_branch", "source_id": "FL_write", "flow_id": "FL_read",
         "read_fields": ["Group"], "expression": "True",
     }]
+
+
+def test_service_request_fields_have_a_guide_and_no_request_payload(tmp_path):
+    import shlex
+    from tests.surveys.test_qsf_service_inputs import lookup_source
+
+    path = tmp_path / "lookup.qsf"
+    path.write_text(json.dumps(lookup_source()[0]))
+    result, envelope = invoke(path, tmp_path / "lookup.ep")
+    assert result.exit_code == 0, result.output
+    plan, = envelope["data"]["service_inputs"]
+    assert plan["expected_fields"].keys() == plan["request_fields"].keys() == {"member"}
+    assert "secret" not in json.dumps(plan)
+    command = shlex.split(envelope["data"]["service_input_guide"])
+    guide = CliRunner().invoke(app, command[1:])
+    assert guide.exit_code == 0, guide.output
+    assert "expected_fields" in guide.output and "allow_empty" in guide.output

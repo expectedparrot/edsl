@@ -665,10 +665,27 @@ the corresponding `scenario_fields` column. For example, if the mapping is
 `{"eligible": "qsf_service_eligible"}`, put the provider's code in
 `Scenario({"qsf_service_eligible": "0"})`. Preserve text codes. Use a trusted
 row for each respondent and keep the column out of respondent-controlled
-URL parameters. Rehearse both routes and a missing result. A missing,
-blank or non-text value stops the interview at the service step. A stop
-alone does not discard the response. Review recording and completion
-settings before deployment.
+URL parameters. Rehearse both routes and a missing result. A missing or
+non-text value stops the interview at the service step. Blank text also
+stops the interview unless the field is listed in `allow_empty`. An
+explicit empty string then takes the source's empty route. A stop alone
+does not discard the response. Review recording and completion settings
+before deployment.
+
+For a flat JSON lookup, `request_fields` maps each input to the saved
+question that holds its value at the service step. Supply that same text
+in the corresponding `expected_fields` scenario column, alongside the
+verified response. For example, if a code changes from `007` to `008`
+during the survey, a response for `007` must stop there. Check exact text,
+including leading zeros. This design requires a trusted result prepared
+for that participant. If the provider must be called after an edit, arrange
+that integration separately.
+
+When `requires_session_ip_provider` is true, the provider must supply the
+response for this attempt's IP address. Supply the derived text fields,
+such as a country name and eligibility code. The importer does not send
+the IP address or copy request credentials into the survey. Use
+`presence_checks` to verify missing data stops before any empty route.
 
 For location text, inspect `data.location_inputs` in the import response.
 Region, city, postal code and area code can come from scenario columns.

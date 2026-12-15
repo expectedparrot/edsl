@@ -522,11 +522,51 @@ def panel_declaration(node, spellings):
     return recipients, values
 
 
+def _service_request_binding(raw):
+    """Describe a flat JSON lookup or session-IP request without copying request data."""
+    if raw.get("SchemaVersion") != 0 or raw["RequestParams"]:
+        return None
+    body, params = raw.get("Body"), raw.get("EditBodyParams")
+    headers = raw.get("Headers", [])
+
+    def pairs(items):
+        return (isinstance(items, list) and all(
+            isinstance(row, dict) and row.keys() == {"key", "value"}
+            and isinstance(row["key"], str) and row["key"]
+            and isinstance(row["value"], str) for row in items
+        ))
+
+    def static(value):
+        text = unquote_plus(value)
+        return not any(marker in text for marker in ("${", "$e{", "{{", "{%", "q://", "e://", "loc://"))
+
+    ip = "${loc://IPAddress}"
+    if (raw.get("Method") == "GET" and not body and not params
+            and raw["URL"].count(ip) == 1 and static(raw["URL"].replace(ip, ""))
+            and pairs(headers) and all(static(v) for row in headers for v in row.values())):
+        return (), True
+    if (raw.get("Method") != "POST" or raw.get("ContentType") != "application/json"
+            or headers or not static(raw["URL"]) or not isinstance(body, dict)
+            or not pairs(params) or len(params) != len(body)
+            or body != {row["key"]: row["value"] for row in params}):
+        return None
+    keys = set()
+    for key, value in body.items():
+        if not static(key):
+            return None
+        match = re.fullmatch(r"\$\{e://Field/([A-Za-z][A-Za-z0-9_]*)\}", value)
+        if match:
+            keys.add(match[1])
+        elif not static(value):
+            return None
+    return (tuple(sorted(keys)), False) if keys else None
+
+
 def service_routing_inputs(root, routing, spellings):
     """Map flat service outputs that a trusted provider can supply before an interview.
 
-    Only consider unconditional calls with fixed inputs or preceding, immutable
-    recipient fields. All writers must have been checked by known_field_writers.
+    Bind JSON lookups to the field values at the call. Session-IP checks need
+    a provider for this attempt. All writers must be accounted for.
     Never copy a URL, request parameter value or credential into the binding.
     """
     targets = Counter()
@@ -538,7 +578,7 @@ def service_routing_inputs(root, routing, spellings):
             targets.update(row["value"].casefold() for row in node.raw["ResponseMap"])
     inputs = {}
     recipients = set()
-    for node, following in zip(root.children, root.children[1:]):
+    for index, (node, following) in enumerate(zip(root.children, root.children[1:])):
         recipients.update(
             k for k in recipient_inputs(node)
             if spellings[k.casefold()] == 1 and not targets[k.casefold()]
@@ -562,13 +602,21 @@ def service_routing_inputs(root, routing, spellings):
                 or not isinstance(row["key"], str) or not isinstance(row["value"], str)
                 for row in raw["RequestParams"]
             )
-            or any(raw.get(k) for k in ("Body", "EditBodyParams", "Headers"))
         ):
             continue
-        request = unquote_plus(json.dumps([raw["URL"], raw["RequestParams"]]))
-        for key in recipients:
-            request = request.replace("${e://Field/" + key + "}", "")
-        if any(token in request for token in ("${", "$e{", "{{", "{%", "q://", "e://Field/")):
+        binding = _service_request_binding(raw)
+        if not binding:
+            if any(raw.get(k) for k in ("Body", "EditBodyParams", "Headers")):
+                continue
+            request = unquote_plus(json.dumps([raw["URL"], raw["RequestParams"]]))
+            for key in recipients:
+                request = request.replace("${e://Field/" + key + "}", "")
+            if any(token in request for token in ("${", "$e{", "{{", "{%", "q://", "e://Field/")):
+                continue
+        dependencies, session_ip = binding or ((), False)
+        if any(targets[key.casefold()] or not spellings[key.casefold()]
+               or key.casefold() in _SYSTEM_FIELDS or key.startswith(("_", "Q_"))
+               or key in {"agent", "scenario", "shared_state", "model"} for key in dependencies):
             continue
         # Do not gate a service because of a read that precedes it. Empty
         # results can have meaning in their own right for blank tests.
@@ -580,6 +628,33 @@ def service_routing_inputs(root, routing, spellings):
             and term.get("Operator") in ("EqualTo", "NotEqualTo")
             and isinstance(term.get("LeftOperand"), str) and term.get("RightOperand")
         }
+        nullable = set()
+        if session_ip:
+            # Adjacent branches can read separate response keys. An explicit
+            # empty response is meaningful only if the survey tests for it.
+            branches = []
+            for step in root.children[index + 1:]:
+                if step.type != "branch":
+                    break
+                branches.append(step)
+            while branches:
+                step = branches.pop()
+                branches.extend(child for child in step.children if child.type == "branch")
+                if not isinstance(step.branch_logic, dict):
+                    continue
+                for group in step.branch_logic.values():
+                    if not isinstance(group, dict):
+                        continue
+                    for term in group.values():
+                        if not isinstance(term, dict) or term.get("LogicType") != "EmbeddedField":
+                            continue
+                        field = term.get("LeftOperand")
+                        if not isinstance(field, str):
+                            continue
+                        if term.get("Operator") in ("EqualTo", "NotEqualTo") and term.get("RightOperand"):
+                            compared.add(field)
+                        elif term.get("Operator") == "Empty":
+                            nullable.add(field)
         outputs = {
             row["value"]: row["key"] for row in raw["ResponseMap"]
             if row["value"] in compared and row["value"] in routing and row["key"].isidentifier()
@@ -590,7 +665,7 @@ def service_routing_inputs(root, routing, spellings):
             and row["value"] not in {"scenario", "agent", "model", "shared_state"}
         }
         if outputs:
-            inputs[id(node)] = outputs
+            inputs[id(node)] = outputs, dependencies, session_ip, sorted(nullable.intersection(outputs))
     return inputs
 
 
