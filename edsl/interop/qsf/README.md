@@ -1522,13 +1522,22 @@ neither follow-up. Readers outside that branch still require review.
 Some Qualtrics surveys screen respondents using signals produced by the
 collection platform. A single visible root Recipient declaration and a
 supported comparison map to a background compute question and a branch.
+For an exact reserved name without any writer, the corresponding survey
+option must explicitly enable the provider. Inspect `response_quality_options`
+for these bindings. The options are `BallotBoxStuffingPrevention`,
+`RecaptchaV3` and `RelevantID`. A disabled option cannot supply an
+undeclared field. An explicit Recipient still requires a provider.
+
+A score declared as String must have only ordered numeric tests. A reference
+to a declared score may end in one left-to-right mark (U+200E) when no
+field uses the marked spelling. Other field names keep their original spelling.
 The `response_quality_input` assignment maps source fields to answer names.
 The import keeps a `ResponseQuality` review finding. Deploy only with a
 provider that supplies the original signals for the person opening the survey.
 
-| Declared field | Scenario value | Supported branch |
+| Provider field | Scenario value | Supported branch |
 | --- | --- | --- |
-| `Q_BallotBoxStuffing`, `Q_RelevantIDDuplicate` | Boolean | EqualTo or NotEqualTo with True or False |
+| `Q_BallotBoxStuffing`, `Q_RelevantIDDuplicate` | Boolean | EqualTo or NotEqualTo with True, False, 1 or 0 |
 | `Q_RecaptchaScore` | Number from 0 through 1 | Numeric equality and ordered comparisons |
 | `Q_RelevantIDDuplicateScore`, `Q_RelevantIDFraudScore` | Finite nonnegative number | Numeric equality and ordered comparisons |
 

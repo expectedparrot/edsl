@@ -609,6 +609,20 @@ def test_response_quality_requires_provider_review_in_summary_and_report(tmp_pat
     assert result.exit_code and not strict.exists()
 
 
+def test_response_quality_options_are_visible_in_summary_and_sidecar(tmp_path):
+    from tests.surveys.test_qsf_response_quality import provider_screen
+
+    source = tmp_path / "screen.qsf"
+    source.write_text(json.dumps(provider_screen()))
+    result, envelope = invoke(source, tmp_path / "screen.ep")
+    assert result.exit_code == 0, result.output
+    options = envelope["data"]["response_quality_options"]
+    assert options["Q_RecaptchaScore"] == "RecaptchaV3"
+    assert options["Q_RelevantIDDuplicate"] == "RelevantID"
+    report = json.loads((tmp_path / "screen.ep.qsf-report.json").read_text())
+    assert report["response_quality_options"] == options
+
+
 def test_country_alias_receipt_matches_humanize_provider(tmp_path):
     from tests.surveys.test_qsf_country import country_alias
 

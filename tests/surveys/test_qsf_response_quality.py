@@ -33,9 +33,33 @@ VALID = dict(Q_BallotBoxStuffing=False, Q_RelevantIDDuplicate=False,
              Q_RecaptchaScore=0.51, Q_RelevantIDDuplicateScore=74, Q_RelevantIDFraudScore=0)
 
 
-def test_compound_screen_routes_each_signal_and_stops_on_missing_inputs(tmp_path):
-    result = import_qsf(screen())
-    assert {r.feature for r in result.diagnostics} == {"ResponseQuality"}
+def provider_screen():
+    data = screen()
+    data["SurveyElements"][-1]["Payload"]["Flow"].pop(0)
+    data["SurveyElements"].insert(0, {"Element": "SO", "Payload": {
+        "BallotBoxStuffingPrevention": "true", "RelevantID": True, "RecaptchaV3": "true"
+    }})
+    return data
+
+
+def string_screen():
+    data = screen()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    terms = flow[2]["BranchLogic"]["0"]
+    for i in range(2, 5):
+        flow[0]["EmbeddedData"][i]["VariableType"] = "String"
+        terms[str(i)]["LeftOperand"] += "\u200e"
+    terms["0"]["RightOperand"] = "1"
+    terms["1"].update(Operator="NotEqualTo", RightOperand="0")
+    return data
+
+
+@pytest.mark.parametrize("source_screen", [screen, provider_screen, string_screen])
+def test_compound_screen_routes_each_signal_and_stops_on_missing_inputs(tmp_path, source_screen):
+    result = import_qsf(source_screen())
+    assert {r.feature for r in result.diagnostics} == (
+        {"ResponseQuality", "SurveyOptions"} if source_screen == provider_screen else {"ResponseQuality"}
+    )
     assert result.scenario_list is None
     assert result.response_quality_fields == list(VALID)
     assert result.humanize_schema["survey"]["response_quality_fields"] == list(VALID)
@@ -59,6 +83,34 @@ def test_compound_screen_routes_each_signal_and_stops_on_missing_inputs(tmp_path
         assert r.answer.get("end") == ("ok" if index < 6 else None)
 
 
+def test_disabled_option_does_not_supply_undeclared_score():
+    data = provider_screen()
+    data["SurveyElements"][0]["Payload"]["RecaptchaV3"] = "false"
+    result = import_qsf(data)
+    assert "Q_RecaptchaScore" not in result.response_quality_fields
+    assert any(d.feature == "BranchLogic" for d in result.diagnostics)
+
+
+@pytest.mark.parametrize("variant", ["collision", "case", "equality", "two_marks", "hidden"])
+def test_string_score_requires_unambiguous_ordered_test(variant):
+    data = string_screen()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    term = flow[2]["BranchLogic"]["0"]["2"]
+    if variant == "collision":
+        flow[0]["EmbeddedData"].append(dict(Type="Custom", Field=term["LeftOperand"], Value="0"))
+    elif variant == "case":
+        term["LeftOperand"] = term["LeftOperand"].lower()
+    elif variant == "equality":
+        term["Operator"] = "EqualTo"
+    elif variant == "two_marks":
+        term["LeftOperand"] += "\u200e"
+    else:
+        term["_HiddenExpression"] = True
+    result = import_qsf(data)
+    assert "Q_RecaptchaScore" not in result.response_quality_fields
+    assert any(d.feature == "BranchLogic" for d in result.diagnostics)
+
+
 @pytest.mark.parametrize("variant", [
     "undeclared", "hidden", "rewritten", "case_collision", "late", "wrong_type",
     "unknown", "comparison", "ambiguous_flag", "bad_threshold",
@@ -78,13 +130,13 @@ def test_ambiguous_quality_sources_remain_under_review(variant):
     elif variant == "late":
         flow.append(flow.pop(0))
     elif variant == "wrong_type":
-        fields[2]["VariableType"] = "String"
+        fields[2]["VariableType"] = "Nominal"
     elif variant == "unknown":
         tests["0"]["LeftOperand"] = fields[0]["Field"] = "Q_Other"
     elif variant == "comparison":
         tests["0"]["Operator"] = "GreaterThan"
     elif variant == "ambiguous_flag":
-        tests["0"]["RightOperand"] = "1"
+        tests["0"]["RightOperand"] = "yes"
     elif variant == "bad_threshold":
         tests["2"]["RightOperand"] = "0 or True"
     assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)

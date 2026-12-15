@@ -743,7 +743,11 @@ job-offload support.
 
 For a survey that screens on duplicate submissions or provider scores,
 inspect `data.response_quality_fields` in `ep surveys import-qsf`. The import
-retains a review finding until you arrange the required provider. For example,
+retains a review finding until you arrange the required provider.
+Check `data.response_quality_options` for inputs inferred from enabled
+survey settings. A source flag compared to 1 still needs a Boolean. A score
+with a numeric cutoff still needs a number even if the export calls it String.
+For example,
 rehearse a branch that ends the survey for a duplicate or a reCAPTCHA score
 at or below 0.5. These three rows are local test cases.
 

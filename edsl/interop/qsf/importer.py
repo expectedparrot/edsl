@@ -18,7 +18,9 @@ from .country import (
     LOCATION_TEXT, country_alias_test, country_aliases, country_condition,
     country_operand, location_aliases,
 )
-from .response_quality import quality_expression, quality_inputs, quality_predicate
+from .response_quality import (
+    quality_expression, quality_inputs, quality_key, quality_predicate, quality_sources,
+)
 from ...coop.completion_redirects import static_https_url
 from ...questions import (
     QuestionCheckBox, QuestionCompute, QuestionMultipleChoice, QuestionRandom, QuestionRank, SurveyMessage,
@@ -2297,8 +2299,9 @@ class _Compiler:
             return f"'{{{{ {known} and \"{device.lower()}\" {op} {field} }}}}' == 'True'"
         if test.get("LogicType") == "EmbeddedField":
             field = test.get("LeftOperand")
-            if isinstance(field, str) and field in self.quality_bindings:
-                return quality_predicate(test, self.quality_bindings[field])
+            quality = quality_key(field)
+            if quality in self.quality_bindings:
+                return quality_predicate(test, self.quality_bindings[quality])
             right = test.get("RightOperand")
             ref = arithmetic_field(right) if isinstance(right, str) else None
             left = self.numeric_field_source(field)
@@ -3881,7 +3884,12 @@ class _Compiler:
                     if draw.randomizer.evenly and not last_field
                     else "randomize"
                 )
-        routing = self.routing_fields(root) if self.literal_writes else set()
+        routing, quality_reads = self.routing_fields(root) if self.literal_writes else (set(), {})
+        implicit, ordered_scores = quality_sources(
+            quality_reads, self.writer_spellings, self.source.options.raw
+        )
+        if implicit:
+            self.bind_quality_inputs(root, implicit, options=implicit)
         self.recipient_writes = {}
         if self.literal_writes:
             declared = set()
@@ -3946,7 +3954,7 @@ class _Compiler:
         for node, values in prefix:
             if values:
                 self.bind_scenario_fields(node, [values])
-            quality = list(quality_inputs(node, routing, spellings))
+            quality = list(quality_inputs(node, routing, spellings, ordered_scores))
             if quality:
                 self.bind_quality_inputs(node, quality)
             recipients = routed_inputs(node)
@@ -4132,7 +4140,7 @@ class _Compiler:
             # and its diagnostics for the ordinary embedded-data pass.
             if routing and child.type == "embedded_data":
                 self.country_aliases.update(country_aliases(child, routing, spellings))
-            quality = list(quality_inputs(child, routing, spellings))
+            quality = list(quality_inputs(child, routing, spellings, ordered_scores))
             numeric = list(numeric_recipient_inputs(child, routing, spellings))
             if quality or numeric:
                 if quality:
@@ -5662,6 +5670,7 @@ class _Compiler:
 
     def routing_fields(self, root):
         """Find live branch, display and quota dependencies."""
+        quality_reads = {}
         fields = set()
         # Quota definitions can survive a deleted field. Only pull declared
         # inputs into the survey on their account, never infer a contact key.
@@ -5703,6 +5712,9 @@ class _Compiler:
                     key = test.get("LeftOperand")
                     if isinstance(key, str):
                         fields.add(key)
+                        if canonical := quality_key(key):
+                            quality_reads.setdefault(canonical, []).append(test)
+                            fields.add(canonical)
                     right = test.get("RightOperand")
                     if isinstance(right, str) and test.get("Operator") in (
                         "Contains", "DoesNotContain"
@@ -5710,7 +5722,7 @@ class _Compiler:
                         ref = re.fullmatch(r"\$\{e://Field/([^/{}]+)\}", right)
                         if ref:
                             fields.add(ref[1])
-        return fields
+        return fields, quality_reads
 
     def bind_numeric_recipients(self, node, keys):
         """Keep missing values blank and reject malformed inputs before routing."""
@@ -5733,7 +5745,7 @@ class _Compiler:
             kind="numeric_recipient_input", flow_id=node.id, fields=mapping
         ))
 
-    def bind_quality_inputs(self, node, keys):
+    def bind_quality_inputs(self, node, keys, *, options=None):
         mapping = {}
         for key in keys:
             name = make_name(f"qsf_{key}", node.id, self.names)
@@ -5743,9 +5755,9 @@ class _Compiler:
             self.allocation_gates.append((name, "{{ " + name + ".answer }} < 0"))
             self.quality_bindings[key] = mapping[key] = name
         self.assignments.append(dict(
-            kind="response_quality_input", flow_id=node.id, fields=mapping
+            kind="response_quality_input", flow_id=node.id, fields=mapping, survey_options=options or {}
         ))
-        self.report(node.id, "ResponseQuality", "A trusted provider must supply the declared flags and scores at survey entry")
+        self.report(node.id, "ResponseQuality", "A trusted provider must supply the required flags and scores at survey entry")
 
     def bind_panel_input(self, node, routing):
         recipients, values, placement = self.panel_inputs[id(node)]

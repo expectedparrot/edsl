@@ -235,7 +235,10 @@ need review.
 Inspect `data.response_quality_fields` before deploying. If present, keep
 the `ResponseQuality` finding open until the host can supply these exact
 inputs. Use real booleans for repeat and duplicate flags and numbers for
-scores. For local rehearsals, attach a ScenarioList with one row per case.
+scores, even for 1/0 tests and scores stored as String in the QSF.
+Check `data.response_quality_options` for signals identified by an enabled
+survey option without a field declaration. Confirm each key with the host.
+For local rehearsals, attach a ScenarioList with one row per case.
 Test both sides and equality at the threshold, then omit one input and check
 that a computed -1 stops the run. On Coopr, require a trusted server provider
 and verify that missing inputs prevent opening and a refresh reuses the

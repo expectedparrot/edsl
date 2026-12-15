@@ -121,6 +121,8 @@ def import_qsf_command(
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For branches based on relative group order, check data.block_precedence.
     For assignments at the end of shuffled pages, check data.shuffled_page_writes.
+    Check data.response_quality_fields for provider inputs and
+    data.response_quality_options for signals inferred from survey settings.
     For shuffled field assignments, check data.field_shuffles for the order
     question and the fields each child writes.
     For a field moving alongside pages, inspect data.shuffled_literal_writes.
@@ -295,6 +297,10 @@ def import_qsf_command(
             a for a in report.assignments if a.get("kind") == "appended_choices"
         ],
         "response_quality_fields": report.response_quality_fields,
+        "response_quality_options": {
+            key: option for a in report.assignments
+            for key, option in a.get("survey_options", {}).items()
+        },
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,
         "start_date": report.start_date,
@@ -583,6 +589,7 @@ def import_qsf_command(
         "inactive_regions": report.inactive_regions,
         "slider_alternatives": report.slider_alternatives,
         "response_quality_fields": report.response_quality_fields,
+        "response_quality_options": summary["response_quality_options"],
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,
         "start_date": report.start_date,

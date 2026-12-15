@@ -266,6 +266,12 @@ ep surveys show rating.ep
 
 Check `data.questions[].question_items` for the answer keys and `item_labels` for the displayed text templates.
 
+For a duplicate or fraud screen, check `data.response_quality_fields` after
+`ep surveys import-qsf`. The `data.response_quality_options` mapping identifies
+inputs that lack a field declaration and names the enabled survey option
+behind each one. For example, `Q_RecaptchaScore` can come from `RecaptchaV3`.
+Confirm that the host supplies each input before publishing.
+
 Check `data.missing_library_blocks` after `ep surveys import-qsf`. These
 source block IDs point to library content absent from the export. Obtain
 a copy with the questions included and check its routes before fielding.
