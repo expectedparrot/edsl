@@ -421,6 +421,10 @@ def predicate(rule, question, items, *, allow_missing=False, raw=None):
         condition == "Displayed"
         and locator == f"q://{question.id}/DisplayableQuestion/1"
     ):
+        if allow_missing and len(items) == 1 and items[0].question_type == "survey_message":
+            # A tail skip runs even if display logic hid the message.
+            name = items[0].question_name
+            return "{{ " + name + ".answer if " + name + " else 'None' }} == 'continued'", None
         return "True", None
     if len(items) != 1 or items[0].question_type not in (
         "multiple_choice",
@@ -529,6 +533,10 @@ def install_block_skips(
             isinstance(rule, dict)
             and (
                 rule.get("Condition") == "Selected"
+                or (
+                    rule.get("Condition") == "Displayed"
+                    and len(items) == 1 and items[0].question_type == "survey_message"
+                )
                 # Positive entry tests cannot fire on an absent source.
                 or (
                     raw_questions.get(owner, {}).get("QuestionType") == "TE"

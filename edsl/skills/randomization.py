@@ -8,6 +8,7 @@ _RANDOMIZATION_GUIDES = {
     "last-eligible-page": ("edsl-surveys", "Save the last eligible page in a shuffled survey"),
     "between-blocks": ("edsl-surveys", "Show a break between two shuffled sections"),
     "shuffled-follow-ups": ("edsl-surveys", "Keep each follow-up with its screener as the blocks move"),
+    "shuffle-exits": ("edsl-surveys", "Skip the rest of a block before shuffled sections"),
     "integer-routes": ("edsl-surveys", "Draw a random integer and route people to shuffled blocks"),
     "visit-pipes": ("edsl-surveys", "Shuffle visits and repeat a name from the previous page of each visit"),
     "live-loop-rows": ("edsl-surveys", "Shuffle repeated pages and reveal a follow-up on the same page"),
@@ -52,6 +53,7 @@ _GUIDE_TERMS = {
     "last-eligible-page": "final record code visited shown section block assignment embedded field randomize order",
     "between-blocks": "pause intermission whichever first block comes precedes randomize",
     "shuffled-follow-ups": "paired dependent followup together screener linked retry second attempt wrong assigned quiz",
+    "shuffle-exits": "end exit remaining questions followups resume continue next randomized order",
     "integer-routes": "integer ticket number threshold ranges route random id skip logic branch split unequal odds ratio loop pages",
     "visit-pipes": "loop merge shuffle row block follow up pipe piping answer text entered submitted earlier reuse next",
     "live-loop-rows": "loop merge current iteration same page live immediate reactive reveal",
@@ -291,6 +293,13 @@ def guides_for_brief(brief):
             and terms.intersection(map(query.stem, ("arm", "treatment", "condition", "offer", "stimulus", "vignette")))
             and terms.intersection(map(query.stem, ("scale", "grid", "matrix")))
             and terms.intersection(map(query.stem, ("label", "column", "endpoint", "wording", "pipe", "reuse")))
+        ):
+            continue
+        if design == "shuffle-exits" and not (
+            terms.intersection(map(query.stem, ("exit", "skip", "end")))
+            and ("before" in query.words or terms.intersection(map(query.stem, ("rest", "remaining", "next", "resume"))))
+            and terms.intersection(map(query.stem, ("section", "block")))
+            and terms.intersection(map(query.stem, ("shuffle", "randomize")))
         ):
             continue
         if design == "integer-routes" and not (

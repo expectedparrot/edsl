@@ -112,6 +112,8 @@ When a screener limits the choices and each group needs independent counts, guar
 
 To randomize among eligible blocks after a screener, build the list of eligible alternatives before reserving a place. Skip the draw for an empty list. Run `ep skills show edsl-shared-state --reference references/eligible-randomizers.md` for a working example and check `eligible_question` with `ep surveys show`.
 
+To [exit a block before a shuffle](references/shuffle-exits.md), guard each follow-up and let the saved order choose the next section.
+
 For a second attempt after a missed quiz question, keep both attempts in the assigned block. Check both answers before showing a correction. See the [fare quiz and four test paths](references/shuffled-follow-ups.md).
 
 For [a break between two shuffled sections](references/between-blocks.md), compare their one-based positions in `run.block_positions` before either section starts. Verify that the first section shows its break and the second skips it.

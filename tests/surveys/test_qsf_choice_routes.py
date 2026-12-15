@@ -506,3 +506,64 @@ def test_retry_in_a_pick_one_group_uses_only_its_own_attempt(even):
                 dest = saved.next_question("checkpoint" + suffix, values)
                 expected = route == "A" and answer != "Red"
                 assert dest.question_name == ("follow" + suffix if expected else "closing")
+
+
+@pytest.mark.parametrize("count", [2, 3])
+def test_exit_from_fixed_block_follows_next_draw_even_if_first_child_is_omitted(count):
+    from itertools import permutations
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    data = instrument([("color", "extra"), ("a",), ("b",), ("c",), ("end",)])
+    elements = data["SurveyElements"]
+    elements[0] = source()["SurveyElements"][0]
+    first = elements[-2]["Payload"][0]["BlockElements"][0]
+    first["SkipLogic"] = [{
+        "ChoiceLocator": "q://QIDcolor/SelectableChoice/8",
+        "Condition": "Selected", "SkipToDestination": "ENDOFBLOCK",
+    }]
+    root = elements[-1]["Payload"]
+    start, *children, end = root["Flow"]
+    root["Flow"] = [start, randomizer(children, SubSet=count), end]
+    report = import_qsf(data)
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    seen = set()
+    for seed in range(64):
+        plan = survey.draw_question_plan(order_seed=seed)
+        order = plan["order"]
+        seen.add(tuple(order[2:-1]))
+        for color, target in [("Red", order[2]), ("Blue's {shade}", "extra")]:
+            reached = survey.next_question_with_instructions(
+                "color", {"color": color}, order=order, unselected=plan["unselected"]
+            )
+            assert reached.question_name == target
+    assert seen == set(permutations("abc", count))
+
+
+def test_hidden_message_does_not_skip_retry_before_shuffled_sections():
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    data = instrument([("color", "correct", "retry"), ("a",), ("b",)])
+    elements = data["SurveyElements"]
+    elements[0] = source()["SurveyElements"][0]
+    elements[1]["Payload"].update(
+        QuestionType="DB", Selector="TB",
+        DisplayLogic=branch("QIDcolor", 8, [], "FL_gate")["BranchLogic"],
+    )
+    pages = elements[-2]["Payload"][0]["BlockElements"]
+    pages[1]["SkipLogic"] = [{
+        "ChoiceLocator": "q://QIDcorrect/DisplayableQuestion/1",
+        "Condition": "Displayed", "SkipToDestination": "ENDOFBLOCK",
+    }]
+    root = elements[-1]["Payload"]
+    start, *children = root["Flow"]
+    root["Flow"] = [start, randomizer(children)]
+    report = import_qsf(data)
+    assert [d.feature for d in report.diagnostics] == ["StimulusContext"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    for a, b in [("a", "b"), ("b", "a")]:
+        order = ["color", "correct", "retry", a, b]
+        answers = {"color": "Blue's {shade}"}
+        assert survey.next_question_with_instructions("color", answers, order=order).question_name == "retry"
+        answers = {"color": "Red", "correct": "continued"}
+        assert survey.next_question_with_instructions("correct", answers, order=order).question_name == order[3]

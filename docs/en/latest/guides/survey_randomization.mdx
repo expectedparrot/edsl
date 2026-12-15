@@ -246,6 +246,18 @@ The fare quiz example builds a survey and includes four paths to check
 with `ep surveys check-paths`. For a Qualtrics import, match each repeated
 source question to the answer key from its own visit before testing.
 
+## Skip to the start of a shuffled section
+
+First-time riders can skip the questions about their previous trip. Put
+the same skip rule on each trip question. Everyone then follows their
+drawn order for the fare and safety sections. A fixed jump to fares could
+lose the safety section. Test both answers in both orders.
+
+```sh
+ep surveys randomization-guides --brief "Skip remaining questions before shuffled blocks"
+ep skills show edsl-surveys --reference references/shuffle-exits.md
+```
+
 ## Show a break after whichever section comes first
 
 For two sections that everyone visits, compare their positions in the
@@ -810,6 +822,7 @@ received a reservation and which questions they actually saw.
 | Keep a write-in beside Other when rating rows shuffle | `ep skills show edsl-surveys --reference references/matrix-write-ins.md` |
 | Ask a follow-up when every shuffled rating equals zero | `ep skills show edsl-surveys --reference references/all-loop-ratings.md` |
 | Sample two drinks from the drinks checked earlier | `ep skills show edsl-surveys --reference references/eligible-loop-sample.md` |
+| Skip the rest of a block before shuffled sections | `ep skills show edsl-surveys --reference references/shuffle-exits.md` |
 | Draw a random integer and route people to shuffled blocks | `ep skills show edsl-surveys --reference references/integer-routes.md` |
 | Shuffle visits and repeat a name from the previous page of each visit | `ep skills show edsl-surveys --reference references/visit-pipes.md` |
 | Shuffle repeated pages and reveal a follow-up on the same page | `ep skills show edsl-surveys --reference references/live-loop-rows.md` |

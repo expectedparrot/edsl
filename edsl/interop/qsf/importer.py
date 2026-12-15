@@ -1195,6 +1195,15 @@ class _Compiler:
             for locations in self.order_occurrences.values()
             for _, flow_id, *_ in locations
         }
+        # ENDOFBLOCK can also precede a shuffle. A jump to the first
+        # authored child would bypass any siblings drawn ahead of it.
+        moving_starts = {
+            members[0]
+            for plan in self.order_plans
+            for members in plan["blocks"].values()
+            if members
+        }
+        names = survey.question_names
         for block, flow_id, end, rows, eligibility, _ in self.occurrences:
             skip_audit = []
             # Each visit to an ordered block owns distinct native questions.
@@ -1208,7 +1217,10 @@ class _Compiler:
                 }
             install_block_skips(
                 survey, block, rows, end, ambiguous, eligibility, skip_audit, self.raw,
-                variable_successor=flow_id in shuffled or revisited,
+                variable_successor=(
+                    flow_id in shuffled or revisited
+                    or (end < len(names) and names[end] in moving_starts)
+                ),
                 terminal=self.quotas.terminal if self.quotas else None,
             )
             skips.extend(dict(flow_id=flow_id, **skip) for skip in skip_audit)

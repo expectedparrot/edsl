@@ -1803,6 +1803,21 @@ def _has_treatment_scale(survey, assignment):
     return False
 
 
+def _has_skip_before_shuffle(survey, orders):
+    """Find a common guard on the last two questions before a block draw."""
+    starts = {b["name"]: b["questions"][0] for b in survey.question_order["blocks"]}
+    guards = {}
+    for rule in _non_default_rules(survey):
+        if rule.before_rule and rule.named_questions_by_index:
+            guards.setdefault(rule.current_q, set()).add(rule.expression)
+    indices = survey.question_name_to_index
+    for order in orders:
+        start = min(indices[starts[name]] for name in order["blocks"])
+        if guards.get(start - 1, set()) & guards.get(start - 2, set()):
+            return True
+    return False
+
+
 def _has_integer_route(survey):
     """Find a rule on an integer computed from a saved random draw."""
     draws = {q.question_name for q in survey.questions if q.question_type == "random"}
@@ -1915,6 +1930,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             if not order.get("allowed_orders")
             and order.get("sample_size") in (None, len(order["blocks"]))
         }
+        if _has_skip_before_shuffle(survey, orders):
+            guides.append(_guide_command("shuffle-exits"))
         if _has_integer_route(survey):
             guides.append(_guide_command("integer-routes"))
         if survey.question_groups and _has_visit_pipe(survey, orders):

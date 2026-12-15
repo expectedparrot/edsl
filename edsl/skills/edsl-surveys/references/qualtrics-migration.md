@@ -431,6 +431,12 @@ A fire-and-forget service with an explicit empty response map has no field
 outputs. Importing its surrounding survey never calls the service.
 
 Suppose only eligible participants draw a version from 1 through 2.
+For an `ENDOFBLOCK` exit before a shuffle, inspect the skip rules on the
+remaining questions. A compiled exit can have a null destination because
+the next page depends on the draw. For a conditional message, check that
+only its saved `continued` response skips the retry. Rehearse both orders
+with `ep skills show edsl-surveys --reference references/shuffle-exits.md`.
+
 A root declaration can mix an independent integer draw with contact
 columns. A later change to an unrelated column leaves the draw intact.
 Inspect the `random_integer` entry in the report. Rehearse both sides of
