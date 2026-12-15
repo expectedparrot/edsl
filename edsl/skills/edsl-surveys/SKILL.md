@@ -56,7 +56,7 @@ To [sample from earlier checkbox selections](references/eligible-loop-sample.md)
 
 When a rating scale names a balanced treatment, [reuse the saved assignment in the passage and matrix labels](../edsl-shared-state/references/treatment-scales.md). Check every arm after reopening.
 
-To [compare a bid to a random price](references/sampled-thresholds.md), save the price once, use it for both branches and check equality, zero and missing answers after reopening.
+To [route on a sampled price and a respondent’s bid](references/sampled-thresholds.md), save the price once, use it for both branches and check equality, zero and missing answers after reopening.
 
 For unequal probabilities, [draw a ticket and shuffle pages in each arm](references/integer-routes.md). Check every boundary, including gaps and overlaps. Use shared state for balancing across people.
 
