@@ -15,6 +15,11 @@ restored from an editor description. Check the locator and both answer
 paths. In `data.appended_choices`, a fixed grid can have new rows inserted
 between surviving ones. Compare their positions with `ChoiceOrder`.
 
+For a branch or display rule on a slider or an independent numeric box,
+match the row by source ID even when the page shuffles. Test zero, blank,
+the boundary value and a skipped source. For [counts of matching rows](numeric-row-counts.md),
+inspect `data.numeric_row_counts` and run `data.numeric_row_count_guide`.
+
 For sliders, inspect `data.midpoint_keyboard_starts` and run
 `data.slider_start_guide` when present. A partial table can leave the
 thumb at the minimum while the keyboard starts at the midpoint. Reopen

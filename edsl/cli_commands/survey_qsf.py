@@ -103,6 +103,7 @@ def import_qsf_command(
     to numerical answers. The optional running total is display-only.
     For incomplete slider position tables, data.midpoint_keyboard_starts lists
     the rows with a minimum visual start and midpoint keyboard start.
+    Check data.numeric_row_counts for grouped increments on submitted ratings.
     For fixed-total matrices, data.budget_cells maps budget options to row and column IDs.
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
@@ -349,6 +350,10 @@ def import_qsf_command(
     if budgets:
         summary["budget_guide"] = "ep skills show edsl-surveys --reference references/matrix-budgets.md"
         summary["budget_cells"] = budgets
+    counts = [a for a in report.assignments if a.get("kind") == "numeric_row_count"]
+    if counts:
+        summary["numeric_row_counts"] = counts
+        summary["numeric_row_count_guide"] = _guide_command("numeric-row-counts")
     numeric_rows = [
         {key: record[key] for key in ("qid", "flow_id", "numeric_rows")}
         for record in report.questions if record.get("numeric_rows")
@@ -403,6 +408,8 @@ def import_qsf_command(
     guides = _randomization_guides(
         report.survey, summary["allocations"], field_shuffles=summary["field_shuffles"]
     )
+    if counts:
+        guides.insert(0, summary["numeric_row_count_guide"])
     if summary["shuffled_literal_writes"]:
         guides.insert(0, _guide_command("shuffled-page-fields"))
     if any(p["live_follow_ups"] for p in summary.get("loop_rows", [])):

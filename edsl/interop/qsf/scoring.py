@@ -100,6 +100,11 @@ def _terms(raw, mapped, grades, *, domains=None):
 _FIELD = re.compile(r"\$\{e://Field/(\w+)\}")
 
 
+def arithmetic_field(operand):
+    """Both QSF field reference spellings are valid inside $e{...} only."""
+    return _FIELD.fullmatch(operand) or re.fullmatch(r"e://Field/(\w+)", operand)
+
+
 def score_expression(value, sources, earlier, placements, referenced, *, fields=None):
     """Read one category or a sum of prior integer fields and category scores."""
     operands = [value]
@@ -116,7 +121,7 @@ def score_expression(value, sources, earlier, placements, referenced, *, fields=
                 return None
             terms.extend(category)
             continue
-        field = _FIELD.fullmatch(operand)
+        field = arithmetic_field(operand)
         if len(operands) == 1 or not field or not fields or field[1] not in fields:
             return None
         name, domain = fields[field[1]]

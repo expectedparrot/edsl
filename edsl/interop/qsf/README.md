@@ -267,6 +267,25 @@ refer to it. Optional questions and draws that show multiple options
 still require review because the answer alone cannot identify all the
 choices the respondent saw.
 
+### Submitted slider and numeric row conditions
+
+A branch or later question can compare a submitted slider or independent
+numeric box using `q://QID1/ChoiceNumericEntryValue/7`. The final ID is
+the source choice, independent of the row order. A regular display rule
+can insert a page break. Live in-page changes require a separate condition.
+An unanswered row satisfies Empty and cannot pass an ordered comparison.
+A zero is a value. A skipped controller cannot establish that the
+respondent left a visible row empty. Review dynamic cutoffs, ambiguous
+visits and sliders with a separate opt-out.
+
+When each branch in a group checks an earlier rating for equality and
+adds one to the same integer counter, the importer can emit one compute
+question for the group. Every check retains its branch, row and answer
+name in `data.numeric_row_counts`. A sum such as
+`$e{ e://Field/first + e://Field/second }` uses each field's latest
+value. The [construction example](../../skills/edsl-surveys/references/numeric-row-counts.md)
+checks every order of three ratings and a threshold follow-up.
+
 ### Text entry follow-ups
 
 Ordinary `NotEmpty` display conditions can read earlier text entries and

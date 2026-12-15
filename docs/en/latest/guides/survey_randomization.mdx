@@ -58,6 +58,18 @@ After a QSF import, inspect the common `parent_flow_id` in `data.allocations`
 or `data.shuffled_literal_writes` and compare reached questions on both
 sides of each branch.
 
+## Count matches after a row shuffle
+
+Suppose a follow-up appears only if at least two of three ratings equal five.
+Shuffle only the three ratings. After the page, use a `QuestionCompute` to
+sum one indicator per named answer. Put the skip rule on the follow-up.
+The example checks all six orders, blank answers and both sides of the cutoff.
+
+```sh
+ep surveys randomization-guides --brief "Shuffle ratings and count matching rows for a follow-up"
+ep skills show edsl-surveys --reference references/numeric-row-counts.md
+```
+
 ## Sample sections within sections
 
 Suppose everyone rates two of three topics. People assigned products also rate two of three drinks. With independent uniform draws, each drink appears with probability 4/9. With balanced draws, each drink's count depends on how many people reach products.
@@ -561,6 +573,7 @@ received a reservation and which questions they actually saw.
 | Sample one prompt between two shuffled ratings | `ep skills show edsl-surveys --reference references/page-slots.md` |
 | Keep each follow-up with its screener as the blocks move | `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md` |
 | Follow up if any sampled copy of a message appeared | `ep skills show edsl-surveys --reference references/message-exposure.md` |
+| Count matching ratings after a shuffle and branch on the count | `ep skills show edsl-surveys --reference references/numeric-row-counts.md` |
 | Shuffle numeric boxes within a page and move the whole page | `ep skills show edsl-surveys --reference references/numeric-rows.md` |
 | Keep a write-in beside Other when rating rows shuffle | `ep skills show edsl-surveys --reference references/matrix-write-ins.md` |
 | Ask a follow-up when every shuffled rating equals zero | `ep skills show edsl-surveys --reference references/all-loop-ratings.md` |

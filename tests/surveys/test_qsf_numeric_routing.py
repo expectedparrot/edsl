@@ -1,0 +1,208 @@
+"""Submitted numerical rows retain their source identity when used in rules."""
+
+from copy import deepcopy
+
+import pytest
+
+from edsl import Model, Survey
+from edsl.interop.qsf import import_qsf
+from tests.surveys.test_qsf_numeric_rows import numbers
+
+
+def source(*, kind="Slider", op="EqualTo", value="0", display=False):
+    data = numbers(randomized=True)
+    elements = data["SurveyElements"]
+    if kind == "Slider":
+        elements[0]["Payload"] = {
+            "QuestionID": "QIDtrips", "DataExportTag": "trips", "QuestionType": "Slider",
+            "Selector": "HSLIDER", "QuestionText": "Rate these options",
+            "Choices": {"2": {"Display": "Train"}, "7": {"Display": "Bus"}},
+            "ChoiceOrder": [7, 2], "Randomization": {"Type": "All"},
+            "Configuration": {"CSSliderMin": 0, "CSSliderMax": 100, "NumDecimals": "1"},
+        }
+    locator = "q://QIDtrips/ChoiceNumericEntryValue/2"
+    test = {
+        "Type": "Expression", "LogicType": "Question", "QuestionID": "QIDtrips",
+        "ChoiceLocator": locator, "LeftOperand": locator, "QuestionIDFromLocator": "QIDtrips",
+        "QuestionIsInLoop": "no", "Operator": op,
+    }
+    if value is not None:
+        test["RightOperand"] = value
+    logic = {"Type": "BooleanExpression", "0": {"Type": "If", "0": test}}
+    flow = elements[-1]["Payload"]["Flow"]
+    if display:
+        elements[1]["Payload"]["DisplayLogic"] = logic
+    else:
+        flow[-1] = {"Type": "Branch", "FlowID": "FL_test", "BranchLogic": logic, "Flow": [flow[-1]]}
+    return data, test
+
+
+@pytest.mark.parametrize("kind", ["CS", "Slider"])
+@pytest.mark.parametrize("display", [True, False])
+@pytest.mark.parametrize("op,value,expected", [
+    ("Empty", None, [True, False, False, False]),
+    ("NotEmpty", None, [False, True, True, True]),
+    ("EqualTo", "0", [False, True, False, False]),
+    ("NotEqualTo", "0", [True, False, True, True]),
+    ("LessThan", "4.5", [False, True, False, False]),
+    ("LessThanOrEqual", "4.5", [False, True, True, False]),
+    ("GreaterThan", "4.5", [False, False, False, True]),
+    ("GreaterThanOrEqual", "4.5", [False, False, True, True]),
+])
+def test_row_comparison_survives_reordering(kind, display, op, value, expected):
+    data, _ = source(kind=kind, display=display, op=op, value=value)
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert data == original and not report.diagnostics
+    survey = Survey.from_dict(report.as_survey(strict=True).to_dict())
+    assert survey.question_names == ["trips_7", "trips_2", "other"]
+    rule, = survey.rule_collection.applicable_rules(2, before_rule=True)
+    for answer, shown in zip([None, 0, 4.5, 5], expected):
+        assert bool(rule.evaluate({"trips_2.answer": answer, "trips_7.answer": 4.5})) != shown
+
+
+def test_ordinary_same_page_display_submits_both_rows_before_testing():
+    data, _ = source(display=True)
+    blocks, flow = data["SurveyElements"][-2:]
+    first, last = blocks["Payload"]
+    first["BlockElements"].extend(last["BlockElements"])
+    blocks["Payload"].pop()
+    flow["Payload"]["Flow"].pop()
+    survey = import_qsf(data).as_survey(strict=True)
+    assert survey.next_group(answers={})["question_names"] == ["trips_7", "trips_2"]
+    first = survey.next_group()
+    next_page = survey.next_group(first["group_name"], {"trips_7": 3, "trips_2": 0})
+    assert next_page["question_names"] == ["other"]
+
+
+@pytest.mark.parametrize("case", ["missing", "locator", "malformed", "dynamic", "unknown", "na", "future"])
+def test_ambiguous_row_predicates_remain_under_review(case):
+    data, test = source()
+    row = data["SurveyElements"][0]["Payload"]
+    if case == "missing":
+        test["LeftOperand"] = test["ChoiceLocator"] = "q://QIDtrips/ChoiceNumericEntryValue/1"
+    elif case == "locator":
+        test["QuestionIDFromLocator"] = "QIDother"
+    elif case == "malformed":
+        test["LeftOperand"] = test["ChoiceLocator"] = "q://QIDtrips/ChoiceNumericEntryValue/7/2"
+    elif case == "dynamic":
+        test["RightOperand"] = "${e://Field/threshold}"
+    elif case == "unknown":
+        test["Reverse"] = True
+    elif case == "na":
+        row["Configuration"]["NotApplicable"] = True
+    else:
+        data["SurveyElements"][-1]["Payload"]["Flow"].reverse()
+    assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
+
+
+def counter_survey():
+    data, _ = source()
+    elements = data["SurveyElements"]
+    flow = elements[-1]["Payload"]["Flow"]
+    intro, branch = flow
+    closing, = branch["Flow"]
+
+    def fields(name, **values):
+        return {"Type": "EmbeddedData", "FlowID": name, "EmbeddedData": [
+            {"Type": "Custom", "Field": k, "Value": v} for k, v in values.items()
+        ]}
+
+    branch["Flow"] = [fields("FL_step", count="$e{ e://Field/count + 1 }")]
+    second = deepcopy(branch)
+    second["FlowID"] = "FL_next"
+    second["Flow"][0]["FlowID"] = "FL_again"
+    t = second["BranchLogic"]["0"]["0"]
+    t["ChoiceLocator"] = t["LeftOperand"] = "q://QIDtrips/ChoiceNumericEntryValue/7"
+    flow[:] = [
+        fields("FL_start", count="0", base="3", total="0", token="${rand://int/10:30}"),
+        intro, {"Type": "Group", "FlowID": "FL_group", "Flow": [branch, second]},
+        fields("FL_sum", total="$e{ e://Field/count + e://Field/base }"), closing,
+    ]
+    elements[1]["Payload"]["QuestionText"] = "Total ${e://Field/total}"
+    return data
+
+
+@pytest.mark.parametrize("answer,expected", [(0, 5), (1, 3)])
+def test_conditional_increments_feed_the_latest_total(tmp_path, answer, expected):
+    report = import_qsf(counter_survey())
+    assert not report.diagnostics
+    path = str(tmp_path / "count.ep")
+    report.as_survey(strict=True).git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    result = survey.by(Model("test", canned_response=answer)).run(
+        cache=False, disable_remote_inference=True, disable_remote_cache=True,
+        progress_bar=False, stop_on_exceptions=True,
+    )[0]
+    total, = [p["fields"]["total"] for p in report.assignments if p.get("kind") == "score_field_write"]
+    assert result.answer[total] == expected
+    assert total + ".answer" in survey["other"].question_text
+    step, = [a for a in report.assignments if a["kind"] == "numeric_row_count"]
+    assert [c["row"] for c in step["checks"]] == ["2", "7"]
+    assert result.answer[step["fields"]["count"]] == str(expected - 3)
+
+
+def test_fallback_keeps_increment_steps_when_the_delta_varies():
+    data = counter_survey()
+    group = data["SurveyElements"][-1]["Payload"]["Flow"][2]
+    group["Flow"][1]["Flow"][0]["EmbeddedData"][0]["Value"] = "$e{ e://Field/count + 2 }"
+    report = import_qsf(data)
+    assert not report.diagnostics
+    first, second = [a for a in report.assignments if a["kind"] == "conditional_calculated_write"]
+    assert second["field_inputs"]["count"] == first["fields"]["count"]
+    ctx = {
+        second["condition_question"]: {"answer": "taken"},
+        first["fields"]["count"]: {"answer": "1"},
+    }
+    assert report.survey[second["fields"]["count"]].answer_question_directly(ctx)["answer"] == "3"
+
+
+def test_unresolved_increment_cannot_publish_the_initial_total():
+    data = counter_survey()
+    data["SurveyElements"][-1]["Payload"]["Flow"][2]["Flow"][0]["BranchLogic"]["0"]["0"]["Operator"] = "unknown"
+    report = import_qsf(data)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+    assert not any(a.get("kind") == "score_field_write" for a in report.assignments)
+    assert "${e://Field/total}" in report.survey["other"].question_text
+
+
+def test_hidden_source_cannot_count_as_an_empty_response():
+    data, _ = source(op="Empty", value=None)
+    elements = data["SurveyElements"]
+    intro = deepcopy(elements[1])
+    intro["PrimaryAttribute"] = intro["Payload"]["QuestionID"] = "QIDstart"
+    intro["Payload"]["DataExportTag"] = "start"
+    elements.insert(0, intro)
+    elements[-2]["Payload"].insert(0, {
+        "ID": "BL_start", "Description": "Intro",
+        "BlockElements": [{"Type": "Question", "QuestionID": "QIDstart"}],
+    })
+    elements[-1]["Payload"]["Flow"].insert(0, {"Type": "Block", "ID": "BL_start", "FlowID": "FL_start"})
+    loc = "q://QIDstart/ChoiceTextEntryValue"
+    elements[1]["Payload"]["DisplayLogic"] = {"Type": "BooleanExpression", "0": {
+        "Type": "If", "0": {"Type": "Expression", "LogicType": "Question", "QuestionID": "QIDstart",
+                           "ChoiceLocator": loc, "LeftOperand": loc, "Operator": "EqualTo", "RightOperand": "yes"},
+    }}
+    survey = import_qsf(data).as_survey(strict=True)
+    rule, = survey.rule_collection.applicable_rules(survey.question_names.index("other"), before_rule=True)
+    assert rule.evaluate({"start.answer": "no"})
+    assert not rule.evaluate({"start.answer": "yes", "trips_2.answer": None})
+    assert rule.evaluate({"start.answer": "yes", "trips_2.answer": 0})
+
+
+def test_cli_returns_count_inputs_and_construction_guide(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    qsf = tmp_path / "count.qsf"
+    qsf.write_text(json.dumps(counter_survey()))
+    reply = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(qsf), "--strict", "--output", str(tmp_path / "count.ep"),
+    ])
+    assert reply.exit_code == 0, reply.output
+    receipt = json.loads(reply.output)["data"]
+    count, = receipt["numeric_row_counts"]
+    assert [c["question"] for c in count["checks"]] == ["trips_2", "trips_7"]
+    assert receipt["numeric_row_count_guide"] == receipt["randomization_guides"][0]
+    assert receipt["numeric_row_count_guide"].endswith("/numeric-row-counts.md")

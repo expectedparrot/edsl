@@ -94,8 +94,8 @@ from .randomization import (
     preceding_flow_blocks,
     uses_source_order,
 )
-from .conditional_math import compile_calculations, formula
-from .scoring import integer_score_condition, score_expression, scored_visits, visit_scores
+from .conditional_math import compile_calculations, formula, grouped_row_count
+from .scoring import arithmetic_field, integer_score_condition, score_expression, scored_visits, visit_scores
 from .side_by_side import side_by_side_question
 from .skips import (
     entry_comparison,
@@ -2195,6 +2195,19 @@ class _Compiler:
         # decision is reached. Use only the answer from its latest placement.
         local = self.branch_answers.get(qid) if flow_branch and previous is None else None
         branch_answer = local[1] if local and local[0] == self.referenced[qid] else None
+        if flow_branch and self.numeric_row_locator(test):
+            # A directly preceding block of the current branch can be
+            # repeated elsewhere. Only this visit supplies its answer.
+            if branch_answer:
+                return self.numeric_row_condition(test, branch_answer)
+            if self.question_placements[qid] == self.referenced[qid] == 1:
+                exposure = self.flow_exposures.get(qid)
+                if exposure and qid in self.exposure_blocks:
+                    skipped, answer = exposure
+                    match = self.numeric_row_condition(test, answer)
+                    if match:
+                        return f"(not ({skipped}) and ({match}))" if skipped else match
+            return None
         if (
             (flow_branch or prior_entry)
             and test.get("ChoiceLocator") == f"q://{qid}/ChoiceTextEntryValue"
@@ -2375,6 +2388,45 @@ class _Compiler:
         skip = self.text_entry_guards[name]
         filled = entry_presence(name, "NotEmpty")
         return f"not ({skip}) and ({filled})" if skip else filled
+
+    def numeric_row_locator(self, test):
+        qid = test.get("QuestionID")
+        locator = test.get("ChoiceLocator")
+        return (
+            self.raw.get(qid, {}).get("QuestionType") in ("Slider", "CS")
+            and isinstance(locator, str)
+            and locator.startswith(f"q://{qid}/ChoiceNumericEntryValue/")
+        )
+
+    def numeric_row_item(self, test, answer):
+        """Resolve a submitted numerical row by source choice ID, never screen position."""
+        question, items = answer
+        raw = self.raw[question.id]
+        locator = test["ChoiceLocator"]
+        row = locator.rsplit("/", 1)[-1]
+        if (
+            question.id != test.get("QuestionID")
+            or not self.valid_entry_locator(test, question.id, locator)
+            or locator != f"q://{question.id}/ChoiceNumericEntryValue/{row}"
+            or not row or len(items) != len(question.choices)
+            or not isinstance(raw.get("Choices"), dict) or row not in raw["Choices"]
+            or raw.get("DynamicChoices") or raw.get("DynamicChoicesData")
+            or raw.get("ChoiceDisplayLogic") or raw.get("CarryForwardChoices")
+            or any(not isinstance(c, dict) or c.get("DisplayLogic") for c in raw["Choices"].values())
+        ):
+            return None
+        settings = self.slider_settings if raw["QuestionType"] == "Slider" else self.numeric_row_settings
+        matches = [item for choice, item in zip(question.choices, items) if choice.id == row]
+        if len(matches) != 1:
+            return None
+        item = matches[0]
+        if item.question_type != "numerical" or item.question_name not in settings or item.not_applicable_label:
+            return None
+        return item
+
+    def numeric_row_condition(self, test, answer):
+        item = self.numeric_row_item(test, answer)
+        return entry_comparison(item, test) if item is not None else None
 
     def entry_condition(self, test, previous):
         """Compare one earlier text entry, retaining its imported answer type."""
@@ -3438,6 +3490,7 @@ class _Compiler:
                 )
             children = children[1:]
         locations = {}
+        mixed_defaults, sums = {}, {}
         if self.literal_writes:
             # Analyze the remaining literal writes without treating an
             # adjacent location copy as an unknown calculation.
@@ -3450,12 +3503,14 @@ class _Compiler:
                     ]
                     children[i] = replace(child, raw={**child.raw, "EmbeddedData": remaining})
                     locations[i] = columns
-            self.conditional_fields = self.conditional_literal_fields(children, spellings)
+            mixed_defaults, sums = self.counter_declarations(children, spellings)
+            self.conditional_fields = self.conditional_literal_fields(children, spellings, mixed_defaults)
             self.conditional_fields.update(fallback_keys)
             self.routing_inputs = {
                 key for key in routing if self.writers[key] == spellings[key.casefold()] == 1
             }
             self.ordered_literals = self.ordered_routing_literals(children, routing, spellings)
+            self.ordered_literals.update(sums.values())
         defaults, subsets = (
             self.root_subset_writes(children, spellings)
             if self.literal_writes and self.allocation_scope
@@ -3489,6 +3544,37 @@ class _Compiler:
                 continue
             if index in preserved:
                 continue
+            if self.conditional_fields and (count := grouped_row_count(self, child)):
+                key, previous, expression, domain, checks = count
+                name = make_name(f"qsf_{key}", child.id, self.names)
+                self.items.append(QuestionCompute(
+                    question_name=name, result_type="text", question_text="{{ " + expression + " }}",
+                ))
+                self.field_windows.append((len(self.items) - 1, len(self.items) - 1))
+                self.fields[key] = name, domain
+                self.positioned_fields[key] = name
+                self.guaranteed_field_domains[key] = domain
+                self.assignments.append(dict(
+                    kind="numeric_row_count", flow_id=child.id, fields={key: name},
+                    field_inputs={key: previous}, checks=checks,
+                ))
+                continue
+            if index in sums:
+                # A total can replace its initial value only after every
+                # operand was resolved. Never leave a stale default in scope.
+                key = sums[index]
+                if self.bind_computed_fields(child, overwrite=key):
+                    continue
+                self.fields.pop(key, None)
+                self.positioned_fields.pop(key, None)
+                self.guaranteed_field_domains.pop(key, None)
+            if index in mixed_defaults:
+                literals = mixed_defaults[index][1]
+                if all(self.writers[k] == 1 or k in self.conditional_fields or k in self.ordered_literals
+                       for k in literals):
+                    self.bind_random_integer_fields(child, mixed_defaults[index])
+                    continue
+                self.invalidate_conditional_fields(literals)
             if index in copies:
                 later, values = copies[index]
                 self.bind_random_integer_fields(child, values, preserved_by=children[later].id)
@@ -4174,7 +4260,46 @@ class _Compiler:
             and self.writers[key] == spellings[key.casefold()] == len(fields) + len(draw.children)
         )
 
-    def conditional_literal_fields(self, children, spellings):
+    def counter_declarations(self, children, spellings):
+        """Find root defaults alongside a random ID and later sums replacing a default."""
+        mixed, sums, prior = {}, {}, set()
+        for index, child in enumerate(children):
+            if (
+                child.type != "embedded_data" or not isinstance(child.raw.get("EmbeddedData"), list)
+                or not all(isinstance(row, dict) for row in child.raw["EmbeddedData"])
+                or not self.supports_positioned_literal(child)
+            ):
+                continue
+            writers = writer_counts(child)
+            if not writers or any(
+                n != 1 or self.writers[k] != spellings[k.casefold()] for k, n in writers.items()
+            ):
+                continue
+            literals = initial_literals(child)
+            if not literals:
+                # Check this declaration locally, then prove the global
+                # writer counts for the defaults before binding the row.
+                row = random_integer_fields(child, writers)
+                if row and not row[2] and all(self.writers[k] == 1 for k in row[0]):
+                    literals = row[1]
+                    if any(self.writers[k] > 1 for k in literals):
+                        mixed[index] = row
+            if literals:
+                prior.update(literals)
+                continue
+            if len(writers) != 1:
+                continue
+            key = next(iter(writers))
+            if key not in prior or self.writers[key] != 2:
+                continue
+            value = (numeric_field_values(child, writers) or {}).get(key, "")
+            if value.startswith("$e{") and value.endswith("}"):
+                terms = value[3:-1].split("+")
+                if len(terms) > 1 and all(arithmetic_field(t.strip()) for t in terms):
+                    sums[index] = key
+        return mixed, sums
+
+    def conditional_literal_fields(self, children, spellings, mixed_defaults):
         """Only bind fields whose every write has a known position and guard."""
         counts = Counter()
         guarded = set()
@@ -4185,12 +4310,12 @@ class _Compiler:
         first_draw = set()
         prior = set()
         pending = list(children)
-        for child in children:
+        for index, child in enumerate(children):
             writes = writer_counts(child)
             if child.type == "randomizer":
                 first_draw.update(writes.keys() - prior)
             prior.update(writes)
-            values = initial_literals(child)
+            values = mixed_defaults[index][1] if index in mixed_defaults else initial_literals(child)
             if values and self.supports_positioned_literal(child):
                 counts.update(values.keys())
         while pending:
@@ -4531,14 +4656,15 @@ class _Compiler:
         ))
         return True
 
-    def bind_computed_fields(self, node, *, guard=None, local_draws=None):
+    def bind_computed_fields(self, node, *, guard=None, local_draws=None, overwrite=None):
         if (
             not isinstance(node.raw.get("EmbeddedData"), list)
             or not all(isinstance(field, dict) for field in node.raw["EmbeddedData"])
             or not self.supports_positioned_literal(node)
         ):
             return False
-        values = numeric_field_values(node, self.writers)
+        writers = self.writers if overwrite is None else {overwrite: 1}
+        values = numeric_field_values(node, writers)
         if not values:
             return False
         visit = visit_scores(self, node, values) if self.has_repeats else None
@@ -4587,6 +4713,8 @@ class _Compiler:
                 self.optional_numeric_fields.add(key)
             self.fields[key] = name, set()
             fields[key] = name
+        if overwrite is not None:
+            self.guaranteed_field_domains.pop(overwrite, None)
         if kind == "score_field_write" and not guard:
             self.integer_scores.update(fields)
         self.numeric_fields.update(fields)
@@ -5143,7 +5271,7 @@ class _Compiler:
         ):
             return None
         branches = [branch for tail in suffixes for branch in tail]
-        if fields != self.conditional_literal_fields(branches, self.writer_spellings):
+        if fields != self.conditional_literal_fields(branches, self.writer_spellings, {}):
             return None
         self.conditional_fields.update(fields)
         return arms, suffixes
@@ -6276,10 +6404,15 @@ class _Compiler:
                     return self.static_choice_display(test, (skipped, visits[0][1]))
             if (
                 test.get("Type") == "Expression" and test.get("LogicType") == "Question"
-                and test.get("ChoiceLocator") == f"q://{source}/ChoiceTextEntryValue"
-                and test.get("Operator") in (
-                    "EqualTo", "NotEqualTo", "Contains", "DoesNotContain",
-                    "LessThan", "GreaterThan", "LessThanOrEqual", "GreaterThanOrEqual",
+                and (
+                    self.numeric_row_locator(test)
+                    or (
+                        test.get("ChoiceLocator") == f"q://{source}/ChoiceTextEntryValue"
+                        and test.get("Operator") in (
+                            "EqualTo", "NotEqualTo", "Contains", "DoesNotContain",
+                            "LessThan", "GreaterThan", "LessThanOrEqual", "GreaterThanOrEqual",
+                        )
+                    )
                 )
             ):
                 # A scalar entry can control the next page even when the
@@ -6294,7 +6427,10 @@ class _Compiler:
                     evidence = self.flow_exposures.get(source)
                 if evidence:
                     skipped, answer = evidence
-                    match = self.entry_condition(test, answer)
+                    match = (
+                        self.numeric_row_condition(test, answer) if self.numeric_row_locator(test)
+                        else self.entry_condition(test, answer)
+                    )
                     if match:
                         return f"(not ({skipped}) and ({match}))" if skipped else match
             if (
@@ -6616,8 +6752,10 @@ class _Compiler:
                                 f"q://{test['QuestionID']}/SelectedAnswerCount/"
                             )
                         )
-                        or test.get("QuestionID") in entry_visits
-                        and test.get("ChoiceLocator") == f"q://{test.get('QuestionID')}/ChoiceTextEntryValue"
+                        or test.get("QuestionID") in entry_visits and (
+                            self.numeric_row_locator(test)
+                            or test.get("ChoiceLocator") == f"q://{test.get('QuestionID')}/ChoiceTextEntryValue"
+                        )
                     )
                     for group_key, group in display.items()
                     if group_key.isdigit()
@@ -6806,8 +6944,11 @@ class _Compiler:
                     self.rules.append((item.question_name, current_guard))
             rows[qid] = q, items
             if (
-                ordered_page and raw.get("QuestionType") == "TE"
-                and not (page_test or display_unknown) and len(items) == 1
+                ordered_page and not (page_test or display_unknown)
+                and (
+                    raw.get("QuestionType") == "TE" and len(items) == 1
+                    or raw.get("QuestionType") in ("Slider", "CS") and unique_for_visit
+                )
             ):
                 entry_visits[qid] = current_guard, (q, items)
             if (
@@ -7184,10 +7325,13 @@ class _Compiler:
         ):
             for qid, (question, items) in rows.items():
                 if (
-                    len(items) == 1
-                    and items[0].question_type in (
-                        "checkbox", "multiple_choice", "linear_scale", "free_text", "numerical",
-                        "group_rank",
+                    (
+                        len(items) == 1 and items[0].question_type in (
+                            "checkbox", "multiple_choice", "linear_scale", "free_text", "numerical",
+                            "group_rank",
+                        )
+                        or self.raw[qid].get("QuestionType") in ("Slider", "CS")
+                        and items and all(item.question_type == "numerical" for item in items)
                     )
                     and not self.raw[qid].get("DisplayLogic")
                     and not self.raw[qid].get("InPageDisplayLogic")

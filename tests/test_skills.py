@@ -849,7 +849,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 26
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 27
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -1226,6 +1226,7 @@ def test_live_loop_guide_import_and_authoring(tmp_path):
 
 @pytest.mark.parametrize("skill, recipe, filename", [
     ("edsl-shared-state", "independent-samples", "menus.ep"),
+    ("edsl-surveys", "numeric-row-counts", "ratings.ep"),
     ("edsl-surveys", "shuffled-page-fields", "campaign.ep"),
 ])
 def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename):
