@@ -736,14 +736,22 @@ numeric-looking label such as `001` intact. A blank answer skips the
 follow-up. A blank prompt leaves the option visible with a visually hidden
 “Previous selection” label in Humanize. Check `selected_choice_source`
 in each question mapping when the block repeats. The source must have
-fixed, distinct text labels and occur once per visit. Same-page sources,
-write-ins and coded answers need review.
+fixed, distinct text labels and occur once per visit. Same-page radio sources and coded answers need review.
 
 For `ChoiceGroup/SelectedChoices`, put a fixed-label checkbox on an earlier
 page in the same ordered block. A single-choice or checkbox follow-up
 uses `question_options="{{ traits.answer }}"` with the source question's
 actual name. An empty answer skips the follow-up. Shuffle again only
 when the follow-up requests it. A loop binds both items to the same row.
+
+For a radio follow-up in a fixed, non-looping block the importer can
+insert the submission boundary after a checkbox even if the export
+omits the break. A single final Other choice on either type of source
+can carry its label. The existing `selected_choice` filter removes the
+entered detail and preserves the order of the submitted labels. A choice
+whose label starts with the Other label followed by a colon is ambiguous.
+Check that any target recodes map every `x<ID>` to that exact source ID.
+A follow-up also inherits its source's visibility condition.
 
 An exact required `ChoiceRange` can supply a required drag ranking.
 Rank only the submitted labels and start the ranking empty. Use
@@ -752,11 +760,12 @@ source ID (`x7` for source choice `7`). Check recode diagnostics for
 entries left over from an earlier version of a list.
 
 With `include_archived_questions=True`, inspect
-`report.archived_questions.carry_forward_blocks[qid]` for each deleted
-follow-up. Each value is a separate import result containing a copy
-of its live source or a unique source from the same trash block.
-The new page break is a restoration choice. The original deleted
-placement is unknown. Check scenario inputs under `assignments` before
+`report.archived_questions.carry_forward_blocks[qid]` for each restored
+follow-up. Each value is a separate import result. A deleted target can
+use a copy of a live source or a unique source from the same trash block.
+An unused standard block must place its unique source before the target.
+A source gated by an earlier radio selection can include that controller
+as a separate first page. Restored page breaks are a reconstruction. Check scenario inputs under `assignments` before
 replaying shared display conditions. Keep the pair out of live flow.
 
 A horizontal slider using `ChoiceGroup/AllChoices?displayLogic=0` copies

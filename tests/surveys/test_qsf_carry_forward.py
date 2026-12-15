@@ -364,3 +364,86 @@ def test_ambiguous_banks_do_not_become_static(variant):
         first["Choices"]["3"]["Display"] = "${e://Field/day}"
     bank = import_qsf(data, include_archived_questions=True).archived_questions
     assert not any(row.get("copied_choices") for row in bank.questions)
+
+
+@pytest.mark.parametrize("scalar", [True, False])
+@pytest.mark.parametrize("archived", [True, False])
+def test_written_detail_is_not_a_follow_up_option(scalar, archived):
+    from edsl.cli_commands.surveys import _answer_piping_guidance
+
+    data = plain_pair()
+    follow, first, blocks, flow = [e["Payload"] for e in data["SurveyElements"]]
+    first["Choices"]["5"] = {"Display": "Other (specify)", "TextEntry": "true"}
+    if scalar:
+        first["Selector"] = "SAVR"
+        del first["Randomization"]
+    else:
+        follow["RecodeValues"] = {"x" + key: key for key in first["ChoiceOrder"]}
+        del blocks[0]["BlockElements"][1]
+    if archived:
+        blocks[0]["Type"] = "Standard"
+        flow["Flow"] = []
+    before = json.dumps(data)
+    report = import_qsf(data, include_archived_questions=True)
+    if archived:
+        assert not report.questions
+        report = report.archived_questions.carry_forward_blocks["QID2"]
+    assert json.dumps(data) == before
+    assert report.questions[-1]["selected_choice_source"] == "consent"
+    survey = Survey.from_dict(json.loads(json.dumps(report.survey.to_dict())))
+    assert _answer_piping_guidance(survey)["answer_piping_questions"] == ["feedback"]
+    assert not any(a <= 0 < 1 <= b for a, b in survey.question_groups.values())
+    other = "Other (specify)"
+    for selection in (other, other + ": respondent's {{ secret }}", other + ": 001"):
+        value = selection if scalar else ["Monday", selection]
+        target = survey["feedback"].render({"consent": {"answer": value}, "secret": "hidden"})
+        assert target.question_options == ([other] if scalar else ["Monday", other])
+    rule, = survey.rule_collection.non_default_rules
+    assert rule.evaluate({"consent.answer": None})
+    assert rule.evaluate({"consent.answer": "" if scalar else []})
+
+
+@pytest.mark.parametrize("change", ["stale_recode", "prefix_collision", "reversed", "split"])
+def test_uncertain_selection_does_not_become_a_restoration(change):
+    data = plain_pair()
+    follow, first, blocks, flow = [e["Payload"] for e in data["SurveyElements"]]
+    first["Choices"]["5"] = {"Display": "Other", "TextEntry": "true"}
+    blocks[0]["Type"] = "Standard"
+    flow["Flow"] = []
+    if change == "stale_recode":
+        follow["RecodeValues"] = {"x5": "1"}
+    elif change == "prefix_collision":
+        first["Choices"]["3"]["Display"] = "Other: unlisted"
+    elif change == "reversed":
+        blocks[0]["BlockElements"].reverse()
+    else:
+        blocks.append({"ID": "BL_2", "Type": "Standard", "BlockElements": [blocks[0]["BlockElements"].pop()]})
+    assert not import_qsf(data, include_archived_questions=True).archived_questions.carry_forward_blocks
+
+
+def test_restored_selection_keeps_its_controller_and_rejects_stale_answers():
+    data = plain_pair()
+    follow, first, blocks, _ = [e["Payload"] for e in data["SurveyElements"]]
+    first["Selector"] = "SAVR"
+    del first["Randomization"]
+    control = dict(first, QuestionID="QID3", DataExportTag="gate")
+    data["SurveyElements"].insert(0, {"Element": "SQ", "PrimaryAttribute": "QID3", "Payload": control})
+    elements = blocks[0]["BlockElements"]
+    blocks.append({"ID": "BL_trash", "Type": "Trash", "BlockElements": [elements.pop()]})
+    elements.insert(0, {"Type": "Question", "QuestionID": "QID3"})
+    elements.insert(1, {"Type": "Page Break"})
+    locator = "q://QID3/SelectableChoice/7"
+    first["DisplayLogic"] = {"Type": "BooleanExpression", "inPage": False, "0": {
+        "Type": "If", "0": {"Type": "Expression", "LogicType": "Question", "QuestionID": "QID3",
+                           "ChoiceLocator": locator, "LeftOperand": locator, "Operator": "Selected"},
+    }}
+    report = import_qsf(data, include_archived_questions=True)
+    assert "feedback" not in report.survey.question_names
+    restored = report.archived_questions.carry_forward_blocks["QID2"]
+    survey = Survey.from_dict(restored.survey.to_dict())
+    assert survey.question_names == ["gate", "consent", "feedback"]
+    gate, skip = survey.rule_collection.non_default_rules
+    for value in ("Tuesday", "Monday"):
+        assert gate.evaluate({"gate.answer": value}) == (value != "Monday")
+        assert skip.evaluate({"gate.answer": value, "consent.answer": "Wednesday"}) == (value != "Monday")
+        assert skip.evaluate({"gate.answer": value, "consent.answer": None})

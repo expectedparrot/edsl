@@ -1670,8 +1670,10 @@ def _answer_piping_guidance(survey):
         ) or (
             q.question_type in ("rank", "checkbox", "multiple_choice")
             and isinstance(q.question_options, str)
-            and re.fullmatch(
-                r"\{\{\s*(?:\w+\.answer|\[\s*\w+\.answer\s*\])\s*\}\}", q.question_options
+            and (
+                re.fullmatch(r"\{\{\s*(?:\w+\.answer|\[\s*\w+\.answer\s*\])\s*\}\}", q.question_options)
+                or structured.search(q.question_options)
+                or re.search(r"""\.answer\s*\|\s*map\(['"]selected_choice['"],""", q.question_options)
             )
         )
     ]

@@ -872,6 +872,39 @@ class CheckboxChoices:
         return {"selected": selected, "write_ins": values}
 
 
+def selected_options(parent):
+    """Pipe option identities only. Inline write-in text stays on its source."""
+    from ...surveys.in_page_conditions import literal
+
+    value = parent.question_name + ".answer"
+    scalar = parent.question_type in ("multiple_choice", "multiple_choice_with_other")
+    if parent.question_type in ("multiple_choice_with_other", "checkbox_with_other"):
+        labels = "[" + literal(parent.other_option_text) + "]"
+        if scalar:
+            value += " | selected_choice(" + labels + ")"
+        else:
+            value += " | map('selected_choice', " + labels + ") | list"
+    return "{{ " + ("[" + value + "]" if scalar else value) + " }}"
+
+
+def selection_identity(parent, source, target, kind):
+    """Accept only a complete identity recode and a distinguishable Other label."""
+    codes = target.get("RecodeValues")
+    if kind != "rank" and codes:
+        if not isinstance(source.get("Choices"), dict) or codes != {
+            "x" + str(key): str(key) for key in source["Choices"]
+        }:
+            return False
+    if parent.question_type not in ("multiple_choice_with_other", "checkbox_with_other"):
+        return True
+    other = parent.other_option_text
+    return (
+        kind == "single_choice" and not parent.use_code and not getattr(parent, "option_content", None)
+        and other and parent.question_options and other == parent.question_options[-1]
+        and not any(label.startswith(other + ":") for label in parent.question_options)
+    )
+
+
 def selected_choice_source(raw):
     """A follow-up fed exclusively by a submitted selection."""
     rank = raw.get("QuestionType") == "RO" and raw.get("Selector") == "DND"
@@ -894,7 +927,7 @@ def selected_choice_source(raw):
             "InPageDisplayLogic", "Language", "ChoiceGroups",
             "ExclusiveAnswer", "Answers", "AnswerOrder",
         ))
-        or (not rank and raw.get("RecodeValues"))
+        or (not rank and raw.get("RecodeValues") and not isinstance(raw["RecodeValues"], dict))
         or (raw.get("DisplayLogic") and not rank)
         or (raw.get("Randomization") and not (
             simple_order(raw["Randomization"], "None")

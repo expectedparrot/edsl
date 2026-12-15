@@ -119,6 +119,24 @@ including its leading zeros. In a repeated block, skip the next pick
 and verify the previous label never reappears. Use a separate question
 name for each visit and reference the matching name in each template.
 
+## Pick a favorite from a checkbox with Other
+
+Put the selection and the favorite on separate pages. For a checkbox
+named `stores` with one write-in labeled `Other`, give the second
+`QuestionMultipleChoice` this option template.
+
+```jinja
+{{ stores.answer | map('selected_choice', ["Other"]) | list }}
+```
+
+If the first answer is a radio selection, use
+`{{ [stores.answer | selected_choice(["Other"])] }}`. The list preserves
+one option. Use the exact Other label, including punctuation. For example,
+submitting `["East", "Other: West"]` offers `East` and `Other`. The detail
+`West` stays on the source. Skip the favorite when the selection is empty
+or the source is hidden. Reopen the page and check the same options,
+then change the answer and confirm that removed labels disappear.
+
 ## Rank the three items selected earlier
 
 Ask for exactly three stores. On the next page show only those stores

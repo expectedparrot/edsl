@@ -93,6 +93,7 @@ from .choices import (
     shuffles_budget,
     simple_choice_draw,
     selected_choice_source,
+    selected_options, selection_identity,
     simple_order,
 )
 from .quotas import QuotaPlan
@@ -1706,10 +1707,10 @@ class _Compiler:
         )
 
     def archived_carry_forward(self, survey_class, source_id, deleted):
-        """Restore a deleted follow-up in isolation with its original source row."""
+        """Restore an archived follow-up in isolation with its original source row."""
         # A source and its follow-up may both have been discarded. Restore
-        # only a unique source from the same trash block, never an unused
-        # branch or an ambiguous placement.
+        # only a unique source from the same inactive block. A standard
+        # block retains its order, while the trash can have either order.
         active = self.question_placements[source_id]
         if active > 1 or source_id == deleted.question_id:
             return None
@@ -1721,18 +1722,53 @@ class _Compiler:
         if len(candidates) != 1:
             return None
         block, source = candidates[0]
-        if not active and (block.type != "trash" or deleted not in block.elements):
-            return None
+        if not active:
+            if deleted not in block.elements or block.type not in ("trash", "standard"):
+                return None
+            if block.type == "standard" and block.elements.index(source) >= block.elements.index(deleted):
+                return None
         if source_id not in self.questions or set(source.raw) - {"Type", "QuestionID"}:
             return None
         if set(deleted.raw) - {"Type", "QuestionID"}:
             return None
-        elements = [source, BlockElement("page_break", None, {"Type": "Page Break"}), deleted]
+        boundary = BlockElement("page_break", None, {"Type": "Page Break"})
+        elements = [source, boundary, deleted]
+        display = self.raw[source_id].get("DisplayLogic")
+        if active and isinstance(display, dict) and not self.raw[deleted.question_id].get("DisplayLogic"):
+            # A conditional source needs its controller in the restoration.
+            # Keep the source logic intact and compile it again in isolation.
+            group = display.get("0")
+            test = group.get("0") if isinstance(group, dict) else None
+            if isinstance(test, dict) and test.get("LogicType") == "Question":
+                controller = test.get("QuestionID")
+                if (
+                    {key for key in display if key.isdigit()} != {"0"}
+                    or {key for key in group if key.isdigit()} != {"0"}
+                    or not isinstance(controller, str) or controller == source_id
+                    or self.question_placements[controller] != 1
+                    or controller not in self.questions
+                    or self.raw[controller].get("QuestionType") != "MC"
+                    or self.questions[controller].type != "single_choice"
+                    or self.raw[controller].get("DisplayLogic")
+                    or self.raw[controller].get("InPageDisplayLogic")
+                    or self.raw[controller].get("DynamicChoices")
+                    or test.get("Operator") != "Selected"
+                    or not isinstance(block.raw.get("Options") or {}, dict)
+                    or (block.raw.get("Options") or {}).get("Looping")
+                ):
+                    return None
+                controls = [
+                    e for b in self.source.blocks if self.block_placements[b.id]
+                    for e in b.elements if e.kind == "question" and e.question_id == controller
+                ]
+                if len(controls) != 1 or set(controls[0].raw) - {"Type", "QuestionID"}:
+                    return None
+                elements = [controls[0], boundary, *elements]
         pair = replace(block, type="standard" if not active else block.type, elements=elements, raw={
             **block.raw, **({"Type": "Standard"} if not active else {}),
             "BlockElements": [e.raw for e in elements]
         })
-        qids = (source_id, deleted.question_id)
+        qids = tuple(e.question_id for e in elements if e.kind == "question")
         standalone = replace(
             self.source, name=block.name, blocks=[pair],
             questions=[self.questions[q] for q in qids],
@@ -1746,8 +1782,10 @@ class _Compiler:
             result.humanize_schema is None
             or {r["qid"] for r in result.questions} != set(qids)
             or any(len(r["edsl_names"]) != 1 for r in result.questions)
-            or any(d.feature in {"Looping", "LoopingOptions", "PipedText", "Media", "DynamicChoices", "RandomizeQuestions"}
-                   for d in result.diagnostics)
+            or any(d.feature in {
+                "Looping", "LoopingOptions", "PipedText", "Media", "DynamicChoices",
+                "RandomizeQuestions", "DisplayLogic", "InPageDisplayLogic",
+            } for d in result.diagnostics)
         ):
             return None
         return result
@@ -1755,6 +1793,7 @@ class _Compiler:
     def archived_bank(self, survey_class, excluded_placements=()):
         active_questions = set()
         locations = defaultdict(list)
+        unused = {}
         discarded = {}
         for block in self.source.blocks:
             for element in block.elements:
@@ -1769,6 +1808,8 @@ class _Compiler:
                 else:
                     if block.type == "trash":
                         discarded[element.question_id] = element
+                    elif block.type == "standard":
+                        unused[element.question_id] = element
                     locations[element.question_id].append(
                         {
                             "block_id": block.id,
@@ -1862,15 +1903,19 @@ class _Compiler:
             raw = self.raw[qid]
             kind = raw.get("QuestionType")
             source = selected_choice_source(raw)
-            if source and qid in discarded and len(locations[qid]) == 1:
+            inactive = discarded.get(qid) or unused.get(qid)
+            if (
+                source and inactive and len(locations[qid]) == 1
+                and (qid in discarded or not self.question_placements[source])
+            ):
                 try:
-                    restored = self.archived_carry_forward(survey_class, source, discarded[qid])
+                    restored = self.archived_carry_forward(survey_class, source, inactive)
                 except (ValueError, TypeError, QuestionErrors, SurveyError):
                     restored = None
                 if restored is not None:
                     carry_forward_blocks[qid] = restored
             if qid in carry_forward_blocks:
-                self.report(qid, kind, f"Deleted follow-up retained with checkbox {source} in a separate survey")
+                self.report(qid, kind, f"Archived follow-up retained with source {source} in a separate survey")
                 items = []
             elif (
                 kind == "DD" and qid not in self.duplicate_qids
@@ -8949,9 +8994,17 @@ class _Compiler:
             carry = None
             source_id = selected_choice_source(raw)
             if (
-                source_id and ordered_page and source_id in rows and source_id not in page_answers
+                source_id and ordered_page and source_id in rows
+                and (source_id not in page_answers or (
+                    fixed_display_pages and row_block is None and q.type == "single_choice"
+                    and rows[source_id][0].type == "multi_choice"
+                    and not self.raw[source_id].get("DisplayLogic")
+                    and self.question_placements[qid] == 1
+                ))
                 and len(rows[source_id][1]) == 1
-                and source_id in local_visibility and local_visibility[source_id] == show
+                and source_id in local_visibility and (
+                    local_visibility[source_id] == show or (not show and q.type == "single_choice")
+                )
                 and not display_unknown and not reactive
                 and source_id not in eligibility
             ):
@@ -8960,15 +9013,16 @@ class _Compiler:
                 # rows is local to this visit. A repeated block can safely
                 # reuse a single answer when the source occurs once per visit.
                 scalar = (
-                    previous.question_type == "multiple_choice" and q.type == "single_choice"
-                    and not previous.use_code and not previous.option_content
+                    previous.question_type in ("multiple_choice", "multiple_choice_with_other")
+                    and q.type == "single_choice"
+                    and not previous.use_code and not getattr(previous, "option_content", None)
                     and self.question_placements[source_id] == self.block_placements[block.id]
                     and not self.raw[source_id].get("DynamicChoices")
                 )
                 if (
                     isinstance(parent_options, list)
                     and (scalar or (
-                        previous.question_type == "checkbox"
+                        previous.question_type in ("checkbox", "checkbox_with_other")
                         and previous.question_name in self.checkboxes
                         and self.question_placements[source_id] == 1
                     ))
@@ -8976,12 +9030,15 @@ class _Compiler:
                     and len(set(parent_options)) == len(parent_options)
                     and not getattr(previous, "option_labels", None)
                     and not getattr(previous, "write_in_options", None)
+                    and selection_identity(previous, self.raw[source_id], raw, q.type)
                     and (q.type != "rank" or (
                         previous.min_selections and previous.min_selections == previous.max_selections
                         and (not raw.get("RecodeValues") or isinstance(raw["RecodeValues"], dict))
                     ))
                 ):
                     carry = previous.question_name
+                    if local_visibility[source_id] and not show:
+                        current_guard = exclude_when(current_guard, f"not ({local_visibility[source_id]})")
                     if not (rows[source_id][0].validation and rows[source_id][0].validation.force_response):
                         self.response_reminders.setdefault(carry, False)
                     # Rule.evaluate passes strings through repr(), so the
@@ -8997,7 +9054,9 @@ class _Compiler:
             # Ordinary display logic can submit the preceding page even
             # without an explicit Page Break element. Bind its answers before
             # compiling the follow-up, but never for reactive in-page logic.
-            submitted = False
+            # A dependent radio cannot be answered before the checkbox is
+            # submitted. Use the same implicit boundary as ordinary logic.
+            submitted = bool(carry and source_id in page_answers)
             if fixed_display_pages and show and not reactive:
                 submitted = any(
                     test.get("LogicType") == "Question"
@@ -10499,13 +10558,12 @@ class _Compiler:
                 notes.append("Optional choice-free passage preserves its pictures and links")
             elif carry:
                 parent = next(item for item in self.items if item.question_name == carry)
-                scalar = parent.question_type == "multiple_choice"
+                scalar = parent.question_type in ("multiple_choice", "multiple_choice_with_other")
                 text = display(q.raw_text)
                 blank = scalar and not text and re.fullmatch(r"(?:\s|&nbsp;)*", q.raw_text or "", re.I)
                 params = dict(
                     question_name=name, question_text="Previous selection" if blank else text,
-                    question_options=("{{ [" + carry + ".answer] }}" if scalar
-                                      else "{{ " + carry + ".answer }}"),
+                    question_options=selected_options(parent),
                 )
                 if q.type == "rank":
                     # Recode tables may include obsolete IDs or omit new ones.
