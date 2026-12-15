@@ -167,6 +167,18 @@ def _nested_policy(query, terms):
         limit = ("up", "to") in zip(query.words, query.words[1:])
         if count not in ("one", "1") and (subset or limit or (count and "of" in words)):
             return "eligible-block-samples", terms & (balance | audience | outer | sampling | stems("eligible"))
+    # A question bank can move as a whole. Distinguish balancing its
+    # questions from balancing which sections a respondent receives.
+    if terms & balance and terms & items and not terms & stems("eligible", "nested", "arm"):
+        pairs = set(zip(words, words[1:]))
+        shuffled_section = any((query.stem("shuffle"), noun) in pairs for noun in outer)
+        balanced_items = any((verb, noun) in pairs for verb in balance for noun in items)
+        bank = any((noun, query.stem("bank")) in pairs for noun in items)
+        if (bank and not terms & outer) or (
+            shuffled_section and (balanced_items or bank)
+            and sum(w in balance for w in words) == 1
+        ):
+            return "balanced-question-samples", terms & (balance | items | outer | stems("shuffle", "bank"))
     # All categories are visited. No outer allocation selects a category.
     if terms & balance and not terms & (outer | stems("inner", "nested", "eligible")):
         per_category = any(
@@ -421,7 +433,7 @@ def guide_skill(name):
     return _RANDOMIZATION_GUIDES[name][0]
 
 
-def suggested_guide(search):
+def suggested_guide(search, *, require_policy=False):
     """Use a stricter threshold outside the dedicated randomization catalog."""
     triggers = ("balance", "shuffle", "randomize", "randomly", "randomizer",
                 "draw", "sample", "quota", "loop", "counterbalance")
@@ -435,6 +447,8 @@ def suggested_guide(search):
     if not guides:
         return None
     best = guides[0]
+    if require_policy and best["design"] != _nested_policy(search, _design_terms(search))[0]:
+        return None
     matched = {search.stem(term) for term in best["matched_terms"]}
     if len(matched) >= 3 and len(matched) * 2 >= len(_design_terms(search)):
         return best

@@ -442,18 +442,23 @@ def matching_skills(search: _SearchQuery, limit: int, *, snippets: bool = False)
                 results.append(row)
                 if len(results) == limit:
                     break
-    if not results:
-        suggestion = _randomization_match(search, bundles, snippets)
+    # A sentence in a skill overview can match the entire brief. Keep
+    # the runnable design reachable even when that happens. Preserve
+    # direct name, description, section and unrelated content matches.
+    content_only = bool(results) and all(row["match"] == "content" for row in results)
+    if not results or content_only:
+        suggestion = _randomization_match(search, bundles, snippets, require_policy=content_only)
         if suggestion:
-            results.append(suggestion)
+            others = [row for row in results if row["name"] != suggestion["name"]]
+            return [suggestion, *others][:limit]
     return results
 
 
-def _randomization_match(search, bundles, snippets):
-    """Offer one partial design match only after ordinary skill search misses."""
+def _randomization_match(search, bundles, snippets, *, require_policy=False):
+    """Offer a runnable reference for a recognized design brief."""
     from .randomization import guide_skill, suggested_guide
 
-    best = suggested_guide(search)
+    best = suggested_guide(search, require_policy=require_policy)
     if not best:
         return None
     name = guide_skill(best["design"])
@@ -483,7 +488,7 @@ def _randomization_match(search, bundles, snippets):
 def search_skills(terms: tuple[str, ...], limit: int, human: bool, snippets: bool):
     """Search bundled skills and public research packages by name or method.
 
-    If direct search misses, a randomization brief may return a partial
+    A recognized randomization brief may return a partial
     example. Check matched_terms and compare the recipe with the brief.
     """
     query = " ".join(terms)

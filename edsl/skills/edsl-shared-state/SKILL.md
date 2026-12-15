@@ -8,7 +8,7 @@ tags: [edsl, shared-state, state-machine]
 
 For a new design, run `ep surveys randomization-guides --brief "DESCRIBE THE DRAW"` before creating a file. Omit `--brief` to list all designs. Choose the closest brief in `data.guides` and run its `show_command`. Identify what moves, which items are eligible, and whether counts must balance across people. Rehearse the saved design and compare the assigned items with those actually shown.
 
-To [balance two of five questions](references/balanced-question-samples.md), reserve two IDs and shuffle the entire bank. Skip the other three using the reservation. Check which prompts appear and in what order after reopening.
+To [balance two of five questions](references/balanced-question-samples.md), reserve two IDs and shuffle the entire bank. Skip the other three using the reservation. When shuffling sections, move the reservation together with its questions. Check both section orders and the visible pair after reopening.
 
 To [balance up to two eligible blocks](references/eligible-block-samples.md), filter before reserving, skip an empty pool and opt into `allow_shortfall` for a smaller pool. Rehearse each pool size after saving.
 

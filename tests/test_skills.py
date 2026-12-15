@@ -940,6 +940,9 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     ("Evenly present a subset of eligible sections", "eligible-block-samples"),
     ("Evenly present three of eight questions per respondent", "balanced-question-samples"),
     ("Sample multiple items and balance exposure", "balanced-question-samples"),
+    ("Use a balanced question bank", "balanced-question-samples"),
+    ("Balance questions within shuffled sections", "balanced-question-samples"),
+    ("Shuffle sections and include a balanced question bank", "balanced-question-samples"),
     ("Reassign a treatment after its quota fills", "quota-fallback"),
     ("Balance initial assignments and use a fallback block if the quota fills", "quota-fallback"),
     ("Balance blocks with open quotas", "quota-filtered-draws"),
@@ -1079,6 +1082,17 @@ def test_single_assignment_does_not_suggest_eligible_sample(brief):
     from edsl.skills.randomization import guides_for_brief
 
     assert "eligible-block-samples" not in {g["design"] for g in guides_for_brief(brief)}
+
+
+@pytest.mark.parametrize("brief", [
+    "Balance sections and shuffle questions within each section",
+    "Balance topics then balance questions within each chosen topic",
+    "Balance my bank account and ask questions",
+])
+def test_question_bank_requires_balancing_questions(brief):
+    from edsl.skills.randomization import guides_for_brief
+
+    assert "balanced-question-samples" not in {g["design"] for g in guides_for_brief(brief)}
 
 
 def test_unrelated_search_does_not_suggest_randomization():

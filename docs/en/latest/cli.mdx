@@ -355,6 +355,12 @@ to rank examples by matching words. Inspect `data.guides[].matched_terms` and
 run the relevant `show_command`. A partial match can omit constraints.
 If the list is empty, omit `--brief` to browse the catalog.
 
+Try `ep skills search "Balance questions within shuffled sections" --snippets`.
+When the brief matches a known design, the first result can point directly
+to the runnable recipe even if an overview mentions the same words. Run
+its `show_command` and check both the section order and the visible questions.
+Use `ep surveys show bank.ep` to inspect the saved draw and order policy.
+
 For a shuffled timer, run `ep surveys randomization-guides --brief "Follow a timer through shuffled page slots"`.
 The example validates the Humanize settings and all six orders. When an
 import deduplicates prompts using section positions, inspect
