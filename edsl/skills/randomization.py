@@ -56,7 +56,7 @@ _GUIDE_TERMS = {
     "eligible-by-group": "eligible stratified group subgroup site city region separately",
     "assigned-block-fields": "record assigned embedded data save block code",
     "independent-samples": "separate draw allocator independently subset flag",
-    "shuffled-page-fields": "page hidden embedded data literal write",
+    "shuffled-page-fields": "page block hidden embedded data literal write",
     "field-shuffles": "embedded field assignment before conditional draw",
 }
 
@@ -79,6 +79,20 @@ def _nested_policy(query, terms):
     sampling = stems("sample", "select", "choose", "draw", "pick")
     items = stems("item", "question")
     random = query.stem("random")
+    # All categories are visited. No outer allocation selects a category.
+    if terms & balance and not terms & (outer | stems("inner", "nested", "eligible", "within")):
+        per_category = any(
+            w in stems("each", "every", "per") and next_word == query.stem("category")
+            for w, next_word in zip(words, words[1:])
+        )
+        separate_draws = terms & stems("independent", "separate") and (
+            terms & sampling or {random, query.stem("order")} <= terms
+        )
+        if (per_category and terms & items) or separate_draws:
+            hit = balance | sampling | items | stems(
+                "independent", "separate", "category", "present", "random", "order", "flag"
+            )
+            return "independent-samples", terms & hit
     # Look for a second operation after the outer allocation. "Randomly
     # select balanced topics within each region" has only one draw.
     topic = next((i for i, w in enumerate(words) if w in outer), len(words))
@@ -173,7 +187,8 @@ def suggested_guide(search):
     """Use a stricter threshold outside the dedicated randomization catalog."""
     triggers = ("balance", "shuffle", "randomize", "randomly", "randomizer",
                 "draw", "sample", "quota", "loop", "counterbalance")
-    if not any(search.stem(word) in search.stems for word in triggers):
+    even_presentation = {search.stem(w) for w in ("evenly", "present")} <= search.stems
+    if not even_presentation and not any(search.stem(word) in search.stems for word in triggers):
         return None
     guides = guides_for_brief(search.text)
     if not guides:

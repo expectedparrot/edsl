@@ -869,6 +869,9 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
 
 
 @pytest.mark.parametrize("brief, recipe", [
+    ("Evenly present two of three items from each category", "independent-samples"),
+    ("Run two independent balanced randomizers in random order", "independent-samples"),
+    ("Shuffle blocks with an embedded data assignment", "shuffled-page-fields"),
     ("Shuffle two independent balanced draws and set flags", "independent-samples"),
     ("Shuffle pages with a hidden embedded data write", "shuffled-page-fields"),
     ("Randomly order three groups, and shuffle questions within each group", "nested-shuffles"),
@@ -883,6 +886,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     ("Balance topics and pick two questions at random", "mixed-nested-draws"),
     ("Balance topic exposure and sample questions at random per topic", "mixed-nested-draws"),
     ("Balance sections and within each section randomly sample two items", "mixed-nested-draws"),
+    ("Balance outer and inner draws independently", "balanced-randomizers"),
     ("Balance both the outer and inner randomizers", "balanced-randomizers"),
     ("Balance across topics then shuffle every question in each selected topic", "balanced-section-shuffles"),
     ("Evenly present blocks and shuffle the questions within each block", "balanced-section-shuffles"),
