@@ -1634,8 +1634,10 @@ The allocation still uses the original alternatives and balance policy.
 
 ### Drawing topics by prior display
 
-A shuffled series of pick-one draws can use the same allocator when every
-round has the same disjoint topic groups. Each branch must require that
+A full shuffle of pick-one draws can interleave several story pools.
+Rounds drawing from identical topic groups share one allocator. Disjoint
+pools have independent histories. Partially overlapping pools require
+review. Each selectable branch must require that
 none of its topic's introductory text questions has been displayed, and
 its block must show one of those introductions unconditionally. A topic
 can therefore have different story variants in different rounds. The
@@ -1644,7 +1646,17 @@ rules. Later display tests use the saved choices of variant, including
 when a source block occurs in several rounds.
 
 Each `display_round` entry in the import report lists `unseen_questions`
-and `displayed_question` per alternative. When a full question shuffle
+and `displayed_question` per selectable alternative. A branch requiring
+its own introduction to have already appeared can never run if every
+placement has that same requirement and nothing else can show it. In
+that case the report preserves its ID with `requires_displayed` and
+`unreachable: true`. The allocator excludes it. Each pool must still
+have at least two available topics and enough for all its rounds.
+
+For a runnable example, use
+`ep skills show edsl-shared-state --reference references/interleaved-rounds.md`.
+
+When a full question shuffle
 uses separated positions on one page, the native fixed slots keep the
 intervening prompts and the page timer in place.
 

@@ -680,6 +680,14 @@ After a saved attempt resumes, check that each paper appears at most once and th
 
 To [build this design from a brief](/en/latest/shared-state/balanced-assignment#draw-distinct-items-across-rounds), run `ep skills show edsl-shared-state --reference references/distinct-rounds.md`. Both `ep surveys import-qsf` and `ep surveys show` include the command in `data.randomization_guides` when they identify round IDs.
 
+When a shuffled series draws from several disjoint story pools, group
+`display_round` entries by state ID and machine. Verify that each pool has
+its own history and that introductions never repeat across its rounds.
+An alternative marked `unreachable` requires its own prior display at
+every placement. Confirm the source condition before editing it.
+For a [working example](/en/latest/shared-state/balanced-assignment#interleave-several-pools),
+run `ep skills show edsl-shared-state --reference references/interleaved-rounds.md`.
+
 ### Check imported loop rows
 
 A check such as `BL_drinks,2 EqualTo lm://CurrentLoop` applies to the

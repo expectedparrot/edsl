@@ -498,6 +498,22 @@ def test_shuffled_follow_up_guide_survives_qsf_import(tmp_path):
     assert guide in json.loads(shown.output)["data"]["randomization_guides"]
 
 
+def test_import_and_show_suggest_interleaved_rounds_for_separate_pools(tmp_path):
+    from tests.surveys.test_qsf_distinct_rounds import display_source
+
+    raw, _ = display_source(((0, 1), (2, 3), (0, 1), (2, 3)))
+    path = tmp_path / "stories.qsf"
+    path.write_text(json.dumps(raw))
+    destination = tmp_path / "stories.ep"
+    result, envelope = invoke(path, destination, "--allocation-scope", "readers")
+    assert result.exit_code == 0, result.output
+    shown = CliRunner().invoke(app, ["surveys", "show", str(destination)])
+    assert shown.exit_code == 0, shown.output
+    guide = "ep skills show edsl-shared-state --reference references/interleaved-rounds.md"
+    for data in (envelope["data"], json.loads(shown.output)["data"]):
+        assert data["randomization_guides"][0] == guide
+
+
 def test_show_distinguishes_uniform_and_balanced_rounds(tmp_path):
     from tests.surveys.test_qsf_distinct_rounds import source
 

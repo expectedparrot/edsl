@@ -115,22 +115,23 @@ def test_ambiguous_draws_remain_in_review(error):
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
 
 
-def display_source():
-    data = instrument([["story_a"], ["story_b"], ["finish"]])
+def display_source(pools=((0, 1), (0, 1)), blocked=()):
+    size = 1 + max(max(pool) for pool in pools)
+    data = instrument([[f"story_{chr(97 + i)}"] for i in range(size)] + [["finish"]])
     elements = data["SurveyElements"]
-    for q in elements[:2]:
+    for q in elements[:size]:
         q["Payload"].update(QuestionType="DB", Selector="TB")
     flow = elements[-1]["Payload"]["Flow"]
     draws = []
-    for i in range(2):
+    for i, pool in enumerate(pools):
         arms = []
-        for j, q in enumerate(elements[:2]):
-            qid = q["PrimaryAttribute"]
+        for j in pool:
+            qid = elements[j]["PrimaryAttribute"]
             gate = dict(
                 Type="Expression",
                 LogicType="Question",
                 QuestionID=qid,
-                Operator="NotDisplayed",
+                Operator="Displayed" if j in blocked else "NotDisplayed",
                 ChoiceLocator=f"q://{qid}/DisplayableQuestion/1",
             )
             arms.append(
@@ -192,6 +193,54 @@ def test_unsafe_display_rounds_remain_in_review(error):
     report = import_qsf(
         data, allocation_scope=None if error == "missing_scope" else "test"
     )
+    assert not any(a["kind"] == "display_round" for a in report.assignments)
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)
+
+
+def test_distinct_display_pools_follow_their_own_history(tmp_path):
+    pools = ((0, 1, 2), (3, 4), (0, 1, 2), (4, 3))
+    data, flow = display_source(pools, blocked=(1,))
+    flow[0]["Flow"][2]["EvenPresentation"] = False
+    report = import_qsf(data, allocation_scope=str(tmp_path))
+    assert all(d.feature == "StimulusContext" for d in report.diagnostics)
+    rounds = [a for a in report.assignments if a["kind"] == "display_round"]
+    assert len(rounds) == 4
+    assert rounds[0]["state_id"] == rounds[2]["state_id"]
+    assert rounds[1]["state_id"] == rounds[3]["state_id"]
+    assert rounds[0]["state_id"] != rounds[1]["state_id"]
+    assert [r["evenly"] for r in rounds] == [True, True, False, True]
+    survey = Survey.from_dict(report.survey.to_dict())
+    for result in run(survey, ["reader1", "reader2"]):
+        seen = set()
+        for draw in rounds:
+            selected = result.answer[draw["question"]]
+            for arm in draw["alternatives"]:
+                answer = result.answer.get(arm["questions"][0])
+                if arm.get("unreachable"):
+                    assert arm["requires_displayed"] == "QIDstory_b"
+                    assert arm["alternative"] == "1" and answer is None
+                if arm["alternative"] == selected:
+                    assert answer == "continued"
+                    seen.add(arm["displayed_question"])
+                else:
+                    assert answer is None
+        assert seen == {"QIDstory_a", "QIDstory_c", "QIDstory_d", "QIDstory_e"}
+
+
+@pytest.mark.parametrize("case", ["overlap", "mixed", "exhausted", "outside"])
+def test_ambiguous_or_exhausted_display_histories_stay_in_review(case):
+    pools = [(0, 1, 2), (0, 1, 2)]
+    if case == "overlap":
+        pools[1] = (0, 1, 3)
+    if case == "exhausted":
+        pools.append(pools[0])
+    data, flow = display_source(pools, blocked=(1,))
+    blocked = flow[0]["Flow"][1]["Flow"][1]
+    if case == "mixed":
+        blocked["BranchLogic"]["0"]["0"]["Operator"] = "NotDisplayed"
+    if case == "outside":
+        flow.insert(0, dict(blocked["Flow"][0], FlowID="FL_seed"))
+    report = import_qsf(data, allocation_scope="test")
     assert not any(a["kind"] == "display_round" for a in report.assignments)
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
 

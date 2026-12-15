@@ -144,22 +144,26 @@ def compile_distinct_rounds(compiler, defaults, outer):
     return True
 
 
-def _unseen_key(logic, questions):
-    """Match only an AND of whole-question NotDisplayed checks."""
+def _display_gate(logic, questions):
+    """Match ANDed NotDisplayed tests or a single positive self-test."""
 
-    def unseen(test):
+    def exposure(test):
         match = question_exposure(test, questions)
-        if match and match[1] == "NotDisplayed":
-            return (match[0],)
-        return None
+        return [match] if match else None
 
     def join(op, parts):
         if op == "and":
-            return tuple(q for part in parts for q in part)
+            return [item for part in parts for item in part]
         return None
 
-    qids = boolean_expression(logic, unseen, join)
-    return tuple(sorted(qids)) if qids else None
+    tests = boolean_expression(logic, exposure, join)
+    if not tests:
+        return None
+    if len(tests) == 1 and tests[0][1] == "Displayed":
+        return (tests[0][0],), True
+    if all(op == "NotDisplayed" for _, op in tests):
+        return tuple(sorted(qid for qid, _ in tests)), False
+    return None
 
 
 def compile_display_rounds(compiler, outer):
@@ -176,17 +180,19 @@ def compile_display_rounds(compiler, outer):
         return False
 
     rounds = []
-    markers = set()
-    keys = []
+    markers = {}
+    pool_sizes = Counter()
+    unreachable = set()
     for draw in outer.children:
         if (
             draw.type != "randomizer"
             or not compiler.plain_draw(draw)
             or draw.randomizer.present != 1
             or draw.randomizer.evenly is None
-            or len(draw.children) < len(outer.children)
+            or len(draw.children) < 2
         ):
             return False
+        blocked_keys = set()
         choices = {}
         for arm in draw.children:
             if (
@@ -196,22 +202,36 @@ def compile_display_rounds(compiler, outer):
                 or len(arm.children) != 1
             ):
                 return False
-            key = _unseen_key(arm.branch_logic, compiler.questions)
-            if not key or key in choices:
+            gate = _display_gate(arm.branch_logic, compiler.questions)
+            if gate is None:
                 return False
-            if not rounds:
-                if markers.intersection(key) or len(set(key)) != len(key):
+            key, blocked = gate
+            if key in choices or len(set(key)) != len(key):
+                return False
+            # A page requiring its own prior display has no first visit.
+            # Check below that this is its only gate at every placement.
+            if blocked:
+                if not compiler.closed_inventory:
                     return False
-                markers.update(key)
-                keys.append(key)
+                blocked_keys.add(key)
             step = arm.children[0]
             if step.type not in ("block", "standard") or not block_arm_steps(
                 step, compiler.blocks, compiler.allocation_scope, nested=True
             ):
                 return False
             choices[key] = (arm, [step])
-        if choices.keys() != set(keys):
+        # A topic may have several versions. Every marker for every
+        # version must retire exactly the same topic in the same pool.
+        pool = frozenset(choices)
+        pool_sizes[pool] += 1
+        if len(pool - blocked_keys) < max(2, pool_sizes[pool]):
             return False
+        for key in choices:
+            for qid in key:
+                identity = (key, pool, key in blocked_keys)
+                if markers.setdefault(qid, identity) != identity:
+                    return False
+        unreachable.update(blocked_keys)
         rounds.append(([], draw, choices))
 
     # Prove that visiting any variant displays exactly its own marker.
@@ -242,7 +262,7 @@ def compile_display_rounds(compiler, outer):
             if (
                 not questions
                 or questions[0] not in key
-                or markers.intersection(questions[1:])
+                or markers.keys() & set(questions[1:])
             ):
                 return False
             marker = questions[0]
@@ -260,7 +280,7 @@ def compile_display_rounds(compiler, outer):
         for q in markers
     ):
         return False
-    _compile_rounds(compiler, outer, rounds, keys)
+    _compile_rounds(compiler, outer, rounds, None, unreachable=unreachable)
     return True
 
 
@@ -393,7 +413,7 @@ def compile_unseen_rounds(compiler, outer):
     return True
 
 
-def _compile_rounds(compiler, outer, rounds, keys, final=None):
+def _compile_rounds(compiler, outer, rounds, keys, final=None, *, unreachable=()):
     exposures = {}
     # An outer shuffle can interleave independent, differently sized pools.
     # Round IDs stay stable across refreshes, regardless of visit order.
@@ -403,7 +423,7 @@ def _compile_rounds(compiler, outer, rounds, keys, final=None):
     bindings = {}
     for indices in groups.values():
         ordered = keys if keys is not None else list(rounds[indices[0]][2])
-        ids = [str(i) for i in range(len(ordered))]
+        ids = [str(i) for i, key in enumerate(ordered) if key not in unreachable]
         machine = make_name("qsf_rounds", outer.id, compiler.names)
         allocator = balanced_allocator(
             ids,
@@ -458,6 +478,10 @@ def _compile_rounds(compiler, outer, rounds, keys, final=None):
                 marker = next(
                     e.question_id for e in block.elements if e.kind == "question"
                 )
+                if key in unreachable:
+                    entry.update(requires_displayed=marker, unreachable=True)
+                    compiler.round_exposures[marker] = "False"
+                    continue
                 entry.update(unseen_questions=list(key), displayed_question=marker)
                 test = "{{ " + name + ".answer }} == " + repr(entry["alternative"])
                 exposures.setdefault(marker, []).append(test)

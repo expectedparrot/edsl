@@ -871,6 +871,33 @@ def test_distinct_rounds_recipe_reopens_and_renders_different_shows(tmp_path):
         runpy.run_path("rehearse.py")
 
 
+def test_interleaved_rounds_recipe_reopens_and_rehearses_retries(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    command = "ep skills show edsl-shared-state --reference references/interleaved-rounds.md"
+    guide = runner.invoke(app, command.split()[1:])
+    assert guide.exit_code == 0, guide.output
+    content = json.loads(guide.output)["data"]["files"][0]["content"]
+    build, rehearse = re.findall(r"```python\n(.*?)\n```", content, re.DOTALL)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        for script in (build, rehearse):
+            Path("stories.py").write_text(script)
+            runpy.run_path("stories.py")
+        shown = runner.invoke(app, ["surveys", "show", "stories.ep"])
+        assert shown.exit_code == 0, shown.output
+        data = json.loads(shown.output)["data"]
+        assert data["randomization_guides"][0] == command
+        histories = {}
+        for draw in data["balanced_allocations"]:
+            key = (draw["state_id"], draw["machine"], draw["scope_group"])
+            histories.setdefault(key, []).append(draw["round_id"])
+        assert len(histories) == 2
+        assert all(sorted(ids) == ["headline", "rate"] for ids in histories.values())
+
+
 def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     import shlex
     from edsl.__main__ import app
@@ -879,7 +906,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 27
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 28
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -899,6 +926,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
 
 
 @pytest.mark.parametrize("brief, recipe", [
+    ("Draw without repeats from independent story pools across shuffled rounds", "interleaved-rounds"),
     ("Give everyone two randomly selected questions from each of two randomly selected sections", "nested-randomizers"),
     ("Randomize sections then ask two random questions in each section", "nested-randomizers"),
     ("Pick two sections and shuffle all their questions", "nested-randomizers"),

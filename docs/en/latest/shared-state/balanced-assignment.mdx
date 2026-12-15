@@ -69,6 +69,21 @@ to save a survey, inspect both draws and verify the rendered prompts.
 ep skills show edsl-shared-state --reference references/distinct-rounds.md
 ```
 
+### Interleave several pools
+
+Suppose readers rate one city story and write a headline for another.
+They do the same for nature stories. Shuffle all four tasks together with
+`Survey.randomize_block_order`. Give each disjoint pool its own allocator
+and use the same two round IDs in each. Keep the reservation, read and
+prompt in the same block. A headline can now come first and exclude its
+story from the rating task. Separate histories allow repeats if the
+pools overlap.
+
+```sh
+ep surveys randomization-guides --brief "Shuffle rounds from independent story pools without repeats"
+ep skills show edsl-shared-state --reference references/interleaved-rounds.md
+```
+
 ## Balance among eligible alternatives
 
 When eligibility varies by respondent, create the allocator with

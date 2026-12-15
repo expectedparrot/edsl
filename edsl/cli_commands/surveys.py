@@ -1828,7 +1828,13 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         guides.extend(_balanced_child_guides(survey, allocations))
         if any(a.get("with_eligibility") or a.get("eligible_question") for a in allocations):
             guides.append(_guide_command("eligible-randomizers"))
-        if any("round_id" in a for a in allocations):
+        round_pools = {
+            (a["state_id"], a["machine"], a.get("scope_group"))
+            for a in allocations if "round_id" in a
+        }
+        if len(round_pools) > 1:
+            guides.insert(0, _guide_command("interleaved-rounds"))
+        if round_pools:
             guides.append(_guide_command("distinct-rounds"))
         # Separate guarded draws can balance within strata. The predicates
         # need not be mutually exclusive, so suggest a guide without labeling the design.

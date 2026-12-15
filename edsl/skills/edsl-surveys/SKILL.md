@@ -76,7 +76,9 @@ To balance topics and shuffle every question within the assigned topics, run `ep
 
 When a design balances topics across people and samples items uniformly within a topic, run `ep skills show edsl-shared-state --reference references/mixed-nested-draws.md`. Use one allocator and put the block sample size only on the inner draw.
 
-For randomization without repeats across rounds, use one allocator with separate round IDs. The shared history prevents repeats even when some rounds are uniform and others balanced. See `ep skills show edsl-shared-state --reference references/distinct-rounds.md`.
+For shuffled rounds from disjoint story pools, use one allocator per pool. See `ep skills show edsl-shared-state --reference references/interleaved-rounds.md`.
+
+For randomization without repeats across rounds from one pool, use one allocator with separate round IDs. The shared history prevents repeats even when some rounds are uniform and others balanced. See `ep skills show edsl-shared-state --reference references/distinct-rounds.md`.
 
 For stratified randomization, balance treatments separately within each group. Put a skip rule on each reservation, carry the selected answer forward and check counts within each group. See `ep skills show edsl-shared-state --reference references/stratified-randomizers.md`.
 
