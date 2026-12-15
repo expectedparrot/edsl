@@ -108,6 +108,12 @@ Run `ep skills show edsl-surveys --reference references/budget-labels.md`
 to build the survey and test it with repeated names, literal braces and
 a total below 100.
 
+For shuffled rows, add the budget name to `questions_to_randomize`.
+When importing a QSF with a full shuffle, `data.choice_keys` maps each
+source ID to a stable key. Compare the stored amounts by key across
+respondents. Run `ep skills show edsl-surveys --reference references/shuffled-budgets.md`
+to test the saved survey in all six orders.
+
 ### Allocate a separate total for each row or column
 
 Suppose respondents divide five workdays between Home and Office for

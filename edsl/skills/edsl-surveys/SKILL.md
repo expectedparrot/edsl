@@ -32,6 +32,8 @@ For a separate auditor or judge on one item, keep the original question type. Us
 
 For directions on a grouped browser page, use `ep surveys add-instruction survey.ep --name directions --text "Count visits during the past month." --before clinic_visits`. Group the questions using their names. Inspect `item_order` in `ep surveys show survey.ep` to verify that the instruction precedes the first question on the intended page.
 
+To [shuffle budget rows](references/shuffled-budgets.md), use stable keys, set option randomization and verify each amount by key across all orders.
+
 To [divide a fixed budget between earlier answers](references/budget-labels.md), keep stable option keys, pipe the names into labels with `verbatim` and test repeated names and invalid totals.
 
 When a brief mentions eligibility, identify what happens to someone who fails the screen. They may skip the draw, keep the assignment and skip a page, or qualify for fewer alternatives. For [balanced assignment among eligible alternatives](../edsl-shared-state/references/eligible-randomizers.md), filter the pool before reserving and check that an empty pool consumes no reservation.

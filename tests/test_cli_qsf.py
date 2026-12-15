@@ -1132,3 +1132,19 @@ def test_score_replacement_guide_builds_and_checks_both_routes(tmp_path, monkeyp
     build, check = re.findall(r"```python\n(.*?)\n```", content, re.S)
     exec(build, {})
     exec(check, {})
+
+
+def test_budget_shuffle_guide_and_source_ids(tmp_path):
+    from tests.surveys.test_qsf_budget_labels import shuffled_budget
+
+    data, _ = shuffled_budget()
+    path = tmp_path / "budget.qsf"
+    path.write_text(json.dumps(data))
+    dest = tmp_path / "budget.ep"
+    result, reply = invoke(path, dest)
+    assert result.exit_code == 0, result.output
+    assert reply["data"]["choice_keys"][0]["keys"] == {"9": "choice_9", "2": "choice_2"}
+    shown = CliRunner().invoke(app, ["surveys", "show", str(dest)])
+    assert shown.exit_code == 0, shown.output
+    for summary in (reply["data"], json.loads(shown.output)["data"]):
+        assert summary["randomization_guides"][0].endswith("/shuffled-budgets.md")

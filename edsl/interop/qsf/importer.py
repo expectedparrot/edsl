@@ -77,6 +77,7 @@ from .choices import (
     inactive_choice_order,
     matrix_column_order,
     matrix_row_layout,
+    shuffles_budget,
     simple_choice_draw,
     selected_choice_source,
     simple_order,
@@ -7690,6 +7691,7 @@ class _Compiler:
         if independent_numbers(raw) and simple_order(raw.get("Randomization"), "All"):
             row_pool = [choice.id for choice in q.choices]
         shuffle, sample_size = simple_choice_draw(q, raw)
+        budget_shuffle = raw.get("QuestionType") == "CS" and shuffles_budget(raw)
         if carry:
             shuffle = simple_order(raw.get("Randomization"), "All")
         for key in (
@@ -7708,6 +7710,7 @@ class _Compiler:
                 continue
             if key == "Randomization" and (
                 subset is not None
+                or budget_shuffle
                 or shuffle
                 or pinned_choices is not None
                 or sample_size
@@ -7871,9 +7874,11 @@ class _Compiler:
             ))
             content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
         if (
-            not archived and not (carry or subset or sample_size)
+            not (carry or subset or sample_size)
             and (q.type == "single_choice" or raw.get("QuestionType") == "CS")
-            and any("${" in str(c.text) for c in q.choices)
+            and (budget_shuffle or (
+                not archived and any("${" in str(c.text) for c in q.choices)
+            ))
         ):
             eligible = self.recipient_fields | {
                 k for k, (name, domain) in self.fields.items()
@@ -7889,6 +7894,11 @@ class _Compiler:
             )
             if choice_labels:
                 content = " ".join([q.raw_text, *choice_labels.values(), *(str(c.text) for c in q.scale)])
+            if budget_shuffle:
+                if choice_labels:
+                    shuffle = len(choice_labels) > 1
+                else:
+                    self.report(q.id, "Randomization", "Budget shuffle requires stable option keys")
         treatment_css = []
         if (
             raw.get("QuestionType") == "DB" and raw.get("Selector") == "TB"

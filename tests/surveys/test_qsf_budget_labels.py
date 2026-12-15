@@ -46,3 +46,82 @@ def test_unavailable_or_nonliteral_budget_labels_stay_under_review(case):
     report = import_qsf(data)
     assert not any(p.get("kind") == "choice_keys" for p in report.assignments)
     assert any(d.feature == "PipedText" for d in report.diagnostics)
+
+
+def shuffled_budget():
+    data = source()
+    raw = data["SurveyElements"][2]["Payload"]
+    raw.update(
+        Choices={"9": {"Display": "Park"}, "2": {"Display": "Library"}},
+        Configuration={"CSSliderMin": "0", "CSSliderMax": "100"},
+        ClarifyingSymbolType="After", ClarifyingSymbol="%",
+        Randomization={"Type": "All", "Advanced": None, "EvenPresentation": False},
+    )
+    raw["Validation"]["Settings"]["EnforceRange"] = "ON"
+    return data, raw
+
+
+@pytest.mark.parametrize("piped", [True, False])
+def test_shuffled_total_keeps_amounts_with_the_displayed_keys(tmp_path, piped):
+    data, raw = shuffled_budget()
+    if piped:
+        raw["Choices"] = source()["SurveyElements"][2]["Payload"]["Choices"]
+    report = import_qsf(data)
+    assert not any(d.feature in ("Randomization", "PipedText") for d in report.diagnostics)
+    assert report.humanize_schema["questions"]["allocate"]["optional"]
+    assert report.assignments[0]["keys"] == {"9": "choice_9", "2": "choice_2"}
+    path = str(tmp_path / "allocation.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    assert survey.questions_to_randomize == ["allocate"]
+    budget = survey["allocate"]
+    assert budget.budget_sum == 100 and "percentage" in budget.question_text
+    orders = set()
+    for seed in range(10):
+        drawn = budget.draw(random_seed=seed).render(
+            {"first": {"answer": "Same"}, "second": {"answer": "Same"}}
+        )
+        orders.add(tuple(drawn.question_options))
+        assert drawn.option_labels == (
+            {"choice_9": "Same", "choice_2": "Same"} if piped else {"choice_9": "Park", "choice_2": "Library"}
+        )
+        amounts = drawn.create_response_model()(answer=[20, 80]).answer
+        first, second = drawn.question_options
+        assert drawn._translate_answer_code_to_answer(amounts, {}) == [{first: 20}, {second: 80}]
+    assert orders == {("choice_9", "choice_2"), ("choice_2", "choice_9")}
+
+
+@pytest.mark.parametrize("case", ["pinned", "subset", "filter", "entry", "max", "axis", "balanced"])
+def test_unsupported_budget_draw_is_never_silently_a_permutation(case):
+    data, raw = shuffled_budget()
+    if case == "pinned":
+        raw["Randomization"].update(Type="Advanced", Advanced={"FixedOrder": ["9", "2"]})
+    elif case == "subset":
+        raw["Randomization"]["TotalRandSubset"] = "1"
+    elif case == "balanced":
+        raw["Randomization"]["EvenPresentation"] = True
+    elif case == "filter":
+        raw["Choices"]["9"]["DisplayLogic"] = {"Type": "BooleanExpression"}
+    elif case == "entry":
+        raw["Choices"]["2"]["TextEntry"] = "true"
+    elif case == "axis":
+        raw["Labels"] = {"1": {"Display": "Unknown"}}
+    else:
+        raw["Configuration"]["CSSliderMax"] = "50"
+    report = import_qsf(data)
+    assert "allocate" not in report.survey.questions_to_randomize
+    assert any(d.feature in ("CS", "Randomization") and d.category != "question_content"
+               for d in report.diagnostics)
+
+
+def test_exact_axis_on_text_entry_is_compatible_with_a_total():
+    data, raw = shuffled_budget()
+    raw["Randomization"] = {"Type": "None", "Advanced": None}
+    raw["Configuration"].update(CSSliderMax=4, TextPosition="inline")
+    raw["Validation"]["Settings"]["ChoiceTotal"] = "4"
+    raw["Labels"] = {str(i + 1): {"Display": str(i)} for i in range(5)}
+    report = import_qsf(data)
+    assert report.survey["allocate"].budget_sum == 4
+    assert not report.survey.questions_to_randomize
+    raw["Labels"]["3"]["Display"] = "3"
+    assert "allocate" not in import_qsf(data).survey.question_names

@@ -1814,6 +1814,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
     if _has_randomized_ending(survey, allocations):
         guides.append(_guide_command("randomized-endings"))
     shuffled = set(survey.questions_to_randomize or ())
+    if any(q.question_name in shuffled and q.question_type == "budget" for q in survey.questions):
+        guides.append(_guide_command("shuffled-budgets"))
     if shuffled and any(
         q.question_name in shuffled
         and q.question_type == "multiple_choice"

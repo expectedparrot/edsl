@@ -1,6 +1,7 @@
 """Shared catalog for ep surveys randomization-guides and ep skills search."""
 
 _RANDOMIZATION_GUIDES = {
+    "shuffled-budgets": ("edsl-surveys", "Shuffle rows in a fixed budget"),
     "shuffled-choice-labels": ("edsl-surveys", "Shuffle choices with repeating labels"),
     "page-slots": ("edsl-surveys", "Sample one prompt between two shuffled ratings"),
     "last-eligible-page": ("edsl-surveys", "Save the last eligible page in a shuffled survey"),
@@ -40,6 +41,7 @@ _RANDOMIZATION_GUIDES = {
 
 # Additional search terms for concepts that have several common names.
 _GUIDE_TERMS = {
+    "shuffled-budgets": "constant sum allocation amount allocate divide split percentage points options random order",
     "shuffled-choice-labels": "duplicate identical option wording label",
     "page-slots": "fixed position page slot anchor instruction",
     "last-eligible-page": "final record code visited shown section block assignment embedded field randomize order",
@@ -275,6 +277,12 @@ def guides_for_brief(brief):
             "screened-draws", "balanced-arms",
             "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "conditional-arm-shuffles",
         } and design != policy:
+            continue
+        if design == "shuffled-budgets" and not (
+            query.stem("budget") in terms
+            or {query.stem("constant"), query.stem("sum")} <= terms
+            or (query.stem("points") in terms and terms.intersection(map(query.stem, ("divide", "allocate", "split"))))
+        ):
             continue
         if design == "stratified-randomizers" and not terms.intersection(map(query.stem, _STRATA)):
             continue

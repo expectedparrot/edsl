@@ -1437,17 +1437,23 @@ validation, write-ins and active draws require review.
 A text-entry constant sum with a positive whole-number total and a range from
 zero to at least that total can use a native budget. Every allocation is
 nonnegative and the entries must add to the authored total. The importer keeps
-the choice order, marks optional budgets in the Humanize settings and retains
+the authored order by default, marks optional budgets in the Humanize settings and retains
 percentage units in the prompt. A positive lower bound or a cap below the
 total can exclude otherwise valid allocations and still requires review.
 
 A fixed-total text-entry budget can label its options with answers from
 earlier pages, including fields of a text-entry form. Each label renders
-literally. Each amount stays tied to `choice_<id>` in source order. Inspect
+literally. Each amount stays tied to `choice_<id>` in the order shown. Inspect
 `data.choice_keys` for the crosswalk and `data.labelled_budgets` for the
-question names. Unsupported references, dynamic choice sets and draws
+question names. Unsupported references, dynamic choice sets and subsets
 still require review. Rehearse repeated and empty names with
 `ep skills show edsl-surveys --reference references/budget-labels.md`.
+
+A full `Randomization.Type=All` shuffle on a fixed-total text entry uses
+`questions_to_randomize`. Every row has an answer key based on its choice
+ID. A saved numeric axis running from zero through the total on these text
+boxes does not impose an extra step constraint. Check the shuffled keys
+with `ep skills show edsl-surveys --reference references/shuffled-budgets.md`.
 
 ### Text boxes on Likert rows
 

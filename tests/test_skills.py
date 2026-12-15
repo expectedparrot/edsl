@@ -909,7 +909,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 34
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 35
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -936,6 +936,8 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     ("Assign one arm before shuffling the eligible pages", "conditional-arm-shuffles"),
     ("Evenly present two of five blocks and randomly show one question from each", "mixed-nested-draws"),
     ("Assign treatments evenly within each region", "stratified-randomizers"),
+    ("Randomize the rows of a constant sum question", "shuffled-budgets"),
+    ("Shuffle budget options before people allocate points", "shuffled-budgets"),
     ("Assign respondents evenly across conditions within each country", "stratified-randomizers"),
     ("Randomize the order of the questions within each block, and the order of blocks", "nested-shuffles"),
     ("Randomly split participants into treatment and control and show follow-up pages in random order depending on answers", "conditional-arm-shuffles"),
@@ -1327,6 +1329,7 @@ def test_live_loop_guide_import_and_authoring(tmp_path):
     ("edsl-shared-state", "independent-samples", "menus.ep"),
     ("edsl-surveys", "numeric-row-counts", "ratings.ep"),
     ("edsl-surveys", "shuffled-page-fields", "campaign.ep"),
+    ("edsl-surveys", "shuffled-budgets", "services.ep"),
     ("edsl-surveys", "between-blocks", "travel.ep"),
 ])
 def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename):
@@ -1351,7 +1354,7 @@ def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename
                     assert result.exit_code == 0, result.output
         result = runner.invoke(app, ["surveys", "show", filename])
         assert result.exit_code == 0, result.output
-        if recipe in ("independent-samples", "between-blocks", "balanced-arms"):
+        if recipe in ("shuffled-budgets", "independent-samples", "between-blocks", "balanced-arms"):
             assert json.loads(result.output)["data"]["randomization_guides"][0] == command
 
 

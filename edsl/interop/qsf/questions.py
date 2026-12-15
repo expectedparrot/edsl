@@ -28,7 +28,7 @@ from .static_messages import (
     styled_passage,
     supported_markup,
 )
-from .choices import choice_definitions, flagged, matrix_row_layout, single_response_matrix
+from .choices import shuffles_budget, choice_definitions, flagged, matrix_row_layout, single_response_matrix
 from .rankings import fixed_rank_count, rank_choice_fields, shuffles_all_choices
 
 
@@ -289,6 +289,14 @@ def static_spacer(raw):
     )
 
 
+def _numeric_budget_labels(labels, total):
+    """Recognize a saved 0..total axis on text boxes without inferring a step."""
+    return (
+        isinstance(labels, dict) and len(labels) == total + 1
+        and all(labels.get(str(i + 1)) == {"Display": str(i)} for i in range(len(labels)))
+    )
+
+
 def bounded_budget_prompt(raw, validation, total, prompt):
     """A nonnegative fixed-total vector already bounds each entry by its total."""
     config = raw.get("Configuration") or {}
@@ -297,7 +305,10 @@ def bounded_budget_prompt(raw, validation, total, prompt):
         raw.get("Selector") not in {"VR", "HR", "VRTL", "HRTL"}
         or raw.get("SubSelector") != "TX"
         or not isinstance(config, dict)
-        or set(config) - {"QuestionDescriptionOption", "CSSliderMin", "CSSliderMax"}
+        or set(config) - {"QuestionDescriptionOption", "CSSliderMin", "CSSliderMax", "TextPosition"}
+        or config.get("TextPosition") not in (None, "inline")
+        or (raw.get("Labels") and not _numeric_budget_labels(raw["Labels"], total))
+        or (raw.get("Randomization") and not shuffles_budget(raw))
         or source_number(config.get("CSSliderMin")) != 0
         or source_number(config.get("CSSliderMax")) < total
         or set(validation)
@@ -309,13 +320,11 @@ def bounded_budget_prompt(raw, validation, total, prompt):
             for k in (
                 "DefaultChoices",
                 "QuestionJS",
-                "Randomization",
                 "DynamicChoices",
                 "DynamicChoicesData",
                 "Language",
                 "ChoiceDisplayLogic",
                 "GradingData",
-                "Labels",
             )
         )
         or not isinstance(visibility, dict)

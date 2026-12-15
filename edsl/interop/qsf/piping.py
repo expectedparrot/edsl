@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from html import unescape
 from itertools import combinations
 
+from .choices import shuffles_budget
 from .questions import display, labels
 
 
@@ -444,7 +445,7 @@ def stable_choice_labels(q, raw, answers, fields, eligible_fields):
     )
     budget = (
         raw.get("QuestionType") == "CS" and raw.get("Selector") in ("VR", "HR", "VRTL", "HRTL")
-        and raw.get("SubSelector") == "TX" and not raw.get("Randomization")
+        and raw.get("SubSelector") == "TX" and (not raw.get("Randomization") or shuffles_budget(raw))
         and q.validation and isinstance(q.validation.raw, dict)
         and q.validation.raw.get("Type") == "ChoicesTotal"
     )

@@ -486,6 +486,20 @@ def choice_subset(q, raw):
     return ChoiceSubset(ids, len(slots), balanced)
 
 
+def shuffles_budget(raw):
+    """A text-entry total may reorder the whole option list, never sample it."""
+    validation = raw.get("Validation")
+    settings = validation.get("Settings") if isinstance(validation, dict) else None
+    return (
+        raw.get("QuestionType") == "CS" and raw.get("SubSelector") == "TX"
+        and raw.get("Selector") in ("VR", "HR", "VRTL", "HRTL")
+        and isinstance(settings, dict) and settings.get("Type") == "ChoicesTotal"
+        and not raw.get("ChoiceRandomization")
+        and raw.get("AnswerRandomization") in (None, {}, {"TotalRandSubset": ""})
+        and simple_order(_row_policy(raw.get("Randomization")), "All")
+    )
+
+
 def simple_choice_draw(q, raw):
     """Return the full shuffle or single-answer subset size for a static MC."""
     policy = _row_policy(raw.get("Randomization"))
