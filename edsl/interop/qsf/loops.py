@@ -15,8 +15,8 @@ from ...surveys.qsf_parser import QSFParser
 from .display_graphics import bind_graphic
 from .logic import boolean_expression
 from .choices import selected_choice_source
-from .piping import pipe_choices
-from .questions import labels, make_name
+from .piping import PROMPT_FIELD, pipe_choices
+from .questions import display, labels, make_name
 from .randomization import question_layout, uses_source_order
 from .skips import entry_presence
 from .treatment import exclude_when
@@ -49,17 +49,22 @@ _PASSIVE = re.compile(
     r'</?(?:b|strong|i|em|u|p|div)>|<br\s*/?>|<div style="text-align: (?:center|justify);">',
     re.I,
 )
-_TEXT_KEYS = {
+LOOP_PROMPTS = {
     "QuestionText",
     "QuestionText_Safe",
     "QuestionText_Unsafe",
     "QuestionDescription",
-    "Display",
 }
+_TEXT_KEYS = LOOP_PROMPTS | {"Display"}
 
 
 _CELL_ANSWER = re.compile(
     r"\$\{q://([^/{}]+)/(ChoiceGroup/SelectedChoices|ChoiceTextEntryValue)(?:/([^/{}]+))?\}"
+)
+
+
+_CHOICE_ANSWER = re.compile(
+    r"\$\{q://([^/{}]+)/(ChoiceGroup/(?:SelectedChoices|UnselectedChoices)|ChoiceTextEntryValue)(?:/([^/{}]+))?\}"
 )
 
 
@@ -433,12 +438,13 @@ def bind_text(value, cells, path=(), *, prior_answers=()):
     # include scale anchors and metadata whose keys must remain static.
     choice_label = len(path) == 3 and path[0] == "Choices" and key == "Display"
     if "${q://" in value:
+        pattern = _CHOICE_ANSWER if choice_label else _CELL_ANSWER
         if (
             (key not in _TEXT_KEYS or (key == "Display" and not choice_label))
             or re.search(r"<[^>]*\$\{q://", value)
-            or "${q://" in _CELL_ANSWER.sub("", value)
+            or "${q://" in pattern.sub("", value)
             or any(
-                m.groups() not in prior_answers for m in _CELL_ANSWER.finditer(value)
+                m.groups() not in prior_answers for m in pattern.finditer(value)
             )
         ):
             raise ValueError("Unsupported prior answer in loop prompt")
@@ -507,8 +513,12 @@ def bind_text(value, cells, path=(), *, prior_answers=()):
     return result
 
 
-def bind_row(qid, raw, cells, prior_answers, referenced):
-    payload = bind_text(raw, cells, prior_answers=prior_answers)
+def bind_row(qid, raw, cells, prior_answers, referenced, *, submitted=None):
+    allowed = prior_answers
+    if submitted:
+        raw, local = _visit_prompts(raw, submitted)
+        allowed = prior_answers.keys() | local
+    payload = bind_text(raw, cells, prior_answers=allowed)
     choices = payload.get("Choices")
     if "${q://" not in str(choices):
         return payload
@@ -728,6 +738,59 @@ def _literal_cells(compiler, cells):
     return result
 
 
+def _known_prompt_fields(compiler, raw):
+    """Permit earlier treatment text only in the visible part of a prompt."""
+    for key, text in raw.items():
+        if "${e://" not in str(text):
+            continue
+        if key not in LOOP_PROMPTS or not isinstance(text, str):
+            return False
+        matches = [m for m in PROMPT_FIELD.finditer(text) if m[1]]
+        if len(matches) != text.count("${e://"):
+            return False
+        for match in matches:
+            field = match[1]
+            values = compiler.guaranteed_field_domains.get(field)
+            if (
+                field not in compiler.positioned_fields or not values
+                or field in compiler.stimulus_fields
+                or any(not isinstance(v, str) or re.search(r"[<>]|\$\{|\{[{%#]", unescape(v)) for v in values)
+            ):
+                return False
+    return True
+
+
+def _visit_prompts(raw, submitted):
+    """Give a local text pipe the virtual ID of this visit's submitted input."""
+    answers = set()
+
+    def replace_entry(match):
+        source, kind, slot = match.groups()
+        if source not in submitted:
+            return match[0]
+        field = submitted[source]
+        if (
+            kind != "ChoiceTextEntryValue"
+            or field.get("QuestionType") != "TE"
+            or field.get("Selector") not in ("SL", "ML", "ESTB", "FORM")
+            or field.get("DisplayLogic") or field.get("InPageDisplayLogic")
+            or (field.get("Selector") == "FORM" and slot not in (field.get("Choices") or {}))
+            or (field.get("Selector") != "FORM" and slot is not None)
+        ):
+            raise ValueError("Unsupported current visit answer")
+        # bind_text checks the locator here. The normal page compiler
+        # supplies the actual answer name after it builds the input.
+        virtual = field["QuestionID"]
+        answers.add((virtual, kind, slot))
+        return match[0].replace("q://" + source + "/", "q://" + virtual + "/", 1)
+
+    return {
+        k: _CELL_ANSWER.sub(replace_entry, v)
+        if k in LOOP_PROMPTS and isinstance(v, str) else v
+        for k, v in raw.items()
+    }, answers
+
+
 def prepare_rows(compiler, block, prior_answers, prefix):
     options = block.raw.get("Options") or {}
     spec = options.get("LoopingOptions")
@@ -825,13 +888,20 @@ def prepare_rows(compiler, block, prior_answers, prefix):
         for qid in qids
     ):
         return None
+    pages = {}
+    page = 0
+    for element in block.elements:
+        if element.kind == "page_break":
+            page += 1
+        else:
+            pages[element.question_id] = page
     payloads = {}
     for qid in qids:
         raw = compiler.raw.get(qid, {})
         # The parser reads QuestionText. Some copies retain an older
         # editor draft referencing columns that no longer exist. Only omit
         # that draft from the virtual copy when the current prompt and
-        # description agree on a live field. Keep the source untouched.
+        # description agree on a live field or the same static text. Keep the source untouched.
         prompt = raw.get("QuestionText")
         draft = raw.get("QuestionText_Unsafe")
         description = raw.get("QuestionDescription")
@@ -841,10 +911,19 @@ def prepare_rows(compiler, block, prior_answers, prefix):
             and isinstance(description, str)
             and not raw.get("QuestionText_Safe")
             and not re.search(r"<(?:audio|video|iframe|script|img)\b", draft, re.I)
-            and set(_FIELD.findall(prompt)).intersection(_FIELD.findall(description))
-            and any(
-                all(key not in cells for cells in table.values())
-                for key in _FIELD.findall(draft)
+            and (
+                (
+                    set(_FIELD.findall(prompt)).intersection(_FIELD.findall(description))
+                    and any(
+                        all(key not in cells for cells in table.values())
+                        for key in _FIELD.findall(draft)
+                    )
+                )
+                or (
+                    "${q://" in draft and "${" not in prompt
+                    and display(prompt) and display(prompt) == display(description)
+                    and not re.search(r"[<>]|\$\{", _CELL_ANSWER.sub("", _PASSIVE.sub("", unescape(draft))))
+                )
             )
         ):
             raw = {k: v for k, v in raw.items() if k != "QuestionText_Unsafe"}
@@ -869,9 +948,10 @@ def prepare_rows(compiler, block, prior_answers, prefix):
             raw.get("QuestionType")
             not in ("TE", "MC", "DB", "Timing", "Matrix", "Slider")
             or re.search(
-                r"\$\{(?!q://|lm://(?:Field/|CurrentLoopNumber\}|TotalLoops\}))",
+                r"\$\{(?!q://|e://Field/|lm://(?:Field/|CurrentLoopNumber\}|TotalLoops\}))",
                 str(raw),
             )
+            or not _known_prompt_fields(compiler, raw)
             or not raw.get("DataExportTag")
             or not isinstance(raw["DataExportTag"], str)
             or any(
@@ -951,6 +1031,9 @@ def prepare_rows(compiler, block, prior_answers, prefix):
                         **raw["DynamicChoices"],
                         "Locator": f"q://{row[source]['QuestionID']}/ChoiceGroup/SelectedChoices",
                     }}
+                submitted = None
+                if pages[qid] and not row_draw and "${q://" in str(raw):
+                    submitted = {k: v for k, v in row.items() if pages[k] < pages[qid]}
                 payload = bind_row(
                     qid,
                     raw,
@@ -958,6 +1041,7 @@ def prepare_rows(compiler, block, prior_answers, prefix):
                     prior_answers,
                     compiler.loop_references[qid]
                     or qid in compiler.loop_specific_sources,
+                    submitted=submitted,
                 )
                 if re.search(r"<img\b", str(raw.get("Choices")), re.I):
                     choices = payload.get("Choices")

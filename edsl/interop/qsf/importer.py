@@ -45,7 +45,7 @@ from .display_graphics import graphic_message
 from .treatment_prompts import treatment_prompts, bind_treatment_prompts, fixed_sheet
 from .heat_maps import heat_map
 from .hot_spots import hot_spot
-from .loops import compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
+from .loops import LOOP_PROMPTS, compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
 from .logic import (
     absent_selection, boolean_expression, constant_display_condition, contradictory_selection,
     inactive_question_test, legacy_page_selection, question_exposure,
@@ -899,7 +899,12 @@ class _Compiler:
                     index_references(raw["DynamicChoices"], qid)
                     raw = {k: v for k, v in raw.items() if k != "DynamicChoices"}
                 displays = ("DisplayLogic", "InPageDisplayLogic")
-                index_references({k: v for k, v in raw.items() if k not in displays})
+                # A prompt can read a submitted field from its own visit.
+                # Keep the owner so a reference from another block still
+                # prevents unqualified expansion.
+                for key, value in raw.items():
+                    if key not in displays:
+                        index_references(value, qid if key in LOOP_PROMPTS else None)
                 for key in displays:
                     index_references(raw.get(key), qid, logic=True)
 

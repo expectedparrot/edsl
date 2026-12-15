@@ -1789,6 +1789,32 @@ def _has_conditional_arm_shuffle(survey, allocations, layout, parents, full):
     return False
 
 
+def _has_visit_pipe(survey, orders):
+    """Look for an earlier text input in the same shuffled block on another page."""
+    moving = {name for order in orders for name in order["blocks"]}
+    pages = {
+        survey.question_names[i]: page
+        for page, (start, end) in survey.question_groups.items()
+        for i in range(start, end + 1)
+    }
+    for block in survey.question_order["blocks"]:
+        if block["name"] not in moving:
+            continue
+        submitted = {}
+        for name in block["questions"]:
+            if name not in pages:
+                continue
+            question = survey[name]
+            if submitted and "verbatim" in question.question_text:
+                refs = question.extract_parameters(question.question_text)
+                if any(page != pages[name] and (source, "answer") in refs
+                       for source, page in submitted.items()):
+                    return True
+            if question.question_type == "free_text":
+                submitted[name] = pages[name]
+    return False
+
+
 def _randomization_guides(survey, allocations, *, field_shuffles=()):
     """Return runnable help commands for the design features we can identify."""
     guides = []
@@ -1857,6 +1883,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             if not order.get("allowed_orders")
             and order.get("sample_size") in (None, len(order["blocks"]))
         }
+        if survey.question_groups and _has_visit_pipe(survey, orders):
+            guides.append(_guide_command("visit-pipes"))
         if full and _has_conditional_arm_shuffle(survey, allocations or (), layout, parents, full):
             guides.append(_guide_command("conditional-arm-shuffles"))
         if parents and not allocations and len(full) == len(orders):

@@ -35,6 +35,23 @@ ep surveys randomization-guides --brief "Randomly order three groups, and shuffl
 ep skills show edsl-surveys --reference references/nested-shuffles.md
 ```
 
+## Refer to a name on the next page of each shuffled visit
+
+A respondent names a companion at a café, then describes what the
+companion did there. Repeat for a park. Either place can appear first.
+Use one block per place, with a separate page for each question. Pipe
+the name into the second prompt with `verbatim`. Give each place its
+own answer names so visiting the park first cannot change the café prompt.
+
+```sh
+ep surveys randomization-guides --brief "Shuffle blocks and pipe an earlier text answer into the next page"
+ep skills show edsl-surveys --reference references/visit-pipes.md
+```
+
+The example reopens the saved survey and checks both orders, including
+a name containing template syntax. For a live follow-up on the same
+page, use a Humanize in-page condition instead.
+
 ## Shuffle independent draws or field assignments
 
 Suppose every visitor reviews two drinks and two snacks. Give each menu
@@ -767,6 +784,7 @@ received a reservation and which questions they actually saw.
 | Keep a write-in beside Other when rating rows shuffle | `ep skills show edsl-surveys --reference references/matrix-write-ins.md` |
 | Ask a follow-up when every shuffled rating equals zero | `ep skills show edsl-surveys --reference references/all-loop-ratings.md` |
 | Sample two drinks from the drinks checked earlier | `ep skills show edsl-surveys --reference references/eligible-loop-sample.md` |
+| Shuffle visits and repeat a name from the previous page of each visit | `ep skills show edsl-surveys --reference references/visit-pipes.md` |
 | Shuffle repeated pages and reveal a follow-up on the same page | `ep skills show edsl-surveys --reference references/live-loop-rows.md` |
 | Shuffle cards then rank them within named groups | `ep skills show edsl-surveys --reference references/group-rank.md` |
 | Shuffle matrix rows based on earlier checkbox selections | `ep skills show edsl-surveys --reference references/selected-matrix-rows.md` |

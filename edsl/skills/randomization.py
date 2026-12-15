@@ -8,6 +8,7 @@ _RANDOMIZATION_GUIDES = {
     "last-eligible-page": ("edsl-surveys", "Save the last eligible page in a shuffled survey"),
     "between-blocks": ("edsl-surveys", "Show a break between two shuffled sections"),
     "shuffled-follow-ups": ("edsl-surveys", "Keep each follow-up with its screener as the blocks move"),
+    "visit-pipes": ("edsl-surveys", "Shuffle visits and repeat a name from the previous page of each visit"),
     "live-loop-rows": ("edsl-surveys", "Shuffle repeated pages and reveal a follow-up on the same page"),
     "all-loop-ratings": ("edsl-surveys", "Shuffle rating pages and follow up only if every score is zero"),
     "group-rank": ("edsl-surveys", "Shuffle cards then rank them within named groups"),
@@ -49,6 +50,7 @@ _GUIDE_TERMS = {
     "last-eligible-page": "final record code visited shown section block assignment embedded field randomize order",
     "between-blocks": "pause intermission whichever first block comes precedes randomize",
     "shuffled-follow-ups": "paired dependent followup together screener linked retry second attempt wrong assigned quiz",
+    "visit-pipes": "loop merge shuffle row block follow up pipe piping answer text entered submitted earlier reuse next",
     "live-loop-rows": "loop merge current iteration same page live immediate reactive reveal",
     "all-loop-ratings": "loop merge all slider rating score equal every match zero",
     "group-rank": "card sort placement pile drag drop ranking",
@@ -279,6 +281,13 @@ def guides_for_brief(brief):
             "screened-draws", "balanced-arms",
             "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "conditional-arm-shuffles",
         } and design != policy:
+            continue
+        if design == "visit-pipes" and not (
+            terms.intersection(map(query.stem, ("visit", "loop", "row", "block")))
+            and terms.intersection(map(query.stem, ("pipe", "piping", "reuse", "repeat", "submitted", "entered")))
+            and terms.intersection(map(query.stem, ("answer", "text", "name", "input")))
+            and not terms.intersection(map(query.stem, ("matrix", "grid", "live", "sample", "subset")))
+        ):
             continue
         if design == "eligible-loop-sample" and not (
             terms.intersection(map(query.stem, ("sample", "subset", "draw")))

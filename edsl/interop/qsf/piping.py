@@ -344,8 +344,7 @@ def pipe_text(text, answers, *, prompt=False):
         name = answers.get(match.groups())
         if name is None:
             return match[0]
-        # Text for an individual write-in or the complementary choice is
-        # display content. It cannot safely become another option's key.
+        # An arbitrary write-in cannot safely become another option's key.
         if isinstance(name, SingleRankedChoice):
             if not prompt:
                 return match[0]
@@ -370,7 +369,9 @@ def pipe_text(text, answers, *, prompt=False):
                 "{{ (" + name.name + ".answer if " + name.name + " is defined else none)"
                 " | write_in_text(" + label + ") | verbatim }}"
             )
-        if match[2] == "ChoiceGroup/UnselectedChoices" and not prompt:
+        # The importer only binds a complement for a mandatory binary
+        # source. The same fixed lookup can be used in a choice label.
+        if match[2] == "ChoiceGroup/UnselectedChoices" and not isinstance(name, ChoiceRecode):
             return match[0]
         if isinstance(name, SelectedLabel):
             expression = name.expression()

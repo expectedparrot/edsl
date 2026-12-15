@@ -320,6 +320,11 @@ to build a two-item quiz and check the cutoff after reopening it.
 
 ### Sample or balance whole blocks
 
+Try `ep surveys randomization-guides --brief "Shuffle blocks and pipe an earlier text answer into the next page"`.
+Use the first result's `show_command` to build and reopen a two-visit
+example. The same brief works with `ep skills search` and `--snippets`.
+After saving, run `ep surveys show visits.ep` to check the page groups.
+
 For a repeated block, inspect `data.loop_rows` after `ep surveys import-qsf`.
 Each placement lists its flow ID, block ID, row IDs and live follow-ups.
 Compare the controllers in `data.in_page_sources` with the row mappings

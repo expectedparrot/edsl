@@ -345,6 +345,14 @@ row can both have the source export tag `M2_Wrong`. The field
 `edsl_names` identifies their separate answer columns. A current-row
 display condition reads the answer from its own visit.
 
+A later page can pipe a text entry from its own visit. The source must
+be an unconditional text input or form field on a preceding page.
+A prompt can also read plain text guaranteed by an earlier assignment.
+For an earlier required binary choice, the selected and unselected labels
+can appear in row options when the fixed text keeps the options distinct.
+Check both input answers and reverse the row order. See
+`ep skills show edsl-surveys --reference references/visit-pipes.md`.
+
 For static tables, a stale `QuestionText_Unsafe` draft may mention a
 column absent from every row. When the live prompt and description
 identify the same field, the importer expands `QuestionText` and leaves

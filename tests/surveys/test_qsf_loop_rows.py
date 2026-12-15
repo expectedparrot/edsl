@@ -1443,3 +1443,95 @@ def test_obsolete_loop_editor_column_is_not_a_live_field():
     assert prompt["QuestionText_Unsafe"] == "Why ${lm://Field/2}?"
     prompt["QuestionText"] = prompt["QuestionText_Unsafe"]
     assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)
+
+
+def visit_text():
+    data = source("All")
+    follow, entry, _, _ = [e["Payload"] for e in data["SurveyElements"]]
+    entry.clear()
+    entry.update(QuestionID="QID1", QuestionType="TE", Selector="SL",
+                 DataExportTag="person", QuestionText="Name?")
+    follow["QuestionText"] = "Why ${q://QID1/ChoiceTextEntryValue} at ${lm://Field/1}?"
+    return data
+
+
+def test_visit_text_is_local_to_placement_and_row_after_reload():
+    from copy import deepcopy
+
+    data = visit_text()
+    flow = data["SurveyElements"][3]["Payload"]["Flow"]
+    flow.append(dict(flow[0], FlowID="FL_3"))
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert data == original
+    survey = Survey.from_dict(report.survey.to_dict())
+    answers = {n: {"answer": n + " {{ literal }}"} for n in survey.question_names if n.endswith("_person")}
+    assert len(answers) == 4
+    for flow_id in ("FL_2", "FL_3"):
+        for row, drink in (("2", "Coffee"), ("10", "Tea")):
+            prefix = f"loop_{flow_id}_{row}_"
+            q = survey[prefix + "feedback"]
+            assert q.render(answers).question_text == f"Why {answers[prefix + 'person']['answer']} at {drink}?"
+
+
+@pytest.mark.parametrize("case", ["same_page", "forward", "conditional", "attribute", "slot", "field"])
+def test_unsafe_visit_input_preserves_loop_finding(case):
+    data = visit_text()
+    follow, entry, blocks, _ = [e["Payload"] for e in data["SurveyElements"]]
+    elements = blocks[0]["BlockElements"]
+    if case == "same_page":
+        elements.pop(1)
+    elif case == "forward":
+        elements.reverse()
+    elif case == "conditional":
+        entry["DisplayLogic"] = current_row_condition()
+    elif case == "attribute":
+        follow["QuestionText"] = '<div title="${q://QID1/ChoiceTextEntryValue}">Why?</div>'
+    elif case == "slot":
+        follow["QuestionText"] = "${q://QID1/ChoiceTextEntryValue/3}"
+    else:
+        follow["QuestionText"] += " ${e://Field/unknown}"
+    assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)
+
+
+def binary_loop():
+    data, cell = prior_choice_loop()
+    cell["1"] = "Coffee"
+    items = data["SurveyElements"]
+    prior = items[-1]["Payload"]
+    prior["Validation"] = {"Settings": {"ForceResponse": "ON"}}
+    prior["Choices"]["7"]["Display"] = "A person's first choice"
+    prior["Choices"]["3"]["Display"] = 'The "other" choice'
+    choices = items[1]["Payload"]["Choices"]
+    choices["7"]["Display"] = "${q://QID3/ChoiceGroup/SelectedChoices} first"
+    choices["3"]["Display"] = "${q://QID3/ChoiceGroup/UnselectedChoices} with ${lm://Field/1}"
+    return data
+
+
+def test_required_pair_uses_complement_in_shuffled_choices():
+    data = binary_loop()
+    survey = Survey.from_dict(import_qsf(data).survey.to_dict())
+    a, b = survey["campus"].question_options
+    for chosen, other in [(a, b), (b, a)]:
+        for row, drink in [("2", "Coffee"), ("10", "Tea")]:
+            q = survey[f"loop_{row}_consent"].render({"campus": {"answer": chosen}})
+            assert q.question_options == [chosen + " first", other + " with " + drink]
+
+
+@pytest.mark.parametrize("case", ["optional", "three", "conditional", "collision", "multiple"])
+def test_ambiguous_complement_stays_under_review(case):
+    data = binary_loop()
+    items = data["SurveyElements"]
+    prior = items[-1]["Payload"]
+    if case == "optional":
+        del prior["Validation"]
+    elif case == "three":
+        prior["Choices"]["9"] = {"Display": "Other"}
+        prior["ChoiceOrder"].append("9")
+    elif case == "conditional":
+        prior["Choices"]["7"]["DisplayLogic"] = current_row_condition()
+    elif case == "multiple":
+        prior["Selector"] = "MAVR"
+    else:
+        items[1]["Payload"]["Choices"]["3"]["Display"] = "${q://QID3/ChoiceGroup/UnselectedChoices} first"
+    assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)
