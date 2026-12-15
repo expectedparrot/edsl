@@ -26,6 +26,8 @@ For [screening without a saved response](../edsl-human-survey/references/discard
 
 For a quota check inside a shuffled section, use the [moving quota example](references/moving-quotas.md). Keep the read with its qualifying page. Guard the final write against a skipped read and test a blank answer before filling the quota.
 
+When either of two answers qualifies, [check one quota across pages](references/multi-page-quotas.md). Check on the first match, then write once at completion. Rehearse both pages and an unqualified visitor.
+
 For eligibility supplied by a panel, [check the quota for a recipient segment](references/recipient-quotas.md). Rehearse an open segment, a full segment, a different segment and a missing column.
 
 To mix a study-wide stop with a segment-specific follow-up, use the [mixed quota example](references/mixed-quotas.md). Test the segment filling first, then the whole study. Check the writes on both counters at each exit.

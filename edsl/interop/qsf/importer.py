@@ -26,7 +26,7 @@ from ...questions import (
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.in_page_conditions import (
-    ChoiceCondition, ChoiceGroup, ChoiceNotSelected, ChoiceSelected, MatrixCellSelected, TextNotEmpty, WriteInChoice,
+    ChoiceCondition, ChoiceGroup, ChoiceNotSelected, ChoiceSelected, TextNotEmpty, WriteInChoice,
     choice_skip_expression, choice_tests, validate_in_page_conditions,
 )
 from ...surveys.rules import group_rank_condition, matrix_column_condition
@@ -105,6 +105,8 @@ from .conditional_math import (
 from .scoring import arithmetic_field, integer_score_condition, score_expression, score_prompt, scored_visits, visit_scores
 from .side_by_side import side_by_side_question
 from .skips import (
+    after_jump_guards,
+    matrix_cell,
     entry_comparison,
     entry_presence,
     write_in_comparison,
@@ -154,7 +156,7 @@ from .treatment import (
     literal_field_row,
     writer_counts,
     recipient_inputs,
-    recipient_remainders,
+    recipient_calculations,
     numeric_recipient_inputs,
     supported_field_metadata,
 )
@@ -973,6 +975,7 @@ class _Compiler:
         self.state_prefixes = {}
         self.allocation_gates = []
         self.flow_endings = []
+        self.deferred_jumps = {}
         self.inactive_display_sources = []
         self.pick_one_sources = {}
         self.inactive_branch_sources = []
@@ -1252,6 +1255,7 @@ class _Compiler:
                     or (end < len(names) and names[end] in moving_starts)
                 ),
                 terminal=self.quotas.terminal if self.quotas else None,
+                deferred=self.deferred_jumps,
             )
             skips.extend(dict(flow_id=flow_id, **skip) for skip in skip_audit)
 
@@ -1289,6 +1293,7 @@ class _Compiler:
         draws = [a["draw"] for a in self.assignments if "draw" in a]
         draws.extend(name for name, _ in self.allocation_gates)
         draws.extend(e["question"] for e in self.flow_endings)
+        draws.extend(self.deferred_jumps.values())
         for name in draws:
             index = survey.question_names.index(name)
             group = make_name(f"{name}_page", name, self.names)
@@ -2740,6 +2745,18 @@ class _Compiler:
                 or test.get("LeftOperand") != f"q://{qid}/ChoiceDisplayed/{row}"
             ):
                 return None
+        elif locator.startswith(prefix) and raw.get("QuestionType") == "Matrix":
+            if (
+                test.get("LeftOperand") != locator.replace("/SelectableChoice/", "/ChoiceDisplayed/")
+                or not all(isinstance(raw.get(key), dict) for key in ("Choices", "Answers"))
+                or not self.matrix_cell(dict(test, Operator="Selected"), question, items[0])
+                or raw.get("Randomization")
+                or any(
+                    not isinstance(choice, dict) or choice.get("DisplayLogic")
+                    for key in ("Choices", "Answers") for choice in (raw.get(key) or {}).values()
+                )
+            ):
+                return None
         elif locator.startswith(prefix):
             choice_id = locator[len(prefix) :]
             options = raw.get("Choices") or {}
@@ -2887,35 +2904,7 @@ class _Compiler:
         return matrix_column_condition(item, options[match[3]], op, threshold)
 
     def matrix_cell(self, test, question, item):
-        """Resolve source IDs to the label pair in a submitted matrix answer."""
-        raw = self.raw[question.id]
-        locator = test.get("ChoiceLocator")
-        cell = re.fullmatch(r"q://([^/]+)/SelectableChoice/([^/]+)/([^/]+)", locator) if isinstance(locator, str) else None
-        if (
-            not cell or cell[1] != question.id
-            or test.get("QuestionIDFromLocator", question.id) != question.id
-            or test.get("Operator") not in ("Selected", "NotSelected")
-            or raw.get("Selector") != "Likert"
-            or raw.get("SubSelector") not in ("SingleAnswer", "DL", "DND")
-            or any(raw.get(key) for key in (
-                "ChoiceDisplayLogic", "DynamicChoices", "DynamicAnswers",
-                "DynamicChoicesData", "DynamicAnswersData", "QuestionJS",
-            ))
-        ):
-            return None
-        rows = dict(zip((c.id for c in question.choices), labels(question.choices)))
-        options = dict(zip((c.id for c in question.scale), labels(question.scale)))
-        if (
-            cell[2] not in rows or cell[3] not in options
-            or len(rows) != len(question.choices) or len(options) != len(question.scale)
-            or sorted(rows.values()) != sorted(item.question_items)
-            or list(options.values()) != item.question_options
-        ):
-            return None
-
-        return MatrixCellSelected(
-            source=item.question_name, row=rows[cell[2]], option=options[cell[3]]
-        )
+        return matrix_cell(test, question, item, self.raw[question.id])
 
     def answer_test(self, test, answer, *, allow_missing=False):
         if (
@@ -3678,20 +3667,20 @@ class _Compiler:
                     else "randomize"
                 )
         routing = self.routing_fields(root) if self.literal_writes else set()
-        self.remainder_writes = {}
+        self.recipient_writes = {}
         if self.literal_writes:
             declared = set()
             for node in root_children:
                 declared.update(recipient_inputs(node))
-                parsed = recipient_remainders(node)
+                parsed = recipient_calculations(node)
                 if not parsed or not self.supports_positioned_literal(node):
                     continue
                 _, calculations = parsed
-                sources = {source for source, _, _ in calculations.values()}
+                sources = {source for calc in calculations.values() for source in calc.columns}
                 if sources <= declared and all(
                     self.writer_spellings[k.casefold()] == 1 for k in sources | calculations.keys()
                 ):
-                    self.remainder_writes[node.id] = parsed
+                    self.recipient_writes[node.id] = parsed
                     routing.update(sources)
         prompts = set()
         if self.literal_writes:
@@ -3954,7 +3943,7 @@ class _Compiler:
                 if not remaining:
                     continue
                 child = replace(child, raw={**child.raw, "EmbeddedData": remaining})
-            if child.id in self.remainder_writes and self.bind_remainders(child):
+            if child.id in self.recipient_writes and self.bind_recipient_calculations(child):
                 continue
             values = defaults.get(index) or (
                 initial_literals(child, writers) if self.literal_writes else None
@@ -4490,25 +4479,34 @@ class _Compiler:
             **{k: n for k, n in local.items() if k in self.stratified_fields},
         }
 
-    def bind_remainders(self, node):
+    def bind_recipient_calculations(self, node):
         """Compute from an earlier scenario reader, never from a pasted formula."""
-        literals, calculations = self.remainder_writes[node.id]
+        literals, calculations = self.recipient_writes[node.id]
         if any(self.writers[k] != 1 and k not in self.conditional_fields for k in literals):
             return False
         inputs, expressions = {}, {}
-        for key, (source, divisor, factor) in calculations.items():
-            if source not in self.recipient_fields or source not in self.fields:
-                return False
-            name = inputs[source] = self.fields[source][0]
-            value = f"({name}.answer | string)"
-            valid = f"{value}.isascii() and {value}.isdigit() and {value} | length <= 15"
-            expression = f"(({value} | int) % {divisor}) * {factor} if {valid} else ''"
-            expressions[key] = expression, set()
+        kind = "recipient_remainder_write"
+        for key, calc in calculations.items():
+            operands, guards = [], []
+            for source in calc.columns:
+                if source not in self.recipient_fields or source not in self.fields:
+                    return False
+                name = inputs[source] = self.fields[source][0]
+                value = f"({name}.answer | string)"
+                guards.append(f"{value}.isascii() and {value}.isdigit() and {value} | length <= 15")
+                operands.append(f"({value} | int)")
+            if calc.divisor:
+                expression = f"({operands[0]} % {calc.divisor}) * {calc.factor}"
+            else:
+                kind = "recipient_difference_write"
+                expression = f"{calc.factor} * {operands[0]} - {operands[1]}"
+            expressions[key] = f"{expression} if {' and '.join(guards)} else ''", set()
         self.bind_positioned_literals(
-            node, {entry["Field"]: entry["Value"] for entry in node.raw["EmbeddedData"]},
+            node, {entry["Field"]: entry["Value"] for entry in node.raw["EmbeddedData"]
+                   if entry.get("Value") is not None},
             calculations=expressions,
         )
-        self.assignments[-1].update(kind="recipient_remainder_write", field_inputs=inputs)
+        self.assignments[-1].update(kind=kind, field_inputs=inputs)
         return True
 
     def bind_routing_literals(self, node):
@@ -4683,8 +4681,8 @@ class _Compiler:
                 counts.update(scores.keys())
             prior.update(writes)
             values = mixed_defaults[index][1] if index in mixed_defaults else initial_literals(child)
-            if child.id in self.remainder_writes:
-                values = self.remainder_writes[child.id][0]
+            if child.id in self.recipient_writes:
+                values = self.recipient_writes[child.id][0]
             if values and self.supports_positioned_literal(child):
                 counts.update(values.keys())
         root_counts = counts.copy()
@@ -6782,6 +6780,7 @@ class _Compiler:
         # Publish exposure evidence only after leaving the source block.
         # An optional blank answer gives no evidence either way.
         exposure_skips = {}
+        fixed_guards = {}
         plain_node = not any(
             value for key, value in node.raw.items() if key not in {"Type", "ID", "FlowID"}
         )
@@ -7630,6 +7629,8 @@ class _Compiler:
                     exposure_skips[qid] = (
                         exclude_when(arm_guard, f"not ({show})") if show else arm_guard
                     )
+                if fixed_pages and unique_for_visit and self.question_placements[qid] == 1:
+                    fixed_guards[qid] = current_guard
             if element.raw.get("SkipLogic") or raw.get("SkipLogic"):
                 group_prefix = False
                 track_arm = False
@@ -7979,6 +7980,10 @@ class _Compiler:
                         self.submitted_answers[qid] = answer
                         if qid not in eligibility:
                             self.submitted_blocks[qid] = block.id
+            if fixed_guards and any(skip_statements(e) for e in block.elements):
+                exposure_skips.update(
+                    after_jump_guards(block, rows, self.raw, fixed_guards, eligibility)
+                )
             self.flow_exposures.update(
                 (qid, (skip, rows[qid])) for qid, skip in exposure_skips.items()
             )

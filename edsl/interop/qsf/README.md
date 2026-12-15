@@ -165,6 +165,21 @@ malformed codes leave the bucket blank. The importer keeps leading zeros
 on the original column, computes the remainder separately and never runs
 the source formula as code.
 
+A scaled difference such as `$e{(17*${e://Field/id})-${e://Field/offset}}`
+uses the same digit checks on both recipient inputs. Supply both in the
+scenario. The original strings remain available to later pages.
+
+For an automatic stop with `CountQuotas=No`, a disjunction of choice tests
+on fixed pages can share a counter. Each page checks for the first match
+and a completion records once. An end-of-block jump after a different
+qualifying answer on the same page waits for that check. Mixed conditions,
+movement of a qualifying page and ambiguous exit policies require review.
+
+Forward jumps on a static Likert cell use its row and answer IDs. Opposite
+tests on one cell can target different destinations. A missing row matches
+neither test. The importer tracks earlier jumps through their destinations
+so a bypassed page cannot satisfy a later display requirement.
+
 For example, a branch after an age question can end the survey when the
 respondent selected 18–24 and that segment is full. Each `QuotaMet` or
 `QuotaNotMet` check reads the current counter. A second check near the end

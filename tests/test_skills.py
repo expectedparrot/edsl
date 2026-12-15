@@ -1377,6 +1377,7 @@ def test_live_loop_guide_import_and_authoring(tmp_path):
 
 @pytest.mark.parametrize("skill, recipe, filename", [
     ("edsl-shared-state", "eligible-block-samples", "routes.ep"),
+    ("edsl-shared-state", "multi-page-quotas", "travel.ep"),
     ("edsl-shared-state", "balanced-question-samples", "bank.ep"),
     ("edsl-shared-state", "quota-fallback", "fallback.ep"),
     ("edsl-shared-state", "quota-filtered-draws", "clinics.ep"),

@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 from types import SimpleNamespace
 
+from ...questions import QuestionCompute
 from .logic import boolean_expression
 from .questions import make_name
 from .quotas import QuotaPlan, _endings
@@ -85,8 +86,8 @@ class DirectQuotaPlan(QuotaPlan):
                     for key, value in (initial_literals(write) or {}).items():
                         prior_exits[key].append(value)
             literals = initial_literals(node) or {}
-            if node.id in compiler.remainder_writes:
-                literals = compiler.remainder_writes[node.id][0]
+            if node.id in compiler.recipient_writes:
+                literals = compiler.recipient_writes[node.id][0]
             for key in literals:
                 if compiler.writers[key] != 1 + len(prior_exits[key]) or key not in compiler.fields:
                     continue
@@ -276,6 +277,38 @@ class DirectQuotaPlan(QuotaPlan):
         if point and point[0] == point[1]:
             return point[1], point[2]
 
+    def _choice_points(self, compiler, data, pages):
+        """Split an OR of stationary choice tests at the actual submit boundaries.
+
+        A new page can establish the first match. Retain an earlier match
+        even if the later page is skipped. Never distribute an AND.
+        """
+        groups = defaultdict(list)
+
+        def collect(term):
+            qid = term.get("QuestionID")
+            if (
+                term.get("LogicType") != "Question"
+                or not isinstance(qid, str) or qid not in pages
+                or term.get("Operator") not in ("Selected", "NotSelected")
+                or qid not in compiler.earlier_answers
+            ):
+                return None
+            answer = compiler.earlier_answers[qid]
+            if term["Operator"] == "NotSelected" and answer[1][0].question_type != "matrix":
+                return None
+            expr = compiler.answer_test(term, answer, allow_missing=True)
+            if not expr:
+                return None
+            groups[pages[qid]].append((term, expr))
+            return True
+
+        if not boolean_expression(
+            data["Logic"], collect, lambda op, parts: op == "or" and all(parts)
+        ) or len(groups) < 2:
+            return {}
+        return groups
+
     def _pages(self, compiler):
         # A single named question must be submitted in a stationary source page.
         # Moving a whole section can change which condition becomes true first.
@@ -443,18 +476,21 @@ class DirectQuotaPlan(QuotaPlan):
             or not locator.startswith(f"q://{qid}/SelectableChoice/")
         ):
             return False
-        for key in stage:
-            logic = self.definitions[key]["Logic"]
-            test = logic["0"]["0"]
-            if (
-                set(logic) != {"Type", "0"}
-                or set(logic["0"]) != {"Type", "0"}
-                or test.get("Operator") != "Selected"
-                or test.get("QuestionID") != qid
-                or test.get("ChoiceLocator") in (None, locator)
-            ):
-                return False
-        return True
+
+        def different_choice(term):
+            return (
+                term.get("LogicType") == "Question"
+                and term.get("Operator") == "Selected"
+                and term.get("QuestionID") == qid
+                and term.get("ChoiceLocator") not in (None, locator)
+            )
+
+        return all(
+            boolean_expression(
+                self.definitions[key]["Logic"], different_choice, lambda op, parts: all(parts)
+            )
+            for key in stage
+        )
 
     def _skipped_selections(self, stage, rows, positions, start, end):
         """A positive selection on a later, bypassed page cannot match."""
@@ -471,17 +507,21 @@ class DirectQuotaPlan(QuotaPlan):
                 return True
             return None
 
-        return all(
-            boolean_expression(
+        for key in stage:
+            if (key, end) in self.choice_stages:
+                if not all(skipped(term) for term in self.choice_stages[key, end]):
+                    return False
+            elif not boolean_expression(
                 self.definitions[key]["Logic"], skipped, lambda op, terms: all(terms)
-            )
-            for key in stage
-        )
+            ):
+                return False
+        return True
 
     def _validate_skips(self, compiler, checkpoints, positions):
         """A forward jump may cross ordinary pages but never an applicable check."""
         terminal = False
         bypass = set()
+        self.resume = {}
         keep = set()
         for block, fid, block_end, rows, _, _ in compiler.occurrences:
             for element in block.elements:
@@ -521,11 +561,29 @@ class DirectQuotaPlan(QuotaPlan):
                         page_end = next(
                             (b for _, a, b in compiler.pages if a <= idx < b), block_end
                         )
+                        # A different answer on this same submitted page can
+                        # fill a quota. Inspect it before resuming the jump.
+                        if (
+                            idx + 1 == page_end and page_end in checkpoints
+                            and element.question_id in compiler.earlier_answers
+                            and len(skip_statements(element)) == 1
+                            and all(
+                                (key, page_end) in self.choice_stages
+                                and all(t["QuestionID"] != element.question_id
+                                        for t in self.choice_stages[key, page_end])
+                                for key in checkpoints[page_end]
+                            )
+                        ):
+                            self.resume[page_end] = item.question_name
                         if any(
                             idx < end <= block_end
                             and not (
-                                end == page_end and item.question_type == "numerical"
-                                and self._disjoint_numeric_skip(stage, element.question_id, rule)
+                                end == page_end and (
+                                    end in self.resume
+                                    or self._disjoint_skip(stage, element, rule, item)
+                                    or item.question_type == "numerical"
+                                    and self._disjoint_numeric_skip(stage, element.question_id, rule)
+                                )
                             )
                             and not self._skipped_selections(
                                 stage, rows, positions, page_end, end
@@ -575,6 +633,7 @@ class DirectQuotaPlan(QuotaPlan):
             if data["QuotaAction"] == self.action_type
         }
         moving = {}
+        self.choice_stages = {}
         for key, data in self.definitions.items():
             point = self._checkpoint(compiler, data, pages, field_points, submitted)
             if not point and key in automatic:
@@ -583,7 +642,11 @@ class DirectQuotaPlan(QuotaPlan):
                     end, expr, plan, label = entry
                     moving[end] = plan, label
                     point = end, expr
-            if not point:
+            alternatives = {}
+            options = data.get("EndSurveyOptions")
+            if not point and key in automatic and isinstance(options, dict) and options.get("CountQuotas") == "No":
+                alternatives = self._choice_points(compiler, data, pages)
+            if not point and not alternatives:
                 compiler.report(
                     key, "Quota", "no single safe checkpoint for the quota condition"
                 )
@@ -596,8 +659,13 @@ class DirectQuotaPlan(QuotaPlan):
                     key, "Quota", "unresolved automatic quota exit settings"
                 )
                 return
-            end, condition = point
-            checkpoints[end][key] = condition
+            if alternatives:
+                for end, pairs in alternatives.items():
+                    checkpoints[end][key] = " or ".join(f"({expr})" for _, expr in pairs)
+                    self.choice_stages[key, end] = [term for term, _ in pairs]
+            else:
+                end, condition = point
+                checkpoints[end][key] = condition
 
         # Determine every exit before emitting any state writes. Independent
         # checkpoints need not share a message or counting policy.
@@ -650,15 +718,17 @@ class DirectQuotaPlan(QuotaPlan):
                 stage = checkpoints[index]
                 for key, condition in stage.items():
                     name = make_name("qsf_quota_check", key, compiler.names)
-                    self._gate(compiler, key, name, f"not ({condition})", record=False)
-                    checks[key] = (
-                        "{{ " + name + ".answer if " + name + " else 'None' }}"
-                    )
-                    self.audit[key].update(
-                        action=self.definitions[key]["QuotaAction"],
-                        condition=condition,
-                        exit_records=[],
-                    )
+                    skip = f"not ({condition})"
+                    prior = checks.get(key)
+                    if prior:
+                        skip = f"({prior} in ['met', 'open']) or ({skip})"
+                    self._gate(compiler, key, name, skip, record=False)
+                    observed = "{{ " + name + ".answer if " + name + " else 'None' }}"
+                    checks[key] = f"({prior} or {observed})" if prior else observed
+                    if prior:
+                        condition = f"({self.audit[key]['condition']}) or ({condition})"
+                    self.audit[key].update(action=self.definitions[key]["QuotaAction"], condition=condition)
+                    self.audit[key].setdefault("exit_records", [])
                     self.audit[key]["checks"].append(
                         dict(question=name, after=original[index - 1].question_name)
                     )
@@ -666,6 +736,13 @@ class DirectQuotaPlan(QuotaPlan):
                 # Only an automatic action is allowed to terminate a response.
                 for stops, options in routes[index]:
                     self._stop(compiler, checks, stops, options)
+                if index in self.resume:
+                    source = self.resume[index]
+                    name = make_name("qsf_resume", source, compiler.names)
+                    compiler.deferred_jumps[source] = name
+                    compiler.items.append(QuestionCompute(
+                        question_name=name, question_text="resume", result_type="text"
+                    ))
                 if index in moving:
                     plan, label = moving[index]
                     members = plan["blocks"][label]
@@ -702,7 +779,11 @@ class DirectQuotaPlan(QuotaPlan):
             self._record(compiler, checks, skip, node.id)
         compiler.end_survey(node, skip, False)
         for key in stops:
-            self.audit[key]["exit_question"] = compiler.flow_endings[-1]["question"]
+            plan = self.audit[key]
+            marker = compiler.flow_endings[-1]["question"]
+            plan.setdefault("exit_question", marker)
+            if any(k == key for k, _ in self.choice_stages):
+                plan["checks"][-1]["exit_question"] = marker
 
     def _record(self, compiler, checks, skip, exit_id):
         for key, answer in checks.items():

@@ -282,8 +282,15 @@ def initial_literals(
     return row
 
 
-def recipient_remainders(node):
-    """Recognize integer remainder buckets alongside ordinary literal writes."""
+@dataclass(frozen=True)
+class RecipientCalculation:
+    columns: tuple[str, ...]
+    factor: int
+    divisor: int | None = None
+
+
+def recipient_calculations(node):
+    """Parse two closed integer forms. Never execute embedded expressions."""
     if node.type != "embedded_data":
         return None
     entries = node.raw.get("EmbeddedData")
@@ -292,6 +299,8 @@ def recipient_remainders(node):
     calculations, checked = {}, []
     for entry in entries:
         value = entry.get("Value")
+        if entry.get("Type") == "Recipient" and value is None:
+            continue
         if not isinstance(value, str) or not isinstance(entry.get("Field"), str):
             return None
         match = re.fullmatch(
@@ -299,14 +308,20 @@ def recipient_remainders(node):
             r"\s*\*\s*([1-9]\d{0,4})\s*\}", value, re.ASCII,
         )
         if match:
-            calculations[entry["Field"]] = (match[1], int(match[2]), int(match[3]))
+            calculations[entry["Field"]] = RecipientCalculation((match[1],), int(match[3]), int(match[2]))
+        elif diff := re.fullmatch(
+            r"\$e\{\s*\(\s*([1-9]\d{0,4})\s*\*\s*\$\{e://Field/(\w+)\}\s*\)"
+            r"\s*-\s*\$\{e://Field/(\w+)\}\s*\}", value, re.ASCII,
+        ):
+            calculations[entry["Field"]] = RecipientCalculation((diff[2], diff[3]), int(diff[1]))
+        if entry["Field"] in calculations:
             # Validate the declaration metadata with the ordinary literal parser.
             entry = dict(entry, Value="0")
         checked.append(entry)
     if not calculations:
         return None
     literals = initial_literals(replace(node, raw=dict(node.raw, EmbeddedData=checked)))
-    if not literals or any(source in literals for source, _, _ in calculations.values()):
+    if not literals or any(set(calc.columns) & literals.keys() for calc in calculations.values()):
         return None
     return {k: v for k, v in literals.items() if k not in calculations}, calculations
 

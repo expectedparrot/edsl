@@ -295,6 +295,14 @@ def import_qsf_command(
             if a.get("kind") == "recipient_scenario_input"
             for key, name in a["fields"].items()
         },
+        "matrix_jumps": [
+            s for s in report.skips
+            if s.get("source_item") and report.survey[s["source_item"]].question_type in ("matrix", "checkbox_matrix")
+        ],
+        "deferred_jumps": [s for s in report.skips if s.get("after_check")],
+        "recipient_differences": [
+            a for a in report.assignments if a.get("kind") == "recipient_difference_write"
+        ],
         "recipient_remainders": [
             a for a in report.assignments if a.get("kind") == "recipient_remainder_write"
         ],
@@ -445,6 +453,10 @@ def import_qsf_command(
             for plan in report.quotas
         ]
         summary["quota_guide"] = QUOTA_GUIDE
+        if any("exit_question" in check for p in report.quotas for check in p.get("checks", [])):
+            summary["multi_page_quota_guide"] = (
+                "ep skills show edsl-shared-state --reference references/multi-page-quotas.md"
+            )
         if summary["recipient_inputs"]:
             summary["recipient_quota_guide"] = (
                 "ep skills show edsl-shared-state --reference references/recipient-quotas.md"

@@ -550,6 +550,14 @@ them only in a quota. Inspect `data.recipient_remainders` for calculated
 fields that depend on integer panel codes. When present, follow
 `data.recipient_quota_guide` to build and rehearse a segment limit.
 
+For a quota that can match on several pages, inspect each entry in
+`data.completion_quotas[].checks`. Each automatic check identifies its
+page with `after` and its stop with `exit_question`. Run the command in
+`data.multi_page_quota_guide` to rehearse first and later matches.
+Inspect `data.deferred_jumps` for block exits that wait for these checks.
+`data.matrix_jumps` lists the cell locator and destination for each matrix jump.
+`data.recipient_differences` identifies the inputs to scaled integer differences.
+
 After `ep surveys import-qsf`, inspect `data.in_page_sources`. Each key
 names a live follow-up and its value lists the questions that control it.
 For example, `{"detail":["screen"],"reason":["screen","detail"]}` describes

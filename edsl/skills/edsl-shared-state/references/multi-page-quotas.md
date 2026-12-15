@@ -1,0 +1,67 @@
+# Count a respondent who qualifies on either page
+
+A visitor who used the bus on Monday or Tuesday counts toward a single
+completion quota. Check the limit on the first qualifying answer. If the
+visitor used the bus twice, one completed survey still counts once.
+
+Give each visitor a stable respondent ID. Use the same saved survey and
+scope throughout the study. A read observes a count. Other participants
+can finish before this visitor does, so concurrent starts can exceed a
+completion target.
+
+```python
+from edsl import Agent, Model, QuestionCompute, QuestionFreeText, Survey
+from edsl.sharedstate import SharedState, SharedStateMap, completion_quota, current
+
+state = SharedStateMap(SharedState(riders=completion_quota(1)))
+riders = state.by("travel").riders
+
+def check(day):
+    return [
+        QuestionFreeText(question_name=day, question_text=f"How did you travel on {day}?"),
+        riders.read(),
+        QuestionCompute(question_name=day + "_check", result_type="text",
+                        question_text="{{ 'full' if shared_state.riders.met else 'open' }}"),
+    ]
+
+survey = Survey([
+    *check("monday"), *check("tuesday"),
+    QuestionFreeText(question_name="detail", question_text="Tell us about the trip."),
+    riders.record(respondent_id=current.agent.respondent_id),
+    riders.read(),
+    QuestionCompute(question_name="receipt", result_type="text",
+                    question_text="{{ 'counted' if shared_state.riders.counted else 'error' }}"),
+])
+survey.add_skip_rule("monday_check", "{{ monday.answer }} != 'Bus'")
+survey.add_skip_rule("tuesday_check", "{{ monday.answer }} == 'Bus' or {{ tuesday.answer }} != 'Bus'")
+for day in ("monday", "tuesday"):
+    survey.add_stop_rule(day + "_check", "{{ " + day + "_check.answer }} == 'full'")
+survey.add_skip_rule("receipt", "{{ monday.answer }} != 'Bus' and {{ tuesday.answer }} != 'Bus'")
+survey.git.save("travel.ep", sync_coop=False)
+saved = Survey.git.load("travel.ep", sync_coop=False)
+
+def answer(self, question, scenario):
+    return self.traits.get("ride_" + question.question_name, "Fine")
+
+def visit(rid, monday, tuesday):
+    person = Agent(traits=dict(respondent_id=rid, ride_monday=monday, ride_tuesday=tuesday))
+    person.add_direct_question_answering_method(answer)
+    return saved.by(person).by(Model("test")).run(
+        cache=False, disable_remote_inference=True, disable_remote_cache=True,
+        progress_bar=False, stop_on_exceptions=True,
+    )[0].answer
+
+both = visit("a", "Bus", "Bus")
+assert both["receipt"] == "counted" and not both.get("tuesday_check")
+assert not visit("b", "Bus", "Walk").get("tuesday")
+late = visit("c", "Walk", "Bus")
+assert late["tuesday_check"] == "full" and not late.get("detail")
+neither = visit("d", "Walk", "Walk")
+assert neither["detail"] == "Fine" and not neither.get("receipt")
+```
+
+Run `ep surveys show travel.ep` to inspect the saved survey. When importing
+a QSF, inspect `data.completion_quotas[].checks` and use the exit marker
+for the page that matched. A jump in `data.deferred_jumps` runs after
+the quota check for another question on that page. Rehearse the case
+where both the quota and the jump would end the page.

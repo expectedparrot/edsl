@@ -6,10 +6,11 @@ from collections import defaultdict
 from itertools import groupby
 from operator import itemgetter
 
-from ...surveys.in_page_conditions import checkbox_write_in_test
+from ...surveys.in_page_conditions import MatrixCellSelected, checkbox_write_in_test
 from ...surveys.base import EndOfSurvey
 from .choices import choice_definitions, flagged
 from .logic import absent_selection, boolean_expression
+from .questions import labels
 from .randomization import uses_source_order
 from .treatment import numeric_field_predicate
 
@@ -380,8 +381,61 @@ def entry_comparison(item, test, *, numeric_text=False):
     return f"{answer} {symbol} {literal}"
 
 
+def matrix_cell(test, question, item, raw):
+    """Resolve source IDs to the label pair in a submitted matrix answer."""
+    locator = test.get("ChoiceLocator")
+    cell = re.fullmatch(r"q://([^/]+)/SelectableChoice/([^/]+)/([^/]+)", locator) if isinstance(locator, str) else None
+    if (
+        not cell or cell[1] != question.id
+        or test.get("QuestionIDFromLocator", question.id) != question.id
+        or test.get("Operator") not in ("Selected", "NotSelected")
+        or raw.get("Selector") != "Likert"
+        or not (
+            item.question_type == "matrix" and raw.get("SubSelector") in ("SingleAnswer", "DL", "DND")
+            or item.question_type == "checkbox_matrix" and raw.get("SubSelector") == "MultipleAnswer"
+        )
+        or any(raw.get(key) for key in (
+            "ChoiceDisplayLogic", "DynamicChoices", "DynamicAnswers",
+            "DynamicChoicesData", "DynamicAnswersData", "QuestionJS",
+        ))
+    ):
+        return None
+    rows = dict(zip((c.id for c in question.choices), labels(question.choices)))
+    options = dict(zip((c.id for c in question.scale), labels(question.scale)))
+    if (
+        cell[2] not in rows or cell[3] not in options
+        or len(rows) != len(question.choices) or len(options) != len(question.scale)
+        or sorted(rows.values()) != sorted(item.question_items)
+        or list(options.values()) != item.question_options
+    ):
+        return None
+
+    return MatrixCellSelected(
+        source=item.question_name, row=rows[cell[2]], option=options[cell[3]]
+    )
+
+
 def skip_predicate(rule, question, items, *, raw, allow_missing=False):
     """Translate a post-answer jump without broadening display or branch logic."""
+    if raw and raw.get("QuestionType") == "Matrix" and len(items) == 1:
+        locator = rule.get("ChoiceLocator")
+        if (
+            rule.get("QuestionID", question.id) != question.id
+            or rule.get("Locator", locator) != locator
+            or rule.keys() - {
+                "QuestionID", "ChoiceLocator", "Condition", "Locator", "SkipLogicID",
+                "Description", "SkipToDescription", "SkipToDestination",
+            }
+        ):
+            raise ValueError("unsupported matrix jump")
+        test = {"ChoiceLocator": locator, "Operator": rule.get("Condition")}
+        cell = matrix_cell(test, question, items[0], raw)
+        if not cell:
+            raise ValueError("unresolved matrix cell")
+        return cell.expression(
+            selected=rule["Condition"] == "Selected",
+            multiple=items[0].question_type == "checkbox_matrix",
+        ), locator
     if (
         rule.get("Condition") in (
             "Empty", "NotEmpty", "Contains", "DoesNotContain", "EqualTo", "NotEqualTo",
@@ -507,6 +561,92 @@ def predicate(rule, question, items, *, allow_missing=False, raw=None):
     return f"{answer} {op} {literal}", label
 
 
+def check_destinations(items, rules, compiled):
+    # A single-choice selection can only satisfy one distinct Selected choice.
+    exclusive = (
+        len(items) == 1
+        and items[0].question_type
+        in ("multiple_choice", "multiple_choice_with_other", "linear_scale")
+        and all(r.get("Condition") == "Selected" for r in rules)
+        and len({c for _, c, _ in compiled}) == len(compiled)
+    )
+    # Opposite predicates on one cell can never both match. A
+    # missing row satisfies neither, so it follows normal order.
+    if (
+        len(items) == 1 and items[0].question_type in ("matrix", "checkbox_matrix")
+        and len(rules) == 2
+        and {r.get("Condition") for r in rules} == {"Selected", "NotSelected"}
+        and compiled[0][1] == compiled[1][1]
+    ):
+        exclusive = True
+    if len({dest for _, _, dest in compiled}) > 1 and not exclusive:
+        raise ValueError(
+            "overlapping predicates may have different destinations"
+        )
+
+
+def after_jump_guards(block, rows, raw_questions, guards, eligibility):
+    """Recover visibility on fixed pages that an earlier jump could bypass.
+
+    Track each jump until its destination. A jump from a bypassed page
+    cannot fire on a stale answer. If a prior jump skips both the source
+    and destination, it already hides the entire range of the new jump.
+    """
+    ordered = [e for e in block.elements if e.kind == "question"]
+    positions = {e.question_id: i for i, e in enumerate(ordered)}
+    if len(positions) != len(ordered):
+        return {}
+    result = {}
+    active = []
+    for index, element in enumerate(ordered):
+        qid = element.question_id
+        active = [(stop, expr) for stop, expr in active if stop > index]
+        if active and qid in guards:
+            parts = [expr for _, expr in active]
+            if guards[qid]:
+                parts.append(guards[qid])
+            result[qid] = " or ".join(f"({part})" for part in parts)
+        rules = skip_statements(element)
+        if not rules:
+            continue
+        if qid not in guards or qid in eligibility or qid not in rows:
+            break
+        question, items = rows[qid]
+        staged = []
+        for rule in rules:
+            if not isinstance(rule, dict):
+                return result
+            dest = rule.get("SkipToDestination")
+            if not isinstance(dest, str):
+                return result
+            end = len(ordered) if dest in ("ENDOFBLOCK", "ENDOFSURVEY") else positions.get(dest, -1)
+            if end <= index or dest in eligibility or (dest in positions and dest not in guards):
+                return result
+            try:
+                expr, choice = skip_predicate(
+                    rule, question, items, raw=raw_questions.get(qid), allow_missing=True
+                )
+            except ValueError:
+                return result
+            blocked = [part for stop, part in active if stop < end]
+            if guards[qid]:
+                blocked.append(guards[qid])
+            if blocked:
+                expr = " and ".join([*(f"not ({part})" for part in blocked), f"({expr})"])
+            staged.append((expr, choice, dest))
+        try:
+            check_destinations(items, rules, staged)
+        except ValueError:
+            return result
+        active.extend(
+            (positions.get(dest, len(ordered)), expr)
+            for expr, _, dest in staged if dest != "ENDOFSURVEY"
+        )
+        if sum(len(part) for _, part in active) > 8192:
+            break
+    return result
+
+
 def install_block_skips(
     survey,
     block,
@@ -519,6 +659,7 @@ def install_block_skips(
     *,
     variable_successor=False,
     terminal=None,
+    deferred=None,
 ):
     """Install unambiguous jumps. Keep the entire source decision for review on ambiguity."""
     names = survey.question_names
@@ -585,18 +726,7 @@ def install_block_skips(
                 ) <= names.index(items[-1].question_name):
                     raise ValueError("target is not a forward destination")
                 compiled.append((expression, choice, destination))
-            # A single-choice selection can only satisfy one distinct Selected choice.
-            exclusive = (
-                len(items) == 1
-                and items[0].question_type
-                in ("multiple_choice", "multiple_choice_with_other", "linear_scale")
-                and all(r.get("Condition") == "Selected" for r in rules)
-                and len({c for _, c, _ in compiled}) == len(compiled)
-            )
-            if len({dest for _, _, dest in compiled}) > 1 and not exclusive:
-                raise ValueError(
-                    "overlapping predicates may have different destinations"
-                )
+            check_destinations(items, rules, compiled)
         except ValueError as exc:
             reason = str(exc)
             status = "review"
@@ -613,7 +743,8 @@ def install_block_skips(
                     for name in names[start:end_index]:
                         survey.add_skip_rule(name, trigger)
                 else:
-                    survey.add_rule(items[-1].question_name, trigger, destination)
+                    source = items[-1].question_name
+                    survey.add_rule((deferred or {}).get(source, source), trigger, destination)
             status, reason = "compiled", ""
         for i, rule in enumerate(rules):
             rule = rule if isinstance(rule, dict) else {}
@@ -622,6 +753,8 @@ def install_block_skips(
                     block=block.id,
                     qid=owner,
                     source_item=items[-1].question_name if items else "",
+                    **({"after_check": deferred[items[-1].question_name]}
+                       if items and deferred and items[-1].question_name in deferred else {}),
                     rule_id=rule.get("SkipLogicID"),
                     predicate=rule.get("Condition"),
                     locator=rule.get("ChoiceLocator") or rule.get("Locator"),
