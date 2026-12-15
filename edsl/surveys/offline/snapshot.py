@@ -428,7 +428,8 @@ def render_html(spec, *, renderer_assets, endpoint="", token="", hosted=False):
         )
         template = template.replace(
             "HOSTED_PREPARATION",
-            '<p id="offline-readiness" role="status">Preparing this phone for offline use…</p><button id="prepare-again" hidden>Retry offline preparation</button>',
+            '<p id="offline-readiness" role="status">Preparing this phone for offline use…</p><button id="prepare-again" hidden>Retry offline preparation</button>'
+            '<p id="storage-note" hidden>This browser may clear saved interviews if the phone runs low on space. Sync whenever you have a connection.</p>',
         )
         # The hosted workflow uses the same URL to return to the instrument.
         template = template.replace("reopen this file", "reopen this fieldworker link")

@@ -42,8 +42,14 @@
     backupStatus();
     saveRecovery();
   }
+  // Leaving loses nothing: the collection is saved in this browser as it changes.
+  // A standalone file warns until its JSON backup is current, since that backup can be
+  // made offline and is the only copy that leaves the device. A fieldworker link
+  // doesn't: its interviews leave by syncing, which may not be possible yet, and the
+  // sync panel counts the ones still to send.
+  const hosted = Boolean(el("offline-readiness"));
   window.addEventListener("beforeunload", event => {
-    if (dirty) {
+    if (dirty && !hosted) {
       event.preventDefault();
       event.returnValue = "";
     }

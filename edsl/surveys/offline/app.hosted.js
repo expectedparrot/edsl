@@ -12,6 +12,15 @@
     retry.hidden = !cacheFailed;
   }
   window.addEventListener("fieldwork-storage", e => { storageReady = e.detail; update(); });
+  // Ask the browser not to clear this site's storage, where unsynced interviews wait,
+  // when the phone runs low on space. Each browser decides; if it says no, say so.
+  async function keepStorage() {
+    let kept = false;
+    try {
+      kept = await navigator.storage.persisted() || await navigator.storage.persist();
+    } catch {}
+    document.getElementById("storage-note").hidden = kept;
+  }
   async function prepare() {
     pageCached = cacheFailed = false;
     update();
@@ -41,4 +50,5 @@
   }
   retry.onclick = prepare;
   prepare();
+  keepStorage();
 })();
