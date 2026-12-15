@@ -690,7 +690,13 @@ the polygons on the scenario image and keeps the region names out of the
 visible prompt. Convert a response back to source choice IDs with
 `report.checkboxes[name].encode(answer)["selected"]`. Check the imported
 image and region boundaries at both narrow and wide viewport sizes.
-Like/dislike, defaults, custom validation and ambiguous shapes need review.
+For On/Off grids, compare the source On IDs with
+`report.humanize_schema["questions"][name].get("preselected_options", [])`.
+EDSL maps the IDs to labels in choice order. Check the untouched answer,
+then clear a checked region and resume. The saved selection should persist.
+A custom rule requiring at least one On region on this question maps to
+`min_selections=1` with the standard response error. Like/dislike, other
+custom conditions and ambiguous shapes need review.
 
 For a standalone library graphic with a formatted caption, supply the raster
 as a `FileStore` keyed by the image ID and version, for example

@@ -110,6 +110,8 @@ def import_qsf_command(
     For incomplete slider position tables, data.midpoint_keyboard_starts lists
     the rows with a minimum visual start and midpoint keyboard start.
     Check data.numeric_row_counts for grouped increments on submitted ratings.
+    For On/Off regions check preselected_options under
+    humanize_schema.questions in the saved report. Each label starts checked.
     For budgets with keyed labels, follow data.budget_label_guide and check data.choice_keys.
     For fixed-total matrices, data.budget_cells maps budget options to row and column IDs.
     With --include-archived-questions, inspect data.timer_restoration_guide

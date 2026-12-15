@@ -958,6 +958,8 @@ class CheckboxHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the checkbox question type."""
 
     hot_spot: Optional[HotSpot] = None
+    # Static labels. Only options actually served to the respondent start checked.
+    preselected_options: list[Annotated[str, StringConstraints(min_length=1)]] = []
     time_limit: Optional[TimeLimit] = None
     # The Select all box beneath the options; None removes it. Present by
     # default, because that is what every checkbox question rendered before this
@@ -982,6 +984,11 @@ class CheckboxHumanizeSchema(OptionalQuestionHumanizeSchema):
 
     @model_validator(mode="after")
     def _unique_exclusive_options(self) -> "CheckboxHumanizeSchema":
+        selected = self.preselected_options
+        if len(selected) != len(set(selected)):
+            raise ValueError("preselected_options must not contain duplicates.")
+        if len(selected) > 1 and set(selected).intersection(self.exclusive_options):
+            raise ValueError("An exclusive option must be preselected alone.")
         if len(self.exclusive_options) != len(set(self.exclusive_options)):
             raise ValueError("exclusive_options must not contain duplicates.")
         return self
@@ -2034,11 +2041,24 @@ def _validate_preselection_targets(
     literal, a typo would otherwise be a silent no-op that previews fine and
     preselects nothing in the field.
     """
-    if isinstance(question_schema, CheckboxHumanizeSchema) and question_schema.hot_spot is not None:
-        try:
-            question_schema.hot_spot.validate_options(question.question_options)
-        except ValueError as exc:
-            raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
+    if isinstance(question_schema, CheckboxHumanizeSchema):
+        options = question.question_options
+        if question_schema.hot_spot is not None:
+            try:
+                question_schema.hot_spot.validate_options(options)
+            except ValueError as exc:
+                raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
+        selected = question_schema.preselected_options
+        if selected:
+            if not isinstance(options, list) or any(options.count(label) != 1 for label in selected):
+                raise HumanizeSchemaValidationError(
+                    f"{question_name}: preselected_options must match unique checkbox labels."
+                )
+            maximum = getattr(question, "max_selections", None)
+            if isinstance(maximum, int) and len(selected) > maximum:
+                raise HumanizeSchemaValidationError(
+                    f"{question_name}: preselected_options exceeds max_selections."
+                )
         return
     if isinstance(question_schema, MultipleChoiceHumanizeSchema):
         selected = question_schema.preselected_option

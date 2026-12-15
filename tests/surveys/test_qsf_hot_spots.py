@@ -73,7 +73,7 @@ def test_reject_unmapped_hot_spot(source, reason):
     elif reason == "custom":
         raw["Validation"]["Settings"]["Type"] = "CustomValidation"
     elif reason == "default":
-        raw["DefaultChoices"] = {"3": {"Value": "2"}}
+        raw["DefaultChoices"] = {"3": {"Value": "3"}}
     elif reason == "duplicate":
         raw["Regions"][1] = raw["Regions"][0]
     elif reason == "coordinate":
@@ -83,3 +83,87 @@ def test_reject_unmapped_hot_spot(source, reason):
     report = import_qsf(data, graphics=files)
     assert not report.questions[-1]["edsl_names"]
     assert report.scenario_list is None
+
+
+@pytest.mark.parametrize("defaults,expected", [
+    ({"3": {"Value": "2"}, "7": {"Value": 1}}, ["West"]),
+    ({"3": {"Value": 2}, "7": {"Value": "2"}}, ["East", "West"]),
+    ({"7": {"Value": 2}}, ["East"]),
+    ({"7": {"Value": 1}}, []),
+])
+def test_initial_regions_follow_ids_and_survive_archiving(source, defaults, expected):
+    data, raw, files = source
+    raw["DefaultChoices"] = defaults
+    raw["Validation"] = {"Settings": {"Type": "None"}}
+    archive = dict(raw, QuestionID="QID3", DataExportTag="copy_map")
+    data["SurveyElements"].append(dict(Element="SQ", PrimaryAttribute="QID3", Payload=archive))
+    report = import_qsf(data, graphics=files, include_archived_questions=True)
+    for pkg, name in [(report, "feedback"), (report.archived_questions, "copy_map")]:
+        schema = json.loads(json.dumps(pkg.humanize_schema))
+        survey = Survey.from_dict(pkg.survey.to_dict())
+        validate_humanize_schema(survey, schema)
+        assert schema["questions"][name].get("preselected_options", []) == expected
+        if expected:
+            assert ", ".join(expected) in str(survey[name].question_presentation)
+        assert pkg.checkboxes[name].encode(["West"])["selected"] == ["3"]
+
+
+@pytest.mark.parametrize("defaults", [
+    {"3": {"Value": 2}, "7": {"Value": 2}},
+    {"9": {"Value": 1}},
+    {"3": {"Value": 2, "Other": True}},
+    {"3": {"Value": True}},
+    {"3": 2},
+])
+def test_invalid_or_over_limit_defaults_require_review(source, defaults):
+    data, raw, files = source
+    raw["DefaultChoices"] = defaults
+    report = import_qsf(data, graphics=files)
+    assert not report.hot_spot_settings and report.scenario_list is None
+
+
+@pytest.mark.parametrize("bad", ["other", "duplicate", "maximum", "exclusive"])
+def test_checkbox_schema_checks_labels_and_limits(source, bad):
+    data, raw, files = source
+    if bad == "exclusive":
+        raw["Validation"] = {"Settings": {"Type": "None"}}
+    report = import_qsf(data, graphics=files)
+    schema = report.humanize_schema
+    entry = schema["questions"]["feedback"]
+    entry["preselected_options"] = {
+        "other": ["Nowhere"], "duplicate": ["East", "East"],
+    }.get(bad, ["West", "East"])
+    if bad == "exclusive":
+        entry["exclusive_options"] = ["West"]
+    with pytest.raises(HumanizeSchemaValidationError):
+        validate_humanize_schema(report.survey, schema)
+
+
+@pytest.mark.parametrize("variant", ["required", "other_question", "off", "extra", "crossed", "message"])
+def test_hot_spot_count_in_custom_editor(source, variant):
+    data, raw, files = source
+    qid = raw["QuestionID"] if variant != "other_question" else "QID1"
+    locator = f"q://{qid}/SelectedAnswerCount/{1 if variant == 'off' else 2}"
+    test = dict(QuestionID=qid, QuestionIsInLoop="no", QuestionIDFromLocator=qid,
+                ChoiceLocator=locator, LeftOperand=locator, Operator="GreaterThanOrEqual",
+                RightOperand="1", LogicType="Question", Type="Expression")
+    group = {"Type": "If", "0": test}
+    custom = {"Logic": {"Type": "BooleanExpression", "0": group},
+              "Message": {"subMessageID": "VE_FORCE_RESPONSE"}}
+    raw["Validation"]["Settings"].update(Type="CustomValidation", CustomValidation=custom)
+    raw["QuestionText"] = "<p>Select</span></p><ul><li>One or more</li></ul>"
+    if variant == "extra":
+        group["1"] = dict(test, Conjunction="Or")
+    if variant == "crossed":
+        raw["QuestionText"] = "<span><strong>Choose</span></strong>"
+    if variant == "message":
+        custom["Message"]["subMessageID"] = "CUSTOM"
+    report = import_qsf(data, graphics=files)
+    if variant == "required":
+        item = report.survey["feedback"]
+        assert (item.min_selections, item.max_selections) == (1, 2)
+        settings = report.hot_spot_settings["feedback"]
+        assert not settings["optional"]
+        assert settings["hot_spot"]["prompt_content"][1]["tag"] == "ul"
+    else:
+        assert not report.hot_spot_settings

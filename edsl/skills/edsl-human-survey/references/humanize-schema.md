@@ -16,6 +16,7 @@
 - [Submitting indicator](#submitting-indicator)
 - [Full schema support matrix](#full-schema-support-matrix)
 - [Reading a deployed schema](#reading-a-deployed-schema)
+- [Initial checkbox selections](#initial-checkbox-selections)
 - [Checkbox Select all](#checkbox-select-all)
 - [Updating the schema on a live survey](#updating-the-schema-on-a-live-survey)
 
@@ -389,6 +390,20 @@ can call `Coop().get_human_survey_humanize_schema(uuid)`; it returns the stored
 schema or `None` if none was set. `.json.gz` output is compressed; other suffixes
 produce plain JSON. Inspect current settings before constructing a narrow patch,
 especially when replacing lists such as checklist items.
+
+### Initial checkbox selections
+
+Use `preselected_options` on a checkbox to start with exact option labels
+checked. Omit it to start empty. Each label must match one option, the list
+must fit the selection limit and an exclusive option must appear alone.
+Only labels in the served sample start checked. A saved answer takes
+precedence, including an empty list when the respondent cleared every box.
+
+For an image puzzle, make each named polygon a checkbox option. Supply the
+image in the last prompt block, set `hot_spot.regions` by option label and
+set `select_all` to null. For example, use `"preselected_options": ["West"]`
+to highlight the West polygon. Check the initial state in preview and
+resume after deselecting it.
 
 ### Checkbox Select all
 

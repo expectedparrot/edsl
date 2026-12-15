@@ -195,6 +195,12 @@ class _CardPromptParser(_PromptParser):
 class _GraphicPromptParser(_CardPromptParser):
     """Graphic captions can combine editor formatting, lists and pictures."""
 
+    def handle_endtag(self, tag):
+        # Pasted Office captions can close a span whose opener was stripped.
+        if tag == "span" and not any(t == tag for t, _ in self.parents):
+            return
+        super().handle_endtag(tag)
+
     properties = _CardPromptParser.properties | {"vertical-align", "margin-left"}
     office_hints = _PromptParser.office_hints | {
         "mso-bidi-font-size", "mso-bidi-font-family", "mso-bidi-theme-font", "mso-font-kerning",

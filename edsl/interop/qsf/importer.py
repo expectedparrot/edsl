@@ -9195,7 +9195,7 @@ class _Compiler:
                 str(item.question_presentation)
                 + "\nThe initially selected option in every row is: " + default_column + "."
             )
-        elif defaults and raw.get("QuestionType") != "Slider":
+        elif defaults and raw.get("QuestionType") not in ("Slider", "HotSpot"):
             selected = None
             if (
                 isinstance(defaults, dict)

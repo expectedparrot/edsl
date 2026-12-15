@@ -6,6 +6,7 @@ from ...coop.coop_humanize_schema import HotSpot
 from ...questions import QuestionCheckBox
 from ...scenarios import FileStore
 from .display_graphics import bind_graphic
+from .logic import boolean_expression
 from .prompt_content import styled_prompt
 from .questions import display, labels, static_message_text
 
@@ -17,7 +18,50 @@ def _coordinate(value, bound):
     return min(bound, max(0, value))
 
 
-def _limits(validation, count):
+def _requires_region(custom, qid):
+    """Recognize the native require-response rule encoded in the custom editor."""
+    if not isinstance(custom, dict) or custom.keys() - {"Logic", "Message"}:
+        return False
+    message = custom.get("Message")
+    if message is not None and (
+        not isinstance(message, dict) or message.get("subMessageID") != "VE_FORCE_RESPONSE"
+    ):
+        return False
+    locator = f"q://{qid}/SelectedAnswerCount/2"
+    expected = {
+        "QuestionID": qid, "QuestionIsInLoop": "no", "QuestionIDFromLocator": qid,
+        "LogicType": "Question", "Type": "Expression", "ChoiceLocator": locator,
+        "LeftOperand": locator, "Operator": "GreaterThanOrEqual", "RightOperand": "1",
+    }
+
+    def required(test):
+        if {k: v for k, v in test.items() if k != "Description"} == expected:
+            return "required"
+
+    return boolean_expression(custom.get("Logic"), required) == "required"
+
+
+def _preselected(defaults, by_id, high):
+    if not defaults:
+        return []
+    if not isinstance(defaults, dict) or defaults.keys() - by_id.keys():
+        raise ValueError("Unknown Hot Spot default region")
+    selected = []
+    for cid, label in by_id.items():
+        # Unspecified regions start off. The source answer IDs are 1 (off) and 2 (on).
+        if cid not in defaults:
+            continue
+        entry = defaults[cid]
+        if not isinstance(entry, dict) or set(entry) != {"Value"} or str(entry["Value"]) not in ("1", "2"):
+            raise ValueError("Unknown Hot Spot default state")
+        if str(entry["Value"]) == "2":
+            selected.append(label)
+    if len(selected) > high:
+        raise ValueError("Too many Hot Spot defaults")
+    return selected
+
+
+def _limits(validation, count, qid):
     if not isinstance(validation, dict) or not isinstance(validation.get("Settings", {}), dict):
         raise ValueError("Invalid Hot Spot validation")
     settings = validation.get("Settings") or {}
@@ -26,6 +70,9 @@ def _limits(validation, count):
     }:
         raise ValueError("Unsupported Hot Spot validation")
     mode = settings.get("Type")
+    required = mode == "CustomValidation" and _requires_region(settings.get("CustomValidation"), qid)
+    if required:
+        mode = "None"
     if (
         mode not in (None, "None", "MinChoices", "MaxChoices", "ChoiceRange")
         or settings.get("ForceResponse") not in (None, "ON", "OFF")
@@ -35,7 +82,7 @@ def _limits(validation, count):
     # Inactive validation editors can leave old ranges and custom logic behind.
     low = int(str(settings["MinChoices"])) if mode in ("MinChoices", "ChoiceRange") else 0
     high = int(str(settings["MaxChoices"])) if mode in ("MaxChoices", "ChoiceRange") else count
-    if settings.get("ForceResponse") == "ON":
+    if required or settings.get("ForceResponse") == "ON":
         low = max(low, 1)
     if not 0 <= low <= high <= count or high == 0:
         raise ValueError("Invalid Hot Spot selection limits")
@@ -48,7 +95,7 @@ def hot_spot(q, raw, name, graphics, fields, used, css):
         or raw.get("Visibility") not in ("AlwaysVisible", "HiddenUntilHover")
         or raw.get("Answers") != {"1": {"Display": "Off"}, "2": {"Display": "On"}}
         or any(raw.get(key) for key in (
-            "Language", "QuestionJS", "DefaultChoices", "Randomization", "DynamicChoices",
+            "Language", "QuestionJS", "Randomization", "DynamicChoices",
             "GradingData", "ChoiceDisplayLogic",
         ))
         or not isinstance(raw.get("DataVisibility") or {}, dict)
@@ -87,12 +134,13 @@ def hot_spot(q, raw, name, graphics, fields, used, css):
             [_coordinate(p["X"], raw["Width"]), _coordinate(p["Y"], raw["Height"])]
             for p in region["Shapes"][0]
         ]
-    low, high = _limits(raw.get("Validation") or {}, len(options))
+    low, high = _limits(raw.get("Validation") or {}, len(options), q.id)
+    selected = _preselected(raw.get("DefaultChoices"), by_id, high)
     rules = {}
     caption = static_message_text(raw, display(q.raw_text), name, rules)
     content = None
     if caption is None:
-        content, rules[name] = styled_prompt(q.raw_text, name)
+        content, rules[name] = styled_prompt(q.raw_text, name, graphic=True)
         caption = display(q.raw_text)
     shape = HotSpot(
         width=raw["Width"], height=raw["Height"], regions=polygons,
@@ -105,8 +153,14 @@ def hot_spot(q, raw, name, graphics, fields, used, css):
         question_name=name, question_text=prompt, question_options=options,
         min_selections=low, max_selections=high,
     )
+    if selected:
+        item.question_presentation = (
+            str(item.question_presentation)
+            + "\nInitially selected regions: " + ", ".join(selected) + "."
+        )
     css.update(rules)
     return item, {
+        **({"preselected_options": selected} if selected else {}),
         "hot_spot": shape.model_dump(mode="json", exclude_none=True),
         "optional": low == 0, "select_all": None,
     }

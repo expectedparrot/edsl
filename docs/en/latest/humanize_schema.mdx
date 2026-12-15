@@ -788,6 +788,7 @@ schema for two adjacent triangles on a 200 by 100 canvas looks like this.
 ```python
 schema = {"questions": {"areas": {
     "select_all": None,
+    "preselected_options": ["West"],
     "hot_spot": {
         "width": 200, "height": 100, "show_outlines": True,
         "regions": {
@@ -802,6 +803,12 @@ Each polygon uses image coordinates from the top left. Include exactly
 one polygon per option. With `show_outlines=False`, outlines appear on
 hover, keyboard focus or selection. The response is the usual list of
 selected checkbox values. The question's minimum and maximum still apply.
+
+Use `preselected_options` on a checkbox to start with exact option labels
+checked. Omit it to start empty. Each label must match one option, the list
+must fit the selection limit and an exclusive option must appear alone.
+Only labels in the served sample start checked. A saved answer takes
+precedence, including an empty list when the respondent cleared every box.
 
 ### Show a formatted caption above a scenario image
 

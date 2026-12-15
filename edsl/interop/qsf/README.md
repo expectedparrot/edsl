@@ -2,6 +2,15 @@
 
 The importer follows block references in the survey flow, retains original choice IDs and recodes in the normalized source, and records a question mapping per visit to a block. Inspect the import report before executing a draft. A survey with unresolved flow, media or input validation can still contain useful individual questions. The migration checklist tracks the outstanding cases. [EDSL #2842](https://github.com/expectedparrot/edsl/issues/2842)
 
+## On/Off image regions
+
+Supply the original raster and keep the Humanize settings and scenario
+together. A region with answer ID 2 starts checked and ID 1 starts clear.
+The importer uses choice IDs to look up the label for each polygon and
+writes `preselected_options` in source choice order. Verify an untouched
+submission and a cleared answer. The response is a checkbox list.
+Cross-question count conditions still require review.
+
 ## Start dates and incoming panel values
 
 Use `--time-zone` to match the source account. [Qualtrics date piping](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/piped-text/piped-text-overview/)

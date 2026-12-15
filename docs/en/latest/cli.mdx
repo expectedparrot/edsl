@@ -565,6 +565,10 @@ ep surveys import-qsf study.qsf --output balanced.ep --allocation-scope study-1 
 ep surveys import-qsf study.qsf --graphic IM_boxes@2 boxes.bmp --output boxes.ep
 ```
 
+For an On/Off Hot Spot, supply the image with `--graphic`. In the saved
+report, read `humanize_schema.questions[name].preselected_options` for the
+labels that start checked. An omitted list means no region starts checked.
+
 Repeat `--graphic` for pictures inside a caption and for the separate graphic
 that follows it. Supply a local file for each library ID or exact image URL.
 For archived graphics, review `graphic_source` in the question mapping for
