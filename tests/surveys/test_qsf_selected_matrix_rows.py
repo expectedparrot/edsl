@@ -236,3 +236,24 @@ def test_correction_hides_followup_even_if_intermediate_answer_is_retained():
     for bus, rail in [("No", "No"), ("Yes", "No"), ("No", "Yes")]:
         answers = {"used.answer": {"Bus": bus, "Rail": rail}, "rate.answer": {"row_8": "Low"}}
         assert rule.evaluate(answers) == ("Yes" in (bus, rail))
+
+
+def test_flow_branch_checks_specific_filtered_row_after_an_edit():
+    data, _, _ = grid_pair()
+    extra = instrument([["details"]])["SurveyElements"]
+    data["SurveyElements"].insert(2, extra[0])
+    block = extra[1]["Payload"][0]
+    block["ID"] = "BL_details"
+    data["SurveyElements"][-2]["Payload"].append(block)
+    child = {"Type": "Block", "ID": "BL_details", "FlowID": "FL_details"}
+    data["SurveyElements"][-1]["Payload"]["Flow"].append(
+        branch("QIDrate", "8/1", [child], "FL_test")
+    )
+    result = import_qsf(data)
+    assert not any(d.feature == "BranchLogic" for d in result.diagnostics)
+    survey = Survey.from_dict(result.survey.to_dict())
+    rule, = survey.rule_collection.applicable_rules(2, before_rule=True)
+    for bus in ["No", "Yes"]:
+        # Rail keeps the grid visible after Bus is hidden.
+        answers = {"used.answer": {"Bus": bus, "Rail": "No"}, "rate.answer": {"row_8": "Low"}}
+        assert rule.evaluate(answers) == (bus == "Yes")

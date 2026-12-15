@@ -1095,6 +1095,7 @@ class _Compiler:
         )
         self.questions = {q.id: q for q in parsed.questions}
         self.copied_banks = {}
+        self.filtered_matrix_rules = {}
         # Resolve from the original definitions only. A chain of dynamic
         # copies cannot turn into a static source by processing order.
         for question in parsed.questions:
@@ -3443,6 +3444,23 @@ class _Compiler:
             if column:
                 return column
         if len(items) == 1 and items[0].question_type == "matrix":
+            filtered = self.filtered_matrix_rules.get(items[0].question_name)
+            if filtered:
+                if (
+                    test.get("QuestionID") != question.id
+                    or test.get("RightOperand") not in (None, "")
+                    or not self.valid_entry_locator(test, question.id, locator)
+                ):
+                    return None
+                skip, rules = filtered
+                cell = matrix_cell(test, question, items[0], raw, stable_rows=True)
+                if not cell:
+                    return None
+                result = cell.expression(selected=test["Operator"] == "Selected")
+                visible = rules.get(cell.row[4:])
+                if visible:
+                    result = f"({visible}) and ({result})"
+                return f"(not ({skip}) and ({result}))" if skip else result
             cell = self.matrix_cell(test, question, items[0])
             return cell.expression(selected=test["Operator"] == "Selected") if cell else None
         rule = {
@@ -8129,7 +8147,7 @@ class _Compiler:
                 return None
             previous, (grid,) = rows[source]
             cell = matrix_cell(test, previous, grid, self.raw[source], stable_rows=True)
-            conditions, rules, display_condition = matrix_rows[source]
+            conditions, rules, display_condition, skip = matrix_rows[source]
             if not cell or cell.row not in conditions:
                 return None
             selected = test["Operator"] == "Selected"
@@ -8144,7 +8162,6 @@ class _Compiler:
             # quotes submitted text whereas the item template reads it raw.
             visible = rules[cell.row[4:]]
             expr = f"({visible}) and ({cell.expression(selected=selected)})"
-            skip = fixed_guards[source]
             return f"(not ({skip}) and ({expr}))" if skip else expr
 
         def row_cell(test, *, rule):
@@ -8825,6 +8842,9 @@ class _Compiler:
                 row_conditions, visibility = entry_visibility(self, q, raw)
                 if visibility and len(visibility) == len(q.choices):
                     empty = "not (" + " or ".join(f"({rule})" for rule in visibility.values()) + ")"
+            # Testing the addressed row already proves the grid is nonempty.
+            # Avoid re-expanding every other row in each chained condition.
+            row_guard = current_guard
             if empty:
                 # Skip the entire grid if every authored row is hidden.
                 current_guard = f"({current_guard}) or ({empty})" if current_guard else empty
@@ -8902,7 +8922,13 @@ class _Compiler:
             ):
                 # A later grid may reference this one after an edit. Preserve
                 # both the page and row predicates, never just the old answer.
-                matrix_rows[qid] = row_conditions, row_rules, row_display
+                matrix_rows[qid] = row_conditions, row_rules, row_display, row_guard
+                if ordered_page and self.question_placements[qid] == 1 and not (
+                    reactive or page_test or display_unknown or row_block or subset
+                ):
+                    # Downstream branches need the same identity and edit
+                    # protection as a later grid in this block.
+                    self.filtered_matrix_rules[items[0].question_name] = row_guard, row_rules
             if extends_followup and items:
                 self.display_page_breaks.remove(len(self.items))
                 self.display_page_breaks.add(len(self.items) + len(rendered_items))
