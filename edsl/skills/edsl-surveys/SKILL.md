@@ -36,6 +36,8 @@ To [shuffle budget rows](references/shuffled-budgets.md), use stable keys, set o
 
 To [divide a fixed budget between earlier answers](references/budget-labels.md), keep stable option keys, pipe the names into labels with `verbatim` and test repeated names and invalid totals.
 
+To [balance a subset of eligible blocks](../edsl-shared-state/references/eligible-block-samples.md), reserve the sample once and shuffle whole blocks. Test that later follow-ups match the blocks actually shown.
+
 When a brief mentions eligibility, identify what happens to someone who fails the screen. They may skip the draw, keep the assignment and skip a page, or qualify for fewer alternatives. For [balanced assignment among eligible alternatives](../edsl-shared-state/references/eligible-randomizers.md), filter the pool before reserving and check that an empty pool consumes no reservation.
 
 To [screen before a uniform draw](references/screened-draws.md), check the common entry condition before drawing. Rehearse both orders of a movable section and check that ineligible respondents have no assignment.

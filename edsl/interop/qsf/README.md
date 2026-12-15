@@ -668,7 +668,17 @@ EDSL evaluates the conditions at entry, uses saved random numbers to sample
 without replacement and permutes the blocks with native block order.
 The `uniform_eligible_subset` receipt identifies the eligible pool and sample.
 If two products qualify, both appear. If none qualify, the survey continues
-past the draw. Balanced sampling from a changing pool still needs review.
+past the draw.
+
+For an evenly presented subset, supply an allocation scope. Each candidate
+can be a direct block or a single block gated by answers to earlier
+questions. Evaluate eligibility before entry. The importer interprets the requested size as
+a maximum. Confirm that showing every qualifying block when fewer qualify
+matches the design. An empty pool skips the draw. Look for
+`balanced_block_subset`, `eligible_question` and `allow_shortfall` in the
+receipt. Rehearse a short pool and check later display rules against the
+messages actually shown. To build this design from scratch, run
+`ep skills show edsl-shared-state --reference references/eligible-block-samples.md`.
 
 A pick-one treatment can assign a literal row and then run another pick-one
 draw. Each level keeps its own policy. Even draws use independent shared-state

@@ -374,6 +374,11 @@ Try `ep surveys randomization-guides --brief "Balance blocks with open quotas"`.
 The clinic example checks two completions and an empty pool after reload.
 Look for `data.completion_quotas` and `eligible_question` in `data.balanced_allocations`.
 
+Run `ep surveys randomization-guides --brief "Balance up to three eligible blocks"`.
+The `eligible-block-samples` example checks each pool size after reopening.
+Look for `eligible_question`, `sample_size` and `allow_shortfall` in
+`data.balanced_allocations` from `ep surveys show`.
+
 Try `ep surveys randomization-guides --brief "Balance pictures separately by region"`.
 The `stratified-images` example combines a region and its local draw into one
 image index and checks both prompts after reloading the survey.

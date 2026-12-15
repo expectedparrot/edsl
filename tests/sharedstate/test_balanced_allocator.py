@@ -361,3 +361,44 @@ def test_distinct_rounds_in_respondent_order_after_serialization():
 def test_reject_inconsistent_round_configuration(options):
     with pytest.raises(ValueError):
         balanced_allocator(["1", "2"], **options)
+
+
+def test_small_pool_can_opt_into_reserving_all_eligible_items():
+    runtime = Runtime()
+    machine = balanced_allocator(
+        list("abcd"), seed="small", sample_size=3, with_eligibility=True, allow_shortfall=True
+    )
+    machine = Machine.from_dict(machine.to_dict())
+    state = runtime.initial_state(machine)
+    for i, pool in enumerate(["aa", "ab", "abc", "abcd", "abcd"]):
+        args = {"respondent_id": str(i), "eligible": list(pool)}
+        previous = state
+        state = runtime.execute(machine, state, "allocate", args).state
+        selected = state["assignments"][str(i)]
+        assert len(selected) == len(set(selected)) == min(3, len(set(pool)))
+        assert set(selected) <= set(pool)
+        for key in "abcd":
+            assert state["counts"][key] == previous["counts"][key] + int(key in selected)
+        if len(set(pool)) > len(selected):
+            assert max(previous["counts"][k] for k in selected) <= min(
+                previous["counts"][k] for k in set(pool) - set(selected)
+            )
+        repeat = runtime.execute(machine, state, "allocate", {**args, "eligible": []})
+        assert repeat.event["status"] == "noop" and repeat.state == state
+    denied = runtime.execute(machine, state, "allocate", {"respondent_id": "new", "eligible": []})
+    assert denied.event["reason_code"] == "insufficient_eligible_alternatives"
+    assert denied.state == state
+    for options in ({"sample_size": 2}, {"with_eligibility": True}):
+        with pytest.raises(ValueError, match="allow_shortfall"):
+            balanced_allocator(list("abc"), allow_shortfall=True, **options)
+
+
+def test_eligible_template_rejects_a_stale_assignment_after_rescreening():
+    from jinja2 import Template
+    from edsl.sharedstate.balanced_allocation import allocation_answer_template
+
+    template = Template(allocation_answer_template("draw", 2, eligible_question="pool"))
+    state = {"draw": {"alternative": ["blue"]}}
+    assert template.render(shared_state=state, pool={"answer": ["blue"]}) == "|blue|"
+    assert template.render(shared_state=state, pool={"answer": ["red"]}) == ""
+    assert template.render(shared_state=state, pool={"answer": ["blue", "red"]}) == ""

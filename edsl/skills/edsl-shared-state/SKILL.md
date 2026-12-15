@@ -8,6 +8,8 @@ tags: [edsl, shared-state, state-machine]
 
 For a new design, run `ep surveys randomization-guides --brief "DESCRIBE THE DRAW"` before creating a file. Omit `--brief` to list all designs. Choose the closest brief in `data.guides` and run its `show_command`. Identify what moves, which items are eligible, and whether counts must balance across people. Rehearse the saved design and compare the assigned items with those actually shown.
 
+To [balance up to two eligible blocks](references/eligible-block-samples.md), filter before reserving, skip an empty pool and opt into `allow_shortfall` for a smaller pool. Rehearse each pool size after saving.
+
 When [balancing only arms with open quotas](references/quota-filtered-draws.md), read the counters before allocation, test the empty pool, then record completions only for the chosen arm.
 
 For [balanced images within groups](references/stratified-images.md), keep counters separate and use both the group and the saved code to select the same image on later pages.

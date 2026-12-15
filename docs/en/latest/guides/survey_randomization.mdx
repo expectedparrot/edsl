@@ -674,6 +674,25 @@ In `ep surveys show`, inspect `data.balanced_allocations[].eligible_question`.
 For an imported QSF, match it to the pool in the allocation report. Counts
 advance when a place is reserved. Restricted pools can force unequal totals.
 
+## Balance up to two eligible blocks
+
+Suppose a commuter knows one, two or three routes. Ask about up to two
+known routes. Reserve once from the known routes, preferring those with
+fewer reservations across commuters. Shuffle whole route blocks with
+`randomize_block_order` and skip the unchosen ones. A second sample at
+the order step could drop a route the allocator already counted.
+
+Use `balanced_allocator(routes, sample_size=2, with_eligibility=True, allow_shortfall=True)`.
+If only one route qualifies it gets one reservation. Skip the allocation
+when none qualify. Test all four pool sizes after reloading. When a later
+question depends on a particular message, check whether that message was
+shown. The assignment alone cannot prove exposure.
+
+```bash
+ep surveys randomization-guides --brief "Balance up to two eligible blocks per respondent"
+ep skills show edsl-shared-state --reference references/eligible-block-samples.md
+```
+
 ## Balance assignments among open quotas
 
 Read each completion counter once before building the eligible list.
@@ -908,6 +927,7 @@ received a reservation and which questions they actually saw.
 | Balance both draws across respondents | `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` |
 | Shuffle rounds from independent story pools without repeats | `ep skills show edsl-shared-state --reference references/interleaved-rounds.md` |
 | [Draw a different show each round](/en/latest/shared-state/balanced-assignment#draw-distinct-items-across-rounds) with one balanced and one uniform draw | `ep skills show edsl-shared-state --reference references/distinct-rounds.md` |
+| Balance up to two eligible blocks per respondent | `ep skills show edsl-shared-state --reference references/eligible-block-samples.md` |
 | Balance assignments only among arms with open quotas | `ep skills show edsl-shared-state --reference references/quota-filtered-draws.md` |
 | Balance images within each store and reuse the selected image | `ep skills show edsl-shared-state --reference references/stratified-images.md` |
 | Balance offers independently within each store | `ep skills show edsl-shared-state --reference references/stratified-randomizers.md` |

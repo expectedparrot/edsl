@@ -1582,6 +1582,8 @@ def _balanced_allocations(survey):
                 "sample_size": config.get("sample_size", 1),
                 "with_eligibility": eligible,
             }
+            if config.get("allow_shortfall"):
+                step["allow_shortfall"] = True
             pool = write.inputs.get("eligible")
             if isinstance(pool, AnswerRef):
                 step["eligible_question"] = pool.question_name
@@ -2091,6 +2093,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             guides.append(_guide_command("eligible-randomizers"))
             if _quota_filtered_draw(survey, allocations):
                 guides.insert(0, _guide_command("quota-filtered-draws"))
+            if any(a.get("allow_shortfall") for a in allocations):
+                guides.insert(0, _guide_command("eligible-block-samples"))
         round_pools = {
             (a["state_id"], a["machine"], a.get("scope_group"))
             for a in allocations if "round_id" in a

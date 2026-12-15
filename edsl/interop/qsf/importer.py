@@ -5731,6 +5731,13 @@ class _Compiler:
                 )
                 return False
             return self.shuffle_flow_blocks(node, guard, sample_size=policy.present)
+        if (
+            not uncertain and not self.scripted and policy.evenly is True
+            and self.allocation_scope and 1 < (policy.present or 0) < len(node.children)
+            and self.plain_draw(node) and distinct_draw_visits(node)
+            and self.balanced_eligible_blocks(node, guard)
+        ):
+            return True
         positions = []
         if (
             len(node.children) >= 2
@@ -5836,6 +5843,33 @@ class _Compiler:
             return False
         return self.uniform_fields(node, draw, rows, guard)
 
+    def balanced_eligible_blocks(self, node, guard):
+        """Reserve up to K blocks from the pool admitted before this draw."""
+        if not any(arm.type == "branch" for arm in node.children):
+            return False
+        for arm in node.children:
+            if arm.type == "branch":
+                # Branches keyed to a previous subset's field writes must
+                # still prove their coverage. Never draw a second sample.
+                if len(arm.children) != 1 or not boolean_expression(
+                    arm.branch_logic,
+                    lambda test: "True" if test.get("LogicType") == "Question" else None,
+                ):
+                    return False
+                arm = arm.children[0]
+            if arm.type not in ("standard", "block") or not block_arm_steps(
+                arm, self.blocks, self.allocation_scope, nested=True
+            ):
+                return False
+        gated = self.conditional_draw_arms(node)
+        if not gated:
+            return False
+        candidate, conditions = gated
+        pool, empty = self.eligible_pool(node, conditions, guard)
+        return self.shuffle_flow_blocks(
+            candidate, empty, sample_size=node.randomizer.present, pool=pool,
+        )
+
     def uniform_eligible_blocks(self, node, guard):
         """Sample only eligible direct branch alternatives, before visiting their blocks."""
         if not all(
@@ -5933,11 +5967,11 @@ class _Compiler:
 
     def shuffle_flow_blocks(
         self, node, guard, *, sample_size=None, visit_round=None, uniform_sample=None,
-        arm_guard=None, positions=(),
+        arm_guard=None, positions=(), pool=None,
     ):
         allocation = uniform_sample
         if sample_size and node.randomizer.evenly:
-            allocation = self.allocate_at_entry(node, guard, sample_size=sample_size)
+            allocation = self.allocate_at_entry(node, guard, sample_size=sample_size, pool=pool)
         blocks = {}
         order, labels, tests = bind_positions(self, node, positions, guard)
         exposure = None
@@ -5945,6 +5979,7 @@ class _Compiler:
             exposure = first_display(self, node, guard)
             if exposure:
                 order, labels = exposure
+        pending_exposures = {}
         first_occurrence = len(self.occurrences)
         before = len(self.diagnostics)
         for index, child in enumerate(node.children):
@@ -5960,7 +5995,17 @@ class _Compiler:
             if visit_round:
                 visit_round(index)
             else:
-                self.visit(child, child_guard, arm_guard=arm_guard, position_tests=tests)
+                self.visit(
+                    child, child_guard, arm_guard=child_guard if pool is not None else arm_guard,
+                    position_tests=tests,
+                )
+            if pool is not None:
+                # Eligibility is known at entry, but presentation is not.
+                # Hide the arm's exposure guards from unordered siblings.
+                for _, _, _, rows, _, _ in self.occurrences[before_arm:]:
+                    for qid in rows:
+                        if qid in self.flow_exposures:
+                            pending_exposures[qid] = self.flow_exposures.pop(qid)
             if sample_size and not allocation:
                 # A later predicate cannot assume an answer from an omitted block.
                 for _, _, _, rows, _, _ in self.occurrences[before_arm:]:
@@ -5974,6 +6019,7 @@ class _Compiler:
                 for inner in self.question_plans:
                     if inner.get("questions") == blocks[name]:
                         inner["name"] = name
+        self.flow_exposures.update(pending_exposures)
         locations = self.occurrences[first_occurrence:]
         reviews = self.block_question_reviews(before, locations)
         if reviews is None or not all(blocks.values()) or not valid_sources(self, positions, locations):
@@ -6109,6 +6155,7 @@ class _Compiler:
                         alternatives,
                         sample_size=sample_size,
                         with_eligibility=pool is not None,
+                        allow_shortfall=pool is not None and sample_size > 1,
                     )
                 }
             )
@@ -6122,7 +6169,10 @@ class _Compiler:
             handle.read(),
         ]
         answer = "{{ " + name + ".answer }}"
-        text = allocation_answer_template(machine_name, sample_size)
+        text = allocation_answer_template(
+            machine_name, sample_size,
+            eligible_question=pool.question_name if pool is not None and sample_size > 1 else None,
+        )
         if sample_size == 1:
             invalid = answer + " not in " + repr(alternatives)
         else:
@@ -6145,6 +6195,7 @@ class _Compiler:
             respondent_id_field="respondent_id",
             count_basis="allocation_at_randomizer_entry",
             **({"eligible_question": pool.question_name} if pool is not None else {}),
+            **({"allow_shortfall": True} if pool is not None and sample_size > 1 else {}),
             initial_counts="zero",
             eligibility=None if guard is None else f"not ({guard})",
         )

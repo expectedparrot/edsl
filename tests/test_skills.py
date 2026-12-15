@@ -909,7 +909,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 44
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 45
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -935,6 +935,9 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     ("Randomize participants to one of two groups then shuffle the eligible questions inside the assigned group", "conditional-arm-shuffles"),
     ("Assign one arm before shuffling the eligible pages", "conditional-arm-shuffles"),
     ("Evenly present two of five blocks and randomly show one question from each", "mixed-nested-draws"),
+    ("Balance up to four eligible blocks per volunteer", "eligible-block-samples"),
+    ("Evenly present two out of five eligible blocks", "eligible-block-samples"),
+    ("Evenly present a subset of eligible sections", "eligible-block-samples"),
     ("Balance blocks with open quotas", "quota-filtered-draws"),
     ("Balance eligible arms after excluding full quotas", "quota-filtered-draws"),
     ("Balance pictures separately by region", "stratified-images"),
@@ -1059,6 +1062,17 @@ def test_full_nested_shuffle_requires_both_levels(brief):
     from edsl.skills.randomization import guides_for_brief
 
     assert "nested-shuffles" not in {g["design"] for g in guides_for_brief(brief)}
+
+
+@pytest.mark.parametrize("brief", [
+    "Balance one of several eligible blocks",
+    "Balance up to 1 eligible block",
+    "Balance one of two eligible arms",
+])
+def test_single_assignment_does_not_suggest_eligible_sample(brief):
+    from edsl.skills.randomization import guides_for_brief
+
+    assert "eligible-block-samples" not in {g["design"] for g in guides_for_brief(brief)}
 
 
 def test_unrelated_search_does_not_suggest_randomization():
@@ -1342,6 +1356,7 @@ def test_live_loop_guide_import_and_authoring(tmp_path):
 
 
 @pytest.mark.parametrize("skill, recipe, filename", [
+    ("edsl-shared-state", "eligible-block-samples", "routes.ep"),
     ("edsl-shared-state", "quota-filtered-draws", "clinics.ep"),
     ("edsl-shared-state", "stratified-images", "posters.ep"),
     ("edsl-shared-state", "treatment-scales", "checkout.ep"),
@@ -1380,9 +1395,13 @@ def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename
                     assert result.exit_code == 0, result.output
         result = runner.invoke(app, ["surveys", "show", filename])
         assert result.exit_code == 0, result.output
-        if recipe in ("quota-filtered-draws", "stratified-images", "shuffle-exits", "treatment-scales", "integer-routes", "visit-pipes", "eligible-loop-sample", "shuffled-budgets", "independent-samples", "shuffled-timer-slots", "first-eligible-section", "between-blocks", "balanced-arms"):
+        if recipe in ("eligible-block-samples", "quota-filtered-draws", "stratified-images", "shuffle-exits", "treatment-scales", "integer-routes", "visit-pipes", "eligible-loop-sample", "shuffled-budgets", "independent-samples", "shuffled-timer-slots", "first-eligible-section", "between-blocks", "balanced-arms"):
             guides = json.loads(result.output)["data"]["randomization_guides"]
             assert guides[0] == command
+            if recipe == "eligible-block-samples":
+                draw, = json.loads(result.output)["data"]["balanced_allocations"]
+                assert draw["allow_shortfall"] and draw["eligible_question"] == "pool"
+                assert draw["sample_size"] == 2
             if recipe == "integer-routes":
                 assert not any(g.endswith("/shuffle-exits.md") for g in guides)
 

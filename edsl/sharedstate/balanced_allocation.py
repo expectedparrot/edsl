@@ -29,18 +29,29 @@ from .dsl import (
 )
 
 
-def allocation_answer_template(machine_name, sample_size):
+def allocation_answer_template(machine_name, sample_size, *, eligible_question=None):
     """Consume just this reservation, keeping IDs such as 1 and 10 distinct."""
     view = "shared_state." + machine_name + ".alternative"
     if sample_size == 1:
         return "{{ " + view + " }}"
+    expected = str(sample_size)
+    if eligible_question is not None:
+        if not isinstance(eligible_question, str) or not eligible_question.isidentifier():
+            raise ValueError("eligible_question must be a question name")
+        pool = eligible_question + ".answer"
+        # A retry keeps its reservation. Fail closed if a revised screen
+        # no longer admits every assigned ID, even for a same-sized pool.
+        expected = (
+            f"([{sample_size}, {pool} | unique | list | length] | min) > 0"
+            f" and {view} | reject('in', {pool}) | list | length == 0"
+        )
     return (
         "{{ ('|' ~ "
         + view
         + " | join('|') ~ '|') if shared_state is defined and "
         + view
         + " | default([], true) | length == "
-        + str(sample_size)
+        + expected
         + " else '' }}"
     )
 
@@ -51,6 +62,7 @@ def balanced_allocator(
     seed=None,
     sample_size=1,
     with_eligibility=False,
+    allow_shortfall=False,
     rounds=None,
     uniform_rounds=(),
 ):
@@ -68,6 +80,9 @@ def balanced_allocator(
     Set with_eligibility=True to supply eligible alternative IDs on each allocate
     command. Counts are shared across eligible pools. A retry keeps the first
     reservation, even if the eligible list has since changed.
+    For a subset, allow_shortfall=True reserves the entire eligible pool
+    when it is smaller than sample_size. A first visit with no eligible
+    alternatives is still rejected. Skip the draw for an empty pool.
 
     For one distinct selection per round, pass a list of round IDs. Each
     allocate command supplies a round_id. Counts are separate per round,
@@ -97,6 +112,10 @@ def balanced_allocator(
         raise ValueError(
             "sample_size must be an integer between one and the number of alternatives"
         )
+    if type(allow_shortfall) is not bool or (
+        allow_shortfall and (not with_eligibility or sample_size == 1)
+    ):
+        raise ValueError("allow_shortfall requires an eligible subset with sample_size > 1")
     value_type = StateType.choice(alternatives)
     inputs = {"respondent_id": StateType.text()}
     requirements = [require(rid.stripped().length() > 0, code="missing_respondent_id")]
@@ -105,6 +124,8 @@ def balanced_allocator(
     if sample_size > 1:
         # Keep the reservation shape available after a survey round trip.
         constants["sample_size"] = sample_size
+    if allow_shortfall:
+        constants["allow_shortfall"] = True
     priority = local("n")
     if isinstance(uniform_rounds, (str, bytes)) or (uniform_rounds and rounds is None):
         raise ValueError("uniform_rounds requires a sequence of declared round IDs")
@@ -153,7 +174,7 @@ def balanced_allocator(
             when(
                 first_visit,
                 require(
-                    rows.length() >= sample_size,
+                    rows.length() >= (1 if allow_shortfall else sample_size),
                     code="insufficient_eligible_alternatives",
                 ),
             )
@@ -205,6 +226,14 @@ def balanced_allocator(
                 let("lower", lower, local("lower") + take(ties, remaining)),
             ),
         )
+        if allow_shortfall:
+            # Distinct rows, not submitted IDs, determine pool size. Keep
+            # the normal least-count cutoff for every full-sized draw.
+            subset = choose(
+                rows.length() < sample_size,
+                map_sequence(rows, item="row", value_expr=local("row").get("arm")),
+                subset,
+            )
         selected = seeded_order(
             subset, seed=constant("seed"), scope="presentation", key=rid
         )

@@ -91,7 +91,7 @@ When eligibility varies by respondent, create the allocator with
 for example the answer to a preceding checkbox question. All respondents
 in the scope share the same counts. The allocator chooses among the
 least-assigned eligible alternatives and preserves the first reservation
-on replay. An initial request with fewer distinct eligible alternatives
+on replay. By default, an initial request with fewer distinct eligible alternatives
 than `sample_size` returns `insufficient_eligible_alternatives` and leaves
 the counts intact.
 
@@ -113,6 +113,16 @@ survey = Survey([
     QuestionCompute(question_name="topic", question_text="{{ shared_state.draw.alternative }}"),
 ])
 ```
+
+For an **up to K** sample, add `allow_shortfall=True` with
+`with_eligibility=True` and a sample size greater than one. A smaller,
+nonempty pool reserves each distinct eligible ID once. Skip an empty pool
+before the write. Use `allocation_answer_template("draw", 2, eligible_question="pool")`
+for a two-item draw whose eligible IDs come from the question `pool`.
+The saved assignment stays a list in shared state even for one eligible ID.
+
+Run `ep skills show edsl-shared-state --reference references/eligible-block-samples.md`
+to build and rehearse a survey that shuffles the selected blocks.
 
 ## Balance eligible choices within groups
 
