@@ -1475,3 +1475,26 @@ def test_treatment_scale_guide_on_import_and_reopen(tmp_path, uses_arm):
             assert (command in guides) == uses_arm
             if uses_arm:
                 assert guides[0] == command
+
+
+def test_image_region_recipe_reopens_and_routes(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    guide = "ep skills show edsl-surveys --reference references/image-regions.md"
+    result = runner.invoke(app, guide.split()[1:])
+    assert result.exit_code == 0, result.output
+    content = json.loads(result.output)["data"]["files"][0]["content"]
+    code, = re.findall(r"```python\n(.*?)\n```", content, re.S)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("image.py").write_text(code)
+        runpy.run_path("image.py")
+        shown = runner.invoke(app, ["surveys", "show", "sides.ep"])
+        assert shown.exit_code == 0, shown.output
+        data = json.loads(shown.output)["data"]
+        assert data["image_click_guide"] == guide
+        assert data["image_click_questions"] == [
+            dict(question="pick", min_clicks=1, max_clicks=1, required_region_groups=[[0, 1]])
+        ]

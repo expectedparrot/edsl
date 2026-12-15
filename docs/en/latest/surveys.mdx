@@ -918,6 +918,26 @@ record. The flag itself provides no identity verification. Review the
 `Authenticator` diagnostic and any remaining choice-label pipes before
 fielding.
 
+## Validate image regions and route on clicks
+
+`QuestionImageClick` stores an ordered list of coordinates. Supply a raster
+and its original coordinate dimensions. Each region has a name and a list of
+polygons. The region index is its position in the list, starting at zero.
+
+| Respondent task | Settings |
+| --- | --- |
+| Select any one of two regions | `required_region_groups=[[0, 1]], max_clicks=1` |
+| Hit both regions with two clicks | `required_region_groups=[[0], [1]], min_clicks=2, max_clicks=2` |
+| Record four positions anywhere | `min_clicks=4, max_clicks=4` |
+
+A click on an edge counts. Overlapping regions can both match the same click.
+Use `pick.region_hits(points)` to score a stored answer. To show a follow-up
+only after a hit in the first region, put it on the next page and use
+`survey.add_skip_rule("follow_up", "not (" + pick.region_condition(0) + ")")`.
+Coopr validates the private region definitions before accepting the page.
+Run `ep skills show edsl-surveys --reference references/image-regions.md`
+to save a survey and rehearse a hit, a miss and a retry.
+
 ## Assemble questions
 
 Construct questions before passing them to `Survey([...])`. Each question must have a unique name. See [Questions](/en/latest/questions) for choosing types; the survey controls how those questions work together.

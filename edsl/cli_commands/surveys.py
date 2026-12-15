@@ -1660,6 +1660,14 @@ def _answer_piping_guidance(survey):
         q.question_name for q in survey.questions
         if q.question_type == "budget" and getattr(q, "option_labels", None)
     ]
+    clicks = [
+        dict(question=q.question_name, min_clicks=q.min_clicks, max_clicks=q.max_clicks,
+             required_region_groups=q.required_region_groups)
+        for q in survey.questions if q.question_type == "image_click"
+    ]
+    if clicks:
+        guidance["image_click_questions"] = clicks
+        guidance["image_click_guide"] = "ep skills show edsl-surveys --reference references/image-regions.md"
     if budgets:
         guidance["labelled_budgets"] = budgets
         guidance["budget_label_guide"] = "ep skills show edsl-surveys --reference references/budget-labels.md"

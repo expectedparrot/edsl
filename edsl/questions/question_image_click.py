@@ -4,7 +4,7 @@ import base64
 import hashlib
 from typing import Annotated, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from .decorators import inject_exception
 from .exceptions import QuestionCreationValidationError
@@ -41,6 +41,18 @@ def _contains(vertices, point):
     return inside
 
 
+def image_region_hit(answer, polygons):
+    """Test one region in a saved survey rule without interpreting respondent text."""
+    if not isinstance(answer, list) or not answer:
+        return False
+    try:
+        points = TypeAdapter(list[ImagePoint]).validate_python(answer)
+        shapes = [[ImagePoint(x=x, y=y) for x, y in shape] for shape in polygons]
+    except (TypeError, ValueError):
+        return False
+    return any(_contains(shape, point) for shape in shapes for point in points)
+
+
 class ImageClickValidator(ResponseValidatorABC):
     required_params = []
     valid_examples = []
@@ -67,6 +79,7 @@ class QuestionImageClick(QuestionBase):
         include_comment: bool = True,
         answering_instructions: Optional[str] = None,
         question_presentation: Optional[str] = None,
+        required_region_groups: Optional[list[list[int]]] = None,
     ):
         from ..scenarios import FileStore
 
@@ -129,6 +142,19 @@ class QuestionImageClick(QuestionBase):
         self._max_clicks = max_clicks
         self._min_clicks = min_clicks
         self._regions = [region.model_dump() for region in parsed]
+        groups = [] if required_region_groups is None else required_region_groups
+        if not isinstance(groups, list) or any(
+            not isinstance(group, list)
+            or not group
+            or any(type(i) is not int or not 0 <= i < len(parsed) for i in group)
+            for group in groups
+        ):
+            raise QuestionCreationValidationError(
+                "Each required region group needs one or more valid zero-based region indices."
+            )
+        if groups:
+            self._required_region_groups = [list(group) for group in groups]
+            self._min_clicks = max(1, self._min_clicks)
         self.include_comment = include_comment
         self.answering_instructions = answering_instructions
         self.question_presentation = question_presentation
@@ -161,6 +187,25 @@ class QuestionImageClick(QuestionBase):
             extracted_text="",
         )
 
+    @property
+    def required_region_groups(self):
+        """Each group requires a hit in at least one of its regions."""
+        return [list(group) for group in getattr(self, "_required_region_groups", [])]
+
+    def region_condition(self, index: int) -> str:
+        """Build a rule testing one zero-based region on a submitted image click."""
+        if type(index) is not int or not 0 <= index < len(self._regions):
+            raise ValueError("Choose an existing region index.")
+        polygons = [
+            [(point["x"], point["y"]) for point in shape]
+            for shape in self._regions[index]["polygons"]
+        ]
+        name = self.question_name
+        return (
+            f"'{{{{ {name} is defined and {name}.answer is defined and "
+            f"({name}.answer | image_region_hit({polygons!r})) }}}}' == 'True'"
+        )
+
     def create_response_model(self):
         class ImageClickResponse(BaseModel):
             answer: list[ImagePoint] = Field(
@@ -168,6 +213,20 @@ class QuestionImageClick(QuestionBase):
             )
             comment: Optional[str] = None
             generated_tokens: Optional[str] = None
+
+            @field_validator("answer")
+            @classmethod
+            def validate_regions(cls, points):
+                if self.required_region_groups:
+                    hits = self.region_hits(points)
+                    if any(
+                        not any(hits[i] for i in group)
+                        for group in self.required_region_groups
+                    ):
+                        raise ValueError(
+                            "Check your selections on the image and try again."
+                        )
+                return points
 
         return ImageClickResponse
 
@@ -185,6 +244,16 @@ class QuestionImageClick(QuestionBase):
         ]
 
     def _simulate_answer(self, human_readable=False):
+        if self.required_region_groups:
+            points = []
+            for group in self.required_region_groups:
+                hits = self.region_hits(points)
+                if not any(hits[index] for index in group):
+                    # The first vertex is on the boundary of a required region.
+                    points.append(dict(self._regions[group[0]]["polygons"][0][0]))
+            while len(points) < self.min_clicks:
+                points.append(dict(points[-1]))
+            return {"answer": self.response_model(answer=points).model_dump()["answer"]}
         return {
             "answer": [
                 {"x": self._image_width / 2, "y": self._image_height / 2}
@@ -193,6 +262,8 @@ class QuestionImageClick(QuestionBase):
         }
 
     def _markdown_answer(self, view):
+        if self._min_clicks == self._max_clicks and self._min_clicks > 1:
+            return f"Select exactly {self._max_clicks} positions on the image."
         return f"Select up to {self._max_clicks} positions on the image."
 
     @property

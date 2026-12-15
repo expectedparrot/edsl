@@ -1,0 +1,59 @@
+# Branch on a heat map click
+
+Ask a respondent to click the left or right half of an image. Reject clicks
+outside both boxes and ask a follow-up only for the left box. Keep the boxes
+private on the respondent page. Region numbers start at zero and follow
+the order in the question, even when the display names repeat.
+
+## Create and rehearse
+
+This small fixture uses the built-in example raster. Replace it with a
+`FileStore` for your study and specify the coordinate system used to draw
+the polygons. Use the image's top left as the origin. The browser scales
+the coordinates back to those dimensions.
+
+```python
+from edsl import QuestionImageClick, QuestionFreeText, Survey
+from pydantic import ValidationError
+
+def box(x):
+    return {"name": f"box_{x}", "polygons": [[
+        {"x": x, "y": 10}, {"x": x + 30, "y": 10},
+        {"x": x + 30, "y": 90}, {"x": x, "y": 90},
+    ]]}
+
+pick = QuestionImageClick(
+    "pick", "Choose a side.", QuestionImageClick.example().stimulus_file(),
+    image_width=100, image_height=100, max_clicks=1,
+    regions=[box(10), box(60)], required_region_groups=[[0, 1]],
+)
+survey = Survey([
+    pick,
+    QuestionFreeText(question_name="left", question_text="What caught your eye on the left?"),
+    QuestionFreeText(question_name="finish", question_text="Any other comments?"),
+])
+survey.add_skip_rule("left", "not (" + pick.region_condition(0) + ")")
+survey.git.save("sides.ep", sync_coop=False)
+saved = Survey.git.load("sides.ep", sync_coop=False)
+for x, target in [(10, "left"), (32.5, "left"), (75, "finish")]:
+    points = [{"x": x, "y": 50}]
+    saved["pick"].response_model(answer=points)
+    assert saved.next_question_with_instructions("pick", {"pick": points}).question_name == target
+try:
+    saved["pick"].response_model(answer=[{"x": 50, "y": 50}])
+except ValidationError:
+    pass
+else:
+    raise AssertionError("The gap should fail validation")
+```
+
+Run `ep surveys show sides.ep`. Inspect `data.image_click_questions`.
+Use `required_region_groups=[[0], [1]]` and `max_clicks=2` to require
+hits in both regions. A point on a boundary counts, and one point can
+belong to overlapping regions. Use `min_clicks=2` if you also require
+two clicks. The answer preserves the order of the coordinates.
+`saved["pick"].region_hits(points)` returns a Boolean for each region.
+
+For Qualtrics imports, check the source raster version, region order,
+click limits and saved predicates. Rehearse clicks inside each region
+and in the gaps. Inspect missing region references in the report.

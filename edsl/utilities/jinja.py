@@ -78,7 +78,14 @@ def answer_sum(values):
         return result.rstrip("0").rstrip(".") if "." in result else result
 
 
+def image_region_hit(answer, polygons):
+    from ..questions.question_image_click import image_region_hit as hit
+
+    return hit(answer, polygons)
+
+
 _TEXT_FILTERS = {
+    "image_region_hit": image_region_hit,
     "verbatim": verbatim,
     "write_in_text": write_in_text,
     "selected_choice": selected_choice,

@@ -43,7 +43,7 @@ from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order,
 from .matrix_entries import bind_entries, entry_choices, entry_visibility
 from .display_graphics import graphic_message
 from .treatment_prompts import treatment_prompts, bind_treatment_prompts, fixed_sheet
-from .heat_maps import heat_map
+from .heat_maps import heat_map, region_index
 from .hot_spots import hot_spot
 from .loops import LOOP_PROMPTS, compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
 from .logic import (
@@ -2259,6 +2259,17 @@ class _Compiler:
         # decision is reached. Use only the answer from its latest placement.
         local = self.branch_answers.get(qid) if flow_branch and previous is None else None
         branch_answer = local[1] if local and local[0] == self.referenced[qid] else None
+        if raw.get("QuestionType") == "HeatMap":
+            source = previous or branch_answer
+            if (not source or self.scripted or self.question_placements[qid] != 1
+                    or not (flow_branch or any(
+                        b.id in preceding and qid in rows and qid not in issues
+                        for b, _, _, rows, issues, _ in self.occurrences
+                    ))
+                    or len(source[1]) != 1 or source[1][0].question_type != "image_click"):
+                return None
+            index = region_index(test, qid, len(raw.get("Regions", [])))
+            return source[1][0].region_condition(index) if index is not None else None
         if flow_branch and self.numeric_row_locator(test):
             # A directly preceding block of the current branch can be
             # repeated elsewhere. Only this visit supplies its answer.
@@ -6600,6 +6611,17 @@ class _Compiler:
             # A page break establishes that the answer has been submitted.
             # Same-page reactions require a separate Humanize condition.
             source = test.get("QuestionID")
+            if self.raw.get(source, {}).get("QuestionType") == "HeatMap" and source in rows:
+                if not ordered_page or source in page_answers or source in eligibility:
+                    return None
+                if source not in entry_visits:
+                    return None
+                skip, (_, items) = entry_visits[source]
+                index = region_index(test, source, len(self.raw[source].get("Regions", [])))
+                if index is None:
+                    return None
+                match = items[0].region_condition(index)
+                return f"(not ({skip}) and ({match}))" if skip else match
             if row_block is not None and source in rows and local_visibility.get(source):
                 # An edit can hide an earlier question while its saved
                 # answer is still present. Keep its own visibility guard.
@@ -7212,6 +7234,7 @@ class _Compiler:
                 ordered_page and not (page_test or display_unknown)
                 and (
                     raw.get("QuestionType") == "TE" and len(items) == 1
+                    or raw.get("QuestionType") == "HeatMap" and len(items) == 1 and unique_for_visit
                     or raw.get("QuestionType") in ("Slider", "CS") and unique_for_visit
                 )
             ):
@@ -7593,7 +7616,7 @@ class _Compiler:
                     (
                         len(items) == 1 and items[0].question_type in (
                             "checkbox", "multiple_choice", "linear_scale", "free_text", "numerical",
-                            "group_rank", "multiple_choice_with_other",
+                            "group_rank", "multiple_choice_with_other", "image_click",
                         )
                         or self.raw[qid].get("QuestionType") in ("Slider", "CS")
                         and items and all(item.question_type == "numerical" for item in items)

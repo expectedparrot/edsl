@@ -431,6 +431,15 @@ A fire-and-forget service with an explicit empty response map has no field
 outputs. Importing its surrounding survey never calls the service.
 
 Suppose only eligible participants draw a version from 1 through 2.
+A Heat Map can require all configured clicks or a hit in any or every
+listed region. The importer maps a single `ClickedIn` clause with a
+consistent And or Or join. A reference to a missing region or a mixed
+expression needs review. For a branch or display rule, submit the image
+before evaluating the next page. Check both sides of each boundary.
+Run `ep skills show edsl-surveys --reference references/image-regions.md`
+for a working example. Coopr checks the original polygons on submission
+and uses a generic retry message. Review custom validation wording separately.
+
 For an `ENDOFBLOCK` exit before a shuffle, inspect the skip rules on the
 remaining questions. A compiled exit can have a null destination because
 the next page depends on the draw. For a conditional message, check that

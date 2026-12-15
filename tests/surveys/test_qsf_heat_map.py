@@ -107,7 +107,9 @@ def test_styled_map_prompt_uses_scoped_css_and_native_readable_text():
     data, raw = instrument()
     block = data["SurveyElements"][2]["Payload"][0]["BlockElements"]
     block[:] = [e for e in block if e.get("QuestionID") != "QID3"]
-    data["SurveyElements"] = [e for e in data["SurveyElements"] if e.get("PrimaryAttribute") != "QID3"]
+    data["SurveyElements"] = [
+        e for e in data["SurveyElements"] if e.get("PrimaryAttribute") != "QID3"
+    ]
     raw["QuestionText"] = (
         '<p><span lang="sv" style="font-size:19px; mso-ansi-language:SV">'
         "<strong>Välkommen!</strong></span> välj en plats.</p>"
@@ -149,3 +151,174 @@ def test_unmapped_prompt_behavior_keeps_review_diagnostic(fragment):
         d.feature == "HeatMap" and d.source_id == "QID4" for d in report.diagnostics
     )
     assert "Location" not in report.survey.question_names
+
+
+def click_test(index, **attrs):
+    locator = f"q://QID4/Region/{index}"
+    return dict(
+        LogicType="Question",
+        Type="Expression",
+        Operator="ClickedIn",
+        QuestionID="QID4",
+        ChoiceLocator=locator,
+        LeftOperand=locator,
+        QuestionIDFromLocator="QID4",
+        **attrs,
+    )
+
+
+def validated_map(join):
+    data, raw = instrument()
+    raw["Regions"].append(
+        {
+            "Type": "Polygon",
+            "Description": "Other",
+            "Shapes": [[{"X": 25, "Y": 0}, {"X": 35, "Y": 0}, {"X": 25, "Y": 10}]],
+        }
+    )
+    raw["Clicks"] = 2
+    raw["Choices"]["2"] = {"Display": "X,Y"}
+    clause = {"Type": "If", "0": click_test(0), "1": click_test(1, Conjuction=join)}
+    raw["Validation"]["Settings"].update(
+        Type="CustomValidation",
+        CustomValidation={"Logic": {"Type": "BooleanExpression", "0": clause}},
+    )
+    return data, raw, clause
+
+
+@pytest.mark.parametrize("join", ["And", "Or"])
+def test_region_requirements_keep_their_boolean_meaning(join):
+    from pydantic import ValidationError
+
+    data, raw, _ = validated_map(join)
+    raw["QuestionText"] = (
+        '<font color="#000000"><span style="font-size: 16px;">&nbsp;</span></font>'
+    )
+    files = {"IM_map": QuestionImageClick.example().stimulus_file()}
+    report = import_qsf(data, graphics=files)
+    item = Survey.from_dict(report.survey.to_dict())["Location"]
+    assert item.required_region_groups == ([[0], [1]] if join == "And" else [[0, 1]])
+    left, right = {"x": 0, "y": 0}, {"x": 26.25, "y": 2}
+    for points, allowed in [
+        ([], False),
+        ([{"x": 38, "y": 42}], False),
+        ([left], join == "Or"),
+        ([right], join == "Or"),
+        ([left, left], join == "Or"),
+        ([right, left], True),
+        ([left, right, left], False),
+    ]:
+        if allowed:
+            assert item.response_model(answer=points).model_dump()["answer"] == points
+        else:
+            with pytest.raises(ValidationError):
+                item.response_model(answer=points)
+
+
+@pytest.mark.parametrize(
+    "case", ["unknown", "foreign", "missing", "conflicting", "mixed", "loop", "extra"]
+)
+def test_bad_region_logic_stays_under_review(case):
+    data, raw, clause = validated_map("And")
+    if case == "unknown":
+        clause["0"] = click_test(2)
+    elif case == "foreign":
+        clause["0"]["QuestionIDFromLocator"] = "QID1"
+    elif case == "missing":
+        clause["1"].pop("Conjuction")
+    elif case == "conflicting":
+        clause["1"]["Conjunction"] = "Or"
+    elif case == "mixed":
+        clause["2"] = click_test(0, Conjunction="Or")
+    elif case == "loop":
+        clause["0"]["QuestionIsInLoop"] = "yes"
+    else:
+        raw["Validation"]["Settings"]["CustomValidation"]["Logic"]["1"] = deepcopy(
+            clause
+        )
+    report = import_qsf(
+        data, graphics={"IM_map": QuestionImageClick.example().stimulus_file()}
+    )
+    assert "Location" not in report.survey.question_names
+    assert any(d.feature == "HeatMap" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize(
+    "placement", ["branch", "display", "local", "same_page", "missing"]
+)
+def test_region_gates_only_use_a_submitted_answer(placement):
+    from tests.surveys.test_qsf_native_randomization import instrument as build
+
+    data = build([["4"], ["detail"], ["end"]])
+    items = data["SurveyElements"]
+    items[0]["Payload"] = instrument()[1]
+    logic = {
+        "Type": "BooleanExpression",
+        "0": {
+            "Type": "If",
+            "0": click_test(8 if placement == "missing" else 0),
+        },
+    }
+    flow = items[-1]["Payload"]["Flow"]
+    if placement in ("branch", "missing"):
+        flow[1] = {
+            "Type": "Branch",
+            "FlowID": "gate",
+            "BranchLogic": logic,
+            "Flow": [flow[1]],
+        }
+    else:
+        items[1]["Payload"]["DisplayLogic"] = logic
+        if placement in ("local", "same_page"):
+            first, second, _ = items[-2]["Payload"]
+            if placement == "local":
+                first["BlockElements"].append({"Type": "Page Break"})
+            first["BlockElements"].extend(second["BlockElements"])
+            flow.pop(1)
+    report = import_qsf(
+        data, graphics={"IM_map": QuestionImageClick.example().stimulus_file()}
+    )
+    unresolved = [
+        d.feature
+        for d in report.diagnostics
+        if d.feature in ("BranchLogic", "DisplayLogic")
+    ]
+    if placement in ("missing", "same_page"):
+        assert unresolved
+        return
+    assert not unresolved
+    stored = Survey.from_dict(report.survey.to_dict())
+    for points, expected in [
+        ([], "end"),
+        ([{"x": 4, "y": 1}], "detail"),
+        ([{"x": 26, "y": 1}], "end"),
+    ]:
+        assert (
+            stored.next_question_with_instructions(
+                "Location", {"Location": points}
+            ).question_name
+            == expected
+        )
+
+
+@pytest.mark.parametrize("force, minimum", [("ON", 2), ("OFF", 0)])
+def test_multiple_click_slots_keep_required_count_and_ignore_inactive_regions(
+    force, minimum
+):
+    from pydantic import ValidationError
+
+    data, raw, _ = validated_map("And")
+    raw["Validation"]["Settings"].update(Type="None", ForceResponse=force)
+    report = import_qsf(
+        data, graphics={"IM_map": QuestionImageClick.example().stimulus_file()}
+    )
+    question = Survey.from_dict(report.survey.to_dict())["Location"]
+    assert question.required_region_groups == []
+    assert question.min_clicks == minimum
+    for n in range(4):
+        points = [{"x": 30, "y": 40}] * n
+        if minimum <= n <= 2:
+            assert len(question.response_model(answer=points).answer) == n
+        else:
+            with pytest.raises(ValidationError):
+                question.response_model(answer=points)

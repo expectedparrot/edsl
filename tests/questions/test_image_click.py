@@ -113,3 +113,31 @@ def test_hashing_keeps_the_complete_raster_and_distinguishes_matching_prefixes()
     assert hash(first) != hash(second)
     assert first.stimulus_file().base64_string == encoded
     assert first.render({}).stimulus_file().base64_string == encoded
+
+
+def test_overlap_satisfies_both_groups_and_invalid_indices_fail():
+    from edsl.questions.exceptions import QuestionCreationValidationError
+
+    corner = [{"x": 0, "y": 0}, {"x": 4, "y": 0}, {"x": 0, "y": 4}]
+    region = {"name": "repeated", "polygons": [corner]}
+
+    def question(groups):
+        return QuestionImageClick(
+            "spot",
+            "Choose a point.",
+            QuestionImageClick.example().stimulus_file(),
+            10,
+            10,
+            regions=[region, region],
+            required_region_groups=groups,
+        )
+
+    saved = Survey.from_dict(Survey([question([[0], [1]])]).to_dict())["spot"]
+    assert saved.response_model(answer=[{"x": 2, "y": 2}]).answer[0].x == 2
+    assert saved.region_hits([{"x": 2, "y": 2}]) == [True, True]
+    for groups in ([[]], [[True]], [[-1]], [[2]], ["0"], [1], "all"):
+        with pytest.raises(QuestionCreationValidationError):
+            question(groups)
+    for index in (True, -1, 2):
+        with pytest.raises(ValueError):
+            saved.region_condition(index)
