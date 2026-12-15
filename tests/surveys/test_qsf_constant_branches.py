@@ -644,3 +644,98 @@ def test_in_page_followup_rechecks_message_visibility_before_submission(operator
         assert ("follow" in page["question_names"]) == (seen == (operator == "Displayed"))
     logic["0"]["0"]["QuestionIDFromLocator"] = "QIDother"
     assert any(d.feature == "DisplayLogic" for d in import_qsf(data).diagnostics)
+
+
+def future_gate():
+    data, group = _inactive_gate()
+    elements = data["SurveyElements"]
+    future = deepcopy(elements[1])
+    future["PrimaryAttribute"] = future["Payload"]["QuestionID"] = "QID99"
+    future["Payload"]["DataExportTag"] = "plan"
+    elements.append(future)
+    elements[2]["Payload"][1]["BlockElements"].append({"Type": "Question", "QuestionID": "QID99"})
+    return data, group
+
+
+@pytest.mark.parametrize("operator", ["Selected", "Displayed"])
+def test_later_question_cannot_trigger_early_stop_or_hide_a_live_disjunct(operator):
+    data, group = future_gate()
+    if operator == "Displayed":
+        group["0"] = displayed("QID99")
+    group["1"] = dict(
+        displayed("QID1", "Selected"), Conjunction="Or",
+        ChoiceLocator="q://QID1/SelectableChoice/3", LeftOperand="q://QID1/SelectableChoice/3",
+    )
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert original == data
+    assert report.inactive_branch_sources == [dict(
+        flow_id="FL_gate", qid="QID99", operator=operator,
+        definition_present=True, reason="before_first_placement",
+    )]
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert "plan" in survey.question_names
+    for answer, next_name in [("Oui", "feedback"), ("Non", report.flow_endings[0]["question"])]:
+        session = survey.start_session()
+        session.answer("consent", answer)
+        session.forward()
+        assert session.current_name == next_name
+
+
+@pytest.mark.parametrize("case", [
+    "duplicate", "negative", "script", "locator", "choice", "earlier", "missing",
+    "reference", "default", "shuffled", "opaque_sibling", "dynamic", "earlier_draw",
+])
+def test_before_first_placement_requires_unambiguous_order_and_source(case):
+    data, group = future_gate()
+    elements = data["SurveyElements"]
+    flow = elements[3]["Payload"]["Flow"]
+    question = elements[-1]["Payload"]
+    if case == "duplicate":
+        flow[0]["FlowID"] = flow[1]["FlowID"]
+    elif case == "negative":
+        group["0"]["Operator"] = "NotSelected"
+    elif case == "script":
+        question["QuestionJS"] = "custom()"
+    elif case == "locator":
+        group["0"]["QuestionIDFromLocator"] = "QID2"
+    elif case == "choice":
+        question["Choices"].pop("3")
+    elif case == "earlier":
+        flow.insert(0, dict(flow[-1], FlowID="FL_early"))
+    elif case == "missing":
+        flow.insert(0, dict(Type="Block", ID="BL_unknown", FlowID="FL_early"))
+    elif case == "reference":
+        flow.insert(0, dict(Type="ReferenceSurvey", FlowID="FL_early"))
+    elif case == "default":
+        question["DefaultChoices"] = {"3": True}
+    elif case == "dynamic":
+        question["DynamicChoices"] = {"Type": "Dynamic"}
+    else:
+        draw = dict(Type="BlockRandomizer", FlowID="FL_draw", SubSet=2, EvenPresentation=False)
+        if case == "shuffled":
+            flow[1:] = [dict(draw, Flow=flow[1:])]
+        elif case == "earlier_draw":
+            flow.insert(0, dict(draw, Flow=[dict(flow[-1], FlowID="FL_early"), flow.pop(0)]))
+        else:
+            flow[1] = dict(draw, Flow=[flow[1], dict(Type="ReferenceSurvey", FlowID="FL_ext")])
+    report = import_qsf(data)
+    assert not any(r.get("reason") == "before_first_placement" for r in report.inactive_branch_sources)
+
+
+def test_later_external_step_does_not_supply_an_earlier_answer():
+    data, _ = future_gate()
+    flow = data["SurveyElements"][3]["Payload"]["Flow"]
+    flow.insert(2, dict(Type="WebService", FlowID="FL_service"))
+    report = import_qsf(data)
+    assert report.inactive_branch_sources[0]["reason"] == "before_first_placement"
+    assert any(d.feature == "WebService" for d in report.diagnostics)
+
+
+def test_empty_predicate_still_needs_review_when_it_controls_a_stop():
+    data, _ = future_gate()
+    flow = data["SurveyElements"][3]["Payload"]["Flow"]
+    flow[1]["BranchLogic"] = {"Type": "BooleanExpression"}
+    report = import_qsf(data)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+    assert not any(a.get("kind") == "empty_branch" for a in report.assignments)

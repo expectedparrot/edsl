@@ -262,6 +262,53 @@ def _closed_question_inventory(source):
     return True
 
 
+def _question_order_bounds(source, blocks):
+    """Earliest possible question positions and comparable branch positions.
+
+    Use source order, including untranslated branches and every alternative.
+    Collapse each entire randomizer to one position so sibling order never
+    proves absence. An opaque step invalidates comparisons from there on.
+    """
+    first, branches = {}, {}
+    root = source.flow.raw
+    if not root or len(blocks) != sum(b.type != "trash" for b in source.blocks):
+        return first, branches
+    position = 0
+    unknown = None
+    seen = set()
+    pending = [(root, False)]
+    while pending:
+        step, in_draw = pending.pop()
+        if not in_draw:
+            position += 1
+        kind = step.get("Type")
+        key = step.get("FlowID")
+        if kind in ("Block", "Standard"):
+            block = blocks.get(step.get("ID"))
+            if not block or block.raw.get("ReferencedBlockID"):
+                unknown = unknown or position
+            else:
+                for element in block.elements:
+                    if element.kind == "question":
+                        first.setdefault(element.question_id, position)
+                    elif element.kind != "page_break":
+                        unknown = unknown or position
+        elif kind == "Branch":
+            if key and key not in seen and unknown is None:
+                branches[key] = position
+        elif kind not in ("Root", "Group", "BlockRandomizer", "EmbeddedData", "EndSurvey"):
+            unknown = unknown or position
+        if key in seen:
+            branches.pop(key, None)
+        seen.add(key)
+        pending.extend(
+            (child, in_draw or kind == "BlockRandomizer")
+            for child in reversed(step.get("Flow") or [])
+        )
+    # An opaque sibling in the same draw might have run first.
+    return first, {k: p for k, p in branches.items() if p != unknown}
+
+
 def _block_placements(source):
     # Keep branches and randomizer arms, even if their logic needs review.
     # Standalone archive imports have a synthetic root with no raw flow.
@@ -1035,6 +1082,9 @@ class _Compiler:
         self.inactive_choices = []
         self.inactive_regions = []
         self.closed_inventory = not self.scripted and _closed_question_inventory(parsed)
+        self.first_positions, self.branch_positions = (
+            _question_order_bounds(parsed, self.blocks) if not self.scripted else ({}, {})
+        )
         self.surplus_regions = (
             surplus_region_tests(parsed.flow, self.raw)
             if self.closed_inventory and any(q.get("QuestionType") == "HeatMap" for q in self.raw.values())
@@ -2205,16 +2255,36 @@ class _Compiler:
             return choice
         return None
 
+    def before_first_placement(self, branch_id, test, qid):
+        position = self.branch_positions.get(branch_id)
+        if (
+            not qid or qid in self.duplicate_qids or qid not in self.raw
+            or position is None or self.first_positions.get(qid, 0) <= position
+        ):
+            return False
+        raw = self.raw[qid]
+        if test["Operator"] == "Displayed":
+            return test["ChoiceLocator"] == f"q://{qid}/DisplayableQuestion/1"
+        choices = raw.get("Choices")
+        return (
+            raw.get("QuestionType") == "MC" and isinstance(choices, dict)
+            and test["ChoiceLocator"].rsplit("/", 1)[1] in choices
+            and not any(raw.get(k) for k in ("DynamicChoices", "DynamicChoicesData", "DefaultChoices"))
+        )
+
     def branch_condition(self, logic, *, preceding=(), branch_id=None):
         inactive = set()
         absent = set()
         regions = set()
+        later = set()
 
         def compile_test(test):
-            # Check the entire source flow, including later blocks and every
-            # randomizer arm. A failed conversion is never evidence of absence.
+            # Never infer absence from a missing native answer in a draft.
+            qid = inactive_question_test(test) if branch_id else None
+            if self.before_first_placement(branch_id, test, qid):
+                later.add((qid, test["Operator"]))
+                return "False"
             if branch_id and self.closed_inventory:
-                qid = inactive_question_test(test)
                 if qid and not self.question_placements[qid]:
                     inactive.add((qid, test["Operator"]))
                     return "False"
@@ -2245,6 +2315,11 @@ class _Compiler:
                 self.inactive_regions.append(dict(flow_id=branch_id, qid=qid, region_index=index))
             for qid, cid in sorted(absent):
                 self.inactive_choices.append(dict(flow_id=branch_id, qid=qid, choice_id=cid))
+            for qid, operator in sorted(later):
+                self.inactive_branch_sources.append(dict(
+                    flow_id=branch_id, qid=qid, operator=operator,
+                    definition_present=True, reason="before_first_placement",
+                ))
             for qid, operator in sorted(inactive):
                 self.inactive_branch_sources.append(dict(
                     flow_id=branch_id, qid=qid, operator=operator,
@@ -3422,6 +3497,17 @@ class _Compiler:
         return answer + " < " + seconds
 
     def visit_branch(self, node, guard, uncertain, position_test=None, *, exit_fields=None):
+        # A root branch with no actions cannot change the path. A branch
+        # inside a draw can still affect which alternatives are eligible.
+        if (
+            not node.children and node.raw.get("Flow") in (None, [])
+            and node.branch_logic and not uncertain and not self.scripted
+            and not _uses_quota(node.branch_logic)
+            and not node.raw.keys() - {"Type", "FlowID", "Description", "BranchLogic", "Flow"}
+            and any(node is child for child in self.source.flow.children)
+        ):
+            self.assignments.append(dict(kind="empty_branch", flow_id=node.id))
+            return
         if position_test:
             expr = position_test
         elif self.quotas and not uncertain and _uses_quota(node.branch_logic):

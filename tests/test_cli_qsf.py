@@ -1380,3 +1380,20 @@ def test_cli_shows_starting_groups_and_card_details(tmp_path):
     assert info["ranked_write_ins"]["consent"] == {"Blue": "optional", "Other:": "required"}
     assert info["initial_groups"]["consent"] == {"A": ["Blue"], "B": ["Red"]}
     assert info["group_rank_guide"].endswith("references/group-rank.md")
+
+
+def test_cli_distinguishes_empty_actions_from_a_question_on_a_later_page(source, tmp_path):
+    from tests.surveys.test_qsf_constant_branches import future_gate
+
+    data, _ = future_gate()
+    data["SurveyElements"][3]["Payload"]["Flow"].insert(0, dict(
+        Type="Branch", FlowID="FL_empty", BranchLogic={"Type": "BooleanExpression"},
+    ))
+    source.write_text(json.dumps(data))
+    result, envelope = invoke(source, tmp_path / "plan.ep")
+    assert result.exit_code == 0, result.output
+    assert envelope["data"]["empty_branches"] == ["FL_empty"]
+    assert envelope["data"]["inactive_branch_sources"] == [dict(
+        flow_id="FL_gate", qid="QID99", definition_present=True,
+        operator="Selected", reason="before_first_placement",
+    )]

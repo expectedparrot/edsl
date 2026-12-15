@@ -148,6 +148,10 @@ def import_qsf_command(
     Inspect data.excluded_question_placements for questions hidden by
     Advanced block randomization. Check always_hidden before assuming
     the same question cannot be shown elsewhere in the survey.
+    In data.inactive_branch_sources, reason=before_first_placement marks a
+    positive test that runs before its source can be shown. Check the flow
+    order and any other conditions. Inspect data.empty_branches for root
+    branches with no actions.
     In data.inactive_display_sources, reason=unplaced means a positive
     test refers to a defined question outside the live survey flow.
     Check data.missing_library_blocks for placed references without local
@@ -297,6 +301,8 @@ def import_qsf_command(
         },
         "diagnostic_count": diagnostic_count,
         "requires_review": review_required,
+        "inactive_branch_sources": report.inactive_branch_sources,
+        "empty_branches": [a["flow_id"] for a in report.assignments if a.get("kind") == "empty_branch"],
         "inactive_display_sources": report.inactive_display_sources,
         "inactive_quotas": report.inactive_quotas,
         "excluded_question_placements": report.excluded_question_placements,
@@ -670,6 +676,7 @@ def import_qsf_command(
         "flow_endings": report.flow_endings,
         "inactive_branch_sources": report.inactive_branch_sources,
         "quotas": report.quotas,
+        "empty_branches": summary["empty_branches"],
         "browser_metadata": report.browser_metadata,
         "questions": report.questions,
         "side_by_side": report.side_by_side,

@@ -220,6 +220,21 @@ operator and whether the export still includes a definition. Check that
 the missing placement was intentional. Negative tests, conflicting IDs,
 loop references and incomplete block inventories still require review.
 
+For a fresh response, a positive choice selection or question display
+test can also run before its first possible source page. The CLI marks
+these terms in `data.inactive_branch_sources` with
+`reason="before_first_placement"`. For example, if a branch checks
+“consent is No OR plan is Basic” before the plan question, only the
+consent answer can trigger it. The plan question stays in its original
+position. Check both consent answers and any early exit. A shuffled group
+has no guaranteed internal order for this check. An earlier reference to
+an external survey or missing block prevents the inference.
+
+Inspect `data.empty_branches` for top-level branches with no actions.
+A branch containing a stop still has an action even when its condition
+is blank. A branch inside a draw may affect eligibility. Both require
+their own routing checks.
+
 For a supported ending with a `Screened` or `QuotaMet` response flag,
 `report.flow_endings` identifies the hidden compute question and its
 `response_flag`. The question records that value only when the exit is
