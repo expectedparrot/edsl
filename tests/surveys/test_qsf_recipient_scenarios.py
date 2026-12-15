@@ -582,3 +582,25 @@ def test_numeric_contact_requires_a_live_unambiguous_declaration(variant):
     else:
         flow[0]["Options"]["unknown"] = True
     assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
+
+
+def test_panel_copy_uses_earlier_input_as_verbatim_text():
+    data, _, _ = source()
+    data["SurveyElements"][0]["Payload"]["QuestionText"] = "From ${e://Field/label}"
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    copy = {"Type": "EmbeddedData", "FlowID": "FL_alias", "EmbeddedData": [
+        {"Type": "Custom", "Field": "label", "Value": "${e://Field/site}"}
+    ]}
+    flow.insert(1, copy)
+    report = import_qsf(data)
+    saved = Survey.from_dict(report.survey.to_dict())
+    plan, = [a for a in report.assignments if a["kind"] == "recipient_copy"]
+    reader = plan["field_inputs"]["site"]
+    alias = plan["fields"]["label"]
+    for code in ("0012", "A {{ 7 + 7 }}", None):
+        field = saved[reader].answer_question_directly({"scenario": {"site": code}})
+        result = saved[alias].answer_question_directly({reader: field})
+        assert result["answer"] == (code or "")
+        assert saved["entry"].render({alias: result}).question_text.strip() == ("From " + (code or "")).strip()
+    flow[0], flow[1] = flow[1], flow[0]
+    assert not any(a["kind"] == "recipient_copy" for a in import_qsf(data).assignments)

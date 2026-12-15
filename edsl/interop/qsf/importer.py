@@ -3733,29 +3733,9 @@ class _Compiler:
         spellings = self.writer_spellings
         fallback_keys = self.recipient_answer_defaults(root_children, inputs, spellings)
 
-        # An incoming panel value and a later unconditional stamp are
-        # different versions. Only expose the first when both writes are
-        # accounted for and the replacement is a stand-alone literal.
-        if self.literal_writes:
-            declared = set()
-            read_before_write = set()
-            for child in root_children:
-                if child.type == "branch" and isinstance(child.branch_logic, dict):
-                    read_before_write.update(
-                        key for group in child.branch_logic.values() if isinstance(group, dict)
-                        for test in group.values()
-                        if isinstance(test, dict) and test.get("LogicType") == "EmbeddedField"
-                        and isinstance(key := test.get("LeftOperand"), str) and key in declared
-                    )
-                declared.update(recipient_inputs(child))
-                if not read_before_write or child.type != "embedded_data":
-                    continue
-                values = initial_literals(child)
-                if (values and len(values) == 1 and len(child.raw["EmbeddedData"]) == 1
-                        and self.supports_positioned_literal(child)):
-                    key = next(iter(values))
-                    if key in read_before_write and self.writers[key] == spellings[key.casefold()] == 2:
-                        fallback_keys.add(key)
+        panel_copies, replaced = self.ordered_panel_inputs(root_children, inputs)
+        inputs.update(key for _, key in panel_copies.values())
+        fallback_keys.update(replaced)
 
         def routed_inputs(node):
             return [
@@ -3987,6 +3967,14 @@ class _Compiler:
                 if not remaining:
                     continue
                 child = replace(child, raw={**child.raw, "EmbeddedData": remaining})
+            if id(child) in panel_copies:
+                values, source = panel_copies[id(child)]
+                if source in self.recipient_fields and source in self.fields:
+                    reader = self.fields[source][0]
+                    expressions = {next(iter(values)): reader + ".answer"}
+                    self.bind_positioned_literals(child, values, pipes=(expressions, {source: reader}, {}))
+                    self.assignments[-1].update(kind="recipient_copy", field_inputs={source: reader})
+                    continue
             if child.id in self.recipient_writes and self.bind_recipient_calculations(child):
                 continue
             values = defaults.get(index) or (
@@ -4024,6 +4012,42 @@ class _Compiler:
                 self.visit(child, root_writers=writers)
             if not self.scripted:
                 writers.subtract(recipient_inputs(child))
+
+    def ordered_panel_inputs(self, children, inputs):
+        """Find direct copies and branch reads before an unconditional replacement."""
+        copies, replaced = {}, set()
+        if not self.literal_writes:
+            return copies, replaced
+        declared = set()
+        read = set()
+        for node in children:
+            if node.type == "branch" and isinstance(node.branch_logic, dict):
+                read.update(
+                    key for group in node.branch_logic.values() if isinstance(group, dict)
+                    for test in group.values()
+                    if isinstance(test, dict) and test.get("LogicType") == "EmbeddedField"
+                    and isinstance(key := test.get("LeftOperand"), str) and key in declared
+                )
+            if node.type != "embedded_data":
+                continue
+            declared.update(recipient_inputs(node))
+            values = initial_literals(node, field_pipes=True)
+            if (not declared or not values or len(node.raw["EmbeddedData"]) != 1
+                    or not self.supports_positioned_literal(node)):
+                continue
+            key, value = next(iter(values.items()))
+            count = self.writer_spellings[key.casefold()]
+            ref = BRANCH_PIPE.fullmatch(value)
+            if ref and ref[2] in declared and key in inputs:
+                # Only a unique earlier input can supply the copied text.
+                source = ref[2]
+                if (source.isidentifier() and not source.startswith(("_", "Q_"))
+                        and self.writer_spellings[source.casefold()] == count == 1):
+                    copies[id(node)] = (values, source)
+            elif key in read and self.writers[key] == count == 2 and initial_literals(node):
+                # Keep the original panel value for the earlier decision.
+                replaced.add(key)
+        return copies, replaced
 
     def recipient_answer_defaults(self, children, inputs, spellings):
         """Recognize a declared scenario value filled in by an empty-field branch."""

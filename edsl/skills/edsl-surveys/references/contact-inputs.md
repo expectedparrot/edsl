@@ -1,5 +1,12 @@
 # Contact list fields in routing and prompts
 
+After QSF import, check `data.recipient_inputs` for the incoming column and
+`data.recipient_copies` for a second field that copies it. Attach the
+original column. Each copy reads the earlier computed answer. For example,
+try a panel ID of `0012` and confirm the displayed copy retains both zeros.
+Check an absent ID too. If a branch tests a panel value before a later
+literal replaces it, use the first answer for that branch.
+
 ## Build from a brief
 
 Ask everyone for feedback. East participants also describe the east office.

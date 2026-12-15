@@ -311,6 +311,7 @@ def import_qsf_command(
             if s.get("source_item") and report.survey[s["source_item"]].question_type in ("matrix", "checkbox_matrix")
         ],
         "deferred_jumps": [s for s in report.skips if s.get("after_check")],
+        "recipient_copies": [a for a in report.assignments if a.get("kind") == "recipient_copy"],
         "recipient_differences": [
             a for a in report.assignments if a.get("kind") == "recipient_difference_write"
         ],
