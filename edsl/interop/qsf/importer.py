@@ -972,7 +972,9 @@ class _Compiler:
         self.choice_logic_targets = set()
         if any(
             re.search(r"\$\{[qe]://", str(raw.get("Choices", "")))
-            or (raw.get("QuestionType") == "Matrix" and "${e://Field/" in str(raw.get("Answers", "")))
+            or (raw.get("QuestionType") == "Matrix" and re.search(
+                r"\$\{[qe]://", str(raw.get("Answers", ""))
+            ))
             for raw in raw_questions.values()
         ):
             for value in (parsed.flow.raw, *(b.raw for b in parsed.blocks), *raw_questions.values()):
@@ -2759,14 +2761,64 @@ class _Compiler:
             return None
         return qid, "ChoiceTextEntryValue", choice
 
-    def matrix_entry_rows(self, q, raw, submitted, prior_choice):
+    def matrix_entry_columns(self, q, raw, submitted):
+        """Use a field as a heading only when its own nonempty check shows it."""
+        answers = raw.get("Answers")
+        if (
+            q.type != "matrix_multi" or raw.get("Selector") != "Likert"
+            or raw.get("SubSelector") != "MultipleAnswer"
+            or not isinstance(answers, dict) or set(answers) != {c.id for c in q.scale}
+            or not submitted or q.id in self.choice_logic_targets
+            or any(raw.get(k) for k in (
+                "DefaultChoices", "AnswerRandomization", "DynamicAnswers", "DynamicChoices",
+                "ChoiceDisplayLogic", "SkipLogic", "QuestionJS",
+            ))
+        ):
+            return None
+        headings = {}
+        entries = []
+        fixed = 0
+        for choice in q.scale:
+            source = answers[choice.id]
+            if (
+                not isinstance(source, dict) or not re.fullmatch(r"[0-9]+", choice.id)
+                or source.get("TextEntry")
+            ):
+                return None
+            key = "column_" + choice.id
+            original = display(choice.text)
+            if not source.get("DisplayLogic"):
+                if not original or any(t in original for t in ("${", "{{", "$e{")):
+                    return None
+                fixed += 1
+                entries.append(repr(key))
+                headings[key] = original
+                continue
+            logic = source["DisplayLogic"]
+            if not isinstance(logic, dict) or not isinstance(logic.get("0"), dict):
+                return None
+            test = logic["0"].get("0")
+            if not isinstance(test, dict) or original != "${" + str(test.get("ChoiceLocator")) + "}":
+                return None
+            name = submitted.get(self.entry_presence_key(test))
+            if not isinstance(name, str) or self.text_entry_guards.get(name, True):
+                return None
+            if boolean_expression(logic, lambda t: "present" if t == test else None) != "present":
+                return None
+            entries.append(f"{key!r} if {text_answer_expression(name)} else none")
+            headings[key] = pipe_text(original, submitted)
+        # Always leave a usable grid, even if all optional fields were blank.
+        if fixed < 2 or fixed == len(entries):
+            return None
+        return "{{ [" + ", ".join(entries) + "] | reject('none') | list }}", headings
+
+    def matrix_entry_rows(self, q, raw, submitted, prior_choice, prior_cell=None):
         """Compile submitted text or selection predicates for both row selection and empty-page skips."""
         choices = raw.get("Choices")
         if (
             q.type != "matrix_single" or raw.get("Selector") != "Likert"
             or raw.get("SubSelector") != "SingleAnswer"
             or not isinstance(choices, dict)
-            or q.id in self.choice_logic_targets
             or not all(isinstance(c, dict) for c in choices.values())
             or not any(c.get("DisplayLogic") for c in choices.values())
             or set(choices) != {choice.id for choice in q.choices}
@@ -2796,7 +2848,15 @@ class _Compiler:
         if any("${" in str(c.text) for c in bound):
             return None
 
+        def cell_test(test, *, rule):
+            if prior_cell and test.get("Operator") in ("Selected", "NotSelected"):
+                return prior_cell(test, rule=rule)
+            return None
+
         def filled(test):
+            cell = cell_test(test, rule=False)
+            if cell:
+                return cell
             key = self.entry_presence_key(test)
             name = submitted.get(key)
             # Do not reuse a stale value after an earlier route changes.
@@ -2816,7 +2876,9 @@ class _Compiler:
             logic = definition.get("DisplayLogic")
             if logic:
                 condition = boolean_expression(logic, filled)
-                rule = boolean_expression(logic, lambda test: self.filled_entry(test, submitted, {}))
+                rule = boolean_expression(
+                    logic, lambda test: cell_test(test, rule=True) or self.filled_entry(test, submitted, {})
+                )
                 if not condition or not rule:
                     return None
                 rows["row_" + choice.id] = condition
@@ -7586,6 +7648,38 @@ class _Compiler:
         followup_page = set()
         followup_guard = None
 
+        # A filtered matrix stores stable row keys. Keep the row's original
+        # visibility test as well, so an old answer to a now hidden row
+        # cannot enable a follow-up after an edit.
+        matrix_rows = {}
+
+        def prior_matrix_cell(test, *, rule):
+            source = test.get("QuestionID")
+            if (
+                not ordered_page or source not in matrix_rows or source not in fixed_guards
+                or source in eligibility or source not in rows or not text_answers
+                or test.get("Type") != "Expression" or test.get("LogicType") != "Question"
+                or test.get("RightOperand") not in (None, "")
+                or not self.valid_entry_locator(test, source, test.get("ChoiceLocator"))
+            ):
+                return None
+            previous, (grid,) = rows[source]
+            cell = matrix_cell(test, previous, grid, self.raw[source], stable_rows=True)
+            if not cell or cell.row not in matrix_rows[source]:
+                return None
+            selected = test["Operator"] == "Selected"
+            if not rule:
+                return f"({matrix_rows[source][cell.row]}) and ({cell.template_test(selected=selected)})"
+            # Rule.evaluate quotes text values. Recompile presence using
+            # filled_entry, which compares them as Python literals.
+            logic = self.raw[source]["Choices"][cell.row[4:]]["DisplayLogic"]
+            visible = boolean_expression(logic, lambda t: self.filled_entry(t, text_answers, {}))
+            if not visible:
+                return None
+            expr = f"({visible}) and ({cell.expression(selected=selected)})"
+            skip = fixed_guards[source]
+            return f"(not ({skip}) and ({expr}))" if skip else expr
+
         def prior_matrix_choice(source):
             # A negative selection needs proof of a submitted page. A
             # skipped sibling arm cannot establish that a choice was declined.
@@ -7831,6 +7925,9 @@ class _Compiler:
                 if column:
                     skipped = exposure_skips.get(source)
                     return f"(not ({skipped}) and ({column}))" if skipped else column
+            cell = prior_matrix_cell(test, rule=True)
+            if cell:
+                return cell
             if ordered_page and test.get("Operator") == "NotEmpty":
                 # Reactive rules use page_selection instead of submitting.
                 filled = self.filled_entry(test, text_answers, page_text_answers)
@@ -8176,6 +8273,9 @@ class _Compiler:
             row_conditions, empty = self.matrix_entry_rows(
                 q, raw, submitted_answers,
                 prior_matrix_choice if fixed_within_block and row_block is None and not subset else None,
+                prior_matrix_cell if ordered_page and not reactive and not display_unknown and (
+                    submitted or not any(source in page_answers for source in matrix_rows)
+                ) else None,
             ) or (None, None)
             matrix_carry = slider_conditions = None
             if (
@@ -8252,6 +8352,11 @@ class _Compiler:
                     self.pending_in_page_conditions.append((qid, [item.question_name for item in rendered_items], page_test))
                 else:
                     self.report(qid, "DisplayLogic", "conditional question could not be imported")
+            if (
+                row_conditions and len(items) == 1 and items[0].question_type == "matrix"
+                and items[0].item_labels and not matrix_carry and not entry_rows
+            ):
+                matrix_rows[qid] = row_conditions
             if extends_followup and items:
                 self.display_page_breaks.remove(len(self.items))
                 self.display_page_breaks.add(len(self.items) + len(rendered_items))
@@ -9193,8 +9298,14 @@ class _Compiler:
         default_column = matrix_default(q, raw) if raw.get("DefaultChoices") else None
         stable_matrix_rows = bool(row_conditions)
         choice_labels = None
+        column_bank = None
         original_choices = q.choices
         if text_answers and ("${q://" in content or "$e{" in q.raw_text):
+            column_bank = self.matrix_entry_columns(q, raw, text_answers)
+            if column_bank:
+                q = replace(q, scale=[
+                    replace(choice, text="column_" + choice.id) for choice in q.scale
+                ])
             text = pipe_answer_sums(q.raw_text, text_answers) if "$e{" in q.raw_text else q.raw_text
             q = replace(q, raw_text=pipe_text(text, text_answers, prompt=True))
             # Field names remain stable when a slider or form expands into
@@ -9204,7 +9315,7 @@ class _Compiler:
             )
             keyed = (
                 q.type in ("single_choice", "multi_choice", "matrix_single")
-                and q.id not in self.choice_logic_targets
+                and (q.id not in self.choice_logic_targets or (q.type == "matrix_single" and row_conditions))
                 and (not raw.get("DefaultChoices") or default_column is not None)
                 and not any(raw.get(k) for k in (
                     "ChoiceDisplayLogic", "DynamicChoices",
@@ -9513,6 +9624,7 @@ class _Compiler:
                     notes,
                     message_css=self.message_css,
                     message_prompts=self.message_prompts,
+                    column_bank=column_bank,
                     stable_matrix_rows=stable_matrix_rows, row_conditions=row_conditions,
                     choice_labels=choice_labels,
                     option_content=option_content,

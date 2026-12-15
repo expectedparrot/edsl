@@ -158,7 +158,7 @@ def matrix(question, instruction, marker="○"):
     """Render the response grid, leaving piped axes unresolved."""
     rows = question.question_items
     choices = question.question_options
-    labels = question.option_labels
+    labels = getattr(question, "column_labels", None) or question.option_labels
     with_text = getattr(question, "items_with_text", ())
     if not isinstance(rows, list) or not isinstance(choices, list):
         parts = [

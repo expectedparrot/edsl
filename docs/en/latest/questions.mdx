@@ -202,6 +202,14 @@ q = QuestionCheckboxMatrix(
 
 The answer maps each row label to a list, for example `{"Monday": ["Exercise", "Reading"], "Tuesday": [], "Wednesday": ["Cooking"]}`. The bounds apply independently to every row. By default, every declared row must be present and all selections must be declared options.
 
+For columns named by earlier text answers, give each column a stable
+text key. Set `column_labels` to a dictionary mapping those keys to the
+display text, using `verbatim` for participant input. A template in
+`question_options` can choose which keys appear on the current path.
+Only served keys can be submitted. Identical headings can have different
+answers. Use `ep skills show edsl-surveys --reference references/conditional-matrix-rows.md`
+for a worked example.
+
 An exclusive option must be the only selection in its row. It satisfies
 the row minimum by itself. Choosing `None` for Monday still allows
 Exercise and Cooking on Tuesday. An empty list records no selection,

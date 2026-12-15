@@ -7,5 +7,5 @@ Rows:
 
 Options (select all that apply):
 {% for option in question_options %}
-- {{ option }}{% if option in option_labels %}: {{ option_labels[option] }}{% endif %}
+- {{ option }}{% if column_labels %}: {{ column_labels[option] }}{% elif option in option_labels %}: {{ option_labels[option] }}{% endif %}
 {% endfor %}

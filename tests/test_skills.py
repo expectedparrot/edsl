@@ -1301,9 +1301,10 @@ def test_conditional_recipes_run_and_reopen(tmp_path, recipe, package):
     result = runner.invoke(app, command.split()[1:])
     assert result.exit_code == 0, result.output
     guide = json.loads(result.output)["data"]["files"][0]["content"]
-    build, rehearse = re.findall(r"```python\n(.*?)\n```", guide, re.S)
+    scripts = re.findall(r"```python\n(.*?)\n```", guide, re.S)
+    assert len(scripts) == (3 if recipe == "conditional-matrix-rows" else 2)
     with runner.isolated_filesystem(temp_dir=tmp_path):
-        for code in (build, rehearse):
+        for code in scripts:
             Path("people.py").write_text(code)
             runpy.run_path("people.py")
         result = runner.invoke(app, ["surveys", "show", package])

@@ -118,6 +118,21 @@ def create_checkbox_matrix_response(
     return CheckboxMatrixResponse
 
 
+def resolve_column_bank(data):
+    """Restrict labels, exclusivity and selection limits to the served axis."""
+    keys = data.get("question_options")
+    labels = data.get("column_labels")
+    if not labels or not isinstance(keys, list):
+        return
+    if not keys or any(key not in labels for key in keys):
+        raise QuestionCreationValidationError("Expected nonempty, labeled checkbox matrix columns.")
+    data["column_labels"] = {key: labels[key] for key in keys}
+    if data.get("exclusive_options"):
+        data["exclusive_options"] = [key for key in data["exclusive_options"] if key in keys]
+    if data.get("max_selections") is not None:
+        data["max_selections"] = min(data["max_selections"], len(keys))
+
+
 class QuestionCheckboxMatrix(QuestionBase):
     """A checkbox grid with fixed row labels and multiple selections per row.
 
@@ -162,7 +177,7 @@ class QuestionCheckboxMatrix(QuestionBase):
         question_name: str,
         question_text: str,
         question_items: List[str],
-        question_options: List[Union[int, str, float]],
+        question_options: Union[List[Union[int, str, float]], str],
         option_labels: Optional[Dict[Union[int, str, float], str]] = None,
         min_selections: Optional[int] = None,
         max_selections: Optional[int] = None,
@@ -173,19 +188,32 @@ class QuestionCheckboxMatrix(QuestionBase):
         randomize_items: bool = False,
         items_to_pin: Optional[List[str]] = None,
         exclusive_options: Optional[List[str]] = None,
+        column_labels: Optional[Dict[str, str]] = None,
     ):
         self.question_name = question_name
         self.question_text = question_text
+        if column_labels is not None:
+            if (
+                not isinstance(column_labels, dict) or not column_labels or option_labels
+                or any(not isinstance(k, str) or not k or not isinstance(v, str)
+                       for k, v in column_labels.items())
+                or (isinstance(question_options, list) and set(question_options) != set(column_labels))
+            ):
+                raise QuestionCreationValidationError(
+                    "column_labels must supply one string per text key without option_labels."
+                )
+            self._column_labels = dict(column_labels)
+        bank = list(column_labels) if column_labels else question_options
         self.min_selections = 0 if min_selections is None else min_selections
         self.max_selections = (
-            len(question_options) if max_selections is None else max_selections
+            len(bank) if max_selections is None else max_selections
         )
         if self.min_selections < 0 or self.max_selections < self.min_selections:
             raise QuestionCreationValidationError(
                 "Selection bounds must be non-negative and max_selections must be "
                 "at least min_selections."
             )
-        if self.max_selections > len(question_options):
+        if self.max_selections > len(bank):
             raise QuestionCreationValidationError(
                 "max_selections cannot exceed the number of question_options."
             )
@@ -193,8 +221,8 @@ class QuestionCheckboxMatrix(QuestionBase):
         self.question_options = question_options
         if exclusive_options is not None and (
             not isinstance(exclusive_options, list)
-            or not isinstance(question_options, list)
-            or any(not isinstance(value, str) or value not in question_options for value in exclusive_options)
+            or not isinstance(bank, list)
+            or any(not isinstance(value, str) or value not in bank for value in exclusive_options)
             or len(set(exclusive_options)) != len(exclusive_options)
             or (exclusive_options and self.max_selections == 0)
         ):
@@ -231,6 +259,11 @@ class QuestionCheckboxMatrix(QuestionBase):
     def items_to_pin(self) -> List[str]:
         """Labels that stay at their authored positions."""
         return getattr(self, "_items_to_pin", [])
+
+    @property
+    def column_labels(self) -> Optional[Dict[str, str]]:
+        """Display text by stable column key, including duplicate or piped labels."""
+        return getattr(self, "_column_labels", None)
 
     @property
     def exclusive_options(self) -> list[str]:
@@ -300,7 +333,7 @@ class QuestionCheckboxMatrix(QuestionBase):
             question_options=[escape(str(option), quote=True) for option in self.question_options],
             option_labels={
                 key: escape(str(label), quote=True)
-                for key, label in self.option_labels.items()
+                for key, label in (self.column_labels or self.option_labels).items()
             },
         )
 

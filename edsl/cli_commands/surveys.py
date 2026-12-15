@@ -2167,6 +2167,11 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
     choice_names = {
         q.question_name for q in survey.questions if q.question_type in ("checkbox", "multiple_choice")
     }
+    if any(
+        q.question_type == "checkbox_matrix" and q.column_labels and isinstance(q.question_options, str)
+        for q in survey.questions
+    ):
+        guides.append(_guide_command("conditional-matrix-rows"))
     for grid in survey.questions:
         if grid.question_type != "matrix" or not isinstance(grid.question_items, str) or not grid.item_labels:
             continue

@@ -456,6 +456,7 @@ def _blank_slider_text(value):
 def convert_item(
     q, raw, name, notes, *, option_sample_size=None, archived=False, message_css=None, message_prompts=None,
     stable_matrix_rows=False, choice_labels=None, row_conditions=None, option_content=None,
+    column_bank=None,
 ):
     prompt = display(q.raw_text)
     opts = labels(q.choices)
@@ -719,7 +720,9 @@ def convert_item(
                 question_name=name,
                 question_text=prompt or "Select applicable options.",
                 question_items=opts,
-                question_options=columns,
+                question_options=column_bank[0] if column_bank else columns,
+                column_labels=column_bank[1] if column_bank else None,
+                min_selections=1 if column_bank and q.validation and q.validation.force_response else 0,
                 exclusive_options=exclusive,
             )
         ]

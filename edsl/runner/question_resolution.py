@@ -55,6 +55,11 @@ def resolve_question_data(
             resolved["question_options"], answer_dict, scenario
         )
 
+    if resolved.get("question_type") == "checkbox_matrix" and resolved.get("column_labels"):
+        from ..questions.question_checkbox_matrix import resolve_column_bank
+
+        resolve_column_bank(resolved)
+
     # Matrix rows are shuffled per interview whether piped or static.
     if "question_items" in resolved and (
         _is_template(resolved["question_items"]) or resolved.get("randomize_items")

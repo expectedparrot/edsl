@@ -900,6 +900,7 @@ If `report.country_code_field` is set, keep the Humanize schema and check the Co
 
 ## Verify carried choices and text lookups
 
+- For a form that names checkbox grid columns, inspect `data.matrix_column_keys` and the [form-driven grid example](conditional-matrix-rows.md). Check two identical entries, clear one and confirm that the other keeps its answer key. For filtered rating rows, test missing cells as well as both selected and unselected answers.
 - For a checkbox grid with “None of these”, set `exclusive_options=["None of these"]` on `QuestionCheckboxMatrix`. On import check `data.exclusive_matrix_options`. Test a single exclusive check, switching back to an ordinary column and a second row with two checks.
 - For a single choice carried into a later radio question, compare `selected_choice_source` with the source on that visit. Try a blank, a one-character option and a label with leading zeros. See [answer piping](answer-piping.md#confirm-one-selection).
 - For a checkbox that narrows an earlier selection, submit zero, one and several options. Verify that an empty list skips the follow-up. Check shuffled labels on refresh and change the selection on the next loop row to detect leakage.

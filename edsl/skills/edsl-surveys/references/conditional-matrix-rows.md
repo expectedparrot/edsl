@@ -56,3 +56,32 @@ for answers, keys in [
         orders.add(tuple(view["question_items"]))
     assert orders == ({("b",)} if len(keys) == 1 else {("a", "b"), ("b", "a")})
 ```
+
+## Use the names as checkbox columns
+
+For a brief asking which colleagues helped with each task, put this
+grid after the name page. Keep the names separate even if both are Lee.
+An empty name hides its column. Two fixed answers are always available.
+Each can be chosen only on its own within a row.
+
+```python
+from edsl import QuestionCheckboxMatrix
+
+tasks = QuestionCheckboxMatrix(
+    question_name="tasks", question_text="Who helped you?",
+    question_items=["Design", "Review"],
+    question_options="""{{ ['a' if first is defined and first.answer else none,
+                          'b' if second is defined and second.answer else none,
+                          'neither', 'unsure'] | reject('none') | list }}""",
+    column_labels={
+        "a": "{{ first.answer | verbatim if first is defined and first.answer else '' }}",
+        "b": "{{ second.answer | verbatim if second is defined and second.answer else '' }}",
+        "neither": "Neither", "unsure": "Not sure",
+    },
+    exclusive_options=["neither", "unsure"], min_selections=1,
+)
+both = tasks.render({"first": {"answer": "Lee"}, "second": {"answer": "Lee"}})
+assert both.column_labels["a"] == both.column_labels["b"] == "Lee"
+assert tasks.render({"second": {"answer": "Lee"}}).question_options == ["b", "neither", "unsure"]
+assert tasks.render({}).question_options == ["neither", "unsure"]
+```

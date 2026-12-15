@@ -385,7 +385,7 @@ def entry_comparison(item, test, *, numeric_text=False):
     return f"{answer} {symbol} {literal}"
 
 
-def matrix_cell(test, question, item, raw):
+def matrix_cell(test, question, item, raw, *, stable_rows=False):
     """Resolve source IDs to the label pair in a submitted matrix answer."""
     locator = test.get("ChoiceLocator")
     cell = re.fullmatch(r"q://([^/]+)/SelectableChoice/([^/]+)/([^/]+)", locator) if isinstance(locator, str) else None
@@ -405,11 +405,15 @@ def matrix_cell(test, question, item, raw):
     ):
         return None
     rows = dict(zip((c.id for c in question.choices), labels(question.choices)))
+    if stable_rows:
+        rows = {c.id: "row_" + c.id for c in question.choices}
+        if not getattr(item, "item_labels", None) or set(item.item_labels) != set(rows.values()):
+            return None
     options = dict(zip((c.id for c in question.scale), labels(question.scale)))
     if (
         cell[2] not in rows or cell[3] not in options
         or len(rows) != len(question.choices) or len(options) != len(question.scale)
-        or sorted(rows.values()) != sorted(item.question_items)
+        or (not stable_rows and sorted(rows.values()) != sorted(item.question_items))
         or list(options.values()) != item.question_options
     ):
         return None

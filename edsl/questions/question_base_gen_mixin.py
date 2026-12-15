@@ -495,6 +495,11 @@ class QuestionBaseGenMixin:
             except Exception:
                 pass
 
+        if self.question_type == "checkbox_matrix" and rendered_dict.get("column_labels"):
+            from .question_checkbox_matrix import resolve_column_bank
+
+            resolve_column_bank(rendered_dict)
+
         original_question_items = self.data.get("question_items")
         if isinstance(original_question_items, str):
             try:

@@ -133,6 +133,7 @@ def import_qsf_command(
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For branches based on relative group order, check data.block_precedence.
     For assignments at the end of shuffled pages, check data.shuffled_page_writes.
+    For grids built from submitted fields, data.matrix_column_keys lists the possible keys.
     Check data.exclusive_matrix_options for columns that must be selected alone in a row.
     For rows carried from a required matrix, check data.carried_matrix_rows
     for the source question, scale ID and row keys or slider names.
@@ -351,6 +352,10 @@ def import_qsf_command(
             key: name for a in report.assignments
             if a.get("kind") == "recipient_scenario_input"
             for key, name in a["fields"].items()
+        },
+        "matrix_column_keys": {
+            q.question_name: list(q.column_labels) for q in report.survey.questions
+            if q.question_type == "checkbox_matrix" and q.column_labels
         },
         "exclusive_matrix_options": {
             q.question_name: q.exclusive_options for q in report.survey.questions
@@ -717,6 +722,7 @@ def import_qsf_command(
         "slider_alternatives": report.slider_alternatives,
         "response_quality_fields": report.response_quality_fields,
         "response_quality_options": summary["response_quality_options"],
+        "matrix_column_keys": summary["matrix_column_keys"],
         "exclusive_matrix_options": summary["exclusive_matrix_options"],
         "carried_matrix_rows": summary["carried_matrix_rows"],
         "after_end_flow_ids": report.after_end_flow_ids,

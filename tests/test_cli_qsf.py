@@ -1303,6 +1303,19 @@ def test_explicit_card_url_maps_only_to_the_supplied_local_file(tmp_path):
     assert envelope["data"]["choice_images"]["sort"]["card_9"]["width"] == 90
 
 
+def test_form_grids_cli_lists_source_keys_and_guidance(tmp_path):
+    from tests.surveys.test_qsf_form_grids import grids
+
+    path = tmp_path / "places.qsf"
+    path.write_text(json.dumps(grids()))
+    result, envelope = invoke(path, tmp_path / "places.ep")
+    assert result.exit_code == 0, result.output
+    data = envelope["data"]
+    assert data["matrix_column_keys"] == {"activities": ["column_3", "column_5", "column_1", "column_8"]}
+    assert data["exclusive_matrix_options"] == {"activities": ["column_1", "column_8"]}
+    assert sum("conditional-matrix-rows" in cmd for cmd in data["randomization_guides"]) == 1
+
+
 def test_matrix_summary_identifies_exclusive_columns(tmp_path):
     from tests.surveys.test_qsf_import import instrument
 

@@ -1654,6 +1654,22 @@ integer. Test both versions and the path that skips the branch. Verify
 that a refresh keeps the version and that a skipped participant sees
 neither follow-up. Readers outside that branch still require review.
 
+### Form entries as grid labels
+
+Submit the form before showing the grid. For a checkbox matrix, the
+importer binds a column when its heading is the exact field reference
+and its display condition checks that same field for a nonempty answer.
+Keep at least two fixed columns available when every field is blank.
+The report lists all possible `matrix_column_keys`. Answers contain
+keys such as `column_3` even when two visible headings say “Lee”.
+Unsupported or ambiguous conditions remain in review.
+
+A later single-answer grid may use the same text fields as rows.
+A follow-up can test a specific cell of the earlier grid and show only
+the rows that qualify. Ordinary display logic submits the source page.
+A hidden or unanswered cell satisfies neither Selected nor NotSelected.
+Recheck the source guard and the field after backtracking.
+
 ### Exclusive options in checkbox grids
 
 For a multiple-answer Likert matrix the importer reads `ExclusiveAnswer`
