@@ -13,9 +13,9 @@ from ...coop.coop_humanize_schema import (
     validate_humanize_schema,
 )
 from ...coop.exceptions import HumanizeSchemaValidationError
-from .logic import boolean_expression
+from .logic import boolean_expression, inactive_question_test
 from .treatment import field_values_for_logic, matching_field_values
-from .questions import source_number
+from .questions import labels, source_number
 from .randomization import uses_source_order
 from .skips import skip_statements, source_pages
 
@@ -279,12 +279,77 @@ def page_submit_comparison(test, raw):
     return operators[test["Operator"]], threshold
 
 
-def deleted_timer_template(raw, element):
-    """Translate a discarded timer without inventing its former page or eligibility."""
+def _timer_condition(logic, questions, raw_questions):
+    """Keep only an exact comparison with one field or one static choice."""
+    test = boolean_expression(logic, lambda term: term, combine=lambda *_: None)
+    if not test or test.get("Type") != "Expression":
+        raise ValueError("Unresolved timer display condition")
+    op = test.get("Operator")
+    if test.get("LogicType") == "EmbeddedField":
+        field, value = test.get("LeftOperand"), test.get("RightOperand")
+        if (
+            test.keys()
+            - {
+                "Type",
+                "LogicType",
+                "LeftOperand",
+                "Operator",
+                "RightOperand",
+                "Description",
+            }
+            or op not in ("EqualTo", "NotEqualTo")
+            or not isinstance(field, str)
+            or not re.fullmatch(r"[A-Za-z_]\w*", field)
+            or not isinstance(value, str)
+            or not re.fullmatch(r"[\w -]+", value)
+            or not value.strip()
+        ):
+            raise ValueError("Unresolved field in timer display condition")
+        return {"field": field, "operator": op, "value": value}
+
+    # Both selection operators need the same single, consistent locator.
+    qid = inactive_question_test({**test, "Operator": "Selected"})
+    raw = raw_questions.get(qid, {})
+    if (
+        not qid
+        or qid not in questions
+        or op not in ("Selected", "NotSelected")
+        or raw.get("QuestionType") != "MC"
+        or raw.get("Selector") != "SAVR"
+        or any(
+            raw.get(k)
+            for k in (
+                "DynamicChoices",
+                "ChoiceDisplayLogic",
+                "DisplayLogic",
+                "QuestionJS",
+            )
+        )
+    ):
+        raise ValueError("Unresolved question in timer display condition")
+    choices = questions[qid].choices
+    options = dict(zip((c.id for c in choices), labels(choices)))
+    choice = test["ChoiceLocator"].rsplit("/", 1)[1]
+    if (
+        choice not in options
+        or len(options) < 2
+        or set(options) != set(raw["Choices"])
+        or any(
+            raw["Choices"][key] != {"Display": label} for key, label in options.items()
+        )
+        or any(
+            not value or any(ch in value for ch in "{}") for value in options.values()
+        )
+    ):
+        raise ValueError("Unresolved choice in timer display condition")
+    return {"qid": qid, "choice_id": choice, "operator": op, "options": options}
+
+
+def deleted_timer_template(raw, element, *, questions=None, raw_questions=None):
+    """Translate an inactive timer without inventing its former page."""
     if element.raw.keys() - {"Type", "QuestionID", "SkipLogic"} or any(
         raw.get(k)
         for k in (
-            "DisplayLogic",
             "ChoiceDisplayLogic",
             "DynamicChoices",
             "DynamicChoicesData",
@@ -315,6 +380,10 @@ def deleted_timer_template(raw, element):
                 ids[m] for m in times
             ):
                 raise ValueError("Deleted timer has an unresolved metric order")
+    if raw.get("DisplayLogic") is not None:
+        template["display_condition"] = _timer_condition(
+            raw["DisplayLogic"], questions or {}, raw_questions or {}
+        )
     return template
 
 
@@ -322,9 +391,102 @@ def bind_timer_to_group(template, group):
     """Build a Humanize page timer for an explicitly chosen native question group."""
     if not isinstance(group, str) or not group.strip():
         raise ValueError("Choose a named survey group for the timer")
+    if "display_condition" in template:
+        raise ValueError(
+            "Use restore_timer_page to preserve the timer display condition"
+        )
     if "page" in template:
         raise ValueError("The timer already has a page")
     return deepcopy(template) | {"page": {"group": group}}
+
+
+def restore_timer_page(template, questions, *, group, controller=None):
+    """Build an isolated Survey and Humanize schema for a replacement page.
+
+    Field gates read the original key from the scenario. For a choice gate,
+    pass the corresponding earlier multiple-choice question as controller.
+    No source or archived survey is modified.
+    """
+    from ...questions import QuestionCompute
+    from ...surveys import Survey
+
+    config = deepcopy(template)
+    gate = config.pop("display_condition", None)
+    timer = bind_timer_to_group(config, group)
+    prompts = list(questions)
+    if not prompts or any(_is_background_question(q) for q in prompts):
+        raise ValueError("Supply visible questions for the timed page")
+    if "display_condition" in template and not isinstance(gate, dict):
+        raise ValueError("Invalid timer display condition")
+    if gate is None:
+        if controller is not None:
+            raise ValueError("This timer has no controlling question")
+    else:
+        op = gate.get("operator")
+        if set(gate) == {"field", "operator", "value"} and op in (
+            "EqualTo",
+            "NotEqualTo",
+        ):
+            field, value = gate["field"], gate["value"]
+            if (
+                controller is not None
+                or not isinstance(field, str)
+                or not isinstance(value, str)
+                or not re.fullmatch(r"[A-Za-z_]\w*", field)
+                or not re.fullmatch(r"[\w -]+", value)
+                or not value.strip()
+            ):
+                raise ValueError("Expected a scenario field and a literal value")
+            controller = QuestionCompute(
+                question_name="timer_field",
+                result_type="text",
+                question_text="{{ scenario[" + repr(field) + "] }}",
+            )
+        elif set(gate) == {"qid", "choice_id", "operator", "options"} and op in (
+            "Selected",
+            "NotSelected",
+        ):
+            options = gate["options"]
+            if (
+                getattr(controller, "question_type", None) != "multiple_choice"
+                or gate["choice_id"] not in options
+                or sorted(controller.question_options) != sorted(options.values())
+            ):
+                raise ValueError(
+                    "Supply the original multiple-choice controller with matching options"
+                )
+            value = options[gate["choice_id"]]
+            if "{" in value or "}" in value:
+                raise ValueError("Expected a static choice label")
+        else:
+            raise ValueError("Invalid timer display condition")
+        comparison = "!=" if op in ("EqualTo", "Selected") else "=="
+        skip = (
+            "{{ "
+            + controller.question_name
+            + ".answer }} "
+            + comparison
+            + " "
+            + repr(value)
+        )
+
+    restored = Survey(([controller] if controller is not None else []) + prompts)
+    if controller is not None:
+        name = controller.question_name
+        restored.add_question_group(
+            name, name, "timer_input" if group != "timer_input" else "input_page"
+        )
+        for prompt in prompts:
+            restored.add_skip_rule(prompt.question_name, skip)
+    restored.add_question_group(
+        prompts[0].question_name, prompts[-1].question_name, group
+    )
+    schema = {
+        "questions": {},
+        "survey": {"presentation": "group", "page_timers": [timer]},
+    }
+    validate_humanize_schema(restored, schema)
+    return restored, schema
 
 
 COMPLEMENTARY_TESTS = (

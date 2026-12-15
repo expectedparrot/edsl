@@ -411,6 +411,7 @@ class QSFArchivedQuestions:
     message_css: dict[str, str] = field(default_factory=dict)
 
     timer_templates: dict[str, dict] = field(default_factory=dict)
+    unplaced_timer_templates: dict[str, dict] = field(default_factory=dict)
     metadata_templates: dict[str, dict] = field(default_factory=dict)
     metadata_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
@@ -1528,6 +1529,7 @@ class _Compiler:
                 )
 
         templates = {}
+        unplaced_templates = {}
         carry_forward_blocks = {}
         metadata_templates = {}
         for qid, question in self.questions.items():
@@ -1561,15 +1563,24 @@ class _Compiler:
                 self.report(qid, kind, note)
                 items = []
             elif kind == "Timing":
-                if qid in discarded and len(locations[qid]) == 1:
+                unplaced = self.closed_inventory and not locations.get(qid)
+                if unplaced or (qid in discarded and len(locations[qid]) == 1):
+                    element = BlockElement(
+                        "question", qid, {"Type": "Question", "QuestionID": qid}
+                    ) if unplaced else discarded[qid]
                     try:
-                        templates[qid] = deleted_timer_template(raw, discarded[qid])
+                        template = deleted_timer_template(
+                            raw, element, questions=self.questions, raw_questions=self.raw
+                        )
                     except (ValueError, TypeError) as exc:
                         timer_notes[qid] = str(exc)
                     else:
-                        timer_notes[qid] = (
-                            "Deleted timer retained for restoration to a chosen page"
-                        )
+                        if unplaced:
+                            unplaced_templates[qid] = template
+                            timer_notes[qid] = "Unplaced timer retained without a source page"
+                        else:
+                            templates[qid] = template
+                            timer_notes[qid] = "Deleted timer retained for restoration to a chosen page"
                 self.report(
                     qid,
                     kind,
@@ -1635,6 +1646,7 @@ class _Compiler:
             scenario_list_method=self.scenario_list_method,
             side_by_side=self.side_by_side,
             timer_templates=templates,
+            unplaced_timer_templates=unplaced_templates,
             metadata_templates=metadata_templates,
             metadata_blocks=metadata_blocks,
             optional_budgets=self.optional_budgets,

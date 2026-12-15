@@ -2508,3 +2508,174 @@ def test_ordinary_followup_has_its_own_trailing_clocks(time_controller, repeat):
             page = survey.next_group(page["group_name"], answers)
             assert page["question_names"] == [name]
             answers[name] = "ok"
+
+
+def archived_gate(operator):
+    data, block, raw = archived_source()
+    block["Type"] = "Trash"
+    if operator in ("Selected", "NotSelected"):
+        locator = "q://QID1/SelectableChoice/7"
+        test = dict(
+            LogicType="Question",
+            QuestionID="QID1",
+            QuestionIDFromLocator="QID1",
+            ChoiceLocator=locator,
+            LeftOperand=locator,
+        )
+    else:
+        test = dict(
+            LogicType="EmbeddedField", LeftOperand="version", RightOperand="Video 1"
+        )
+    test.update(Type="Expression", Operator=operator)
+    logic = {"Type": "BooleanExpression", "0": {"Type": "If", "0": test}}
+    raw["DisplayLogic"] = logic
+    return data, block, logic, test
+
+
+@pytest.mark.parametrize("op", ["EqualTo", "NotEqualTo", "Selected", "NotSelected"])
+def test_gated_template_restores_only_the_chosen_page(op, tmp_path):
+    import json
+    from edsl import QuestionFreeText
+    from edsl.interop.qsf import bind_timer_to_group, restore_timer_page
+
+    data, _, _, _ = archived_gate(op)
+    live = import_qsf(data)
+    report = import_qsf(data, include_archived_questions=True)
+    assert live.survey.to_dict() == report.survey.to_dict()
+    assert live.humanize_schema == report.humanize_schema == {"questions": {}}
+    archive = report.archived_questions
+    assert not archive.unplaced_timer_templates
+    timer = json.loads(json.dumps(archive.timer_templates["QID3"]))
+    with pytest.raises(ValueError, match="restore_timer_page"):
+        bind_timer_to_group(timer, "reading")
+    questions = [
+        QuestionFreeText(question_name=name, question_text="Comments?")
+        for name in ("first", "second")
+    ]
+    choice = op in ("Selected", "NotSelected")
+    prior = live.survey.questions[0] if choice else None
+    if choice:
+        with pytest.raises(ValueError, match="controller"):
+            restore_timer_page(timer, questions, group="reading")
+    survey, schema = restore_timer_page(
+        timer, questions, group="reading", controller=prior
+    )
+    assert schema["survey"]["page_timers"] == [
+        {
+            **{k: v for k, v in timer.items() if k != "display_condition"},
+            "page": {"group": "reading"},
+        }
+    ]
+    path = str(tmp_path / "read.ep")
+    survey.git.save(path, sync_coop=False)
+    saved = Survey.git.load(path, sync_coop=False)
+    target, other = ("Oui", "Non") if choice else ("Video 1", "Video 2")
+    for value in (target, other):
+        visible = (value == target) == (op in ("EqualTo", "Selected"))
+        page = saved.next_group("timer_input", {saved.question_names[0]: value})
+        assert page["is_end"] is not visible
+        if visible:
+            assert page["question_names"] == ["first", "second"]
+    assert timer == archive.timer_templates["QID3"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "live",
+        "compound",
+        "dynamic",
+        "loop",
+        "wrong_id",
+        "unknown",
+        "injected",
+        "ambiguous",
+    ],
+)
+def test_unresolved_timer_predicate_has_no_restorable_template(case):
+    data, _, logic, test = archived_gate(
+        "EqualTo" if case in ("dynamic", "injected") else "Selected"
+    )
+    if case == "live":
+        logic["inPage"] = True
+    elif case == "compound":
+        logic["0"]["1"] = {**test, "Conjuction": "Or"}
+    elif case == "dynamic":
+        test["RightOperand"] = "${e://Field/test}"
+    elif case == "loop":
+        test["QuestionIsInLoop"] = "yes"
+    elif case == "wrong_id":
+        test["QuestionIDFromLocator"] = "QID22"
+    elif case == "unknown":
+        test["ChoiceLocator"] = test["LeftOperand"] = "q://QID1/SelectableChoice/42"
+    elif case == "injected":
+        test["LeftOperand"] = "{{ other.answer }}"
+    else:
+        test["Operator"] = "Displayed"
+    archive = import_qsf(data, include_archived_questions=True).archived_questions
+    assert not archive.timer_templates and not archive.unplaced_timer_templates
+
+
+@pytest.mark.parametrize("closed", [True, False])
+def test_unplaced_timer_requires_complete_block_inventory(closed):
+    from edsl.interop.qsf import restore_timer_page
+
+    data, block, _ = archived_source()
+    block["BlockElements"].pop()
+    if not closed:
+        data["SurveyElements"][3]["Payload"]["Flow"].append(
+            {"Type": "Block", "ID": "BL_missing"}
+        )
+    report = import_qsf(data, include_archived_questions=True)
+    archive = report.archived_questions
+    assert not archive.timer_templates and not report.page_timers
+    assert bool(archive.unplaced_timer_templates) == closed
+    if closed:
+        timer = archive.unplaced_timer_templates["QID3"]
+        assert "page" not in timer
+        assert next(r for r in archive.questions if r["qid"] == "QID3")[
+            "locations"
+        ] == [{"scope": "unplaced", "block_id": None}]
+        survey, schema = restore_timer_page(
+            timer, archive.survey.questions, group="chosen"
+        )
+        assert survey.question_groups == {"chosen": (0, 0)}
+        assert schema["survey"]["page_timers"][0]["page"] == {"group": "chosen"}
+
+
+def test_cli_returns_executable_timer_restoration_guide(tmp_path, monkeypatch):
+    import json
+    import re
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    monkeypatch.chdir(tmp_path)
+    data, _, _, _ = archived_gate("EqualTo")
+    (tmp_path / "demo.qsf").write_text(json.dumps(data))
+    runner = CliRunner()
+    result = runner.invoke(
+        app,
+        [
+            "surveys",
+            "import-qsf",
+            "demo.qsf",
+            "-o",
+            "demo.ep",
+            "--include-archived-questions",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    doc = json.loads((tmp_path / "demo.ep.qsf-report.json").read_text())
+    assert not doc["archived_questions"]["unplaced_timer_templates"]
+    assert (
+        doc["archived_questions"]["timer_templates"]["QID3"]["display_condition"][
+            "field"
+        ]
+        == "version"
+    )
+    command = json.loads(result.output)["data"]["timer_restoration_guide"]
+    result = runner.invoke(app, command.split()[1:])
+    assert result.exit_code == 0, result.output
+    content = json.loads(result.output)["data"]["files"][0]["content"]
+    (code,) = re.findall(r"```python\n(.*?)\n```", content, re.S)
+    exec(code, {})

@@ -1396,14 +1396,24 @@ maps each supported unused source block ID to a standalone survey and its
 Humanize schema. A timer here measures the original block page if the block is
 fielded separately. The CLI includes the block surveys, settings and source
 page crosswalks under `archived_questions.timed_blocks` in the JSON report.
-When the sole placement of a supported timer is in Trash, its settings are saved
-in `archived_questions.timer_templates`, keyed by the original QID. The live
-survey never serves it. To restore the definition, choose a destination group
-and call `bind_timer_to_group(template, group_name)` from `edsl.interop.qsf`.
-Add the returned timer to the destination survey's Humanize `survey.page_timers`
-with group presentation. A timer lacking any source placement, with conflicting
-placements or unresolved behavior, retains a review diagnostic.
 
+When the only placement is in Trash, look in `archived_questions.timer_templates`.
+A definition with no placement goes into `unplaced_timer_templates` only
+when the export accounts for the blocks that can supply answers. These
+maps use original QIDs. Neither map supplies a page to the live survey.
+Conflicting placements and unsupported conditions still require review.
+
+For an unconditional template, call `bind_timer_to_group(template, group_name)`
+from `edsl.interop.qsf` and add the result to Humanize `survey.page_timers`
+with group presentation. For a template with `display_condition`, use
+`restore_timer_page(template, prompts, group="reading", controller=prior)`
+to build a **separate** survey and schema. For a single static choice
+test, pass the original multiple-choice question with matching labels.
+For an embedded field equality or inequality, omit `controller` and
+supply the original field as text in the scenario. The rule applies to
+every replacement prompt. Rehearse both outcomes before fielding.
+Run `ep skills show edsl-human-survey --reference references/archived-timers.md`
+for a worked example.
 
 A balanced draw of literal embedded-data rows inside a translated branch runs
 when an eligible respondent reaches it. Only those respondents count toward the

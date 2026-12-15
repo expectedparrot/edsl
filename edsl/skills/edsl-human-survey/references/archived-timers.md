@@ -1,0 +1,57 @@
+# Restore a timer from a QSF archive
+
+Run `ep surveys import-qsf study.qsf --include-archived-questions --output study.ep`.
+Open the JSON report at `data.report.path`. Under `archived_questions`, look
+in `timer_templates` for deleted controls and `unplaced_timer_templates` for
+definitions without a block. Both maps use the original question ID. An
+unused block with a known page has its own survey in `timed_blocks`.
+
+A template has no active page. Choose the new prompts and keep the new
+survey separate from the live import. If the template has no condition,
+you can also call `bind_timer_to_group(template, "reading")` for an existing
+group. Add that result to the group's Humanize page timers and validate
+the schema against the destination survey.
+
+## Time a reading page only for the assigned visitors
+
+This example uses a sample template. Replace it with the full entry from
+the report. An embedded field comparison reads the original text field
+from the scenario. Include it in every row of the ScenarioList.
+
+```python
+import json
+from pathlib import Path
+from edsl import QuestionFreeText, ScenarioList, Scenario, Survey
+from edsl.interop.qsf import restore_timer_page
+
+template = {
+    "key": "qsf_QID18",
+    "source": {"qid": "QID18", "export_tag": "ReadTime",
+               "choice_ids": {"page_submit": "3"}},
+    "metrics": ["page_submit"], "min_seconds": 10,
+    "auto_advance_seconds": None, "show_timer": False,
+    "display_condition": {"field": "version", "operator": "EqualTo", "value": "long"},
+}
+prompts = [QuestionFreeText(question_name="summary", question_text="Summarize the passage.")]
+survey, schema = restore_timer_page(template, prompts, group="reading")
+survey.git.save("reading.ep", sync_coop=False)
+Path("reading.json").write_text(json.dumps(schema))
+saved = Survey.git.load("reading.ep", sync_coop=False)
+rows = ScenarioList([Scenario({"version": value}) for value in ["long", "short"]])
+for row in rows:
+    page = saved.next_group("timer_input", {"timer_field": row["version"]})
+    assert page["is_end"] == (row["version"] == "short")
+    if not page["is_end"]:
+        assert page["group_name"] == "reading" and page["question_names"] == ["summary"]
+```
+
+The local check supplies the computed field answer directly. For a human
+preview, use the saved survey with its JSON schema and test each scenario.
+Only the long version should open a timed page. Check the minimum wait and
+the recorded Page Submit metric. Do not infer a former page from a timer ID.
+
+For a choice test, read `display_condition.qid` and identify the original
+multiple-choice question. Pass that question as `controller=` to
+`restore_timer_page`. It becomes the first page. Check each option against
+the stored choice ID and the Selected or NotSelected operator. Stop if the
+locator, response labels or placement are ambiguous.

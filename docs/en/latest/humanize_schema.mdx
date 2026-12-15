@@ -108,6 +108,9 @@ ep humanize schema create --survey survey.ep --base-schema pilot.json.gz \
       `"question"` requests question-by-question presentation (the default); `"group"` requests one question group per page. Define groups on the survey with `add_question_group()` and include every question you want displayed. See [Grouped surveys](/en/latest/humanize_groups) for setup and branching between pages. Question time limits (`time_limit`) are ignored under `"group"`.
     </ParamField>
     <ParamField path="survey.page_timers" type="list" required={false}>
+      When importing QSF with `--include-archived-questions`, deleted and unplaced timers stay in the report. Never paste a template with `display_condition` directly into this list. Use `edsl.interop.qsf.restore_timer_page` to create a separate survey with skip rules and a matching Humanize schema. Run `ep skills show edsl-human-survey --reference references/archived-timers.md` to rehearse both routes.
+
+
       Each entry names a rendered page with `page.question` under question presentation or `page.group` under group presentation. Give the timer a unique identifier in `key`.
       By default Coopr records `first_click`, `last_click`, `page_submit` (seconds since the page opened), and `click_count`. Select a subset with `metrics`.
       Use `min_seconds` to delay Next, `auto_advance_seconds` to submit automatically, and `show_timer` to display the clock. When the automatic deadline comes first, the page advances while Next is still disabled. An omitted or zero auto-advance deadline leaves Next under respondent control.
