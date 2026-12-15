@@ -976,3 +976,43 @@ def test_exclusive_page_visits_balance_against_one_saved_allocator():
     flow[-1]["BranchLogic"] = flow[-2]["BranchLogic"]
     bad = import_qsf(data, allocation_scope="ambiguous")
     assert any(d.feature == "RandomizeQuestions" for d in bad.diagnostics)
+
+
+def followup_visits():
+    data = sampled_visits()
+    extra = instrument([["seen", "absent"]])["SurveyElements"]
+    blocks, root = [e["Payload"] for e in data["SurveyElements"][-2:]]
+    blocks.append(dict(extra[-2]["Payload"][0], ID="BL_follow"))
+    for branch in root["Flow"][1:]:
+        branch["Flow"].append(dict(Type="Block", ID="BL_follow", FlowID=branch["FlowID"] + "_follow"))
+    for item, op in zip(extra[:2], ("Displayed", "NotDisplayed")):
+        test = dict(Type="Expression", LogicType="Question", QuestionID="QIDx",
+                    ChoiceLocator="q://QIDx/DisplayableQuestion/1", Operator=op)
+        item["Payload"]["DisplayLogic"] = {"Type": "BooleanExpression", "0": {"Type": "If", "0": test}}
+    data["SurveyElements"][-2:-2] = extra[:2]
+    return data
+
+
+def test_sample_followups_read_only_the_current_branch_gate():
+    report = import_qsf(followup_visits(), allocation_scope="visits")
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    first, left, right = report.assignments
+    survey = Survey.from_dict(report.survey.to_dict())
+    results = run(survey, [f"reader-{i}" for i in range(8)])
+    for row in results:
+        active = left if row.answer[first["question"]] == "QIDa" else right
+        target = "QIDseen" if row.answer[active["question"]] == "QIDx" else "QIDabsent"
+        for q in report.questions:
+            if q["qid"] in ("QIDseen", "QIDabsent"):
+                show = q["flow_id"] == "FL_arm_" + row.answer[first["question"]][-1] + "_follow"
+                expected = "ok" if show and q["qid"] == target else None
+                assert row.answer.get(q["edsl_names"][0]) == expected
+
+
+def test_followup_before_its_sample_cannot_borrow_an_earlier_arm():
+    data = followup_visits()
+    data["SurveyElements"][-1]["Payload"]["Flow"][-1]["Flow"].reverse()
+    report = import_qsf(data, allocation_scope="visits")
+    assert [d.source_id for d in report.diagnostics if d.feature == "DisplayLogic"] == [
+        "QIDseen", "QIDabsent"
+    ]

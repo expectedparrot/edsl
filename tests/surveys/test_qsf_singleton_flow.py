@@ -173,3 +173,53 @@ def test_malformed_empty_arm_keeps_parent_under_review(even):
     report = import_qsf(data, allocation_scope="test")
     assert any(d.source_id == "FL_parent" and d.feature == "Randomizer" for d in report.diagnostics)
     assert any("unresolved" in t["reason"].lower() for t in report.page_timers)
+
+
+def zero_draw_source():
+    from tests.surveys.test_qsf_native_randomization import instrument
+
+    data = instrument([["start"], ["finish"]])
+    draw = randomizer([
+        dict(Type="EmbeddedData", FlowID="FL_" + value,
+             EmbeddedData=[dict(Type="Custom", Field="treatment", Value=value)])
+        for value in ("one", "two")
+    ], SubSet=0, EvenPresentation=True)
+    data["SurveyElements"][-1]["Payload"]["Flow"].insert(1, draw)
+    return data, draw
+
+
+def test_zero_draw_keeps_source_without_creating_unused_assignments():
+    data, draw = zero_draw_source()
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert report.inactive_field_draws == [{"flow_id": "FL_order", "fields": ["treatment"]}]
+    assert data == original and report.source.flow.children[1].raw == draw
+    assert not report.assignments and not report.diagnostics
+    data["SurveyElements"][-1]["Payload"]["Flow"].pop(1)
+    assert report.survey.to_dict() == import_qsf(data).survey.to_dict()
+
+
+@pytest.mark.parametrize("case", ["pipe", "url", "live", "action", "count", "extra", "dynamic", "flag"])
+def test_ambiguous_zero_draw_stays_under_review(case):
+    data, draw = zero_draw_source()
+    if case == "pipe":
+        data["SurveyElements"][1]["Payload"]["QuestionText"] = "${e://Field/treatment}"
+    elif case == "url":
+        data["SurveyEntry"]["URL"] = "https://example.org/%74reatMENT"
+    elif case == "live":
+        data["SurveyElements"][1]["Payload"]["DisplayLogic"] = {
+            "0": {"0": dict(LogicType="EmbeddedField", LeftOperand="treatment", Operator="NotEmpty")}
+        }
+    elif case == "action":
+        draw["Flow"][0] = dict(Type="EndSurvey", FlowID="FL_end")
+    elif case == "count":
+        draw["Count"] = 1
+    elif case == "extra":
+        draw["Flow"][1]["ExtraAction"] = True
+    elif case == "dynamic":
+        draw["Flow"][1]["EmbeddedData"][0]["Value"] = "${e://Field/incoming}"
+    else:
+        draw["EvenPresentation"] = "unknown"
+    report = import_qsf(data)
+    assert not report.inactive_field_draws
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)

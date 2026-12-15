@@ -132,6 +132,7 @@ from .skips import (
 from .treatment import (
     _SYSTEM_FIELDS,
     EDITOR_FIELD,
+    unused_zero_draw_fields,
     unused_editor_fields,
     without_editor_fields,
     random_integer_fields,
@@ -590,6 +591,7 @@ class QSFImportResult:
     side_by_side: dict[str, dict] = field(default_factory=dict)
 
     flow_endings: list[dict] = field(default_factory=list)
+    inactive_field_draws: list[dict] = field(default_factory=list)
     inactive_display_sources: list[dict] = field(default_factory=list)
     excluded_question_placements: list[dict] = field(default_factory=list)
     inactive_branch_sources: list[dict] = field(default_factory=list)
@@ -896,6 +898,7 @@ def import_qsf(
         graphics=graphics,
         completion_messages=completion_messages,
         time_zone=time_zone,
+        source_data=data,
         ignore_editor_fields=(
             any(f.name == EDITOR_FIELD for f in parsed.embedded_data)
             and unused_editor_fields(data)
@@ -935,7 +938,7 @@ def import_qsf(
 class _Compiler:
     def __init__(
         self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True, graphics=None, completion_messages=None,
-        ignore_editor_fields=False, duplicate_qids=frozenset(), time_zone="UTC",
+        ignore_editor_fields=False, duplicate_qids=frozenset(), time_zone="UTC", source_data=None,
     ):
         self.duplicate_qids = duplicate_qids
         self.completion_messages = validate_completion_library(completion_messages)
@@ -1059,15 +1062,27 @@ class _Compiler:
         self.scripted = bool(scripts)
         # Preserve the parsed document in the report, including the original URL.
         self.service_text = {}
+        self.inactive_field_draws = []
         children = []
         for child in parsed.flow.children:
+            if (
+                source_data and not self.scripted and not duplicate_qids
+                and child.type == "randomizer" and child.randomizer.present == 0
+                and sum(other.id == child.id for other in parsed.flow.children) == 1
+                and child.randomizer.evenly is not None and self.plain_draw(child)
+            ):
+                unused = unused_zero_draw_fields(child, source_data, trash_ids - retained_ids)
+                if unused:
+                    self.inactive_field_draws.append(dict(flow_id=child.id, fields=sorted(unused)))
+                    continue
             fields = random_integer_service(child) if not self.scripted else None
             if fields is not None:
                 self.service_text[child.id] = child.raw.get("StringifyValues", True)
                 child = replace(child, type="embedded_data", raw=fields)
             children.append(child)
         self.execution_flow = without_empty_draw_steps(
-            replace(parsed.flow, children=children) if self.service_text else parsed.flow
+            replace(parsed.flow, children=children)
+            if self.service_text or self.inactive_field_draws else parsed.flow
         )
         if ignore_editor_fields:
             self.execution_flow = without_editor_fields(self.execution_flow)
@@ -1247,6 +1262,7 @@ class _Compiler:
         self.choice_path = {}
         self.choice_visits = defaultdict(list)
         self.guarded_choices = {}
+        self.branch_samples = {}
         self.has_repeats = any(n > 1 for n in self.question_placements.values())
         self.prior_choice_pages = {}
         self.active_answer_branch = None
@@ -1618,6 +1634,7 @@ class _Compiler:
             skips=skips,
             page_timers=timers,
             flow_endings=self.flow_endings,
+            inactive_field_draws=self.inactive_field_draws,
             inactive_display_sources=self.inactive_display_sources,
             excluded_question_placements=[
                 dict(block_id=bid, qid=qid, always_hidden=qid in self.always_hidden)
@@ -8158,7 +8175,12 @@ class _Compiler:
                     return None
                 match = items[0].region_condition(index)
                 return f"(not ({skip}) and ({match}))" if skip else match
-            if row_block is not None and source in rows and local_visibility.get(source):
+            if source in rows and local_visibility.get(source) and (
+                row_block is not None or (
+                    ordered_page and source not in page_answers
+                    and test.get("Operator") == "Selected" and self.block_placements[block.id] > 1
+                )
+            ):
                 # An edit can hide an earlier question while its saved
                 # answer is still present. Keep its own visibility guard.
                 return visible_selection(test)
@@ -8188,6 +8210,16 @@ class _Compiler:
                 # A follow-up inside a repeated block refers to this visit.
                 if source in local_messages:
                     return self.static_choice_display(test, local_messages[source])
+                # A repeated sample has a distinct gate in each arm. Only
+                # direct later siblings under the same guard can read it.
+                sample = self.branch_samples.get(source)
+                if (
+                    sample and ordered_page and row_block is None
+                    and sample[0] is self.active_answer_branch and sample[1] == guard
+                    and any(node is child for child in sample[0].children)
+                    and question_exposure(test, self.questions)
+                ):
+                    return self.static_choice_display(test, sample[2])
                 # Outside that block, any earlier presentation counts. Require
                 # complete coverage and fixed order for every source visit.
                 visits = self.message_visits.get(source)
@@ -9123,6 +9155,13 @@ class _Compiler:
                     node, guard, draw.qids, position=gate_position, sample_size=draw.count,
                     shared_block=block.id if self.block_placements[block.id] > 1 else None,
                 )
+                scope = self.active_answer_branch
+                track_visit = (
+                    scope and known_placement and guard and row_block is None
+                    and draw.count == 1 and self.block_placements[block.id] > 1
+                    and any(node is child for child in scope.children)
+                    and not any(skip_statements(e) for e in block.elements)
+                )
                 alternatives = {}
                 for qid in draw.qids:
                     members = [item.question_name for item in rows[qid][1]]
@@ -9133,11 +9172,22 @@ class _Compiler:
                     else:
                         skip = "{{ " + gate + ".answer }} != " + repr(qid)
                     self.rules.extend((name, skip) for name in members)
-                    if track_draw:
-                        exposure_skips[qid] = (
+                    if track_draw or track_visit:
+                        exposure = (
                             "{{ " + gate + ".answer if " + gate + " else 'None' }} != " + repr(qid)
                             if guard and draw.count == 1 else skip
                         )
+                        if track_draw:
+                            exposure_skips[qid] = exposure
+                        # block_layout proved these visits mutually exclusive.
+                        # A gate in the skipped arm can have no saved answer.
+                        if (
+                            track_visit
+                            and self.question_placements[qid] == self.block_placements[block.id]
+                            and not self.raw[qid].get("DisplayLogic")
+                            and not self.raw[qid].get("InPageDisplayLogic")
+                        ):
+                            self.branch_samples[qid] = scope, guard, (exposure, rows[qid])
                     self.earlier_answers.pop(qid, None)
                     alternatives[qid] = members
                 audit.update(

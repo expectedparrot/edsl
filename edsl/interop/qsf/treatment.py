@@ -121,6 +121,52 @@ def supported_field_metadata(field):
 EDITOR_FIELD = "Create New Field or Choose From Dropdown..."
 
 
+def unused_zero_draw_fields(node, source, trash):
+    """Require a literal-only top-level draw of zero with no live consumers."""
+    if (
+        not node.id or not node.children or node.raw.get("Flow") != [c.raw for c in node.children]
+        or len({node.id, *(c.id for c in node.children)}) != len(node.children) + 1
+    ):
+        return None
+    names = set()
+    for child in node.children:
+        if (
+            not child.id or child.raw.keys() - {"Type", "FlowID", "EmbeddedData"}
+            or not isinstance(child.raw.get("EmbeddedData"), list)
+        ):
+            return None
+        try:
+            row = literal_field_row(child, scenario_rows=True)
+        except ValueError:
+            return None
+        if not row or not all(supported_field_metadata(f) for f in child.raw["EmbeddedData"]):
+            return None
+        names.update(row)
+
+    # Scan all live payloads, including quotas, translations and URL-encoded
+    # pipes. Export labels are column names, never embedded-field readers.
+    keys = {name.casefold() for name in names}
+
+    def references(value):
+        if isinstance(value, str):
+            text = unquote_plus(value).casefold()
+            return any(key in text for key in keys)
+        if isinstance(value, list):
+            return any(map(references, value))
+        if isinstance(value, dict):
+            if value.get("FlowID") == node.id and value == node.raw:
+                return False
+            if value.get("Element") == "SQ" and isinstance(value.get("Payload"), dict):
+                payload = value["Payload"]
+                if payload.get("QuestionID", value.get("PrimaryAttribute")) in trash:
+                    return False
+                return any(references(v) for k, v in payload.items() if k != "DataExportTag")
+            return any(references(k) or references(v) for k, v in value.items())
+        return False
+
+    return None if references(source) else names
+
+
 def unused_editor_fields(source):
     """Ignore the QSF editor's untouched recipient rows only if never referenced."""
     def references(value):

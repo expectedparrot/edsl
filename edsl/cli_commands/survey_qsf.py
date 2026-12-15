@@ -161,6 +161,9 @@ def import_qsf_command(
     positive test that runs before its source can be shown. Check the flow
     order and any other conditions. Inspect data.empty_branches for root
     branches with no actions.
+    Check data.inactive_field_draws for zero-count draws of unused literals.
+    For shared page samples, follow the assignment on the current branch
+    when checking Displayed and NotDisplayed rules on subsequent pages.
     In data.inactive_display_sources, reason=unplaced means a positive
     test refers to a defined question outside the live survey flow.
     Check data.missing_library_blocks for placed references without local
@@ -317,6 +320,7 @@ def import_qsf_command(
         "requires_review": review_required,
         "inactive_branch_sources": report.inactive_branch_sources,
         "empty_branches": [a["flow_id"] for a in report.assignments if a.get("kind") == "empty_branch"],
+        "inactive_field_draws": report.inactive_field_draws,
         "inactive_display_sources": report.inactive_display_sources,
         "inactive_quotas": report.inactive_quotas,
         "excluded_question_placements": report.excluded_question_placements,
@@ -786,6 +790,7 @@ def import_qsf_command(
         "assignments": report.assignments,
         "skips": report.skips,
         "requires_review": review_required,
+        "inactive_field_draws": report.inactive_field_draws,
         "inactive_display_sources": report.inactive_display_sources,
         "inactive_quotas": report.inactive_quotas,
         "excluded_question_placements": report.excluded_question_placements,
