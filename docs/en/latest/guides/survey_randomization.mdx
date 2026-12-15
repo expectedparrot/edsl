@@ -946,6 +946,7 @@ received a reservation and which questions they actually saw.
 | --- | --- |
 | Shuffle rows in a fixed budget | `ep skills show edsl-surveys --reference references/shuffled-budgets.md` |
 | Shuffle choices with repeating labels | `ep skills show edsl-surveys --reference references/shuffled-choice-labels.md` |
+| Shuffle sections and ratings while keeping a comment last on each page | `ep skills show edsl-surveys --reference references/fixed-section-endings.md` |
 | Sample one prompt between two shuffled ratings | `ep skills show edsl-surveys --reference references/page-slots.md` |
 | Screen everyone before a uniform draw | `ep skills show edsl-surveys --reference references/screened-draws.md` |
 | Assign one arm and shuffle its eligible pages | `ep skills show edsl-surveys --reference references/conditional-arm-shuffles.md` |
@@ -1004,6 +1005,24 @@ Use the command for the object that owns the draw. The examples below assume the
 | Draw two questions and always include the outcome | `ep surveys set-question-sampling bank.ep --eligible-question outcome --eligible-question packaging --eligible-question timing --sample-size 2 --required-question outcome` |
 | Define a shuffled section | `ep surveys add-question-order-block screen.ep --name filters --question fresh --question late` |
 | Apply a precomputed assignment schedule | `ep jobs set-treatment-assignment study.ep --policy treatment-policy.json` |
+
+## Keep a comment last on each shuffled page
+
+Suppose food and service each get their own page. Everyone answers two
+questions and a final comment on each page. Randomize which topic comes
+first and which question starts each page. Define one question group per
+page. Pass all three names per topic to `randomize_block_order`, then use
+`randomize_question_order` with `fixed_page_slots=True` on the first two
+names in each group. Keep the comment in the group and outside the pool.
+
+```sh
+ep surveys randomization-guides --brief "Shuffle sections and questions within each section but keep the comment last"
+ep skills show edsl-surveys --reference references/fixed-section-endings.md
+```
+
+Run the Python example and inspect `ep surveys show comments.ep`. The
+example reloads the survey and checks all eight possible orders. If you
+add routing, also check actual exposure on each path.
 
 ## Rehearse and audit a saved design
 

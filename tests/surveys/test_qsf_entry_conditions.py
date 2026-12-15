@@ -199,6 +199,7 @@ def jump_source(condition, value, numeric):
 @pytest.mark.parametrize("condition,threshold,numeric,skip,show", [
     ("LessThan", "1", True, [0, 0.99], [1, 2, None]),
     ("EqualTo", "0", True, [0], [None, 1]),
+    ("EqualTo", "0,00", True, [0], [None, 1]),
     ("GreaterThanOrEqual", "2.5", True, [2.5, 3], [None, 0, 2.49]),
     ("LessThan", "18", False, ["0", " 017 ", "17.9", "-1"],
      [None, "", "18", "21", "1.8.0", "1_2", "12 or True", "{{ 1 }}", "NaN"]),
@@ -216,7 +217,7 @@ def test_entry_jump_compares_submitted_value(condition, threshold, numeric, skip
 
 
 @pytest.mark.parametrize("change", [
-    {"Value": "1 or True"}, {"RightOperand": "2"}, {"Value": "${e://Field/limit}"},
+    {"Value": "1,000"}, {"Value": "1 or True"}, {"RightOperand": "2"}, {"Value": "${e://Field/limit}"},
     {"Locator": "q://QIDwrong/ChoiceTextEntryValue"}, {"QuestionID": "QIDwrong"},
     {"Condition": "Contains"}, {"IgnoreCase": True},
 ])
@@ -278,3 +279,28 @@ def test_submitted_form_uses_the_authored_field_id(problem):
     for age, match in [("17", True), ("18", False), ("abc", False), (None, False)]:
         dest = saved.next_question("entry_2", {"entry_8": "1", "entry_2": age})
         assert dest.question_name == ("matched" if match else "everyone")
+
+
+def test_jump_over_retry_cannot_use_a_stale_retry_answer():
+    from tests.surveys.test_qsf_native_randomization import shuffle
+
+    data = instrument([("first", "entry", "detail", "finish"), ("other",)])
+    elements = data["SurveyElements"]
+    template = source("NotEqualTo", "0,00", numeric=True)["SurveyElements"]
+    for i in (0, 1):
+        elements[i]["Payload"]["Validation"] = template[0]["Payload"]["Validation"]
+    elements[2]["Payload"]["DisplayLogic"] = template[-1]["Payload"]["Flow"][1]["BranchLogic"]
+    locator = "q://QIDfirst/ChoiceTextEntryValue"
+    skip = dict(Condition="EqualTo", ChoiceLocator=locator, Locator=locator,
+                QuestionID="QIDfirst", Value="0", SkipToDestination="QIDdetail")
+    block = elements[-2]["Payload"][0]
+    block["BlockElements"][0]["SkipLogic"] = [skip]
+    block["BlockElements"].insert(2, {"Type": "Page Break"})
+    block["BlockElements"].insert(1, {"Type": "Page Break"})
+    shuffle(data)
+    report = import_qsf(data)
+    assert not [d for d in report.diagnostics if d.feature in ("SkipLogic", "DisplayLogic")]
+    survey = Survey.from_dict(report.survey.to_dict())
+    for first, retry, expected in [(0, 1, "finish"), (1, 0, "finish"), (1, 1, "detail")]:
+        answers = {"first": first, "entry": retry}
+        assert survey.next_question("first" if not first else "entry", answers).question_name == expected

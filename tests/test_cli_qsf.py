@@ -1205,3 +1205,17 @@ def test_qsf_balanced_question_bank_reports_membership_and_display_order(tmp_pat
     policy, = details["question_order"]["blocks"]
     assert policy["name"] == sample["companion_order"]
     assert policy["questions"] == ["a", "ab", "c"]
+
+
+def test_import_reports_single_surviving_subset_member(tmp_path):
+    from tests.surveys.test_qsf_native_randomization import instrument, set_options
+
+    data = instrument([("left",), ("end",)])
+    set_options(data, ["left", "99"], size=1)
+    path = tmp_path / "edited.qsf"
+    path.write_text(json.dumps(data))
+    result, envelope = invoke(path, tmp_path / "edited.ep", "--strict")
+    assert result.exit_code == 0, result.output
+    assert envelope["data"]["recovered_question_orders"] == [
+        {"flow_id": "FL_0", "block_id": "BL_0", "removed_subset_id": "QID99"}
+    ]

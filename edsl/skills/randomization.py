@@ -4,6 +4,7 @@ _RANDOMIZATION_GUIDES = {
     "eligible-loop-sample": ("edsl-surveys", "Sample two drinks from the drinks checked earlier"),
     "shuffled-budgets": ("edsl-surveys", "Shuffle rows in a fixed budget"),
     "shuffled-choice-labels": ("edsl-surveys", "Shuffle choices with repeating labels"),
+    "fixed-section-endings": ("edsl-surveys", "Shuffle sections and questions within each section but keep the comment last"),
     "page-slots": ("edsl-surveys", "Sample one prompt between two shuffled ratings"),
     "last-eligible-page": ("edsl-surveys", "Save the last eligible page in a shuffled survey"),
     "shuffled-timer-slots": ("edsl-surveys", "Follow a timer through shuffled page slots"),
@@ -57,6 +58,7 @@ _GUIDE_TERMS = {
     "eligible-loop-sample": "loop merge subset draw eligible checkbox selected ticked picked products follow questions names entered form",
     "shuffled-budgets": "constant sum allocation amount allocate divide split percentage points options random order",
     "shuffled-choice-labels": "duplicate identical option wording label",
+    "fixed-section-endings": "fixed last final comment closing prompt anchor shuffle section",
     "page-slots": "fixed position page slot anchor instruction",
     "last-eligible-page": "final record code visited shown section block assignment embedded field randomize order",
     "shuffled-timer-slots": "passive time timing randomize clock move track question group placement",
@@ -257,6 +259,9 @@ def _nested_policy(query, terms):
         if terms & subset or random_subset:
             return "nested-randomizers", context | (terms & subset)
         if terms & actions:
+            ending = terms & stems("last", "final")
+            if ending and terms & stems("keep", "fixed", "anchor", "pin", "comment"):
+                return "fixed-section-endings", context | ending
             return "nested-shuffles", context
         return None, set()
 
@@ -334,7 +339,7 @@ def guides_for_brief(brief):
         design = guide["design"]
         if design in {
             "screened-draws", "balanced-arms", "stratified-images", "quota-filtered-draws", "quota-fallback", "eligible-block-samples", "balanced-question-samples",
-            "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "conditional-arm-shuffles",
+            "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "fixed-section-endings", "conditional-arm-shuffles",
         } and design != policy:
             continue
         if design == "treatment-scales" and not (

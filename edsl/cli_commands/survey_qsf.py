@@ -267,6 +267,10 @@ def import_qsf_command(
             {"flow_id": a["flow_id"], "question_reviews": a["question_reviews"]}
             for a in report.assignments if a.get("kind") == "block_order" and a.get("question_reviews")
         ],
+        "recovered_question_orders": [
+            {"block_id": a["source_id"], "flow_id": a["flow_id"], **a["recovered_slots"]}
+            for a in report.assignments if a.get("recovered_slots")
+        ],
         "appended_choices": [
             a for a in report.assignments if a.get("kind") == "appended_choices"
         ],
@@ -489,6 +493,8 @@ def import_qsf_command(
     slots = "ep skills show edsl-surveys --reference references/page-slots.md"
     if summary["placement_shuffles"] and slots not in guides:
         guides.append(slots)
+    if summary["recovered_question_orders"]:
+        guides.append("ep skills show edsl-surveys --reference references/qualtrics-migration.md")
     if guides:
         summary["randomization_guides"] = guides
     if report.scenario_list is not None:

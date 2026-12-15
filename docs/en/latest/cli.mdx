@@ -297,6 +297,15 @@ slot. For a balanced sample, match `question` to the allocator in
 `data.allocations`. A uniform sample uses `draw` instead. To build the design
 from scratch, run `ep skills show edsl-surveys --reference references/page-slots.md`.
 
+### Review edited question orders
+
+Try `ep surveys randomization-guides --brief "Shuffle sections and questions within each section but keep the comment last"`.
+Use the suggested skill to build and check all eight plans. After QSF import,
+inspect `data.recovered_question_orders`. Each record identifies a block,
+a flow visit and the evidence for a changed slot. Compare the original
+IDs with the report before accepting the inferred design. For example,
+`witness_block` identifies the matching page used to place a final question.
+
 ### Check display rules across randomized arms
 
 After `ep surveys import-qsf`, check `data.inactive_display_sources`.

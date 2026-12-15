@@ -542,6 +542,21 @@ positions, page limits and any timer on both paths. With a balanced
 sample on a later page, leave before reaching that page and confirm the
 counter is unchanged. See [page slots](page-slots.md) for a runnable build.
 
+## Check edits to a randomized block
+
+Check `data.recovered_question_orders` even after a strict import. For each
+`block_id` and `flow_id`, use the original block elements and the report's
+`assignments[].recovered_slots` to verify the edit.
+
+- A `removed_fixed_id` no longer occupies a fixed slot. A `removed_subset_id` leaves one live candidate for a draw of one.
+- A `trashed_pool_id` was replaced by `replacement_id` in a full shuffle. The pair shares one export tag and question type. Compare their wording before combining historical responses.
+- An `appended_fixed_id` was placed last using a parallel page in `witness_block`. Check its prompt, options and position. This placement is inferred.
+
+Rehearse the inner and outer orders independently. To build moving pages
+with a fixed ending, run `ep skills show edsl-surveys --reference references/fixed-section-endings.md`.
+When a quiz allows retries, try skipping a retry after entering a value in
+it. Confirm the old answer cannot trigger the next display condition.
+
 ## Verify nested shuffles and standalone sliders
 
 For an advanced shuffle inside a shuffled block, replay several order seeds

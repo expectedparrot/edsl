@@ -134,6 +134,8 @@ For [conditional follow-ups in shuffled blocks](references/shuffled-follow-ups.m
 
 For a quota check that travels with a section, run `ep skills show edsl-shared-state --reference references/moving-quotas.md`. Check both orders after reopening the survey and verify that a skipped question never increments the counter.
 
+To shuffle topics and their ratings while keeping a comment last on each page, follow [fixed section endings](references/fixed-section-endings.md). Check the eight possible plans after saving. For edited QSF layouts inspect `data.recovered_question_orders` before accepting inferred positions.
+
 When everyone gets all sections and all questions in random order, use [nested shuffles](references/nested-shuffles.md). Omit `--sample-size` at both levels. Check that each section stays together and any closing question stays last.
 
 If everyone visits all topics, put `--sample-size` only on the draws inside them. If everyone answers all items in an assigned topic, put it only on the topic draw. The [nested randomizers recipe](references/nested-randomizers.md) checks both variants after reopening the saved surveys.

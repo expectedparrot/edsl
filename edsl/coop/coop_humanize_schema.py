@@ -1837,7 +1837,7 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "linear_scale": LinearScaleHumanizeSchema,
     "list": ListHumanizeSchema,
     "matrix": MatrixHumanizeSchema,
-    "side_by_side": QuestionHumanizeSchemaBase,
+    "side_by_side": OptionalQuestionHumanizeSchema,
     "multiple_choice": MultipleChoiceHumanizeSchema,
     "multiple_choice_with_other": MultipleChoiceWithOtherHumanizeSchema,
     "numerical": NumericalHumanizeSchema,
@@ -2511,6 +2511,12 @@ def validate_humanize_schema(
         # an option exists is a fact about the question, and only this function has
         # both halves.
         _validate_preselection_targets(question_name, q, validated_entry)
+        if question_type == "side_by_side" and validated_entry.optional and any(
+            column.get("required") for column in q.question_columns
+        ):
+            raise HumanizeSchemaValidationError(
+                f"Table {question_name!r} has required columns and cannot be optional."
+            )
         if isinstance(validated_entry, MultipleChoiceHumanizeSchema) and validated_entry.preselect_from:
             try:
                 validate_preselection_sources(

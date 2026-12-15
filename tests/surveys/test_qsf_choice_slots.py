@@ -335,19 +335,18 @@ def test_active_or_unknown_order_policy_still_blocks_outer_draw(policy):
     assert {"Randomizer", "Randomization"} <= {d.feature for d in import_qsf(data).diagnostics}
 
 
-def test_all_choices_with_even_presentation_preserves_blocks_but_requires_review():
-    # All has no reversal pool, so the stale consistency flag cannot
-    # couple questions. The unhandled presentation switch still needs review.
+def test_all_choices_with_even_presentation_preserves_both_shuffles():
     data = authored()
     shuffle(data)
     data["SurveyElements"][0]["Payload"]["Randomization"] = {
         "Type": "All", "EvenPresentation": True, "ConsistentScaleReversal": True,
     }
     report = import_qsf(data)
-    assert [d.feature for d in report.diagnostics] == ["Randomization"]
-    with pytest.raises(ValueError, match="Randomization"):
-        report.as_survey(strict=True)
-    survey = Survey.from_dict(report.survey.to_dict())
+    survey = Survey.from_dict(report.as_survey(strict=True).to_dict())
+    assert survey.questions_to_randomize == ["answer"]
+    orders = {tuple(survey["answer"].draw(random_seed=i).question_options) for i in range(16)}
+    assert len(orders) > 1
+    assert all(set(row) == {"Red", "Green", "Blue", "Other", "Hidden"} for row in orders)
     assert {tuple(survey.draw_question_plan(order_seed=i)["order"]) for i in range(16)} == {
         ("answer", "follow", "last"), ("last", "answer", "follow"),
     }

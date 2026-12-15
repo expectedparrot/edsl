@@ -2087,6 +2087,16 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             guides.append(_guide_command("visit-pipes"))
         if full and _has_conditional_arm_shuffle(survey, allocations or (), layout, parents, full):
             guides.append(_guide_command("conditional-arm-shuffles"))
+        # A page moves with its section while a smaller pool inside
+        # that page leaves the closing prompt in place.
+        groups = survey.question_order["blocks"]
+        moving_names = {name for order in orders if order["name"] in full for name in order["blocks"]}
+        if any(
+            section["name"] in moving_names and pool.get("fixed_page_slots")
+            and set(pool["questions"]) <= set(section["questions"][:-1])
+            for section in groups for pool in groups
+        ):
+            guides.append(_guide_command("fixed-section-endings"))
         if parents and not allocations and len(full) == len(orders):
             guides.append(_guide_command("nested-shuffles"))
         guides.append(_guide_command("nested-randomizers"))

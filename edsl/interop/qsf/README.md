@@ -2,6 +2,29 @@
 
 The importer follows block references in the survey flow, retains original choice IDs and recodes in the normalized source, and records a question mapping per visit to a block. Inspect the import report before executing a draft. A survey with unresolved flow, media or input validation can still contain useful individual questions. The migration checklist tracks the outstanding cases. [EDSL #2842](https://github.com/expectedparrot/edsl/issues/2842)
 
+## Check edits to a randomized block
+
+Check `data.recovered_question_orders` even after a strict import. For each
+`block_id` and `flow_id`, use the original block elements and the report's
+`assignments[].recovered_slots` to verify the edit.
+
+- A `removed_fixed_id` no longer occupies a fixed slot. A `removed_subset_id` leaves one live candidate for a draw of one.
+- A `trashed_pool_id` was replaced by `replacement_id` in a full shuffle. The pair shares one export tag and question type. Compare their wording before combining historical responses.
+- An `appended_fixed_id` was placed last using a parallel page in `witness_block`. Check its prompt, options and position. This placement is inferred.
+
+Rehearse the inner and outer orders independently. To build moving pages
+with a fixed ending, run `ep skills show edsl-surveys --reference references/fixed-section-endings.md`.
+When a quiz allows retries, try skipping a retry after entering a value in
+it. Confirm the old answer cannot trigger the next display condition.
+
+The original QSF is left intact. The importer keeps ambiguous replacements,
+competing page layouts and unresolved subset sizes under review. An inactive
+presentation switch cannot balance a subset when the selected mode presents
+all choices. See [Qualtrics choice randomization](https://www.qualtrics.com/support/survey-platform/survey-module/question-options/choice-randomization/).
+
+A uniform side-by-side response request becomes one optional Humanize table
+with `request_response`. Differing column reminder policies require review.
+
 ## CLI import
 
 ```bash

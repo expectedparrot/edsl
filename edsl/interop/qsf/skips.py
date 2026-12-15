@@ -336,6 +336,10 @@ def entry_comparison(item, test, *, numeric_text=False):
     op, value = test.get("Operator"), test.get("RightOperand")
     name = item.question_name
     if item.question_type == "numerical":
+        # Some exports localize numeric jump values. A group of three
+        # digits could instead be a thousands separator. Leave it for review.
+        if isinstance(value, str) and re.fullmatch(r"-?(?:0|[1-9][0-9]*),[0-9]{1,2}", value):
+            value = value.replace(",", ".")
         return numeric_field_predicate(
             {"Operator": op, "RightOperand": value}, name, optional=True
         )
@@ -585,7 +589,7 @@ def check_destinations(items, rules, compiled):
         )
 
 
-def after_jump_guards(block, rows, raw_questions, guards, eligibility):
+def after_jump_guards(block, rows, raw_questions, guards, eligibility, *, through=None):
     """Recover visibility on fixed pages that an earlier jump could bypass.
 
     Track each jump until its destination. A jump from a bypassed page
@@ -606,6 +610,11 @@ def after_jump_guards(block, rows, raw_questions, guards, eligibility):
             if guards[qid]:
                 parts.append(guards[qid])
             result[qid] = " or ".join(f"({part})" for part in parts)
+        if qid == through:
+            # Reaching the requested source proves every earlier jump
+            # was resolved. A missing key means that proof failed.
+            result.setdefault(qid, guards[qid])
+            return result
         rules = skip_statements(element)
         if not rules:
             continue
@@ -620,7 +629,9 @@ def after_jump_guards(block, rows, raw_questions, guards, eligibility):
             if not isinstance(dest, str):
                 return result
             end = len(ordered) if dest in ("ENDOFBLOCK", "ENDOFSURVEY") else positions.get(dest, -1)
-            if end <= index or dest in eligibility or (dest in positions and dest not in guards):
+            if end <= index or dest in eligibility or (
+                dest in positions and dest not in guards and through is None
+            ):
                 return result
             try:
                 expr, choice = skip_predicate(

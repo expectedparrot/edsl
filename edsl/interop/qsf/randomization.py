@@ -686,6 +686,139 @@ def compact_question_layout(block, mode, layout):
     }
 
 
+def edited_question_layout(block, layout, raw, reserved, peers):
+    """Recover stale slots in a full permutation without reallocating a subset.
+
+    Return a copy and evidence for the import report. The normal layout
+    compiler must still prove page coverage and eligibility.
+    """
+    if (
+        reserved is None or not raw or not block.elements
+        or any(e.kind != "question" or e.raw.get("SkipLogic") for e in block.elements)
+        or str(layout.get("QuestionsPerPage")) not in ("0", "1")
+        or layout.get("Undisplayed")
+    ):
+        return layout, None
+    ids = [e.question_id for e in block.elements]
+    slots, pool, subset = (
+        position_list(layout.get(k, [])) for k in ("FixedOrder", "RandomizeAll", "RandomSubSet")
+    )
+    if (not all(isinstance(a, list) for a in (slots, pool, subset))
+            or not all(isinstance(x, str) and x for x in slots + pool + subset + ids)
+            or len(set(ids)) != len(ids) or not all(q in raw for q in ids)):
+        return layout, None
+    marker = "{~Randomized~}"
+    fixed = [s for s in slots if s not in (marker, "{~SubSet~}")]
+    listed = fixed + pool + subset
+    # With one surviving alternative, a draw of one is deterministic.
+    # Do not transfer this inference to a larger pool or change its quota.
+    if (
+        len(ids) == 1 and slots == ["{~SubSet~}"] and len(subset) == 2
+        and not pool and subset.count(ids[0]) == 1
+        and str(layout.get("TotalRandSubset")) == "1"
+    ):
+        old, = set(subset) - set(ids)
+        if old not in reserved and old.startswith("QID") and old[3:].isascii() and old[3:].isdigit():
+            return {**layout, "RandomSubSet": ids}, {"removed_subset_id": old}
+    if (
+        len(set(listed)) != len(listed) or slots.count(marker) != len(pool)
+        or slots.count("{~SubSet~}") != len(subset)
+        or str(layout.get("TotalRandSubset") or 0) != str(len(subset))
+    ):
+        return layout, None
+
+    missing = set(ids) - set(listed)
+    stale = set(listed) - set(ids)
+    if stale & reserved or len(stale) > 1 or len(missing) > 1:
+        return layout, None
+    if stale:
+        old, = stale
+        if not (old.startswith("QID") and old[3:].isascii() and old[3:].isdigit()):
+            return layout, None
+        if not missing and old in fixed:
+            # The fixed item is absent from every retained block. On a
+            # single page or one item per page it cannot split a group.
+            return {**layout, "FixedOrder": [s for s in slots if s != old]}, {
+                "removed_fixed_id": old,
+            }
+        if missing and not fixed and not subset and old in raw and old in pool:
+            # All slots are equivalent. A unique, same-tag replacement in
+            # the block identifies a deleted member without guessing position.
+            new, = missing
+            tag = raw[old].get("DataExportTag")
+            if (
+                isinstance(tag, str) and tag.strip()
+                and raw[new].get("DataExportTag") == tag
+                and raw[new].get("QuestionType") == raw[old].get("QuestionType")
+                and sum(q.get("DataExportTag") == tag for q in raw.values()) == 2
+            ):
+                return {**layout, "RandomizeAll": ids}, {
+                    "trashed_pool_id": old, "replacement_id": new, "export_tag": tag,
+                }
+        return layout, None
+
+    # A trailing question may have been added after saving the layout.
+    # Only infer its slot when a parallel block shows the very same prompt
+    # in that position and the rest of the slot layout matches by index.
+    if (
+        missing != {ids[-1]} or subset or len(pool) < 2
+        or str(layout["QuestionsPerPage"]) != "0"
+        or raw[ids[-1]].get("QuestionType") != "MC"
+        or not raw[ids[-1]].get("QuestionText")
+        or any(raw[ids[-1]].get(k) for k in ("DisplayLogic", "InPageDisplayLogic", "DynamicChoices"))
+    ):
+        return layout, None
+    witness = matching_fixed_tail(block, raw, peers, slots, pool)
+    if witness:
+        return {**layout, "FixedOrder": [*slots, ids[-1]]}, {
+            "appended_fixed_id": ids[-1], "witness_block": witness,
+        }
+    return layout, None
+
+
+def matching_fixed_tail(block, raw, peers, slots, pool):
+    """Require agreement across matching one-page permutations."""
+    ids = [e.question_id for e in block.elements]
+    signature = ("QuestionType", "Selector", "SubSelector", "QuestionText", "Choices", "ChoiceOrder")
+    tail = raw[ids[-1]]
+    witness = None
+    for peer in peers:
+        if peer.id == block.id or len(peer.elements) != len(ids):
+            continue
+        options = peer.raw.get("Options") or {}
+        config = options.get("Randomization") if isinstance(options, dict) else None
+        layout = config.get("Advanced") if isinstance(config, dict) else None
+        if (
+            not isinstance(layout, dict) or options.get("RandomizeQuestions") != "Advanced"
+            or str(layout.get("QuestionsPerPage")) != "0" or layout.get("Undisplayed")
+            or layout.get("RandomSubSet") or any(e.kind != "question" for e in peer.elements)
+        ):
+            continue
+        other = [e.question_id for e in peer.elements]
+        if len(set(other)) != len(ids) or not all(q in raw for q in other):
+            continue
+        if any(tail.get(key) != raw[other[-1]].get(key) for key in signature):
+            continue
+        mapping = dict(zip(ids, other))
+        if any(raw[q].get("QuestionType") != raw[mapping[q]].get("QuestionType") for q in ids):
+            continue
+        positions = position_list(layout.get("FixedOrder"))
+        candidates = position_list(layout.get("RandomizeAll"))
+        if not isinstance(positions, list) or not isinstance(candidates, list):
+            continue
+        if len(positions) != len(ids):
+            # Other incomplete copies cannot establish a position.
+            if other[-1] in positions or other[-1] in candidates:
+                return None
+            continue
+        if (positions != [mapping.get(s, s) for s in slots] + [other[-1]]
+                or not all(isinstance(c, str) for c in candidates)
+                or sorted(candidates) != sorted(mapping[q] for q in pool)):
+            return None
+        witness = peer.id
+    return witness
+
+
 def live_question_slots(block, layout, reserved_ids):
     """Restrict a single contiguous permutation to its surviving members."""
     if (

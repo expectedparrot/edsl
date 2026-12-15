@@ -1316,6 +1316,12 @@ Use `ep surveys add-question-order-block` to configure a block in a saved survey
 
 ## Randomize whole blocks in one survey
 
+To keep a comment last **within each shuffled section**, include it in
+the section's block and page group. Give only the other questions to
+`randomize_question_order(..., fixed_page_slots=True)`. The
+[worked example](/en/latest/guides/survey_randomization#keep-a-comment-last-on-each-shuffled-page)
+checks both the page order and the positions within each page.
+
 Use `randomize_block_order()` when everyone should answer every section and the order of the sections should vary. For example, a survey can open with consent, present three concepts in any of six orders, and close with a debrief. A concept's rating and follow-up travel together.
 
 ```python

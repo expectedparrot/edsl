@@ -93,6 +93,7 @@ from .randomization import (
     empty_flow_draw,
     without_empty_draw_steps,
     full_block_shuffle,
+    edited_question_layout,
     question_layout,
     selected_single_child,
     ordered_flow_blocks,
@@ -198,7 +199,7 @@ def _compiler_payload(raw):
             or policy.get("EvenPresentation") == "false"
             or (
                 key == "Randomization"
-                and raw.get("QuestionType") == "Matrix"
+                and raw.get("QuestionType") in ("MC", "Matrix")
                 and policy.get("Type") in ("All", "None")
                 and policy.get("Advanced") is None
                 and policy.get("TotalRandSubset") in (None, "")
@@ -969,6 +970,7 @@ class _Compiler:
         self.questions = {q.id: q for q in parsed.questions}
         self.carried_sliders = {}
         self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
+        self.layout_repairs = {}
         self.items = []
         self.attach_random_rows = attach_random_rows
         self.allocation_scope = allocation_scope
@@ -6729,6 +6731,22 @@ class _Compiler:
         return prompts
 
     def block_layout(self, block):
+        options = block.raw.get("Options") or {}
+        config = options.get("Randomization")
+        layout = config.get("Advanced") if isinstance(config, dict) else None
+        if (
+            options.get("RandomizeQuestions") == "Advanced" and isinstance(layout, dict)
+            and not self.duplicate_qids and self.block_placements[block.id] == 1
+            and not options.get("LoopingOptions")
+        ):
+            revised, evidence = edited_question_layout(
+                block, layout, self.raw, self.reserved_question_ids,
+                (b for b in self.blocks.values() if self.block_placements[b.id]),
+            )
+            if evidence:
+                self.layout_repairs[block.id] = evidence
+                options = {**options, "Randomization": {**config, "Advanced": revised}}
+                block = replace(block, raw={**block.raw, "Options": options})
         return question_layout(
             block, self.raw,
             allow_balanced=bool(self.allocation_scope) and self.block_placements[block.id] == 1,
@@ -6763,6 +6781,11 @@ class _Compiler:
         else:
             if draw is not None or block is not source_block:
                 self.layout_blocks.add((node.id, block.id))
+            if draw is None and block.id in self.layout_repairs:
+                self.assignments.append(dict(
+                    kind="fixed_question_order", source_id=block.id, flow_id=node.id,
+                    recovered_slots=self.layout_repairs[block.id],
+                ))
         for key in (
             "Looping",
             "LoopingOptions",
@@ -7029,6 +7052,18 @@ class _Compiler:
                 evidence = None
                 if source in rows and source not in eligibility and ordered_page:
                     evidence = entry_visits.get(source)
+                elif (
+                    fixed_within_block and not ordered_page and source in fixed_guards
+                    and source not in eligibility and source not in page_answers
+                    and self.raw[source].get("QuestionType") == "TE"
+                ):
+                    # Recheck the path to a retry before using its answer.
+                    # A prior jump can land on this page without visiting it.
+                    guards = after_jump_guards(
+                        block, rows, self.raw, fixed_guards, eligibility, through=source
+                    )
+                    if source in guards:
+                        evidence = guards[source], rows[source]
                 elif self.exposure_blocks.get(source) in self.preceding_blocks.get(
                     (block.id, node.id), ()
                 ):
@@ -7629,7 +7664,7 @@ class _Compiler:
                     exposure_skips[qid] = (
                         exclude_when(arm_guard, f"not ({show})") if show else arm_guard
                     )
-                if fixed_pages and unique_for_visit and self.question_placements[qid] == 1:
+                if fixed_within_block and unique_for_visit and self.question_placements[qid] == 1:
                     fixed_guards[qid] = current_guard
             if element.raw.get("SkipLogic") or raw.get("SkipLogic"):
                 group_prefix = False
@@ -7875,6 +7910,8 @@ class _Compiler:
                     ),
                     sample_size=draw.count,
                 )
+                if block.id in self.layout_repairs:
+                    plan["recovered_slots"] = self.layout_repairs[block.id]
                 if draw.by_placement:
                     plan["source_placements"] = list(draw.qids)
                 if draw.single_page:
@@ -7980,7 +8017,7 @@ class _Compiler:
                         self.submitted_answers[qid] = answer
                         if qid not in eligibility:
                             self.submitted_blocks[qid] = block.id
-            if fixed_guards and any(skip_statements(e) for e in block.elements):
+            if fixed_pages and fixed_guards and any(skip_statements(e) for e in block.elements):
                 exposure_skips.update(
                     after_jump_guards(block, rows, self.raw, fixed_guards, eligibility)
                 )
@@ -8570,10 +8607,19 @@ class _Compiler:
         reminder = response_reminder(q.validation.raw) if q.validation else None
         if carry and reminder is None and not (q.validation and q.validation.force_response):
             reminder = False
-        if raw.get("QuestionType") == "SBS" and len(raw.get("AdditionalQuestions") or {}) == 1:
-            column = next(iter(raw["AdditionalQuestions"].values()))
-            child = (column.get("Validation") or {}).get("Settings") or {}
-            reminder = response_reminder({**((q.validation.raw if q.validation else {}) or {}), **child})
+        if raw.get("QuestionType") == "SBS" and items and raw.get("AdditionalQuestions"):
+            # One reminder for the entire table is faithful only when all
+            # columns agree. A required column must stay required.
+            parent = (q.validation.raw if q.validation else {}) or {}
+            modes = set()
+            for column in raw["AdditionalQuestions"].values():
+                child = (column.get("Validation") or {}).get("Settings") or {}
+                modes.add(response_reminder({**parent, **child}))
+            if len(modes) == 1:
+                reminder = modes.pop()
+            else:
+                reminder = None
+                self.report(q.id, "RequestResponse", "Table columns have different response reminders")
         if reminder is not None:
             from ...coop.coop_humanize_schema import OptionalQuestionHumanizeSchema, QUESTION_TYPE_TO_HUMANIZE_CLASS
 

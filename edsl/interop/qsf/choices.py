@@ -32,8 +32,17 @@ def _row_policy(policy):
 
 
 def effective_choice_order(raw, key):
-    """Ignore reversal consistency only when the selected mode cannot flip choices."""
+    """Remove retained switches only when their associated draw is inactive."""
     policy = raw.get(key)
+    if (
+        raw.get("QuestionType") in ("MC", "Matrix", "SBS", "RO", "Slider")
+        and isinstance(policy, dict) and policy.get("Type") == "None"
+        and policy.get("Advanced") is None and policy.get("TotalRandSubset") in (None, "")
+        and all(policy.get(k) in (None, True, False, "true", "false")
+                for k in ("EvenPresentation", "ConsistentScaleReversal"))
+    ):
+        # No subset or scale exists for these switches to act on.
+        return {k: v for k, v in policy.items() if k not in ("EvenPresentation", "ConsistentScaleReversal")}
     if (
         raw.get("QuestionType") not in ("Matrix", "MC")
         or not isinstance(policy, dict)

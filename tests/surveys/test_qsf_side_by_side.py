@@ -146,3 +146,24 @@ def test_mixed_table_keeps_independent_cells_and_nested_export_keys():
         mapping["9"]["export_tag"] == "feedback#9"
         and mapping["4"]["recodes"]["7"] == "0"
     )
+
+
+def test_request_whole_optional_table_only_when_columns_agree():
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema, HumanizeSchemaValidationError
+
+    data, raw, col = table()
+    second = dict(col, QuestionID="QID2#9", DataExportTag="feedback#9", QuestionText="Where?")
+    raw.update(NumberOfQuestions=2, AdditionalQuestions={"4": col, "9": second},
+               Randomization={"Type": "None", "EvenPresentation": True})
+    col["Validation"] = {"Settings": {"ForceResponse": "RequestResponse"}}
+    assert any(d.feature == "RequestResponse" for d in import_qsf(data).diagnostics)
+    second["Validation"] = col["Validation"]
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    q = survey.questions[-1]
+    assert q.question_type == "side_by_side"
+    assert report.humanize_schema["questions"][q.question_name] == {"optional": True, "request_response": True}
+    validate_humanize_schema(survey, report.humanize_schema)
+    q.question_columns[0]["required"] = True
+    with pytest.raises(HumanizeSchemaValidationError, match="required columns"):
+        validate_humanize_schema(survey, report.humanize_schema)

@@ -909,7 +909,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 48
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 49
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -1569,3 +1569,19 @@ def test_first_display_and_timing_guides_survive_import(tmp_path):
                 assert f"ep skills show edsl-surveys --reference references/{name}.md" in data["randomization_guides"]
             if args[0] == "import-qsf":
                 assert len(data["first_eligible_displays"][0]["sources"]) == 3
+
+
+def test_moving_pages_keep_their_own_closing_question(tmp_path):
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    ref = "references/fixed-section-endings.md"
+    response = runner.invoke(skills_command, ["show", "edsl-surveys", "--reference", ref])
+    text = json.loads(response.output)["data"]["files"][0]["content"]
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("example.py").write_text(text.split("```python\n")[1].split("```")[0])
+        assert len(runpy.run_path("example.py")["orders"]) == 8
+        result = runner.invoke(app, ["surveys", "show", "comments.ep"])
+        assert result.exit_code == 0, result.output
+        assert any(s.endswith(ref) for s in json.loads(result.output)["data"]["randomization_guides"])
