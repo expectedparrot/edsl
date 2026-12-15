@@ -118,6 +118,26 @@ def test_entry_display_uses_explicit_or_implicit_submit(separate_pages):
         assert after["question_names"] == [name]
 
 
+@pytest.mark.parametrize("separate_blocks", [True, False])
+@pytest.mark.parametrize("operator,cut,inside,outside", [
+    ("LessThanOrEqual", "23", ["23", " 022 ", "-1"], ["23.1", "40"]),
+    ("GreaterThan", "23", ["23.1", "40"], ["23", "022"]),
+    ("GreaterThanOrEqual", "74", ["74", "100"], ["73", "9"]),
+    ("LessThan", "40", ["39", "9"], ["40", "100"]),
+])
+def test_single_line_display_compares_numbers_after_submission(separate_blocks, operator, cut, inside, outside):
+    blocks = [("entry",), ("matched",), ("everyone",)] if separate_blocks else [("entry", "matched"), ("everyone",)]
+    data = instrument(blocks)
+    elements = data["SurveyElements"]
+    elements[1]["Payload"]["DisplayLogic"] = source(operator, cut)["SurveyElements"][-1]["Payload"]["Flow"][1]["BranchLogic"]
+    report = import_qsf(data)
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    saved = Survey.from_dict(report.survey.to_dict())
+    for answer in inside + outside + ["", None, "twenty", "10+20", "1,5", "1.2.3"]:
+        following = saved.next_question("entry", {"entry.answer": answer})
+        assert following.question_name == ("matched" if answer in inside else "everyone")
+
+
 def nested_source(numeric=False):
     data = instrument([("gate",), ("entry",), ("matched",), ("everyone",)])
     elements = data["SurveyElements"]

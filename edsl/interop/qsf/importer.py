@@ -2826,7 +2826,9 @@ class _Compiler:
             return entry_comparison(items[ids.index(row)], test, numeric_text=True)
         if selector not in ("SL", "ML", "ESTB") or locator != base or len(items) != 1:
             return None
-        return entry_comparison(items[0], test, numeric_text=flow_branch and selector == "SL")
+        # Submitted single-line answers use the same ordered comparison
+        # for a display condition, a flow branch and a forward jump.
+        return entry_comparison(items[0], test, numeric_text=selector == "SL")
 
     def static_choice_display(self, test, source):
         """Test presentation, including when a visible input was left blank."""

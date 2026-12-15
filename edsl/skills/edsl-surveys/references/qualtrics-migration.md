@@ -683,6 +683,11 @@ retain inactive choice labels in the QSF. For a whole-input display test
 EDSL uses the path that showed the box. A test of a specific form field
 still requires a matching field.
 
+When a display condition compares a submitted single-line text response
+to a numeric cutoff, use the same ordered comparison as a flow branch.
+Check the boundary and both neighbors. Blank or nonnumeric responses fail
+the comparison. Equality still compares text, so \`001\` differs from \`1\`.
+
 For [Hot Spot](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/specialty-questions/hot-spot/)
 items with on/off regions, supply the versioned raster in `graphics`. EDSL
 uses a `QuestionCheckBox` with the source selection limits. Coopr overlays
