@@ -6037,6 +6037,35 @@ class _Compiler:
             if not node.id or node.id in plans:
                 return False
             if node.randomizer.present != 1:
+                # A full permutation can move complete treatment draws. Keep
+                # every allocator inside its own section and reject sibling
+                # reads or writes that would depend on the realized order.
+                if (
+                    node is root and len(node.children) >= 2
+                    and node.randomizer.present == len(node.children)
+                    and self.plain_draw(node) and node.randomizer.evenly is not None
+                    and distinct_draw_visits(node)
+                    and any(c.type == "randomizer" and writer_counts(c) for c in node.children)
+                    and all(c.id for c in node.children)
+                ):
+                    outputs = set()
+                    for child in node.children:
+                        counts = writer_counts(child)
+                        if not counts:
+                            if not block_arm_steps(child, self.blocks, self.allocation_scope, nested=True):
+                                return False
+                            continue
+                        keys = {k.casefold() for k in counts}
+                        if (
+                            keys & outputs or child.type != "randomizer"
+                            or child.randomizer.present != 1 or not prepare(child)
+                        ):
+                            return False
+                        outputs.update(keys)
+                    if any(k.casefold() in outputs for k in self.arm_field_references(node)):
+                        return False
+                    plans[node.id] = node, None, None  # Full shuffle of independent sections.
+                    return True
                 shuffle = page_writes(self, node)
                 if not shuffle:
                     return False
@@ -6077,19 +6106,29 @@ class _Compiler:
                 return True
 
             fields, arms = [], []
+            trailing = node.randomizer.evenly and all(
+                group.type == "group" and len(group.children) >= 2
+                and group.children[-1].type == "embedded_data"
+                and all(step.type in ("standard", "block") for step in group.children[:-1])
+                for group in node.children
+            )
             for group in node.children:
                 if (
                     group.type != "group" or len(group.children) < 2
                     or group.raw.keys() - {"Type", "FlowID", "Description", "Flow"}
-                    or group.children[0].type != "embedded_data"
-                    or not isinstance(group.children[0].raw.get("EmbeddedData"), list)
-                    or not all(isinstance(f, dict) for f in group.children[0].raw["EmbeddedData"])
-                    or not self.supports_positioned_literal(group.children[0])
                 ):
                     return False
-                fields.append(group.children[0])
+                field = group.children[-1 if trailing else 0]
+                if (
+                    field.type != "embedded_data"
+                    or not isinstance(field.raw.get("EmbeddedData"), list)
+                    or not all(isinstance(f, dict) for f in field.raw["EmbeddedData"])
+                    or not self.supports_positioned_literal(field)
+                ):
+                    return False
+                fields.append(field)
                 steps = []
-                for child in group.children[1:]:
+                for child in (group.children[:-1] if trailing else group.children[1:]):
                     if steps and steps[-1].type == "end_survey":
                         return False
                     plain = self.selected_arm_steps(child, nested=True, inside_group=True)
@@ -6107,6 +6146,8 @@ class _Compiler:
                     target="balanced" if node.randomizer.evenly else "uniform",
                 )
             except ValueError:
+                return False
+            if trailing and self.arm_field_references(node) & set(rows[0]):
                 return False
             if node.id in plans or any(
                 key.startswith("Q_") or "{" in value or "}" in value
@@ -6132,6 +6173,22 @@ class _Compiler:
     def emit_treatment_draw(self, node, guard, plans):
         """Advance fields through skipped siblings without entering their allocators."""
         _, rows, arms = plans[node.id]
+        if rows is None:
+            def visit(index):
+                child = node.children[index]
+                if child.id in plans:
+                    self.emit_treatment_draw(child, guard, plans)
+                else:
+                    self.visit(child, guard, arm_guard=guard)
+
+            self.shuffle_flow_blocks(node, guard, visit_round=visit)
+            if self.order_plans and self.order_plans[-1]["flow_id"] == node.id:
+                order = self.order_plans[-1]
+                order["treatment_sections"] = {
+                    child.id: label for child, label in zip(node.children, order["blocks"], strict=True)
+                    if child.id in plans
+                }
+            return
         if isinstance(rows, PageWrites):
             emit_page_writes(self, node, guard, rows)
             return
@@ -6141,6 +6198,20 @@ class _Compiler:
             key for row in rows for key in row
             if guard or any(key not in other for other in rows)
         }
+        if (
+            node.children[0].type == "group"
+            and node.children[0].children[-1].type == "embedded_data"
+        ):
+            audit = self.allocate_at_entry(node, guard)
+            alternatives = self.selected_blocks(node, arms, audit["question"], guard, None)
+            self.bind_selected_fields(node, rows, guard, audit, preserve=preserve)
+            for key in preserve:
+                self.guaranteed_field_domains.pop(key, None)
+            for alternative, arm, row in zip(alternatives, node.children, rows):
+                alternative.update(fields_flow_ids=[arm.children[-1].id], values=source_row(row))
+            audit.update(alternatives=alternatives, fields_after_blocks=True)
+            self.assignments.append(audit)
+            return
         if node.randomizer.evenly:
             self.balanced_fields(node, rows, guard, preserve=preserve)
         else:

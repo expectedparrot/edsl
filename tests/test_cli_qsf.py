@@ -1297,3 +1297,18 @@ def test_matrix_carry_summary_matches_saved_row_map(tmp_path):
         "source_id": "QIDused", "qid": "QIDrate", "answer_id": "7", "selected": True,
         "rows": {"8": "rate_x8", "3": "rate_x3"},
     }]
+
+
+def test_cli_identifies_shuffled_treatment_allocators(tmp_path):
+    from tests.surveys.test_qsf_shuffled_treatments import source
+
+    path = tmp_path / "treatments.qsf"
+    path.write_text(json.dumps(source()))
+    result, envelope = invoke(path, tmp_path / "treatments.ep", "--allocation-scope", "sections")
+    assert result.exit_code == 0, result.output
+    data = envelope["data"]
+    order, = data["shuffled_treatments"]
+    assert set(order["treatment_sections"]) == {"FL_site", "FL_parent"}
+    draws = {row["flow_id"] for row in data["allocations"]}
+    assert draws == {"FL_site", "FL_parent", "FL_child0", "FL_child1"}
+    assert any(g.endswith("/independent-samples.md") for g in data["randomization_guides"])

@@ -10,6 +10,22 @@ Give each category its own allocator. Move its reservation and flags
 together. Every visitor reaches both allocators. For a second sample
 only when a particular category wins, use [nested draws](balanced-randomizers.md).
 
+## Check a Qualtrics import
+
+With `ep surveys import-qsf --allocation-scope study`, inspect
+`data.shuffled_treatments`. Match each inner flow ID in
+`treatment_sections` to its moving block. Look up its own state ID in
+`data.allocations`. An additional draw inside one alternative needs its
+own state ID too. Give eight visitors a choice of two balanced categories,
+then a choice of two balanced items within the assigned category. Expect
+eight category reservations and four reservations in each child allocator.
+Reopening a page for the same visitor must keep those counts unchanged.
+
+When the selected page records a code on completion, check
+`fields_after_blocks` and compare the saved field to the page actually
+served. A skipped sibling must forward the earlier value. Keep fields that
+both sections read and overwrite out of this independent design.
+
 ## Build the survey
 
 Run this in an empty directory. Use stable option IDs without `|`.

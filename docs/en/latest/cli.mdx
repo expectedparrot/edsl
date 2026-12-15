@@ -360,6 +360,17 @@ a flow visit and the evidence for a changed slot. Compare the original
 IDs with the report before accepting the inferred design. For example,
 `witness_block` identifies the matching page used to place a final question.
 
+The `empty_subset_slots` count records placeholders for an explicitly empty
+subset. Check that the full shuffle and fixed positions cover the page once.
+Any requested positive sample size still requires review.
+
+For independent draws within a full shuffle, inspect
+`data.shuffled_treatments`. The keys of `treatment_sections` are the source
+flow IDs and the values are moving block names. Use `data.allocations`
+to check that a balanced draw in an unchosen section consumes no reservation.
+Run `ep skills show edsl-shared-state --reference references/independent-samples.md`
+for a worked example.
+
 ### Check display rules across randomized arms
 
 After `ep surveys import-qsf`, check `data.inactive_display_sources`.

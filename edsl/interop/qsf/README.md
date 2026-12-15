@@ -44,9 +44,18 @@ Check `data.recovered_question_orders` even after a strict import. For each
 `block_id` and `flow_id`, use the original block elements and the report's
 `assignments[].recovered_slots` to verify the edit.
 
+- `empty_subset_slots` counts unused placeholders on a single page. Verify that the subset list is empty, no positive count is requested and every question is already fixed or in the full shuffle.
 - A `removed_fixed_id` no longer occupies a fixed slot. A `removed_subset_id` leaves one live candidate for a draw of one.
 - A `trashed_pool_id` was replaced by `replacement_id` in a full shuffle. The pair shares one export tag and question type. Compare their wording before combining historical responses.
 - An `appended_fixed_id` was placed last using a parallel page in `witness_block`. Check its prompt, options and position. This placement is inferred.
+
+For independently assigned sections, check `data.shuffled_treatments`.
+Each `treatment_sections` entry maps an inner flow ID to the section
+that moves with it. Match it to `data.allocations` for balanced draws.
+Use a separate allocator for each reached draw and verify that an unchosen
+branch makes no reservation. A trailing field with `fields_after_blocks`
+must be computed after its page. Check the final value on both routes,
+including when a later sibling is skipped.
 
 Rehearse the inner and outer orders independently. To build moving pages
 with a fixed ending, run `ep skills show edsl-surveys --reference references/fixed-section-endings.md`.

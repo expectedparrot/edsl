@@ -132,6 +132,7 @@ def import_qsf_command(
     data.arm_writes in order. Match arm_flow_id to the selected group.
     For a shuffled group that records a field and ends the interview,
     match data.exit_writes[].exit_flow_id to the stop in the report.
+    Match data.shuffled_treatments[].treatment_sections to the draw flow IDs.
     Match separate balanced samples in data.allocations by parent_flow_id.
     Inspect data.excluded_question_placements for questions hidden by
     Advanced block randomization. Check always_hidden before assuming
@@ -398,6 +399,10 @@ def import_qsf_command(
         "uniform_block_assignments": [
             a for a in report.assignments if a.get("kind") == "uniform_block_assignment"
         ],
+        "shuffled_treatments": [
+            {key: a[key] for key in ("flow_id", "name", "treatment_sections")}
+            for a in report.assignments if "treatment_sections" in a
+        ],
         "allocations": [
             a
             for a in report.assignments
@@ -554,6 +559,10 @@ def import_qsf_command(
         guides.append(slots)
     if report.start_date:
         summary["start_date_guide"] = "ep skills show edsl-human-survey --reference references/start-date.md"
+    if summary["shuffled_treatments"]:
+        guide = "ep skills show edsl-shared-state --reference references/independent-samples.md"
+        if guide not in guides:
+            guides.append(guide)
     if summary["recovered_question_orders"]:
         guides.append("ep skills show edsl-surveys --reference references/qualtrics-migration.md")
     if guides:

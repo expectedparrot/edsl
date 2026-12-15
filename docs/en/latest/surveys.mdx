@@ -714,6 +714,15 @@ A [Qualtrics Meta Info question](https://www.qualtrics.com/support/survey-platfo
 
 A Timing item alone on a fixed page gets its own blank `SurveyMessage`. Look for `standalone_message` in the timer record. Preview the page in Humanize, especially if a skip on the preceding question created the page break. With a hidden clock and a minimum duration, the page can look empty while the respondent waits for Next.
 
+A full shuffle can contain independent balanced assignments. For example,
+show every respondent a location section and a product section in random
+order. Choose one location in the first section and one category in the
+second. Only the chosen category allocates a product. Keep the allocation,
+pages and field updates together as one moving section. For a code written
+after the chosen page, inspect `fields_after_blocks` in the allocation record.
+Check that changing the section order never changes which category receives
+a reservation. Use a fresh respondent ID for each independent trial.
+
 For advanced question shuffles, check the page boundaries in `FixedOrder` using `QuestionsPerPage`. A timer alone in a fixed slot keeps its own page even when the questions on either side change places. For example, with five shuffled questions followed by a timer and five slots per page, the timer occupies the second page. Check `slot_pages` against the timer's `source_page` and preview two different orders. A timer that can move between pages still needs review.
 
 A page can sample one prompt and independently shuffle the remaining

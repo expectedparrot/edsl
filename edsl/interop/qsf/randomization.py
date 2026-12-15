@@ -710,6 +710,20 @@ def edited_question_layout(block, layout, raw, reserved, peers):
     marker = "{~Randomized~}"
     fixed = [s for s in slots if s not in (marker, "{~SubSet~}")]
     listed = fixed + pool + subset
+    # Edited layouts sometimes retain empty subset placeholders alongside
+    # a complete permutation. Require positive evidence for every live slot.
+    empty_slots = slots.count("{~SubSet~}")
+    if (
+        empty_slots and layout.get("RandomSubSet") == []
+        and (layout.get("TotalRandSubset") in (None, "", "0")
+             or type(layout.get("TotalRandSubset")) is int and layout["TotalRandSubset"] == 0)
+        and str(layout.get("QuestionsPerPage")) == "0"
+        and len(pool) >= 2 and slots.count(marker) == len(pool)
+        and len(listed) == len(ids) and set(listed) == set(ids)
+    ):
+        return {**layout, "FixedOrder": [s for s in slots if s != "{~SubSet~}"]}, {
+            "empty_subset_slots": empty_slots,
+        }
     # With one surviving alternative, a draw of one is deterministic.
     # Do not transfer this inference to a larger pool or change its quota.
     if (

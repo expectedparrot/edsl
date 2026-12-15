@@ -71,3 +71,20 @@ def test_tail_needs_agreeing_live_peer():
     flow.append(third)
     layout["FixedOrder"].reverse()
     assert not repairs(data)
+
+
+def test_empty_subset_placeholders_leave_the_complete_one_page_permutation():
+    data, layout = edited()
+    layout.update(QuestionsPerPage=0, TotalRandSubset=None)
+    layout["FixedOrder"] = {"0": "{~SubSet~}", "2": "{~Randomized~}", "4": "{~Randomized~}"}
+    original = deepcopy(data)
+    assert repairs(data) == [{"empty_subset_slots": 1}]
+    assert data == original
+    survey = Survey.from_dict(import_qsf(data).as_survey(strict=True).to_dict())
+    assert len({tuple(survey.draw_question_plan(order_seed=i)["order"]) for i in range(40)}) == 4
+    for change in (dict(RandomSubSet=["QIDghost"]), dict(TotalRandSubset=1),
+                   dict(QuestionsPerPage=2), dict(RandomizeAll=["QIDleft", "QIDghost"])):
+        stale = deepcopy(data)
+        stale["SurveyElements"][-2]["Payload"][0]["Options"]["Randomization"]["Advanced"].update(change)
+        assert not repairs(stale)
+        assert import_qsf(stale).diagnostics
