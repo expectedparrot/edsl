@@ -1765,6 +1765,13 @@ custom validation. Rehearse the design with
 
 ### Score fields, visibility and exit destinations
 
+A prompt can display one or more integer category totals from submitted
+pages in the same fixed block. For example, `You got ${gr://SC_a/Score}
+out of five` uses the original choice IDs and the saved answer labels.
+The question text computes the total directly. A separate embedded field
+is unnecessary. Check `PipedText` for unresolved references, including
+same-page grades, repeated attempts, weighted means and formulas.
+
 A direct category read such as `${gr://SC_a/Score}` can initialize a field
 that a later branch overwrites with a literal or recalculated score. The
 initial `score_field_write` and subsequent writes use distinct text compute

@@ -206,6 +206,12 @@ reports the missing mode for review. Check `data.redirects_to_review` in
 or `QuotaMet` and select a route-specific destination. For an example,
 run `ep skills show edsl-surveys --reference references/score-based-exits.md`.
 
+To display a quiz total on a later page of the same fixed block, the
+QSF importer can sum integer grades in the prompt itself. Try an
+all-correct response, one wrong answer and a blank answer. Check the
+`PipedText` diagnostics for unresolved score references before publishing.
+A weighted mean or a score across repeated visits needs a separate check.
+
 When a branch replaces a quiz score with a value like `NA`, use separate
 compute questions for the original and updated values. Check the original
 name in `data.score_fields` and the later names in `data.score_replacements`.

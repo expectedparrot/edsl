@@ -376,3 +376,49 @@ def test_only_resolved_display_conditions_can_contribute_optional_grades(mapped)
     assert score.answer_question_directly({"choice": {"answer": "No"}})["answer"] == 4
     ctx = {"choice": {"answer": "Yes"}, "followup": {"answer": "Yes"}}
     assert score.answer_question_directly(ctx)["answer"] == 2
+
+
+def direct_total():
+    from tests.surveys.test_qsf_import import instrument
+
+    data = instrument()
+    follow, choice, blocks, _ = [e["Payload"] for e in data["SurveyElements"]]
+    del blocks[0]["BlockElements"][0]["SkipLogic"]
+    choice["Choices"]["7"]["Display"] = "A &amp; B"
+    choice["GradingData"] = [
+        {"ChoiceID": "7", "Grades": {"SC_a": "2", "SC_b": "-1"}},
+        {"ChoiceID": "3", "Grades": {"SC_a": "0", "SC_b": "3"}},
+    ]
+    follow["QuestionText"] = "Totals: ${gr://SC_a/Score} and ${gr://SC_b/Score}."
+    return data
+
+
+def test_direct_category_totals_use_prior_page_and_saved_choice_labels():
+    report = import_qsf(direct_total())
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    for value, expected in [("A & B", "2 and -1"), ("Non", "0 and 3"), (None, "0 and 0")]:
+        q = survey["feedback"].render({"consent": {"answer": value}})
+        assert q.question_text == f"Totals: {expected}."
+
+
+@pytest.mark.parametrize("case", ["same_page", "forward", "unknown", "attribute", "formula", "weighted"])
+def test_direct_totals_reject_partial_or_unsubmitted_scores(case):
+    data = direct_total()
+    follow, _, blocks, _ = [e["Payload"] for e in data["SurveyElements"]]
+    elements = blocks[0]["BlockElements"]
+    if case == "same_page":
+        elements.pop(1)
+    elif case == "forward":
+        elements.reverse()
+    elif case == "unknown":
+        follow["QuestionText"] += " ${gr://SC_other/Score}"
+    elif case == "attribute":
+        follow["QuestionText"] += '<div title="${gr://SC_a/Score}">More</div>'
+    elif case == "formula":
+        follow["QuestionText"] += " $e{ 1 + ${gr://SC_b/Score} }"
+    else:
+        follow["QuestionText"] += " ${gr://SC_a/WeightedMean}"
+    report = import_qsf(data)
+    assert any(d.feature == "PipedText" for d in report.diagnostics)
+    assert "${gr://SC_a/Score}" in report.survey["feedback"].question_text

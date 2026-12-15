@@ -99,7 +99,7 @@ from .randomization import (
     uses_source_order,
 )
 from .conditional_math import compile_calculations, formula, grouped_row_count
-from .scoring import arithmetic_field, integer_score_condition, score_expression, scored_visits, visit_scores
+from .scoring import arithmetic_field, integer_score_condition, score_expression, score_prompt, scored_visits, visit_scores
 from .side_by_side import side_by_side_question
 from .skips import (
     entry_comparison,
@@ -6991,6 +6991,10 @@ class _Compiler:
                 else self.question(
                     q, raw, flow_id=node.id, drawn_prompt=prompts.get(qid),
                     text_answers=submitted_answers, row_conditions=row_conditions,
+                    score_inputs={
+                        key: answer for key, answer in self.earlier_answers.items()
+                        if key in rows and key not in page_answers
+                    } if fixed_within_block and not draw and "${gr://" in q.raw_text else None,
                     pinned_choices=pins, subset=subset, carry=carry
                 )
             )
@@ -7639,7 +7643,7 @@ class _Compiler:
             c.id: item.question_name for c, item in zip(question.choices, items, strict=True)
         }}
 
-    def question(self, q, raw, *, archived=False, drawn_prompt=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None):
+    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None):
         inherited = None
         if raw.get("QuestionType") == "Slider" and raw.get("DynamicChoices"):
             inherited = carried_slider_rows(q, raw, self.questions, self.raw, archived=archived)
@@ -7824,6 +7828,13 @@ class _Compiler:
             q = replace(q, raw_text=text)
             raw = {**raw, "QuestionText": text}
             content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
+        if score_inputs and not drawn_prompt and q.id not in self.loop_positions:
+            text = score_prompt(
+                q.raw_text, self.raw, score_inputs, self.question_placements, self.referenced
+            )
+            if text != q.raw_text:
+                q = replace(q, raw_text=text)
+                content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
         stable_matrix_rows = bool(row_conditions)
         choice_labels = None
         original_choices = q.choices

@@ -4,6 +4,12 @@ A quiz asks two questions with shuffled options. Give one point for each
 correct answer. Participants scoring two see a follow-up. Others see the
 end screen and must never reach the completion URL.
 
+When importing a quiz, inspect the feedback prompt as well as the route.
+A direct `${gr://SC_a/Score}` on a later page of the same fixed block
+can become a sum in the prompt, with no separate field in `data.score_fields`.
+Try every correct answer, one wrong answer and a skipped answer. A literal
+`${gr://` in the rendered page means the score still needs review.
+
 Use stable answer values to score the quiz. Put the early stop on its own
 compute question so Humanize can select the right destination. A visible
 choice may be unanswered. A full shuffle leaves every option visible when

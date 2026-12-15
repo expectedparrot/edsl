@@ -134,6 +134,28 @@ def score_expression(value, sources, earlier, placements, referenced, *, fields=
     return "{{ [" + ", ".join(terms) + "] | sum }}"
 
 
+def score_prompt(text, sources, earlier, placements, referenced):
+    """Bind direct integer totals in visible text, only as a complete set."""
+    tokens = list(_SCORE.finditer(text))
+    if (
+        not tokens or len(tokens) != text.count("${gr:")
+        or "$e{" in text or re.search(r"<[^>]*\$\{gr:", text)
+    ):
+        return text
+    expressions = {}
+    for match in tokens:
+        token = match[0]
+        expression = score_expression(token, sources, earlier, placements, referenced)
+        if not expression:
+            return text
+        # The HTML-to-text conversion runs after this substitution. Do
+        # not interpret labels as markup or decode literal entities twice.
+        expressions[token] = (
+            expression.replace("&", r"\u0026").replace("<", r"\u003c").replace(">", r"\u003e")
+        )
+    return _SCORE.sub(lambda m: expressions[m[0]], text)
+
+
 def _category_terms(category, sources, earlier, placements, referenced, *, domains=None):
     """Only use uniquely placed inputs that have already been reached."""
     terms = []
