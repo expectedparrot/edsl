@@ -146,7 +146,9 @@ class DirectAnswerRegistry:
         """
         question = self._question_for_interview(entry)
         if question.question_type == "drawing":
-            question = question.render(entry.scenario or {})
+            question = question.resolve_for(
+                entry.scenario, entry.agent, self._current_answers(entry)
+            )
         presentation = capture_presentation(
             question.to_dict(add_edsl_version=False),
             source="agent_direct",
@@ -183,6 +185,14 @@ class DirectAnswerRegistry:
             "input_tokens": 0,
             "output_tokens": 0,
         }
+
+    def _current_answers(self, entry: DirectAnswerEntry) -> dict:
+        """Answers this interview has given so far; empty outside a job."""
+        if not self._job_service or not entry.job_id or not entry.interview_id:
+            return {}
+        return self._job_service._gather_current_answers(
+            entry.job_id, entry.interview_id
+        )
 
     def _question_for_interview(self, entry: DirectAnswerEntry):
         """Return an isolated question with this interview's option and row orders."""

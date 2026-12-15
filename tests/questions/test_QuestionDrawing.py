@@ -333,8 +333,8 @@ def test_preview_and_human_snapshot():
         ]["drawing_definition"]
         == definition
     )
-    with pytest.raises(QuestionAnswerValidationError):
-        imported({"strokes": []})
+    # Recorded as collected: the collector validated it against the served drawing.
+    assert imported({"strokes": []}).answer["sketch"] == {"strokes": []}
 
 
 def test_humanize_support_advisory():
@@ -378,3 +378,90 @@ def test_programmatic_agent_gets_resolved_definition_and_same_validation():
     answer["strokes"][0]["points"][0][0] = 10
     with pytest.raises(QuestionAnswerValidationError):
         asyncio.run(registry.execute("task"))
+
+
+def test_scenario_file_still_attaches_to_drawing_prompt():
+    from edsl import Agent, FileStore
+    from edsl.invigilators.invigilators import InvigilatorAI
+
+    q = QuestionDrawing("sketch", "Draw the object in {{ scenario.picture }}")
+    s = Scenario({"picture": FileStore.example("png")})
+    survey = Survey([q])
+    prompts = InvigilatorAI(
+        agent=Agent(),
+        question=q,
+        scenario=s,
+        model=Model("test"),
+        survey=survey,
+        current_answers={},
+        memory_plan=survey.memory_plan,
+    ).get_prompts()
+    assert "<see file picture>" in str(prompts["user_prompt"])
+    assert len(prompts["files_list"]) == 1
+
+
+def test_direct_agent_resolves_agent_traits_and_earlier_answers():
+    from edsl import Agent, QuestionNumerical
+
+    drawn = {"strokes": [{"points": [[0, 0], [5, 5]]}]}
+    agent = Agent(traits={"limit": 5})
+
+    def answer(self, question, scenario):
+        return 5 if question.question_name == "n" else drawn
+
+    agent.add_direct_question_answering_method(answer)
+    survey = Survey(
+        [
+            QuestionNumerical(question_name="n", question_text="Pick"),
+            QuestionDrawing("by_trait", "Draw", x_range=[0, "{{ agent.limit }}"]),
+            QuestionDrawing("by_answer", "Draw", x_range=[0, "{{ n.answer }}"]),
+        ]
+    )
+    result = survey.by(agent).run(
+        disable_remote_inference=True,
+        disable_remote_cache=True,
+        cache=False,
+        print_exceptions=False,
+    )[0]
+    assert result.answer["by_trait"] == drawn
+    assert result.answer["by_answer"] == drawn
+
+
+def test_resolve_for_reads_agent_and_answers():
+    from edsl import Agent
+
+    q = make(x_range=["{{ agent.low }}", "{{ n.answer }}"])
+    resolved = q.resolve_for(
+        {}, Agent(traits={"low": -2}), {"n": 7, "n_comment": "seven", "n.answer": 7}
+    )
+    assert resolved.x_range == [-2, 7]
+    assert q.x_range == ["{{ agent.low }}", "{{ n.answer }}"]
+
+
+def test_import_keeps_definition_of_unanswered_drawing():
+    q = make(x_range=[0, "{{ agent.limit }}"])
+    survey = Survey([q])
+    definition = q.resolve_for({}, {"limit": 3}).to_dict()
+
+    def imported(entry):
+        return Results.from_human_responses(
+            survey,
+            [
+                {
+                    "response_uuid": "person",
+                    "response_json_string": json.dumps({"sketch": entry}),
+                }
+            ],
+        )[0]
+
+    skipped = imported({"answer": None, "drawing_definition": definition})
+    assert skipped.answer["sketch"] is None
+    assert (
+        skipped["question_to_attributes"]["sketch"]["drawing_definition"]
+        == definition
+    )
+    # Nothing recorded: nothing is rendered in its place.
+    unrecorded = imported({"answer": {"strokes": [{"points": [[3, 1]]}]}})
+    assert "drawing_definition" not in unrecorded["question_to_attributes"]["sketch"]
+    with pytest.raises(Exception, match="Invalid drawing definition"):
+        imported({"answer": None, "drawing_definition": {**definition, "question_name": "x"}})

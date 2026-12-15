@@ -169,18 +169,14 @@ class HumanResponsesBuilder:
                     **question_attributes[qn],
                     "question_options": None if entry.question_presented is False else entry.question_options,
                 }
-                if attributes[qn]["question_type"] == "drawing" and entry.answer is not None:
-                    from ..questions import QuestionDrawing
-
-                    definition = entry.drawing_definition
-                    if definition is None:
-                        drawing = survey[qn].render(scenario or {})
-                    else:
-                        if definition.get("question_type") != "drawing" or definition.get("question_name") != qn:
-                            raise ResultsError(f"Invalid drawing definition for {qn!r}")
-                        drawing = QuestionDrawing.from_dict(definition)
-                    answers[qn] = drawing._validate_answer({"answer": entry.answer})["answer"]
-                    attributes[qn]["drawing_definition"] = drawing.to_dict()
+                # The drawing as served, recorded by the collector: geometry can be
+                # piped, so the survey's own attributes may still hold templates.
+                # Recorded as given, answered or not; collection checked the answer.
+                definition = entry.drawing_definition
+                if attributes[qn]["question_type"] == "drawing" and definition is not None:
+                    if definition.get("question_type") != "drawing" or definition.get("question_name") != qn:
+                        raise ResultsError(f"Invalid drawing definition for {qn!r}")
+                    attributes[qn]["drawing_definition"] = definition
                 if entry.question_presented is True and entry.question_options is not None:
                     presented_options[qn] = entry.question_options
                 exposure_events[qn] = {
