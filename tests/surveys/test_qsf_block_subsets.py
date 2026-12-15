@@ -222,3 +222,129 @@ def test_single_static_form_field_does_not_obstruct_a_nested_shuffle(change):
     assert ("Randomizer" in unresolved) == (change != "single")
     if change == "single":
         assert len(report.survey.question_order["block_order"]) == 2
+
+
+def grouped_membership():
+    data = instrument([["a"], ["b"], ["c"], ["d"], ["e"], ["f"], ["debrief"]])
+    root = data["SurveyElements"][-1]["Payload"]
+    steps = root["Flow"]
+    groups = []
+    for i in range(3):
+        flag = dict(Type="EmbeddedData", FlowID=f"flag{i}", EmbeddedData=[
+            dict(Type="Custom", Field=f"shown{i}", Value="yes")
+        ])
+        pages = randomizer(steps[2*i:2*i+2], f"inner{i}", SubSet=1, EvenPresentation=True)
+        groups.append(dict(Type="Group", FlowID=f"arm{i}", Flow=[flag, pages]))
+    root["Flow"] = [randomizer(groups, "outer", SubSet=2, EvenPresentation=True), steps[-1]]
+    data["SurveyElements"][6]["Payload"]["DisplayLogic"] = {
+        "Type": "BooleanExpression", "0": {"Type": "If", "0": dict(
+            Type="Expression", LogicType="EmbeddedField", LeftOperand="shown0",
+            Operator="EqualTo", RightOperand="yes",
+        )},
+    }
+    return data
+
+
+def test_group_flags_and_nested_draws_follow_the_same_membership(tmp_path):
+    from tests.surveys.test_qsf_balanced_allocation import run as run_agents
+
+    report = import_qsf(grouped_membership(), allocation_scope="grouped")
+    assert not report.diagnostics
+    path = str(tmp_path / "grouped.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    gates = {a["flow_id"]: a for a in report.assignments if a.get("question")}
+    assert len({a["state_id"] for a in gates.values()}) == len(gates) == 4
+    outer = gates["outer"]
+    assert outer["kind"] == "balanced_block_subset"
+    names = ["ab", "cd", "ef"]
+    visits = Counter()
+    for row in run_agents(survey, [f"reader-{i}" for i in range(6)]):
+        chosen = row.answer[outer["question"]].strip("|").split("|")
+        assert len(set(chosen)) == 2
+        for i, pair in enumerate(names):
+            selected = str(i) in chosen
+            gate = gates[f"inner{i}"]["question"]
+            assert row.answer[outer["fields"][f"shown{i}"]] == ("yes" if selected else "")
+            inner = row.answer.get(gate)
+            assert inner in (("0", "1") if selected else (None,))
+            for j, name in enumerate(pair):
+                assert row.answer.get(name) == ("ok" if inner == str(j) else None)
+                visits[name] += int(inner == str(j))
+        assert row.answer.get("debrief") == ("ok" if "0" in chosen else None)
+    assert set(visits.values()) == {2}
+
+
+@pytest.mark.parametrize("case", ["mixed", "later", "writer", "read", "metadata", "scope", "exit"])
+def test_group_flags_require_independent_leading_writes(case):
+    data = grouped_membership()
+    first, second, _ = data["SurveyElements"][-1]["Payload"]["Flow"][0]["Flow"]
+    if case == "mixed":
+        first["Flow"].pop(0)
+    if case == "later":
+        second["Flow"].reverse()
+    if case == "writer":
+        second["Flow"][0]["EmbeddedData"][0]["Field"] = "shown0"
+    if case == "read":
+        data["SurveyElements"][2]["Payload"]["QuestionText"] = "Was it ${e://Field/shown0}?"
+    if case == "metadata":
+        first["ExtraAction"] = True
+    if case == "exit":
+        block = data["SurveyElements"][-2]["Payload"][0]
+        block["BlockElements"][0]["SkipLogic"] = [{"SkipToDestination": "ENDOFSURVEY"}]
+    report = import_qsf(data, allocation_scope=None if case == "scope" else "grouped")
+    assert any(d.feature == "Randomizer" and d.source_id == "outer" for d in report.diagnostics)
+    assert not any(a.get("flow_id") == "outer" and a.get("fields") for a in report.assignments)
+
+
+def shuffled_tasks(leading):
+    data = instrument([["intro"], ["a"], ["b"], ["other"], ["debrief"]])
+    root = data["SurveyElements"][-1]["Payload"]
+    intro, a, b, other, debrief = root["Flow"]
+    arms = []
+    for value, block in zip(("a", "b"), (a, b)):
+        write = dict(Type="EmbeddedData", FlowID="set_" + value,
+                     EmbeddedData=[dict(Type="Custom", Field="condition", Value=value)])
+        arms.append(dict(Type="Group", FlowID="arm_" + value,
+                         Flow=[write, block] if leading else [block, write]))
+    draw = randomizer(arms, "inner", SubSet=1, EvenPresentation=True)
+    task = dict(Type="Group", FlowID="task", Flow=[intro, draw])
+    root["Flow"] = [randomizer([task, other], "shuffle", EvenPresentation=True), debrief]
+    data["SurveyElements"][4]["Payload"]["DisplayLogic"] = {
+        "Type": "BooleanExpression", "0": {"Type": "If", "0": dict(
+            Type="Expression", LogicType="EmbeddedField", LeftOperand="condition",
+            Operator="EqualTo", RightOperand="a",
+        )},
+    }
+    return data
+
+
+@pytest.mark.parametrize("leading", [True, False])
+def test_condition_stays_in_shuffled_task_at_its_authored_position(leading):
+    from tests.surveys.test_qsf_balanced_allocation import run as run_agents
+
+    report = import_qsf(shuffled_tasks(leading), allocation_scope="shuffled")
+    assert not report.diagnostics
+    inner, = [p for p in report.assignments if p["flow_id"] == "inner"]
+    field = inner["fields"]["condition"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    orders = set()
+    for seed in range(16):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        orders.add(order.index("other") < order.index("intro"))
+        assert order.index("intro") < order.index(inner["question"]) < order.index(field)
+        assert all((order.index(field) < order.index(page)) == leading for page in ("a", "b"))
+        assert order[-1] == "debrief"
+    assert orders == {True, False}
+    for row in run_agents(survey, [f"reader-{i}" for i in range(6)]):
+        choice = "ab"[int(row.answer[inner["question"]])]
+        assert row.answer[field] == choice
+        assert row.answer.get("debrief") == ("ok" if choice == "a" else None)
+        assert [k for k in "ab" if row.answer.get(k)] == [choice]
+
+
+def test_condition_in_shuffled_sibling_requires_position_aware_read():
+    data = shuffled_tasks(False)
+    data["SurveyElements"][3]["Payload"]["QuestionText"] = "${e://Field/condition}"
+    report = import_qsf(data, allocation_scope="shuffled")
+    assert any(d.feature == "Randomizer" and d.source_id == "shuffle" for d in report.diagnostics)

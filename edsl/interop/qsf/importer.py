@@ -4456,7 +4456,7 @@ class _Compiler:
             if self.known_entry_fields and self.visit_default_treatment(child, writers):
                 continue
             if index in subsets:
-                self.bind_subset_group(child, subsets[index])
+                self.bind_subset_group(child, *subsets[index])
                 continue
             # Recognizing an alias for branching does not translate other
             # uses (e.g. exporting a location name). Retain the source write
@@ -4840,6 +4840,24 @@ class _Compiler:
         self.recipient_fields.difference_update(rows[0])
         return True
 
+    def complete_group_visits(self, draw):
+        """Moving a field out of a group requires a visit with no early jumps."""
+        pending, ids = [draw], set()
+        while pending:
+            step = pending.pop()
+            if not step.id or step.id in ids:
+                return False
+            ids.add(step.id)
+            if step.type in ("block", "standard"):
+                block = self.blocks.get(step.block_id)
+                if not block or any(
+                    skip_statements(e) or self.raw.get(e.question_id, {}).get("SkipLogic")
+                    for e in block.elements
+                ):
+                    return False
+            pending.extend(step.children)
+        return True
+
     def root_subset_writes(self, children, spellings):
         """Prove each unselected field has one earlier literal or no other writer."""
         defaults, subsets, prior = {}, {}, {}
@@ -4880,7 +4898,23 @@ class _Compiler:
                 for draw in draws
             ):
                 continue
-            groups = [[row(arm) for arm in draw.children] for draw in draws]
+            # A selected group can mark its membership before running pages
+            # and inner draws. A field visible to a moving sibling would
+            # require position-dependent writes, so do not lift that field.
+            bodies = None
+            if len(draws) == 1 and all(arm.type == "group" for arm in node.children):
+                if not self.complete_group_visits(node) or any(
+                    len(arm.children) < 2 for arm in node.children
+                ):
+                    continue
+                bodies = [replace(arm, children=arm.children[1:]) for arm in node.children]
+                if not all(block_arm_steps(
+                    body, self.blocks, self.allocation_scope, nested=True
+                ) for body in bodies):
+                    continue
+                groups = [[row(arm.children[0]) for arm in node.children]]
+            else:
+                groups = [[row(arm) for arm in draw.children] for draw in draws]
             if not all(values for rows in groups for values in rows):
                 continue
             fields = [key for rows in groups for values in rows for key in values]
@@ -4895,11 +4929,22 @@ class _Compiler:
                 for key in keys
             ):
                 continue
+            if bodies and (
+                {key.casefold() for key in keys}
+                & {key.casefold() for key in self.arm_field_references(node)}
+            ):
+                continue
             defaults.update(prior[key] for key in keys if key in prior)
-            subsets[index] = groups
+            subsets[index] = groups, bodies
         return defaults, subsets
 
-    def bind_subset_group(self, node, groups):
+    def bind_subset_group(self, node, groups, bodies):
+        if bodies:
+            self.shuffle_flow_blocks(
+                replace(node, children=bodies), None, sample_size=node.randomizer.present,
+                membership_rows=groups[0],
+            )
+            return
         if len(groups) == 1:
             self.bind_subset_writes(node, groups[0])
             return
@@ -4914,6 +4959,20 @@ class _Compiler:
         plan = self.allocate_at_entry(node, None, sample_size=count)
         if parent is not None:
             plan["parent_flow_id"] = parent
+        self.bind_membership_fields(node, rows, plan)
+        plan.update(
+            kind="balanced_subset_writes",
+            sample_size=count,
+            alternatives=[
+                dict(alternative=str(i), flow_id=child.id, values=values)
+                for i, (child, values) in enumerate(zip(node.children, rows))
+            ],
+        )
+        self.assignments.append(plan)
+
+    def bind_membership_fields(self, node, rows, plan):
+        """Derive flags from the same reservation that selects the pages."""
+        count = node.randomizer.present
         draw = plan["question"]
         fields = {}
         start = len(self.items)
@@ -4946,16 +5005,7 @@ class _Compiler:
         self.subset_memberships.append((count, arms))
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(fields)
-        plan.update(
-            kind="balanced_subset_writes",
-            sample_size=count,
-            fields=fields,
-            alternatives=[
-                dict(alternative=str(i), flow_id=child.id, values=values)
-                for i, (child, values) in enumerate(zip(node.children, rows))
-            ],
-        )
-        self.assignments.append(plan)
+        plan["fields"] = fields
 
     @staticmethod
     def plain_draw(node):
@@ -5054,6 +5104,49 @@ class _Compiler:
             self.visit(page, guard, group_sources=sources)
         self.end_survey(ending, guard, uncertain=False)
 
+    def independent_group_draw(self, shuffle, draw):
+        """A shuffled task may record a condition before or after its pages."""
+        if (
+            not self.literal_writes or not self.plain_draw(draw)
+            or draw.randomizer.present != 1 or draw.randomizer.evenly is None
+            or (draw.randomizer.evenly and not self.allocation_scope)
+            or not any(shuffle is step for step in self.execution_flow.children)
+            or not self.complete_group_visits(shuffle)
+        ):
+            return False
+        fields = None
+        leading = None
+        for arm in draw.children:
+            if arm.type != "group" or len(arm.children) < 2:
+                return False
+            if leading is None:
+                leading = arm.children[0].type == "embedded_data"
+            write = arm.children[0 if leading else -1]
+            pages = arm.children[1:] if leading else arm.children[:-1]
+            values = initial_literals(write)
+            if (
+                not values or not all(values.values()) or len(values) != len(write.raw["EmbeddedData"])
+                or not self.supports_positioned_literal(write)
+                or not block_arm_steps(
+                    replace(arm, children=pages), self.blocks, self.allocation_scope, nested=True
+                )
+            ):
+                return False
+            if fields is None:
+                fields = set(values)
+            elif values.keys() != fields:
+                return False
+        # Any sibling could run first. Require a complete, private bank
+        # whose values are consumed only after the entire shuffle.
+        return bool(fields) and all(
+            not key.startswith("Q_") and key not in self.fields
+            and self.writer_spellings[key.casefold()] == len(draw.children)
+            for key in fields
+        ) and not (
+            {key.casefold() for key in fields}
+            & {key.casefold() for key in self.arm_field_references(shuffle)}
+        )
+
     def full_draw_with_conditional_arms(self, node, positions=None):
         """A permutation visits every eligible child; each child keeps its own draws."""
         if (
@@ -5090,6 +5183,8 @@ class _Compiler:
                 if step.randomizer.present == len(step.children):
                     return self.full_draw_with_conditional_arms(step)
                 if self.exhausts_eligible_branches(step):
+                    return True
+                if (group or top_level) and self.independent_group_draw(node, step):
                     return True
             return bool(block_arm_steps(
                 step, self.blocks, self.allocation_scope, nested=True,
@@ -7194,11 +7289,13 @@ class _Compiler:
 
     def shuffle_flow_blocks(
         self, node, guard, *, sample_size=None, visit_round=None, uniform_sample=None,
-        arm_guard=None, positions=(), pool=None,
+        arm_guard=None, positions=(), pool=None, membership_rows=None,
     ):
         allocation = uniform_sample
         if sample_size and node.randomizer.evenly:
             allocation = self.allocate_at_entry(node, guard, sample_size=sample_size, pool=pool)
+            if membership_rows:
+                self.bind_membership_fields(node, membership_rows, allocation)
         blocks = {}
         order, labels, tests = bind_positions(self, node, positions, guard)
         exposure = None
@@ -7291,7 +7388,8 @@ class _Compiler:
                 flow_id=node.id,
                 sample_size=sample_size,
                 alternatives=[
-                    dict(alternative=str(i), flow_id=arm.id, questions=members)
+                    dict(alternative=str(i), flow_id=arm.id, questions=members,
+                         **({"values": membership_rows[i]} if membership_rows else {}))
                     for i, (arm, members) in enumerate(
                         zip(node.children, blocks.values())
                     )

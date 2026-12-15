@@ -154,6 +154,8 @@ def import_qsf_command(
     Inspect data.pre_branch_inputs when a draw reads an incoming scenario
     value before a later branch can overwrite it.
     Match separate balanced samples in data.allocations by parent_flow_id.
+    For sampled groups with field assignments, check data.group_membership_fields
+    and the matching allocation's alternatives, question names and values.
     Inspect data.excluded_question_placements for questions hidden by
     Advanced block randomization. Check always_hidden before assuming
     the same question cannot be shown elsewhere in the survey.
@@ -541,6 +543,12 @@ def import_qsf_command(
     }
     if shared:
         summary["shared_page_allocators"] = shared
+    memberships = {
+        a["flow_id"]: a["fields"] for a in summary["allocations"]
+        if a.get("kind") == "balanced_block_subset" and a.get("fields")
+    }
+    if memberships:
+        summary["group_membership_fields"] = memberships
     summary.update(_answer_piping_guidance(report.survey))
     if report.source.options.raw.get("AnonymizeResponse") == "Yes":
         summary["anonymous_link_only"] = True
@@ -733,6 +741,10 @@ def import_qsf_command(
     )
     if counts:
         guides.insert(0, summary["numeric_row_count_guide"])
+    if memberships:
+        command = _guide_command("nested-randomizers")
+        if command not in guides:
+            guides.append(command)
     if summary["shuffled_literal_writes"]:
         guides.insert(0, _guide_command("shuffled-page-fields"))
     if any(p["live_follow_ups"] for p in summary.get("loop_rows", [])):
