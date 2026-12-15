@@ -179,3 +179,101 @@ def test_fixed_screening_code_is_saved_with_the_same_entry_quota():
     survey = Survey.from_dict(report.survey.to_dict())
     result = run(survey, [("early", "No", "Yes")])[0].answer
     assert result[code] == "1" and not result.get("age") and not result.get("end")
+
+
+def terminal_sections():
+    data = instrument([["gender"], ["screen"], ["a"], ["shared"], ["b"], ["tail"]])
+    elements = data["SurveyElements"]
+    elements[0]["Payload"].update(
+        QuestionType="MC", Selector="SAVR", SubSelector="TX", ChoiceOrder=["1", "2"],
+        Choices={"1": {"Display": "Yes"}, "2": {"Display": "No"}},
+    )
+    flow = elements[-1]["Payload"]["Flow"]
+    intro, screen, a, shared, b, tail = flow
+
+    def section(name, *pages):
+        return [write(name, treatment=name), *pages, dict(Type="EndSurvey", FlowID="end_" + name)]
+
+    flow[:] = [
+        intro, branch("QIDgender", 2, section("reject", screen), "screen_out"),
+        randomizer([
+            group("first", *section("one", a, shared)),
+            group("second", *section("two", b, dict(shared, FlowID="repeat"))),
+        ], EvenPresentation=True), tail,
+    ]
+    return data
+
+
+def test_terminal_sections_execute_only_the_reached_code_pages_and_stop():
+    data = terminal_sections()
+    copy = deepcopy(data)
+    report = import_qsf(data)
+    assert data == copy
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert not survey._state_before_writes
+    codes = {a["group_flow_id"] if "group_flow_id" in a else a["branch_flow_id"]: a["fields"]["treatment"]
+             for a in report.assignments if a.get("kind") == "exit_literal_write"}
+    stops = {e["flow_id"]: e["question"] for e in report.flow_endings}
+    assert set(codes) == {"screen_out", "first", "second"}
+    tested = set()
+    for seed in range(40):
+        plan = survey.draw_question_plan(order_seed=seed)
+        order = plan["order"]
+        first = order.index("a") < order.index("b")
+        if first in tested:
+            continue
+        tested.add(first)
+        key, code, page, common = (("first", "one", "a", "shared") if first
+                                    else ("second", "two", "b", "shared_2"))
+        start = order.index(codes[key])
+        assert order[start:start+4] == [codes[key], page, common, stops["end_" + code]]
+        with patch("edsl.runner.service.draw_question_plan", return_value=plan):
+            passed, screened = run(survey, [("yes", "Yes", ""), ("no", "No", "")])
+        for result, owner, value, shown in [
+            (passed, key, code, {page, common}), (screened, "screen_out", "reject", {"screen"}),
+        ]:
+            answers = result.answer
+            assert answers[codes[owner]] == value
+            assert {name for name in codes.values() if answers.get(name)} == {codes[owner]}
+            assert {name for name in stops.values() if answers.get(name)} == {stops["end_" + value]}
+            assert {name for name in ("screen", "a", "b", "shared", "shared_2", "tail")
+                    if answers.get(name)} == shown
+    assert len(tested) == 2
+
+
+@pytest.mark.parametrize("case", ["read", "write", "jump", "missing", "effect", "extra"])
+def test_terminal_section_requires_an_independent_literal_and_certain_stop(case):
+    data = terminal_sections()
+    elements = data["SurveyElements"]
+    steps = elements[-1]["Payload"]["Flow"][2]["Flow"][0]["Flow"]
+    if case == "read":
+        elements[2]["Payload"]["QuestionText"] = "Assigned ${e://Field/treatment}"
+    elif case == "write":
+        steps[0]["EmbeddedData"][0]["Value"] = "${e://Field/other}"
+    elif case == "jump":
+        elements[-2]["Payload"][2]["BlockElements"][0]["SkipLogic"] = [
+            {"Condition": "NotEmpty", "SkipToDestination": "ENDOFSURVEY"}
+        ]
+    elif case == "missing":
+        steps[1]["ID"] = "BL_absent"
+    elif case == "effect":
+        steps[-1].update(EndingType="Advanced", Options={"AnonymizeResponse": "Yes"})
+    else:
+        steps.append(write("after", later="ignored"))
+    report = import_qsf(data)
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)
+    assert not any(a.get("group_flow_id") for a in report.assignments)
+
+
+def test_cli_identifies_terminal_groups_without_an_enclosing_branch(tmp_path):
+    path = tmp_path / "sections.qsf"
+    path.write_text(json.dumps(terminal_sections()))
+    result = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(path), "--output", str(tmp_path / "sections.ep"),
+    ])
+    assert result.exit_code == 0, result.output
+    writes = json.loads(result.output)["data"]["exit_writes"]
+    assert [(w.get("group_flow_id"), w["branch_flow_id"], w["exit_flow_id"]) for w in writes] == [
+        (None, "screen_out", "end_reject"), ("first", None, "end_one"), ("second", None, "end_two"),
+    ]

@@ -40,7 +40,7 @@ from .distinct_rounds import (
 from .drill_down import drill_down_question
 from .page_writes import PageWrites, emit_page_writes, page_writes
 from .first_display import first_display
-from .group_conditions import bind_positions, group_condition, valid_sources
+from .group_conditions import _has_jump, bind_positions, group_condition, valid_sources
 from .group_rank import GroupRankColumns, group_rank_question
 from .picture_options import picture_options
 from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, numeric_rows
@@ -3641,6 +3641,8 @@ class _Compiler:
                 values = self.exit_literals(node)
                 if values and self.conditional_fields.isdisjoint(values):
                     exit_fields = values
+            if not exit_fields and expr and not uncertain:
+                exit_fields = self.paged_exit_literals(node)
             if expr and not uncertain and exit_fields:
                 self.bind_exit_literals(node, exit_fields, exclude_when(guard, f"not ({expr})"))
                 return
@@ -4816,10 +4818,38 @@ class _Compiler:
             return None
         return values
 
+    def paged_exit_literals(self, step):
+        """A terminal section may save a code before showing its fixed pages."""
+        if (
+            step.type not in ("branch", "group") or not self.literal_writes
+            or self.scripted or self.quotas or len(step.children) < 3
+            or step.children[0].type != "embedded_data"
+            or step.children[-1].type != "end_survey"
+            or not _end_settings(self.source, step.children[-1], quotas=bool(self.inactive_quotas))
+            or any(
+                page.type not in ("block", "standard") or page.block_id not in self.blocks
+                or page.children or page.raw.keys() - {"Type", "FlowID", "ID"}
+                for page in step.children[1:-1]
+            )
+            or _has_jump(self, step)
+        ):
+            return None
+        ids = [child.id for child in (step, *step.children)]
+        if not all(ids) or len(set(ids)) != len(ids):
+            return None
+        values = self.exit_row(step.children[0], step.children[-1])
+        # A local result column is safe only when the pages do not read
+        # the new value. Never use a sibling's version for a pipe or rule.
+        if values:
+            reads = {key.casefold() for key in self.arm_field_references(step)}
+            if reads.isdisjoint(key.casefold() for key in values):
+                return values
+        return None
+
     def bind_exit_literals(self, branch, values, guard):
         # Save each answer under the same skip rule as its exit. Publishing
         # it as a later field binding would leak a skipped sibling's value.
-        write, ending = branch.children
+        write, *pages, ending = branch.children
         fields = {}
         for field, value in values.items():
             name = make_name(f"qsf_exit_{field}", write.id, self.names)
@@ -4829,12 +4859,18 @@ class _Compiler:
                 result_type="text",
             ))
             self.field_windows.append((start, start))
-            self.rules.append((name, guard))
+            if guard:
+                self.rules.append((name, guard))
             fields[field] = name
         self.assignments.append(dict(
-            kind="exit_literal_write", flow_id=write.id, branch_flow_id=branch.id,
+            kind="exit_literal_write", flow_id=write.id,
+            branch_flow_id=branch.id if branch.type == "branch" else None,
             exit_flow_id=ending.id, fields=fields,
+            **({"group_flow_id": branch.id} if branch.type == "group" else {}),
         ))
+        sources = {} if len({p.block_id for p in pages}) == len(pages) else None
+        for page in pages:
+            self.visit(page, guard, group_sources=sources)
         self.end_survey(ending, guard, uncertain=False)
 
     def full_draw_with_conditional_arms(self, node, positions=None):
@@ -4863,6 +4899,8 @@ class _Compiler:
                         return False
                 if step.raw.keys() - allowed or not step.children:
                     return False
+                if top_level and step.type == "group" and self.paged_exit_literals(step):
+                    return True
                 if group and self.exit_literals(step):
                     return True
                 parent = step if top_level and step.type == "group" else None
@@ -6980,11 +7018,15 @@ class _Compiler:
                 )
             before_arm = len(self.occurrences)
             exits = {}
+            terminal = None
             if child.type == "group" and not (sample_size or visit_round or pool):
+                terminal = self.paged_exit_literals(child)
                 exits = {
                     id(step): values for step in child.children if (values := self.exit_literals(step))
                 }
-            if exits:
+            if terminal:
+                self.bind_exit_literals(child, terminal, child_guard)
+            elif exits:
                 self.visit_selected_steps(
                     child, child.children, child_guard, child_guard,
                     exit_fields=exits, position_tests=tests,
@@ -6996,7 +7038,7 @@ class _Compiler:
                     child, child_guard, arm_guard=child_guard if pool is not None else arm_guard,
                     position_tests=tests,
                 )
-            if pool is not None or exits:
+            if pool is not None or exits or terminal:
                 # Eligibility is known at entry, but presentation is not.
                 # Hide the arm's exposure guards from unordered siblings.
                 for _, _, _, rows, _, _ in self.occurrences[before_arm:]:

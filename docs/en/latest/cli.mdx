@@ -749,6 +749,15 @@ branch and literal field names to `exit_flow_id`. Match that ID to
 `flow_endings` in the report. If an entry quota is active, check
 `data.completion_quotas[].exit_records` for early stops that count.
 
+A group in a full shuffle can also save a treatment code, present fixed
+blocks and end the survey. Look for `group_flow_id` in `data.exit_writes`.
+The group moves as one unit. The respondent reaches only the first such
+stop. Read the code from the named column in `fields` on that path.
+A full shuffle with even presentation still permutes every group. It
+does not balance the number of respondents who reach each stop.
+Pages that read the new value, jumps within the section and active
+quotas need separate handling.
+
 Check `data.inactive_essay_orders` for old form choices attached to an essay.
 Confirm that the prompt asks for a single response and the follow-up reads
 that answer without a row index.

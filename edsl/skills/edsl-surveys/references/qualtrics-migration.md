@@ -936,6 +936,14 @@ If `report.country_code_field` is set, keep the Humanize schema and check the Co
 
 ## Verify Loop & Merge and completion quotas
 
+For a full shuffle of sections ending the survey, inspect
+`data.exit_writes[].group_flow_id`. Match each literal code to the
+corresponding `fields` column and `exit_flow_id`. Draw plans until each
+section has appeared first. On each path, verify that its code precedes
+the first page, the stop follows the last page and no sibling code is set.
+If you need equal exposure across respondents when authoring a new study,
+use a balanced pick-one draw with shared state.
+
 For an attention check in a shuffled group, match `data.exit_writes` to
 the report's `flow_endings` by `exit_flow_id`. Try an incorrect answer in
 both orders. Only the first failed check should record a reason. Also try
