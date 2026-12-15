@@ -212,6 +212,13 @@ all-correct response, one wrong answer and a blank answer. Check the
 `PipedText` diagnostics for unresolved score references before publishing.
 A weighted mean or a score across repeated visits needs a separate check.
 
+To route on a percentage, keep a raw score and a separate rounded value.
+For a two-to-ten scale, seven points gives 62.5 percent. If half points
+round up, the respondent qualifies at 63 percent. Build a shuffled grid
+and test the cutoff with
+`ep skills show edsl-surveys --reference references/score-percentages.md`.
+Check how partial answers should affect the denominator before publishing.
+
 When a branch replaces a quiz score with a value like `NA`, use separate
 compute questions for the original and updated values. Check the original
 name in `data.score_fields` and the later names in `data.score_replacements`.

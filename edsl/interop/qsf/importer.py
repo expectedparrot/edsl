@@ -98,7 +98,9 @@ from .randomization import (
     preceding_flow_blocks,
     uses_source_order,
 )
-from .conditional_math import compile_calculations, formula, grouped_row_count
+from .conditional_math import (
+    compile_calculations, formula, grouped_row_count, integer_totals, score_percentages,
+)
 from .scoring import arithmetic_field, integer_score_condition, score_expression, score_prompt, scored_visits, visit_scores
 from .side_by_side import side_by_side_question
 from .skips import (
@@ -962,6 +964,9 @@ class _Compiler:
         self.numeric_fields = {}
         self.optional_numeric_fields = set()
         self.integer_scores = set()
+        # Numeric answers are not text codes. Keep their possible arithmetic
+        # values separate from the text domains used to compile display rules.
+        self.score_domains = {}
         self.score_write_complements = {}
         self.conditional_fields = set()
         self.recipient_prompt_copies = {}
@@ -2113,6 +2118,17 @@ class _Compiler:
             field = test.get("LeftOperand")
             if isinstance(field, str) and field in self.quality_bindings:
                 return quality_predicate(test, self.quality_bindings[field])
+            if flow_branch and test.get("Operator") in (
+                "LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual"
+            ):
+                # A fixed cutoff is equivalent to its literal at this point
+                # in the flow. Never substitute a guessed or optional value.
+                right = test.get("RightOperand")
+                ref = arithmetic_field(right) if isinstance(right, str) else None
+                if ref and ref[1] in self.fields and self.literal_writes:
+                    domain = self.fields[ref[1]][1]
+                    if len(domain) == 1 and self.guaranteed_field_domains.get(ref[1]) == domain:
+                        test = dict(test, RightOperand=next(iter(domain)))
             if isinstance(field, str) and field in self.numeric_fields:
                 # Template rendering precedes Boolean short-circuiting. Even
                 # a skipped branch can encounter an unassigned integer here.
@@ -3458,15 +3474,59 @@ class _Compiler:
                     copies[draws[key][0]] = index, draws[key][2]
         return copies
 
+    def bind_rescaled_scores(self, first, second):
+        """Preserve both score snapshots and bind later reads to the second."""
+        values = []
+        for node in (first, second):
+            if (
+                node.type != "embedded_data" or node.raw.get("BranchLogic")
+                or not isinstance(node.raw.get("EmbeddedData"), list)
+                or not all(isinstance(row, dict) for row in node.raw["EmbeddedData"])
+                or not self.supports_positioned_literal(node)
+            ):
+                return False
+            writers = writer_counts(node)
+            if not writers or any(
+                n != 1 or self.writers[k] != 2 or self.writer_spellings[k.casefold()] != 2
+                for k, n in writers.items()
+            ):
+                return False
+            values.append(numeric_field_values(node, writers))
+        result = score_percentages(self, *values)
+        if not result:
+            return False
+        initial, tables, bounds = result
+        self.bind_positioned_literals(first, values[0], calculations=initial)
+        inputs = {k: self.fields[k][0] for k in initial}
+        calculated = {
+            k: (f"{json.dumps(table)}[{inputs[k]}.answer]", set(table.values()))
+            for k, table in tables.items()
+        }
+        self.bind_positioned_literals(second, values[1], calculations=calculated)
+        self.assignments[-1].update(score_ranges=bounds, field_inputs=inputs)
+        for key, (_, domain) in calculated.items():
+            self.guaranteed_field_domains[key] = domain
+        return True
+
     def visit_root(self, root):
         # A direct root write replaces incoming values. Guarded arms can leave
         # those values intact, so nested draws still use the full writer count.
         writers = self.writers.copy()
         prefix = []
         constants = {}
-        root_children = [
-            self.grouped_field_write(selected_single_child(child)) for child in root.children
-        ]
+        root_children = []
+        for child in root.children:
+            node = self.grouped_field_write(selected_single_child(child))
+            # A plain root group of declarations is sequential. Preserve all
+            # write positions and never lift a declaration out of a draw or branch.
+            if (
+                self.literal_writes and node.type == "group" and node.children
+                and not node.raw.keys() - {"Type", "FlowID", "Description", "Flow"}
+                and all(c.type == "embedded_data" for c in node.children)
+            ):
+                root_children.extend(node.children)
+            else:
+                root_children.append(node)
         for child in root_children:
             values = initial_literals(child, writers)
             # An authored script can update embedded data between questions.
@@ -3665,6 +3725,13 @@ class _Compiler:
         preserved = set()
         ordered = iter(enumerate(children))
         for index, child in ordered:
+            if (
+                self.literal_writes and index + 1 < len(children)
+                and index not in locations and index + 1 not in locations
+                and self.bind_rescaled_scores(child, children[index + 1])
+            ):
+                next(ordered)
+                continue
             if index in locations:
                 columns = {
                     key: self.location_column(kind, child.id)
@@ -4842,6 +4909,23 @@ class _Compiler:
         ))
         return True
 
+    def bind_score_arithmetic(self, node, values):
+        if not self.score_domains or not all(
+            op and op[0] in ("add", "linear") for op in map(formula, values.values())
+        ):
+            return False
+        compiled = compile_calculations(self, values, writer_counts(node), integers_only=True)
+        if (
+            not compiled or not any(n in self.score_domains for n in compiled[1].values())
+            or any("" in domain for _, domain in compiled[0].values())
+        ):
+            return False
+        self.bind_positioned_literals(node, values, calculations=compiled[0])
+        self.assignments[-1]["field_inputs"] = compiled[1]
+        for key, (_, domain) in compiled[0].items():
+            self.score_domains[self.fields[key][0]] = domain
+        return True
+
     def bind_computed_fields(self, node, *, guard=None, local_draws=None, overwrite=None):
         if (
             not isinstance(node.raw.get("EmbeddedData"), list)
@@ -4853,6 +4937,7 @@ class _Compiler:
         values = numeric_field_values(node, writers)
         if not values:
             return False
+        totals = {}
         visit = visit_scores(self, node, values) if self.has_repeats else None
         extra = {}
         if visit:
@@ -4876,16 +4961,25 @@ class _Compiler:
                     for key, (name, domain) in self.fields.items()
                     if self.guaranteed_field_domains.get(key) == domain
                 }
+                inputs.update({
+                    key: (name, self.score_domains[name])
+                    for key, (name, _) in self.fields.items() if name in self.score_domains
+                })
                 expressions = {}
                 scored = self.earlier_answers | self.optional_score_answers
                 for key, value in values.items():
+                    domains = []
                     expression = score_expression(
                         value, self.raw, scored,
-                        self.question_placements, self.referenced, fields=inputs,
+                        self.question_placements, self.referenced, fields=inputs, domains=domains,
                     )
                     if not expression:
-                        return False
+                        # Arithmetic on an earlier score can also produce a
+                        # new field, e.g. the number of points still needed.
+                        return overwrite is None and self.bind_score_arithmetic(node, values)
                     expressions[key] = expression
+                    if domain := integer_totals(domains):
+                        totals[key] = domain
         start = len(self.items)
         fields = {}
         for key, expression in expressions.items():
@@ -4903,6 +4997,8 @@ class _Compiler:
             self.guaranteed_field_domains.pop(overwrite, None)
         if kind == "score_field_write" and not guard:
             self.integer_scores.update(fields)
+        for key, domain in totals.items():
+            self.score_domains[fields[key]] = domain
         self.numeric_fields.update(fields)
         self.positioned_fields.update(fields)
         self.field_windows.append((start, len(self.items) - 1))

@@ -163,6 +163,11 @@ For shuffled blocks, test at least two block orders and check the answer shown b
 
 When a completion page quotes a random identifier, inspect `random_integer` and `preserved_by` in the report. Confirm that the displayed code uses the saved draw after refresh.
 
+For [score percentages](score-percentages.md), inspect `data.score_percentages`
+in the import response. Check the original and rescaled fields in order.
+A fixed cutoff can be another earlier field with one guaranteed value.
+Try a total just below the cutoff and one that rounds up to it.
+
 When a later branch replaces a category score, follow `data.score_replacements`
 in order. Compare the [original and updated scores](score-snapshots.md) with
 the branch taken and skipped. A skipped question adds zero. A skipped write

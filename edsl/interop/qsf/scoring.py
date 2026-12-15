@@ -101,11 +101,13 @@ _FIELD = re.compile(r"\$\{e://Field/(\w+)\}")
 
 
 def arithmetic_field(operand):
-    """Both QSF field reference spellings are valid inside $e{...} only."""
-    return _FIELD.fullmatch(operand) or re.fullmatch(r"e://Field/(\w+)", operand)
+    """Recognize a complete field operand in arithmetic or a numeric cutoff."""
+    return re.fullmatch(r"\$\{e://[Ff]ield/(\w+)\}", operand) or re.fullmatch(
+        r"e://[Ff]ield/(\w+)", operand
+    )
 
 
-def score_expression(value, sources, earlier, placements, referenced, *, fields=None):
+def score_expression(value, sources, earlier, placements, referenced, *, fields=None, domains=None):
     """Read one category or a sum of prior integer fields and category scores."""
     operands = [value]
     if value.startswith("$e{") and value.endswith("}"):
@@ -116,7 +118,7 @@ def score_expression(value, sources, earlier, placements, referenced, *, fields=
     for operand in operands:
         match = _SCORE.fullmatch(operand)
         if match:
-            category = _category_terms(match[1], sources, earlier, placements, referenced)
+            category = _category_terms(match[1], sources, earlier, placements, referenced, domains=domains)
             if not category:
                 return None
             terms.extend(category)
@@ -130,6 +132,8 @@ def score_expression(value, sources, earlier, placements, referenced, *, fields=
             for item in domain
         ):
             return None
+        if domains is not None:
+            domains.append({int(item) for item in domain})
         terms.append(f"({name}.answer | int)")
     return "{{ [" + ", ".join(terms) + "] | sum }}"
 

@@ -345,6 +345,10 @@ def import_qsf_command(
         summary["discard_guide"] = "ep skills show edsl-human-survey --reference references/discard-on-exit.md"
     if summary["score_fields"] or summary["redirects_to_review"]:
         summary["score_exit_guide"] = "ep skills show edsl-surveys --reference references/score-based-exits.md"
+    percentages = [a for a in report.assignments if a.get("score_ranges")]
+    if percentages:
+        summary["score_percentages"] = percentages
+        summary["score_percentage_guide"] = "ep skills show edsl-surveys --reference references/score-percentages.md"
     versioned = {
         field for a in report.assignments
         if a.get("kind") == "score_field_write" and a.get("result_type") == "text"

@@ -13,7 +13,7 @@ _MAX_PAIRS = 1024
 
 
 def formula(value):
-    """Recognize a category score, scaled score or addition to an earlier field."""
+    """Recognize a category score, scaled score or arithmetic on earlier fields."""
     score = _SCORE.fullmatch(value)
     if score:
         return "score", score[1], 1
@@ -31,7 +31,52 @@ def formula(value):
         field = arithmetic_field(left)
         if field and (_NUMBER.fullmatch(right) or arithmetic_field(right)):
             return "add", field[1], right
+    # Accept only a flat list of signed integer terms. No source expression
+    # or field name is copied into a template.
+    parts = re.split(r"([+-])", body)
+    if 3 <= len(parts) <= 63:
+        terms = []
+        for sign, token in zip(["+"] + parts[1::2], parts[::2]):
+            token = token.strip()
+            field = arithmetic_field(token)
+            if not field and not re.fullmatch(r"0|[1-9][0-9]{0,11}", token):
+                return None
+            terms.append((-1 if sign == "-" else 1, field[1] if field else int(token)))
+        if any(isinstance(key, str) for _, key in terms):
+            return "linear", terms, None
     return None
+
+
+def _linear(terms, source):
+    """Bound each partial sum without enumerating all answer combinations."""
+    totals = {0}
+    expressions, guards = [], []
+    for sign, key in terms:
+        if isinstance(key, int):
+            values = {key}
+            expressions.append(str(sign * key))
+        else:
+            operand = source(key)
+            if not operand:
+                return None
+            name, domain = operand
+            if any("." in value for value in domain):
+                return None
+            values = {int(value) for value in domain if value}
+            if "" in domain:
+                guards.append(f"{name}.answer != ''")
+            expressions.append(f"{sign} * ({name}.answer | int)")
+        if not values or len(totals) * len(values) > _MAX_PAIRS:
+            return None
+        totals = {n + sign * v for n in totals for v in values}
+        if len(totals) > _LIMIT:
+            return None
+    expression = "([" + ", ".join(expressions) + "] | sum)"
+    domain = {str(n) for n in totals}
+    if guards:
+        expression = f"({expression} if {' and '.join(guards)} else '')"
+        domain.add("")
+    return expression, domain
 
 
 def _scaled_score(category, factor, compiler):
@@ -42,15 +87,69 @@ def _scaled_score(category, factor, compiler):
     )
     if not terms:
         return None
+    totals = integer_totals(domains, factor)
+    if not totals:
+        return None
+    expression = "([" + ", ".join(terms) + f"] | sum) * {factor}"
+    return expression, totals
+
+
+def integer_totals(domains, factor=1):
+    """A bounded superset of the integer results, including skipped grades."""
     totals = {0}
     for weights in domains:
-        if len(weights) > _LIMIT:
+        if not weights or len(weights) > _LIMIT:
             return None
         totals = {old + w for old in totals for w in weights}
         if len(totals) > _LIMIT:
             return None
-    expression = "([" + ", ".join(terms) + f"] | sum) * {factor}"
-    return expression, {str(n * factor) for n in totals}
+    return {str(n * factor) for n in totals}
+
+
+# Recognize only the explicit range conversion. Parse constants separately
+# so a field name, template or Python expression cannot enter the arithmetic.
+_PRODUCT = r"[0-9]{1,6}(?:\s*\*\s*[0-9]{1,6})?"
+_PERCENT = re.compile(
+    r"\$e\{\s*round\s*\(\s*\(\s*" + _SCORE.pattern
+    + r"\s*-\s*(" + _PRODUCT + r")\s*\)\s*/\s*"
+    + r"\(\s*(" + _PRODUCT + r")\s*-\s*(" + _PRODUCT + r")\s*\)"
+    + r"\s*\*\s*100\s*,\s*0\s*\)\s*\}"
+)
+
+
+def score_percentages(compiler, originals, replacements):
+    """Prove the category and scale for two consecutive score declarations."""
+    if not originals or not replacements or originals.keys() != replacements.keys():
+        return None
+
+    def product(token):
+        factors = token.split("*")
+        return int(factors[0]) * (int(factors[1]) if len(factors) == 2 else 1)
+
+    initial, tables, bounds = {}, {}, {}
+    for key, token in originals.items():
+        match = _PERCENT.fullmatch(replacements[key])
+        category = _SCORE.fullmatch(token)
+        if not category or not match or match[1] != category[1]:
+            return None
+        low, high, baseline = map(product, match.groups()[1:])
+        if low != baseline or low >= high:
+            return None
+        raw = _scaled_score(category[1], 1, compiler)
+        if not raw:
+            return None
+        initial[key] = raw
+        table = {}
+        for code in sorted(raw[1]):
+            # Round once, with half points away from zero. Avoid binary
+            # floating point and preserve negative scores for partial answers.
+            numerator = 100 * (int(code) - low)
+            integer, remainder = divmod(abs(numerator), high - low)
+            points = integer + int(2 * remainder >= high - low)
+            table[code] = str(-points if numerator < 0 else points)
+        tables[key] = table
+        bounds[key] = [low, high]
+    return initial, tables, bounds
 
 
 def _addition(left, right):
@@ -68,9 +167,9 @@ def _addition(left, right):
             lookup[key] = format(total.normalize(), "f") if total else "0"
     if not lookup:
         return None
-    operand = name + ".answer"
+    operand = f"({name}.answer | string)"
     if other:
-        operand += f" ~ '|' ~ {other}.answer"
+        operand += f" ~ '|' ~ ({other}.answer | string)"
     domain = set(lookup.values())
     if "" in values or "" in increments:
         domain.add("")
@@ -79,8 +178,8 @@ def _addition(left, right):
     return f"{json.dumps(lookup)}.get({operand}, '')", domain
 
 
-def compile_calculations(compiler, values, outputs):
-    """Resolve operands at branch entry. Keep unrelated text pipes on their own path."""
+def compile_calculations(compiler, values, outputs, *, integers_only=False):
+    """Resolve operands at the write. Keep unrelated text pipes on their own path."""
     calculated, inputs = {}, {}
     # Reading the old value before or at its own write is unambiguous.
     # After a sibling write the operand could mean its old or new value.
@@ -90,10 +189,11 @@ def compile_calculations(compiler, values, outputs):
         if key in written or key not in compiler.fields:
             return None
         name, domain = compiler.fields[key]
-        if (
-            not domain or compiler.guaranteed_field_domains.get(key) != domain
-            or any(v and not _NUMBER.fullmatch(v) for v in domain)
-        ):
+        if name in compiler.score_domains:
+            domain = compiler.score_domains[name]
+        elif not domain or compiler.guaranteed_field_domains.get(key) != domain:
+            return None
+        if any(v and not _NUMBER.fullmatch(v) for v in domain):
             return None
         inputs[key] = name
         return name, domain
@@ -110,6 +210,13 @@ def compile_calculations(compiler, values, outputs):
         kind, first, second = operation
         if kind == "score":
             result = _scaled_score(first, second, compiler)
+        elif kind == "linear":
+            result = _linear(first, source)
+        elif integers_only:
+            field = arithmetic_field(second)
+            if not field and "." in second:
+                return None
+            result = _linear([(1, first), (1, field[1] if field else int(second))], source)
         else:
             left = source(first)
             field = arithmetic_field(second)

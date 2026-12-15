@@ -72,6 +72,8 @@ When two shuffled choices may have the same label, use fixed answer keys with `-
 
 To extend an existing answer-order experiment, use `ep surveys set-option-randomization pilot.ep --add --question stall --pin-options '{"stall":["No preference"]}' --output updated.ep`. Check both `questions_to_randomize` and `options_to_pin` in the response. Each interview’s recorded options and prompt establish which label an answer code selected.
 
+For [score percentages](references/score-percentages.md), preserve raw points, convert the range, round once and route on the reported value. Check shuffled rows, a half point and an incomplete grid.
+
 For [conditional score replacements](references/score-snapshots.md), keep the original score and the reported value separate. Test skipped questions, skipped writes and the later route after saving.
 
 For [score-based exits](references/score-based-exits.md), compute points from answer labels and test both sides of the cutoff. Check whether an early exit should suppress the survey-wide redirect.

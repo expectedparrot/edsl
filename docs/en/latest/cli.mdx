@@ -318,6 +318,12 @@ uses a redirect. Confirm its destination before deployment.
 Run `ep skills show edsl-surveys --reference references/score-based-exits.md`
 to build a two-item quiz and check the cutoff after reopening it.
 
+When `ep surveys import-qsf` returns `data.score_percentages`, compare
+the raw names in `field_inputs` with the later names in `fields`. Each
+`score_ranges` entry gives the lower and upper bounds. Run
+`ep skills show edsl-surveys --reference references/score-percentages.md`
+to build a shuffled rating grid and check the rounded cutoff.
+
 ### Sample or balance whole blocks
 
 Try `ep surveys randomization-guides --brief "Shuffle blocks and pipe an earlier text answer into the next page"`.

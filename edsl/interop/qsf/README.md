@@ -1812,6 +1812,23 @@ placed inputs, a finite set of totals and unambiguous writes. Review draws
 that can reorder these writes. See `data.score_replacements` in the import
 response and run `ep skills show edsl-surveys --reference references/score-snapshots.md`.
 
+An unconditional category read followed immediately by a replacement of
+the same fields can normalize each score. For example, after reading
+`${gr://SC_a/Score}`, the next declaration can use
+`$e{ round((${gr://SC_a/Score} - 2)/(5*2 - 2)*100, 0) }`.
+The compiler checks both references, the positive range and all writers,
+then builds a finite lookup. Half points round away from zero. The importer
+does not clamp results for partial answers. Inspect `score_percentages`
+and test both sides of each cutoff. Unknown categories, extra writers and
+nonconstant bounds require review.
+
+Conditional writes can add or subtract up to 32 integer terms drawn from
+earlier bounded fields and integer constants. Each step needs a bounded
+set of possible totals. A blank operand leaves the sum blank. A skipped
+write preserves the earlier field. The existing two-term decimal addition
+uses an exact lookup. All these operations read the values at the position
+of the write, including after a shuffled page.
+
 A single-writer category score can retain spaces and hyphens in its
 exported field name. Use the exact key in the assignment's `fields` map
 to find the corresponding compute question. The compiler resolves naming

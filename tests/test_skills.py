@@ -1247,13 +1247,14 @@ def test_find_randomization_guide_from_a_paraphrased_brief(brief, design):
         assert guides[0]["show_command"].endswith(f"references/{design}.md")
 
 
-def test_score_exit_recipe_reopens_and_rehearses_the_threshold(tmp_path):
+@pytest.mark.parametrize("reference", ["score-based-exits", "score-percentages"])
+def test_score_exit_recipe_reopens_and_rehearses_the_threshold(tmp_path, reference):
     import re
     import runpy
 
     runner = CliRunner()
     reply = runner.invoke(skills_command, [
-        "show", "edsl-surveys", "--reference", "references/score-based-exits.md",
+        "show", "edsl-surveys", "--reference", f"references/{reference}.md",
     ])
     assert reply.exit_code == 0, reply.output
     recipe = json.loads(reply.output)["data"]["files"][0]["content"]
