@@ -145,6 +145,8 @@ class DirectAnswerRegistry:
         optional "comment" keys.
         """
         question = self._question_for_interview(entry)
+        if question.question_type == "drawing":
+            question = question.render(entry.scenario or {})
         presentation = capture_presentation(
             question.to_dict(add_edsl_version=False),
             source="agent_direct",
@@ -153,6 +155,9 @@ class DirectAnswerRegistry:
         result = await self._maybe_await(
             entry.agent.answer_question_directly(question, entry.scenario)
         )
+        if question.question_type == "drawing":
+            payload = result if isinstance(result, dict) and "answer" in result else {"answer": result}
+            result = question._validate_answer(payload)
         # Handle dicts with answer and comment keys - this is used for humanize
         # to turn responses into results
         distribution_mapping = (
