@@ -83,8 +83,25 @@ ep surveys randomization-guides --brief "Screen respondents before drawing a ran
 ep skills show edsl-surveys --reference references/screened-draws.md
 ```
 
-If the alternatives have different entry conditions, compute eligibility
-for each alternative before sampling from the available set.
+### What happens when the shopper fails the screen?
+
+The same screener can control several different decisions. Identify what
+the respondent can still receive before choosing a recipe.
+
+| What the brief says | What to build | What to verify |
+| --- | --- | --- |
+| Only visitors get an assignment | Put one skip rule on the draw and guard every arm with its result. | A nonvisitor has no draw and still rates the location. |
+| Split visitors evenly between two offers | Put the visit rule on a single shared allocator. | Six visitors split three and three, with no writes for nonvisitors. |
+| Everyone gets an arm. Only visitors rate the visit. | [Shuffle the pages inside the assigned arm](#assign-one-arm-and-shuffle-its-eligible-pages) and gate the visit page. | Skipping the page leaves the assignment unchanged. |
+| Balance assignments among services the shopper used | Filter the candidate pool before reserving a service with shared state. | A shopper who used no services consumes no reservation. |
+
+Try the first design from a brief, then compare the two designs with shared counts.
+
+```sh
+ep surveys randomization-guides --brief "Screen first, then randomly assign eligible respondents to a treatment arm"
+ep skills show edsl-shared-state --reference references/balanced-arms.md
+ep skills show edsl-shared-state --reference references/eligible-randomizers.md
+```
 
 ## Assign one arm and shuffle its eligible pages
 
@@ -709,6 +726,7 @@ received a reservation and which questions they actually saw.
 | Balance the outer draw and take a uniform sample inside one section | `ep skills show edsl-shared-state --reference references/mixed-nested-draws.md` |
 | Run independent balanced samples and set flags for later questions | `ep skills show edsl-shared-state --reference references/independent-samples.md` |
 | Shuffle pages with a hidden field assignment | `ep skills show edsl-surveys --reference references/shuffled-page-fields.md` |
+| Assign treatments evenly across respondents | `ep skills show edsl-shared-state --reference references/balanced-arms.md` |
 | Balance both draws across respondents | `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` |
 | Shuffle rounds from independent story pools without repeats | `ep skills show edsl-shared-state --reference references/interleaved-rounds.md` |
 | [Draw a different show each round](/en/latest/shared-state/balanced-assignment#draw-distinct-items-across-rounds) with one balanced and one uniform draw | `ep skills show edsl-shared-state --reference references/distinct-rounds.md` |

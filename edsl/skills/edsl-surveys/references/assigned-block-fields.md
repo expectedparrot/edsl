@@ -6,11 +6,16 @@ For customers with more than ten visits, show either a pickup or a delivery
 question with equal probability. Record the channel after the question.
 Keep the original channel when neither question applies.
 
+If everyone receives a treatment, omit the visit counter and its skip rules.
+Keep one draw and one arm code per person. If no field needs to be saved,
+route on the draw directly, omit the channel write and remove the channel
+reference in the closing question.
+
 ## Build from a survey brief
 
 Use a numeric scenario value for visits and a text column for the incoming
 channel. One uniform draw determines the question and the saved channel.
-For balance across customers, use a shared reservation. Run `ep skills show edsl-shared-state --reference references/balanced-randomizers.md`.
+For balance across customers, use a shared reservation. Run `ep skills show edsl-shared-state --reference references/balanced-arms.md`.
 
 ```python
 from edsl import QuestionCompute, QuestionFreeText, QuestionRandom, Survey

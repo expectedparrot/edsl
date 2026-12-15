@@ -24,6 +24,7 @@ _RANDOMIZATION_GUIDES = {
     "moving-quotas": ("edsl-shared-state", "Keep a quota check with its shuffled section"),
     "balanced-section-shuffles": ("edsl-shared-state", "Balance topics and shuffle all questions within each topic"),
     "mixed-nested-draws": ("edsl-shared-state", "Balance the outer draw and take a uniform sample inside one section"),
+    "balanced-arms": ("edsl-shared-state", "Assign treatments evenly across respondents"),
     "balanced-randomizers": ("edsl-shared-state", "Balance both draws across respondents"),
     "interleaved-rounds": ("edsl-shared-state", "Shuffle rounds from independent story pools without repeats"),
     "distinct-rounds": ("edsl-shared-state", "Draw a different show each round with one balanced and one uniform draw"),
@@ -62,10 +63,11 @@ _GUIDE_TERMS = {
     "moving-quotas": "quota check gate stop limit full shuffled section",
     "balanced-section-shuffles": "shuffle order every all item question",
     "mixed-nested-draws": "mixed nested inner outer uniform uniformly independently topic drink product",
+    "balanced-arms": "balance assign evenly arm treatment screen eligibility participant",
     "balanced-randomizers": "balanced evenly present equal exposure allocation",
     "interleaved-rounds": "interleave separate pool story multiple histories draw",
     "distinct-rounds": "without replacement distinct repeat round unique",
-    "stratified-randomizers": "stratified stratum site city region group subgroup treatment separately",
+    "stratified-randomizers": "stratified stratum strata site city region group subgroup treatment separately assign evenly",
     "eligible-randomizers": "screen eligible used selected",
     "eligible-by-group": "eligible stratified group subgroup site city region separately",
     "assigned-block-fields": "record assigned embedded data save block code",
@@ -75,10 +77,36 @@ _GUIDE_TERMS = {
 }
 
 
+_STRATA = ("stratified", "stratum", "strata", "site", "city", "region", "store", "group", "subgroup", "separate")
+_PEOPLE = ("participant", "respondent", "person", "people", "shopper", "visitor")
+
+
 def _design_terms(query):
     # Counts and connective words should not outrank a design term like "cards".
     ignored = set("one two both each within up on then when only before after keep show".split())
     return {query.stem(w) for w in query.keywords - ignored}
+
+
+def _common_screen(words, stem, arms, assignment):
+    """Is the person screened before the draw, or do individual arms qualify?"""
+    eligible = stem("eligible")
+    pairs = set(zip(words, words[1:]))
+    if any((eligible, arm) in pairs or (stem("each"), arm) in pairs for arm in arms):
+        return False
+    if any((eligible, stem(person)) in pairs for person in _PEOPLE):
+        return True
+    content = [w for w in words if w not in {"a", "the"}]
+    if (stem("pass"), stem("screener")) in zip(content, content[1:]):
+        return True
+    if set(words) & {stem("same"), stem("shared"), stem("common")}:
+        return True
+    # “Assign before shuffling eligible pages” places the condition after
+    # assignment. Require a screen, a sequencing word, then the draw.
+    for i, word in enumerate(words):
+        if word in {stem("before"), "then", "first"} and assignment.intersection(words[i + 1:]):
+            if {stem("screen"), stem("screener"), stem("eligibility")}.intersection(words[:i]):
+                return True
+    return False
 
 
 def _nested_policy(query, terms):
@@ -113,22 +141,26 @@ def _nested_policy(query, terms):
             )
             return "independent-samples", terms & hit
     if not terms & balance:
-        # Eligibility applies to pages inside the chosen arm, not to
-        # which arms can be drawn. A sample of pages is a different design.
-        arm = outer | stems("arm", "treatment")
+        # Distinguish a gate on the draw from gates on individual pages
+        # inside the chosen arm. A sample of pages is a third design.
+        arm = outer | stems("arm", "treatment", "group")
         page = items | stems("page")
         gates = stems("eligible", "conditional", "gated", "optional")
-        assignment = sampling | stems("assign", "allocate")
+        assignment = sampling | stems("assign", "allocate", "chosen")
+        if terms & stems(*_PEOPLE) and random in terms:
+            assignment.add(random)
         screen = stems("screen", "screener", "eligibility", "condition", "gate")
-        if terms & arm and terms & assignment and terms & screen and (
-            terms & stems("shared", "same", "common") or "before" in query.words
-        ):
-            return "screened-draws", terms & (arm | screen | assignment | audience)
+        if (terms & arm and terms & assignment and terms & screen
+                and _common_screen(words, query.stem, arm, assignment)):
+            return "screened-draws", terms & (arm | screen | assignment | audience | stems("pass"))
         if (terms & arm and terms & page and terms & gates and terms & assignment
                 and (query.stem("shuffle") in terms or {random, query.stem("order")} <= terms)):
             boundary = next(i for i, w in enumerate(words) if w in arm)
             if gates.intersection(words[boundary + 1:]) and not sampling.intersection(words[boundary + 1:]):
-                return "conditional-arm-shuffles", terms & (arm | page | gates | assignment)
+                return "conditional-arm-shuffles", terms & (arm | page | gates | assignment | audience)
+        if (terms & stems("arm", "treatment") and terms & assignment and random in terms
+                and not terms & (gates | screen | page | stems("shuffle", "order"))):
+            return "assigned-block-fields", terms & (arm | assignment | audience | {random})
         containers = outer | stems("group")
         if not (terms & containers and terms & items) or terms & stems("choice", "option", "answer"):
             return None, set()
@@ -158,6 +190,17 @@ def _nested_policy(query, terms):
             return "nested-shuffles", context
         return None, set()
 
+    # A single reservation can be gated for the whole person. Separate
+    # counts per stratum or a changing pool of arms require other recipes.
+    strata = stems(*_STRATA, "within")
+    arms = stems("treatment", "arm", "offer")
+    if (terms & arms and not strata.intersection(words)
+            and not terms & (outer | items | stems("round", "nested"))):
+        assignment = sampling | stems("assign", "allocate")
+        context = terms & (balance | arms | audience | assignment | stems(*_PEOPLE))
+        if query.stem("eligible") in terms and not _common_screen(words, query.stem, arms, assignment):
+            return "eligible-randomizers", context
+        return "balanced-arms", context
     # "Randomly select balanced topics within each region" has only one draw.
     topic = next((i for i, w in enumerate(words) if w in outer), len(words))
     allocation = max(i for i, w in enumerate(words) if w in balance)
@@ -171,6 +214,10 @@ def _nested_policy(query, terms):
         # Selecting a subset takes priority if the brief also asks for
         # the chosen questions to be shuffled.
         verbs = sampling.intersection(child)
+        # “Randomly show one question from each” also specifies a sample.
+        if ((random, query.stem("show")) in pairs and (query.stem("from"), "each") in pairs
+                and not stems("all", "every").intersection(child)):
+            return "mixed-nested-draws", context | {random}
         if any((random, verb) in pairs for verb in verbs) or (
             verbs and ("at", random) in pairs
         ):
@@ -205,9 +252,11 @@ def guides_for_brief(brief):
     for guide in guides:
         design = guide["design"]
         if design in {
-            "screened-draws",
+            "screened-draws", "balanced-arms",
             "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "conditional-arm-shuffles",
         } and design != policy:
+            continue
+        if design == "stratified-randomizers" and not terms.intersection(map(query.stem, _STRATA)):
             continue
         if design == "between-blocks" and not terms.intersection(
             map(query.stem, ("break", "pause", "intermission", "whichever", "precedes"))
@@ -250,11 +299,11 @@ def suggested_guide(search):
     """Use a stricter threshold outside the dedicated randomization catalog."""
     triggers = ("balance", "shuffle", "randomize", "randomly", "randomizer",
                 "draw", "sample", "quota", "loop", "counterbalance")
-    even_presentation = any(
+    even_distribution = any(
         {search.stem(w) for w in phrase} <= search.stems
-        for phrase in (("evenly", "present"), ("equally", "often"))
+        for phrase in (("evenly", "present"), ("equally", "often"), ("assign", "evenly"), ("allocate", "evenly"))
     )
-    if not even_presentation and not any(search.stem(word) in search.stems for word in triggers):
+    if not even_distribution and not any(search.stem(word) in search.stems for word in triggers):
         return None
     guides = guides_for_brief(search.text)
     if not guides:

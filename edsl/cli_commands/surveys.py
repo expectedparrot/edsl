@@ -956,6 +956,10 @@ def register(surveys_group: click.Group) -> None:
         Run the matching show_command for the construction and rehearsal
         instructions. For a saved survey, use ep surveys show instead.
 
+        In the brief, specify who qualifies for the draw, what can move
+        within each arm, and whether counts must balance across people.
+        For example, try --brief "Screen first, then randomly assign one arm".
+
         Without --brief, list all examples. Matches are keyword suggestions
         and may cover only part of a design.
         """
@@ -1893,7 +1897,15 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
     if field_shuffles:
         guides.append(_guide_command("field-shuffles"))
     if allocations:
-        if _independent_sample_order(survey, allocations):
+        # QSF reports can omit the sample size. Read it from the allocator
+        # so that import and inspection give the same recommendation.
+        single = allocations[0] if len(allocations) == 1 else {}
+        if single and "sample_size" not in single:
+            single = next(_balanced_allocations(survey), {})
+        if (single.get("sample_size") == 1 and "round_id" not in single
+                and not single.get("with_eligibility") and not single.get("eligible_question")):
+            guides.append(_guide_command("balanced-arms"))
+        elif _independent_sample_order(survey, allocations):
             guides.insert(0, _guide_command("independent-samples"))
         else:
             guides.append(_guide_command("balanced-randomizers"))

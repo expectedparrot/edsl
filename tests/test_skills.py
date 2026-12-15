@@ -909,7 +909,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 32
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 34
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -929,6 +929,18 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
 
 
 @pytest.mark.parametrize("brief, recipe", [
+    ("Screen first, then randomly assign eligible respondents to a treatment arm", "screened-draws"),
+    ("Only offer one randomly chosen arm to people who pass the screener", "screened-draws"),
+    ("Randomly assign eligible participants to one treatment", "screened-draws"),
+    ("Randomize participants to one of two groups then shuffle the eligible questions inside the assigned group", "conditional-arm-shuffles"),
+    ("Assign one arm before shuffling the eligible pages", "conditional-arm-shuffles"),
+    ("Evenly present two of five blocks and randomly show one question from each", "mixed-nested-draws"),
+    ("Assign treatments evenly within each region", "stratified-randomizers"),
+    ("Randomly assign participants to one treatment", "assigned-block-fields"),
+    ("Balance two treatments among eligible shoppers", "balanced-arms"),
+    ("Balance only the treatments for which each participant is eligible", "eligible-randomizers"),
+    ("Evenly assign one of three treatments", "balanced-arms"),
+    ("Screen first then balance treatment arms across eligible participants", "balanced-arms"),
     ("Screen participants before randomly assigning an arm", "screened-draws"),
     ("Pick a random treatment with the same eligibility condition", "screened-draws"),
     ("Assign one arm then shuffle the eligible pages within it", "conditional-arm-shuffles"),
@@ -1307,6 +1319,7 @@ def test_live_loop_guide_import_and_authoring(tmp_path):
 
 
 @pytest.mark.parametrize("skill, recipe, filename", [
+    ("edsl-shared-state", "balanced-arms", "offers.ep"),
     ("edsl-shared-state", "independent-samples", "menus.ep"),
     ("edsl-surveys", "numeric-row-counts", "ratings.ep"),
     ("edsl-surveys", "shuffled-page-fields", "campaign.ep"),
@@ -1334,7 +1347,7 @@ def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename
                     assert result.exit_code == 0, result.output
         result = runner.invoke(app, ["surveys", "show", filename])
         assert result.exit_code == 0, result.output
-        if recipe in ("independent-samples", "between-blocks"):
+        if recipe in ("independent-samples", "between-blocks", "balanced-arms"):
             assert json.loads(result.output)["data"]["randomization_guides"][0] == command
 
 
@@ -1368,6 +1381,20 @@ def test_budget_label_guide_builds_and_rehearses_allocations(tmp_path):
         check, = re.findall(r"```python\n(.*?)\n```", content, re.S)
         Path("check.py").write_text(check)
         runpy.run_path("check.py")
+
+
+@pytest.mark.parametrize("brief", [
+    "Randomly assign participants to an eligible arm",
+    "Randomly assign eligible respondents to eligible treatments",
+    "Check eligibility for each treatment before randomly drawing an arm",
+    "Assign one arm before shuffling the eligible pages",
+    "Screen respondents first then balance assignments between treatment arms",
+    "Randomly assign an arm then screen participants before the follow-up",
+])
+def test_screened_draw_requires_a_common_gate_before_the_lottery(brief):
+    from edsl.skills.randomization import guides_for_brief
+
+    assert "screened-draws" not in {g["design"] for g in guides_for_brief(brief)}
 
 
 def test_screened_draw_recipe_runs_from_brief_and_reopens(tmp_path, monkeypatch):

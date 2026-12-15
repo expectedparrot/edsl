@@ -391,7 +391,7 @@ def test_nested_recipes_distinguish_selection_from_order(
     shown = CliRunner().invoke(app, ["surveys", "show", str(destination)])
     assert shown.exit_code == 0, shown.output
     for data in [envelope["data"], json.loads(shown.output)["data"]]:
-        for recipe in ("mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles"):
+        for recipe in ("mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "balanced-arms"):
             skill = "edsl-surveys" if recipe == "nested-shuffles" else "edsl-shared-state"
             command = f"ep skills show {skill} --reference references/{recipe}.md"
             assert (command in data["randomization_guides"]) == (recipe == expected)
@@ -1091,3 +1091,22 @@ def test_screened_draw_recipe_survives_import_and_reload(tmp_path):
     assert guide in receipt["data"]["randomization_guides"]
     result = CliRunner().invoke(app, ["surveys", "show", str(output)])
     assert guide in json.loads(result.output)["data"]["randomization_guides"]
+
+
+def test_one_balanced_draw_inside_a_branch_links_to_single_reservation_guide(tmp_path):
+    from tests.surveys.test_qsf_stratified_allocation import source
+
+    data = source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[1:-1] = [flow[1]]
+    path = tmp_path / "visits.qsf"
+    path.write_text(json.dumps(data))
+    output = tmp_path / "visits.ep"
+    result, receipt = invoke(path, output, "--allocation-scope", "visits", "--strict")
+    assert result.exit_code == 0, result.output
+    result = CliRunner().invoke(app, ["surveys", "show", str(output)])
+    assert result.exit_code == 0, result.output
+    for summary in (receipt["data"], json.loads(result.output)["data"]):
+        guides = summary["randomization_guides"]
+        assert "ep skills show edsl-shared-state --reference references/balanced-arms.md" in guides
+        assert not any("balanced-randomizers.md" in cmd for cmd in guides)
