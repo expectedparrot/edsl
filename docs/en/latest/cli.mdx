@@ -309,6 +309,19 @@ Use the original account's time zone. The default is UTC. Keep the
 companion Humanize settings for Coopr and supply the named scenario
 column yourself for a model run.
 
+### Choose a randomizer from a brief
+
+```sh
+ep surveys randomization-guides --brief "Evenly present one of three conditions within each demographic group"
+ep skills search "Evenly present one of three conditions within each demographic group" --snippets
+```
+
+Both commands point to the stratified assignment example. Run the first
+guide’s `show_command` and adapt its store question to the grouping variable.
+Check a reservation in each group and a response with no group. If the
+survey only collects demographics **after** assignment, use one allocation
+pool for everyone.
+
 ### Review edited question orders
 
 Try `ep surveys randomization-guides --brief "Shuffle sections and questions within each section but keep the comment last"`.

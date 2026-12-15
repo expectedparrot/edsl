@@ -810,7 +810,8 @@ def test_matrix_rows_recipe_pins_a_reference_row(tmp_path):
         runpy.run_path("check.py")
 
 
-def test_stratified_randomizers_recipe_balances_within_each_store(tmp_path):
+@pytest.mark.parametrize("offer_count", [2, 3])
+def test_stratified_randomizers_recipe_balances_within_each_store(tmp_path, offer_count):
     import re
     import runpy
     from edsl.__main__ import app
@@ -825,6 +826,8 @@ def test_stratified_randomizers_recipe_balances_within_each_store(tmp_path):
     assert guide.exit_code == 0, guide.output
     content = json.loads(guide.output)["data"]["files"][0]["content"]
     build, rehearse = re.findall(r"```python\n(.*?)\n```", content, re.DOTALL)
+    if offer_count == 3:
+        build = build.replace('# "pickup":', '"pickup":')
     with runner.isolated_filesystem(temp_dir=tmp_path):
         Path("build.py").write_text(build)
         Path("rehearse.py").write_text(rehearse)
@@ -837,7 +840,9 @@ def test_stratified_randomizers_recipe_balances_within_each_store(tmp_path):
         draws = data["balanced_allocations"]
         assert {draw["question"] for draw in draws} == {"east", "west"}
         assert len({draw["state_id"] for draw in draws}) == 2
-        runpy.run_path("rehearse.py")
+        example = runpy.run_path("rehearse.py")
+        assert len(example["offers"]) == offer_count
+        assert len(example["counts"]) == 2 * offer_count
 
 
 def test_distinct_rounds_recipe_reopens_and_renders_different_shows(tmp_path):
@@ -953,6 +958,15 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     ("Randomize the rows of a constant sum question", "shuffled-budgets"),
     ("Shuffle budget options before people allocate points", "shuffled-budgets"),
     ("Assign respondents evenly across conditions within each country", "stratified-randomizers"),
+    ("Evenly present one of three conditions within each demographic group", "stratified-randomizers"),
+    ("Randomly assign people evenly to arms within each age bracket", "stratified-randomizers"),
+    ("Balance treatment assignments by age group", "stratified-randomizers"),
+    ("Balance treatment arms then ask for age", "balanced-arms"),
+    ("Shuffle sections, shuffle the items inside each, but always end each section with a comment box", "fixed-section-endings"),
+    ("Shuffle pages and the questions on each page but keep the last question fixed", "fixed-section-endings"),
+    ("Randomize topics and the questions in each, ending each topic with a free text question", "fixed-section-endings"),
+    ("Shuffle sections and the questions in each with a comment at the end of the survey", "nested-shuffles"),
+    ("Shuffle survey sections and questions in each but keep the last question fixed at the end of each section", "fixed-section-endings"),
     ("Randomize the order of the questions within each block, and the order of blocks", "nested-shuffles"),
     ("Randomly split participants into treatment and control and show follow-up pages in random order depending on answers", "conditional-arm-shuffles"),
     ("Randomly assign participants to one treatment", "assigned-block-fields"),

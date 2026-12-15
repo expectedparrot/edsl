@@ -915,6 +915,8 @@ answers. The same search works in the CLI and the agent skills.
 | --- | --- | --- |
 | Randomize the order of the questions within each block, and the order of blocks | `nested-shuffles` | Every block appears once. Its questions stay together. |
 | Assign respondents evenly across conditions within each country | `stratified-randomizers` | A reservation in one country leaves the counts in every other country unchanged. |
+| Evenly present one of three conditions within each demographic group | `stratified-randomizers` | Only the allocator for the respondent’s group changes. Check the path for a missing group. |
+| Shuffle sections, shuffle the items inside each, but always end each section with a comment box | `fixed-section-endings` | Each comment stays last on its own page in both section orders. |
 | Randomly split participants into treatment and control and show follow-up pages in random order depending on answers | `conditional-arm-shuffles` | Skipping a page preserves the original assignment. |
 
 A match suggests a starting example. For a survey with two or more draws,
@@ -1014,6 +1016,10 @@ first and which question starts each page. Define one question group per
 page. Pass all three names per topic to `randomize_block_order`, then use
 `randomize_question_order` with `fixed_page_slots=True` on the first two
 names in each group. Keep the comment in the group and outside the pool.
+
+If the brief asks for **one comment at the end of the survey**, put that
+question after all the blocks and leave it out of both orders. The
+`nested-shuffles` example shows how to keep that single comment last.
 
 ```sh
 ep surveys randomization-guides --brief "Shuffle sections and questions within each section but keep the comment last"

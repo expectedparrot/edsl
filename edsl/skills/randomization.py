@@ -225,7 +225,7 @@ def _nested_policy(query, terms):
         if (terms & stems("arm", "treatment") and terms & assignment and random in terms
                 and not terms & (gates | screen | page | stems("shuffle", "order"))):
             return "assigned-block-fields", terms & (arm | assignment | audience | {random})
-        containers = outer | stems("group")
+        containers = outer | stems("group", "page")
         if not (terms & containers and terms & items) or terms & stems("choice", "option", "answer"):
             return None, set()
         # Either level can come first. "Shuffle questions within sections"
@@ -259,6 +259,23 @@ def _nested_policy(query, terms):
         if terms & subset or random_subset:
             return "nested-randomizers", context | (terms & subset)
         if terms & actions:
+            # A closing prompt can belong to each moving page or to the
+            # survey as a whole. Only the former needs a fixed slot per page.
+            closers = stems("end", "finish", "close")
+            if any(
+                verb in closers and scope in stems("each", "every")
+                and noun in containers and prep == "with"
+                for verb, scope, noun, prep in zip(words, words[1:], words[2:], words[3:])
+            ):
+                return "fixed-section-endings", context | (terms & closers)
+            # Ignore articles in "end the survey" and "end of the survey".
+            content = [w for w in words if w != "the"]
+            ends_survey = any(
+                verb in closers and noun == "survey"
+                for verb, noun in zip(content, content[1:])
+            )
+            if ends_survey or ("end", "of", "survey") in zip(content, content[1:], content[2:]):
+                return "nested-shuffles", context | (terms & (closers | stems("survey", "comment")))
             ending = terms & stems("last", "final")
             if ending and terms & stems("keep", "fixed", "anchor", "pin", "comment"):
                 return "fixed-section-endings", context | ending
@@ -274,11 +291,23 @@ def _nested_policy(query, terms):
     if terms & images and terms & stems(*_STRATA) and not terms & stems("eligible"):
         return "stratified-images", terms & (images | strata | balance | audience)
     arms = stems("treatment", "arm", "offer")
+    # A respondent characteristic can partition the counts just as a
+    # location can. A treatment "group" alone is an arm, not a stratum.
     locations = stems("country", "region", "city", "site", "store")
-    if (terms & locations and terms & (arms | stems("condition"))
-            and not terms & (outer | items | stems("nested", "eligible"))
-            and stems("within", "per", "each", "separate").intersection(words)):
-        hit = balance | locations | arms | audience | stems("condition", "assign", "allocate", "separate")
+    partitions = locations | stems("stratum", "strata", "subgroup", "demographic", "age", "gender")
+    # Require a link such as "by age" or "each age bracket". Merely
+    # collecting age after assigning a treatment does not split the counts.
+    by_partition = any(
+        preposition in stems("within", "per", "each", "by", "every") and noun in partitions
+        for preposition, noun in zip(words, words[1:])
+    )
+    by_location = terms & locations and stems("within", "per", "each", "separate").intersection(words)
+    if ((by_partition or by_location)
+            and terms & (arms | stems("condition"))
+            and not terms & (outer | items | stems("nested", "eligible"))):
+        hit = balance | partitions | arms | audience | stems(
+            "condition", "assign", "allocate", "separate", "present", "group", "bracket"
+        )
         return "stratified-randomizers", terms & hit
     if (terms & arms and not strata.intersection(words)
             and not terms & (outer | items | stems("round", "nested"))):
@@ -388,7 +417,8 @@ def guides_for_brief(brief):
             or (query.stem("points") in terms and terms.intersection(map(query.stem, ("divide", "allocate", "split"))))
         ):
             continue
-        if design == "stratified-randomizers" and not terms.intersection(map(query.stem, _STRATA)):
+        if (design == "stratified-randomizers" and design != policy
+                and not terms.intersection(map(query.stem, _STRATA))):
             continue
         if design == "shuffled-timer-slots" and not (
             terms.intersection(map(query.stem, ("timer", "timing", "clock")))

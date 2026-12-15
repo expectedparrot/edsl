@@ -10,6 +10,23 @@ Use independent reservation counts for the two stores. If people instead
 share counts and differ only in which offers they can receive, use the
 [eligible pool example](eligible-randomizers.md).
 
+## Adapt this to demographic groups
+
+For “evenly present one of three conditions within each demographic group,”
+collect the group before reserving a condition. Start with two groups.
+Replace East and West consistently in the question, the reservations,
+the `assigned` expression and the rehearsal. Keep a “Neither” response
+for people outside both groups. It skips both reservations.
+
+To try three conditions in the store example, uncomment the pickup offer
+and rerun both steps in a fresh directory. The rehearsal uses two shoppers
+per offer in each store. Check that the
+third condition appears twice in each store and that each shopper uses
+only one reservation.
+
+If the brief only asks for demographics after assignment, use
+[one shared pool](balanced-arms.md) and keep that question downstream.
+
 ## Build the survey
 
 Run this in a fresh directory. The skip rule on each computed draw
@@ -22,7 +39,12 @@ from edsl import QuestionCompute, QuestionFreeText, QuestionMultipleChoice, Surv
 from edsl.sharedstate import SharedState, SharedStateMap, balanced_allocator, current
 from edsl.sharedstate.balanced_allocation import allocation_answer_template
 
-offers = ["delivery", "discount"]
+prompts = {
+    "delivery": "Would you use free delivery?",
+    "discount": "Would you use a 10% discount?",
+    # "pickup": "Would you use free pickup?",
+}
+offers = list(prompts)
 stores = ["East", "West"]
 screen = QuestionMultipleChoice(
     question_name="store", question_text="Which store did you visit?",
@@ -44,8 +66,7 @@ survey = Survey([
     QuestionCompute(question_name="assigned", result_type="text",
                     question_text="""{{ west.answer if store.answer == 'West'
                         else (east.answer if store.answer == 'East' else 'none') }}"""),
-    QuestionFreeText(question_name="delivery", question_text="Would you use free delivery?"),
-    QuestionFreeText(question_name="discount", question_text="Would you use a 10% discount?"),
+    *[QuestionFreeText(question_name=name, question_text=text) for name, text in prompts.items()],
     QuestionFreeText(question_name="finish", question_text="Any comments?"),
 ])
 for store in stores:
@@ -75,13 +96,15 @@ from edsl import Agent, AgentList, Model, Survey
 def answer(self, question, scenario):
     return self.traits["visit"] if question.question_name == "store" else "ok"
 
+saved = Survey.git.load("stores.ep", sync_coop=False)
+# All the questions between assignment and the closing comment are offers.
+offers = saved.question_names[saved.question_names.index("assigned") + 1:-1]
 people = AgentList()
-for i, visit in enumerate(["East", "West"] * 4 + ["Neither"]):
+for i, visit in enumerate(["East", "West"] * (2 * len(offers)) + ["Neither"]):
     person = Agent(traits={"respondent_id": str(i), "visit": visit})
     person.add_direct_question_answering_method(answer)
     people.append(person)
 
-saved = Survey.git.load("stores.ep", sync_coop=False)
 results = saved.by(people).by(Model("test")).run(
     cache=False, disable_remote_inference=True, disable_remote_cache=True,
     progress_bar=False, stop_on_exceptions=True,
@@ -92,15 +115,14 @@ for row in results:
     a = row.answer
     store = row.agent.traits["visit"].lower()
     active = [key for key in ("east", "west") if a.get(key) is not None]
-    shown = [key for key in ("delivery", "discount") if a.get(key) == "ok"]
+    shown = [key for key in offers if a.get(key) == "ok"]
     if store == "neither":
         assert active == shown == [] and a["assigned"] == "none"
     else:
         assert active == [store] and shown == [a[store]] == [a["assigned"]]
         counts[store, a["assigned"]] += 1
     assert a["finish"] == "ok"
-assert counts == Counter({(s, o): 2 for s in ("east", "west")
-                          for o in ("delivery", "discount")})
+assert counts == Counter({(s, o): 2 for s in ("east", "west") for o in offers})
 ```
 
 Use persistent state, a study-specific scope and stable respondent IDs

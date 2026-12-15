@@ -5,6 +5,11 @@ Ask about food and service on separate pages. Randomize which page comes
 first. Within each page, shuffle the first two prompts. End each page with a
 comment about that topic.
 
+Check whether the brief says “end each section with a comment” or “end
+the survey with a comment.” For one survey-wide comment, put it after
+all the blocks as in [nested shuffles](nested-shuffles.md). For one
+comment per section, use a distinct answer key for each comment.
+
 Put all three questions in each block and its matching page group. Give
 only the first two names to the inner order. Use separate answer keys even
 when prompts repeat. For a live human survey, use group presentation.

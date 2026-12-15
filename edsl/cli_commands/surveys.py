@@ -960,6 +960,10 @@ def register(surveys_group: click.Group) -> None:
         within each arm, and whether counts must balance across people.
         For example, try --brief "Screen first, then randomly assign one arm".
 
+        Specify which counts are shared and where a fixed question belongs.
+        Try --brief "Balance treatment assignments by age group" or
+        --brief "Shuffle pages and the questions on each page but keep the last question fixed".
+
         Without --brief, list all examples. Matches are keyword suggestions
         and may cover only part of a design.
         """
