@@ -67,9 +67,9 @@ _GUIDE_TERMS = {
     "balanced-randomizers": "balanced evenly present equal exposure allocation",
     "interleaved-rounds": "interleave separate pool story multiple histories draw",
     "distinct-rounds": "without replacement distinct repeat round unique",
-    "stratified-randomizers": "stratified stratum strata site city region group subgroup treatment separately assign evenly",
+    "stratified-randomizers": "stratified stratum strata site city region country group subgroup treatment separately assign evenly",
     "eligible-randomizers": "screen eligible used selected",
-    "eligible-by-group": "eligible stratified group subgroup site city region separately",
+    "eligible-by-group": "eligible stratified group subgroup site city region country separately",
     "assigned-block-fields": "record assigned embedded data save block code",
     "independent-samples": "separate draw allocator independently subset flag",
     "shuffled-page-fields": "page block hidden embedded data literal write",
@@ -77,7 +77,7 @@ _GUIDE_TERMS = {
 }
 
 
-_STRATA = ("stratified", "stratum", "strata", "site", "city", "region", "store", "group", "subgroup", "separate")
+_STRATA = ("stratified", "stratum", "strata", "site", "city", "region", "country", "store", "group", "subgroup", "separate")
 _PEOPLE = ("participant", "respondent", "person", "people", "shopper", "visitor")
 
 
@@ -146,7 +146,12 @@ def _nested_policy(query, terms):
         arm = outer | stems("arm", "treatment", "group")
         page = items | stems("page")
         gates = stems("eligible", "conditional", "gated", "optional")
-        assignment = sampling | stems("assign", "allocate", "chosen")
+        # "Pages depending on answers" describes eligibility within an arm.
+        # Require both words to avoid confusing answer order with page order.
+        if (stems("depend", "answer") <= terms
+                and page.intersection(words[:words.index(query.stem("depend"))])):
+            gates |= stems("depend")
+        assignment = sampling | stems("assign", "allocate", "chosen", "split")
         if terms & stems(*_PEOPLE) and random in terms:
             assignment.add(random)
         screen = stems("screen", "screener", "eligibility", "condition", "gate")
@@ -157,7 +162,8 @@ def _nested_policy(query, terms):
                 and (query.stem("shuffle") in terms or {random, query.stem("order")} <= terms)):
             boundary = next(i for i, w in enumerate(words) if w in arm)
             if gates.intersection(words[boundary + 1:]) and not sampling.intersection(words[boundary + 1:]):
-                return "conditional-arm-shuffles", terms & (arm | page | gates | assignment | audience)
+                hit = arm | page | gates | assignment | audience | stems("shuffle", "order", "control")
+                return "conditional-arm-shuffles", terms & hit
         if (terms & stems("arm", "treatment") and terms & assignment and random in terms
                 and not terms & (gates | screen | page | stems("shuffle", "order"))):
             return "assigned-block-fields", terms & (arm | assignment | audience | {random})
@@ -169,8 +175,16 @@ def _nested_policy(query, terms):
         actions = stems("shuffle", "random")
         first_item = next(i for i, w in enumerate(words) if w in items)
         first_group = next(i for i, w in enumerate(words) if w in containers)
+        # A single verb can govern two orders in reverse nesting order,
+        # e.g. "randomize the order of items per group and the order of groups".
+        later_order = any(
+            w == query.stem("order") and words[i + 1:i + 2] == ["of"]
+            and containers.intersection(words[i + 2:i + 4])
+            for i, w in enumerate(words) if i > first_group
+        )
         parent_action = (
-            first_group < first_item
+            later_order
+            or first_group < first_item
             or words[first_group - 1] in sampling
             or any(w in actions | sampling for w in words[first_group + 1:])
         )
@@ -194,6 +208,12 @@ def _nested_policy(query, terms):
     # counts per stratum or a changing pool of arms require other recipes.
     strata = stems(*_STRATA, "within")
     arms = stems("treatment", "arm", "offer")
+    locations = stems("country", "region", "city", "site", "store")
+    if (terms & locations and terms & (arms | stems("condition"))
+            and not terms & (outer | items | stems("nested", "eligible"))
+            and stems("within", "per", "each", "separate").intersection(words)):
+        hit = balance | locations | arms | audience | stems("condition", "assign", "allocate", "separate")
+        return "stratified-randomizers", terms & hit
     if (terms & arms and not strata.intersection(words)
             and not terms & (outer | items | stems("round", "nested"))):
         assignment = sampling | stems("assign", "allocate")

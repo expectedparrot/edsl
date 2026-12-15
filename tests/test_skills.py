@@ -936,6 +936,9 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     ("Assign one arm before shuffling the eligible pages", "conditional-arm-shuffles"),
     ("Evenly present two of five blocks and randomly show one question from each", "mixed-nested-draws"),
     ("Assign treatments evenly within each region", "stratified-randomizers"),
+    ("Assign respondents evenly across conditions within each country", "stratified-randomizers"),
+    ("Randomize the order of the questions within each block, and the order of blocks", "nested-shuffles"),
+    ("Randomly split participants into treatment and control and show follow-up pages in random order depending on answers", "conditional-arm-shuffles"),
     ("Randomly assign participants to one treatment", "assigned-block-fields"),
     ("Balance two treatments among eligible shoppers", "balanced-arms"),
     ("Balance only the treatments for which each participant is eligible", "eligible-randomizers"),
@@ -1029,6 +1032,7 @@ def test_full_shuffle_requires_an_inner_permutation(brief):
 
 @pytest.mark.parametrize("brief", [
     "Shuffle questions within each section",
+    "Randomize questions within each block and keep the blocks in order",
     "Shuffle the answer options for questions in each block",
     "Pick two topics and shuffle questions within each topic",
     "Balance sections and shuffle questions within each section",
@@ -1353,6 +1357,7 @@ def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename
 
 @pytest.mark.parametrize("brief", [
     "Assign one eligible arm and shuffle all pages",
+    "Choose an arm depending on answers then shuffle every page",
     "Balance two arms and shuffle eligible pages within each",
     "Pick a section then sample two eligible questions and shuffle them",
 ])
