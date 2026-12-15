@@ -79,7 +79,9 @@ class QuestionGroupRank(QuestionBase):
             for image in choice_images.values():
                 if (
                     not isinstance(image, dict)
-                    or image.keys() - {"field", "show_label"}
+                    or image.keys() - {"field", "show_label", "width", "height", "alt"}
+                    or any(type(image[k]) is not int or image[k] <= 0 for k in ("width", "height") if k in image)
+                    or not isinstance(image.get("alt", ""), str)
                     or not isinstance(image.get("field"), str)
                     or not image["field"].isascii()
                     or not image["field"].isidentifier()

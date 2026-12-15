@@ -738,3 +738,11 @@ shuffle. A single-group rank equality can route on first place. Review
 ambiguous ranks across groups and pictures embedded in choice HTML.
 Run `ep skills show edsl-surveys --reference references/image-cards.md`
 to build the equivalent survey from a brief.
+
+For picture-only HTML card labels, map the exact image URL to a local file
+using `--graphic URL FILE`. Repeated graphics share a scenario field and
+retain distinct choice IDs. Check both the draggable deck and any arm
+that shows preset bundles. If a follow-up tests whether a message on the
+same page was displayed, verify its visibility after changing the earlier
+choice. A message governed by a submitted answer has a fixed visibility
+rule for the visit. A message that reacts to live input needs a live rule.

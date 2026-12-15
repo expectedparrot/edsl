@@ -65,3 +65,23 @@ For a human preview, use the job with `scenario_list_method="single_scenario"`
 when calling `humanize`. Check that moving a card moves the corresponding
 picture and that changing first place changes the follow-up. A model needs
 image inputs. Inspect the attached files before running a paid job.
+
+## Repeat a picture or display it in the instructions
+
+For a deck with six copies of each picture, replace the two option keys
+with twelve distinct keys. Bind the first six to `pic_a` and the others
+to `pic_b`. Require three placements with `min_items=3, max_items=3`.
+To ask about picture A in first place, combine the six first-place
+conditions with `or`. A later copy in the ranking must not trigger the rule.
+
+To show a sample before the task, include `![]({{ scenario.pic_a }})` in the
+question text. For a styled Humanize prompt, put
+`{"tag":"img","field":"pic_a","width":60,"height":30,"alt":"Sample"}`
+at the same position in `prompt_content`. The field must correspond to a
+file referenced in the text. Set the card's own `width`, `height` and
+`alt` in its `choice_images` entry. Check the sample and the cards at
+their respective sizes.
+
+For a QSF with an inline image, supply the local original with
+`ep surveys import-qsf study.qsf --graphic 'https://example.org/picture.png' picture.png --output study.ep`.
+The URL is an exact lookup key. The command never fetches it.

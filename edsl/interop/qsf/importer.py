@@ -850,6 +850,7 @@ class _Compiler:
         self.keep_terminal_marker = False
         self.graphics = {} if graphics is None else graphics
         self.graphic_fields = {}
+        self.picture_options = {}
         self.stimulus_fields = {}
         self.device_types_field = None
         self.country_code_field = None
@@ -2818,7 +2819,7 @@ class _Compiler:
                         "CarryForwardChoices",
                     )
                 )
-                or items[0].question_options != labels(question.choices)
+                or items[0].question_options != self.picture_options.get(qid, labels(question.choices))
             ):
                 return None
         elif not (
@@ -7275,6 +7276,14 @@ class _Compiler:
                 and test.get("Operator") == "Selected"
             ):
                 return visible_selection(test)
+            # An earlier message with a known guard and no live page test
+            # has fixed visibility throughout this visit. Reuse its guard
+            # even before Next, without requiring an answer to the message.
+            if (
+                ordered_page and source in local_messages and source not in eligibility
+                and question_exposure(test, self.questions)
+            ):
+                return self.static_choice_display(test, local_messages[source])
             # A FORM on a previous page is already submitted. Reuse its
             # individual field binding and the guard on that source visit.
             if (
@@ -8427,6 +8436,23 @@ class _Compiler:
             q = replace(q, raw_text=drawn_prompt)
             content = " ".join([drawn_prompt] + [str(c.text) for c in q.choices + q.scale])
         has_static_prompt = False
+        # Bundles can be the fixed-choice arm of an experiment whose
+        # other arm asks respondents to build their own set of cards.
+        # Reuse the same files in the instructions and every option.
+        if (
+            raw.get("QuestionType") == "MC" and q.id not in self.loop_positions
+            and q.choices and self.graphics and not q.scale
+            and has_graphic(self.graphics, q.raw_text)
+            and all(has_graphic(self.graphics, c.text) for c in q.choices)
+            and not any(mark in content for mark in ("${", "<iframe", "<script"))
+        ):
+            q = replace(
+                q, raw_text=prompt_graphic(self, q.raw_text),
+                choices=[replace(c, text=prompt_graphic(self, c.text, option=True)) for c in q.choices],
+            )
+            raw = {**raw, "QuestionText": q.raw_text}
+            content = " ".join([q.raw_text] + [str(c.text) for c in q.choices])
+            self.picture_options[q.id] = labels(q.choices)
         if self.static_prompts and q.id not in self.loop_positions:
             text = q.raw_text
             if "${q://" in text:
@@ -8620,7 +8646,11 @@ class _Compiler:
         # A Qualtrics arithmetic expression can contain bare answer locators.
         if re.search(r"\$\{(?!\{)|\$e\{[^{}]*q://", content):
             self.report(q.id, "PipedText", "Qualtrics piped text retained literally")
-        if re.search(r"<(?:img|iframe|video|audio|object|embed)\b", content, re.I):
+        # Group/rank handles every picture in its typed parser below.
+        # Missing or unsupported references reject the question there.
+        if raw.get("QuestionType") != "PGR" and re.search(
+            r"<(?:img|iframe|video|audio|object|embed)\b", content, re.I
+        ):
             self.report(
                 q.id,
                 "Media",

@@ -53,6 +53,10 @@ In the example above, moving Shelters above Signs changes that result.
 For pictures, map each stable answer key to a scenario field in `choice_images`.
 Use `show_label=False` to hide a neutral key on a picture-only card. Keep the
 keys neutral because they appear in accessible controls, model prompts and exports.
+Give identical pictures different keys when respondents can select several copies.
+Set `width`, `height` and `alt` on each binding for a sized image with alternative text.
+In formatted Humanize instructions use an `img` node whose `field` matches a
+scenario image in the question text. The renderer uses the served file for that field.
 Run `ep skills show edsl-surveys --reference references/image-cards.md` for an example.
 
 Run `ep skills show edsl-surveys --reference references/group-rank.md` to build

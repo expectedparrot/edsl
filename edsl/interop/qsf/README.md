@@ -1980,6 +1980,17 @@ answer. Do not pipe image keys as selected captions. A single-group
 An unscoped rank with multiple groups requires review. See
 `ep skills show edsl-surveys --reference references/image-cards.md`.
 
+An inline picture-only card can reference a local original supplied with
+`--graphic URL FILE`. Match the exact source URL. No third-party URL is
+retrieved during import. For a library URL, the ID also works. Pictures
+in the instructions and in the deck share a scenario file but can use
+different pixel dimensions. Cards with several images, conflicting size
+rules or mixed HTML captions require review. Check the other arms too.
+A preset bundle with supported pictures in the stem and every choice
+binds each occurrence in order. A follow-up can use a conditional
+message's visibility on the same page when that visibility is already
+known from earlier submissions.
+
 ### Score fields, visibility and exit destinations
 
 A prompt can display one or more integer category totals from submitted

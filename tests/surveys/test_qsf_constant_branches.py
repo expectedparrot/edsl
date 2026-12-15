@@ -614,3 +614,33 @@ def test_display_cannot_read_a_message_without_a_known_predecessor(ambiguity):
         draw["Flow"][2]["FlowID"] = draw["Flow"][0]["FlowID"]
     report = import_qsf(data)
     assert any(d.feature == "DisplayLogic" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("operator", ["Displayed", "NotDisplayed"])
+def test_in_page_followup_rechecks_message_visibility_before_submission(operator):
+    from tests.surveys.test_qsf_native_randomization import instrument
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = instrument([["pick"], ["message", "follow"], ["finish"]])
+    elements = data["SurveyElements"]
+    elements[0]["Payload"].update(
+        QuestionType="MC", Selector="SAVR", ChoiceOrder=["1", "2"],
+        Choices={"1": {"Display": "Skip"}, "2": {"Display": "Read"}},
+    )
+    elements[1]["Payload"].update(
+        QuestionType="DB", Selector="TB",
+        DisplayLogic=branch("QIDpick", "2", [], "unused")["BranchLogic"],
+    )
+    logic = {"Type": "BooleanExpression", "inPage": True,
+             "0": {"Type": "If", "0": displayed("QIDmessage", operator)}}
+    elements[2]["Payload"]["InPageDisplayLogic"] = logic
+    report = import_qsf(data)
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    first = next(iter(survey.question_groups))
+    for value, seen in [("Read", True), ("Skip", False)]:
+        page = survey.next_group(first, {"pick": value, "message": "continued"})
+        assert ("message" in page["question_names"]) == seen
+        assert ("follow" in page["question_names"]) == (seen == (operator == "Displayed"))
+    logic["0"]["0"]["QuestionIDFromLocator"] = "QIDother"
+    assert any(d.feature == "DisplayLogic" for d in import_qsf(data).diagnostics)

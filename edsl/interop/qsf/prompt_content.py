@@ -146,10 +146,52 @@ class _CaptionParser(_PromptParser):
         super().handle_endtag(tag)
 
 
-def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=None, styles=None):
+class _CardPromptParser(_PromptParser):
+    """Static card instructions and picture-only labels."""
+
+    tags = _PromptParser.tags | {"font", "ul", "li"}
+    properties = _PromptParser.properties | {"box-sizing", "margin", "padding"}
+    aliases = {**_PromptParser.aliases, "font": "span"}
+
+    def __init__(self, image):
+        super().__init__()
+        self.image = image
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "img":
+            if len(attrs) != len(dict(attrs)):
+                raise ValueError("Duplicate image attributes")
+            self.append({"tag": "img", **self.image(dict(attrs), self.get_starttag_text())})
+            return
+        if tag == "li" and (not self.parents or self.parents[-1][0] != "ul"):
+            raise ValueError("List item outside its list")
+        clean = []
+        for key, value in attrs:
+            if tag == "font" and key == "face" and re.fullmatch(r"[\w ,.-]+", value or ""):
+                key, value = "style", "font-family: " + value
+            if key == "style" and value:
+                # Keep the editor's zero spacing and border-box defaults.
+                defaults = r"\s*(?:box-sizing:\s*border-box|(?:padding|margin):\s*0(?:px)?)\s*"
+                for declaration in value.split(";"):
+                    prop = declaration.partition(":")[0].strip().lower()
+                    if prop in ("box-sizing", "padding", "margin") and not re.fullmatch(defaults, declaration):
+                        raise ValueError("Unsupported editor spacing")
+            clean.append((key, value))
+        super().handle_starttag(tag, clean)
+
+    def handle_startendtag(self, tag, attrs):
+        if tag == "img":
+            self.handle_starttag(tag, attrs)
+        else:
+            super().handle_startendtag(tag, attrs)
+
+
+def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=None, styles=None, image=None):
     if any(mark in text for mark in ("${", "{{", "{%", "{#")):
         raise ValueError("Dynamic prompt content requires review")
-    if caption_index is None:
+    if image is not None:
+        parser = _CardPromptParser(image)
+    elif caption_index is None:
         parser = _PromptParser()
     else:
         parser = _CaptionParser()
@@ -159,6 +201,8 @@ def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=
         parser.styles = styles
     parser.feed(text)
     parser.close()
+    if image is not None and parser.parents:
+        raise ValueError("Unclosed card content")
     root = f'.edsl-survey-item[data-question-name="{name}"] {container}'
     rules = [root + " { white-space: normal; }"]
     rules.extend(

@@ -76,8 +76,8 @@ def _scenario_attachment(package):
 @click.option(
     "--graphic", "graphic_paths", multiple=True,
     type=(str, click.Path(exists=True, dir_okay=False, path_type=Path)),
-    metavar="IMAGE_ID[@VERSION] FILE",
-    help="Supply a local Qualtrics library image. For picture cards inspect choice_images by answer key. Standalone graphics accept PNG, JPEG, GIF, WebP and BMP. Repeat for each image in every arm of a balanced draw. Inspect allocations[].prompt_fields for the selected stimuli.",
+    metavar="IMAGE_ID[@VERSION]|URL FILE",
+    help="Map a library ID or exact image URL to a local file. No URLs are fetched. For picture cards inspect choice_images by answer key. Standalone graphics accept PNG, JPEG, GIF, WebP and BMP. Repeat for each image in every arm of a balanced draw. Inspect allocations[].prompt_fields for the selected stimuli.",
 )
 @click.option(
     "--completion-messages", type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -203,10 +203,13 @@ def import_qsf_command(
         graphics = {}
         for reference, path in graphic_paths:
             match = re.fullmatch(r"(IM_[A-Za-z0-9]+)(?:@([0-9]+))?", reference)
-            if not match:
+            if match:
+                image_id, version = match.groups()
+                key = (image_id, version) if version else image_id
+            elif re.fullmatch(r'https?://[A-Za-z0-9.-]+/[^\s<>"{}]+', reference, re.I):
+                key = reference
+            else:
                 error("USAGE_ERROR", f"Invalid graphic reference {reference!r}.", exit_code=EXIT_USAGE)
-            image_id, version = match.groups()
-            key = (image_id, version) if version else image_id
             if key in graphics:
                 error("USAGE_ERROR", f"Duplicate graphic reference {reference!r}.", exit_code=EXIT_USAGE)
             graphics[key] = FileStore(str(path))

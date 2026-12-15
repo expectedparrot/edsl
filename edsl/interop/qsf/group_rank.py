@@ -96,6 +96,39 @@ class GroupRankColumns:
         return groups, ranks
 
 
+def _picture_attributes(attrs):
+    """Read an authored raster size without copying CSS or arbitrary HTML."""
+    import re
+
+    if attrs.keys() - {"src", "width", "height", "alt", "style"} or not attrs.get("src"):
+        raise ValueError("Unsupported card image attributes")
+    out = {}
+    if "alt" in attrs:
+        if not isinstance(attrs["alt"], str) or any(
+            mark in attrs["alt"] for mark in ("\x00", "\n", "\r", "{{", "{%", "{#", "${")
+        ):
+            raise ValueError("Invalid picture alternative text")
+        out["alt"] = attrs["alt"]
+    for key in ("width", "height"):
+        if key in attrs:
+            if not re.fullmatch(r"[1-9]\d{0,5}", attrs[key] or ""):
+                raise ValueError("Invalid card image dimension")
+            out[key] = int(attrs[key])
+    for declaration in (attrs.get("style") or "").split(";"):
+        if not declaration.strip():
+            continue
+        prop, _, value = declaration.partition(":")
+        prop, value = prop.strip().lower(), value.strip().lower()
+        if (prop, value) in (("box-sizing", "border-box"), ("border", "0px"), ("vertical-align", "middle")):
+            continue
+        if prop not in ("width", "height") or not re.fullmatch(r"[1-9]\d{0,5}px", value):
+            raise ValueError("Unsupported image presentation")
+        size = int(value[:-2])
+        if out.setdefault(prop, size) != size:
+            raise ValueError("Conflicting card image sizes")
+    return out
+
+
 def group_rank_question(raw, name, css, *, compiler=None):
     """Compile an ordered choice pool with total or per-group count validation."""
     import re
@@ -104,6 +137,7 @@ def group_rank_question(raw, name, css, *, compiler=None):
     from ...questions import QuestionGroupRank
     from ...scenarios import FileStore
     from .display_graphics import bind_graphic
+    from .loops import graphic_from_url
     from .choices import choice_definitions, simple_order
     from .prompt_content import styled_prompt
     from .questions import display
@@ -173,6 +207,44 @@ def group_rank_question(raw, name, css, *, compiler=None):
         raise ValueError("Group/rank source choice IDs and order do not agree")
     choices = {}
     cards = {}
+    # Only publish fields once the whole question and its presentation validate.
+    fields = compiler.graphic_fields.copy() if compiler else {}
+    used = compiler.scenario_field_names | compiler.names if compiler else set()
+
+    def bind(key, file):
+        if not isinstance(file, FileStore) or not file.base64_string or file.mime_type not in (
+            "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"
+        ):
+            raise ValueError(f"Supply a raster FileStore for card {key[0]!r}")
+        return bind_graphic(key, file, fields, used)
+
+    def picture(attrs):
+        spec = _picture_attributes(attrs)
+        if compiler is None:
+            raise ValueError("Missing card image bindings")
+        key, file = graphic_from_url(compiler.graphics, attrs["src"])
+        return {"field": bind(key, file), **spec}
+
+    def picture_label(value):
+        found = []
+
+        def record(attrs, _tag):
+            spec = picture(attrs)
+            found.append(spec)
+            return spec
+
+        content, _ = styled_prompt(value, name, image=record)
+
+        def visible(nodes):
+            return any(
+                node.replace("\u200b", "").strip() if isinstance(node, str)
+                else visible(node.get("children", [])) for node in nodes
+            )
+
+        if len(found) != 1 or visible(content):
+            raise ValueError("Expected a single picture with no additional card wording")
+        return found[0]
+
     for cid in map(str, order):
         item = definitions[cid]
         if not isinstance(item, dict) or any(
@@ -180,6 +252,11 @@ def group_rank_question(raw, name, css, *, compiler=None):
         ):
             raise ValueError("Group/rank choice has additional behavior")
         if not item.get("Image"):
+            value = item.get("Display")
+            if isinstance(value, str) and re.search(r"<img\b", value, re.I) and cid.isdecimal():
+                choices[cid] = f"card_{cid}"
+                cards[choices[cid]] = {**picture_label(value), "show_label": False}
+                continue
             choices[cid] = label(item.get("Display"), "choice_content")
             continue
         image = item["Image"]
@@ -194,15 +271,11 @@ def group_rank_question(raw, name, css, *, compiler=None):
             raise ValueError("Unsupported group/rank image reference")
         key = (image["ImageLocation"], str(image.get("GraphicVersion", "")))
         file = compiler.graphics.get(key, compiler.graphics.get(key[0]))
-        if not isinstance(file, FileStore) or not file.base64_string or file.mime_type not in (
-            "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"
-        ):
-            raise ValueError(f"Supply a raster FileStore for card {key[0]!r}")
         # The library name can disclose the intended group. Only the
         # choice's own Display is respondent-facing.
         caption = label(item.get("Display", ""), "choice_content")
         choices[cid] = caption or f"card_{cid}"
-        cards[choices[cid]] = (key, file, bool(caption))
+        cards[choices[cid]] = {"field": bind(key, file), "show_label": bool(caption)}
     raw_groups = raw.get("Groups")
     if not isinstance(raw_groups, list) or str(len(raw_groups)) != str(
         raw.get("NumberOfGroups")
@@ -258,15 +331,24 @@ def group_rank_question(raw, name, css, *, compiler=None):
         styled_prompt(alternate, name)
     else:
         alternate = None
-    images = {}
-    if cards:
-        fields = compiler.graphic_fields.copy()
-        used = compiler.scenario_field_names | compiler.names
-        for choice, (key, file, caption) in cards.items():
-            field_name = bind_graphic(key, file, fields, used)
-            images[choice] = {"field": field_name, "show_label": caption}
+    content = None
+    if re.search(r"<[a-zA-Z]", text):
+        references = []
+
+        def prompt_image(attrs, tag):
+            spec = picture(attrs)
+            # Keep the model stimulus and the Humanize nodes in the same order.
+            references.append((tag, spec))
+            return spec
+
+        content, rules = styled_prompt(text, name, image=prompt_image)
+        model_text = text
+        for tag, spec in references:
+            alt = re.sub(r"([\\\[\]])", r"\\\1", spec.get("alt", ""))
+            model_text = model_text.replace(tag, "![" + alt + "]({{ scenario." + spec["field"] + " }})", 1)
+        prompt = display(model_text)
     question = QuestionGroupRank(
-        name, prompt, list(choices.values()), groups, choice_images=images or None, **limits
+        name, prompt, list(choices.values()), groups, choice_images=cards or None, **limits
     )
     mapping = GroupRankColumns(
         choices, groups, raw.get("RecodeValues") or {}, raw.get("VariableNaming") or {},
@@ -277,13 +359,12 @@ def group_rank_question(raw, name, css, *, compiler=None):
         "optional": force == "OFF",
         "columns": 2 if selector == "Columns" else 1,
     }
-    if re.search(r"<[a-zA-Z]", text):
-        content, rules = styled_prompt(text, name)
+    if content is not None:
         presentation["prompt_content"] = content
         css[name] = rules
     if label_css:
         css[name] = "\n".join(filter(None, [css.get(name), label_css]))
-    if cards:
+    if compiler and len(fields) != len(compiler.graphic_fields):
         compiler.graphic_fields.update(fields)
         compiler.scenario_field_names.update(used)
         compiler.names.update(field for field, _ in fields.values())

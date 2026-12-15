@@ -372,7 +372,13 @@ def bind_display(
 
 
 def graphic_reference(graphics, match):
-    url = match[1]
+    return graphic_from_url(graphics, match[1])
+
+
+def graphic_from_url(graphics, url):
+    """Only look up files supplied by the caller. Never retrieve a source URL."""
+    if not _EXTERNAL.fullmatch(url):
+        raise ValueError("Expected an absolute HTTP(S) graphic reference")
     library = _LIBRARY.fullmatch(url)
     if library and url not in graphics:
         key = (library[1], "")

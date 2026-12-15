@@ -1238,3 +1238,18 @@ def test_qsf_picture_card_guide_and_bindings(tmp_path):
         "field": "qsf_graphic_IM_shape_2", "show_label": False,
     }
     assert "ep skills show edsl-surveys --reference references/image-cards.md" in summary["randomization_guides"]
+
+
+def test_explicit_card_url_maps_only_to_the_supplied_local_file(tmp_path):
+    from tests.surveys.test_qsf_group_rank import _inline_deck
+
+    data, files = _inline_deck(tmp_path)
+    source = tmp_path / "input.qsf"
+    source.write_text(json.dumps(data))
+    out = tmp_path / "cards.ep"
+    result, _ = invoke(source, out, "--strict")
+    assert result.exit_code != 0 and not out.exists()
+    url, = files
+    result, envelope = invoke(source, tmp_path / "bound.ep", "--strict", "--graphic", url, str(tmp_path / "shape.png"))
+    assert result.exit_code == 0, result.output
+    assert envelope["data"]["choice_images"]["sort"]["card_9"]["width"] == 90

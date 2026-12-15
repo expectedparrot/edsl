@@ -898,13 +898,22 @@ class SelectAllControl(HumanizeSchemaBase):
 class PromptElement(HumanizeSchemaBase):
     """A passive prompt element. Numbered styles are defined in survey custom_css."""
 
-    tag: Literal["p", "div", "span", "br", "strong", "b", "em", "i", "u", "s"]
+    tag: Literal["p", "div", "span", "br", "strong", "b", "em", "i", "u", "s", "ul", "li", "img"]
+    field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z][A-Za-z0-9_]*$")
+    width: Optional[int] = Field(default=None, gt=0, strict=True)
+    height: Optional[int] = Field(default=None, gt=0, strict=True)
+    alt: Optional[str] = None
     children: list[Union[str, "PromptElement"]] = Field(default_factory=list)
     lang: Optional[str] = Field(default=None, pattern=r"^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$")
     style_id: Optional[int] = Field(default=None, gt=0)
 
     @model_validator(mode="after")
-    def check_line_break(self):
+    def check_content(self):
+        if self.tag == "img":
+            if self.children or not self.field:
+                raise ValueError("A picture needs a scenario field and no children.")
+        elif any(v is not None for v in (self.field, self.width, self.height, self.alt)):
+            raise ValueError("Picture bindings require an img element.")
         if self.tag == "br" and self.children:
             raise ValueError("A line break cannot contain prompt content.")
         return self

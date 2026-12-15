@@ -252,3 +252,93 @@ def test_incomplete_card_images_leave_no_fields(tmp_path, case):
     assert "sort" not in report.survey.question_names
     assert any(d.feature == "PGR" for d in report.diagnostics)
     assert not report.scenario_list
+
+
+def _inline_deck(tmp_path):
+    data, files = _picture_task(tmp_path)
+    raw = data["SurveyElements"][0]["Payload"]
+    url = "https://example.org/picture.png"
+    raw["QuestionText"] = f'<div>Look <span><img src="{url}" width="60" height="30"></span> here.</div>'
+    raw["Choices"]["9"] = {
+        "Display": f'<span><img src="{url}" width="90" style="width: 90px; height:45px;" alt="Example" /></span><br>&nbsp;\u200b'
+    }
+    raw["Choices"]["7"] = {"Display": f'<img src="{url}" height="45" width="90">'}
+    return data, {url: files["IM_shape", "2"]}
+
+
+def test_repeated_inline_pictures_have_distinct_answer_keys(tmp_path):
+    from edsl import Survey
+    from edsl.coop.coop_humanize_schema import PromptElement
+
+    data, files = _inline_deck(tmp_path)
+    report = import_qsf(data, graphics=files)
+    deck = Survey.from_dict(report.survey.to_dict())["sort"]
+    field, = report.scenario_list[0]
+    assert deck.question_text == "Look ![]({{ scenario." + field + " }}) here."
+    assert set(deck.question_options) == {"card_9", "card_7", "Blue"}
+    assert deck.choice_images["card_9"] == {
+        "field": field, "width": 90, "height": 45, "alt": "Example", "show_label": False,
+    }
+    assert deck.choice_images["card_7"]["field"] == field
+    content = report.humanize_schema["questions"]["sort"]["prompt_content"]
+    image = PromptElement.model_validate(content[0]).children[1].children[0]
+    assert (image.tag, image.field, image.width, image.height) == ("img", field, 60, 30)
+    assert "example.org" not in str(deck.data)
+    assert "example.org" not in str(content)
+
+
+@pytest.mark.parametrize("bad", [
+    ' onerror="alert(1)"', ' src="https://example.org/other"', ' width="0"',
+    ' style="width:99px"', ' style="background:url(other)"', ' alt="{{ secret }}"',
+    '/>caption<br', '/><img src="https://example.org/picture.png"',
+])
+def test_inline_card_rejects_ambiguous_or_active_content(tmp_path, bad):
+    data, files = _inline_deck(tmp_path)
+    item = data["SurveyElements"][0]["Payload"]["Choices"]["7"]
+    item["Display"] = item["Display"][:-1] + bad + ">"
+    report = import_qsf(data, graphics=files)
+    assert not report.scenario_list and "sort" not in report.survey.question_names
+
+
+@pytest.mark.parametrize("props", [
+    {"tag": "img"}, {"tag": "img", "field": "pic", "src": "https://example.org"},
+    {"tag": "img", "field": "pic", "children": ["text"]}, {"tag": "b", "width": 60},
+    {"tag": "img", "field": "pic", "height": -1}, {"tag": "img", "field": "a.b"},
+])
+def test_prompt_image_has_no_arbitrary_url_or_nested_content(props):
+    from edsl.coop.coop_humanize_schema import PromptElement
+    with pytest.raises(ValueError):
+        PromptElement.model_validate(props)
+
+
+def test_bundle_arm_binds_each_occurrence_and_retains_display_rule(tmp_path):
+    from tests.surveys.test_qsf_native_randomization import instrument
+    from tests.surveys.test_qsf_constant_branches import displayed
+
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    data = instrument([["bundle"], ["other"], ["later"]])
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[:2] = [randomizer(flow[:2], SubSet=1)]
+    first, _, later = data["SurveyElements"][:3]
+    _, files = _inline_deck(tmp_path)
+    a = '<img src="https://school.qualtrics.com/CP/Graphic.php?IM=IM_a">'
+    b = a.replace("IM_a", "IM_b")
+    first["Payload"].update(
+        QuestionType="MC", Selector="SAVR", ChoiceOrder=["1", "2"], QuestionText=a + " or " + b,
+        Choices={"1": {"Display": a + a + b}, "2": {"Display": b + b + a}},
+    )
+    test = displayed("QIDbundle")
+    test.update(ChoiceLocator="q://QIDbundle/SelectableChoice/1", LeftOperand="q://QIDbundle/ChoiceDisplayed/1")
+    later["Payload"]["DisplayLogic"] = {
+        "Type": "BooleanExpression", "0": {"Type": "If", "0": test},
+    }
+    file, = files.values()
+    report = import_qsf(data, graphics={"IM_a": file, "IM_b": file})
+    assert not any(d.feature in ("Media", "DisplayLogic") for d in report.diagnostics)
+    left, right = report.survey["bundle"].question_options
+    assert left.count("scenario.qsf_graphic_IM_a") == right.count("scenario.qsf_graphic_IM_b") == 2
+    assert len(report.scenario_list[0]) == 2
+    partial = import_qsf(data, graphics={"IM_a": file})
+    assert any(d.feature == "Media" for d in partial.diagnostics)
+    assert not partial.scenario_list
