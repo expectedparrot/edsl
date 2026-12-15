@@ -474,7 +474,13 @@ class QuestionBaseGenMixin:
             native_env = make_native_environment(template_renderer.jinja_env)
             return native_env.from_string(value).render(strings_only_replacement_dict)
 
-        rendered_dict = self._apply_function_dict(render_string)
+        if self.question_type == "drawing":
+            rendered_dict = self._apply_function_dict(
+                render_string, ["question_name", "question_type", *self.geometry_fields]
+            )
+            rendered_dict.update(self._render_geometry(render_native, render_string))
+        else:
+            rendered_dict = self._apply_function_dict(render_string)
 
         original_question_options = self.data.get("question_options")
         if isinstance(original_question_options, str):

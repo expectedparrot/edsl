@@ -865,6 +865,14 @@ class DistributionSummary(HumanizeSchemaBase):
         return self
 
 
+class DrawingHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Drawing geometry and limits belong to the question itself."""
+
+    optional: bool = False
+    comment: Optional[CommentConfig] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
 class DistributionHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the distribution question type."""
 
@@ -1772,6 +1780,7 @@ HumanizeQuestionSchema = Union[
     FreeTextHumanizeSchema,
     BudgetHumanizeSchema,
     DistributionHumanizeSchema,
+    DrawingHumanizeSchema,
     DropdownHumanizeSchema,
     CheckboxHumanizeSchema,
     CheckboxMatrixHumanizeSchema,
@@ -1832,6 +1841,7 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "free_text": FreeTextHumanizeSchema,
     "budget": BudgetHumanizeSchema,
     "distribution": DistributionHumanizeSchema,
+    "drawing": DrawingHumanizeSchema,
     "dropdown": DropdownHumanizeSchema,
     "checkbox": CheckboxHumanizeSchema,
     "checkbox_matrix": CheckboxMatrixHumanizeSchema,
@@ -2440,6 +2450,13 @@ def validate_humanize_schema(
         raise HumanizeSchemaValidationError(str(e)) from e
 
     questions: Dict[str, QuestionType] = survey.question_names_to_questions()
+    if warnings is not None and any(
+        getattr(q, "question_type", None) == "drawing" for q in questions.values()
+    ):
+        warnings.append(
+            "Drawing questions require a Humanize deployment with the drawing "
+            "widget. Preview before fielding."
+        )
     assistant = validated_schema.survey.assistant if validated_schema.survey else None
     if warnings is not None and assistant and assistant.question_overrides:
         from difflib import get_close_matches

@@ -108,6 +108,7 @@ _EXPORT_TO_MODULE = {
     "DetectAI": "questions",
     "QuestionBase": "questions",
     "QuestionDiagram": "questions",
+    "QuestionDrawing": "questions",
     "Stem": "stem",
     "literal": "stem",
     "QuestionImageGeneration": "questions",
