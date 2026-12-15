@@ -262,6 +262,25 @@ def test_an_object_remembers_its_coop_copy_after_push(coop):
     assert len(_calls(sent, OWNER_URI)) == 1
 
 
+def test_a_kept_accessor_follows_the_server_of_the_latest_push(coop, monkeypatch):
+    staging = "https://chick.expectedparrot.com"
+    servers = []
+    send = Coop._send_server_request
+    monkeypatch.setattr(
+        Coop,
+        "_send_server_request",
+        lambda self, *args, **kwargs: servers.append(self.url) or send(self, *args, **kwargs),
+    )
+    survey = Survey.example()
+    access = survey.coop
+
+    survey.push(expected_parrot_url=staging)
+    servers.clear()
+    access.permissions()
+
+    assert servers == [staging]
+
+
 def test_a_plain_push_also_remembers_the_copy(coop):
     survey = Survey.example()
 
@@ -290,11 +309,13 @@ def test_a_package_push_shares_hands_over_and_commits_the_new_owner(tmp_path, co
     survey = Survey.example()
     survey.git.save(package_path)
 
-    survey.coop.push(share_with={"bob@x.com": "edit"}, owner_email="carol@x.com")
+    result = survey.coop.push(share_with={"bob@x.com": "edit"}, owner_email="carol@x.com")
 
     with zipfile.ZipFile(package_path) as archive:
         coop_info = json.loads(archive.read("coop_info.json"))
     assert coop_info["alias_url"].endswith("/content/carol/study")
+    assert result["coop_info"] == coop_info
+    assert result["commit"] == survey.git.commit
     assert Survey.git.load(package_path, sync_coop=False).coop.uuid == OBJECT_UUID
     assert [method for method, _ in _calls(sent, PERMISSIONS_URI)] == ["PATCH"]
     assert _calls(sent, OWNER_URI) == [
