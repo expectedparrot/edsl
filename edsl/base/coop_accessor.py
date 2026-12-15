@@ -136,7 +136,8 @@ class BoundCoopAccessor:
         return self.share_with_org(None)
 
     def transfer_owner(self, new_owner_email: str, drop_alias: bool = False) -> dict:
-        """Make another Expected Parrot user the owner; you keep editor access."""
+        """Make another Expected Parrot user the owner; you keep editor access.
+        Someone outside your org has to accept first."""
         return self._client().transfer_ownership(
             self._target(), new_owner_email, drop_alias=drop_alias
         )
@@ -230,12 +231,15 @@ class InstanceCoopAccessor(BoundCoopAccessor):
             share_with: ``{username_or_email: role}``; roles are viewer,
                 commenter and editor (or view, comment, edit).
             org_role: The role everyone in your org gets.
-            owner_email: Make this user the owner; you keep editor access.
+            owner_email: Make this user, who has to be in your org, the owner;
+                you keep editor access. An ``.ep`` package is offered to
+                anyone else, who becomes the owner once they accept.
             visibility: private (the default for a new object), unlisted or public.
 
         An ``.ep`` package goes through ``obj.git.coop_push`` (``message`` is
         its commit message) and returns its result, with the new
-        ``permissions`` when it shared; anything else returns ``Coop.push``'s.
+        ``permissions`` when it shared and the ``transfer`` when it named an
+        owner; anything else returns ``Coop.push``'s.
         """
         self._expected_parrot_url = expected_parrot_url
         git = _git_package(self._obj)
@@ -243,15 +247,14 @@ class InstanceCoopAccessor(BoundCoopAccessor):
             return self._push_package(
                 git, description, alias, visibility, share_with, org_role, owner_email, force, message
             )
+        sharing = {"share_with": share_with, "org_role": org_role, "owner_email": owner_email}
         result = self._client().push(
             self._obj,
-            description,
-            alias,
-            "private" if visibility is None else visibility,
-            force,
-            share_with=share_with,
-            org_role=org_role,
-            owner_email=owner_email,
+            description=description,
+            alias=alias,
+            visibility="private" if visibility is None else visibility,
+            force=force,
+            **{key: value for key, value in sharing.items() if value},
         )
         remember_coop_object(self._obj, result.get("uuid"), expected_parrot_url)
         return result
@@ -275,15 +278,20 @@ class InstanceCoopAccessor(BoundCoopAccessor):
                 object_uuid, share_with, org_role
             )
         if owner_email:
-            self.transfer_owner(owner_email, drop_alias=True)
+            result["transfer"] = self.transfer_owner(owner_email, drop_alias=True)
         return result
 
     def transfer_owner(self, new_owner_email: str, drop_alias: bool = False) -> dict:
         """Make another Expected Parrot user the owner; you keep editor access.
+        Someone outside your org is offered it and has to accept (``status``
+        is "pending" until then).
 
-        An ``.ep`` package commits its refreshed Coop info (owner, alias URL).
+        An ``.ep`` package commits its refreshed Coop info (owner, alias URL)
+        once the owner has changed.
         """
         result = super().transfer_owner(new_owner_email, drop_alias)
+        if result.get("status") == "pending":
+            return result
         git = _git_package(self._obj)
         coop_info = git._read_coop_info() if git is not None else None
         if coop_info:
