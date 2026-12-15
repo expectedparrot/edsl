@@ -25,11 +25,11 @@ _FIELD = re.compile(r"\$\{lm://Field/([1-9][0-9]*)/?\}")
 # Each source is a lookup key for a supplied FileStore. Ignore passive
 # editor styles only. An unrecognized attribute leaves the entire row for review.
 _EXTERNAL = re.compile(r'https?://[A-Za-z0-9.-]+/[^\s<>"{}]+', re.I)
-_LIBRARY = re.compile(
-    r"https://[A-Za-z0-9.-]+\.qualtrics\.com/(?:CP|ControlPanel)/Graphic\.php"
-    r"\?IM=(IM_[A-Za-z0-9]+)",
-    re.I,
+_LIBRARY_PREFIX = (
+    r"https://[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.qualtrics\.com/"
+    r"(?:CP|ControlPanel)/Graphic\.php\?IM="
 )
+_LIBRARY = re.compile(_LIBRARY_PREFIX + r"(IM_[A-Za-z0-9]+)", re.I)
 _DIMENSION = r'(?:width|height)="[0-9]+%?"'
 _STYLE = (
     r'style="\s*(?:(?:(?:width|height):\s*[0-9]+px;?|cursor: default;|'
@@ -45,6 +45,14 @@ def image_tag(source):
 
 _IMAGE = image_tag(f"({_EXTERNAL.pattern})")
 _IMAGE_FIELD = image_tag(_FIELD.pattern)
+# A Qualtrics library URL may keep only the opaque graphic ID in the row.
+# Limit the extra editor styles to this form of image.
+_ID_STYLE = r'(?:style="(?:border-width: 0px; border-style: solid;|max-height: [0-9]+px;)")'
+_ID_ATTRS = rf"(?:\s+(?:{_DIMENSION}|{_STYLE}|{_ID_STYLE}))*"
+_IMAGE_ID = re.compile(
+    rf'<img{_ID_ATTRS}\s+src="({_LIBRARY_PREFIX}){_FIELD.pattern}"{_ID_ATTRS}\s*/?>',
+    re.I,
+)
 _PASSIVE = re.compile(
     r'</?(?:b|strong|i|em|u|p|div)>|<br\s*/?>|<div style="text-align: (?:center|justify);">',
     re.I,
@@ -458,10 +466,19 @@ def bind_text(value, cells, path=(), *, prior_answers=()):
 
         def source(match):
             url = cells.get(match[1])
+            if isinstance(url, str):
+                url = url.strip(" \t")
             if not isinstance(url, str) or not _EXTERNAL.fullmatch(url):
                 raise ValueError("Loop image requires a raster reference")
             return '<img src="' + url + '">'
 
+        def library_source(match):
+            graphic = cells.get(match[2])
+            if not isinstance(graphic, str) or not re.fullmatch(r"IM_[A-Za-z0-9]+", graphic):
+                raise ValueError("Loop library image requires a graphic ID")
+            return '<img src="' + match[1] + graphic + '">'
+
+        value = _IMAGE_ID.sub(library_source, value)
         value = _IMAGE_FIELD.sub(source, value)
     if "${lm://" not in value:
         return value

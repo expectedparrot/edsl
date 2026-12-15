@@ -77,7 +77,7 @@ def _scenario_attachment(package):
     "--graphic", "graphic_paths", multiple=True,
     type=(str, click.Path(exists=True, dir_okay=False, path_type=Path)),
     metavar="IMAGE_ID[@VERSION]|URL FILE",
-    help="Map a library ID or exact image URL to a local file. No URLs are fetched. For picture cards inspect choice_images by answer key. Standalone graphics accept PNG, JPEG, GIF, WebP and BMP. Repeat for caption pictures, the trailing graphic and every arm of a balanced draw. Check archived graphic_source for file references and visibility. Inspect allocations[].prompt_fields for the selected stimuli.",
+    help="Map a library ID or exact image URL to a local file. No URLs are fetched. For loop prompts ending in ?IM=${lm://Field/1}, supply each row's image ID and file. For picture cards inspect choice_images by answer key. Standalone graphics accept PNG, JPEG, GIF, WebP and BMP. Repeat for caption pictures, the trailing graphic and every arm of a balanced draw. Check archived graphic_source for file references and visibility. Inspect allocations[].prompt_fields for the selected stimuli.",
 )
 @click.option(
     "--completion-messages", type=click.Path(exists=True, dir_okay=False, path_type=Path),

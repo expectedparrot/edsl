@@ -974,6 +974,60 @@ def image_row_fixture():
     }
 
 
+@pytest.mark.parametrize("path", ["ControlPanel", "CP"])
+def test_loop_library_id_and_full_url_resolve_to_the_same_file(path):
+    import re
+
+    data, images = image_row_fixture()
+    elements = data["SurveyElements"]
+    rows = elements[2]["Payload"][0]["Options"]["LoopingOptions"]["Static"]
+    images["IM_cup"] = images["https://example.org/glass.jpg"]
+    for key, row in rows.items():
+        row["4"] = "IM_cup" if key == "10" else "IM_logo"
+        row["2"] += " "
+    elements[1]["Payload"]["QuestionText"] = (
+        f'<img src="https://library.qualtrics.com/{path}/Graphic.php?IM='
+        '${lm://Field/4}" style="border-width: 0px; border-style: solid;" />'
+        ' Compare <img src="${lm://Field/2}">'
+    )
+    report = import_qsf(data, graphics=images)
+    survey = Survey.from_dict(report.survey.to_dict())
+    scenario = report.scenario_list[0]
+    for key, row in rows.items():
+        text = survey[f"loop_{key}_consent"].question_text
+        first, second = re.findall(r"{{ scenario\.(\w+) }}", text)
+        assert scenario[first].base64_string == images[row["4"]].base64_string
+        assert scenario[second].base64_string == images["IM_logo"].base64_string
+        assert (first == second) == (key == "2")
+        assert row["2"].endswith(" ")
+
+
+@pytest.mark.parametrize("bad", ["host", "query", "id", "field", "style", "file"])
+def test_library_id_cannot_supply_arbitrary_attributes_or_partial_draws(bad):
+    data, images = image_row_fixture()
+    elements = data["SurveyElements"]
+    rows = elements[2]["Payload"][0]["Options"]["LoopingOptions"]["Static"]
+    for row in rows.values():
+        row["4"] = "IM_logo"
+    prompt = '<img src="https://x.qualtrics.com/CP/Graphic.php?IM=${lm://Field/4}">'
+    if bad == "host":
+        prompt = prompt.replace("qualtrics.com", "example.org")
+    elif bad == "query":
+        prompt = prompt.replace('}"', '}&extra=1"')
+    elif bad == "id":
+        rows["10"]["4"] = 'IM_logo" width="1'
+    elif bad == "field":
+        del rows["10"]["4"]
+    elif bad == "style":
+        prompt = prompt.replace("<img ", '<img style="display:none" ')
+    else:
+        rows["10"]["4"] = "IM_absent"
+    elements[1]["Payload"]["QuestionText"] = prompt
+    report = import_qsf(data, graphics=images)
+    assert any(d.feature == "Looping" for d in report.diagnostics)
+    assert not any(p.get("kind") == "loop_rows" for p in report.assignments)
+
+
 def test_multiple_row_images_reuse_their_file_and_preserve_option_order():
     import re
 

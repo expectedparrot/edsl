@@ -574,6 +574,16 @@ can appear in row options when the fixed text keeps the options distinct.
 Check both input answers and reverse the row order. See
 `ep skills show edsl-surveys --reference references/visit-pipes.md`.
 
+For a picture that changes with the row, supply a local file for every
+image. For example, a row with `IM_cup` in column 1 can use
+`<img src="https://study.qualtrics.com/CP/Graphic.php?IM=${lm://Field/1}">`.
+Pass `--graphic IM_cup cup.png` to the QSF CLI or provide
+`graphics={"IM_cup": FileStore("cup.png")}` in Python. The importer
+also accepts the ControlPanel path and complete URL cells. It reads only
+the supplied files. Keep the attached scenarios with the survey. Check
+the rendered image and timer key for each row after shuffling. An unused
+timed loop keeps its own scenario list in the archived block.
+
 For static tables, a stale `QuestionText_Unsafe` draft may mention a
 column absent from every row. When the live prompt and description
 identify the same field, the importer expands `QuestionText` and leaves
