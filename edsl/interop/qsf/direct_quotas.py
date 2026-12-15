@@ -421,6 +421,7 @@ class DirectQuotaPlan(QuotaPlan):
         """A forward jump may cross ordinary pages but never an applicable check."""
         terminal = False
         bypass = set()
+        keep = set()
         for block, fid, block_end, rows, _, _ in compiler.occurrences:
             for element in block.elements:
                 for rule in skip_statements(element):
@@ -446,6 +447,11 @@ class DirectQuotaPlan(QuotaPlan):
                                 return None
                             terminal = True
                     elif target == "ENDOFBLOCK" and uses_source_order(block):
+                        if idx + 1 == block_end:
+                            # The submitting item is itself the last question.
+                            # Its answer still participates in the checkpoint.
+                            keep.add(fid)
+                            continue
                         # A jump directly to a hidden quota question can
                         # bypass its own skip rule. If the last page is
                         # unvisited, resume beyond the whole checkpoint.
@@ -471,6 +477,9 @@ class DirectQuotaPlan(QuotaPlan):
                         limit = positions[dest[1][0].question_name]
                         if any(idx < end <= limit for end in checkpoints):
                             return None
+        # All jumps from a placement must agree on its resume point.
+        if keep & bypass:
+            return None
         return terminal, bypass
 
     def finish(self, compiler):

@@ -149,3 +149,25 @@ def test_block_exit_can_only_bypass_positive_matches_on_unvisited_pages(op):
     assert answers["end"] == "ok" and not answers.get("gender")
     assert not answers.get(plan["question"])
     assert not answers.get(plan["checks"][0]["question"])
+
+
+def test_last_question_block_exit_still_tests_the_submitted_answer():
+    from tests.surveys.test_qsf_direct_quotas import automatic
+
+    data = automatic()
+    blocks = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "BL")
+    blocks[0]["BlockElements"][0]["SkipLogic"] = [
+        dict(
+            SkipLogicID=1,
+            Condition="Selected",
+            SkipToDestination="ENDOFBLOCK",
+            ChoiceLocator="q://QIDgender/SelectableChoice/2",
+        )
+    ]
+    report = import_qsf(data, allocation_scope="last")
+    assert not report.diagnostics
+    (plan,) = report.quotas
+    for rid, gender in [("1", "Man"), ("2", "Woman")]:
+        answers = run(report.survey, [(rid, gender, "")])[0].answer
+        assert answers["end"] == "ok"
+        assert bool(answers.get(plan["question"])) == (gender == "Woman")
