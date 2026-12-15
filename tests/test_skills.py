@@ -1613,6 +1613,27 @@ def test_treatment_scale_guide_on_import_and_reopen(tmp_path, uses_arm):
                 assert guides[0] == command
 
 
+def test_drawing_recipe_and_cli(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    guide = "ep skills show edsl-surveys --reference references/drawing.md"
+    result = runner.invoke(app, guide.split()[1:])
+    assert result.exit_code == 0, result.output
+    content = json.loads(result.output)["data"]["files"][0]["content"]
+    code, = re.findall(r"```python\n(.*?)\n```", content, re.S)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("drawing.py").write_text(code)
+        runpy.run_path("drawing.py")
+        shown = runner.invoke(app, ["surveys", "show", "trend.ep"])
+        assert shown.exit_code == 0, shown.output
+        data = json.loads(shown.output)["data"]
+        assert data["drawing_guide"] == guide
+        assert data["drawing_questions"] == ["trend"]
+
+
 def test_image_region_recipe_reopens_and_routes(tmp_path):
     import re
     import runpy

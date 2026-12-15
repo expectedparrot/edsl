@@ -764,3 +764,13 @@ the question stem separately for video and other stimuli.
 
 Run `ep skills show edsl-surveys --reference references/picture-options.md`
 to build and rehearse a draw without a QSF.
+
+## Drawing pads
+
+`Draw` with selector `Signature` becomes a blank freehand `QuestionDrawing`.
+The prompt determines whether a person draws a graph or signs. Humanize
+carries the size, background hint and required response flag. The default
+when the hint flag is absent is off. A hint is display text only.
+Custom validation and background images require review. The response
+contains ordered strokes that can be rendered with `render_drawing`.
+Run `ep skills show edsl-surveys --reference references/drawing.md`.

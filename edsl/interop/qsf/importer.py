@@ -418,6 +418,7 @@ class QSFArchivedQuestions:
     graphic_captions: set[str] = field(default_factory=set)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
     slider_settings: dict[str, dict] = field(default_factory=dict)
+    drawing_settings: dict[str, dict] = field(default_factory=dict)
     numeric_row_settings: dict[str, dict] = field(default_factory=dict)
     matrix_settings: dict[str, dict] = field(default_factory=dict)
     response_reminders: dict[str, bool] = field(default_factory=dict)
@@ -457,7 +458,8 @@ class QSFArchivedQuestions:
             self.map_prompts | self.message_prompts,
             self.graphic_captions,
             self.group_rank_settings | self.drill_down_settings | self.slider_settings
-            | self.matrix_settings | self.hot_spot_settings | self.numeric_row_settings,
+            | self.matrix_settings | self.hot_spot_settings | self.numeric_row_settings
+            | self.drawing_settings,
             self.response_reminders,
         )
         if schema is not None and self.survey.question_groups:
@@ -490,6 +492,7 @@ class QSFImportResult:
     graphic_captions: set[str] = field(default_factory=set)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
     slider_settings: dict[str, dict] = field(default_factory=dict)
+    drawing_settings: dict[str, dict] = field(default_factory=dict)
     numeric_row_settings: dict[str, dict] = field(default_factory=dict)
     matrix_settings: dict[str, dict] = field(default_factory=dict)
     in_page_conditions: dict[str, ChoiceCondition] = field(default_factory=dict)
@@ -569,7 +572,8 @@ class QSFImportResult:
             self.map_prompts | self.message_prompts,
             self.graphic_captions,
             self.group_rank_settings | self.drill_down_settings | self.slider_settings
-            | self.matrix_settings | self.hot_spot_settings | self.numeric_row_settings,
+            | self.matrix_settings | self.hot_spot_settings | self.numeric_row_settings
+            | self.drawing_settings,
             self.response_reminders,
         )
         if schema is None or any("reason" in record for record in self.page_timers):
@@ -1022,6 +1026,7 @@ class _Compiler:
         self.graphic_captions = set()
         self.preselected_choices = {}
         self.slider_settings = {}
+        self.drawing_settings = {}
         self.numeric_row_settings = {}
         self.matrix_settings = {}
         self.matrix_inputs = {}
@@ -1450,6 +1455,7 @@ class _Compiler:
             graphic_captions=self.graphic_captions,
             preselected_choices=self.preselected_choices,
             slider_settings=self.slider_settings,
+            drawing_settings=self.drawing_settings,
             numeric_row_settings=self.numeric_row_settings,
             matrix_settings=self.matrix_settings,
             response_reminders=self.response_reminders,
@@ -1734,6 +1740,7 @@ class _Compiler:
             graphic_captions=self.graphic_captions,
             preselected_choices=self.preselected_choices,
             slider_settings=self.slider_settings,
+            drawing_settings=self.drawing_settings,
             numeric_row_settings=self.numeric_row_settings,
             matrix_settings=self.matrix_settings,
             response_reminders=self.response_reminders,
@@ -8931,6 +8938,13 @@ class _Compiler:
                         inferred["before_fixed_id"] = ids[after]
                 self.assignments.append(inferred)
         for item in items:
+            if item.question_type == "drawing":
+                config = raw.get("Configuration", {})
+                self.drawing_settings[item.question_name] = {
+                    "drawing_size": config.get("BoxSize", "Medium").lower(),
+                    "show_background_text": config.get("ShowBackgroundText", False),
+                    "optional": not (q.validation and q.validation.force_response is True),
+                }
             if item.question_type == "file_upload":
                 self.file_uploads[item.question_name] = {
                     "max_files": 1,

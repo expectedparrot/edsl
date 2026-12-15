@@ -11,6 +11,7 @@ from ...questions import (
     QuestionCheckBox,
     QuestionCheckBoxWithOther,
     QuestionFreeText,
+    QuestionDrawing,
     QuestionFileUpload,
     QuestionMatrix,
     QuestionLinearScale,
@@ -414,6 +415,26 @@ def convert_item(
         if prompt is None:
             return []
         return [SurveyMessage(question_name=name, question_text=prompt)]
+    if qtype == "Draw":
+        config = raw.get("Configuration", {})
+        settings = raw.get("Validation", {})
+        rules = settings.get("Settings", {}) if isinstance(settings, dict) else None
+        if not (
+            prompt and raw.get("Selector") == "Signature"
+            and not raw.get("SubSelector")
+            and isinstance(config, dict)
+            and not config.keys() - {"QuestionDescriptionOption", "BoxSize", "ShowBackgroundText"}
+            and config.get("BoxSize", "Medium") in ("Small", "Medium", "Large")
+            and type(config.get("ShowBackgroundText", False)) is bool
+            and isinstance(rules, dict) and not settings.keys() - {"Settings"}
+            and not rules.keys() - {"Type", "ForceResponse", "ForceResponseType"}
+            and rules.get("Type") in (None, "None")
+            and all(rules.get(k) in (None, "ON", "OFF") for k in ("ForceResponse", "ForceResponseType"))
+            and not any(raw.get(k) for k in ("QuestionJS", "DefaultChoices", "Choices", "Answers"))
+            and not re.search(r"<(?:script|img|canvas|iframe)\b", q.raw_text, re.I)
+        ):
+            raise ValueError("Custom drawing settings require review")
+        return [QuestionDrawing(question_name=name, question_text=prompt)]
     if qtype == "FileUpload":
         # Only the plain upload has the standard one-file contract. Recording,
         # and custom validation need their own controls.

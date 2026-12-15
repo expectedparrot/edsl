@@ -1680,6 +1680,10 @@ def _answer_piping_guidance(survey):
              required_region_groups=q.required_region_groups)
         for q in survey.questions if q.question_type == "image_click"
     ]
+    drawings = [q.question_name for q in survey.questions if q.question_type == "drawing"]
+    if drawings:
+        guidance["drawing_questions"] = drawings
+        guidance["drawing_guide"] = "ep skills show edsl-surveys --reference references/drawing.md"
     if clicks:
         guidance["image_click_questions"] = clicks
         guidance["image_click_guide"] = "ep skills show edsl-surveys --reference references/image-regions.md"

@@ -124,6 +124,8 @@ When a screener limits the choices and each group needs independent counts, guar
 
 To randomize among eligible blocks after a screener, build the list of eligible alternatives before reserving a place. Skip the draw for an empty list. Run `ep skills show edsl-shared-state --reference references/eligible-randomizers.md` for a working example and check `eligible_question` with `ep surveys show`.
 
+For a [freehand drawing, signature pad or graph](references/drawing.md), use `QuestionDrawing`. Keep the canvas size and background hint in Humanize. Save the stroke coordinates and the geometry the respondent saw.
+
 For [image region validation and routing](references/image-regions.md), keep the coordinates in click order. Validate regions separately from the click count. Test both possible follow-ups after submission.
 
 To [exit a block before a shuffle](references/shuffle-exits.md), guard each follow-up and let the saved order choose the next section.

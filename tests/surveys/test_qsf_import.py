@@ -1016,6 +1016,59 @@ def test_bounded_constant_sum_preserves_range_order_and_optional_submission(tmp_
     assert "consent" not in import_qsf(data).survey.question_names
 
 
+@pytest.mark.parametrize(("force", "size", "hint"), [
+    ("ON", "Medium", True), ("OFF", "Large", False), (None, "Small", None)
+])
+def test_import_freehand_drawing_live_and_archived(tmp_path, force, size, hint):
+    from edsl import QuestionDrawing
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+
+    data, raw = choice_free_passage()
+    raw.update(
+        QuestionType="Draw", Selector="Signature", QuestionText="Draw the trend.",
+        Configuration={"BoxSize": size}, Validation={},
+    )
+    if force:
+        raw["Validation"]["Settings"] = {"ForceResponse": force}
+    if hint is not None:
+        raw["Configuration"]["ShowBackgroundText"] = hint
+    live = import_qsf(data)
+    data["SurveyElements"][2]["Payload"][0]["BlockElements"].pop(0)
+    archive = import_qsf(data, include_archived_questions=True).archived_questions
+    for package in (live, archive):
+        path = str(tmp_path / "drawing.ep")
+        package.survey.save(path)
+        saved = Survey.load(path)
+        question = saved["consent"]
+        assert isinstance(question, QuestionDrawing)
+        assert question.background == "blank" and question.lines is None
+        assert question.question_text == "Draw the trend."
+        assert package.humanize_schema["questions"]["consent"] == {
+            "drawing_size": size.lower(), "optional": force != "ON",
+            "show_background_text": bool(hint),
+        }
+        validate_humanize_schema(saved, package.humanize_schema)
+        sketch = {"strokes": [{"points": [[25, 20], [75, 50]]}]}
+        assert question.render_drawing(sketch).mime_type == "image/svg+xml"
+
+
+@pytest.mark.parametrize("unsupported", [
+    {"Configuration": {"BoxSize": "Unknown"}},
+    {"Configuration": {"ShowBackgroundText": "false"}},
+    {"Configuration": {"Image": "IM_1"}},
+    {"QuestionText": "<img src='graph.png'>Trace this curve"},
+    {"Selector": "Trace"},
+    {"Validation": {"Settings": {"Type": "Custom"}}},
+])
+def test_custom_drawing_stays_in_review(unsupported):
+    data, raw = choice_free_passage()
+    raw.update(QuestionType="Draw", Selector="Signature")
+    raw.update(unsupported)
+    report = import_qsf(data)
+    assert not report.questions[0]["edsl_names"]
+    assert not report.drawing_settings
+
+
 @pytest.mark.parametrize(("force", "optional"), [("ON", False), ("OFF", True)])
 def test_file_upload_live_and_archived(tmp_path, force, optional):
     from edsl.coop.coop_humanize_schema import validate_humanize_schema
