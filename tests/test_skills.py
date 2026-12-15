@@ -849,7 +849,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 24
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 26
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -869,6 +869,8 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
 
 
 @pytest.mark.parametrize("brief, recipe", [
+    ("Shuffle two independent balanced draws and set flags", "independent-samples"),
+    ("Shuffle pages with a hidden embedded data write", "shuffled-page-fields"),
     ("Randomly order three groups, and shuffle questions within each group", "nested-shuffles"),
     ("Randomize sections and questions within sections", "nested-shuffles"),
     ("Shuffle blocks and shuffle the items in each block", "nested-shuffles"),
@@ -1216,3 +1218,33 @@ def test_live_loop_guide_import_and_authoring(tmp_path):
         Path("drinks.py").write_text(code)
         runpy.run_path("drinks.py")
         assert command in invoke("surveys", "show", "drinks.ep")["randomization_guides"]
+
+
+@pytest.mark.parametrize("skill, recipe, filename", [
+    ("edsl-shared-state", "independent-samples", "menus.ep"),
+    ("edsl-surveys", "shuffled-page-fields", "campaign.ep"),
+])
+def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename):
+    import re
+    import runpy
+    import shlex
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    command = f"ep skills show {skill} --reference references/{recipe}.md"
+    result = runner.invoke(app, shlex.split(command)[1:])
+    assert result.exit_code == 0, result.output
+    content = json.loads(result.output)["data"]["files"][0]["content"]
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        for lang, code in re.findall(r"```(python|sh)\n(.*?)\n```", content, re.DOTALL):
+            if lang == "python":
+                Path("example.py").write_text(code)
+                runpy.run_path("example.py")
+            else:
+                for line in code.splitlines():
+                    result = runner.invoke(app, shlex.split(line)[1:])
+                    assert result.exit_code == 0, result.output
+        result = runner.invoke(app, ["surveys", "show", filename])
+        assert result.exit_code == 0, result.output
+        if recipe == "independent-samples":
+            assert json.loads(result.output)["data"]["randomization_guides"][0] == command

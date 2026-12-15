@@ -98,6 +98,8 @@ For a uniform draw with embedded data, [assign a block and record its code](refe
 
 For [contact list fields](references/contact-inputs.md), build the routing rule with a scenario column. Inspect `data.contact_inputs` when an imported survey reads fields without a Survey Flow declaration.
 
+To [move a hidden code alongside pages](references/shuffled-page-fields.md), give the write a separate block and read it after the shuffle. For independent balanced samples that set flags for later questions, run `ep skills show edsl-shared-state --reference references/independent-samples.md`.
+
 For [shuffled field assignments](references/field-shuffles.md), use a named draw for the order and keep a separate answer for each version of the field. Run `ep skills show edsl-surveys --reference references/field-shuffles.md` to build a conditional second draw from a brief or audit `data.field_shuffles` after QSF import.
 
 When every respondent should see every block in a random sequence, use one survey. Run `ep surveys set-block-order survey.ep --name sections --blocks '{"A":["a1","a2"],"B":["b1","b2"],"C":["c1"]}'`. List adjacent blocks in authored order. Optionally add `--allowed-orders '[["A","B","C"],["B","C","A"]]'`. To also shuffle pages inside one block, add a second named order whose blocks all sit inside that block. Run with `ep run --local` and inspect `randomization.planned_block_order`, a mapping from order name to blocks shown, alongside named answer columns. Assignment is independent per agent/scenario/iteration and shared across its model variants.

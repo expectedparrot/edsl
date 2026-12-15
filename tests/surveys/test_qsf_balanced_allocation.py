@@ -718,3 +718,148 @@ def test_missing_block_contents_are_not_a_blank_arm(case):
         blank["CustomAction"] = True
     report = import_qsf(data, allocation_scope="study")
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
+
+
+def independent_samples():
+    data = subset_field_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    extra = randomizer([
+        {"Type": "EmbeddedData", "FlowID": f"FL_extra{i}",
+         "EmbeddedData": [{"Field": f"extra{i}", "Type": "Custom", "Value": "Y"}]}
+        for i in range(3)
+    ], "FL_extra", SubSet=2, EvenPresentation=True)
+    flow[-2] = randomizer([flow[-2], extra], "FL_outer", EvenPresentation=True)
+    return data
+
+
+def test_shuffled_independent_balanced_subsets(tmp_path):
+    report = import_qsf(independent_samples(), allocation_scope="independent")
+    assert not report.diagnostics
+    draws = [p for p in report.assignments if p["kind"] == "balanced_subset_writes"]
+    assert [p["flow_id"] for p in draws] == ["FL_subset", "FL_extra"]
+    assert all(p["parent_flow_id"] == "FL_outer" for p in draws)
+    assert len({p["state_id"] for p in draws}) == 2
+    order, = [p for p in report.assignments if p.get("flow_id") == "FL_outer"]
+    assert list(order["blocks"].values()) == [[p["question"], *p["fields"].values()] for p in draws]
+    filename = str(tmp_path / "options.ep")
+    report.survey.save(filename, sync_coop=False)
+    survey = Survey.git.load(filename, sync_coop=False)
+    assert len({tuple(survey.draw_question_plan(order_seed=i)["block_order"][order["name"]])
+                for i in range(32)}) == 2
+    counts = Counter()
+    ids = [f"person-{i}" for i in range(6)]
+    reserved = {}
+    for result in run(survey, ids + ids):
+        person = result.agent.traits["respondent_id"]
+        answer = result.answer
+        picks = [answer[p["question"]] for p in draws]
+        assert reserved.setdefault(person, picks) == picks
+        for p, prefix, default, value in zip(draws, ["item", "extra"], ["A", ""], ["B", "Y"]):
+            chosen = set(answer[p["question"]].strip("|").split("|"))
+            assert len(chosen) == 2
+            for i in range(len(p["fields"])):
+                key = f"{prefix}{i}"
+                selected = str(i) in chosen
+                counts[key] += selected
+                label = value if selected else default
+                assert answer[p["fields"][key]] == label
+                if prefix == "item":
+                    for option in ["A", "B"]:
+                        assert bool(answer.get(f"item_{i}_{option}")) == (option == label)
+    assert counts == {**{f"item{i}": 6 for i in range(4)}, **{f"extra{i}": 8 for i in range(3)}}
+
+
+@pytest.mark.parametrize("case", ["overlap", "alias", "duplicate", "partial", "dynamic", "no scope"])
+def test_independent_samples_require_full_proof(case):
+    data = independent_samples()
+    parent = data["SurveyElements"][-1]["Payload"]["Flow"][-2]
+    first, second = parent["Flow"]
+    row = second["Flow"][0]["EmbeddedData"][0]
+    if case in ("overlap", "alias"):
+        row["Field"] = "item0" if case == "overlap" else "Item0"
+    elif case == "duplicate":
+        second["FlowID"] = first["FlowID"]
+    elif case == "partial":
+        parent["SubSet"] = 1
+    elif case == "dynamic":
+        row["Value"] = "${e://Field/item0}"
+    report = import_qsf(data, allocation_scope=None if case == "no scope" else "check")
+    assert report.diagnostics
+    assert not any(p.get("kind") == "balanced_subset_writes" for p in report.assignments)
+
+
+def shuffled_pages_with_field(guard=None):
+    data = instrument([["tea"], ["coffee"], ["follow"]])
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    field = {"Type": "EmbeddedData", "FlowID": "FL_flag",
+             "EmbeddedData": [{"Field": "flag", "Type": "Custom", "Value": "on"}]}
+    shuffle = randomizer([flow[0], field, flow[1]], EvenPresentation=True)
+
+    def branch(name, key, child):
+        condition = {"LogicType": "EmbeddedField", "Type": "Expression",
+                     "LeftOperand": key, "Operator": "EqualTo", "RightOperand": "on"}
+        return {"Type": "Branch", "FlowID": name, "Flow": [child],
+                "BranchLogic": {"Type": "BooleanExpression", "0": {"Type": "If", "0": condition}}}
+
+    flow[:] = [shuffle, branch("FL_follow", "flag", flow[-1])]
+    if guard:
+        flow[0] = branch("FL_check", "enabled", shuffle)
+        flow.insert(0, {"Type": "EmbeddedData", "FlowID": "FL_enabled",
+                        "EmbeddedData": [{"Field": "enabled", "Type": "Custom", "Value": guard}]})
+    return data
+
+
+@pytest.mark.parametrize("guard", [None, "on", "off"])
+def test_moving_write_and_later_branch(guard):
+    report = import_qsf(shuffled_pages_with_field(guard))
+    assert not report.diagnostics
+    plan, = [p for p in report.assignments if p["kind"] == "shuffled_literal_write"]
+    assert plan["parent_flow_id"] == "FL_order"
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert len({tuple(survey.draw_question_plan(order_seed=i)["order"]) for i in range(64)}) == 6
+    jobs = survey.by(Model("test", canned_response="ok"))
+    if guard:
+        jobs = jobs.by(report.scenario_list)
+    result = jobs.run(cache=False, disable_remote_inference=True, disable_remote_cache=True,
+                      progress_bar=False, stop_on_exceptions=True)[0]
+    assert result.answer[plan["fields"]["flag"]] == ("on" if guard != "off" else "")
+    for key in ("tea", "coffee", "follow"):
+        assert bool(result.answer.get(key)) == (guard != "off")
+
+
+@pytest.mark.parametrize("case", ["sibling", "partial", "duplicate", "opaque"])
+def test_moving_write_requires_independent_pages(case):
+    data = shuffled_pages_with_field()
+    parent = data["SurveyElements"][-1]["Payload"]["Flow"][0]
+    if case == "sibling":
+        data["SurveyElements"][0]["Payload"]["QuestionText"] = "How was ${e://Field/flag}?"
+    elif case == "partial":
+        parent["SubSet"] = 2
+    elif case == "duplicate":
+        parent["Flow"][1]["FlowID"] = parent["Flow"][0]["FlowID"]
+    else:
+        parent["Flow"][1]["Type"] = "WebService"
+    report = import_qsf(data)
+    assert report.diagnostics
+    assert not any(p.get("kind") == "shuffled_literal_write" for p in report.assignments)
+
+
+@pytest.mark.parametrize("source, recipe", [
+    (independent_samples, "independent-samples"),
+    (shuffled_pages_with_field, "shuffled-page-fields"),
+])
+def test_shuffled_assignment_import_recommends_recipe(tmp_path, source, recipe):
+    qsf = tmp_path / "source.qsf"
+    qsf.write_text(json.dumps(source()))
+    result = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(qsf), "--allocation-scope", "study",
+        "--output", str(tmp_path / "survey.ep"), "--strict",
+    ])
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.output)["data"]
+    assert receipt["randomization_guides"][0].endswith(f"/{recipe}.md")
+    if recipe == "independent-samples":
+        assert [p["parent_flow_id"] for p in receipt["allocations"]] == ["FL_outer"] * 2
+    else:
+        write, = receipt["shuffled_literal_writes"]
+        assert write["parent_flow_id"] == "FL_order" and set(write["fields"]) == {"flag"}

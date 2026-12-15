@@ -109,6 +109,8 @@ def import_qsf_command(
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For shuffled field assignments, check data.field_shuffles for the order
     question and the fields each child writes.
+    For a field moving alongside pages, inspect data.shuffled_literal_writes.
+    Match separate balanced samples in data.allocations by parent_flow_id.
     Inspect data.excluded_question_placements for questions hidden by
     Advanced block randomization. Check always_hidden before assuming
     the same question cannot be shown elsewhere in the survey.
@@ -304,6 +306,9 @@ def import_qsf_command(
             {key: a[key] for key in ("flow_id", "source_id", "source_placements", "questions")}
             for a in report.assignments if "source_placements" in a
         ],
+        "shuffled_literal_writes": [
+            a for a in report.assignments if a.get("kind") == "shuffled_literal_write"
+        ],
         "field_shuffles": [
             {
                 **{key: a[key] for key in (
@@ -398,6 +403,8 @@ def import_qsf_command(
     guides = _randomization_guides(
         report.survey, summary["allocations"], field_shuffles=summary["field_shuffles"]
     )
+    if summary["shuffled_literal_writes"]:
+        guides.insert(0, _guide_command("shuffled-page-fields"))
     if any(p["live_follow_ups"] for p in summary.get("loop_rows", [])):
         command = _guide_command("live-loop-rows")
         if command not in guides:

@@ -35,6 +35,29 @@ ep surveys randomization-guides --brief "Randomly order three groups, and shuffl
 ep skills show edsl-surveys --reference references/nested-shuffles.md
 ```
 
+## Shuffle independent draws or field assignments
+
+Suppose every visitor reviews two drinks and two snacks. Give each menu
+a separate balanced allocator. Shuffle the two reservations, keeping each
+with its flags. Ask the rating questions after both draws. Setting a sample
+size on the outer order could skip an entire menu.
+
+A different design mixes two pages with a hidden step that stores a campaign
+code. Use a full block shuffle with one block per step. Read the code only
+after the shuffle. A page inside it could appear before the code was set.
+
+```sh
+ep surveys randomization-guides --brief "Shuffle two independent balanced draws and set flags"
+ep skills show edsl-shared-state --reference references/independent-samples.md
+ep skills show edsl-surveys --reference references/shuffled-page-fields.md
+```
+
+The first example saves the survey and checks six visitors and six retries.
+The second builds a survey with the CLI and checks all six step orders.
+After a QSF import, inspect the common `parent_flow_id` in `data.allocations`
+or `data.shuffled_literal_writes` and compare reached questions on both
+sides of each branch.
+
 ## Sample sections within sections
 
 Suppose everyone rates two of three topics. People assigned products also rate two of three drinks. With independent uniform draws, each drink appears with probability 4/9. With balanced draws, each drink's count depends on how many people reach products.
@@ -551,6 +574,8 @@ received a reservation and which questions they actually saw.
 | Keep a quota check with its shuffled section | `ep skills show edsl-shared-state --reference references/moving-quotas.md` |
 | Balance topics and shuffle every question in each | `ep skills show edsl-shared-state --reference references/balanced-section-shuffles.md` |
 | Balance the outer draw and take a uniform sample inside one section | `ep skills show edsl-shared-state --reference references/mixed-nested-draws.md` |
+| Run independent balanced samples and set flags for later questions | `ep skills show edsl-shared-state --reference references/independent-samples.md` |
+| Shuffle pages with a hidden field assignment | `ep skills show edsl-surveys --reference references/shuffled-page-fields.md` |
 | Balance both draws across respondents | `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` |
 | [Draw a different show each round](/en/latest/shared-state/balanced-assignment#draw-distinct-items-across-rounds) with one balanced and one uniform draw | `ep skills show edsl-shared-state --reference references/distinct-rounds.md` |
 | Balance offers independently within each store | `ep skills show edsl-shared-state --reference references/stratified-randomizers.md` |

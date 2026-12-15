@@ -1726,6 +1726,28 @@ def _balanced_child_guides(survey, allocations):
     return guides
 
 
+def _independent_sample_order(survey, allocations):
+    """Look for a full shuffle of separate reservations and their computed flags."""
+    samples = {
+        a["question"]: a["state_id"] for a in allocations
+        if (a.get("sample_size") or 0) > 1
+    }
+    if len(samples) < 2:
+        return False
+    blocks = {b["name"]: b["questions"] for b in survey.question_order["blocks"]}
+    computed = {q.question_name for q in survey.questions if q.question_type == "compute"}
+    for order in survey.question_order.get("block_order", ()):
+        groups = [blocks[b] for b in order["blocks"]]
+        if order.get("allowed_orders") or order.get("sample_size") not in (None, len(groups)):
+            continue
+        if len(groups) >= 2 and all(
+            len(group) > 1 and group[0] in samples and computed.issuperset(group)
+            and not samples.keys() & set(group[1:]) for group in groups
+        ) and len({samples[group[0]] for group in groups}) == len(groups):
+            return True
+    return False
+
+
 def _randomization_guides(survey, allocations, *, field_shuffles=()):
     """Return runnable help commands for the design features we can identify."""
     guides = []
@@ -1799,7 +1821,10 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
     if field_shuffles:
         guides.append(_guide_command("field-shuffles"))
     if allocations:
-        guides.append(_guide_command("balanced-randomizers"))
+        if _independent_sample_order(survey, allocations):
+            guides.insert(0, _guide_command("independent-samples"))
+        else:
+            guides.append(_guide_command("balanced-randomizers"))
         guides.extend(_balanced_child_guides(survey, allocations))
         if any(a.get("with_eligibility") or a.get("eligible_question") for a in allocations):
             guides.append(_guide_command("eligible-randomizers"))

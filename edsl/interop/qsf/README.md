@@ -929,6 +929,20 @@ values prove that its requested count equals the number of eligible branches
 for every respondent. Each eligible branch then appears once, with its blocks
 and page timers kept together.
 
+A root shuffle can run several of these balanced subsets in any order.
+Every child must run, with disjoint fields across all alternatives and
+draws. Each child has a separate allocator, a `parent_flow_id` in
+`data.allocations` and a block containing the reservation and computed
+fields. Run `ep skills show edsl-shared-state --reference references/independent-samples.md`
+to build and rehearse this design.
+
+A full shuffle can also mix ordinary blocks and literal field writes
+when each field has a single writer and no sibling reads it. Each write
+moves with its own hidden block. If an enclosing branch skips the shuffle,
+the field resolves to blank. Check `data.shuffled_literal_writes` and run
+`ep skills show edsl-surveys --reference references/shuffled-page-fields.md`.
+Partial draws and reads whose values depend on sibling order require review.
+
 For example, suppose two of four arms set a different flag to "1" and the
 next draw requests two branches, one per flag equal to "1". Although any
 one flag can be blank, exactly two branches are eligible. The importer

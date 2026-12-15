@@ -3504,7 +3504,7 @@ class _Compiler:
             if self.known_entry_fields and self.visit_default_treatment(child, writers):
                 continue
             if index in subsets:
-                self.bind_subset_writes(child, subsets[index])
+                self.bind_subset_group(child, subsets[index])
                 continue
             # Recognizing an alias for branching does not translate other
             # uses (e.g. exporting a location name). Retain the source write
@@ -3735,17 +3735,31 @@ class _Compiler:
             if values:
                 prior.update({field: (index, values) for field in values})
                 continue
-            if (
-                node.type != "randomizer"
-                or node.randomizer.evenly is not True
-                or not (1 < (node.randomizer.present or 0) < len(node.children))
-                or not self.plain_draw(node)
+            if node.type != "randomizer" or not self.plain_draw(node):
+                continue
+            # A full shuffle of independent balanced samples executes each
+            # allocator once. Prove disjointness over the *whole* shuffle
+            # before recording defaults or installing any of the draws.
+            draws = [node]
+            if node.randomizer.present == len(node.children) and len(node.children) > 1:
+                if (
+                    node.randomizer.evenly is None
+                    or not all(child.type == "randomizer" for child in node.children)
+                    or not node.id or not all(child.id for child in node.children)
+                    or not distinct_draw_visits(node)
+                ):
+                    continue
+                draws = node.children
+            if not all(
+                draw.randomizer.evenly is True and self.plain_draw(draw)
+                and 1 < (draw.randomizer.present or 0) < len(draw.children)
+                for draw in draws
             ):
                 continue
-            rows = [row(child) for child in node.children]
-            if not all(rows):
+            groups = [[row(arm) for arm in draw.children] for draw in draws]
+            if not all(values for rows in groups for values in rows):
                 continue
-            fields = [key for values in rows for key in values]
+            fields = [key for rows in groups for values in rows for key in values]
             keys = set(fields)
             if len(fields) != len(keys) or not all(
                 self.writers[key] == spellings[key.casefold()]
@@ -3758,12 +3772,24 @@ class _Compiler:
             ):
                 continue
             defaults.update(prior[key] for key in keys if key in prior)
-            subsets[index] = rows
+            subsets[index] = groups
         return defaults, subsets
 
-    def bind_subset_writes(self, node, rows):
+    def bind_subset_group(self, node, groups):
+        if len(groups) == 1:
+            self.bind_subset_writes(node, groups[0])
+            return
+
+        def bind(index):
+            self.bind_subset_writes(node.children[index], groups[index], parent=node.id)
+
+        self.shuffle_flow_blocks(node, None, visit_round=bind)
+
+    def bind_subset_writes(self, node, rows, *, parent=None):
         count = node.randomizer.present
         plan = self.allocate_at_entry(node, None, sample_size=count)
+        if parent is not None:
+            plan["parent_flow_id"] = parent
         draw = plan["question"]
         fields = {}
         start = len(self.items)
@@ -4572,7 +4598,8 @@ class _Compiler:
         return True
 
     def bind_positioned_literals(
-        self, node, values, marker=None, branch_id=None, pipes=None, calculations=None
+        self, node, values, marker=None, branch_id=None, pipes=None, calculations=None,
+        *, shuffled_in=None, eligibility=None,
     ):
         expressions, field_inputs, answer_inputs = pipes or ({}, {}, {})
         start = len(self.items)
@@ -4614,7 +4641,12 @@ class _Compiler:
         self.positioned_fields.update(fields)
         self.field_windows.append((start, len(self.items) - 1))
         plan = dict(kind="literal_write", flow_id=node.id, fields=fields)
-        if marker:
+        if shuffled_in is not None:
+            plan.update(
+                kind="shuffled_literal_write", parent_flow_id=shuffled_in,
+                condition_question=marker, eligibility=eligibility,
+            )
+        elif marker:
             plan.update(
                 kind="conditional_literal_write",
                 branch_flow_id=branch_id,
@@ -5141,6 +5173,8 @@ class _Compiler:
                 return True
             if self.nested_treatments(node, guard, writers):
                 return True
+            if self.shuffle_blocks_and_literals(node, guard, arm_guard):
+                return True
         if policy.evenly is True and policy.present == 1:
             if self.allocation_scope is None:
                 self.report(
@@ -5363,6 +5397,66 @@ class _Compiler:
         return self.shuffle_flow_blocks(
             candidate, guard, sample_size=node.randomizer.present, uniform_sample=sample,
         )
+
+    def shuffle_blocks_and_literals(self, node, guard, arm_guard):
+        """Move independent field steps alongside pages in a full permutation."""
+        if (
+            not self.literal_writes or not self.plain_draw(node) or not node.id
+            or node.randomizer.evenly is None
+            or node.randomizer.present != len(node.children)
+            or not any(c.type == "embedded_data" for c in node.children)
+            or not any(c.type in ("standard", "block") for c in node.children)
+            or not all(c.id for c in node.children)
+            or node.id in {c.id for c in node.children}
+            or len({c.id for c in node.children}) != len(node.children)
+        ):
+            return False
+        writes = {}
+        for child in node.children:
+            if child.type == "embedded_data":
+                values = initial_literals(child)
+                if (
+                    not values or len(values) != len(child.raw["EmbeddedData"])
+                    or not self.supports_positioned_literal(child)
+                    or any(
+                        self.writers[k] != 1 or self.writer_spellings[k.casefold()] != 1
+                        or k.startswith("Q_") or k in self.fields
+                        for k in values
+                    )
+                ):
+                    return False
+                writes[child.id] = values
+            elif not (
+                child.type in ("block", "standard") and child.block_id in self.blocks
+                and not child.children and not child.raw.keys() - {"Type", "FlowID", "ID"}
+            ):
+                return False
+        # A sibling might run before or after the write. Never compile
+        # such a read against a fixed version based on declaration order.
+        outputs = {key.casefold() for values in writes.values() for key in values}
+        if any(key.casefold() in outputs for key in self.arm_field_references(node)):
+            return False
+
+        def bind(index):
+            child = node.children[index]
+            if child.id not in writes:
+                self.visit(child, guard, arm_guard=arm_guard)
+                return
+            marker = None
+            if guard:
+                marker = make_name("qsf_write_taken", child.id, self.names)
+                start = len(self.items)
+                self.items.append(QuestionCompute(
+                    question_name=marker, question_text="taken", result_type="text",
+                ))
+                self.field_windows.append((start, start))
+                self.rules.append((marker, guard))
+            self.bind_positioned_literals(
+                child, writes[child.id], marker=marker,
+                shuffled_in=node.id, eligibility=guard,
+            )
+
+        return self.shuffle_flow_blocks(node, guard, visit_round=bind)
 
     def shuffle_flow_blocks(
         self, node, guard, *, sample_size=None, visit_round=None, uniform_sample=None,

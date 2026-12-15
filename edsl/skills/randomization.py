@@ -24,6 +24,8 @@ _RANDOMIZATION_GUIDES = {
     "eligible-randomizers": ("edsl-shared-state", "Balance reviews only among services each shopper used"),
     "eligible-by-group": ("edsl-shared-state", "Balance eligible services separately within each store"),
     "assigned-block-fields": ("edsl-surveys", "Pick one block and save its code after the questions"),
+    "independent-samples": ("edsl-shared-state", "Shuffle independent balanced samples and set flags for later questions"),
+    "shuffled-page-fields": ("edsl-surveys", "Shuffle pages with a hidden field assignment"),
     "field-shuffles": ("edsl-surveys", "Shuffle two assignments before deciding whether to draw an upgrade"),
 }
 
@@ -53,6 +55,8 @@ _GUIDE_TERMS = {
     "eligible-randomizers": "screen eligible used selected",
     "eligible-by-group": "eligible stratified group subgroup site city region separately",
     "assigned-block-fields": "record assigned embedded data save block code",
+    "independent-samples": "separate draw allocator independently subset flag",
+    "shuffled-page-fields": "page hidden embedded data literal write",
     "field-shuffles": "embedded field assignment before conditional draw",
 }
 

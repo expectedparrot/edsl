@@ -26,6 +26,8 @@ When all items in each assigned topic must appear in random order, use the [bala
 
 When only the outer draw must balance and each topic shows a subset of items, use the [mixed nested example](references/mixed-nested-draws.md). Reserve topics once, guard every child question by topic and sample items uniformly within the selected topic. Verify counts at each level separately.
 
+When every respondent gets a sample from **each** category, [shuffle independent balanced samples](references/independent-samples.md). Keep each allocator with its flags. Use a full outer shuffle and check retry assignments and downstream questions.
+
 To balance exposure across respondents with nested randomizers (Qualtrics “Evenly Present Elements”), reserve a sample only on entry to its own section. Counts track reservations, so check actual exposure separately. Inspect the saved assignment separately from the pages served. Use the [balanced nested randomizers example](references/balanced-randomizers.md) to build both draws from a brief and rehearse nine respondents. Inspect `data.balanced_allocations` with `ep surveys show`. For uniform sampling or QSF import, run `ep skills show edsl-surveys --reference references/nested-randomizers.md`.
 
 Use shared state when multiple interviews need to read or update durable, typed
