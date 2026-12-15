@@ -547,6 +547,14 @@ separately because skipping a question and leaving it blank can differ.
 
 When two branches reuse a choice block and a follow-up block, the follow-up's `Selected` condition reads the answer from the same branch. Keep the two blocks in order within each arm. Check the route again after changing the branch selector while retaining a previous answer.
 
+For discrete star ratings, `ep surveys import-qsf` reports each live row
+and its maximum in `data.star_ratings`. Use `StarCount` even if the export
+still lists a 0–100 slider. Each row becomes a numerical question with
+whole answers from zero through that maximum and Humanize
+`appearance="stars"`. A blank row has no rating. For a worked example, run
+`ep skills show edsl-human-survey --reference references/star-ratings.md`.
+Half-step and continuous stars need review.
+
 A later page can reuse an earlier answer in its question text, multiple-choice options, matrix rows, or individual form and slider row labels. For example, if QID1 is a text entry and the respondent enters `training`, the Qualtrics matrix row `Before ${q://QID1/ChoiceTextEntryValue}` displays as **Before training**. If QID1 was skipped, the row displays as **Before**.
 
 Use `${q://QID1/SelectedChoicesRecode}` in a source prompt to show a previous single-choice answer's explicit code. For example, if the respondent picked `Oui` with code `007`, the follow-up shows `007` even if the options shuffled. The stored answer is still `Oui`. Check the imported prompt with `ep surveys preview-prompt study.ep feedback --answers '{"consent":"Oui"}' --expect-text 007`. A skipped question contributes an empty string.

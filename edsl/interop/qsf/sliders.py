@@ -107,9 +107,32 @@ def slider_row_pool(q, raw):
     return [cid for cid in ids if cid not in fixed]
 
 
+def star_slider(raw):
+    """Discard dormant horizontal-slider bounds and grid settings on whole stars."""
+    config = raw["Configuration"]
+    if not isinstance(config, dict):
+        raise ValueError("Missing star rating settings")
+    count = config.get("StarCount")
+    if (
+        config.get("StarType") != "discrete"
+        or type(count) is not int or not 1 <= count <= 100
+        or type(config.get("ShowValue", True)) is not bool
+        or any(config.get(key) for key in ("CustomStart", "NotApplicable", "SnapToGrid"))
+        or any(raw.get(key) for key in (
+            "DefaultChoices", "Labels", "ChoiceDisplayLogic", "DynamicChoices",
+            "RecodeValues", "GradingData",
+        ))
+        or (raw.get("Randomization") and not simple_order(raw["Randomization"], "None"))
+    ):
+        raise ValueError("Unsupported star rating settings")
+    return dict(raw, Configuration={
+        "CSSliderMin": 0, "CSSliderMax": count, "ShowValue": config.get("ShowValue", True),
+    })
+
+
 def slider_settings(raw, question, items, message_css, *, row_pool=None):
     if (
-        raw.get("Selector") not in ("HSLIDER", "HBAR")
+        raw.get("Selector") not in ("HSLIDER", "HBAR", "STAR")
         or not items
         or len(items) != len(question.choices)
         or raw.get("ChoiceDisplayLogic")
@@ -166,6 +189,8 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
         base = dict(type="slider", min=float(low), max=float(high), step=float(step))
         if raw["Selector"] == "HBAR":
             base["appearance"] = "bar"
+        elif raw["Selector"] == "STAR":
+            base["appearance"] = "stars"
         if grid:
             base["grid_intervals"] = grid
         if config.get("CenterLabels") and len(captions) > 1:

@@ -1155,6 +1155,14 @@ its image ID. EDSL attaches the same file to the original and copied prompt
 through the returned ScenarioList. Supported styled messages use Humanize
 prompt content. Check the native Markdown layout when media and prose mix.
 
+For discrete star ratings, `ep surveys import-qsf` reports each live row
+and its maximum in `data.star_ratings`. Use `StarCount` even if the export
+still lists a 0–100 slider. Each row becomes a numerical question with
+whole answers from zero through that maximum and Humanize
+`appearance="stars"`. A blank row has no rating. For a worked example, run
+`ep skills show edsl-human-survey --reference references/star-ratings.md`.
+Half-step and continuous stars need review.
+
 ### Graphic rating bars and gauges
 
 A Qualtrics SS bar with the prompt above it and consecutive numeric choices

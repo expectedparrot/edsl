@@ -467,6 +467,14 @@ Look for `data.completion_quotas` and `eligible_question` in `data.balanced_allo
 
 Try `ep surveys randomization-guides --brief "Compare a bid to a random price"`.
 The `sampled-thresholds` example checks equality, zero and missing bids.
+For discrete star ratings, `ep surveys import-qsf` reports each live row
+and its maximum in `data.star_ratings`. Use `StarCount` even if the export
+still lists a 0–100 slider. Each row becomes a numerical question with
+whole answers from zero through that maximum and Humanize
+`appearance="stars"`. A blank row has no rating. For a worked example, run
+`ep skills show edsl-human-survey --reference references/star-ratings.md`.
+Half-step and continuous stars need review.
+
 For QSF scores built from individual slider rows, inspect
 `data.slider_row_scores[].row_inputs` for each original locator and its
 saved question name.

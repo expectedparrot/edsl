@@ -694,6 +694,14 @@ use `report.encode_slider_answers(result.answer)`. Inspect
 `data.slider_alternatives` in the CLI receipt to see which rows map the
 alternate answer to a blank. Keep the original responses for analysis.
 
+For discrete star ratings, `ep surveys import-qsf` reports each live row
+and its maximum in `data.star_ratings`. Use `StarCount` even if the export
+still lists a 0–100 slider. Each row becomes a numerical question with
+whole answers from zero through that maximum and Humanize
+`appearance="stars"`. A blank row has no rating. For a worked example, run
+`ep skills show edsl-human-survey --reference references/star-ratings.md`.
+Half-step and continuous stars need review.
+
 For graphic scales, inspect the exported ticks. An eleven-tick thermometer
 or dial maps to a numerical question from 0 through 10 with whole-number
 responses. Test an untouched optional item, an explicit zero and a ten.

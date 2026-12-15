@@ -64,7 +64,7 @@ from .prompt_content import styled_prompt
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
 from .sliders import (
-    archived_slider_label, carried_slider_rows, graphic_rating, slider_row_pool, slider_settings,
+    archived_slider_label, carried_slider_rows, graphic_rating, slider_row_pool, slider_settings, star_slider,
 )
 from .piping import (
     SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, SingleRankedChoice, choice_field_values,
@@ -9251,6 +9251,8 @@ class _Compiler:
                 self.side_by_side[name] = mapping
                 items = [item]
             else:
+                if raw.get("QuestionType") == "Slider" and raw.get("Selector") == "STAR":
+                    raw = star_slider(raw)
                 items = convert_item(
                     q,
                     raw,

@@ -14,6 +14,8 @@ To [restore an archived QSF timer](references/archived-timers.md), choose the ne
 
 `Survey.humanize()` configures an EDSL survey for browser-based respondents. EDSL's `ep humanize` commands create and manage deployed surveys, previews, schemas, responses, respondents, schedules, deliveries, and callbacks, and pause or resume response collection. Discover exact flags with `ep humanize --help` and the relevant subcommand help.
 
+For [whole-star ratings](references/star-ratings.md), pair an integer numerical question with the stars control. Test a blank response separately from zero.
+
 For an [unanswered slider](references/slider-starts.md), use `initial_position` to move the thumb or `keyboard_start="midpoint"` to leave the thumb at the minimum and start keyboard input at the midpoint. Use `default_value` only when the brief calls for a preselected answer.
 
 For a passive timer assigned to a random page slot, run `ep skills show edsl-surveys --reference references/shuffled-timer-slots.md`. Pair `slot_question` with its original group. Test each possible destination.

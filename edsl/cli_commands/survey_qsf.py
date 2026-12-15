@@ -107,6 +107,7 @@ def import_qsf_command(
     Check data.discard_on_exit for server stops that remove the human response.
     For independent numeric boxes, data.numeric_rows maps original choice IDs
     to numerical answers. The optional running total is display-only.
+    Check data.star_ratings for the maximum whole stars on each numerical row.
     For incomplete slider position tables, data.midpoint_keyboard_starts lists
     the rows with a minimum visual start and midpoint keyboard start.
     Check data.numeric_row_counts for grouped increments on submitted ratings.
@@ -452,6 +453,14 @@ def import_qsf_command(
     if picture_options:
         summary["option_content"] = picture_options
     summary.update(_answer_piping_guidance(report.survey))
+    stars = {
+        name: int(control["format"]["max"])
+        for name, control in report.slider_settings.items()
+        if control["format"].get("appearance") == "stars"
+    }
+    if stars:
+        summary["star_ratings"] = stars
+        summary["star_rating_guide"] = "ep skills show edsl-human-survey --reference references/star-ratings.md"
     starts = [
         {key: record[key] for key in ("qid", "flow_id", "midpoint_keyboard_starts")}
         for record in report.questions if record.get("midpoint_keyboard_starts")
