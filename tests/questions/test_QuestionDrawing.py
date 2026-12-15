@@ -465,3 +465,46 @@ def test_import_keeps_definition_of_unanswered_drawing():
     assert "drawing_definition" not in unrecorded["question_to_attributes"]["sketch"]
     with pytest.raises(Exception, match="Invalid drawing definition"):
         imported({"answer": None, "drawing_definition": {**definition, "question_name": "x"}})
+
+
+def _recorded_definition(result):
+    return result.to_dict()["question_to_attributes"]["sketch"]["drawing_definition"]
+
+
+TEXT_TEMPLATED = dict(x_label="{{ scenario.unit }}", x_range=[0, "{{ scenario.end }}"])
+SHOWN = Scenario({"thing": "demand", "unit": "Litres", "end": 5})
+RUN = dict(
+    disable_remote_inference=True,
+    disable_remote_cache=True,
+    cache=False,
+    print_exceptions=False,
+)
+
+
+def test_model_answer_records_rendered_text_and_geometry():
+    q = QuestionDrawing("sketch", "Sketch {{ scenario.thing }}", **TEXT_TEMPLATED)
+    canned = json.dumps({"strokes": [{"points": [[0, 0], [5, 5]]}]})
+    result = q.by(SHOWN).by(Model("test", canned_response=canned)).run(**RUN)[0]
+    definition = _recorded_definition(result)
+    assert definition["question_text"] == "Sketch demand"
+    assert definition["x_label"] == "Litres"
+    assert definition["x_range"] == [0, 5]
+
+
+def test_direct_agent_sees_and_records_the_drawing_as_shown():
+    from edsl import Agent
+
+    q = QuestionDrawing("sketch", "Sketch {{ scenario.thing }}", **TEXT_TEMPLATED)
+    seen = {}
+    agent = Agent(traits={})
+
+    def answer(self, question, scenario):
+        seen.update(text=question.question_text, x_label=question.x_label)
+        return {"strokes": [{"points": [[0, 0], [5, 5]]}]}
+
+    agent.add_direct_question_answering_method(answer)
+    result = q.by(SHOWN).by(agent).run(**RUN)[0]
+    assert seen == {"text": "Sketch demand", "x_label": "Litres"}
+    definition = _recorded_definition(result)
+    assert definition["question_text"] == "Sketch demand"
+    assert definition["x_label"] == "Litres"

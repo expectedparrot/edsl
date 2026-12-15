@@ -139,7 +139,10 @@ class QuestionDrawing(QuestionBase):
         return resolved
 
     def resolve_for(self, scenario=None, agent=None, answers=None):
-        """Resolve the geometry from the values a model prompt sees.
+        """Render the drawing as shown, from the values a model prompt sees.
+
+        Text and geometry both resolve, for callers outside prompt construction:
+        direct answers and the drawing definition they record.
 
         ``answers`` holds earlier answers keyed as an interview stores them:
         ``name``, ``name_comment`` and so on.
@@ -170,7 +173,7 @@ class QuestionDrawing(QuestionBase):
         builder = QuestionTemplateReplacementsBuilder(
             Scenario(dict(scenario or {})), self, prior, agent
         )
-        return self.resolve_geometry(builder.build_replacement_dict(self.data))
+        return self.render(builder.build_replacement_dict(self.data))
 
     def prompt_preview(self, scenario=None, agent=None):
         if scenario is None:
