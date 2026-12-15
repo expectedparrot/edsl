@@ -5,9 +5,14 @@ from dataclasses import dataclass
 from ...questions import QuestionCompute
 from ...sharedstate import SharedState, SharedStateMap, completion_quota, current
 from ...sharedstate.completion_quota import quota_answer_template
-from .logic import boolean_expression
+from .logic import boolean_expression, question_exposure
 from .questions import make_name
-from .treatment import initial_literals
+from .treatment import (
+    _SYSTEM_FIELDS,
+    initial_literals,
+    known_field_writers,
+    matching_field_values,
+)
 
 
 def _definitions(elements, action_type, *, include_branch_counters=False):
@@ -127,6 +132,80 @@ def _endings(node):
         yield from _endings(child)
 
 
+def _before_any_match(compiler, counters, early):
+    """Can every match first become true only after the last early exit?
+
+    Include every sibling of an exit, even in another arm. Overestimating
+    possible writes is safe here. Never infer an absent value from one
+    realized order or the path followed by the first respondent.
+    """
+    root = compiler.execution_flow
+    if not known_field_writers(root):
+        return False
+    cutoff = max(
+        i
+        for i, child in enumerate(root.children)
+        if any(end.id in early for end in _endings(child))
+    )
+    earlier_questions = set()
+    fields = {}
+    for i, child in enumerate(root.children):
+        pending = [child]
+        while pending:
+            step = pending.pop()
+            pending.extend(step.children)
+            if step.type in ("block", "standard") and i <= cutoff:
+                block = compiler.blocks.get(step.block_id)
+                if block is None:
+                    return False
+                earlier_questions.update(
+                    e.question_id for e in block.elements if e.kind == "question"
+                )
+            if step.type == "embedded_data":
+                literals = initial_literals(step) or {}
+                for entry in step.raw.get("EmbeddedData") or []:
+                    if not isinstance(entry, dict) or not isinstance(
+                        entry.get("Field"), str
+                    ):
+                        return False
+                    key = entry["Field"]
+                    fields.setdefault(key.strip().casefold(), []).append(
+                        (i, key, literals.get(key))
+                    )
+
+    def later(test):
+        if test.get("Type") != "Expression":
+            return None
+        if test.get("LogicType") == "Question":
+            if test.get("Operator") != "Displayed" or not question_exposure(
+                test, compiler.questions
+            ):
+                return None
+            qid = test["QuestionID"]
+            if compiler.question_placements[qid] == 1 and qid not in earlier_questions:
+                return "later"
+            return None
+        key = test.get("LeftOperand")
+        if (
+            test.get("LogicType") != "EmbeddedField"
+            or not isinstance(key, str)
+            or test.get("Operator") != "EqualTo"
+            or not test.get("RightOperand")
+            or key.casefold() in _SYSTEM_FIELDS
+            or key.casefold().startswith("q_")
+        ):
+            return None
+        writes = fields.get(key.casefold(), [])
+        if not writes or any(k != key or v is None for _, k, v in writes):
+            return None
+        earlier = {v for i, _, v in writes if i <= cutoff} | {""}
+        if matching_field_values(test, earlier) == set():
+            return "later"
+        return None
+
+    return all(boolean_expression(data["Logic"], later) for data in counters.values())
+
+
 @dataclass
 class QuotaPlan:
     definitions: dict
@@ -161,6 +240,7 @@ class QuotaPlan:
         last = root.children[-1]
         final = last if last.type == "end_survey" else None
         excluded = set()
+        nonmatching = set()
         for node in _endings(root):
             options = node.raw.get("Options") or {}
             if not isinstance(options, dict):
@@ -173,10 +253,12 @@ class QuotaPlan:
                 and node.raw.get("EndingType") == "Advanced"
             ):
                 excluded.add(node.id)
-            elif cls.action_type == "ForBranching" or options.get(
-                "CountQuotas"
-            ) not in (None, "", "Yes"):
+            elif options.get("CountQuotas") not in (None, "", "Yes"):
                 return None
+            elif cls.action_type == "ForBranching":
+                nonmatching.add(node.id)
+        if nonmatching and not _before_any_match(compiler, counters, nonmatching):
+            return None
         # A dashboard is a sharing setting, independent of group matching.
         # Retain the source flag for review without publishing any counts.
         public_dashboard = any(
@@ -200,6 +282,7 @@ class QuotaPlan:
                 scope=compiler.allocation_scope,
                 checks=[],
                 excluded_endings=sorted(excluded),
+                **({"nonmatching_endings": sorted(nonmatching)} if nonmatching else {}),
             )
         return cls(counters, final, excluded, handles, audit)
 
@@ -214,6 +297,7 @@ class QuotaPlan:
 
     def condition(self, compiler, node, reads):
         """Stage reads so all alternatives of one draw see each counter once."""
+
         def translate(test):
             if test.get("LogicType") != "Quota":
                 return compiler.condition_test(test, flow_branch=True)
@@ -256,11 +340,14 @@ class QuotaPlan:
         self.finished = True
         # Never write if an excluded ending could fall through in the draft.
         exits = {e["flow_id"] for e in compiler.flow_endings}
-        if self.excluded - exits:
+        nonmatching = set(
+            next(iter(self.audit.values())).get("nonmatching_endings", ())
+        )
+        if (self.excluded | nonmatching) - exits:
             compiler.report(
                 compiler.source.id,
                 "Quota",
-                "resolve excluded endings before counting completions",
+                "resolve early endings before counting completions",
             )
             return
         children = compiler.execution_flow.children
@@ -298,9 +385,21 @@ class QuotaPlan:
 
         # A partially translated group must never count only its valid members.
         conditions = {}
+        # A fallback arm can have a completion counter of its own without
+        # ever gating admission. Never invent a quota check for that arm.
+        has_reads = any(plan["checks"] for plan in self.audit.values())
+        if not all(plan["checks"] for plan in self.audit.values()) and any(
+            d.feature in ("BranchLogic", "Randomizer") for d in compiler.diagnostics
+        ):
+            compiler.report(
+                compiler.source.id,
+                "Quota",
+                "resolve routing before treating a counter as record-only",
+            )
+            return
         for key, data in self.definitions.items():
             expr = boolean_expression(data["Logic"], matches)
-            if not expr or not self.audit[key]["checks"]:
+            if not expr or not has_reads:
                 compiler.report(
                     key,
                     "Quota",
@@ -313,6 +412,8 @@ class QuotaPlan:
             guard = None if expr == "True" else f"not ({expr})"
             self._gate(compiler, key, name, guard, record=True)
             self.audit[key].update(question=name, condition=expr)
+            if not self.audit[key]["checks"]:
+                self.audit[key]["record_only"] = True
 
     def _gate(self, compiler, key, name, guard, *, record, stop_if_met=False):
         handle = self.handles[key]

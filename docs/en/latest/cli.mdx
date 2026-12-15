@@ -374,6 +374,11 @@ Try `ep surveys randomization-guides --brief "Balance blocks with open quotas"`.
 The clinic example checks two completions and an empty pool after reload.
 Look for `data.completion_quotas` and `eligible_question` in `data.balanced_allocations`.
 
+Try `ep surveys randomization-guides --brief "Reassign a treatment after its quota fills"`.
+The `quota-fallback` example checks the reservation and final destination
+separately. When importing a QSF, inspect `data.completion_quotas` for
+`record_only` counters and `nonmatching_endings` that cannot yet qualify.
+
 Run `ep surveys randomization-guides --brief "Balance up to three eligible blocks"`.
 The `eligible-block-samples` example checks each pool size after reopening.
 Look for `eligible_question`, `sample_size` and `allow_shortfall` in

@@ -1799,8 +1799,8 @@ def _has_conditional_arm_shuffle(survey, allocations, layout, parents, full):
     return False
 
 
-def _quota_filtered_draw(survey, allocations):
-    """Follow quota observations through eligibility flags to an allocator."""
+def _quota_draw_guide(survey, allocations):
+    """Distinguish eligibility before reservation from rerouting after it."""
     pools = {a.get("eligible_question") for a in allocations}
     sources = {
         name for name, reads in survey._state_reads.items()
@@ -1809,7 +1809,7 @@ def _quota_filtered_draw(survey, allocations):
                 for r in reads)
     }
     if not sources:
-        return False
+        return None
     guards = {}
     for rule in _non_default_rules(survey):
         if rule.before_rule:
@@ -1817,15 +1817,27 @@ def _quota_filtered_draw(survey, allocations):
                 survey.question_names[i] for i in rule.named_questions_by_index
                 if 0 <= i < rule.current_q
             )
+    draws = {a["question"] for a in allocations}
+    records = {name for quota in _completion_quotas(survey) for name in quota["record_questions"]}
+    assigned, later_reads, destinations = set(), set(), set()
     for i, q in enumerate(survey.questions):
         if q.question_type != "compute":
             continue
-        refs = {ref[0] for ref in q.extract_parameters(q.question_text) if ref}
-        if sources.intersection(refs | guards.get(i, set())):
-            if q.question_name in pools:
-                return True
-            sources.add(q.question_name)
-    return False
+        name = q.question_name
+        deps = {ref[0] for ref in q.extract_parameters(q.question_text) if ref} | guards.get(i, set())
+        if (assigned and name in sources) or deps & later_reads:
+            later_reads.add(name)
+        if deps & sources:
+            if name in pools:
+                return "quota-filtered-draws"
+            sources.add(name)
+        if name in records and deps & destinations:
+            return "quota-fallback"
+        if name in draws or deps & assigned:
+            assigned.add(name)
+        if name in assigned and name in later_reads and name not in records:
+            destinations.add(name)
+    return None
 
 
 def _has_stratified_image(survey, draws):
@@ -2091,10 +2103,10 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         guides.extend(_balanced_child_guides(survey, allocations))
         if any(a.get("with_eligibility") or a.get("eligible_question") for a in allocations):
             guides.append(_guide_command("eligible-randomizers"))
-            if _quota_filtered_draw(survey, allocations):
-                guides.insert(0, _guide_command("quota-filtered-draws"))
             if any(a.get("allow_shortfall") for a in allocations):
                 guides.insert(0, _guide_command("eligible-block-samples"))
+        if quota_guide := _quota_draw_guide(survey, allocations):
+            guides.insert(0, _guide_command(quota_guide))
         round_pools = {
             (a["state_id"], a["machine"], a.get("scope_group"))
             for a in allocations if "round_id" in a

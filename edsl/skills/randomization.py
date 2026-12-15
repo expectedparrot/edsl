@@ -37,6 +37,7 @@ _RANDOMIZATION_GUIDES = {
     "interleaved-rounds": ("edsl-shared-state", "Shuffle rounds from independent story pools without repeats"),
     "distinct-rounds": ("edsl-shared-state", "Draw a different show each round with one balanced and one uniform draw"),
     "eligible-block-samples": ("edsl-shared-state", "Balance up to two eligible blocks per respondent"),
+    "quota-fallback": ("edsl-shared-state", "Balance assignments then switch arms when a quota is full"),
     "quota-filtered-draws": ("edsl-shared-state", "Balance assignments only among arms with open quotas"),
     "stratified-images": ("edsl-shared-state", "Balance images within each store and reuse the selected image"),
     "stratified-randomizers": ("edsl-shared-state", "Balance offers independently within each store"),
@@ -87,6 +88,7 @@ _GUIDE_TERMS = {
     "interleaved-rounds": "interleave separate pool story multiple histories draw",
     "distinct-rounds": "without replacement distinct repeat round unique",
     "eligible-block-samples": "eligible conditional multiple subset several sample draw arm section block fewer pool",
+    "quota-fallback": "quota full fill fallback switch route reassign reroute assignment block arm balance treatment transfer",
     "quota-filtered-draws": "quota eligible limit full completion group block arm treatment draw open remaining filter exclude allocate",
     "stratified-images": "stratified stratum strata site city region country group subgroup separately assign evenly picture photo poster graphic stimulus",
     "stratified-randomizers": "stratified stratum strata site city region country group subgroup treatment separately assign evenly",
@@ -148,6 +150,9 @@ def _nested_policy(query, terms):
     # Keep these terms specific to a recognized nested design. Otherwise a
     # mention of people or participants could suggest a randomization guide.
     audience = stems("exposure", "across", "people", "respondent", "participant", "often")
+    if (terms & stems("quota") and terms & stems("switch", "reassign", "fallback", "reroute")
+            and terms & (balance | outer | stems("assign", "assignment", "arm", "treatment"))):
+        return "quota-fallback", terms & (balance | outer | stems("quota", "arm", "full", "fallback"))
     # Several eligible blocks share one reservation. A single eligible arm
     # with a shuffle inside it needs a different design.
     if terms & balance and terms & stems("eligible", "qualifying") and terms & (outer | stems("arm")):
@@ -310,7 +315,7 @@ def guides_for_brief(brief):
     for guide in guides:
         design = guide["design"]
         if design in {
-            "screened-draws", "balanced-arms", "stratified-images", "quota-filtered-draws", "eligible-block-samples",
+            "screened-draws", "balanced-arms", "stratified-images", "quota-filtered-draws", "quota-fallback", "eligible-block-samples",
             "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "conditional-arm-shuffles",
         } and design != policy:
             continue

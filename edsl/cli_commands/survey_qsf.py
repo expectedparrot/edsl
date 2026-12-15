@@ -426,6 +426,7 @@ def import_qsf_command(
             {key: plan[key] for key in (
                 "quota_id", "action", "machine", "limit", "initial_count", "checks",
                 "source_public_dashboard",
+                "nonmatching_endings", "record_only",
                 "exit_records", "moving_check", "exit_question", "question", "excluded_endings",
             ) if key in plan}
             for plan in report.quotas

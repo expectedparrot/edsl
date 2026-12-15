@@ -10,6 +10,8 @@ For a new design, run `ep surveys randomization-guides --brief "DESCRIBE THE DRA
 
 To [balance up to two eligible blocks](references/eligible-block-samples.md), filter before reserving, skip an empty pool and opt into `allow_shortfall` for a smaller pool. Rehearse each pool size after saving.
 
+To [reassign after a quota fills](references/quota-fallback.md), save the original assignment, check the counter and route on a separate destination. Count only the destination reached.
+
 When [balancing only arms with open quotas](references/quota-filtered-draws.md), read the counters before allocation, test the empty pool, then record completions only for the chosen arm.
 
 For [balanced images within groups](references/stratified-images.md), keep counters separate and use both the group and the saved code to select the same image on later pages.

@@ -154,9 +154,19 @@ For example, a branch after an age question can end the survey when the
 respondent selected 18–24 and that segment is full. Each `QuotaMet` or
 `QuotaNotMet` check reads the current counter. A second check near the end
 can screen out respondents if the segment filled while they were answering.
-The source must explicitly exclude earlier exits with `CountQuotas=No`.
+Inspect `excluded_endings` for explicit `CountQuotas=No` exits. For a
+branching quota, `nonmatching_endings` identifies earlier exits where
+no counter can match yet. For example, screening can end before the
+first assignment to a qualifying group. An exit that may already match
+needs a separate counting decision.
 The final path tests the authored question or embedded-field predicate
 before recording one completion per respondent per counter.
+
+When a quota branch replaces an earlier assignment, preserve the first
+reservation and use the final field value for routing and completion.
+A fallback counter with `record_only` counts completions even if no
+branch reads it. Test the early exit and both open and full paths.
+Run `ep skills show edsl-shared-state --reference references/quota-fallback.md`.
 
 For a balanced pick-one draw with quota conditions on its immediate
 branches, inspect `quota_reads` and `eligible_question` in the assignment.

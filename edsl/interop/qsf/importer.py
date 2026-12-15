@@ -2243,6 +2243,22 @@ class _Compiler:
                 choice = self.static_choice_display(test, source)
                 if choice is not None:
                     return choice
+            # A jump in a shuffled page can bypass a required radio.
+            # Only a submitted answer proves its fixed choices were shown.
+            if (
+                flow_branch and previous and submitted and not source
+                and self.question_placements[qid] == self.referenced[qid] == 1
+                and raw.get("QuestionType") == "MC"
+                and not raw.get("DisplayLogic") and not raw.get("InPageDisplayLogic")
+                and len(previous[1]) == 1 and previous[1][0].question_type == "multiple_choice"
+                and previous[0].validation and previous[0].validation.force_response is True
+                and previous[0].validation.raw.get("ForceResponseType") in (None, "ON")
+                and not test.get("_HiddenExpression") and test.get("RightOperand") is None
+                and self.static_choice_display(test, (None, previous)) is not None
+            ):
+                name = previous[1][0].question_name
+                op = "not in" if operator == "Displayed" else "in"
+                return "{{ " + name + ".answer if " + name + " else None }} " + op + " [None, '']"
         if (
             self.referenced[qid] == 1
             and operator in ("Displayed", "NotDisplayed")

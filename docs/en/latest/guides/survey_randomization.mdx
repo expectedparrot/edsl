@@ -693,6 +693,24 @@ ep surveys randomization-guides --brief "Balance up to two eligible blocks per r
 ep skills show edsl-shared-state --reference references/eligible-block-samples.md
 ```
 
+## Reassign after a quota fills
+
+Suppose East and West split initial assignments evenly. After East fills,
+a new East assignment goes to West. Keep the reservation, observe the
+counter and save a second value for the clinic actually reviewed. Use
+this final value to select the questions and record a completion.
+The allocation totals can stay even while completion totals diverge.
+
+If a screen ends before the clinic is assigned, neither clinic gets a
+completion. Check an early exit, then compare four sequential assignments
+with East limited to one review. Two people should initially draw East.
+Only one should finish there.
+
+```bash
+ep surveys randomization-guides --brief "Reassign a treatment after its quota fills"
+ep skills show edsl-shared-state --reference references/quota-fallback.md
+```
+
 ## Balance assignments among open quotas
 
 Read each completion counter once before building the eligible list.
@@ -928,6 +946,7 @@ received a reservation and which questions they actually saw.
 | Shuffle rounds from independent story pools without repeats | `ep skills show edsl-shared-state --reference references/interleaved-rounds.md` |
 | [Draw a different show each round](/en/latest/shared-state/balanced-assignment#draw-distinct-items-across-rounds) with one balanced and one uniform draw | `ep skills show edsl-shared-state --reference references/distinct-rounds.md` |
 | Balance up to two eligible blocks per respondent | `ep skills show edsl-shared-state --reference references/eligible-block-samples.md` |
+| Reassign to another arm when a quota fills | `ep skills show edsl-shared-state --reference references/quota-fallback.md` |
 | Balance assignments only among arms with open quotas | `ep skills show edsl-shared-state --reference references/quota-filtered-draws.md` |
 | Balance images within each store and reuse the selected image | `ep skills show edsl-shared-state --reference references/stratified-images.md` |
 | Balance offers independently within each store | `ep skills show edsl-shared-state --reference references/stratified-randomizers.md` |
