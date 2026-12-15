@@ -2086,10 +2086,13 @@ Tables with independent static response columns import as one
 `QuestionSideBySide`. This preserves the shared rows, column order and each
 column's radio, dropdown, checkbox, text or numeric cells. Its crosswalk
 under `report.side_by_side[name]["columns"]` is keyed by source column ID.
-Numeric zero and text such as `"05"` retain their original types. Shared row
-shuffles on multi-column tables and custom scripts or validation require review.
+Numeric zero and text such as `"05"` retain their original types. A full
+row shuffle uses `randomize_items=True` on the table. Every column follows
+one row order, drawn once per interview. The source row labels and column
+keys remain the answer keys. Samples, balanced row selection, custom scripts
+and custom validation require review.
 
-For a fixed side-by-side table with images in the prompt or headings,
+For a side-by-side table with images in the prompt or headings,
 pass the source raster files in `graphics`. The importer keeps a
 `QuestionSideBySide` even for a single column so the heading can be
 displayed separately. Each distinct file occupies one scenario field.

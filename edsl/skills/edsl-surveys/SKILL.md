@@ -100,6 +100,10 @@ To [rate the services a commuter used and ask about the rest](references/selecte
 
 To [randomize ratings for previously named people](references/conditional-matrix-rows.md), filter stable row keys in `question_items`, render names with `item_labels` and skip an empty grid. Test two identical names and one blank entry.
 
+For several questions per row with different answer types, use
+`side_by_side` with `randomize_items=true`. The [table example](references/matrix-rows.md)
+keeps a radio rating beside a comment and pins the reference row.
+
 For a matrix column count after submission, use `matrix_column_condition` from `edsl.surveys.rules`. For a randomized grid, use `matrix` for one response per row or `checkbox_matrix` for several. The [matrix rows recipe](references/matrix-rows.md) pins one row and verifies the other rows can swap without moving the columns.
 
 To sample one prompt between shuffled ratings, keep the alternatives together at a fixed position. Run `ep skills show edsl-surveys --reference references/page-slots.md` for two builds. Use a single QuestionRandom draw for equal odds or a shared-state reservation to balance exposure across people. Reopen the package and check both choices in both orders.

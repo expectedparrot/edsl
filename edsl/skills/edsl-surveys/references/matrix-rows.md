@@ -1,5 +1,34 @@
 # Shuffle matrix rows while keeping a fixed reference row
 
+## Shuffle a table with a rating and comment in every row
+
+Use stable row labels and column keys. Each interview gets one permutation
+of the rows. The two columns stay together. Keep Overall last.
+
+```sh
+ep surveys create --question-type side_by_side --question-name compare --question-text "Rate each service" --question-item Delivery --question-item Returns --question-item Support --question-item Overall --param 'question_columns=[{"key":"rating","label":"Quality","kind":"radio","options":["Good","Poor"]},{"key":"notes","label":"Why","kind":"text","fields":[{"key":"comment","label":"Comment"}]}]' --param randomize_items=true --param 'items_to_pin=["Overall"]' --output compare.ep
+ep surveys show compare.ep
+```
+
+```python
+from edsl import Survey
+from edsl.runner.question_resolution import resolve_question_data
+
+table = Survey.git.load("compare.ep", sync_coop=False)["compare"]
+seen = set()
+for seed in range(12):
+    data = resolve_question_data(table.to_dict(), {}, {}, item_randomization_seed=seed)
+    assert data["question_items"][-1] == "Overall"
+    assert [column["key"] for column in data["question_columns"]] == ["rating", "notes"]
+    seen.add(tuple(data["question_items"]))
+assert len(seen) > 1
+```
+
+The answer for Delivery is stored under `Delivery` regardless of its
+position. Check `randomization.matrix_row_orders` and
+`randomization.matrix_row_seeds` in results and refresh a Coopr page to
+confirm the order stays fixed for that respondent.
+
 ## Flip two statements and shuffle the others
 
 Use a single-answer matrix. Keep the last row fixed, flip the first pair as

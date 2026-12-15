@@ -191,8 +191,8 @@ def side_by_side_question(q, raw, name, notes, *, compiler=None):
         for col in columns.values()
     )
     if media:
-        if not compiler or shuffled:
-            raise ValueError("Side-by-side pictures require a fixed table and scenario files")
+        if not compiler:
+            raise ValueError("Side-by-side pictures require scenario files")
         from dataclasses import replace
         from .display_graphics import graphic_prompt
 
@@ -247,13 +247,12 @@ def side_by_side_question(q, raw, name, notes, *, compiler=None):
             randomize_items=shuffled,
             allow_partial=not first["required"],
         ), mappings[0]
-    if shuffled:
-        raise ValueError("Randomized side-by-side tables require one shared row order")
     table = QuestionSideBySide(
         question_name=name,
         question_text=q.raw_text if media else display(q.raw_text) or "Complete the table.",
         question_items=rows,
         question_columns=list(definitions),
+        randomize_items=shuffled,
     )
     if media:
         compiler.graphic_fields.update(fields)

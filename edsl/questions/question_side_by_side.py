@@ -93,6 +93,8 @@ class QuestionSideBySide(QuestionBase):
     Answers map each row label to its cells by column key. Choice cells contain
     an option (or list for checkboxes). Entry cells map field keys to values.
     Optional cells may be omitted. Each required column needs an answer on every row.
+    Set randomize_items=True to draw one row order across all columns per
+    interview. Specify items_to_pin by exact row label for fixed references.
     """
 
     question_type = "side_by_side"
@@ -110,6 +112,8 @@ class QuestionSideBySide(QuestionBase):
         include_comment: bool = True,
         answering_instructions: str | None = None,
         question_presentation: str | None = None,
+        randomize_items: bool = False,
+        items_to_pin: list[str] | None = None,
     ):
         self.question_name = question_name
         self.question_text = question_text
@@ -118,6 +122,28 @@ class QuestionSideBySide(QuestionBase):
         self.include_comment = include_comment
         self.answering_instructions = answering_instructions
         self.question_presentation = question_presentation
+        if not isinstance(randomize_items, bool):
+            raise QuestionCreationValidationError("randomize_items must be a boolean")
+        if randomize_items:
+            self._randomize_items = True
+        if items_to_pin is not None:
+            if (
+                not isinstance(items_to_pin, list)
+                or not isinstance(question_items, list)
+                or any(not isinstance(item, str) or item not in question_items for item in items_to_pin)
+                or len(set(items_to_pin)) != len(items_to_pin)
+            ):
+                raise QuestionCreationValidationError("Pin each table row by its unique label")
+            if items_to_pin:
+                self._items_to_pin = list(items_to_pin)
+
+    @property
+    def randomize_items(self) -> bool:
+        return getattr(self, "_randomize_items", False)
+
+    @property
+    def items_to_pin(self) -> list[str]:
+        return getattr(self, "_items_to_pin", [])
 
     @property
     def question_columns(self):

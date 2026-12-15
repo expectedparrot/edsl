@@ -50,6 +50,15 @@ def effective_choice_order(raw, key):
     ):
         # No subset or scale exists for these switches to act on.
         return {k: v for k, v in policy.items() if k not in ("EvenPresentation", "ConsistentScaleReversal")}
+    # A full SBS row shuffle has no scale reversal or selection quota.
+    # Do not infer an order from a partial or balanced layout.
+    if (
+        raw.get("QuestionType") == "SBS" and key == "Randomization"
+        and isinstance(policy, dict) and policy.get("Type") == "All"
+        and policy.get("Advanced") is None
+        and policy.get("ConsistentScaleReversal") in (None, True, False, "true", "false")
+    ):
+        return _row_policy({k: v for k, v in policy.items() if k != "ConsistentScaleReversal"})
     if (
         raw.get("QuestionType") not in ("Matrix", "MC")
         or not isinstance(policy, dict)

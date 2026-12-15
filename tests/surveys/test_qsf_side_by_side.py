@@ -241,3 +241,45 @@ def test_failed_table_never_leaks_partial_files(tmp_path, change):
     assert not report.side_by_side
     assert not report.scenario_list
     assert "feedback" not in report.humanize_schema["questions"]
+
+
+@pytest.mark.parametrize("switch", [None, False, True])
+def test_entire_table_replays_one_row_order_in_model_and_validation(switch):
+    import random
+    from edsl.invigilators.question_item_processor import QuestionItemProcessor
+    from edsl.runner.question_resolution import resolve_question_data
+    from edsl.surveys.option_draw import draw_row_seeds, replay_row_draw
+
+    data, raw, col = table()
+    raw["AdditionalQuestions"]["9"] = dict(col, QuestionID="QID2#9", SubSelector="MultipleAnswer")
+    raw.update(NumberOfQuestions=2, Randomization={"Type": "All", "Advanced": None, "TotalRandSubset": ""})
+    if switch is not None:
+        raw["Randomization"].update(ConsistentScaleReversal=switch, EvenPresentation=False)
+    result = import_qsf(data)
+    assert not any(d.feature == "Randomization" for d in result.diagnostics)
+    survey = Survey.from_dict(result.survey.to_dict())
+    item = survey["feedback"]
+    rng = random.Random(7)
+    seen = set()
+    for _ in range(12):
+        seed = draw_row_seeds(survey.questions, rng=rng)["feedback"]
+        expected = replay_row_draw(["Second", "First"], [], seed)
+        shown = QuestionItemProcessor({}, {}).get_question_items(dict(item.to_dict(), item_randomization_seed=seed))
+        resolved = resolve_question_data(item.to_dict(), {}, {}, item_randomization_seed=seed)
+        assert shown == expected == resolved["question_items"]
+        assert [c["key"] for c in resolved["question_columns"]] == ["4", "9"]
+        assert item.question_items == ["Second", "First"]
+        seen.add(tuple(shown))
+    assert len(seen) == 2
+    answers = {"First": {"4": "Always", "9": ["Never"]}, "Second": {"4": "Never"}}
+    assert item._validate_answer({"answer": answers})["answer"] == answers
+
+
+@pytest.mark.parametrize("setting", [
+    {"EvenPresentation": True}, {"Advanced": {"RandomSubSet": ["3"]}}, {"TotalRandSubset": "1"},
+])
+def test_full_row_shuffle_cannot_erase_a_sample_or_balancing_request(setting):
+    data, raw, col = table()
+    raw["AdditionalQuestions"]["9"] = dict(col, QuestionID="QID2#9")
+    raw.update(NumberOfQuestions=2, Randomization={"Type": "All", **setting})
+    assert not import_qsf(data).side_by_side

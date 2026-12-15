@@ -113,6 +113,8 @@ def import_qsf_command(
     stems and data.archived_passage_fields before reusing old messages.
     For table images, supply each --graphic ID FILE and check data.picture_tables
     and data.archived_picture_tables for the column keys with image headings.
+    See data.shuffled_tables and data.archived_shuffled_tables for tables
+    that shuffle whole rows using the same draw across every column.
     Check data.star_ratings for the maximum whole stars on each numerical row.
     For incomplete slider position tables, data.midpoint_keyboard_starts lists
     the rows with a minimum visual start and midpoint keyboard start.
@@ -465,6 +467,11 @@ def import_qsf_command(
     for key, bank in (("picture_tables", report), ("archived_picture_tables", report.archived_questions)):
         if bank is None:
             continue
+        shuffled = [name for name in bank.side_by_side
+                    if bank.survey[name].question_type == "side_by_side"
+                    and bank.survey[name].randomize_items]
+        if shuffled:
+            summary[key.replace("picture_tables", "shuffled_tables")] = shuffled
         tables = {
             name: list(settings.get("column_content", {}))
             for name, settings in bank.matrix_settings.items()

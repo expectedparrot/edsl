@@ -1328,3 +1328,17 @@ def test_qsf_table_pictures_require_files_and_report_column_keys(tmp_path):
                               str(tmp_path / "IM_right.png"))
     assert result.exit_code == 0, result.output
     assert envelope["data"]["picture_tables"] == {"feedback": ["4", "9"]}
+
+
+def test_qsf_shared_table_row_draw_and_guide(tmp_path):
+    from tests.surveys.test_qsf_side_by_side import table
+
+    data, raw, col = table()
+    raw["AdditionalQuestions"]["9"] = dict(col, QuestionID="QID2#9")
+    raw.update(NumberOfQuestions=2, Randomization={"Type": "All"})
+    source = tmp_path / "table.qsf"
+    source.write_text(json.dumps(data))
+    result, envelope = invoke(source, tmp_path / "table.ep", "--strict")
+    assert result.exit_code == 0, result.output
+    assert envelope["data"]["shuffled_tables"] == ["feedback"]
+    assert "ep skills show edsl-surveys --reference references/matrix-rows.md" in envelope["data"]["randomization_guides"]
