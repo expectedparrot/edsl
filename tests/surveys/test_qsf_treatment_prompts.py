@@ -268,3 +268,127 @@ def test_treatment_scale_collision_in_one_arm_preserves_finding():
     draw["Flow"][1]["EmbeddedData"][0]["Value"] = "[3]"
     result = import_qsf(data, allocation_scope="study")
     assert any(d.feature == "PipedText" for d in result.diagnostics)
+
+
+def stratified_source():
+    data, first = treatment_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    second = randomizer(
+        [
+            write(
+                3, art=picture("B"), description="<strong>Juice</strong>", group="blue"
+            ),
+            write(
+                4, art=picture("A"), description="<strong>Milk</strong>", group="gold"
+            ),
+        ],
+        "FL_west",
+        SubSet=1,
+        EvenPresentation=True,
+    )
+    entry = randomizer(
+        [write(5, store="East"), write(6, store="West")],
+        "FL_store",
+        SubSet=1,
+        EvenPresentation=True,
+    )
+
+    def branch(store, draw):
+        term = dict(
+            Type="Expression",
+            LogicType="EmbeddedField",
+            Operator="EqualTo",
+            LeftOperand="store",
+            RightOperand=store,
+        )
+        return dict(
+            Type="Branch",
+            FlowID="FL_if_" + store,
+            Flow=[draw],
+            BranchLogic={"Type": "BooleanExpression", "0": {"Type": "If", "0": term}},
+        )
+
+    flow[1:2] = [entry, branch("East", first), branch("West", second)]
+    return data
+
+
+def test_stratified_prompts_reuse_one_reached_draw_and_keep_the_latest_field():
+    from edsl.cli_commands.surveys import _survey_summary
+
+    result = import_qsf(
+        stratified_source(), graphics=library(), allocation_scope="study"
+    )
+    assert not result.diagnostics
+    entry, east, west = result.assignments
+    assert east["machine"] != west["machine"]
+    assert east["prompt_index"] == west["prompt_index"]
+    assert [east["prompt_offset"], west["prompt_offset"]] == [0, 2]
+    survey = Survey.from_dict(json.loads(json.dumps(result.survey.to_dict())))
+    assert _survey_summary(survey)["randomization_guides"][0].endswith(
+        "/stratified-images.md"
+    )
+    scenario = {k: v.base64_string for k, v in result.scenario_list[0].items()}
+    for plan, code, payload, label, group in [
+        (east, "0", "QQ==", "Tea", "red"),
+        (east, "1", "Qg==", "Coffee", "green"),
+        (west, "0", "Qg==", "Juice", "blue"),
+        (west, "1", "QQ==", "Milk", "gold"),
+    ]:
+        context = {"scenario": scenario, plan["question"]: {"answer": code}}
+        for step in (east, west):
+            for name in step["fields"].values():
+                context[name] = survey[name].answer_question_directly(context)
+        assert context[west["fields"]["group"]]["answer"] == group
+        name = plan["prompt_index"]
+        context[name] = survey[name].answer_question_directly(context)
+        assert (
+            survey["later"].render(context).question_text
+            == f"Compare ![]({payload}) and **{label}**"
+        )
+
+
+@pytest.mark.parametrize(
+    "problem", ["overlap", "gap", "uniform", "layout", "duplicate"]
+)
+def test_ambiguous_stratified_prompts_stay_under_review(problem):
+    data = stratified_source()
+    _, entry, east, west, _ = data["SurveyElements"][-1]["Payload"]["Flow"]
+    draw = west["Flow"][0]
+    if problem == "overlap":
+        west["BranchLogic"]["0"]["0"]["RightOperand"] = "East"
+    elif problem == "gap":
+        entry["Flow"].append(write(7, store="South"))
+    elif problem == "uniform":
+        draw["EvenPresentation"] = False
+    elif problem == "layout":
+        draw["Flow"][0]["EmbeddedData"][0]["Value"] = picture("A").replace("140", "130")
+    else:
+        draw["FlowID"] = east["Flow"][0]["FlowID"]
+    result = import_qsf(data, graphics=library(), allocation_scope="study")
+    assert result.diagnostics
+    assert not any("prompt_index" in a for a in result.assignments)
+
+
+def test_stratified_reservations_advance_only_in_the_reached_store(tmp_path):
+    from collections import Counter
+    from tests.surveys.test_qsf_stratified_allocation import run
+
+    report = import_qsf(
+        stratified_source(), graphics=library(), allocation_scope=str(tmp_path)
+    )
+    entry, east, west = report.assignments
+    survey = Survey.from_dict(json.loads(json.dumps(report.survey.to_dict())))
+    counts = Counter()
+    for row in run(survey, [(str(i), "", "") for i in range(8)]):
+        answers = row.answer
+        store = answers[entry["fields"]["store"]]
+        reached, skipped = (east, west) if store == "East" else (west, east)
+        assert answers.get(skipped["question"]) is None
+        code = answers[reached["question"]]
+        slot = int(answers[reached["prompt_index"]])
+        assert slot == (0 if store == "East" else 2) + int(code)
+        assert (
+            answers[west["fields"]["group"]] == ["red", "green", "blue", "gold"][slot]
+        )
+        counts[slot] += 1
+    assert counts == Counter({0: 2, 1: 2, 2: 2, 3: 2})

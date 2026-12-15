@@ -696,6 +696,20 @@ offer in each store, which offer each shopper saw, and the path that
 skips both draws. An odd number of reservations can leave a difference
 of one. For a fixed roster you can prepare the schedule in advance.
 
+### Show the assigned image again
+
+Suppose East and West have different posters. Each store balances its own
+two posters, so code `0` can mean a different image at each store. Combine
+the store and its saved code once and reuse that index in every prompt.
+A second draw could change the poster between the rating and the follow-up.
+Keep all four assets in one scenario row. Check all four store and code
+combinations after saving and reloading.
+
+```bash
+ep surveys randomization-guides --brief "Balance pictures separately by region"
+ep skills show edsl-shared-state --reference references/stratified-images.md
+```
+
 ## Assign exactly half the respondents to each treatment
 
 A treatment schedule maps each assignment unit to a scenario. Here four shoppers evaluate two prices. Shuffle two “free” and two “paid” labels with a seed, save the resulting allocation on the job, and use the shopper ID to keep that allocation stable across models.
@@ -877,6 +891,7 @@ received a reservation and which questions they actually saw.
 | Balance both draws across respondents | `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` |
 | Shuffle rounds from independent story pools without repeats | `ep skills show edsl-shared-state --reference references/interleaved-rounds.md` |
 | [Draw a different show each round](/en/latest/shared-state/balanced-assignment#draw-distinct-items-across-rounds) with one balanced and one uniform draw | `ep skills show edsl-shared-state --reference references/distinct-rounds.md` |
+| Balance images within each store and reuse the selected image | `ep skills show edsl-shared-state --reference references/stratified-images.md` |
 | Balance offers independently within each store | `ep skills show edsl-shared-state --reference references/stratified-randomizers.md` |
 | Balance reviews only among services each shopper used | `ep skills show edsl-shared-state --reference references/eligible-randomizers.md` |
 | [Balance eligible services separately within each store](/en/latest/shared-state/balanced-assignment#balance-eligible-choices-within-groups) | `ep skills show edsl-shared-state --reference references/eligible-by-group.md` |

@@ -256,3 +256,132 @@ def fixed_sheet(compiler, text):
     return TreatmentPrompt(
         prompt_graphic(compiler, text), _sheet_css(columns, width, centered)
     )
+
+
+def stratified_prompts(compiler, children, start):
+    """Balance separately within strata and share one downstream stimulus bank.
+
+    Only consecutive, exhaustive branches on one known field qualify. Derive
+    a display index from the winning reservation. Each allocator still has
+    its own counter and is reached only in its original branch.
+    """
+    from ...questions import QuestionCompute
+    from .questions import make_name
+    from .treatment import matching_field_values
+
+    if (
+        not compiler.literal_writes
+        or not compiler.allocation_scope
+        or start + 1 >= len(children)
+    ):
+        return 0
+    groups, covered = [], set()
+    controller = None
+    for i in range(start, len(children)):
+        branch = children[i]
+        logic = branch.branch_logic
+        if (
+            branch.type != "branch"
+            or len(branch.children) != 1
+            or branch.raw.keys()
+            - {"Type", "FlowID", "Flow", "Description", "BranchLogic"}
+            or not isinstance(logic, dict)
+            or set(logic) != {"0", "Type"}
+            or not isinstance(logic["0"], dict)
+            or set(logic["0"]) != {"0", "Type"}
+        ):
+            return 0
+        term = logic["0"]["0"]
+        if not isinstance(term, dict) or term.get("LogicType") != "EmbeddedField":
+            return 0
+        key = term.get("LeftOperand")
+        if not isinstance(key, str) or controller not in (None, key):
+            return 0
+        controller = key
+        domain = compiler.guaranteed_field_domains.get(key)
+        if (
+            not domain
+            or len(domain) < 2
+            or key not in compiler.fields
+            or compiler.fields[key][1] != domain
+        ):
+            return 0
+        matches = matching_field_values(term, domain)
+        (draw,) = branch.children
+        if (
+            not matches
+            or covered.intersection(matches)
+            or draw.type != "randomizer"
+            or not compiler.plain_draw(draw)
+            or draw.randomizer.present != 1
+            or draw.randomizer.evenly is not True
+            or len(draw.children) < 2
+            or any(arm.type != "embedded_data" for arm in draw.children)
+        ):
+            return 0
+        guard = compiler.branch_condition(logic)
+        if not guard:
+            return 0
+        groups.append((draw, f"not ({guard})", sorted(matches)))
+        covered.update(matches)
+        if covered == domain:
+            break
+    if len(groups) < 2 or covered != domain:
+        return 0
+
+    # Check all arms together before adding any file, question or state step.
+    # This also verifies identical field sets, compatible layouts and no
+    # unrelated writers. The combined node is never used for allocation.
+    arms = [arm for draw, _, _ in groups for arm in draw.children]
+    ids = [arm.id for arm in arms] + [draw.id for draw, _, _ in groups]
+    if not all(ids) or len(set(ids)) != len(ids):
+        return 0
+    try:
+        rows, bank = treatment_prompts(
+            compiler, replace(groups[0][0], children=arms), compiler.writers
+        )
+    except ValueError:
+        return 0
+    keys = set(rows[0])
+    if controller in keys or keys.intersection(compiler.fields):
+        return 0
+
+    name = make_name("qsf_stimulus_index", groups[0][0].id, compiler.names)
+    offset = 0
+    index = "''"
+    for draw, guard, values in groups:
+        count = len(draw.children)
+        compiler.balanced_fields(
+            draw, rows[offset : offset + count], guard, preserve=keys
+        )
+        allocation = compiler.assignments[-1]
+        allocation.update(
+            prompt_fields=list(bank),
+            prompt_index=name,
+            prompt_offset=offset,
+            stratum_field=controller,
+            stratum_values=values,
+        )
+        answer = allocation["question"]
+        ids = [str(i) for i in range(count)]
+        index = (
+            f"({offset} + ({answer}.answer | int)) if {answer} is defined "
+            f"and {answer}.answer in {ids!r} else ({index})"
+        )
+        offset += count
+    position = len(compiler.items)
+    compiler.items.append(
+        QuestionCompute(
+            question_name=name,
+            question_text="{{ " + index + " }}",
+            result_type="text",
+        )
+    )
+    compiler.field_windows.append((position, position))
+    compiler.stimulus_fields.update(bind_treatment_prompts(compiler, bank, name))
+    for key in keys:
+        field, _ = compiler.fields[key]
+        domain = {row[key] for row in rows}
+        compiler.fields[key] = field, domain
+        compiler.guaranteed_field_domains[key] = domain
+    return len(groups)

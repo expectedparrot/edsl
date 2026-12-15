@@ -1266,6 +1266,16 @@ To build this design from a brief, run
 `ep skills show edsl-shared-state --reference references/treatment-scales.md`.
 The example uses one reservation for the passage and the scale.
 
+Consecutive branches can balance image or formatted text assignments
+separately within groups. The branches must partition all known values
+of one previously assigned field. Each must contain one balanced pick-one
+draw with matching field sets and compatible prompt layouts. Inspect
+`stratum_field` and `stratum_values` on each allocation. The shared
+`prompt_index` adds that allocation's `prompt_offset` to its local code.
+Verify that only the reached counter advances and that every prompt uses
+the same image. For a construction example, run
+`ep skills show edsl-shared-state --reference references/stratified-images.md`.
+
 For a branch containing a declaration of independent integer draws,
 inspect each `random_integer` assignment's `skip_if`, `draw` and `question`.
 The same branch gate controls the random number and its conversion to an

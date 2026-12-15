@@ -43,7 +43,7 @@ from .group_rank import GroupRankColumns, group_rank_question
 from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, numeric_rows
 from .matrix_entries import bind_entries, entry_choices, entry_visibility
 from .display_graphics import graphic_message
-from .treatment_prompts import treatment_prompts, bind_treatment_prompts, fixed_sheet
+from .treatment_prompts import treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .heat_maps import heat_map, region_index
 from .hot_spots import hot_spot
 from .loops import LOOP_PROMPTS, compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
@@ -3822,6 +3822,10 @@ class _Compiler:
                 later, values = copies[index]
                 self.bind_random_integer_fields(child, values, preserved_by=children[later].id)
                 preserved.add(later)
+                continue
+            if child.type == "branch" and (length := stratified_prompts(self, children, index)):
+                for _ in range(length - 1):
+                    next(ordered)
                 continue
             if compile_display_rounds(self, child) or compile_unseen_rounds(self, child):
                 continue

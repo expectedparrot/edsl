@@ -1797,6 +1797,28 @@ def _has_conditional_arm_shuffle(survey, allocations, layout, parents, full):
     return False
 
 
+def _has_stratified_image(survey, draws):
+    """Find an image indexed by a computation combining guarded draws."""
+    import re
+
+    sources = {(name, "answer"): {name} for name in draws}
+    for question in survey.questions:
+        text = question.question_text
+        if question.question_name in draws or "{{" not in text:
+            continue
+        if question.question_type == "compute":
+            refs = question.extract_parameters(text)
+            sources[(question.question_name, "answer")] = set().union(
+                *(sources[ref] for ref in refs if ref in sources)
+            )
+        else:
+            for image in re.findall(r"!\[.*?\]\((\{\{[^{}]+\}\})\)", text):
+                refs = question.extract_parameters(image)
+                if any(len(sources.get(ref, ())) > 1 for ref in refs):
+                    return True
+    return False
+
+
 def _has_treatment_scale(survey, assignment):
     """Trace the saved arm through computed fields to a matrix column."""
     sources = {(assignment, "answer")}
@@ -2065,6 +2087,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
                 filtered.add(key)
         if len(counters) > 1:
             guides.append(_guide_command("stratified-randomizers"))
+            if _has_stratified_image(survey, {a["question"] for a in allocations} & guarded):
+                guides.insert(0, _guide_command("stratified-images"))
         if len(filtered) > 1:
             guides.append(_guide_command("eligible-by-group"))
     return guides
