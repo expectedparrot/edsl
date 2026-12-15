@@ -17,7 +17,7 @@ from .logic import boolean_expression, inactive_question_test
 from .treatment import field_values_for_logic, matching_field_values
 from .questions import labels, source_number
 from .randomization import uses_source_order
-from .skips import skip_statements, source_pages
+from .skips import automatic_page_size, paginated_pages, skip_statements, source_pages
 
 
 # Exact display labels from QSF timing choices. Choice IDs and order vary by item.
@@ -604,6 +604,15 @@ def page_anchors(members, rows, in_page_conditions):
     ]
 
 
+def _page_predicate(logic):
+    """Embedded field descriptions are editor captions, sometimes from an older value."""
+    if not isinstance(logic, dict):
+        return logic
+    if logic.get("Type") == "Expression" and logic.get("LogicType") == "EmbeddedField":
+        return {k: v for k, v in logic.items() if k != "Description"}
+    return {k: _page_predicate(v) for k, v in logic.items()}
+
+
 def check_page_visibility(
     timer,
     members,
@@ -650,7 +659,7 @@ def check_page_visibility(
                 # alone does not create a visit or measurements on an empty route.
                 return True
             raise ValueError("Unconditional timer has no always-visible page member")
-    elif any(condition != guard for condition in member_guards):
+    elif any(_page_predicate(condition) != _page_predicate(guard) for condition in member_guards):
         raise ValueError(
             "Conditional timer and page members have different display predicates"
         )
@@ -677,14 +686,14 @@ def standalone_timer_pages(block, raw_questions):
     return pages
 
 
-def submitted_timer_pages(block, raw_questions, rows, submitted_followups):
+def submitted_timer_pages(block, raw_questions, rows, submitted_followups, page_size=0):
     """Account for implicit submits before ordinary follow-ups.
 
     Preserve the exported page number for provenance. A repeated timed task
     can have several submit boundaries between two explicit page breaks.
     Never infer a split through an unmatched clock or a shuffled block.
     """
-    for number, page, covered in source_pages(block, raw_questions):
+    for number, page, covered in paginated_pages(block, raw_questions, page_size):
         if not submitted_followups or not uses_source_order(block):
             yield number, page, covered
             continue
@@ -762,8 +771,9 @@ def bind_timers(
     records = []
     for block, flow_id, _, rows, eligibility, field_domains in occurrences:
         source_order = uses_source_order(block)
+        page_size = 0 if (flow_id, block.id) in layout_blocks else automatic_page_size(survey_options)
         for page_number, page, choice_covers_page in submitted_timer_pages(
-            block, raw_questions, rows, submitted_followups
+            block, raw_questions, rows, submitted_followups, page_size or 0
         ):
             timed = [
                 e
@@ -829,10 +839,7 @@ def bind_timers(
                         raise ValueError(
                             "Randomized questions require a resolved page order"
                         )
-                    if (
-                        (flow_id, block.id) not in layout_blocks
-                        and survey_options.get("QuestionsPerPage") not in (None, "", "0", 0)
-                    ):
+                    if page_size is None or (page_size and not source_order):
                         raise ValueError(
                             "Survey-wide automatic pagination requires resolving page breaks"
                         )

@@ -520,6 +520,23 @@ def import_qsf_command(
     }
     if picture_options:
         summary["option_content"] = picture_options
+    agents = {
+        row["qid"]: row["capture"]["user_agent_field"] for row in report.browser_metadata
+        if row.get("capture", {}).get("user_agent_field")
+    }
+    if agents:
+        summary["user_agent_fields"] = agents
+    samples = {}
+    for plan in report.assignments:
+        if plan.get("kind") == "balanced_page_sample":
+            samples.setdefault(plan["source_id"], []).append(plan)
+    shared = {
+        key: {"state_id": visits[0]["state_id"], "questions": [v["question"] for v in visits]}
+        for key, visits in samples.items()
+        if len(visits) > 1 and len({v["state_id"] for v in visits}) == 1
+    }
+    if shared:
+        summary["shared_page_allocators"] = shared
     summary.update(_answer_piping_guidance(report.survey))
     if report.source.options.raw.get("AnonymizeResponse") == "Yes":
         summary["anonymous_link_only"] = True

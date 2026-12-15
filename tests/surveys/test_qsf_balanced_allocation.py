@@ -930,3 +930,49 @@ def test_balanced_questions_require_scope_and_stable_page_boundaries():
     report = import_qsf(data, allocation_scope="reviews")
     assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
     assert not report.assignments
+
+
+def sampled_visits():
+    from copy import deepcopy
+
+    data = instrument([["a", "b"], ["x", "y"]])
+    blocks, root = [e["Payload"] for e in data["SurveyElements"][-2:]]
+    for block in blocks:
+        block["Options"] = {"RandomizeQuestions": "Advanced", "Randomization": {
+            "EvenPresentation": True, "Advanced": {
+                "FixedOrder": ["{~SubSet~}"], "RandomizeAll": [], "TotalRandSubset": 1,
+                "RandomSubSet": [e["QuestionID"] for e in block["BlockElements"]],
+                "Undisplayed": [], "QuestionsPerPage": 0,
+            },
+        }}
+    target = root["Flow"].pop()
+    for name in ("a", "b"):
+        child = deepcopy(target)
+        child["FlowID"] += name
+        test = dict(Type="Expression", LogicType="Question", QuestionID="QID" + name,
+                    ChoiceLocator=f"q://QID{name}/DisplayableQuestion/1", Operator="Displayed")
+        root["Flow"].append(dict(Type="Branch", FlowID="FL_arm_" + name, Flow=[child],
+                                 BranchLogic={"Type": "BooleanExpression", "0": {"Type": "If", "0": test}}))
+    return data
+
+
+def test_exclusive_page_visits_balance_against_one_saved_allocator():
+    data = sampled_visits()
+    report = import_qsf(data, allocation_scope="revisited")
+    first, left, right = report.assignments
+    assert left["state_id"] == right["state_id"] != first["state_id"]
+    assert left["question"] != right["question"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    results = run(survey, [f"reader-{i}" for i in range(10)])
+    outcomes = Counter()
+    for row in results:
+        active, skipped = (left, right) if row.answer[first["question"]] == "QIDa" else (right, left)
+        choice = row.answer[active["question"]]
+        assert row.answer[active["alternatives"][choice][0]] == "ok"
+        assert row.answer.get(skipped["question"]) is None
+        outcomes[choice] += 1
+    assert outcomes == {"QIDx": 5, "QIDy": 5}
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[-1]["BranchLogic"] = flow[-2]["BranchLogic"]
+    bad = import_qsf(data, allocation_scope="ambiguous")
+    assert any(d.feature == "RandomizeQuestions" for d in bad.diagnostics)

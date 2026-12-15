@@ -571,6 +571,11 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
             if key in reserved:
                 raise ValueError("Each response-quality input needs its own scenario field")
             reserved.add(key)
+        for capture in self.browser_metadata:
+            if capture.user_agent_field:
+                if capture.user_agent_field in reserved:
+                    raise ValueError("Each browser capture needs its own routing field.")
+                reserved.add(capture.user_agent_field)
         for timer in self.page_timers:
             name = timer.page_submit_field
             if name:

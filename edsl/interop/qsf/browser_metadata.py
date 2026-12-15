@@ -1,6 +1,7 @@
 """Translate Qualtrics Meta Info into a capture on its authored Humanize page."""
 
 from collections import Counter, defaultdict
+import re
 
 from ...coop.coop_humanize_schema import (
     _is_background_question,
@@ -8,7 +9,7 @@ from ...coop.coop_humanize_schema import (
 )
 from ...coop.exceptions import HumanizeSchemaValidationError
 from .randomization import uses_source_order
-from .skips import source_page_elements
+from .skips import automatic_page_size, paginated_pages, source_page_elements
 from .timing import check_page_visibility, page_anchors
 
 FIELDS = {
@@ -78,8 +79,54 @@ def metadata_fields(raw, element):
     return fields, ids
 
 
+def user_agent_comparison(test, compiler, preceding):
+    """Recognize an exact field locator on an earlier, submitted metadata page."""
+    qid = test.get("QuestionID")
+    compiler_raw = compiler.raw
+    raw = compiler_raw[qid]
+    page_size = automatic_page_size(compiler.source.options.raw)
+    if page_size is None:
+        return None
+    value = test.get("RightOperand")
+    operator = test.get("Operator")
+    if (
+        operator not in ("Contains", "DoesNotContain")
+        or not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9 ._/-]{1,128}", value)
+        or not value.strip() or test.get("QuestionIDFromLocator", qid) != qid
+        or test.get("QuestionIsInLoop") not in (None, "no")
+        or raw.get("DisplayLogic")
+        or test.keys() - {
+            "Type", "LogicType", "QuestionID", "QuestionIDFromLocator", "QuestionIsInLoop",
+            "ChoiceLocator", "LeftOperand", "Operator", "RightOperand", "Description",
+            "Conjunction", "Conjuction",
+        }
+    ):
+        return None
+    for block, _, _, rows, eligibility, _ in compiler.occurrences:
+        if block.id not in preceding or qid not in rows or qid in eligibility or not uses_source_order(block):
+            continue
+        element = next(e for e in block.elements if e.question_id == qid)
+        # An isolated item never obtains a measurement.
+        if not any(
+            element in page and any(rows.get(e.question_id, (None, []))[1] for e in page)
+            for _, page, _ in paginated_pages(block, compiler_raw, page_size)
+        ):
+            return None
+        try:
+            _, ids = metadata_fields(raw, element)
+        except (TypeError, ValueError):
+            return None
+        if "user_agent" not in ids:
+            return None
+        locator = f"q://{qid}/ChoiceTextEntryValue/{ids['user_agent']}"
+        if test.get("ChoiceLocator") == locator and test.get("LeftOperand", locator) == locator:
+            return ("in" if operator == "Contains" else "not in"), value
+    return None
+
+
 def bind_browser_metadata(
-    survey, occurrences, raw_questions, options, *, in_page_conditions=(), submitted_followups=()
+    survey, occurrences, raw_questions, options, *, in_page_conditions=(), submitted_followups=(),
+    layout_blocks=(), user_agent_fields=None, sampled_pages=None,
 ):
     if not any(q.get("QuestionType") == "Meta" for q in raw_questions.values()):
         return []
@@ -91,7 +138,8 @@ def bind_browser_metadata(
     records = []
     for block, flow_id, _, rows, eligibility, domains in occurrences:
         pages = defaultdict(list)
-        for number, element in source_page_elements(block, raw_questions):
+        page_size = 0 if (flow_id, block.id) in layout_blocks else automatic_page_size(options)
+        for number, element in source_page_elements(block, raw_questions, page_size or 0):
             pages[number].append(element)
         for number, page in pages.items():
 
@@ -119,9 +167,9 @@ def bind_browser_metadata(
                 records.append(record)
                 try:
                     fields, ids = metadata_fields(raw, element)
-                    if not uses_source_order(block) or options.get(
-                        "QuestionsPerPage"
-                    ) not in (None, "", "0", 0):
+                    fixed_order = uses_source_order(block)
+                    sampled = (sampled_pages or {}).get((flow_id, block.id))
+                    if page_size is None or not (fixed_order or sampled):
                         raise ValueError("Source page order or pagination needs review")
                     segment = page
                     if cut < len(page) and element in page[:cut] and not raw.get("DisplayLogic"):
@@ -134,13 +182,16 @@ def bind_browser_metadata(
                     # A Meta item samples the browser only when its page is
                     # displayed. An isolated item cannot cause a page visit.
                     # Check the source, never the number of converted prompts.
-                    if len(page) == 1 and not raw.get("DisplayLogic"):
+                    if len(page) == 1 and not raw.get("DisplayLogic") and not page_size and not sampled:
                         record["inactive_template"] = _template(raw, qid, fields, ids)
                         continue
                     if any(not rows.get(e.question_id, (None, []))[1] for e in members):
                         raise ValueError("Source page has an unmapped member")
                     items = [item for e in members for item in rows[e.question_id][1]]
-                    group = groups.get(tuple(item.question_name for item in items))
+                    names_on_page = tuple(item.question_name for item in items)
+                    if sampled and sampled != names_on_page:
+                        raise ValueError("Browser metadata does not cover the sampled page")
+                    group = groups.get(names_on_page)
                     if (
                         not group
                         or not any(not _is_background_question(item) for item in items)
@@ -155,6 +206,8 @@ def bind_browser_metadata(
                         choice_ids=ids,
                         capture=dict(key="qsf_" + qid, page=group, fields=fields),
                     )
+                    if user_agent_fields and qid in user_agent_fields:
+                        record["capture"]["user_agent_field"] = user_agent_fields[qid]
                 except (ValueError, TypeError) as exc:
                     record["reason"] = str(exc)
     counts = Counter(r["export_tag"] for r in records)
@@ -201,4 +254,4 @@ def bind_metadata_to_page(template, page):
     capture = BrowserMetadataCapture(
         key=template["key"], fields=template["fields"], page=page
     )
-    return capture.model_dump()
+    return capture.model_dump(exclude_none=True)

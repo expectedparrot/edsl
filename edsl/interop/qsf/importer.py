@@ -54,7 +54,7 @@ from .logic import (
     absent_selection, boolean_expression, constant_display_condition, contradictory_selection,
     inactive_question_test, legacy_page_selection, question_exposure,
 )
-from .browser_metadata import bind_browser_metadata, deleted_metadata_template
+from .browser_metadata import bind_browser_metadata, deleted_metadata_template, user_agent_comparison
 from .scale_templates import deleted_scale_template
 from .timing import (
     bind_timers, deleted_timer_template, page_submit_comparison, standalone_timer_pages,
@@ -125,6 +125,7 @@ from .skips import (
     install_block_skips,
     predicate,
     skip_statements,
+    automatic_page_size,
     source_page_elements,
     source_pages,
 )
@@ -658,6 +659,9 @@ class QSFImportResult:
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
 
+        if any(r.get("unbound_routing_field") for r in self.browser_metadata):
+            return None
+
         if self.source.options.raw.get("AnonymizeResponse") == "Yes":
             schema.setdefault("survey", {})["anonymous_link_only"] = True
         for quota in self.quotas:
@@ -1080,6 +1084,7 @@ class _Compiler:
         self.attach_random_rows = attach_random_rows
         self.allocation_scope = allocation_scope
         self.state_prefixes = {}
+        self.page_allocators = {}
         self.allocation_gates = []
         self.flow_endings = []
         self.deferred_jumps = {}
@@ -1227,6 +1232,7 @@ class _Compiler:
         self.submitted_answers = {}
         self.submitted_blocks = {}
         self.page_submit_fields = {}
+        self.user_agent_fields = {}
         self.optional_score_answers = {}
         self.score_predecessors = scored_visits(self.execution_flow)
         self.quiz_attempts = {}
@@ -1515,10 +1521,20 @@ class _Compiler:
             self.occurrences,
             self.raw,
             self.source.options.raw,
+            layout_blocks=self.layout_blocks,
+            user_agent_fields=self.user_agent_fields,
+            sampled_pages={
+                (a["flow_id"], a["source_id"]): tuple(a["page_questions"])
+                for a in self.assignments
+                if a.get("kind") == "balanced_page_sample" and a.get("page_questions")
+            },
             in_page_conditions=in_page_conditions,
             submitted_followups=self.submitted_followups,
         )
         for record in metadata:
+            if record["qid"] in self.user_agent_fields and "capture" not in record:
+                record["unbound_routing_field"] = self.user_agent_fields[record["qid"]]
+                self.report(record["qid"], "BranchLogic", "Browser branch requires a submitted capture")
             self.report(
                 record["qid"],
                 "Meta",
@@ -2536,6 +2552,24 @@ class _Compiler:
             return row_condition(self, test, preceding)
         qid = test.get("QuestionID")
         raw = self.raw.get(qid, {})
+        if flow_branch and raw.get("QuestionType") == "Meta":
+            comparison = user_agent_comparison(test, self, preceding)
+            if (
+                not comparison or self.scripted or qid in self.duplicate_qids
+                or self.question_placements[qid] != 1 or self.referenced[qid] != 1
+            ):
+                return None
+            if qid not in self.user_agent_fields:
+                self.user_agent_fields[qid] = make_name(
+                    "qsf_user_agent_" + qid[:48], "qsf_browser", self.scenario_field_names
+                )
+            field = "scenario." + self.user_agent_fields[qid]
+            op, value = comparison
+            # Never splice the header into the rule. Both paths need a submitted value.
+            return (
+                "'{{ scenario is defined and " + field + " is string and "
+                + f'"{value}" {op} {field}' + " }}' == 'True'"
+            )
         if raw.get("QuestionType") == "Timing":
             comparison = page_submit_comparison(test, raw)
             # Only a unique completed placement can own this measurement.
@@ -7324,7 +7358,7 @@ class _Compiler:
         return pool, "{{ " + name + ".answer if " + name + " else [] }} == []"
 
     def allocate_at_entry(
-        self, node, guard, alternatives=None, position=None, *, sample_size=1, pool=None
+        self, node, guard, alternatives=None, position=None, *, sample_size=1, pool=None, shared_block=None
     ):
         from ...sharedstate import (
             SharedState,
@@ -7337,19 +7371,24 @@ class _Compiler:
         if alternatives is None:
             alternatives = [str(i) for i in range(len(node.children))]
         name = make_name("qsf_assignment", node.id, self.names)
-        machine_name = make_name("qsf_allocator", node.id, self.names)
-        states = SharedStateMap(
-            SharedState(
-                **{
-                    machine_name: balanced_allocator(
-                        alternatives,
-                        sample_size=sample_size,
-                        with_eligibility=pool is not None,
-                        allow_shortfall=pool is not None and sample_size > 1,
-                    )
-                }
+        if shared_block is not None and shared_block in self.page_allocators:
+            machine_name, states = self.page_allocators[shared_block]
+        else:
+            machine_name = make_name("qsf_allocator", node.id, self.names)
+            states = SharedStateMap(
+                SharedState(
+                    **{
+                        machine_name: balanced_allocator(
+                            alternatives,
+                            sample_size=sample_size,
+                            with_eligibility=pool is not None,
+                            allow_shortfall=pool is not None and sample_size > 1,
+                        )
+                    }
+                )
             )
-        )
+            if shared_block is not None:
+                self.page_allocators[shared_block] = machine_name, states
         handle = getattr(states.by(self.allocation_scope), machine_name)
         self.state_prefixes[name] = [
             handle.allocate(
@@ -7786,6 +7825,35 @@ class _Compiler:
             prompts[qid] = "".join(pieces) + text[last:]
         return prompts
 
+    def exclusive_sample_visits(self, block_id):
+        """Prove all placements belong to distinct outcomes of one prior pick-one."""
+        visits = self.block_placements[block_id]
+        if visits < 2 or self.scripted or not self.allocation_scope:
+            return False
+        seen = set()
+        for branch in self.source.flow.children:
+            if branch.type != "branch":
+                continue
+            for child in branch.children:
+                if child.block_id != block_id:
+                    continue
+                test = boolean_expression(
+                    branch.branch_logic, lambda term: question_exposure(term, self.questions),
+                    combine=lambda *_: None,
+                )
+                if not test or test[1] != "Displayed" or test[0] in seen:
+                    return False
+                seen.add(test[0])
+        return len(seen) == visits and any(
+            p.get("kind") == "balanced_page_sample" and p.get("sample_size", 1) == 1
+            and not p.get("eligibility") and seen <= p["alternatives"].keys()
+            and all(
+                self.question_placements[qid] == self.referenced[qid] == 1
+                and qid in self.flow_exposures for qid in seen
+            )
+            for p in self.assignments
+        )
+
     def block_layout(self, block):
         options = block.raw.get("Options") or {}
         config = options.get("Randomization")
@@ -7805,7 +7873,9 @@ class _Compiler:
                 block = replace(block, raw={**block.raw, "Options": options})
         return question_layout(
             block, self.raw,
-            allow_balanced=bool(self.allocation_scope) and self.block_placements[block.id] == 1,
+            allow_balanced=bool(self.allocation_scope) and (
+                self.block_placements[block.id] == 1 or self.exclusive_sample_visits(block.id)
+            ),
             reserved_ids=self.reserved_question_ids, fixed_eligibility=self.first_display_rules,
         )
 
@@ -8318,8 +8388,7 @@ class _Compiler:
                 )
             return ChoiceSelected(source=item.question_name, option=option)
 
-        size = str(self.source.options.raw.get("QuestionsPerPage", ""))
-        per_page = int(size) if size.isascii() and size.isdigit() else 0
+        per_page = automatic_page_size(self.source.options.raw) or 0
         # Randomization supplies its own page breaks. Applying the survey
         # limit a second time could split a shuffle or isolate its timer.
         if (node.id, block.id) in self.layout_blocks:
@@ -9004,7 +9073,11 @@ class _Compiler:
                     for qid, (_, items) in rows.items()
                     if not (
                         (draw.single_page or draw.fixed_page_slots or positioned_sample)
-                        and self.raw[qid].get("QuestionType") == "Timing"
+                        and (
+                            self.raw[qid].get("QuestionType") == "Timing"
+                            or draw.single_page and draw.balanced and qid not in draw.qids
+                            and self.raw[qid].get("QuestionType") == "Meta"
+                        )
                     )
                 )
                 or (draw.by_placement and (
@@ -9047,7 +9120,8 @@ class _Compiler:
                 gate_inserted = True
                 names = [q.question_name for q in self.items[gate_position:sample_end]]
                 audit = self.allocate_at_entry(
-                    node, guard, draw.qids, position=gate_position, sample_size=draw.count
+                    node, guard, draw.qids, position=gate_position, sample_size=draw.count,
+                    shared_block=block.id if self.block_placements[block.id] > 1 else None,
                 )
                 alternatives = {}
                 for qid in draw.qids:

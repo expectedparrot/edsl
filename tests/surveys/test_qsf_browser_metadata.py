@@ -175,3 +175,107 @@ def test_capture_after_submit_cannot_move_back_to_the_controller():
     result = import_qsf(data)
     assert "reason" in result.browser_metadata[0]
     assert "browser_metadata" not in result.humanize_schema.get("survey", {})
+
+
+def browser_branches():
+    data, block, raw = instrument()
+    raw["Choices"]["8"] = {"Display": "User Agent", "TextEntry": 1}
+    blocks, flow = (data["SurveyElements"][i]["Payload"] for i in (2, 3))
+    for index, operator in enumerate(("Contains", "DoesNotContain"), 4):
+        qid = f"QID{index}"
+        question = dict(data["SurveyElements"][0]["Payload"], QuestionID=qid, DataExportTag=f"path{index}")
+        data["SurveyElements"].append(dict(Element="SQ", Payload=question, PrimaryAttribute=qid))
+        blocks.append({"ID": "BL_" + qid, "BlockElements": [{"Type": "Question", "QuestionID": qid}]})
+        test = dict(Type="Expression", LogicType="Question", QuestionID="QID3",
+                    ChoiceLocator="q://QID3/ChoiceTextEntryValue/8", Operator=operator, RightOperand="Mobile")
+        flow["Flow"].append({
+            "Type": "Branch", "FlowID": "FL_test_" + qid,
+            "BranchLogic": {"Type": "BooleanExpression", "0": {"Type": "If", "0": test}},
+            "Flow": [{"Type": "Block", "ID": "BL_" + qid, "FlowID": "FL_" + qid}],
+        })
+    return data
+
+
+def test_user_agent_branch_uses_the_authored_field_and_ignores_missing_samples():
+    from edsl import Survey
+
+    data = browser_branches()
+    report = import_qsf(data)
+    capture, = report.humanize_schema["survey"]["browser_metadata"]
+    assert capture["user_agent_field"] == "qsf_user_agent_QID3"
+    survey = Survey.from_dict(report.survey.to_dict())
+    for agent, expected in [(None, []), ("A Mobile Browser", ["path4"]), ("Browser", ["path5"])]:
+        answers = {} if agent is None else {"scenario." + capture["user_agent_field"]: agent}
+        assert [survey.question_names[r.current_q] for r in survey.rule_collection.non_default_rules
+                if r.before_rule and not r.evaluate(answers)] == expected
+
+
+@pytest.mark.parametrize("change", ["wrong_id", "absent", "template", "later", "bad_capture"])
+def test_user_agent_requires_a_unique_preceding_capture(change):
+    data = browser_branches()
+    flow = data["SurveyElements"][3]["Payload"]["Flow"]
+    test = flow[1]["BranchLogic"]["0"]["0"]
+    if change == "wrong_id":
+        test["ChoiceLocator"] = "q://QID3/ChoiceTextEntryValue/4"
+    elif change == "absent":
+        test["QuestionID"] = "QID80"
+    elif change == "template":
+        test["RightOperand"] = "{{ other.answer }}"
+    elif change == "later":
+        flow.append(flow.pop(0))
+    else:
+        data["SurveyElements"][4]["Payload"]["ChoiceOrder"] = ["4"]
+    report = import_qsf(data)
+    assert any(d.feature == "BranchLogic" and d.source_id == "FL_test_QID4" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("as_timer", [True, False])
+def test_capture_and_timer_share_survey_page_boundaries(as_timer):
+    data, block, raw = source() if as_timer else instrument()
+    data["SurveyElements"].append({"Element": "SO", "Payload": {"QuestionsPerPage": "2"}})
+    block["BlockElements"].pop(1)
+    # First two source questions fill page one. The third shares page two
+    # with the capture even though the block has no manual break.
+    extra = dict(data["SurveyElements"][0]["Payload"], QuestionID="QID4", DataExportTag="visit")
+    data["SurveyElements"].append(dict(Element="SQ", Payload=extra, PrimaryAttribute="QID4"))
+    block["BlockElements"].insert(-1, {"Type": "Question", "QuestionID": "QID4"})
+    report = import_qsf(data)
+    row, = report.page_timers if as_timer else report.browser_metadata
+    assert row["source_page"] == 2
+    group = row["timer"]["page"]["group"] if as_timer else row["capture"]["page"]
+    assert report.survey.question_groups[group] == (2, 2)
+    data["SurveyElements"][5]["Payload"]["QuestionsPerPage"] = "auto"
+    report = import_qsf(data)
+    assert "reason" in (report.page_timers if as_timer else report.browser_metadata)[0]
+
+
+def test_timer_uses_embedded_comparison_even_if_editor_caption_is_stale():
+    from edsl.interop.qsf.timing import _page_predicate
+
+    authored = {"0": {"0": {"Type": "Expression", "LogicType": "EmbeddedField",
+                            "LeftOperand": "version", "Operator": "EqualTo",
+                            "RightOperand": "A", "Description": "prior label"}}}
+    other = deepcopy(authored)
+    other["0"]["0"]["Description"] = "new label"
+    assert _page_predicate(authored) == _page_predicate(other)
+    other["0"]["0"]["RightOperand"] = "B"
+    assert _page_predicate(authored) != _page_predicate(other)
+
+
+def test_browser_branch_receipt_and_shared_state_visits(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+    from tests.surveys.test_qsf_balanced_allocation import sampled_visits
+
+    def receipt(name, source):
+        path = tmp_path / f"{name}.qsf"
+        path.write_text(json.dumps(source))
+        result = CliRunner().invoke(app, ["surveys", "import-qsf", str(path),
+            "--output", str(path.with_suffix(".ep")), "--allocation-scope", "check"])
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)["data"]
+
+    assert receipt("device", browser_branches())["user_agent_fields"] == {"QID3": "qsf_user_agent_QID3"}
+    state = receipt("visits", sampled_visits())["shared_page_allocators"]
+    assert set(state) == {"BL_1"} and len(set(state["BL_1"]["questions"])) == 2

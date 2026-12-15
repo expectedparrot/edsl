@@ -173,15 +173,32 @@ def source_pages(block, raw_questions):
         previous, previous_number = page, number
 
 
+def automatic_page_size(options):
+    """Return zero for unbounded pages and None for malformed limits."""
+    value = options.get("QuestionsPerPage")
+    if value in (None, ""):
+        return 0
+    size = str(value)
+    return int(size) if size.isascii() and size.isdigit() and len(size) <= 10 else None
+
+
+def paginated_pages(block, raw_questions, questions_per_page=0):
+    """Use the same source boundaries for prompts, browser captures and timers."""
+    extra_pages = 0
+    for number, page, covered in source_pages(block, raw_questions):
+        size = questions_per_page or len(page)
+        for start in range(0, len(page), size):
+            # A coverage proof for the entire page need not hold for a slice.
+            yield number + extra_pages, page[start:start + size], covered and size >= len(page)
+            if start + size < len(page):
+                extra_pages += 1
+
+
 def source_page_elements(block, raw_questions, questions_per_page=0):
     """Split at source question boundaries before one question expands to native fields."""
-    extra_pages = 0
-    for number, page, _ in source_pages(block, raw_questions):
-        for index, element in enumerate(page):
-            part = index // questions_per_page if questions_per_page else 0
-            yield number + extra_pages + part, element
-        if page and questions_per_page:
-            extra_pages += (len(page) - 1) // questions_per_page
+    for number, page, _ in paginated_pages(block, raw_questions, questions_per_page):
+        for element in page:
+            yield number, element
 
 
 def _write_in(question, item, raw):

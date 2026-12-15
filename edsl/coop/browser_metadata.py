@@ -26,6 +26,7 @@ class BrowserMetadataCapture(BaseModel):
     # A question or group name, according to the survey's presentation setting.
     page: Name
     fields: Annotated[dict[BrowserField, Name], Field(min_length=1)]
+    user_agent_field: Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,79}$")] | None = None
 
     @property
     def storage_name(self) -> str:
@@ -36,6 +37,8 @@ def validate_capture_names(captures):
     keys = set()
     columns = set()
     for capture in captures:
+        if capture.user_agent_field and "user_agent" not in capture.fields:
+            raise ValueError("User-agent routing requires a declared user_agent capture.")
         if capture.key in keys:
             raise ValueError(f"Repeated browser metadata key {capture.key!r}")
         keys.add(capture.key)
