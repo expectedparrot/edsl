@@ -111,6 +111,8 @@ def import_qsf_command(
     a public browser link without login, invitations or Prolific attribution.
     Inspect data.passage_fields for scenario inputs to display-only choice
     stems and data.archived_passage_fields before reusing old messages.
+    Check data.reading_passages and data.archived_reading_passages for
+    link and image counts. Review the destinations before fielding.
     For table images, supply each --graphic ID FILE and check data.picture_tables
     and data.archived_picture_tables for the column keys with image headings.
     See data.shuffled_tables and data.archived_shuffled_tables for tables
@@ -501,6 +503,26 @@ def import_qsf_command(
     if stars:
         summary["star_ratings"] = stars
         summary["star_rating_guide"] = "ep skills show edsl-human-survey --reference references/star-ratings.md"
+    for key, bank in (("reading_passages", report), ("archived_reading_passages", report.archived_questions)):
+        if bank is None:
+            continue
+        passages = {}
+        for name, nodes in bank.message_prompts.items():
+            if bank.survey[name].question_type != "survey_message":
+                continue
+            pending = list(nodes)
+            counts = {"links": 0, "pictures": 0}
+            while pending:
+                part = pending.pop()
+                if isinstance(part, dict):
+                    if part["tag"] in ("img", "a"):
+                        counts["pictures" if part["tag"] == "img" else "links"] += 1
+                    pending.extend(part.get("children", []))
+            if any(counts.values()):
+                passages[name] = counts
+        if passages:
+            summary[key] = passages
+            summary["passage_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
     starts = [
         {key: record[key] for key in ("qid", "flow_id", "midpoint_keyboard_starts")}
         for record in report.questions if record.get("midpoint_keyboard_starts")

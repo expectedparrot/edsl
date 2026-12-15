@@ -45,7 +45,7 @@ from .group_rank import GroupRankColumns, group_rank_question
 from .picture_options import picture_options
 from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, numeric_rows
 from .matrix_entries import bind_entries, carried_matrix_rows, entry_choices, entry_visibility, matrix_default
-from .display_graphics import graphic_message
+from .display_graphics import graphic_message, reading_passage
 from .treatment_prompts import treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .heat_maps import heat_map, region_index, surplus_region_tests
 from .hot_spots import hot_spot
@@ -9238,9 +9238,15 @@ class _Compiler:
                 else:
                     self.picture_options[q.id] = list(option_content)
                     content = q.raw_text
+        reading = (
+            raw.get("QuestionType") == "MC" and not q.choices and not q.scale
+            and not carry and not passage and not drawn_prompt
+            and isinstance(q.raw_text, str) and raw.get("QuestionText") == q.raw_text
+            and re.search(r"""<(?:img|a)\b|class=["'](?:cursor-hover|il)["']""", q.raw_text, re.I)
+        )
         # Group/rank and side-by-side handle pictures in their typed parsers.
         # Missing or unsupported references reject the question there.
-        if raw.get("QuestionType") not in ("PGR", "SBS") and re.search(
+        if not reading and raw.get("QuestionType") not in ("PGR", "SBS") and re.search(
             r"<(?:img|iframe|video|audio|object|embed)\b", content, re.I
         ):
             self.report(
@@ -9268,6 +9274,9 @@ class _Compiler:
                         '{ text-decoration: underline; }'
                     )
                 notes.append("Optional choice-free passage uses piped text")
+            elif reading:
+                items = [reading_passage(self, raw, name)]
+                notes.append("Optional choice-free passage preserves its pictures and links")
             elif carry:
                 params = dict(
                     question_name=name, question_text=display(q.raw_text),

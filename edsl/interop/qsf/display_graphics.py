@@ -22,7 +22,7 @@ def _reference(field, alt):
     return "![" + alt + "]({{ scenario." + field + " }})"
 
 
-def graphic_prompt(text, name, graphics, fields, used, *, container=".edsl-question-text"):
+def graphic_prompt(text, name, graphics, fields, used, *, container=".edsl-question-text", passage=False):
     from .group_rank import _picture_attributes
     from .loops import graphic_from_url
 
@@ -35,12 +35,51 @@ def graphic_prompt(text, name, graphics, fields, used, *, container=".edsl-quest
         references.append((tag, _reference(field, spec.get("alt", ""))))
         return {"field": field, **spec}
 
-    nodes, rules = styled_prompt(text, name, image=picture, graphic=True, container=container)
+    nodes, rules = styled_prompt(text, name, image=picture, graphic=True, container=container, passage=passage)
     if any(mark in display(text) for mark in ("${", "{{", "{%", "{#")):
         raise ValueError("Graphic caption contains a dynamic expression")
     for tag, reference in references:
         text = text.replace(tag, reference, 1)
     return display(text), nodes, rules, bool(references)
+
+
+def reading_passage(compiler, raw, name):
+    """Preserve an optional, zero-choice passage with its static pictures and links."""
+    from .questions import is_static_choice_message
+
+    text = raw["QuestionText"]
+    # The actual markup is checked below. Keep every validation, visibility
+    # and choice constraint, including stale editor copies that contain scripts.
+    metadata = dict(raw, QuestionText="passage")
+    for key in ("QuestionText_Unsafe", "QuestionText_Safe"):
+        if metadata.get(key) == text:
+            metadata.pop(key)
+    if raw.get("Choices") not in ([], {}) or not is_static_choice_message(metadata):
+        raise ValueError("Expected an optional reading passage without response slots")
+
+    # Commit file bindings only after the whole fragment has been validated.
+    fields = compiler.graphic_fields.copy()
+    used = compiler.scenario_field_names | compiler.names
+    body, nodes, rules, _ = graphic_prompt(text, name, compiler.graphics, fields, used, passage=True)
+    if not body.strip():
+        raise ValueError("Empty passage")
+    # Model interviews see plain text. Retain a labelled reference destination
+    # even when the surrounding text only says e.g. “read this article”.
+    def links(parts):
+        for node in parts:
+            if isinstance(node, dict):
+                if node["tag"] == "a":
+                    yield node["href"]
+                yield from links(node.get("children", []))
+
+    body = "\n".join([body, *(url for url in dict.fromkeys(links(nodes)) if url not in body)])
+    message = SurveyMessage(question_name=name, question_text=body)
+    compiler.graphic_fields.update(fields)
+    compiler.scenario_field_names.update(used)
+    compiler.names.update(field for field, _ in fields.values())
+    compiler.message_prompts[name] = nodes
+    compiler.message_css[name] = rules
+    return message
 
 
 def _numeric_caption(text, numbers):

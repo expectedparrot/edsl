@@ -222,10 +222,45 @@ class _GraphicPromptParser(_CardPromptParser):
         super().handle_starttag(tag, attrs)
 
 
-def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=None, styles=None, image=None, graphic=False):
+class _PassageParser(_CardPromptParser):
+    """Choice-free reading passages can include static, labeled references."""
+
+    tags = _CardPromptParser.tags | {"a"}
+
+    def handle_starttag(self, tag, attrs):
+        if len(attrs) != len(dict(attrs)):
+            raise ValueError("Duplicate passage attributes")
+        if tag in ("span", "em", "b", "strong"):
+            # Inline classes left by Gmail and the editor carry no behavior.
+            attrs = [(k, v) for k, v in attrs if (k, v) not in {
+                ("class", "il"), ("class", "cursor-hover")
+            }]
+        if tag != "a":
+            return super().handle_starttag(tag, attrs)
+        from ...coop.prompt_links import validate_prompt_link
+
+        options = dict(attrs)
+        href = options.pop("href", None)
+        validate_prompt_link(href)
+        if options.pop("target", "_blank") != "_blank":
+            raise ValueError("Unsupported link target")
+        super().handle_starttag(tag, list(options.items()))
+        self.parents[-1][1]["href"] = href
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.parents and self.parents[-1][0] == "a":
+            from ...coop.coop_humanize_schema import PromptElement
+
+            PromptElement.model_validate(self.parents[-1][1])
+        super().handle_endtag(tag)
+
+
+def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=None, styles=None, image=None, graphic=False, passage=False):
     if any(mark in text for mark in ("${", "{{", "{%", "{#")):
         raise ValueError("Dynamic prompt content requires review")
-    if graphic:
+    if passage:
+        parser = _PassageParser(image)
+    elif graphic:
         parser = _GraphicPromptParser(image)
     elif image is not None:
         parser = _CardPromptParser(image)
@@ -239,7 +274,7 @@ def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=
         parser.styles = styles
     parser.feed(text)
     parser.close()
-    if (image is not None or graphic) and parser.parents:
+    if (image is not None or graphic or passage) and parser.parents:
         raise ValueError("Unclosed card content")
     root = f'.edsl-survey-item[data-question-name="{name}"] {container}'
     rules = [root + " { white-space: normal; }"]

@@ -1354,3 +1354,16 @@ def test_qsf_arithmetic_sources_and_guide(tmp_path):
     row, = envelope["data"]["field_calculations"]
     assert row["operands"]["difference"] == {"q://QID1/TotalSum": "a", "q://QID2/TotalSum": "b"}
     assert "qualtrics-migration.md" in envelope["data"]["field_calculation_guide"]
+
+
+def test_qsf_reading_passage_counts(tmp_path):
+    from tests.surveys.test_qsf_import import choice_free_passage
+
+    data, raw = choice_free_passage()
+    raw["QuestionText"] = '<a href="https://example.org/paper">Read the study</a>'
+    source = tmp_path / "reference.qsf"
+    source.write_text(json.dumps(data))
+    result, envelope = invoke(source, tmp_path / "reference.ep")
+    assert result.exit_code == 0, result.output
+    assert envelope["data"]["reading_passages"] == {"consent": {"pictures": 0, "links": 1}}
+    assert "qualtrics-migration.md" in envelope["data"]["passage_guide"]

@@ -918,7 +918,8 @@ class SelectAllControl(HumanizeSchemaBase):
 class PromptElement(HumanizeSchemaBase):
     """A passive prompt element. Numbered styles are defined in survey custom_css."""
 
-    tag: Literal["p", "div", "span", "br", "strong", "b", "em", "i", "u", "s", "ul", "li", "img"]
+    tag: Literal["p", "div", "span", "br", "strong", "b", "em", "i", "u", "s", "ul", "li", "img", "a"]
+    href: Optional[str] = None
     field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z][A-Za-z0-9_]*$")
     width: Optional[int] = Field(default=None, gt=0, strict=True)
     height: Optional[int] = Field(default=None, gt=0, strict=True)
@@ -929,6 +930,9 @@ class PromptElement(HumanizeSchemaBase):
 
     @model_validator(mode="after")
     def check_content(self):
+        from edsl.coop.prompt_links import check_link_element
+
+        check_link_element(self)
         if self.tag == "img":
             if self.children or not self.field:
                 raise ValueError("A picture needs a scenario field and no children.")

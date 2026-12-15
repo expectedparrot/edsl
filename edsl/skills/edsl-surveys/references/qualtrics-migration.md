@@ -747,6 +747,26 @@ message, supply the columns in `data.archived_passage_fields`. Archived
 messages have no prior answers. Required items, unbound live fields and
 unresolved choice lists still need review.
 
+For an illustrated reading or consent page, inspect `data.reading_passages`
+and `data.archived_reading_passages`. These count links and inline pictures
+per message. Check the actual destinations in the Humanize companion before
+publishing. Static links support HTTP, HTTPS or a single mail address with
+an optional subject. Coopr opens links in a separate tab. An image requires
+a supplied raster in the scenario. Unavailable images, scripts, unknown
+link attributes and embedded players need review. The CLI can report a
+content note asking you to check the interpretation of a zero-choice item.
+
+To build a reference from a brief, use a `SurveyMessage` with the article
+title and URL in the question text. Give the Humanize question the following
+`prompt_content` to place a labelled link before a diagram. Attach the
+`diagram` file through the scenario and include its reference in the
+message text for model interviews.
+
+```json
+["Read ", {"tag": "a", "href": "https://example.org/paper", "children": ["the study"]},
+ {"tag": "br"}, {"tag": "img", "field": "diagram", "alt": "Study design", "width": 480}]
+```
+
 For discrete star ratings, `ep surveys import-qsf` reports each live row
 and its maximum in `data.star_ratings`. Use `StarCount` even if the export
 still lists a 0–100 slider. Each row becomes a numerical question with
