@@ -227,6 +227,13 @@ For writes at the end of shuffled pages, inspect `data.shuffled_page_writes`. Ma
 
 For Likert rows with `Selected` or `NotSelected` display logic, check that the choice question was submitted in a preceding block on the same route. Compare [selected and unselected rows](selected-matrix-rows.md) by key, including a blank submission. An omitted arm must skip both grids.
 
+For an earlier matrix cell, check the source row and column IDs before
+comparing answers. Test blank rows and change an earlier answer after a
+retry. For numeric recodes, inspect the answer scale. An unfiltered
+`AllChoices?displayLogic=0` copy uses the source labels even with no
+answer. Inspect `copied_choices` for its local IDs and check the new
+question's own order and recodes.
+
 Check matrix column conditions by source answer ID. Run the [matrix example](matrix-rows.md) for a submitted count. A row contributes once when it includes the option, regardless of row order. A skipped matrix fails even a comparison with zero.
 
 For repeated groups, check a positive selection and its follow-up messages on each visit. Put conflicting answers on the two paths to expose a stale binding. For `data.inactive_display_sources` with `reason="unplaced"`, verify there is no live placement for the original `qid`.

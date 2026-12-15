@@ -44,7 +44,9 @@ from .group_conditions import _has_jump, bind_positions, group_condition, valid_
 from .group_rank import GroupRankColumns, group_rank_question
 from .picture_options import picture_options
 from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, numeric_rows
-from .matrix_entries import bind_entries, carried_matrix_rows, entry_choices, entry_visibility, matrix_default
+from .matrix_entries import (
+    bind_entries, carried_matrix_rows, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
+)
 from .display_graphics import graphic_message, reading_passage
 from .treatment_prompts import treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .heat_maps import heat_map, region_index, surplus_region_tests
@@ -77,6 +79,7 @@ from .choices import (
     CheckboxChoices,
     appended_choice_ids,
     choice_definitions,
+    copied_choices,
     choice_slot_order,
     choice_subset,
     drag_drop_matrix_settings,
@@ -1091,6 +1094,18 @@ class _Compiler:
             for script in scripts
         )
         self.questions = {q.id: q for q in parsed.questions}
+        self.copied_banks = {}
+        # Resolve from the original definitions only. A chain of dynamic
+        # copies cannot turn into a static source by processing order.
+        for question in parsed.questions:
+            qid = question.id
+            raw = self.raw.get(qid, {})
+            if qid in self.duplicate_qids or not raw.get("DynamicChoices"):
+                continue
+            copied = copied_choices(question, raw, self.questions, raw_questions)
+            if copied and copied[0] not in self.duplicate_qids:
+                source, self.questions[qid], self.raw[qid] = copied
+                self.copied_banks[qid] = source
         self.carried_sliders = {}
         self.passage_fields = {}
         self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
@@ -2972,15 +2987,15 @@ class _Compiler:
                 empty = None
                 if len(rows) == len(q.choices):
                     empty = "not (" + " or ".join(f"({r})" for r in rules.values()) + ")"
-                return rows, empty
-        if not submitted:
+                return rows, empty, rules, None if raw.get("DisplayLogic") else ""
+        if not submitted and not prior_cell:
             return None
         bound = pipe_choices(q.choices, submitted, used_as_keys=False)
         if any("${" in str(c.text) for c in bound):
             return None
 
         def cell_test(test, *, rule):
-            if prior_cell and test.get("Operator") in ("Selected", "NotSelected"):
+            if prior_cell:
                 return prior_cell(test, rule=rule)
             return None
 
@@ -2996,7 +3011,7 @@ class _Compiler:
             return f"({name} is defined and {name}.answer is defined and {name}.answer)"
 
         rows = {}
-        visible = []
+        visible = {}
         for choice in bound:
             definition = choices.get(choice.id)
             if (
@@ -3013,11 +3028,13 @@ class _Compiler:
                 if not condition or not rule:
                     return None
                 rows["row_" + choice.id] = condition
-                visible.append(rule)
+                visible[choice.id] = rule
         empty = None
         if rows and len(rows) == len(q.choices):
-            empty = "not (" + " or ".join(f"({rule})" for rule in visible) + ")"
-        return rows, empty
+            empty = "not (" + " or ".join(f"({rule})" for rule in visible.values()) + ")"
+        display = raw.get("DisplayLogic")
+        condition = boolean_expression(display, filled) if display else ""
+        return rows, empty, visible, condition
 
     def filled_entry(self, test, submitted, current):
         """Bind ordinary display logic to the same submitted field used by piping."""
@@ -8104,7 +8121,7 @@ class _Compiler:
             source = test.get("QuestionID")
             if (
                 not ordered_page or source not in matrix_rows or source not in fixed_guards
-                or source in eligibility or source not in rows or not text_answers
+                or source in eligibility or source not in rows
                 or test.get("Type") != "Expression" or test.get("LogicType") != "Question"
                 or test.get("RightOperand") not in (None, "")
                 or not self.valid_entry_locator(test, source, test.get("ChoiceLocator"))
@@ -8112,20 +8129,52 @@ class _Compiler:
                 return None
             previous, (grid,) = rows[source]
             cell = matrix_cell(test, previous, grid, self.raw[source], stable_rows=True)
-            if not cell or cell.row not in matrix_rows[source]:
+            conditions, rules, display_condition = matrix_rows[source]
+            if not cell or cell.row not in conditions:
                 return None
             selected = test["Operator"] == "Selected"
             if not rule:
-                return f"({matrix_rows[source][cell.row]}) and ({cell.template_test(selected=selected)})"
-            # Rule.evaluate quotes text values. Recompile presence using
-            # filled_entry, which compares them as Python literals.
-            logic = self.raw[source]["Choices"][cell.row[4:]]["DisplayLogic"]
-            visible = boolean_expression(logic, lambda t: self.filled_entry(t, text_answers, {}))
-            if not visible:
-                return None
+                if display_condition is None:
+                    return None
+                visible = conditions[cell.row]
+                if display_condition:
+                    visible = f"({display_condition}) and ({visible})"
+                return f"({visible}) and ({cell.template_test(selected=selected)})"
+            # Use the rule version of the same predicate. Rule.evaluate
+            # quotes submitted text whereas the item template reads it raw.
+            visible = rules[cell.row[4:]]
             expr = f"({visible}) and ({cell.expression(selected=selected)})"
             skip = fixed_guards[source]
             return f"(not ({skip}) and ({expr}))" if skip else expr
+
+        def row_cell(test, *, rule):
+            source = test.get("QuestionID")
+            if (
+                not isinstance(source, str) or self.raw.get(source, {}).get("QuestionType") != "Matrix"
+                or test.get("Type") != "Expression" or test.get("LogicType") != "Question"
+                or not self.valid_entry_locator(test, source, test.get("ChoiceLocator"))
+                or (source in page_answers and not submitted)
+            ):
+                return None
+            if source in matrix_rows:
+                return prior_matrix_cell(test, rule=rule)
+            if source in rows:
+                # A common enclosing branch guard applies to both pages.
+                if (
+                    source not in fixed_guards or fixed_guards[source] != guard
+                    or source in eligibility or self.question_placements[source] != 1
+                ):
+                    return None
+                answer = rows[source]
+            elif self.exposure_blocks.get(source) in self.preceding_blocks.get((block.id, node.id), ()):
+                skipped, answer = self.flow_exposures.get(source, (None, None))
+                if skipped or source not in self.earlier_answers:
+                    return None
+            else:
+                return None
+            if not answer or len(answer[1]) != 1:
+                return None
+            return submitted_cell_test(test, answer[0], answer[1][0], self.raw[source], rule=rule)
 
         def prior_matrix_choice(source):
             # A negative selection needs proof of a submitted page. A
@@ -8732,13 +8781,13 @@ class _Compiler:
             # Compile references against the full source bank. The respondent
             # sees only the eligible labels, even when a branch uses a hidden ID.
             submitted_answers = (text_answers | page_text_answers) if submitted else text_answers
-            row_conditions, empty = self.matrix_entry_rows(
+            row_conditions, empty, row_rules, row_display = self.matrix_entry_rows(
                 q, raw, submitted_answers,
                 prior_matrix_choice if fixed_within_block and row_block is None and not subset else None,
-                prior_matrix_cell if ordered_page and not reactive and not display_unknown and (
-                    submitted or not any(source in page_answers for source in matrix_rows)
+                row_cell if ordered_page and row_block is None and not (
+                    reactive or display_unknown or subset
                 ) else None,
-            ) or (None, None)
+            ) or (None, None, None, None)
             if q.type == "side_by_side" and fixed_within_block and not (subset or reactive or display_unknown):
                 controllers = set()
 
@@ -8849,9 +8898,11 @@ class _Compiler:
                     self.report(qid, "DisplayLogic", "conditional question could not be imported")
             if (
                 row_conditions and len(items) == 1 and items[0].question_type == "matrix"
-                and items[0].item_labels and not matrix_carry and not entry_rows
+                and items[0].item_labels and not matrix_carry and not entry_rows and row_rules
             ):
-                matrix_rows[qid] = row_conditions
+                # A later grid may reference this one after an edit. Preserve
+                # both the page and row predicates, never just the old answer.
+                matrix_rows[qid] = row_conditions, row_rules, row_display
             if extends_followup and items:
                 self.display_page_breaks.remove(len(self.items))
                 self.display_page_breaks.add(len(self.items) + len(rendered_items))
@@ -9588,6 +9639,11 @@ class _Compiler:
     def item_mapping(self, question, items):
         raw = self.raw.get(question.id, {})
         mapping = {}
+        if items and question.id in self.copied_banks:
+            mapping["copied_choices"] = {
+                "source_id": self.copied_banks[question.id],
+                "choice_ids": {c.id[1:]: c.id for c in question.choices},
+            }
         if (
             raw.get("QuestionType") == "DB" and raw.get("Selector") in ("TB", "PTB")
             and len(items) == 1 and items[0].question_type == "survey_message"
@@ -9617,8 +9673,8 @@ class _Compiler:
                 question, items, vertical=raw.get("SubSelector") == "WVTB"
             )}
         if not items or items[0].question_name not in self.numeric_row_settings:
-            return {}
-        return {"numeric_rows": {
+            return mapping
+        return {**mapping, "numeric_rows": {
             c.id: item.question_name for c, item in zip(question.choices, items, strict=True)
         }}
 

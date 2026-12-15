@@ -76,5 +76,29 @@ for size in range(4):
 ```
 
 For names typed into text fields, see [conditional rows](conditional-matrix-rows.md).
+
+## Follow up on a submitted matrix cell
+
+Suppose the first grid asks whether each service was available. Ask for a
+rating only for services marked Yes. Give each source row a stable identity.
+Use a separate submission page for the ratings and derive both the row
+condition and the empty-grid rule from the same cell.
+
+```python
+from edsl.surveys.in_page_conditions import MatrixCellSelected
+
+cell = MatrixCellSelected(source="availability", row="Bus", option="Yes")
+row_test = cell.template_test()
+show_bus = cell.expression()
+```
+
+Use `row_test` in the conditional list above, in place of the checkbox
+membership test. Use `show_bus` as the corresponding term in the skip
+rule. If the first grid uses `item_labels`, pass its answer key as
+`row`. For a checkbox matrix, pass `multiple=True` to both methods.
+For deselection, use `selected=False` on both. Reopen the survey, leave
+one row blank and check that its follow-up stays hidden. Change Yes to
+No and check again with the old rating still present in the answer map.
+
 For drawing a balanced subset of eligible services across respondents,
 see the edsl-shared-state skill and its eligible-randomizers example.

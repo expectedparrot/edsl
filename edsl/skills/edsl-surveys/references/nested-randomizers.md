@@ -6,7 +6,13 @@ every topic its own inner draw.
 
 ## Save a flag for each selected topic
 
-Suppose you balance four of nineteen topics, show one of six examples within each selected topic, then display a debrief for those topics. Use one shared-state allocator for the four topics. Derive each topic flag from that reservation using `QuestionCompute`. For a pipe-delimited answer, test the complete token `'|1|'` so topic 1 cannot match topic 11. Use a separate allocator per topic for the six examples. Guard the inner allocator and all of its questions with the same membership test. Use block order to shuffle the groups.
+Suppose you balance four of nineteen topics, show one of six examples within each selected topic, then display a debrief for those topics.
+Use one shared-state allocator for the four topics.
+Derive each topic flag from that reservation using `QuestionCompute`.
+For a pipe-delimited answer, test the complete token `'|1|'` so topic 1 cannot match topic 11.
+Use a separate allocator per topic for the six examples.
+Guard the inner allocator and all of its questions with the same membership test.
+Use block order to shuffle the groups.
 
 After a QSF import, match `data.group_membership_fields` to `data.allocations` by flow ID. Reopen the survey with the same respondent ID and verify that four topics have flags, only those four inner allocators ran, and the debrief uses those same flags. See `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` for the allocator code.
 

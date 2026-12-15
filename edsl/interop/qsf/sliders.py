@@ -4,7 +4,7 @@ from dataclasses import replace
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import re
 
-from .choices import simple_order, static_row_layout
+from .choices import all_choice_bank, simple_order, static_row_layout
 
 from .questions import display
 from .prompt_content import styled_prompt
@@ -12,43 +12,12 @@ from .prompt_content import styled_prompt
 
 def carried_slider_rows(question, raw, questions, definitions, *, archived):
     """Expand an unfiltered choice bank independently of the parent's answer."""
-    dynamic = raw.get("DynamicChoices")
-    if (
-        raw.get("Selector") not in ("HSLIDER", "HBAR")
-        or not isinstance(dynamic, dict)
-        or dynamic.keys() - {"Type", "DynamicType", "Locator", "Description"}
-        or dynamic.get("Type") != "Dynamic" or dynamic.get("DynamicType") != "ChoiceGroup"
-        or any(raw.get(k) for k in (
-            "Choices", "ChoiceOrder", "ChoiceDisplayLogic", "DynamicChoicesData",
-            "DynamicAnswers", "DynamicAnswersData", "DefaultChoices", "ChoiceGroups",
-        ))
-        or (raw.get("Randomization") and not any(
-            simple_order(raw["Randomization"], kind) for kind in ("All", "None")
-        ))
-    ):
+    if raw.get("Selector") not in ("HSLIDER", "HBAR"):
         return None
-    match = re.fullmatch(r"q://([^/{}]+)/ChoiceGroup/AllChoices\?displayLogic=0", str(dynamic.get("Locator")))
-    if not match or match[1] == question.id or match[1] not in questions:
+    bank = all_choice_bank(question, raw, questions, definitions, slider=True)
+    if not bank:
         return None
-    parent = definitions.get(match[1], {})
-    cells = parent.get("Choices")
-    choices = questions[match[1]].choices
-    ids = [c.id for c in choices]
-    if (
-        parent.get("QuestionType") not in ("Slider", "MC")
-        or parent.get("DynamicChoices") or parent.get("Language")
-        or not cells or not isinstance(cells, dict)
-        or not isinstance(parent.get("ChoiceOrder"), list)
-        or ids != list(map(str, parent["ChoiceOrder"]))
-        or len(ids) != len(set(ids)) or set(ids) != set(cells)
-        or any(not isinstance(c, dict) or set(c) != {"Display"} for c in cells.values())
-        or any(
-            not isinstance(c.text, str) or not display(c.text)
-            or re.search(r"<(?:img|iframe|script|audio|video|object)\b", c.text, re.I)
-            for c in choices
-        )
-    ):
-        return None
+    source, choices = bank
     # Labels on archived controls can be supplied as scenario inputs.
     # A live field may instead be a positioned write in the survey flow.
     fields = set()
@@ -59,7 +28,7 @@ def carried_slider_rows(question, raw, questions, definitions, *, archived):
             text = _ROW_FIELD.sub("", text)
         if "${" in text:
             return None
-    return match[1], [replace(c, id="x" + c.id, recode=None, export_tag=None) for c in choices], sorted(fields)
+    return source, [replace(c, id="x" + c.id, recode=None, export_tag=None) for c in choices], sorted(fields)
 
 
 _ROW_FIELD = re.compile(r"\$\{e://Field/([a-zA-Z_][a-zA-Z_0-9]*)\}")

@@ -1033,6 +1033,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     ("Assign one arm then shuffle the eligible pages within it", "conditional-arm-shuffles"),
     ("Pick a section and shuffle its optional questions", "conditional-arm-shuffles"),
     ("Shuffle unchecked rows in a matrix", "selected-matrix-rows"),
+    ("Shuffle rows matching a previous matrix cell", "selected-matrix-rows"),
     ("Randomize the grid rows for previously selected choices", "selected-matrix-rows"),
     ("Draw without repeats from independent story pools across shuffled rounds", "interleaved-rounds"),
     ("Track a passive timer when question slots are shuffled", "shuffled-timer-slots"),
@@ -1307,7 +1308,7 @@ def test_conditional_recipes_run_and_reopen(tmp_path, recipe, package):
     assert result.exit_code == 0, result.output
     guide = json.loads(result.output)["data"]["files"][0]["content"]
     scripts = re.findall(r"```python\n(.*?)\n```", guide, re.S)
-    assert len(scripts) == (3 if recipe == "conditional-matrix-rows" else 2)
+    assert len(scripts) == (2 if recipe == "last-eligible-page" else 3)
     with runner.isolated_filesystem(temp_dir=tmp_path):
         for code in scripts:
             Path("people.py").write_text(code)

@@ -78,7 +78,7 @@ _GUIDE_TERMS = {
     "all-loop-ratings": "loop merge all slider rating score equal every match zero",
     "image-cards": "photo image picture symbol card sort rank position first placement pile",
     "group-rank": "card sort placement pile drag drop ranking",
-    "selected-matrix-rows": "grid selected unselected checked unchecked picked choices rated filter ticked",
+    "selected-matrix-rows": "grid selected unselected checked unchecked picked choices rated filter ticked cell recode",
     "conditional-matrix-rows": "conditional visible entered previously named roster",
     "message-exposure": "displayed exposure notice stimulus copy continued seen message",
     "numeric-row-counts": "tally count matching numerical slider threshold followup",
@@ -505,7 +505,7 @@ def guides_for_brief(brief):
         if design == "selected-matrix-rows" and not (
             terms.intersection(map(query.stem, ("grid", "matrix", "row")))
             and terms.intersection(map(query.stem, (
-                "checkbox", "selected", "unselected", "checked", "unchecked", "picked", "selections", "ticked",
+                "checkbox", "selected", "unselected", "checked", "unchecked", "picked", "selections", "ticked", "cell", "recode",
             )))
         ):
             continue

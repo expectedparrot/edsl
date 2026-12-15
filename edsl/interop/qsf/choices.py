@@ -6,6 +6,80 @@ import re
 from .randomization import position_list
 
 
+def all_choice_bank(question, raw, questions, definitions, *, slider=False, label_only=False):
+    """Resolve an explicit unfiltered copy in definition order, never respondent order."""
+    from .questions import display
+
+    dynamic = raw.get("DynamicChoices")
+    if (
+        not isinstance(dynamic, dict)
+        or dynamic.keys() - {"Type", "DynamicType", "Locator", "Description"}
+        or dynamic.get("Type") != "Dynamic" or dynamic.get("DynamicType") != "ChoiceGroup"
+        or any(raw.get(k) for k in (
+            "Choices", "ChoiceOrder", "ChoiceDisplayLogic", "DynamicChoicesData",
+            "DynamicAnswers", "DynamicAnswersData", "DefaultChoices", "ChoiceGroups",
+        ))
+        or (raw.get("Randomization") and not any(
+            simple_order(raw["Randomization"], kind) for kind in ("All", "None")
+        ))
+    ):
+        return None
+    match = re.fullmatch(r"q://([^/{}]+)/ChoiceGroup/AllChoices\?displayLogic=0", str(dynamic.get("Locator")))
+    if not match or match[1] == question.id or match[1] not in questions:
+        return None
+    parent = definitions.get(match[1], {})
+    cells = parent.get("Choices")
+    choices = questions[match[1]].choices
+    ids = [c.id for c in choices]
+    if (
+        parent.get("QuestionType") not in (("Slider", "MC") if slider else ("MC", "RO"))
+        or parent.get("DynamicChoices") or parent.get("Language")
+        or not cells or not isinstance(cells, dict)
+        or not isinstance(parent.get("ChoiceOrder"), list)
+        or ids != list(map(str, parent["ChoiceOrder"]))
+        or len(ids) != len(set(ids)) or set(ids) != set(cells)
+        or any(
+            not isinstance(c, dict) or "Display" not in c
+            or c.keys() - ({"Display", "TextEntry"} if label_only else {"Display"})
+            for c in cells.values()
+        )
+        or any(
+            not isinstance(c.text, str) or not display(c.text)
+            or re.search(r"<(?:img|iframe|script|audio|video|object)\b", c.text, re.I)
+            for c in choices
+        )
+    ):
+        return None
+    return match[1], choices
+
+
+def copied_choices(question, raw, questions, definitions):
+    """Materialize a static label bank with the target's own IDs and codes."""
+    matrix = question.type == "matrix_single" and raw.get("Selector") == "Likert"
+    form = raw.get("QuestionType") == "TE" and raw.get("Selector") == "FORM"
+    if not (matrix or form or question.type in ("single_choice", "multi_choice")):
+        return None
+    bank = all_choice_bank(question, raw, questions, definitions, label_only=matrix or form)
+    if not bank or any(raw.get(k) for k in ("ChoiceDataExportTags", "Language", "CarryForwardChoices")):
+        return None
+    source, choices = bank
+    codes = {} if matrix else raw.get("RecodeValues") or {}
+    if (
+        not isinstance(codes, dict) or codes.keys() - {"x" + c.id for c in choices}
+        or any(not re.fullmatch(r"[0-9]+", c.id) or re.search(r"\$e?\{|\{[{%#]", c.text) for c in choices)
+    ):
+        return None
+    # AllChoices (unlike AllChoicesTextEntry) uses the authored label
+    # even if the original choice also has a text input.
+    copied = [replace(
+        c, id="x" + c.id, export_tag=None,
+        recode=str(codes["x" + c.id]) if "x" + c.id in codes else None,
+    ) for c in choices]
+    local = dict(raw, DynamicChoices=None, Choices={c.id: {"Display": c.text} for c in copied},
+                 ChoiceOrder=[c.id for c in copied])
+    return source, replace(question, choices=copied), local
+
+
 def choice_definitions(raw):
     values = raw.get("Choices") or {}
     return (

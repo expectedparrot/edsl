@@ -10,6 +10,66 @@ from .logic import boolean_expression
 from .questions import display, labels, make_name
 
 
+def submitted_cell_test(test, question, item, raw, *, rule):
+    """Match a cell of a static submitted grid by source IDs, before row shuffling."""
+    from decimal import Decimal
+    import operator
+
+    from .skips import matrix_cell
+
+    if (
+        item.question_type not in ("matrix", "checkbox_matrix")
+        or not isinstance(item.question_items, list)
+        or any(raw.get(k) for k in (
+            "DefaultChoices", "DisplayLogic", "InPageDisplayLogic", "SkipLogic",
+            "AnswerDisplayLogic", "CarryForwardChoices",
+        ))
+        or any(
+            not isinstance(bank, dict)
+            or any(not isinstance(c, dict) or c.get("DisplayLogic") or c.get("TextEntry")
+                   for c in bank.values())
+            for bank in (raw.get("Choices"), raw.get("Answers"))
+        )
+    ):
+        return None
+    multiple = item.question_type == "checkbox_matrix"
+    op, right = test.get("Operator"), test.get("RightOperand")
+    if op in ("Selected", "NotSelected") and right in (None, ""):
+        cell = matrix_cell(test, question, item, raw)
+        if not cell:
+            return None
+        render = cell.expression if rule else cell.template_test
+        return render(selected=op == "Selected", multiple=multiple)
+
+    match = re.fullmatch(r"q://([^/]+)/SelectedAnswerRecode/([0-9]+)", str(test.get("ChoiceLocator")))
+    compare = {
+        "EqualTo": operator.eq, "NotEqualTo": operator.ne,
+        "LessThan": operator.lt, "LessThanOrEqual": operator.le,
+        "GreaterThan": operator.gt, "GreaterThanOrEqual": operator.ge,
+    }.get(op)
+    if not match or match[1] != question.id or multiple or not compare:
+        return None
+    # Default codes are safe only for an intact, sequential answer scale.
+    # A partial custom map cannot establish the meaning of the missing codes.
+    scale = question.scale
+    codes = [c.recode for c in scale]
+    if not raw.get("RecodeValues"):
+        codes = [c.id for c in scale]
+        if codes != [str(i + 1) for i in range(len(scale))]:
+            return None
+    if not all(re.fullmatch(r"-?[0-9]{1,15}(?:\.[0-9]{1,15})?", str(x)) for x in [right, *codes]):
+        return None
+    matches = []
+    for column, code in zip(scale, codes):
+        if compare(Decimal(code), Decimal(str(right))):
+            locator = f"q://{question.id}/SelectableChoice/{match[2]}/{column.id}"
+            cell = matrix_cell(dict(test, ChoiceLocator=locator, Operator="Selected"), question, item, raw)
+            if not cell:
+                return None
+            matches.append(cell.expression() if rule else cell.template_test())
+    return "(" + " or ".join(matches) + ")" if matches else None
+
+
 def carried_matrix_rows(compiler, question, raw, rows, guards, guard):
     """Select submitted Likert rows by original answer ID within a fixed block."""
     from .piping import matrix_sources

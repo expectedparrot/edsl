@@ -134,3 +134,105 @@ def test_skipping_a_branch_does_not_reveal_unselected_rows():
         ({"consent.answer": "Yes", "used.answer": ["Rail", "Bus"]}, True),
     ]:
         assert any(r.evaluate(state) for r in rules) == expected
+
+def grid_pair(*, same_block=False):
+    data, grid, flow = make_grid()
+    parent = data["SurveyElements"][0]["Payload"]
+    parent.update(
+        QuestionType="Matrix", Selector="Likert", SubSelector="SingleAnswer",
+        Answers={"1": {"Display": "No"}, "2": {"Display": "Yes"}},
+        AnswerOrder=["1", "2"], Randomization={"Type": "All"},
+    )
+    for choice in grid["Choices"].values():
+        test = choice["DisplayLogic"]["0"]["0"]
+        test["ChoiceLocator"] += "/1"
+    if same_block:
+        first, second = data["SurveyElements"][-2]["Payload"]
+        first["BlockElements"] += [{"Type": "Page Break"}, *second["BlockElements"]]
+        flow.pop()
+    return data, parent, grid
+
+
+@pytest.mark.parametrize("same_block", [True, False])
+@pytest.mark.parametrize("mode", ["Selected", "NotSelected", "EqualTo", "GreaterThan", "checkbox"])
+def test_submitted_grid_filters_followup_before_shuffle(same_block, mode):
+    data, parent, grid = grid_pair(same_block=same_block)
+    if mode == "checkbox":
+        parent["SubSelector"] = "MultipleAnswer"
+    else:
+        for row in grid["Choices"].values():
+            test = row["DisplayLogic"]["0"]["0"]
+            test["Operator"] = mode
+            if mode in ("EqualTo", "GreaterThan"):
+                test["ChoiceLocator"] = test["ChoiceLocator"][:-2].replace("SelectableChoice", "SelectedAnswerRecode")
+                test["RightOperand"] = "1"
+                if mode == "GreaterThan":
+                    parent["RecodeValues"] = {"1": "2.5", "2": "-1"}
+    report = import_qsf(data)
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    saved = Survey.from_dict(report.survey.to_dict())
+    grid = saved["rate"]
+    assert grid.randomize_items
+    rule, = saved.rule_collection.applicable_rules(1, before_rule=True)
+    match, miss = ("Yes", "No") if mode == "NotSelected" else ("No", "Yes")
+    if mode == "checkbox":
+        match, miss = [match], [miss]
+    for answer, keys in [
+        ({}, set()), ({"Bus": None}, set()), ({"Rail": miss}, set()),
+        ({"Bus": match}, {"row_8"}), ({"Rail": match}, {"row_3"}),
+        ({"Bus": match, "Rail": match}, {"row_8", "row_3"}),
+    ]:
+        assert rule.evaluate({"used.answer": answer}) == (not keys)
+        if keys:
+            actual = resolve_question_data(grid.to_dict(), {"used": answer}, {}, item_randomization_seed=3)
+            assert set(actual["question_items"]) == keys
+
+
+@pytest.mark.parametrize("issue", ["same_page", "row", "stale", "missing_code", "in_page", "guard", "reversed"])
+def test_uncertain_matrix_controller_requires_review(issue):
+    data, parent, grid = grid_pair(same_block=issue == "same_page")
+    logic = grid["Choices"]["8"]["DisplayLogic"]
+    test = logic["0"]["0"]
+    if issue == "same_page":
+        data["SurveyElements"][-2]["Payload"][0]["BlockElements"].pop(1)
+    if issue == "row":
+        test["ChoiceLocator"] = "q://QIDused/SelectableChoice/999/1"
+    if issue == "stale":
+        test["LeftOperand"] = "q://QIDused/SelectableChoice/4/1"
+    if issue == "missing_code":
+        test.update(ChoiceLocator="q://QIDused/SelectedAnswerRecode/2", Operator="EqualTo", RightOperand="1")
+        parent["RecodeValues"] = {"2": "1"}
+    if issue == "in_page":
+        logic["inPage"] = True
+    if issue == "guard":
+        parent["DisplayLogic"] = branch("QIDunknown", "1", [], "FL_test")["BranchLogic"]
+    if issue == "reversed":
+        data["SurveyElements"][-1]["Payload"]["Flow"].reverse()
+    report = import_qsf(data)
+    assert any(d.feature == "DisplayLogic" and d.source_id == "QIDrate" for d in report.diagnostics)
+
+
+def test_correction_hides_followup_even_if_intermediate_answer_is_retained():
+    from copy import deepcopy
+
+    data, _, grid = grid_pair(same_block=True)
+    grid["DisplayLogic"] = branch("QIDused", "2/1", [], "FL_test")["BranchLogic"]
+    grid["Choices"]["8"]["DisplayLogic"] = branch("QIDused", "4/1", [], "FL_test")["BranchLogic"]
+    later = deepcopy(data["SurveyElements"][1])
+    later["PrimaryAttribute"] = "QIDagain"
+    follow = later["Payload"]
+    follow.update(QuestionID="QIDagain", DataExportTag="again")
+    follow.pop("DisplayLogic")
+    for row in follow["Choices"].values():
+        row["DisplayLogic"] = branch("QIDrate", "8/1", [], "FL_test")["BranchLogic"]
+    data["SurveyElements"].insert(2, later)
+    data["SurveyElements"][-2]["Payload"][0]["BlockElements"] += [
+        {"Type": "Page Break"}, {"Type": "Question", "QuestionID": "QIDagain"},
+    ]
+    report = import_qsf(data)
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    saved = Survey.from_dict(report.survey.to_dict())
+    rule, = saved.rule_collection.applicable_rules(2, before_rule=True)
+    for bus, rail in [("No", "No"), ("Yes", "No"), ("No", "Yes")]:
+        answers = {"used.answer": {"Bus": bus, "Rail": rail}, "rate.answer": {"row_8": "Low"}}
+        assert rule.evaluate(answers) == ("Yes" in (bus, rail))

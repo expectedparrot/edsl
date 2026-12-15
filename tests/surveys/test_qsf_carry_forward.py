@@ -313,3 +313,54 @@ def test_cli_publishes_restore_pair_and_rehearses_rank_recipe(tmp_path, monkeypa
     script.write_text(recipe.split("## Rank the three")[1].split("```python\n")[1].split("```")[0])
     runpy.run_path(str(script))
     assert invoke("surveys", "show", "stores.ep")["answer_piping_questions"] == ["preference"]
+
+@pytest.mark.parametrize("trash", [True, False])
+@pytest.mark.parametrize("target", ["MC", "Matrix", "TE"])
+def test_unfiltered_bank_uses_labels_and_local_ids(trash, target):
+    data = plain_pair(trash=trash)
+    follow, first = [e["Payload"] for e in data["SurveyElements"][:2]]
+    follow["DynamicChoices"]["Locator"] = "q://QID1/ChoiceGroup/AllChoices?displayLogic=0"
+    if target != "MC":
+        first["Choices"]["3"]["TextEntry"] = "true"
+    if target == "Matrix":
+        follow.update(QuestionType=target, Selector="Likert", SubSelector="SingleAnswer",
+                      Answers={"1": {"Display": "No"}, "2": {"Display": "Yes"}})
+    elif target == "TE":
+        follow.update(QuestionType=target, Selector="FORM")
+    else:
+        follow.update(Randomization={"Type": "All"}, RecodeValues={"x7": "11", "x3": "12", "x5": "13"})
+    original = json.dumps(data)
+    result = import_qsf(data, include_archived_questions=True)
+    assert json.dumps(data) == original
+    bank = result.archived_questions if trash else result
+    row = next(r for r in bank.questions if r["qid"] == "QID2")
+    assert row["copied_choices"] == {"source_id": "QID1", "choice_ids": {"7": "x7", "3": "x3", "5": "x5"}}
+    saved = Survey.from_dict(bank.survey.to_dict())
+    items = [saved[name] for name in row["edsl_names"]]
+    labels = ["Monday", "Tuesday", "Wednesday"]
+    if target == "TE":
+        assert [q.question_text.splitlines()[-1] for q in items] == labels
+    elif target == "Matrix":
+        assert items[0].question_items == labels
+    else:
+        assert items[0].question_options == labels
+        assert items[0].question_name in saved.questions_to_randomize
+
+
+@pytest.mark.parametrize("variant", ["entered", "partial", "code", "unknown", "pipe"])
+def test_ambiguous_banks_do_not_become_static(variant):
+    data = plain_pair(trash=True)
+    follow, first = [e["Payload"] for e in data["SurveyElements"][:2]]
+    follow["DynamicChoices"]["Locator"] = "q://QID1/ChoiceGroup/AllChoices?displayLogic=0"
+    if variant == "entered":
+        follow["DynamicChoices"]["Locator"] = "q://QID1/ChoiceGroup/AllChoicesTextEntry"
+    elif variant == "partial":
+        first["ChoiceOrder"].pop()
+    elif variant == "code":
+        follow["RecodeValues"] = {"x99": "4"}
+    elif variant == "unknown":
+        follow["DynamicChoices"]["Action"] = "filter"
+    elif variant == "pipe":
+        first["Choices"]["3"]["Display"] = "${e://Field/day}"
+    bank = import_qsf(data, include_archived_questions=True).archived_questions
+    assert not any(row.get("copied_choices") for row in bank.questions)

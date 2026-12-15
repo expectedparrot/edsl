@@ -2476,6 +2476,24 @@ Check the guide from `ep surveys import-qsf` or `ep surveys show` with
 `ep skills show edsl-surveys --reference references/selected-matrix-rows.md`.
 Test empty, partial and complete selections in each arm.
 
+A later grid can also test a submitted Likert cell on a previous page of
+the same fixed block or in a preceding block. The importer resolves
+`SelectableChoice/rowID/answerID` against the source labels. A checkbox
+matrix tests membership in that row. For a single answer,
+`SelectedAnswerRecode/rowID` compares the submitted column's numeric code
+with the threshold. Use complete explicit codes or an intact default
+scale numbered from 1 in order. A missing row satisfies neither selection
+nor deselection. In a chain of corrections, edit the first answer and check
+that an old answer on a newly hidden row cannot enable another question.
+Unresolved source order remains a separate finding.
+
+`ChoiceGroup/AllChoices?displayLogic=0` copies a static choice list from
+multiple choice or rank order into a Likert matrix, form or choice question.
+The target keeps its own order settings and codes. Inspect `copied_choices`
+in the question mapping for the source ID and local IDs such as `x7`.
+A source write-in contributes its label to a matrix or form. Entered text,
+selected-only lists and dynamic chains require separate bindings.
+
 A supported CAPTCHA inside a sampled block travels with its page. Publish
 the returned Humanize settings to enable Turnstile. The report keeps the
 verification notice, and an unsupported challenge still blocks the draw.
