@@ -585,6 +585,20 @@ unconditional stop. Look up those IDs in the report's `source.flow` to see
 any nested draws. Use `--include-archived-questions` to inspect unused
 question definitions.
 
+An export can retain quotas tied to questions outside the live flow.
+Inspect `data.inactive_quotas` for the source IDs, thresholds, unplaced
+questions and dependencies. For a fresh study, a positive counter cannot
+fill if every path to a match requires an unavailable selection or display.
+A closure that requires that counter to be full cannot trigger either.
+EDSL skips state allocation only after proving this for the entire group.
+Recheck the source before restoring any block or carrying over prior counts.
+
+An explicit screen-out may also specify a static message. Supply the
+library text with `--completion-messages` and check the matching marker
+in `survey.completion_messages.by_question` and `survey.discard_on_exit`.
+The Coopr browser shows the notice once, without saving a response or
+issuing a message token. Refreshing the page shows a generic notice.
+
 When a QSF closes to new participants, inspect `data.entry_quota.question`
 and `data.entry_quota.has_closed_text` on import. Use `--completion-messages`
 for the inactive survey library text. Keep the Humanize settings in the

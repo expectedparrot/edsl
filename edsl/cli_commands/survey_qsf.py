@@ -146,6 +146,8 @@ def import_qsf_command(
     The companion shuffle permutes the full bank before skip rules apply.
     For shared-state draws, check data.allocations. Later steps after an
     unconditional root stop appear in data.after_end_flow_ids.
+    Inspect data.inactive_quotas for counters proven unreachable in a fresh study.
+    For discarded attempts, a marker-specific message lasts only for the current browser visit.
     Check data.contact_inputs for undeclared fields that need scenario columns.
     Inspect data.location_inputs for text the study must supply per respondent.
     For panel lookups, data.panel_lookups lists the external verification
@@ -273,6 +275,7 @@ def import_qsf_command(
         "diagnostic_count": diagnostic_count,
         "requires_review": review_required,
         "inactive_display_sources": report.inactive_display_sources,
+        "inactive_quotas": report.inactive_quotas,
         "excluded_question_placements": report.excluded_question_placements,
         "inactive_choices": report.inactive_choices,
         "inactive_regions": report.inactive_regions,
@@ -571,6 +574,7 @@ def import_qsf_command(
         "skips": report.skips,
         "requires_review": review_required,
         "inactive_display_sources": report.inactive_display_sources,
+        "inactive_quotas": report.inactive_quotas,
         "excluded_question_placements": report.excluded_question_placements,
         "inactive_choices": report.inactive_choices,
         "inactive_regions": report.inactive_regions,

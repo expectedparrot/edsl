@@ -196,8 +196,22 @@ reached. Use the question name in the report to find it in results. This
 preserves the exit label independently of the deployment redirect.
 A quota label alone does not enforce a quota.
 
+An export can retain quotas tied to questions outside the live flow.
+Inspect `data.inactive_quotas` for the source IDs, thresholds, unplaced
+questions and dependencies. For a fresh study, a positive counter cannot
+fill if every path to a match requires an unavailable selection or display.
+A closure that requires that counter to be full cannot trigger either.
+EDSL skips state allocation only after proving this for the entire group.
+Recheck the source before restoring any block or carrying over prior counts.
+
+An explicit screen-out may also specify a static message. Supply the
+library text with `--completion-messages` and check the matching marker
+in `survey.completion_messages.by_question` and `survey.discard_on_exit`.
+The Coopr browser shows the notice once, without saving a response or
+issuing a message token. Refreshing the page shows a generic notice.
+
 For `IgnoreResponse=Yes` together with `CountQuotas=No`, a supported
-`Screened` or `QuotaMet` stop with a default screen or redirect adds a
+`Screened` or `QuotaMet` stop with a default screen, static notice or redirect adds a
 `discard_response` flag to the report and a marker to Humanize
 `survey.discard_on_exit`. The CLI reports `QSF_DISCARD_ON_EXIT`.
 Coopr removes the current attempt on that route and suppresses submission

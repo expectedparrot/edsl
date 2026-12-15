@@ -30,7 +30,12 @@ survey = Survey([
 ])
 survey.add_skip_rule("screen", "{{ visited.answer }} != 'No'")
 survey.add_stop_rule("screen", "{{ screen.answer }} == 'Screened'")
-settings = {"survey": {"discard_on_exit": ["screen"]}}
+settings = {"survey": {
+    "discard_on_exit": ["screen"],
+    "completion_messages": {"by_question": {
+        "screen": "Thanks for your interest. This study is for customers."
+    }},
+}}
 survey.git.save("visits.ep", sync_coop=False)
 Path("visits.json").write_text(json.dumps(settings))
 saved = Survey.git.load("visits.ep", sync_coop=False)
@@ -52,6 +57,11 @@ A discarded attempt has no saved response or resumable receipt. A browser
 can still follow a static redirect. A stored completion message needs a
 retained response. External services, previously exported partial responses
 and earlier shared-state writes have their own lifetimes.
+
+For a one-time browser notice, set plain text for the specific marker in
+`completion_messages.by_question`. Do not rely on the default message.
+A redirect takes precedence. Check that a refresh shows the generic notice,
+and verify that only the eligible route created a saved submission.
 
 For a quota screen, see [completion quotas](../../edsl-shared-state/references/completion-quotas.md).
 Verify the count stays unchanged on the discarded path. Model interviews

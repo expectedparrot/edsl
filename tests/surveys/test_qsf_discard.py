@@ -142,3 +142,22 @@ def test_jump_to_block_boundary_cannot_bypass_required_quota_check(crosses_check
         assert first[quota["question"]] == "counted"
         assert full[quota["exit_question"]] == "QuotaMet"
         assert not full.get(quota["question"])
+
+
+def test_discard_can_show_static_marker_text_without_recording_a_completion():
+    data, root = screening()
+    early = root["Flow"][1]["Flow"][-1]
+    early["Options"].update(SurveyTermination="DisplayMessage", EOSMessage="MS_notice",
+                            EOSMessageLibrary="UR_study")
+    report = import_qsf(data, allocation_scope="discard",
+                        completion_messages={"UR_study": {"MS_notice": "Not eligible."}})
+    assert not report.diagnostics
+    schema = report.humanize_schema
+    validate_humanize_schema(report.survey, schema)
+    settings = schema["survey"]
+    screen, full = settings["discard_on_exit"]
+    assert settings["completion_messages"]["by_question"] == {screen: "Not eligible."}
+    quota, = report.quotas
+    assert quota["excluded_endings"] == ["early"]
+    answer = run(report.survey, [("1", "Woman", "")])[0].answer
+    assert answer[screen] == "Screened" and not answer.get(full) and not answer.get(quota["question"])

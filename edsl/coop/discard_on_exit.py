@@ -28,7 +28,9 @@ def discard_markers(survey, settings):
         ):
             raise ValueError(f"Discard marker {name!r} requires its own page and an explicit matching stop rule.")
         messages = settings.completion_messages
-        if messages and messages.by_question.get(name, messages.default_text) is not None:
-            raise ValueError("A discarded attempt cannot store a completion message.")
+        # Only an explicit, marker-specific notice can accompany a discard.
+        # The browser receives it with the final request, without a saved row.
+        if messages and name not in messages.by_question and messages.default_text is not None:
+            raise ValueError("A discarded attempt cannot inherit a completion message.")
         markers[name] = value
     return markers

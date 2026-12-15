@@ -89,6 +89,7 @@ from .choices import (
     simple_order,
 )
 from .quotas import QuotaPlan
+from .inactive_quotas import inactive_quotas
 from .direct_quotas import direct_quota_plan
 from .entry_quotas import EntryQuotaPlan, entry_quota_plan
 from .rankings import RankColumns, shuffles_all_choices
@@ -314,7 +315,7 @@ def _ending_options(source, options, *, quotas=False):
         options.get("IgnoreResponse") == "Yes" and options.get("CountQuotas") == "No"
         and options.get("AnonymizeResponse") in (None, "Yes")
         and options.get("ResponseFlag") in ("Screened", "QuotaMet")
-        and options.get("SurveyTermination") in ("Redirect", "DefaultMessage")
+        and options.get("SurveyTermination") in ("Redirect", "DefaultMessage", "DisplayMessage")
     ):
         del options["IgnoreResponse"]
         options.pop("AnonymizeResponse", None)
@@ -533,6 +534,7 @@ class QSFImportResult:
     inactive_choices: list[dict] = field(default_factory=list)
     inactive_regions: list[dict] = field(default_factory=list)
     quotas: list[dict] = field(default_factory=list)
+    inactive_quotas: list[dict] = field(default_factory=list)
     default_completion_text: str | None = None
 
     group_ranks: dict[str, GroupRankColumns] = field(default_factory=dict)
@@ -1013,6 +1015,7 @@ class _Compiler:
         self.flow_endings = []
         self.deferred_jumps = {}
         self.inactive_display_sources = []
+        self.inactive_quotas = []
         self.pick_one_sources = {}
         self.inactive_branch_sources = []
         self.inactive_choices = []
@@ -1213,11 +1216,17 @@ class _Compiler:
         if root.type != "root":
             self.report(root.id, "Flow", "source flow has no Root wrapper")
         flow_quotas = _uses_quota(root.raw)
+        if not flow_quotas and any(
+            e.get("Element") == "QO" for e in self.source.metadata["qsf_misc_elements"]
+        ) and not any(
+            _uses_quota(self.raw.get(qid)) for qid, count in self.question_placements.items() if count
+        ):
+            self.inactive_quotas = inactive_quotas(self)
         self.quotas = direct_quota_plan(self, flow_quotas=flow_quotas)
-        if self.quotas is None:
+        if self.quotas is None and not self.inactive_quotas:
             self.quotas = QuotaPlan.prepare(self) if flow_quotas else entry_quota_plan(self)
         for element in self.source.metadata["qsf_misc_elements"]:
-            if self.quotas and element.get("Element") in ("QO", "QG"):
+            if (self.quotas or self.inactive_quotas) and element.get("Element") in ("QO", "QG"):
                 continue
             kind = element.get("Element")
             # These records contain catalog or count metadata, not executable steps.
@@ -1473,6 +1482,7 @@ class _Compiler:
             inactive_choices=self.inactive_choices,
             inactive_regions=self.inactive_regions,
             quotas=list(self.quotas.audit.values()) if self.quotas else [],
+            inactive_quotas=self.inactive_quotas,
             default_completion_text=self.default_completion_text,
             browser_metadata=metadata,
             device_types_field=self.device_types_field,
@@ -3278,7 +3288,7 @@ class _Compiler:
         return False
 
     def end_survey(self, node, guard, uncertain):
-        settings = _end_settings(self.source, node, quotas=bool(self.quotas))
+        settings = _end_settings(self.source, node, quotas=bool(self.quotas or self.inactive_quotas))
         if uncertain or not settings:
             self.report(
                 node.id, "EndSurvey", "termination or ending options require review"
@@ -3520,7 +3530,7 @@ class _Compiler:
         """Check an ordered arm without promoting its internal decisions to eligibility."""
         if node.type == "end_survey" and not node.children:
             if inside_group or (
-                not self.scripted and _end_settings(self.source, node, quotas=bool(self.quotas))
+                not self.scripted and _end_settings(self.source, node, quotas=bool(self.quotas or self.inactive_quotas))
             ):
                 return [node]
             return []
@@ -4574,7 +4584,7 @@ class _Compiler:
             # each exit. Other quota plans schedule counts separately.
             or (self.quotas and not isinstance(self.quotas, EntryQuotaPlan))
             or branch.children[1].type != "end_survey"
-            or not _end_settings(self.source, branch.children[1], quotas=bool(self.quotas))
+            or not _end_settings(self.source, branch.children[1], quotas=bool(self.quotas or self.inactive_quotas))
         ):
             return None
         return self.exit_row(*branch.children)
@@ -4627,7 +4637,7 @@ class _Compiler:
 
         def movable(step, group=None, *, top_level=False):
             if step.type == "end_survey":
-                return bool(_end_settings(self.source, step, quotas=bool(self.quotas)))
+                return bool(_end_settings(self.source, step, quotas=bool(self.quotas or self.inactive_quotas)))
             # Resolve at entry unless the controller precedes the branch
             # within one group or its presence follows from the saved order.
             if step.type in ("branch", "group"):

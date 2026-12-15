@@ -157,6 +157,20 @@ For a flow branch testing whether a repeated message appeared, exercise each pos
 
 Inspect `data.inactive_choices` after `ep surveys import-qsf`. Match each `qid` and `choice_id` against the authored list and its order. For a display rule, `display_qid` identifies the follow-up. Check any remaining OR term with `ep surveys check-paths` and verify that a removed option alone cannot cause an exit. When a prior choice can be hidden, test the hidden route separately from a visible blank response. Change the route after answering to catch stale selections. For timed follow-ups, verify that each remaining choice reaches the correct page and leaving the choice blank skips the follow-up clock.
 
+An export can retain quotas tied to questions outside the live flow.
+Inspect `data.inactive_quotas` for the source IDs, thresholds, unplaced
+questions and dependencies. For a fresh study, a positive counter cannot
+fill if every path to a match requires an unavailable selection or display.
+A closure that requires that counter to be full cannot trigger either.
+EDSL skips state allocation only after proving this for the entire group.
+Recheck the source before restoring any block or carrying over prior counts.
+
+An explicit screen-out may also specify a static message. Supply the
+library text with `--completion-messages` and check the matching marker
+in `survey.completion_messages.by_question` and `survey.discard_on_exit`.
+The Coopr browser shows the notice once, without saving a response or
+issuing a message token. Refreshing the page shows a generic notice.
+
 Check `data.discard_on_exit` before fielding. Follow `data.discard_guide` and rehearse every listed route in Coopr. A quota exclusion and a decision to discard a submission are separate settings.
 
 For [constant sums labelled by earlier answers](budget-labels.md), check `data.labelled_budgets` and `data.choice_keys` on import. Follow `data.budget_label_guide` to check allocations after saving. Check the source IDs even when the labels match.
