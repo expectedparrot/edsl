@@ -832,6 +832,10 @@ def import_qsf_command(
     if report.archived_questions is not None:
         archive = report.archived_questions
         if archive.scale_templates:
+            summary["scale_restoration"] = {
+                qid: "restore_scale_columns" if template.get("Choices") else "restore_scale_rows"
+                for qid, template in archive.scale_templates.items()
+            }
             summary["scale_restoration_guide"] = (
                 "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
             )

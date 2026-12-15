@@ -1,4 +1,4 @@
-"""Restore a deleted scale whose source no longer supplies any row definitions."""
+"""Restore a deleted scale whose source no longer supplies rows or response columns."""
 
 from copy import deepcopy
 from html import escape, unescape
@@ -12,14 +12,38 @@ def _static(value):
     )
 
 
-def _supported(raw):
+def _supported(raw, *, columns=False):
     if (
         not isinstance(raw, dict) or not isinstance(raw.get("QuestionID"), str)
         or not raw["QuestionID"] or not isinstance(raw.get("QuestionText"), str)
     ):
         return False
     kind = raw.get("QuestionType")
-    if kind == "Slider" and raw.get("Selector") == "HSLIDER":
+    if columns:
+        choices = raw.get("Choices")
+        shuffle = raw.get("Randomization")
+        if (
+            kind != "Matrix" or raw.get("Selector") != "Likert"
+            or raw.get("SubSelector") not in ("SingleAnswer", "DL")
+            or raw.get("Answers") not in ([], {}) or raw.get("AnswerOrder") != []
+            or not isinstance(choices, dict) or not choices
+            or not isinstance(raw.get("ChoiceOrder"), list)
+            or not all(isinstance(k, str) and k for k in choices)
+            or sorted(map(str, raw["ChoiceOrder"])) != sorted(choices)
+            or any(
+                not isinstance(v, dict) or v.keys() - {"Display", "ExclusiveAnswer"}
+                or v.get("ExclusiveAnswer") or not isinstance(v.get("Display"), str)
+                or not v["Display"].strip() or not _static(v["Display"])
+                for v in choices.values()
+            )
+            or (shuffle and (
+                not isinstance(shuffle, dict) or shuffle.get("Type") != "All"
+                or shuffle.keys() - {"Type", "Advanced", "TotalRandSubset"}
+                or shuffle.get("Advanced") or shuffle.get("TotalRandSubset")
+            ))
+        ):
+            return False
+    elif kind == "Slider" and raw.get("Selector") == "HSLIDER":
         config = raw.get("Configuration")
         if not isinstance(config, dict) or not {"CSSliderMin", "CSSliderMax"} <= config.keys():
             return False
@@ -41,14 +65,18 @@ def _supported(raw):
         "DataExportTag", "DataVisibility", "Configuration", "Validation",
         "NextChoiceId", "NextAnswerId", "Answers", "AnswerOrder", "ColumnLabels", "Labels",
     }
+    if columns:
+        allowed -= {"ColumnLabels", "Labels"}
+        allowed.update(("Choices", "ChoiceOrder", "Randomization"))
+    elif raw.get("Choices") not in ([], {}) or raw.get("ChoiceOrder") != []:
+        return False
     validation = raw.get("Validation") or {}
     visibility = raw.get("DataVisibility") or {}
     if not isinstance(validation, dict) or validation.keys() - {"Settings"}:
         return False
     settings = validation.get("Settings", {})
     return (
-        raw.get("Choices") in ([], {}) and raw.get("ChoiceOrder") == []
-        and not any(value for k, value in raw.items() if k not in allowed)
+        not any(value for k, value in raw.items() if k not in allowed)
         and isinstance(visibility, dict) and not any(visibility.values())
         and isinstance(settings, dict)
         and not settings.keys() - {"ForceResponse", "ForceResponseType", "Type"}
@@ -62,7 +90,7 @@ def deleted_scale_template(raw, element):
     """Keep the scale and any ID-specific thumb positions, without inferring rows."""
     if (
         element.raw == {"Type": "Question", "QuestionID": raw.get("QuestionID")}
-        and _supported(raw)
+        and (_supported(raw) or _supported(raw, columns=True))
     ):
         return deepcopy(raw)
 
@@ -73,23 +101,34 @@ def restore_scale_rows(template, rows):
     A start position belongs only to the ID that originally carried it. Supplying
     labels never restores the question to the live survey or submits a response.
     """
-    from .importer import import_qsf
-
     if not _supported(template):
         raise ValueError("Expected an empty archived slider or Likert scale")
-    if not isinstance(rows, dict) or not rows or any(
+    return _restore(template, rows, columns=False)
+
+
+def restore_scale_columns(template, columns):
+    """Bind ordered response IDs and plain labels to a deleted Likert grid."""
+    if not _supported(template, columns=True):
+        raise ValueError("Expected an archived Likert matrix with no answer columns")
+    return _restore(template, columns, columns=True)
+
+
+def _restore(template, bindings, *, columns):
+    from .importer import import_qsf
+
+    axis = "column" if columns else "row"
+    if not isinstance(bindings, dict) or not bindings or any(
         not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_]+", key)
         or not isinstance(label, str) or not label.strip() or not _static(label)
-        for key, label in rows.items()
+        for key, label in bindings.items()
     ):
-        raise ValueError("Provide row IDs and nonempty static labels")
-    if len(set(rows.values())) != len(rows):
-        raise ValueError("Row labels must be distinct")
+        raise ValueError(f"Provide {axis} IDs and nonempty static labels")
+    if len(set(bindings.values())) != len(bindings):
+        raise ValueError(f"{axis.title()} labels must be distinct")
     qid = template["QuestionID"]
-    payload = dict(
-        deepcopy(template), Choices={k: {"Display": escape(v)} for k, v in rows.items()},
-        ChoiceOrder=list(rows),
-    )
+    payload = deepcopy(template)
+    payload["Answers" if columns else "Choices"] = {k: {"Display": escape(v)} for k, v in bindings.items()}
+    payload["AnswerOrder" if columns else "ChoiceOrder"] = list(bindings)
     block = {
         "ID": "BL_scale", "Type": "Standard", "Description": "Restored scale",
         "BlockElements": [{"Type": "Question", "QuestionID": qid}],
@@ -107,11 +146,14 @@ def restore_scale_rows(template, rows):
     items = result.survey.questions
     if template["QuestionType"] == "Slider":
         settings = (result.humanize_schema or {}).get("questions", {})
-        if len(items) != len(rows) or any(
+        if len(items) != len(bindings) or any(
             settings.get(item.question_name, {}).get("format", {}).get("type") != "slider"
             for item in items
         ):
-            raise ValueError("Cannot restore the archived slider settings for these rows")
-    elif len(items) != 1 or items[0].question_type != "matrix" or len(items[0].question_items) != len(rows):
-        raise ValueError("Cannot restore the archived matrix for these rows")
+            raise ValueError("Cannot restore the archived slider settings for these bindings")
+    elif len(items) != 1 or items[0].question_type != "matrix" or (
+        len(items[0].question_items) != len(payload["Choices"])
+        or (columns and items[0].question_options != list(bindings.values()))
+    ):
+        raise ValueError("Cannot restore the archived matrix for these labels")
     return result

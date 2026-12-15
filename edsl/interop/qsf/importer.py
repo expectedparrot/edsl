@@ -1861,7 +1861,8 @@ class _Compiler:
                 and (template := deleted_scale_template(raw, discarded[qid]))
             ):
                 scale_templates[qid] = template
-                self.report(qid, kind, "Deleted scale has no rows. Supply row IDs and labels with restore_scale_rows.")
+                axis = "columns" if template.get("Choices") else "rows"
+                self.report(qid, kind, f"Deleted scale has no {axis}. Supply IDs and labels with restore_scale_{axis}.")
                 items = []
             elif kind == "Meta":
                 note = timer_notes.get(
@@ -6075,21 +6076,35 @@ class _Compiler:
         if any(self.writer_spellings[key.casefold()] != self.writers[key] for key in values):
             return False
         compiled = {key: calculation(self, value, values) for key, value in values.items()}
+        extra = {}
         if not all(compiled.values()):
-            return False
+            # A score reading only prior choices cannot depend on a sibling
+            # field. Keep unrelated or ambiguous writes under review.
+            if not all("SelectedChoicesRecode" in v and "e://Field/" not in v for v in values.values()):
+                return False
+            compiled = {k: v for k, v in compiled.items() if v and v[2]}
+            if not compiled:
+                return False
+            missing = sorted(values.keys() - compiled.keys())
+            extra["unresolved_fields"] = missing
+            self.report(node.id, "EmbeddedData", "Unresolved choice calculations for " + ", ".join(missing))
         start = len(self.items)
         fields, inputs = {}, {}
-        for key, (expression, sources) in compiled.items():
+        for key, (expression, sources, recoded) in compiled.items():
             name = make_name(f"qsf_{key}", node.id, self.names)
             self.items.append(QuestionCompute(question_name=name, question_text=expression))
             self.fields[key] = name, set()
-            self.numeric_pipe_names.add(name)
-            self.piped_text_fields.add(key)
+            if recoded:
+                self.numeric_fields[key] = name
+                self.optional_numeric_fields.add(key)
+            else:
+                self.numeric_pipe_names.add(name)
+                self.piped_text_fields.add(key)
             fields[key], inputs[key] = name, sources
         self.positioned_fields.update(fields)
         self.field_windows.append((start, len(self.items) - 1))
         self.assignments.append(dict(
-            kind="arithmetic_write", flow_id=node.id, fields=fields, operands=inputs,
+            kind="arithmetic_write", flow_id=node.id, fields=fields, operands=inputs, **extra,
         ))
         return True
 

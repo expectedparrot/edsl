@@ -1,13 +1,38 @@
 """Translate a bounded subset of embedded arithmetic into QuestionCompute expressions."""
 
+import json
 import re
 
+from .piping import choice_field_values
 from .treatment import slider_field_expressions
 
-_REF = r"(?:e://Field/[A-Za-z_]\w*|q://QID[0-9]+/(?:ChoiceTextEntryValue|TotalSum))"
+_REF = r"(?:e://Field/[A-Za-z_]\w*|q://QID[0-9]+/(?:ChoiceTextEntryValue|TotalSum|SelectedChoicesRecode))"
 _TOKEN = re.compile(
     rf"\s*(\$\{{{_REF}\}}|{_REF}|(?:0|[1-9][0-9]{{0,11}})(?:\.[0-9]{{1,8}})?|[-+*/()])"
 )
+
+
+def _choice_operand(compiler, qid):
+    """Use submitted option keys, including [id] keys for picture choices."""
+    source = compiler.earlier_answers.get(qid)
+    if not source or compiler.question_placements[qid] != 1:
+        return None
+    question, items = source
+    raw = compiler.raw[qid]
+    if (
+        len(items) != 1 or not question.validation or question.validation.force_response is not True
+        or raw.get("DefaultChoices") or raw.get("SkipLogic") or raw.get("ChoiceDisplayLogic")
+        or not isinstance(raw.get("Choices"), dict)
+        or any(not isinstance(row, dict) or row.get("TextEntry") for row in raw["Choices"].values())
+    ):
+        return None
+    codes = choice_field_values(question, items[0], raw, recode=True)
+    if not codes or any(len(v) > 12 for v in codes.values()):
+        return None
+    name = items[0].question_name
+    table = json.dumps({key: int(code) for key, code in codes.items()}, ensure_ascii=False)
+    guard = f"{name} is defined and {name}.answer is string and {name}.answer in {table}"
+    return name, f"({table}[{name}.answer])", guard
 
 
 def calculation(compiler, value, targets):
@@ -18,15 +43,23 @@ def calculation(compiler, value, targets):
     rounded = re.fullmatch(r"round\s*\((.*),\s*0\s*\)", body, re.S)
     if rounded:
         body = rounded[1].strip()
+    # Products of repeated choice scores often contain many short factors.
+    # Keep this extension to integer polynomials so equality tests stay exact.
+    recoded = bool(re.search(r"q://QID[0-9]+/SelectedChoicesRecode", body))
+    if recoded and rounded:
+        return None
     tokens = []
     pos = 0
     while pos < len(body):
         match = _TOKEN.match(body, pos)
-        if not match or len(tokens) >= 128:
+        if not match or len(tokens) >= (384 if recoded else 128):
             return None
         tokens.append(match[1])
         pos = match.end()
 
+    if recoded and any(t == "/" or "." in t for t in tokens):
+        return None
+    lookups = {}
     inputs = {}
     divisors = []
     index = 0
@@ -35,6 +68,16 @@ def calculation(compiler, value, targets):
         if token[0].isdigit():
             return token
         ref = token[2:-1] if token.startswith("${") else token
+        if recoded:
+            if not ref.startswith("q://") or not ref.endswith("/SelectedChoicesRecode"):
+                return None
+            if ref not in lookups:
+                lookup = _choice_operand(compiler, ref.split("/")[2])
+                if not lookup:
+                    return None
+                lookups[ref] = lookup
+                inputs[ref] = lookup[0]
+            return lookups[ref][1]
         if ref.startswith("e://Field/"):
             key = ref.split("/")[-1]
             if key in targets:
@@ -74,11 +117,15 @@ def calculation(compiler, value, targets):
             left = f"(-{term})" if term else None
         else:
             left = operand(token)
+        chain = 0
         while left and index < len(tokens):
             op = tokens[index]
             level = {"+": 1, "-": 1, "*": 2, "/": 2}.get(op)
             if not level or level < precedence:
                 break
+            chain += 1
+            if recoded and chain > 32:
+                return None
             index += 1
             right = expression(level + 1, depth + 1)
             if not right:
@@ -91,7 +138,7 @@ def calculation(compiler, value, targets):
     result = expression()
     if not result or index != len(tokens) or not inputs:
         return None
-    guards = [
+    guards = [entry[2] for entry in lookups.values()] if recoded else [
         f"{name} is defined and ({name}.answer | float(none)) is not none"
         for name in dict.fromkeys(inputs.values())
     ]
@@ -100,4 +147,6 @@ def calculation(compiler, value, targets):
         result = f"((({result} | abs) + 0.5) | int) * (-1 if {result} < 0 else 1)"
     # Divisors were collected inside out, so even nested quotients short circuit.
     guard = " and ".join(guards + divisors)
-    return "{{ " + result + " if " + guard + " else '' }}", inputs
+    if recoded and len(result) + len(guard) > 16000:
+        return None
+    return "{{ " + result + " if " + guard + " else '' }}", inputs, recoded

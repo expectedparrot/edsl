@@ -118,3 +118,51 @@ def test_summary_pipes_values_only_when_all_pictures_can_be_bound(tmp_path):
     text = import_qsf(data, graphics=images).survey["follow"].question_text
     assert text.index("IM_left") < text.index("a.answer") < text.index("IM_right") < text.index("b.answer")
     assert "${q://" in import_qsf(data, graphics={("IM_left", ""): images["IM_left", ""]}).survey["follow"].question_text
+
+
+def recode_source():
+    data, write, flow = ratio_source()
+    for e in data["SurveyElements"][:2]:
+        e["Payload"].update(
+            QuestionType="MC", Selector="SAVR", SubSelector="TX", Configuration={},
+            Choices={"3": {"Display": "Low"}, "7": {"Display": "High"}},
+            ChoiceOrder=[7, 3], RecodeValues={"3": "-02", "7": 1},
+            Validation={"Settings": {"ForceResponse": "ON", "Type": "None"}},
+        )
+    write["EmbeddedData"][0]["Value"] = (
+        "$e{ 1 - (1 - q://QID1/SelectedChoicesRecode) * (1 - ${q://QID2/SelectedChoicesRecode}) }"
+    )
+    flow[-1]["BranchLogic"]["0"]["0"].update(Operator="EqualTo", RightOperand="1")
+    return data, write
+
+
+def test_integer_products_use_explicit_codes_and_recompute_on_edits():
+    data, _ = recode_source()
+    report = import_qsf(data)
+    plan, = report.assignments
+    name = plan["fields"]["difference"]
+    assert set(plan["operands"]["difference"].values()) == {"a", "b"}
+    survey = Survey.from_dict(report.survey.to_dict())
+    skip, = survey.rule_collection.applicable_rules(survey.question_names.index("follow"), before_rule=True)
+    for x, y, expected in (("Low", "Low", -8), ("High", "Low", 1), ("Low", "High", 1),
+                           ("Low", "missing", ""), (None, "Low", "")):
+        answer = survey[name].answer_question_directly({"a": {"answer": x}, "b": {"answer": y}})
+        assert answer["answer"] == expected
+        assert bool(skip.evaluate({name + ".answer": expected})) == (expected != 1)
+    assert survey[name].answer_question_directly({})["answer"] == ""
+
+
+@pytest.mark.parametrize("change", [
+    {"RecodeValues": {"7": 1}}, {"RecodeValues": {"7": 1, "3": "3.2"}},
+    {"Validation": {"Settings": {"ForceResponse": "OFF"}}},
+])
+def test_unresolved_recode_does_not_mask_independent_sibling(change):
+    data, write = recode_source()
+    data["SurveyElements"][0]["Payload"].update(change)
+    write["EmbeddedData"].append(dict(write["EmbeddedData"][0], Field="other",
+                                      Value="$e{ q://QID2/SelectedChoicesRecode + 1 }"))
+    report = import_qsf(data)
+    plan, = report.assignments
+    assert set(plan["fields"]) == {"other"} and plan["unresolved_fields"] == ["difference"]
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+    assert any(d.feature == "EmbeddedData" and "difference" in d.message for d in report.diagnostics)

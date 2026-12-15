@@ -18,6 +18,12 @@ Check the returned survey and Humanize settings separately. Match the
 slider thumb position to each ID, including after swapping rows. Historical
 labels require source evidence. Never add the test rows to the live import.
 
+If the deleted grid has rows but no answer columns, `data.scale_restoration`
+points to `restore_scale_columns` in the same module. Supply ordered answer IDs
+and labels, then verify the row order and any shuffle in the separate result.
+Use study records for historical labels. Keep live grids with missing columns
+under review.
+
 ### Read a field before and after a draw
 
 A respondent can arrive with a value for `arm` and later receive a random
@@ -58,6 +64,10 @@ between surviving ones. Compare their positions with `ChoiceOrder`.
 
 For a calculation that feeds later routing, inspect `data.field_calculations`.
 Follow each `operands` entry back to its source question or earlier assignment.
+For `SelectedChoicesRecode` products, compare explicit integer codes by option ID
+even after a shuffle. Test a zero, a missing answer and an edited choice. Read
+`unresolved_fields` before relying on sibling scores. Check that each operand
+points to the intended question, especially in long repeated products.
 Check zero, blank, negative and boundary values. The arithmetic importer
 leaves a missing input or a division by zero blank. A blank fails ordered tests.
 Confirm that behavior with the survey author.

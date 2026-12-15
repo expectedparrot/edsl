@@ -104,3 +104,47 @@ def test_cli_keeps_template_out_of_the_live_package(tmp_path):
     assert "qualtrics-migration.md" in receipt["data"]["scale_restoration_guide"]
     document = json.loads((tmp_path / "live.ep.qsf-report.json").read_text())
     assert document["archived_questions"]["scale_templates"]["QIDold"]["Choices"] == []
+
+
+def no_columns(**changes):
+    data = example(True, Choices={"2": {"Display": "Two"}, "8": {"Display": "Eight"}},
+                   ChoiceOrder=[8, 2], Answers=[], AnswerOrder=[])
+    data["SurveyElements"][1]["Payload"].update(changes)
+    return data
+
+
+@pytest.mark.parametrize("style", ["SingleAnswer", "DL"])
+def test_archived_rows_and_shuffle_remain_in_separate_restoration(style, tmp_path):
+    from edsl.interop.qsf import restore_scale_columns
+    from tests.test_cli_qsf import invoke
+
+    data = no_columns(SubSelector=style, Randomization={"Type": "All"})
+    path = tmp_path / "input.qsf"
+    path.write_text(json.dumps(data))
+    result, receipt = invoke(path, tmp_path / "live.ep", "--include-archived-questions")
+    assert result.exit_code == 0, result.output
+    assert receipt["data"]["scale_restoration"] == {"QIDold": "restore_scale_columns"}
+    document = json.loads((tmp_path / "live.ep.qsf-report.json").read_text())
+    template = document["archived_questions"]["scale_templates"]["QIDold"]
+    report = restore_scale_columns(template, {"17": "Rare", "3": "Often"})
+    matrix, = report.survey.questions
+    assert matrix.question_items == ["Eight", "Two"] and matrix.randomize_items
+    assert matrix.question_options == ["Rare", "Often"]
+    assert template == data["SurveyElements"][1]["Payload"]
+    assert import_qsf(data, include_archived_questions=True).survey.question_names == ["intro"]
+    with pytest.raises(ValueError):
+        restore_scale_rows(template, {"2": "Low"})
+    for columns in ({}, {"1": " "}, {"8": "A", "2": "A"}, {"1": "{{x}}"}):
+        with pytest.raises(ValueError):
+            restore_scale_columns(template, columns)
+
+
+@pytest.mark.parametrize("changes", [
+    {"AnswerOrder": [2]}, {"RecodeValues": {"2": 1}}, {"SubSelector": "MultipleAnswer"},
+    {"ChoiceOrder": [8]}, {"Randomization": {"Type": "Advanced"}},
+    {"DisplayLogic": {"Type": "If"}}, {"DynamicAnswers": True},
+    {"Choices": {"2": {"Display": "One"}, "8": {"Display": "${e://Field/x}"}}},
+])
+def test_incomplete_or_dynamic_grid_needs_review(changes):
+    report = import_qsf(no_columns(**changes), include_archived_questions=True)
+    assert not report.archived_questions.scale_templates

@@ -2160,8 +2160,17 @@ Leading zeroes and negative signs survive option shuffles. A blank source
 label uses its stable `[id]` answer key. Missing or incomplete code tables,
 duplicate nonempty labels, dynamic choices, write-ins and references across
 unordered siblings stay under review. A skipped source renders as empty.
-A literal `$e{ q://QID1/SelectedChoicesRecode + 1 }` formula still needs
-review even when the individual answer has a known code.
+In a visible prompt, check literal formulas separately from direct pipes.
+
+For an embedded score, `$e{ 1 - (1 - q://QID1/SelectedChoicesRecode) *
+(1 - q://QID2/SelectedChoicesRecode) }` can feed later numeric branches.
+Each required single-choice question must appear once before the calculation
+and have an explicit integer code for every option. A missing or unknown
+answer yields a blank. Parentheses, integer constants, addition, subtraction
+and multiplication are supported together. Division, mixed input types and
+implicit codes need review. Check `data.field_calculations` in the CLI receipt.
+An independent score can succeed while another in the same flow step appears
+under `unresolved_fields`. Review those fields and dependent branches.
 
 An ordinary display condition can require a submit before a follow-up even
 when the block has no page break element. The follow-up can then quote the
@@ -2552,7 +2561,7 @@ that change page boundaries still use individual validation.
 
 Qualtrics can leave a stem, scale and start positions in Trash after every
 row has been deleted. With `include_archived_questions=True`, inspect
-`report.archived_questions.scale_templates`. A template needs exactly one
+`report.archived_questions.scale_templates`. A row template needs exactly one
 Trash placement, an explicitly empty choice list and order, and a static
 horizontal slider or single-answer Likert scale. Dynamic choices, custom
 validation and display conditions require review. Live and unused-block
@@ -2572,6 +2581,14 @@ position alone supplies no answer. Check the new survey and its companion
 settings together. The original survey and the archive retain zero rows
 for that definition. Verify any historical row labels against study records
 before trying to reproduce the old instrument.
+
+A deleted Likert grid can instead retain its rows and have empty
+`Answers` and `AnswerOrder`. Check `data.scale_restoration` in the CLI
+receipt for the right helper. For a single-answer or dropdown grid use
+`restore_scale_columns(template, {"9": "Rarely", "2": "Often"})` from
+`edsl.interop.qsf` with your own ordered answer IDs and labels. The
+separate matrix preserves the row order and any full row shuffle. Dropdown
+rows render as single-choice rows. The importer never invents a missing scale.
 
 ### Survey library references and nearby fields
 
