@@ -8103,13 +8103,25 @@ class _Compiler:
                 and len(rows[source_id][1]) == 1
                 and source_id in local_visibility and local_visibility[source_id] == show
                 and not display_unknown and not reactive
-                and source_id not in eligibility and self.question_placements[source_id] == 1
+                and source_id not in eligibility
             ):
                 previous = rows[source_id][1][0]
                 parent_options = getattr(previous, "question_options", None)
+                # rows is local to this visit. A repeated block can safely
+                # reuse a single answer when the source occurs once per visit.
+                scalar = (
+                    previous.question_type == "multiple_choice" and q.type == "single_choice"
+                    and not previous.use_code and not previous.option_content
+                    and self.question_placements[source_id] == self.block_placements[block.id]
+                    and not self.raw[source_id].get("DynamicChoices")
+                )
                 if (
-                    previous.question_type == "checkbox" and isinstance(parent_options, list)
-                    and previous.question_name in self.checkboxes
+                    isinstance(parent_options, list)
+                    and (scalar or (
+                        previous.question_type == "checkbox"
+                        and previous.question_name in self.checkboxes
+                        and self.question_placements[source_id] == 1
+                    ))
                     and all(isinstance(x, str) and "{{" not in x and "${" not in x for x in parent_options)
                     and len(set(parent_options)) == len(parent_options)
                     and not getattr(previous, "option_labels", None)
@@ -8122,10 +8134,14 @@ class _Compiler:
                     carry = previous.question_name
                     if not (rows[source_id][0].validation and rows[source_id][0].validation.force_response):
                         self.response_reminders.setdefault(carry, False)
+                    # Rule.evaluate passes strings through repr(), so the
+                    # empty string has two quotes. Lists keep their real length.
+                    minimum = "2" if scalar else "0"
+                    test = "string" if scalar else "sequence"
                     empty = (
                         "'{{ " + carry + " is defined and " + carry
-                        + ".answer is sequence and " + carry
-                        + ".answer | length > 0 }}' != 'True'"
+                        + ".answer is " + test + " and " + carry
+                        + ".answer | length > " + minimum + " }}' != 'True'"
                     )
                     current_guard = exclude_when(current_guard, empty)
             # Ordinary display logic can submit the preceding page even
@@ -8527,6 +8543,7 @@ class _Compiler:
                     export_tag=q.export_tag,
                     edsl_names=[item.question_name for item in items],
                     **self.item_mapping(q, items),
+                    **({"selected_choice_source": carry} if carry and items else {}),
                     **({"carried_matrix_rows": matrix_carry} if matrix_carry and items else {}),
                     **({"recovered_page_tests": recovered} if recovered and page_test else {}),
                     **({"row_text_questions": {cid: entry.question_name for cid, entry in companions.items()}}
@@ -9408,12 +9425,16 @@ class _Compiler:
                 items = [reading_passage(self, raw, name)]
                 notes.append("Optional choice-free passage preserves its pictures and links")
             elif carry:
+                parent = next(item for item in self.items if item.question_name == carry)
+                scalar = parent.question_type == "multiple_choice"
+                text = display(q.raw_text)
+                blank = scalar and not text and re.fullmatch(r"(?:\s|&nbsp;)*", q.raw_text or "", re.I)
                 params = dict(
-                    question_name=name, question_text=display(q.raw_text),
-                    question_options="{{ " + carry + ".answer }}",
+                    question_name=name, question_text="Previous selection" if blank else text,
+                    question_options=("{{ [" + carry + ".answer] }}" if scalar
+                                      else "{{ " + carry + ".answer }}"),
                 )
                 if q.type == "rank":
-                    parent = next(item for item in self.items if item.question_name == carry)
                     # Recode tables may include obsolete IDs or omit new ones.
                     # Rank columns follow the source labels that can be selected.
                     codes = raw.get("RecodeValues")
@@ -9422,6 +9443,12 @@ class _Compiler:
                     items = [QuestionRank(**params, num_selections=parent.min_selections)]
                 elif q.type == "single_choice":
                     items = [QuestionMultipleChoice(**params)]
+                    if blank:
+                        self.message_css[name] = (
+                            f'.edsl-survey-item[data-question-name="{name}"] .edsl-question-text '
+                            '{ position: absolute; width: 1px; height: 1px; padding: 0; '
+                            'margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }'
+                        )
                 elif q.type == "multi_choice":
                     items = [QuestionCheckBox(**params)]
                 else:

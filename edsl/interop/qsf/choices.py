@@ -760,7 +760,7 @@ class CheckboxChoices:
 
 
 def selected_choice_source(raw):
-    """A choice or full ranking fed exclusively by a submitted checkbox."""
+    """A follow-up fed exclusively by a submitted selection."""
     rank = raw.get("QuestionType") == "RO" and raw.get("Selector") == "DND"
     dynamic = raw.get("DynamicChoices")
     if (

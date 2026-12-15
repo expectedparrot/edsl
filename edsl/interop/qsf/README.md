@@ -703,6 +703,16 @@ answer-driven loops still requires review.
 
 ### Carry selections into a choice or ranking
 
+A single-choice follow-up can offer the one label submitted on an earlier
+page of the same ordered block. For a radio button or dropdown named
+`pick`, the options are `{{ [pick.answer] }}`. The brackets keep even a
+numeric-looking label such as `001` intact. A blank answer skips the
+follow-up. A blank prompt leaves the option visible with a visually hidden
+“Previous selection” label in Humanize. Check `selected_choice_source`
+in each question mapping when the block repeats. The source must have
+fixed, distinct text labels and occur once per visit. Same-page sources,
+write-ins and coded answers need review.
+
 For `ChoiceGroup/SelectedChoices`, put a fixed-label checkbox on an earlier
 page in the same ordered block. A single-choice or checkbox follow-up
 uses `question_options="{{ traits.answer }}"` with the source question's

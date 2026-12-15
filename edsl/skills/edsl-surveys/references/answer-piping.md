@@ -104,6 +104,21 @@ For [a card sort](group-rank.md) that permits one placement in total,
 use `{{ priorities.answer | single_ranked_choice | verbatim }}` on the
 next page. Zero or multiple placements render blank.
 
+## Confirm one selection
+
+For a brief asking respondents to confirm their earlier selection, use
+a single-choice question named `pick`. On a separate page, create another
+`QuestionMultipleChoice` with `question_options="{{ [pick.answer] }}"`.
+This makes one option and leaves confirmation to the respondent.
+If the first question is optional, skip the second for an absent or
+empty answer. A QSF import supplies that guard. Check
+`ep surveys show survey.ep` for `answer_piping_questions`.
+
+Test reopening the page after choosing `001`. Expect exactly one label,
+including its leading zeros. In a repeated block, skip the next pick
+and verify the previous label never reappears. Use a separate question
+name for each visit and reference the matching name in each template.
+
 ## Rank the three items selected earlier
 
 Ask for exactly three stores. On the next page show only those stores

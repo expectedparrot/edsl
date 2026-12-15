@@ -119,6 +119,71 @@ def test_unshuffled_choices_follow_answers_including_one_option(selector, kind, 
     assert not rule.evaluate({"consent.answer": ["Tuesday"]})
 
 
+@pytest.mark.parametrize("trash", [True, False])
+def test_single_label_stays_one_choice_after_reload(trash):
+    data = plain_pair(trash=trash)
+    follow, first, _, flow = [e["Payload"] for e in data["SurveyElements"]]
+    first.update(Selector="DL", Choices={
+        "7": {"Display": "001"}, "3": {"Display": "O'Hara"}, "5": {"Display": "Café"},
+    })
+    del first["Randomization"]
+    follow["QuestionText"] = "&nbsp;"
+    if not trash:
+        flow["Flow"].append(dict(flow["Flow"][0], FlowID="FL_3"))
+    result = import_qsf(data, include_archived_questions=True)
+    if trash:
+        assert not result.questions
+        result = result.archived_questions.carry_forward_blocks["QID2"]
+    survey = Survey.from_dict(json.loads(json.dumps(result.survey.to_dict())))
+    for suffix in ([""] if trash else ["", "_2"]):
+        name, target = "consent" + suffix, "feedback" + suffix
+        mapping, = [r for r in result.questions if r["edsl_names"] == [target]]
+        assert mapping["selected_choice_source"] == name
+        css = result.message_css[target]
+        assert f'data-question-name="{target}"] .edsl-question-text' in css
+        assert css in result.humanize_schema["survey"]["custom_css"]
+        rule, = [r for r in survey.rule_collection.non_default_rules
+                 if r.current_q == survey.question_names.index(target)]
+        for value in [None, "", [], ["001"], "0", "001", "O'Hara", "Café"]:
+            skip = rule.evaluate({name + ".answer": value})
+            assert bool(skip) == (not isinstance(value, str) or not value)
+            if not skip:
+                assert survey[target].render({name: {"answer": value}}).question_options == [value]
+
+
+@pytest.mark.parametrize("change", ["same_page", "write_in", "multiple", "ambiguous"])
+def test_single_selection_requires_an_unambiguous_submitted_label(change):
+    data = plain_pair()
+    follow, first, blocks, flow = [e["Payload"] for e in data["SurveyElements"]]
+    first["Selector"] = "SAVR"
+    if change == "same_page":
+        del blocks[0]["BlockElements"][1]
+    elif change == "write_in":
+        first["Choices"]["7"]["TextEntry"] = "true"
+    elif change == "multiple":
+        follow["Selector"] = "MAVR"
+    else:
+        blocks.append({"ID": "BL_2", "BlockElements": [blocks[0]["BlockElements"][0]]})
+        flow["Flow"].append(dict(flow["Flow"][0], ID="BL_2", FlowID="FL_3"))
+    report = import_qsf(data)
+    assert any(d.feature == "DynamicChoices" for d in report.diagnostics)
+
+
+def test_cli_describes_single_selection_piping(tmp_path):
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    data = plain_pair()
+    data["SurveyElements"][1]["Payload"]["Selector"] = "SAVR"
+    path = tmp_path / "days.qsf"
+    path.write_text(json.dumps(data))
+    result = CliRunner().invoke(app, ["surveys", "import-qsf", str(path), "--output", str(tmp_path / "days.ep")])
+    assert result.exit_code == 0, result.output
+    info = json.loads(result.output)["data"]
+    assert info["answer_piping_questions"] == ["feedback"]
+    assert "answer-piping.md" in info["answer_piping_guide"]
+
+
 def rank_pair(trash=False):
     data = plain_pair(trash=trash)
     follow, first = [e["Payload"] for e in data["SurveyElements"][:2]]
