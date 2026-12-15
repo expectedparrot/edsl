@@ -232,6 +232,14 @@ immediate success survives skipped retries, and that each feedback page
 quotes the latest completed score. Subsets and changes to the graded pool
 need review.
 
+For “rate only the services used,” require a submitted single-answer
+matrix. Filter a second matrix by each service's answer or use an individual
+skip rule per slider. Inspect `data.carried_matrix_rows` in a QSF import.
+Bind the source column by answer ID and each service by row ID, even
+when the rows shuffle. Rehearse all, none and one qualifying row, then
+edit one response and reload. A missing answer cannot establish that a
+service was declined. Keep optional sources under review.
+
 Inspect `data.response_quality_fields` before deploying. If present, keep
 the `ResponseQuality` finding open until the host can supply these exact
 inputs. Use real booleans for repeat and duplicate flags and numbers for

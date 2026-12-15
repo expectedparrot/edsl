@@ -1,9 +1,91 @@
-"""Bind matrix write-ins to native text answers without changing rating keys."""
+"""Bind matrix write-ins and carry submitted rows into follow-up questions."""
+
+import json
+import re
+from dataclasses import replace
 
 from ...questions import QuestionFreeText
 from .choices import flagged
 from .logic import boolean_expression
 from .questions import display, labels, make_name
+
+
+def carried_matrix_rows(compiler, question, raw, rows, guards, guard):
+    """Select submitted Likert rows by original answer ID within a fixed block."""
+    from .piping import matrix_sources
+
+    dynamic = raw.get("DynamicChoices")
+    sliders = question.type == "slider" and raw.get("Selector") == "HSLIDER"
+    grid = (
+        question.type == "matrix_single" and raw.get("Selector") == "Likert"
+        and raw.get("SubSelector") == "SingleAnswer"
+    )
+    if (
+        not (grid or sliders) or question.choices
+        or not isinstance(dynamic, dict) or dynamic.get("Type") != "Dynamic"
+        or dynamic.get("DynamicType") != "ChoiceGroup"
+        or set(dynamic) != {"Type", "DynamicType", "Locator"}
+        or any(raw.get(k) for k in (
+            "Choices", "ChoiceOrder", "ChoiceDisplayLogic", "AnswerDisplayLogic", "Language",
+            "DynamicChoicesData", "DynamicAnswers", "DynamicAnswersData", "CarryForwardChoices",
+            "DisplayLogic", "SkipLogic", "DefaultChoices", "Randomization", "ChoiceRandomization",
+            "GradingData", "ChoiceGroups",
+        ))
+    ):
+        return None
+    match = re.fullmatch(
+        r"q://([^/{}]+)/ChoiceGroup/(Selected|Unselected)ChoicesForAnswer/([0-9]+)",
+        str(dynamic.get("Locator")),
+    )
+    if not match:
+        return None
+    source, operation, column = match.groups()
+    if source not in rows or source not in guards or guards[source] != guard:
+        return None
+    parent, items = rows[source]
+    definition = compiler.raw[source]
+    if (
+        parent.type != "matrix_single" or len(items) != 1 or items[0].question_type != "matrix"
+        or items[0].allow_partial or not parent.validation or not parent.validation.force_response
+        or any(definition.get(k) for k in ("DisplayLogic", "SkipLogic", "Language", "InPageDisplayLogic"))
+        or any(not re.fullmatch(r"[0-9]+", c.id) for c in parent.choices)
+    ):
+        return None
+    selection = matrix_sources(parent, items, definition).get(
+        (source, "ChoiceGroup/SelectedChoicesForAnswer", column)
+    )
+    ids = [row.id for row in parent.choices]
+    if (
+        not selection or not isinstance(definition.get("ChoiceOrder"), list)
+        or ids != list(map(str, definition["ChoiceOrder"]))
+        or set(ids) != set(definition["Choices"]) or len(ids) != len(set(ids))
+    ):
+        return None
+
+    # The skip evaluator parses a quoted template as a Python string first.
+    def literal(value):
+        return json.dumps(value, ensure_ascii=False).replace("'", "\\u0027")
+
+    answer = selection.name + ".answer"
+    tests = {}
+    keys = {k: ("x" if sliders else "row_") + k for k in ids}
+    op = "==" if operation == "Selected" else "!="
+    for c, label in zip(parent.choices, selection.rows, strict=True):
+        cell = f"{answer}[{literal(label)}]"
+        tests[keys[c.id]] = (
+            f"({cell} is string and {cell} | length > 0 and {cell} {op} {literal(selection.column)})"
+        )
+    valid = f"{selection.name} is defined and {answer} is mapping"
+    conditions = {k: f"({valid} and {v})" for k, v in tests.items()}
+    empty = "'{{ " + valid + " and (" + " or ".join(tests.values()) + ") }}' != 'True'"
+    local = dict(raw, DynamicChoices=None, Choices=definition["Choices"], ChoiceOrder=definition["ChoiceOrder"])
+    receipt = dict(source_id=source, answer_id=column, selected=operation == "Selected", rows=keys)
+    if sliders:
+        choices = [replace(c, id=keys[c.id]) for c in parent.choices]
+        local["Choices"] = {"x" + k: v for k, v in definition["Choices"].items()}
+        local["ChoiceOrder"] = [c.id for c in choices]
+        return replace(question, choices=choices), local, conditions, None, receipt
+    return replace(question, choices=parent.choices), local, conditions, empty, receipt
 
 
 def matrix_default(question, raw):

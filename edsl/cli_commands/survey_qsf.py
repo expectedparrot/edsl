@@ -121,6 +121,8 @@ def import_qsf_command(
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For branches based on relative group order, check data.block_precedence.
     For assignments at the end of shuffled pages, check data.shuffled_page_writes.
+    For rows carried from a required matrix, check data.carried_matrix_rows
+    for the source question, scale ID and row keys or slider names.
     Check data.response_quality_fields for provider inputs and
     data.response_quality_options for signals inferred from survey settings.
     For shuffled field assignments, check data.field_shuffles for the order
@@ -268,6 +270,10 @@ def import_qsf_command(
         diagnostic_count += len(report.archived_questions.diagnostics)
     review_required = bool(diagnostic_count)
     summary = {
+        "carried_matrix_rows": [
+            {"qid": row["qid"], **row["carried_matrix_rows"]}
+            for row in report.questions if row.get("carried_matrix_rows")
+        ],
         "question_count": len(report.survey.questions),
         "recovered_page_tests": [
             {"flow_id": row["flow_id"], "qid": row["qid"], **test}
@@ -590,6 +596,7 @@ def import_qsf_command(
         "slider_alternatives": report.slider_alternatives,
         "response_quality_fields": report.response_quality_fields,
         "response_quality_options": summary["response_quality_options"],
+        "carried_matrix_rows": summary["carried_matrix_rows"],
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,
         "start_date": report.start_date,

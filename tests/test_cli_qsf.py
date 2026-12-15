@@ -1283,3 +1283,17 @@ def test_explicit_card_url_maps_only_to_the_supplied_local_file(tmp_path):
     result, envelope = invoke(source, tmp_path / "bound.ep", "--strict", "--graphic", url, str(tmp_path / "shape.png"))
     assert result.exit_code == 0, result.output
     assert envelope["data"]["choice_images"]["sort"]["card_9"]["width"] == 90
+
+
+def test_matrix_carry_summary_matches_saved_row_map(tmp_path):
+    from tests.surveys.test_qsf_matrix_carry import slider_grid
+
+    source = tmp_path / "rows.qsf"
+    source.write_text(json.dumps(slider_grid()))
+    result, envelope = invoke(source, tmp_path / "rows.ep")
+    assert result.exit_code == 0, result.output
+    report = json.loads((tmp_path / "rows.ep.qsf-report.json").read_text())
+    assert envelope["data"]["carried_matrix_rows"] == report["carried_matrix_rows"] == [{
+        "source_id": "QIDused", "qid": "QIDrate", "answer_id": "7", "selected": True,
+        "rows": {"8": "rate_x8", "3": "rate_x3"},
+    }]

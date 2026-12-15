@@ -1517,6 +1517,23 @@ integer. Test both versions and the path that skips the branch. Verify
 that a refresh keeps the version and that a skipped participant sees
 neither follow-up. Readers outside that branch still require review.
 
+### Carry rows from a matrix column
+
+For a required single-answer Likert matrix, a later grid or horizontal
+slider in the same fixed sequence can use `SelectedChoicesForAnswer` or
+`UnselectedChoicesForAnswer`. The importer matches the original scale ID
+against the submitted cell for each source row. The source can shuffle
+rows and the whole block can travel in a draw. The follow-up uses the
+source's authored row order. Its page starts after submission even when
+the block has no explicit page break.
+
+The CLI and sidecar list these mappings under `carried_matrix_rows`.
+For each `qid`, check `source_id`, `answer_id`, `selected`, and `rows`.
+A grid maps each source row ID to a stable item key. A slider maps it to
+a numerical question name. An empty result skips the follow-up.
+Optional source rows, unknown scale IDs, mixed fixed and carried rows
+and independently randomized follow-ups require review.
+
 ### Response-quality branches
 
 Some Qualtrics surveys screen respondents using signals produced by the

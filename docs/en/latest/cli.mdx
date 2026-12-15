@@ -266,6 +266,11 @@ ep surveys show rating.ep
 
 Check `data.questions[].question_items` for the answer keys and `item_labels` for the displayed text templates.
 
+When `ep surveys import-qsf` returns `data.carried_matrix_rows`, match each
+follow-up to `source_id` and the original scale ID in `answer_id`. If
+`selected` is false, respondents see rows answered in other columns.
+The `rows` map gives the grid item keys or individual slider names.
+
 For a duplicate or fraud screen, check `data.response_quality_fields` after
 `ep surveys import-qsf`. The `data.response_quality_options` mapping identifies
 inputs that lack a field declaration and names the enabled survey option

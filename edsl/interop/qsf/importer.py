@@ -44,7 +44,7 @@ from .group_conditions import bind_positions, group_condition, valid_sources
 from .group_rank import GroupRankColumns, group_rank_question
 from .picture_options import picture_options
 from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, numeric_rows
-from .matrix_entries import bind_entries, entry_choices, entry_visibility, matrix_default
+from .matrix_entries import bind_entries, carried_matrix_rows, entry_choices, entry_visibility, matrix_default
 from .display_graphics import graphic_message
 from .treatment_prompts import treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .heat_maps import heat_map, region_index, surplus_region_tests
@@ -7918,6 +7918,17 @@ class _Compiler:
                 q, raw, submitted_answers,
                 prior_matrix_choice if fixed_within_block and row_block is None and not subset else None,
             ) or (None, None)
+            matrix_carry = slider_conditions = None
+            if (
+                ordered_page and row_block is None and not subset and not reactive
+                and self.question_placements[qid] == 1 and raw.get("DynamicChoices")
+            ):
+                inherited = carried_matrix_rows(self, q, raw, rows, fixed_guards, current_guard)
+                if inherited:
+                    q, raw, row_conditions, empty, matrix_carry = inherited
+                    submitted = matrix_carry["source_id"] in page_answers
+                    if q.type == "slider":
+                        slider_conditions, row_conditions = row_conditions, None
             entry_rows = entry_choices(q, raw)
             visibility = {}
             if entry_rows and not row_conditions and draw is None and not subset:
@@ -7940,6 +7951,16 @@ class _Compiler:
                     pinned_choices=pins, subset=subset, carry=carry
                 )
             )
+            if slider_conditions and (
+                len(items) != len(slider_conditions)
+                or any(item.question_name not in self.slider_settings for item in items)
+            ):
+                self.report(qid, "DynamicChoices", "Conditional slider settings require review")
+                items = []
+            elif slider_conditions:
+                matrix_carry["rows"] = {
+                    key: item.question_name for key, item in zip(matrix_carry["rows"], items, strict=True)
+                }
             companions = bind_entries(
                 self, q, raw, entry_rows, items, visibility, drawn=draw is not None or bool(subset)
             )
@@ -7993,7 +8014,7 @@ class _Compiler:
             )
             if (
                 (fixed_within_block or collect_permutation)
-                and unique_for_visit and not display_unknown and items
+                and unique_for_visit and not display_unknown and items and not slider_conditions
             ):
                 fields = {}
                 if raw.get("QuestionType") == "TE" and all(item.question_type == "free_text" for item in items):
@@ -8112,10 +8133,14 @@ class _Compiler:
                         self.block_answer_pipes.setdefault(block.id, {}).update(fields)
             if items:
                 page_answers.add(qid)
-            for item in rendered_items:
+            for item_index, item in enumerate(rendered_items):
                 self.items.append(item)
-                if current_guard:
-                    self.rules.append((item.question_name, current_guard))
+                item_guard = current_guard
+                if slider_conditions:
+                    condition = slider_conditions[q.choices[item_index].id]
+                    item_guard = exclude_when(item_guard, "'{{ " + condition + " }}' != 'True'")
+                if item_guard:
+                    self.rules.append((item.question_name, item_guard))
             rows[qid] = q, rendered_items if draw and draw.timer_slot == qid else items
             # A later placement cannot change a decision made after
             # the first fixed visit. Within a pick-one arm, only direct
@@ -8138,7 +8163,7 @@ class _Compiler:
                         self.referenced[qid], None if first_fixed else scope, current_guard, (q, items)
                     )
             if (
-                ordered_page and not (page_test or display_unknown)
+                ordered_page and not (page_test or display_unknown or slider_conditions)
                 and (
                     raw.get("QuestionType") == "TE" and len(items) == 1
                     or raw.get("QuestionType") == "HeatMap" and len(items) == 1 and unique_for_visit
@@ -8189,7 +8214,7 @@ class _Compiler:
                 track_arm = False
             if (
                 items
-                and not (uncertain or current_guard or page_test or display_unknown)
+                and not (uncertain or current_guard or page_test or display_unknown or slider_conditions)
                 and self.referenced[qid] == 1
             ):
                 self.earlier_answers[qid] = q, items
@@ -8245,6 +8270,7 @@ class _Compiler:
                     export_tag=q.export_tag,
                     edsl_names=[item.question_name for item in items],
                     **self.numeric_row_mapping(q, items),
+                    **({"carried_matrix_rows": matrix_carry} if matrix_carry and items else {}),
                     **({"recovered_page_tests": recovered} if recovered and page_test else {}),
                     **({"row_text_questions": {cid: entry.question_name for cid, entry in companions.items()}}
                        if companions else {}),

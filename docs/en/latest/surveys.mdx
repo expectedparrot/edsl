@@ -739,6 +739,20 @@ Rehearse native order/sampling policies with local model execution and inspect
 `randomization.*` in Results; these mappings do not imply Humanize or full remote
 job-offload support.
 
+### Follow up on a matrix column
+
+Suppose a grid asks which services someone used. Ask for a rating of
+each service marked Yes. Require a response for each source row and
+submit the grid before asking for ratings. In a QSF import, inspect
+`data.carried_matrix_rows` for the scale ID of Yes. EDSL filters the
+follow-up matrix items or applies one skip rule per slider. Choosing No
+for every service skips that page. A follow-up on services marked with
+any other answer uses `UnselectedChoicesForAnswer`.
+
+Test an answer change after shuffling the source. Changing just one
+cell should change the eligibility of exactly that service. A second
+submission with no matches should move straight to the next page.
+
 ### Rehearse response-quality screening
 
 For a survey that screens on duplicate submissions or provider scores,
