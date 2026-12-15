@@ -293,3 +293,86 @@ def test_score_names_remain_distinct_after_identifier_normalization():
         ctx = {"rating": {"answer": {"A": label}}}
         answers = {name: survey[name].answer_question_directly(ctx)["answer"] for name in fields.values()}
         assert bool(skip.evaluate(answers)) == expected
+
+
+def replaced_score(value="NA"):
+    data = score_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[2]["BranchLogic"]["0"]["0"]["_HiddenExpression"] = ""
+    flow[2]["Flow"] = [dict(
+        Type="EmbeddedData", FlowID="FL_replace",
+        EmbeddedData=[dict(Type="Custom", Field="score", Value=value)],
+    )]
+    flow[3]["BranchLogic"]["0"]["0"].update(Operator="EqualTo", RightOperand="NA" if value == "NA" else "1")
+    return data
+
+
+@pytest.mark.parametrize("value", ["NA", "${gr://SC_b/Score}"])
+def test_snapshot_uses_previous_grade_until_replaced(tmp_path, value):
+    report = import_qsf(replaced_score(value))
+    assert not any(d.feature in ("BranchLogic", "EmbeddedData") for d in report.diagnostics)
+    initial, replacement = report.assignments
+    assert initial["kind"] == "score_field_write" and initial["result_type"] == "text"
+    path = str(tmp_path / "snapshot.ep")
+    report.survey.save(path, sync_coop=False)
+    saved = Survey.git.load(path, sync_coop=False)
+    score = initial["fields"]["score"]
+    marker = replacement["condition_question"]
+    latest = replacement["fields"]["score"]
+    skip, = saved.rule_collection.applicable_rules(saved.question_names.index(marker), before_rule=True)
+    for answers, expected in [({}, "0"), ({"A": "High"}, "3"), ({"Bob's {item}": "Low"}, "-2")]:
+        ctx = {"rating": {"answer": answers}}
+        original = saved[score].answer_question_directly(ctx)["answer"]
+        assert original == expected
+        ctx[score] = {"answer": original}
+        if not skip.evaluate({score + ".answer": original}):
+            ctx[marker] = {"answer": "taken"}
+        assert (marker in ctx) == (original == "3")
+        updated = saved[latest].answer_question_directly(ctx)["answer"]
+        assert updated == (("NA" if value == "NA" else "1") if original == "3" else original)
+        assert saved[score].answer_question_directly(ctx)["answer"] == original
+        skip_no, = saved.rule_collection.applicable_rules(saved.question_names.index("no"), before_rule=True)
+        assert bool(skip_no.evaluate({latest + ".answer": updated})) == (original != "3")
+
+
+@pytest.mark.parametrize("case", ["unmapped", "collision", "draw", "second_default"])
+def test_incomplete_score_versions_remain_unresolved(case):
+    data = replaced_score()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if case == "unmapped":
+        flow[1]["EmbeddedData"][1]["Value"] = "${gr://SC_unknown/Score}"
+    else:
+        extra = deepcopy(flow[2]["Flow"][0])
+        extra["FlowID"] = "FL_extra"
+        if case == "collision":
+            extra["EmbeddedData"][0]["Field"] = "SCORE"
+        if case == "draw":
+            extra = dict(Type="BlockRandomizer", FlowID="FL_draw", SubSet=1, Flow=[extra, flow.pop()])
+        flow.append(extra)
+    report = import_qsf(data)
+    assert not any(a.get("kind") == "score_field_write" for a in report.assignments)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("mapped", [True, False])
+def test_only_resolved_display_conditions_can_contribute_optional_grades(mapped):
+    data = optional_scores()
+    elements = data["SurveyElements"]
+    followup = elements[2]["Payload"]
+    followup.update(
+        QuestionType="MC", Selector="SAVR", Choices=elements[1]["Payload"]["Choices"],
+        ChoiceOrder=[1, 2], GradingData=[dict(ChoiceID=1, Grades={"SC_opt": "2"})],
+    )
+    if not mapped:
+        followup["DisplayLogic"]["0"]["0"]["Operator"] = "Unknown"
+    report = import_qsf(data)
+    if not mapped:
+        assert any(d.feature == "DisplayLogic" for d in report.diagnostics)
+        assert not any(a.get("kind") == "score_field_write" for a in report.assignments)
+        return
+    plan, = report.assignments
+    score = report.survey[plan["fields"]["points"]]
+    assert score.answer_question_directly({})["answer"] == 0
+    assert score.answer_question_directly({"choice": {"answer": "No"}})["answer"] == 4
+    ctx = {"choice": {"answer": "Yes"}, "followup": {"answer": "Yes"}}
+    assert score.answer_question_directly(ctx)["answer"] == 2

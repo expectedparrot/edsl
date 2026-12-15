@@ -200,6 +200,13 @@ reports the missing mode for review. Check `data.redirects_to_review` in
 or `QuotaMet` and select a route-specific destination. For an example,
 run `ep skills show edsl-surveys --reference references/score-based-exits.md`.
 
+When a branch replaces a quiz score with a value like `NA`, use separate
+compute questions for the original and updated values. Check the original
+name in `data.score_fields` and the later names in `data.score_replacements`.
+A skipped question contributes zero. A skipped replacement carries the
+original value forward. To build this design and check all six outcomes, run
+`ep skills show edsl-surveys --reference references/score-snapshots.md`.
+
 A full option shuffle preserves which choices appear. A later choice
 visibility test follows the question's display rule even if the respondent
 left it blank. An option sample requires separate evidence of which

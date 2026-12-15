@@ -901,7 +901,7 @@ def matching_field_values(test, domain):
             "Conjuction",
             "_HiddenExpression",
         }
-        or test.get("_HiddenExpression") not in (None, False)
+        or test.get("_HiddenExpression") not in (None, "", False)
     ):
         return None
     value, op = test.get("RightOperand"), test.get("Operator")
@@ -991,6 +991,16 @@ def numeric_field_values(node, writers):
             return None
         row[key] = value
     return row
+
+
+def category_defaults(node, writes):
+    """Only direct score reads can initialize a versioned category field."""
+    if node.raw.get("BranchLogic") or not isinstance(node.raw.get("EmbeddedData"), list):
+        return None
+    values = numeric_field_values(node, writes)
+    if values and all(_SCORE.fullmatch(value) for value in values.values()):
+        return values
+    return None
 
 
 def slider_field_expressions(values, sources, earlier, placements):

@@ -1110,3 +1110,25 @@ def test_one_balanced_draw_inside_a_branch_links_to_single_reservation_guide(tmp
         guides = summary["randomization_guides"]
         assert "ep skills show edsl-shared-state --reference references/balanced-arms.md" in guides
         assert not any("balanced-randomizers.md" in cmd for cmd in guides)
+
+
+def test_score_replacement_guide_builds_and_checks_both_routes(tmp_path, monkeypatch):
+    import re
+    import shlex
+    from tests.surveys.test_qsf_scored_fields import replaced_score
+
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "score.qsf"
+    path.write_text(json.dumps(replaced_score()))
+    result, reply = invoke(path, tmp_path / "imported.ep")
+    assert result.exit_code == 0, result.output
+    info = reply["data"]
+    update, = info["score_replacements"]
+    assert update["fields"] == {"score": "qsf_score_2"}
+    assert update["condition_question"] == "qsf_branch_taken"
+    shown = CliRunner().invoke(app, shlex.split(info["score_replacement_guide"])[1:])
+    assert shown.exit_code == 0, shown.output
+    content = json.loads(shown.output)["data"]["files"][0]["content"]
+    build, check = re.findall(r"```python\n(.*?)\n```", content, re.S)
+    exec(build, {})
+    exec(check, {})

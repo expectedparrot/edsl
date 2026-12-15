@@ -345,6 +345,19 @@ def import_qsf_command(
         summary["discard_guide"] = "ep skills show edsl-human-survey --reference references/discard-on-exit.md"
     if summary["score_fields"] or summary["redirects_to_review"]:
         summary["score_exit_guide"] = "ep skills show edsl-surveys --reference references/score-based-exits.md"
+    versioned = {
+        field for a in report.assignments
+        if a.get("kind") == "score_field_write" and a.get("result_type") == "text"
+        for field in a["fields"]
+    }
+    if versioned:
+        summary["score_replacements"] = [
+            {**a, "fields": {k: v for k, v in a["fields"].items() if k in versioned}}
+            for a in report.assignments
+            if a.get("kind") in ("conditional_literal_write", "conditional_calculated_write")
+            and versioned.intersection(a["fields"])
+        ]
+        summary["score_replacement_guide"] = "ep skills show edsl-surveys --reference references/score-snapshots.md"
     summary.update(_answer_piping_guidance(report.survey))
     starts = [
         {key: record[key] for key in ("qid", "flow_id", "midpoint_keyboard_starts")}

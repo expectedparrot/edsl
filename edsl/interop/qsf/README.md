@@ -1736,6 +1736,16 @@ custom validation. Rehearse the design with
 
 ### Score fields, visibility and exit destinations
 
+A direct category read such as `${gr://SC_a/Score}` can initialize a field
+that a later branch overwrites with a literal or recalculated score. The
+initial `score_field_write` and subsequent writes use distinct text compute
+questions so a replacement such as `NA` remains possible. A skipped branch
+keeps the last value. Earlier graded questions with translated display
+conditions contribute zero when skipped. The importer requires uniquely
+placed inputs, a finite set of totals and unambiguous writes. Review draws
+that can reorder these writes. See `data.score_replacements` in the import
+response and run `ep skills show edsl-surveys --reference references/score-snapshots.md`.
+
 A single-writer category score can retain spaces and hyphens in its
 exported field name. Use the exact key in the assignment's `fields` map
 to find the corresponding compute question. The compiler resolves naming

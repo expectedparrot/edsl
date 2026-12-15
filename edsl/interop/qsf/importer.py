@@ -120,6 +120,7 @@ from .treatment import (
     prompt_integers,
     random_integer_service,
     numeric_field_predicate,
+    category_defaults,
     numeric_field_values,
     slider_field_expressions,
     field_values_for_logic,
@@ -3597,7 +3598,7 @@ class _Compiler:
                 )
             children = children[1:]
         locations = {}
-        mixed_defaults, sums = {}, {}
+        mixed_defaults, sums, score_defaults = {}, {}, {}
         if self.literal_writes:
             # Analyze the remaining literal writes without treating an
             # adjacent location copy as an unknown calculation.
@@ -3611,7 +3612,9 @@ class _Compiler:
                     children[i] = replace(child, raw={**child.raw, "EmbeddedData": remaining})
                     locations[i] = columns
             mixed_defaults, sums = self.counter_declarations(children, spellings)
-            self.conditional_fields = self.conditional_literal_fields(children, spellings, mixed_defaults)
+            self.conditional_fields, score_defaults = self.conditional_literal_fields(
+                children, spellings, mixed_defaults
+            )
             self.conditional_fields.update(fallback_keys)
             self.routing_inputs = {
                 key for key in routing if self.writers[key] == spellings[key.casefold()] == 1
@@ -3666,6 +3669,18 @@ class _Compiler:
                     field_inputs={key: previous}, checks=checks,
                 ))
                 continue
+            if index in score_defaults:
+                values = score_defaults[index]
+                # Resolve every category at the original read, before a
+                # following branch can change either the grade or the field.
+                compiled = compile_calculations(self, values, writer_counts(child))
+                if compiled and all(
+                    key in self.conditional_fields or self.writers[key] == 1
+                    for key in values
+                ):
+                    self.bind_positioned_literals(child, values, calculations=compiled[0])
+                    continue
+                self.invalidate_conditional_fields(values)
             if index in sums:
                 # A total can replace its initial value only after every
                 # operand was resolved. Never leave a stale default in scope.
@@ -4415,6 +4430,7 @@ class _Compiler:
     def conditional_literal_fields(self, children, spellings, mixed_defaults):
         """Only bind fields whose every write has a known position and guard."""
         counts = Counter()
+        score_defaults = {}
         guarded = set()
         # A simple pick-one is a single version at a known position. Other
         # randomized subtrees may reorder writes, so leave those unresolved.
@@ -4427,10 +4443,20 @@ class _Compiler:
             writes = writer_counts(child)
             if child.type == "randomizer":
                 first_draw.update(writes.keys() - prior)
+            if (
+                child.type == "embedded_data" and not prior.intersection(writes)
+                and any(self.writers[key] > 1 for key in writes)
+                and all(self.writers[key] == spellings[key.casefold()] for key in writes)
+                and self.supports_positioned_literal(child)
+                and (scores := category_defaults(child, writes))
+            ):
+                score_defaults[index] = scores
+                counts.update(scores.keys())
             prior.update(writes)
             values = mixed_defaults[index][1] if index in mixed_defaults else initial_literals(child)
             if values and self.supports_positioned_literal(child):
                 counts.update(values.keys())
+        root_counts = counts.copy()
         while pending:
             node = selected_single_child(pending.pop())
             if node.type == "randomizer":
@@ -4468,8 +4494,11 @@ class _Compiler:
                 and counts[key] == spellings[key.casefold()]
             ))
         }
+        for values in score_defaults.values():
+            if any(key in drawn or root_counts[key] != 1 for key in values):
+                eligible.difference_update(values)
         self.stratified_fields.update(eligible & drawn.keys())
-        return eligible
+        return eligible, score_defaults
 
     def invalidate_conditional_fields(self, keys):
         for field in self.conditional_fields.intersection(keys):
@@ -4899,6 +4928,8 @@ class _Compiler:
                     field_inputs=field_inputs,
                     answer_inputs=answer_inputs,
                 )
+        elif calculations:
+            plan.update(kind="score_field_write", result_type="text")
         elif expressions:
             plan.update(kind="answer_text_write", answer_inputs=answer_inputs)
         self.assignments.append(plan)
@@ -5397,7 +5428,8 @@ class _Compiler:
         ):
             return None
         branches = [branch for tail in suffixes for branch in tail]
-        if fields != self.conditional_literal_fields(branches, self.writer_spellings, {}):
+        eligible, _ = self.conditional_literal_fields(branches, self.writer_spellings, {})
+        if fields != eligible:
             return None
         self.conditional_fields.update(fields)
         return arms, suffixes
@@ -7194,8 +7226,8 @@ class _Compiler:
             # guarded block leaves no answer when skipped, so the score
             # lookup contributes zero without publishing it for piping.
             if (
-                guard and fixed_pages and entry_order_known
-                and not (display or reactive or uncertain)
+                current_guard and fixed_pages and entry_order_known
+                and not (display_unknown or page_test or reactive or uncertain)
                 and self.question_placements[qid] == 1 and len(items) == 1
                 and raw.get("GradingData")
             ):
