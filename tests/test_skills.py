@@ -909,7 +909,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 38
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 39
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -995,6 +995,8 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     ("Sample two of the products each person selected and ask follow-up questions about each one", "eligible-loop-sample"),
     ("Sample two of the names entered earlier", "eligible-loop-sample"),
     ("Loop and merge with a random subset of checked items", "eligible-loop-sample"),
+    ("Balance offers and pipe the assigned offer into grid labels", "treatment-scales"),
+    ("Assign treatments evenly and reuse the vignette wording in the rating scale", "treatment-scales"),
     ("Branch on a random integer and shuffle pages within each range", "integer-routes"),
     ("Use a random ticket to route people to different blocks", "integer-routes"),
     ("Shuffle blocks and pipe an earlier text answer into the next page", "visit-pipes"),
@@ -1332,6 +1334,7 @@ def test_live_loop_guide_import_and_authoring(tmp_path):
 
 
 @pytest.mark.parametrize("skill, recipe, filename", [
+    ("edsl-shared-state", "treatment-scales", "checkout.ep"),
     ("edsl-shared-state", "balanced-arms", "offers.ep"),
     ("edsl-shared-state", "independent-samples", "menus.ep"),
     ("edsl-surveys", "numeric-row-counts", "ratings.ep"),
@@ -1364,7 +1367,7 @@ def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename
                     assert result.exit_code == 0, result.output
         result = runner.invoke(app, ["surveys", "show", filename])
         assert result.exit_code == 0, result.output
-        if recipe in ("integer-routes", "visit-pipes", "eligible-loop-sample", "shuffled-budgets", "independent-samples", "between-blocks", "balanced-arms"):
+        if recipe in ("treatment-scales", "integer-routes", "visit-pipes", "eligible-loop-sample", "shuffled-budgets", "independent-samples", "between-blocks", "balanced-arms"):
             assert json.loads(result.output)["data"]["randomization_guides"][0] == command
 
 
@@ -1444,3 +1447,26 @@ def test_visit_pipe_guide_on_import_and_reopen(tmp_path):
             result = runner.invoke(app, ["surveys", *args])
             assert result.exit_code == 0, result.output
             assert json.loads(result.output)["data"]["randomization_guides"][0] == command
+
+
+@pytest.mark.parametrize("uses_arm", [True, False])
+def test_treatment_scale_guide_on_import_and_reopen(tmp_path, uses_arm):
+    from edsl.__main__ import app
+    from tests.surveys.test_qsf_treatment_prompts import treatment_grid
+
+    data, _ = treatment_grid()
+    if not uses_arm:
+        for label in data["SurveyElements"][1]["Payload"]["Answers"].values():
+            label["Display"] = label["Display"].replace("${e://Field/group}", "the offer")
+    runner = CliRunner()
+    command = "ep skills show edsl-shared-state --reference references/treatment-scales.md"
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("input.qsf").write_text(json.dumps(data))
+        for args in (["import-qsf", "input.qsf", "--output", "grid.ep", "--allocation-scope", "study"],
+                     ["show", "grid.ep"]):
+            result = runner.invoke(app, ["surveys", *args])
+            assert result.exit_code == 0, result.output
+            guides = json.loads(result.output)["data"]["randomization_guides"]
+            assert (command in guides) == uses_arm
+            if uses_arm:
+                assert guides[0] == command

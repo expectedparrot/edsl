@@ -28,6 +28,7 @@ _RANDOMIZATION_GUIDES = {
     "moving-quotas": ("edsl-shared-state", "Keep a quota check with its shuffled section"),
     "balanced-section-shuffles": ("edsl-shared-state", "Balance topics and shuffle all questions within each topic"),
     "mixed-nested-draws": ("edsl-shared-state", "Balance the outer draw and take a uniform sample inside one section"),
+    "treatment-scales": ("edsl-shared-state", "Balance offers and reuse the assigned treatment in the passage and matrix labels"),
     "balanced-arms": ("edsl-shared-state", "Assign treatments evenly across respondents"),
     "balanced-randomizers": ("edsl-shared-state", "Balance both draws across respondents"),
     "interleaved-rounds": ("edsl-shared-state", "Shuffle rounds from independent story pools without repeats"),
@@ -71,6 +72,7 @@ _GUIDE_TERMS = {
     "moving-quotas": "quota check gate stop limit full shuffled section",
     "balanced-section-shuffles": "shuffle order every all item question",
     "mixed-nested-draws": "mixed nested inner outer uniform uniformly independently topic drink product",
+    "treatment-scales": "arm condition evenly assignment stimulus vignette prompt text wording column rating grid scale endpoint pipe",
     "balanced-arms": "balance assign evenly arm treatment screen eligibility participant",
     "balanced-randomizers": "balanced evenly present equal exposure allocation",
     "interleaved-rounds": "interleave separate pool story multiple histories draw",
@@ -283,6 +285,13 @@ def guides_for_brief(brief):
             "screened-draws", "balanced-arms",
             "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "conditional-arm-shuffles",
         } and design != policy:
+            continue
+        if design == "treatment-scales" and not (
+            terms.intersection(map(query.stem, ("balance", "evenly")))
+            and terms.intersection(map(query.stem, ("arm", "treatment", "condition", "offer", "stimulus", "vignette")))
+            and terms.intersection(map(query.stem, ("scale", "grid", "matrix")))
+            and terms.intersection(map(query.stem, ("label", "column", "endpoint", "wording", "pipe", "reuse")))
+        ):
             continue
         if design == "integer-routes" and not (
             terms.intersection(map(query.stem, ("integer", "ticket", "number", "threshold", "ratio")))

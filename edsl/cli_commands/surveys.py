@@ -1789,6 +1789,20 @@ def _has_conditional_arm_shuffle(survey, allocations, layout, parents, full):
     return False
 
 
+def _has_treatment_scale(survey, assignment):
+    """Trace the saved arm through computed fields to a matrix column."""
+    sources = {(assignment, "answer")}
+    for q in survey.questions:
+        if q.question_type == "compute" and "{{" in q.question_text:
+            if sources.intersection(q.extract_parameters(q.question_text)):
+                sources.add((q.question_name, "answer"))
+        elif q.question_type == "matrix":
+            for label in q.question_options:
+                if isinstance(label, str) and "{{" in label and sources.intersection(q.extract_parameters(label)):
+                    return True
+    return False
+
+
 def _has_integer_route(survey):
     """Find a rule on an integer computed from a saved random draw."""
     draws = {q.question_name for q in survey.questions if q.question_type == "random"}
@@ -1964,6 +1978,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             single = next(_balanced_allocations(survey), {})
         if (single.get("sample_size") == 1 and "round_id" not in single
                 and not single.get("with_eligibility") and not single.get("eligible_question")):
+            if single.get("question") and _has_treatment_scale(survey, single["question"]):
+                guides.append(_guide_command("treatment-scales"))
             guides.append(_guide_command("balanced-arms"))
         elif _independent_sample_order(survey, allocations):
             guides.insert(0, _guide_command("independent-samples"))

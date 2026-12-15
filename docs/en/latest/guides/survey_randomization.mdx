@@ -65,6 +65,19 @@ ep surveys randomization-guides --brief "Branch on a random integer and shuffle 
 ep skills show edsl-surveys --reference references/integer-routes.md
 ```
 
+## Keep a rating scale aligned with a balanced treatment
+
+Half the shoppers see free delivery and half see a pickup discount. Reserve
+one offer per shopper. Derive the offer name from that code and reuse it in
+the introductory text and both endpoints of the rating grid. Keep the row
+keys fixed. Reopen the survey and render each arm to check the wording,
+column order and accepted answers.
+
+```sh
+ep surveys randomization-guides --brief "Balance offers and pipe the assigned offer into grid labels"
+ep skills show edsl-shared-state --reference references/treatment-scales.md
+```
+
 ## Shuffle independent draws or field assignments
 
 Suppose every visitor reviews two drinks and two snacks. Give each menu
@@ -812,6 +825,7 @@ received a reservation and which questions they actually saw.
 | Balance the outer draw and take a uniform sample inside one section | `ep skills show edsl-shared-state --reference references/mixed-nested-draws.md` |
 | Run independent balanced samples and set flags for later questions | `ep skills show edsl-shared-state --reference references/independent-samples.md` |
 | Shuffle pages with a hidden field assignment | `ep skills show edsl-surveys --reference references/shuffled-page-fields.md` |
+| Balance offers and reuse the assigned treatment in the passage and matrix labels | `ep skills show edsl-shared-state --reference references/treatment-scales.md` |
 | Assign treatments evenly across respondents | `ep skills show edsl-shared-state --reference references/balanced-arms.md` |
 | Balance both draws across respondents | `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` |
 | Shuffle rounds from independent story pools without repeats | `ep skills show edsl-shared-state --reference references/interleaved-rounds.md` |

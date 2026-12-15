@@ -1222,6 +1222,9 @@ A balanced treatment can copy a static text question into a passage,
 including a flat numbered list. Check the original order of the list
 and the displayed matrix scale for every arm. The importer requires
 distinct column labels after substitution, including IDs for blank anchors.
+To build this design from a brief, run
+`ep skills show edsl-shared-state --reference references/treatment-scales.md`.
+The example uses one reservation for the passage and the scale.
 
 For a branch containing a declaration of independent integer draws,
 inspect each `random_integer` assignment's `skip_if`, `draw` and `question`.

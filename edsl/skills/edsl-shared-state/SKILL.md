@@ -8,6 +8,8 @@ tags: [edsl, shared-state, state-machine]
 
 For a new design, run `ep surveys randomization-guides --brief "DESCRIBE THE DRAW"` before creating a file. Omit `--brief` to list all designs. Choose the closest brief in `data.guides` and run its `show_command`. Identify what moves, which items are eligible, and whether counts must balance across people. Rehearse the saved design and compare the assigned items with those actually shown.
 
+For [arm-specific passages and matrix labels](references/treatment-scales.md), derive both from one reservation and render each arm before launch.
+
 If the brief asks for equal odds on each visit, [screen before a uniform draw](../edsl-surveys/references/screened-draws.md). To [balance one assignment across people](references/balanced-arms.md), screen before reserving. Count the writes and the offers shown separately. For [balance within strata](references/stratified-randomizers.md), check counts in each stratum separately.
 
 For [screening without a saved response](../edsl-human-survey/references/discard-on-exit.md), place the record step after the exit and check that the discarded path never writes. Discarding the response cannot undo a counter update.
