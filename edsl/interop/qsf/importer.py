@@ -37,6 +37,7 @@ from .distinct_rounds import (
 )
 from .drill_down import drill_down_question
 from .page_writes import PageWrites, emit_page_writes, page_writes
+from .first_display import first_display
 from .group_conditions import bind_positions, group_condition, valid_sources
 from .group_rank import GroupRankColumns, group_rank_question
 from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, numeric_rows
@@ -783,9 +784,7 @@ def import_qsf(
             if qid in raw_questions:
                 duplicate_qids.add(qid)
             raw_questions[qid] = _compiler_payload(payload)
-    compiler = _Compiler(
-        parsed,
-        raw_questions,
+    settings = dict(
         duplicate_qids=duplicate_qids,
         allocation_scope=allocation_scope,
         attach_random_rows=attach_random_rows,
@@ -796,8 +795,26 @@ def import_qsf(
             and unused_editor_fields(data)
         ),
     )
-    compiler.keep_terminal_marker = bool(after_end)
-    result = compiler.build(survey_class)
+    # A late native validation error can reject a shuffle after its
+    # visibility rules were prepared. Recompile affected draws without
+    # references to an order that will be absent at run time.
+    rejected = set()
+    while True:
+        compiler = _Compiler(parsed, raw_questions, **settings)
+        compiler.keep_terminal_marker = bool(after_end)
+        compiler.rejected_display_orders = rejected
+        result = compiler.build(survey_class)
+        if not compiler.first_display_rules:
+            break
+        orders = {p["name"]: p["blocks"] for p in result.assignments if p.get("kind") == "block_order"}
+        failed = {
+            p["flow_id"] for p in result.assignments
+            if p.get("kind") == "first_eligible_display"
+            and set(p["positions"]) != set(orders.get(p["order"], {}))
+        }
+        if not failed:
+            break
+        rejected.update(failed)
     result.source = original
     result.after_end_flow_ids = after_end
     if include_archived_questions:
@@ -1005,6 +1022,8 @@ class _Compiler:
         self.occurrences = []
         self.pages = []
         self.layout_blocks = set()
+        self.first_display_rules = {}
+        self.rejected_display_orders = set()
         self.excluded_placements = set()
         # A display test can refer to another arm before it is visited.
         # Prove exclusion over every placement, including repeated blocks.
@@ -5909,6 +5928,11 @@ class _Compiler:
             allocation = self.allocate_at_entry(node, guard, sample_size=sample_size)
         blocks = {}
         order, labels, tests = bind_positions(self, node, positions, guard)
+        exposure = None
+        if not (positions or sample_size or visit_round or allocation or node.id in self.rejected_display_orders):
+            exposure = first_display(self, node, guard)
+            if exposure:
+                order, labels = exposure
         first_occurrence = len(self.occurrences)
         before = len(self.diagnostics)
         for index, child in enumerate(node.children):
@@ -5932,6 +5956,12 @@ class _Compiler:
                         self.earlier_answers.pop(qid, None)
             name = labels.get(id(child)) or make_name("qsf_block", child.id, self.names)
             blocks[name] = [q.question_name for q in self.items[start:]]
+            if exposure:
+                # A permutation spanning the entire arm is reused by the
+                # native block order. Keep its planned lookup key stable.
+                for inner in self.question_plans:
+                    if inner.get("questions") == blocks[name]:
+                        inner["name"] = name
         locations = self.occurrences[first_occurrence:]
         reviews = self.block_question_reviews(before, locations)
         if reviews is None or not all(blocks.values()) or not valid_sources(self, positions, locations):
@@ -6481,7 +6511,7 @@ class _Compiler:
         return question_layout(
             block, self.raw,
             allow_balanced=bool(self.allocation_scope) and self.block_placements[block.id] == 1,
-            reserved_ids=self.reserved_question_ids,
+            reserved_ids=self.reserved_question_ids, fixed_eligibility=self.first_display_rules,
         )
 
     def block(self, node, guard, uncertain, arm_guard=None, *, row_block=None, group_sources=None):
@@ -7016,7 +7046,7 @@ class _Compiler:
                 absent = set()
                 excluded_sources = set()
                 unplaced_sources = set()
-                show = boolean_expression(display, display_test)
+                show = self.first_display_rules.get(qid) or boolean_expression(display, display_test)
                 if show:
                     for source, operator in sorted(unplaced_sources):
                         self.inactive_display_sources.append(dict(
@@ -7151,6 +7181,12 @@ class _Compiler:
                 self, q, raw, entry_rows, items, visibility, drawn=draw is not None or bool(subset)
             )
             rendered_items = [*items, *companions.values()] if companions else items
+            if draw and draw.timer_slot == qid:
+                # Reserve the timer's random slot without displaying a prompt
+                # or creating a response. The saved order includes skipped items.
+                name = make_name(f"qsf_timer_slot_{qid}", node.id, self.names)
+                rendered_items = [SurveyMessage(question_name=name, question_text="")]
+                current_guard = "True"
             if (page_number, qid) in standalone:
                 # Keep the page in the native order and under the block guard.
                 # The message is navigational. Only the timer exports data.
@@ -7305,7 +7341,7 @@ class _Compiler:
                 self.items.append(item)
                 if current_guard:
                     self.rules.append((item.question_name, current_guard))
-            rows[qid] = q, items
+            rows[qid] = q, rendered_items if draw and draw.timer_slot == qid else items
             # A later placement cannot change a decision made after
             # the first fixed visit. Within a pick-one arm, only direct
             # siblings can read this arm's copy of a conditional question.

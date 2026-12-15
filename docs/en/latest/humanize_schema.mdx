@@ -112,6 +112,8 @@ ep humanize schema create --survey survey.ep --base-schema pilot.json.gz \
 
 
       Each entry names a rendered page with `page.question` under question presentation or `page.group` under group presentation. Give the timer a unique identifier in `key`.
+      To move a passive measurement with a fixed-page permutation, set `slot_question` to a member of that pool and `page.group` to its original group. Coopr follows the slot using the saved order. Only a page actually served can record a visit. Keep all possible destination pages free of other timers and question time limits. Omit clocks, deadlines, early stops and `page_submit_field`. Run `ep skills show edsl-surveys --reference references/shuffled-timer-slots.md` to rehearse a two-page example.
+
       By default Coopr records `first_click`, `last_click`, `page_submit` (seconds since the page opened), and `click_count`. Select a subset with `metrics`.
       Use `min_seconds` to delay Next, `auto_advance_seconds` to submit automatically, and `show_timer` to display the clock. When the automatic deadline comes first, the page advances while Next is still disabled. An omitted or zero auto-advance deadline leaves Next under respondent control.
 

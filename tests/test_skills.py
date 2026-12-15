@@ -909,7 +909,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 41
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 42
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -953,6 +953,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     ("Shuffle unchecked rows in a matrix", "selected-matrix-rows"),
     ("Randomize the grid rows for previously selected choices", "selected-matrix-rows"),
     ("Draw without repeats from independent story pools across shuffled rounds", "interleaved-rounds"),
+    ("Track a passive timer when question slots are shuffled", "shuffled-timer-slots"),
     ("Randomize blocks and ask a repeated prompt only once in the first eligible block", "first-eligible-section"),
     ("Shuffle blocks and pause after whichever comes first", "between-blocks"),
     ("Give everyone two randomly selected questions from each of two randomly selected sections", "nested-randomizers"),
@@ -1347,6 +1348,7 @@ def test_live_loop_guide_import_and_authoring(tmp_path):
     ("edsl-surveys", "shuffle-exits", "rides.ep"),
     ("edsl-surveys", "integer-routes", "tickets.ep"),
     ("edsl-surveys", "visit-pipes", "visits.ep"),
+    ("edsl-surveys", "shuffled-timer-slots", "travel.ep"),
     ("edsl-surveys", "first-eligible-section", "commute.ep"),
     ("edsl-surveys", "between-blocks", "travel.ep"),
 ])
@@ -1372,7 +1374,7 @@ def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename
                     assert result.exit_code == 0, result.output
         result = runner.invoke(app, ["surveys", "show", filename])
         assert result.exit_code == 0, result.output
-        if recipe in ("shuffle-exits", "treatment-scales", "integer-routes", "visit-pipes", "eligible-loop-sample", "shuffled-budgets", "independent-samples", "first-eligible-section", "between-blocks", "balanced-arms"):
+        if recipe in ("shuffle-exits", "treatment-scales", "integer-routes", "visit-pipes", "eligible-loop-sample", "shuffled-budgets", "independent-samples", "shuffled-timer-slots", "first-eligible-section", "between-blocks", "balanced-arms"):
             guides = json.loads(result.output)["data"]["randomization_guides"]
             assert guides[0] == command
             if recipe == "integer-routes":
@@ -1501,3 +1503,20 @@ def test_image_region_recipe_reopens_and_routes(tmp_path):
         assert data["image_click_questions"] == [
             dict(question="pick", min_clicks=1, max_clicks=1, required_region_groups=[[0, 1]])
         ]
+
+
+def test_first_display_and_timing_guides_survive_import(tmp_path):
+    from edsl.__main__ import app
+    from tests.surveys.test_qsf_first_display import library
+
+    runner = CliRunner()
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("input.qsf").write_text(json.dumps(library()))
+        for args in (["import-qsf", "input.qsf", "--output", "library.ep"], ["show", "library.ep"]):
+            result = runner.invoke(app, ["surveys", *args])
+            assert result.exit_code == 0, result.output
+            data = json.loads(result.output)["data"]
+            for name in ("shuffled-timer-slots", "first-eligible-section"):
+                assert f"ep skills show edsl-surveys --reference references/{name}.md" in data["randomization_guides"]
+            if args[0] == "import-qsf":
+                assert len(data["first_eligible_displays"][0]["sources"]) == 3

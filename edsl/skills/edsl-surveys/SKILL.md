@@ -120,6 +120,8 @@ To [exit a block before a shuffle](references/shuffle-exits.md), guard each foll
 
 For a second attempt after a missed quiz question, keep both attempts in the assigned block. Check both answers before showing a correction. See the [fare quiz and four test paths](references/shuffled-follow-ups.md).
 
+For [a passive timer that travels with the draw](references/shuffled-timer-slots.md), keep the marker in the permutation and skip it during display. Save and validate the matching Humanize schema.
+
 To [avoid repeating a prompt across eligible sections](references/first-eligible-section.md), filter planned positions by eligibility and choose the smallest before the shuffle starts. A blank answer must never trigger another copy. Test skipped sections and no selections.
 
 For [a break between two shuffled sections](references/between-blocks.md), compare their one-based positions in `run.block_positions` before either section starts. Verify that the first section shows its break and the second skips it.

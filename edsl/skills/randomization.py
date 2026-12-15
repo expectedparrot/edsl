@@ -6,6 +6,7 @@ _RANDOMIZATION_GUIDES = {
     "shuffled-choice-labels": ("edsl-surveys", "Shuffle choices with repeating labels"),
     "page-slots": ("edsl-surveys", "Sample one prompt between two shuffled ratings"),
     "last-eligible-page": ("edsl-surveys", "Save the last eligible page in a shuffled survey"),
+    "shuffled-timer-slots": ("edsl-surveys", "Follow a timer through shuffled page slots"),
     "first-eligible-section": ("edsl-surveys", "Ask a shared question once in the first eligible shuffled section"),
     "between-blocks": ("edsl-surveys", "Show a break between two shuffled sections"),
     "shuffled-follow-ups": ("edsl-surveys", "Keep each follow-up with its screener as the blocks move"),
@@ -52,6 +53,7 @@ _GUIDE_TERMS = {
     "shuffled-choice-labels": "duplicate identical option wording label",
     "page-slots": "fixed position page slot anchor instruction",
     "last-eligible-page": "final record code visited shown section block assignment embedded field randomize order",
+    "shuffled-timer-slots": "passive time timing randomize clock move track question group placement",
     "first-eligible-section": "block repeat repeated prompt avoid duplicate randomize selected qualifying only",
     "between-blocks": "pause intermission whichever first block comes precedes randomize",
     "shuffled-follow-ups": "paired dependent followup together screener linked retry second attempt wrong assigned quiz",
@@ -331,6 +333,11 @@ def guides_for_brief(brief):
         ):
             continue
         if design == "stratified-randomizers" and not terms.intersection(map(query.stem, _STRATA)):
+            continue
+        if design == "shuffled-timer-slots" and not (
+            terms.intersection(map(query.stem, ("timer", "timing", "clock")))
+            and terms.intersection(map(query.stem, ("shuffle", "randomize", "slot")))
+        ):
             continue
         if design == "first-eligible-section" and not (
             terms.intersection(map(query.stem, ("first", "earliest")))

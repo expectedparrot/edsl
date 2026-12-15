@@ -12,6 +12,8 @@ To [restore an archived QSF timer](references/archived-timers.md), choose the ne
 
 For an [unanswered slider](references/slider-starts.md), use `initial_position` to move the thumb or `keyboard_start="midpoint"` to leave the thumb at the minimum and start keyboard input at the midpoint. Use `default_value` only when the brief calls for a preselected answer.
 
+For a passive timer assigned to a random page slot, run `ep skills show edsl-surveys --reference references/shuffled-timer-slots.md`. Pair `slot_question` with its original group. Test each possible destination.
+
 To show several numerical inputs together with a running total, use group presentation with `format.type="numeric_row"`. Run `ep skills show edsl-surveys --reference references/numeric-rows.md` to shuffle the rows within a moving page. Check units and named answers in both row orders. The total is informational.
 
 For an inline text box in a matrix or checkbox matrix, set `row_text_questions` on the table. Map each row key to a separate free-text question later on the same group page. Use `ep skills show edsl-surveys --reference references/matrix-write-ins.md` for a saved example and a follow-up rule.

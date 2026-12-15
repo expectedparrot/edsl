@@ -16,6 +16,7 @@ class QuestionDraw:
     other_pool: list[str] | None = None
     sample_page: int | None = None
     by_placement: bool = False
+    timer_slot: str | None = None
 
 
 def selected_single_child(node):
@@ -504,7 +505,7 @@ def positioned_sample(block, layout, raw_questions, *, balanced):
     )
 
 
-def positioned_page_draw(block, layout, raw_questions):
+def positioned_page_draw(block, layout, raw_questions, fixed_eligibility=()):
     """Fill the authored random slots before cutting the layout into pages."""
     if not raw_questions or layout.get("Undisplayed") or layout.get("RandomSubSet"):
         return None
@@ -530,9 +531,24 @@ def positioned_page_draw(block, layout, raw_questions):
     qids = [e.question_id for e in block.elements if e.kind == "question"]
     if len(pool) == len(qids) and size == 1:
         return None  # ordinary one-question pages travel with their questions
+    timers = [q for q in qids if raw_questions.get(q, {}).get("QuestionType") == "Timing"]
+    moving = next((q for q in timers if q in pool), None)
+    if moving:
+        # A passive timer occupies one of the authored slots. It must never
+        # compete with a second timer or become a page by itself.
+        from .timing import controls
+
+        if len(timers) != 1 or size < 2 or len(slots) % size == 1:
+            return None
+        element = next(e for e in block.elements if e.question_id == moving)
+        timer = controls(raw_questions[moving], element)
+        if raw_questions[moving].get("DisplayLogic") or any(timer.get(key) for key in (
+            "show_timer", "min_seconds", "auto_advance_seconds", "end_if_submit_before_seconds",
+        )):
+            return None
     if any(
-        raw_questions.get(q, {}).get("QuestionType") in (None, "Timing", "Meta")
-        or raw_questions[q].get("DisplayLogic")
+        raw_questions.get(q, {}).get("QuestionType") in (None, "Meta")
+        or (raw_questions[q].get("DisplayLogic") and q not in fixed_eligibility)
         or raw_questions[q].get("InPageDisplayLogic")
         for q in pool
     ):
@@ -545,7 +561,7 @@ def positioned_page_draw(block, layout, raw_questions):
     resolved = materialize_slots(block, order, size)
     if resolved is None:
         return None
-    return resolved, QuestionDraw(members, len(members), fixed_page_slots=True)
+    return resolved, QuestionDraw(members, len(members), fixed_page_slots=True, timer_slot=moving)
 
 
 def full_question_pools(block, layout, raw_questions):
@@ -711,7 +727,7 @@ def _exclude_hidden_slots(block, layout, raw_questions):
     return replace(block, elements=elements), {**layout, "Undisplayed": []}
 
 
-def question_layout(block, raw_questions=None, *, allow_balanced=False, reserved_ids=None):
+def question_layout(block, raw_questions=None, *, allow_balanced=False, reserved_ids=None, fixed_eligibility=()):
     """Return the execution block and any native draw needed for its question order."""
     options = block.raw.get("Options") or {}
     if options.get("RandomizeQuestions") in (None, False, "false", "None"):
@@ -815,7 +831,7 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False, reserved
         full = full_question_pools(block, advanced, raw_questions)
         if full is not None:
             return full
-    positioned = positioned_page_draw(block, advanced, raw_questions)
+    positioned = positioned_page_draw(block, advanced, raw_questions, fixed_eligibility)
     if positioned:
         return positioned
     if isinstance(per_page, bool) or per_page not in (1, "1"):

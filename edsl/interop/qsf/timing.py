@@ -772,7 +772,12 @@ def bind_timers(
             native = tuple(
                 item for e in members for item in rows.get(e.question_id, (None, []))[1]
             )
-            names = tuple(item.question_name for item in native)
+            # A shuffled timer has a skipped placeholder in the slot plan.
+            # Include it in the page identity, never in the visibility proof.
+            names = tuple(
+                item.question_name for e in page if e.question_id not in bound_metadata
+                for item in rows.get(e.question_id, (None, []))[1]
+            )
             # Only an originally isolated timer can have a blank message.
             # Never treat a failed conversion as an intentionally empty page.
             standalone = None
@@ -866,6 +871,8 @@ def bind_timers(
                             "Timing field collides with an existing survey item"
                         )
                     record["timer"] = bind_timer_to_group(timer, groups[names])
+                    if slot := rows.get(qid, (None, []))[1]:
+                        record["timer"]["slot_question"] = slot[0].question_name
                     if standalone:
                         record["standalone_message"] = standalone
                     if may_skip:

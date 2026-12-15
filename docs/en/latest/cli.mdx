@@ -355,6 +355,11 @@ to rank examples by matching words. Inspect `data.guides[].matched_terms` and
 run the relevant `show_command`. A partial match can omit constraints.
 If the list is empty, omit `--brief` to browse the catalog.
 
+For a shuffled timer, run `ep surveys randomization-guides --brief "Follow a timer through shuffled page slots"`.
+The example validates the Humanize settings and all six orders. When an
+import deduplicates prompts using section positions, inspect
+`data.first_eligible_displays` for the source question IDs and saved order.
+
 Try `ep surveys randomization-guides --brief "Ask a shared question once in the first eligible shuffled section"`.
 Run the returned `show_command` for a survey that asks about trip cost
 once even if the commuter skips the first section or leaves cost blank.

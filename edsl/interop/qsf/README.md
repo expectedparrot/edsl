@@ -14,6 +14,31 @@ skips, and diagnostics. Without `--report`, it uses `OUTPUT.qsf-report.json`.
 Existing files are not replaced. With `--strict`, any review finding returns
 exit code 5 and saves only the report. Review the report before running a draft.
 
+### First eligible displays and shuffled page timers
+
+A section shuffle can repeat the same optional resource under several
+topics. When each copy requires the other copies' choices to be
+`NotDisplayed`, the importer compares eligible sections using their
+one-based positions in the saved block order. A skipped section cannot
+suppress a later copy. A displayed but unanswered prompt can. A one-way
+check against an unconditional prompt hides only the dependent copy if
+the source appeared earlier.
+
+Inspect `data.first_eligible_displays` and the `first_eligible_display`
+assignments for source IDs, order names and computed positions. This
+requires a full shuffle with known entry conditions, static choices,
+unique placements and no jumps. Partial draws, incomplete reciprocal
+sets, disjunctions and unbound orders stay under review.
+
+For a passive Timing item within a full multi-page permutation, a skipped
+message occupies its slot. `timer.slot_question` names that marker and
+`timer.page.group` identifies its original group. Coopr derives the
+respondent's page from the saved order. A page with no visible prompts
+produces no visit. Deadline, visible clock, conditional and competing
+timers in that pool need review. To create these designs directly, run
+`ep skills show edsl-surveys --reference references/first-eligible-section.md`
+or `ep skills show edsl-surveys --reference references/shuffled-timer-slots.md`.
+
 ### Keep screening exits separate from deployment URLs
 
 An explicit redirect with an unsupported destination still ends the survey

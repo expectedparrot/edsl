@@ -448,6 +448,7 @@ class CountdownClock(TimingModel):
 class PageTimer(TimingModel):
     key: TimerKey
     page: QuestionPage | GroupPage
+    slot_question: TimingName | None = None
     metrics: list[TimingMetric] = Field(
         default_factory=lambda: list(PAGE_TIMING_METRICS)
     )
@@ -461,6 +462,12 @@ class PageTimer(TimingModel):
 
     @model_validator(mode="after")
     def valid_controls(self):
+        if self.slot_question and (
+            not isinstance(self.page, GroupPage) or self.page_submit_field
+            or self.min_seconds or self.auto_advance_seconds
+            or self.end_if_submit_before_seconds is not None or self.show_timer
+        ):
+            raise ValueError("A timer following a shuffled slot must be passive and grouped.")
         if len(set(self.metrics)) != len(self.metrics):
             raise ValueError("Each timing metric can be declared once.")
         if self.page_submit_field and "page_submit" not in self.metrics:
@@ -2056,6 +2063,32 @@ def _is_background_question(question: Any) -> bool:
     )
 
 
+def timer_slot_pages(slot, group, order, pages, reserved):
+    """Validate all possible bindings, including collisions after permutation.
+
+    Called by EDSL and Coopr before a draw exists. Each slot timer owns its
+    pool's pages exclusively. A visit on a skipped page records nothing.
+    """
+    pools = [
+        block["questions"] for block in (order or {}).get("blocks", [])
+        if block.get("fixed_page_slots") is True and block.get("method") == "permute"
+        and slot in block.get("questions", [])
+    ]
+    if len(pools) != 1 or slot not in pages.get(group, ()):
+        raise ValueError("A timer slot must belong to its declared group and one fixed-page shuffle.")
+    pool = pools[0]
+    targets = set()
+    for name in pool:
+        matches = [key for key, members in pages.items() if name in members]
+        if len(matches) != 1:
+            raise ValueError("Each possible timer slot must belong to one named group.")
+        targets.add(matches[0])
+    if targets & reserved:
+        raise ValueError("Another timer can land on the same shuffled page.")
+    reserved.update(targets)
+    return targets
+
+
 def _validate_page_timers(survey: Survey, schema: HumanizeSchema) -> None:
     settings = schema.survey
     if not settings or not settings.page_timers:
@@ -2063,6 +2096,10 @@ def _validate_page_timers(survey: Survey, schema: HumanizeSchema) -> None:
     grouped = settings.presentation == "group"
     questions = survey.question_names_to_questions()
     item_names = {item.name for item in survey.recombined_questions_and_instructions()}
+    reserved = {
+        t.page.group for t in settings.page_timers
+        if isinstance(t.page, GroupPage) and not t.slot_question
+    }
     for timer in settings.page_timers:
         if isinstance(timer.page, GroupPage):
             if not grouped or timer.page.group not in survey.question_groups:
@@ -2071,6 +2108,18 @@ def _validate_page_timers(survey: Survey, schema: HumanizeSchema) -> None:
                 )
             start, end = survey.question_groups[timer.page.group]
             members = survey.questions[start : end + 1]
+            if timer.slot_question:
+                pages = {
+                    key: survey.question_names[a:b+1]
+                    for key, (a, b) in survey.question_groups.items()
+                }
+                try:
+                    targets = timer_slot_pages(
+                        timer.slot_question, timer.page.group, survey.question_order, pages, reserved,
+                    )
+                except ValueError as exc:
+                    raise HumanizeSchemaValidationError(str(exc)) from exc
+                members = [questions[name] for key in targets for name in pages[key]]
         else:
             item = questions.get(timer.page.question)
             if grouped or not isinstance(item, QuestionBase):

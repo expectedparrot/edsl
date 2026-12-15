@@ -1878,6 +1878,19 @@ def _has_visit_pipe(survey, orders):
 def _randomization_guides(survey, allocations, *, field_shuffles=()):
     """Return runnable help commands for the design features we can identify."""
     guides = []
+    slot_names = {
+        name for pool in survey.question_order["blocks"] if pool.get("fixed_page_slots")
+        for name in pool["questions"]
+    }
+    if any(
+        q.question_name in slot_names and q.question_type == "survey_message"
+        and not q.question_text and any(
+            rule.current_q == index and rule.before_rule and rule.expression == "True"
+            for rule in _non_default_rules(survey)
+        )
+        for index, q in enumerate(survey.questions)
+    ):
+        guides.append(_guide_command("shuffled-timer-slots"))
     # A skip before the uniform draw screens the entire lottery. A page
     # skipped after assignment can only affect that page.
     screened = {
@@ -1930,7 +1943,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             guides.append(_guide_command("between-blocks"))
         if any(
             q.question_type == "compute" and "run.block_positions" in q.question_text
-            and "|min|last" in "".join(q.question_text.split())
+            and ("|min|last" in "".join(q.question_text.split())
+                 or q.question_name.startswith("qsf_eligible_position"))
             for q in survey.questions
         ):
             guides.append(_guide_command("first-eligible-section"))

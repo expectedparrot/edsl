@@ -438,6 +438,11 @@ def import_qsf_command(
                 "ep skills show edsl-shared-state --reference references/mixed-quotas.md"
             )
 
+    exposures = [
+        p for p in report.assignments if p.get("kind") == "first_eligible_display"
+    ]
+    if exposures:
+        summary["first_eligible_displays"] = exposures
     guides = _randomization_guides(
         report.survey, summary["allocations"], field_shuffles=summary["field_shuffles"]
     )
