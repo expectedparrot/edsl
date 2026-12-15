@@ -8,6 +8,10 @@ services, omit cost altogether.
 
 ## Build and save
 
+Save the survey and its Humanize settings together in an empty directory.
+Use `commute.json` as the Humanize schema when deploying. It makes the
+checklist and all three copies of the cost question optional.
+
 Give each section its own copy of the optional prompt. Before any section
 starts, choose the eligible service with the smallest planned position.
 A skipped section still has a position. Filter it out using the same
@@ -15,6 +19,8 @@ checklist used for the ratings. Position four is beyond all three services
 and supplies an empty result when none qualify.
 
 ```python
+import json
+from pathlib import Path
 from edsl import QuestionCheckBox, QuestionCompute, QuestionFreeText, Survey
 
 services = ["Bus", "Train", "Ferry"]
@@ -54,6 +60,14 @@ for service in services:
     survey.add_skip_rule(key, repr(service) + " not in ({{ used.answer }} or [])")
     survey.add_skip_rule(key + "_cost", "{{ first_service.answer }} != " + repr(service))
 survey.git.save("commute.ep", sync_coop=False)
+settings = {
+    "survey": {"presentation": "group"},
+    "questions": {
+        "used": {"optional": True},
+        **{key + "_cost": {"optional": True} for key in blocks},
+    },
+}
+Path("commute.json").write_text(json.dumps(settings))
 ```
 
 ## Rehearse all 48 paths
@@ -62,11 +76,16 @@ Reopen the package. Check each of the eight possible selections in all
 six orders. Leave every cost answer absent to catch accidental repeats.
 
 ```python
+import json
+from pathlib import Path
 from itertools import product
+from edsl.coop.coop_humanize_schema import validate_humanize_schema
 from edsl import Survey
 from edsl.surveys.question_plan import block_positions
 
 saved = Survey.git.load("commute.ep", sync_coop=False)
+settings = json.loads(Path("commute.json").read_text())
+validate_humanize_schema(saved, settings)
 orders = set()
 for seed in range(128):
     plan = saved.draw_question_plan(order_seed=seed)
