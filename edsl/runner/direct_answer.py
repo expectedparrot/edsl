@@ -232,6 +232,12 @@ class DirectAnswerRegistry:
                 from ..questions.question_matrix import visible_item_labels
 
                 question._item_labels = visible_item_labels(items, question.item_labels)
+        if question.question_type == "side_by_side" and question.item_labels:
+            from .question_resolution import resolve_table_labels
+
+            question._item_labels = resolve_table_labels(
+                question.item_labels, current_answers, entry.scenario
+            )
         return question
 
     async def _execute_functional(self, entry: DirectAnswerEntry) -> dict:

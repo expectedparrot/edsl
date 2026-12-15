@@ -23,8 +23,11 @@ def _is_template(value: Any) -> bool:
 
 def _has_piped_headings(data):
     return data.get("question_type") == "side_by_side" and any(
-        token in column["label"]
-        for column in data.get("question_columns", ())
+        token in text
+        for text in [
+            *(c["label"] for c in data.get("question_columns", ())),
+            *(data.get("item_labels") or {}).values(),
+        ]
         for token in ("{{", "{%", "{#")
     )
 
@@ -33,7 +36,7 @@ def _has_templates(data):
     return _has_piped_headings(data) or any(_is_template(value) for value in data.values())
 
 
-def resolve_table_headings(columns, answers, scenario):
+def _table_renderer(answers, scenario):
     """Render the display labels as text, preserving the column IDs and scales."""
     from ..questions.question_base_gen_mixin import TemplateRenderer
 
@@ -44,8 +47,18 @@ def resolve_table_headings(columns, answers, scenario):
         "scenario": {k: v for k, v in row.items() if not str(k).startswith("_")},
     }
     renderer = TemplateRenderer()
+    return lambda text: renderer.render_string(text, context)
+
+
+def resolve_table_labels(labels, answers, scenario):
+    render = _table_renderer(answers, scenario)
+    return {key: render(value) for key, value in labels.items()}
+
+
+def resolve_table_headings(columns, answers, scenario):
+    render = _table_renderer(answers, scenario)
     return [
-        {**column, "label": renderer.render_string(column["label"], context)}
+        {**column, "label": render(column["label"])}
         for column in columns
     ]
 
@@ -105,6 +118,10 @@ def resolve_question_data(
             )
 
     if _has_piped_headings(resolved):
+        if resolved.get("item_labels"):
+            resolved["item_labels"] = resolve_table_labels(
+                resolved["item_labels"], answer_dict, scenario
+            )
         resolved["question_columns"] = resolve_table_headings(
             resolved["question_columns"], answer_dict, scenario
         )

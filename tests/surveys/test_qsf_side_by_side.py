@@ -400,3 +400,118 @@ def test_direct_agent_receives_assigned_headings():
         progress_bar=False, stop_on_exceptions=True,
     )[0]
     assert result.answer["feedback"]["First"] == {"4": "Never", "9": "Always"}
+
+
+def conditional_table():
+    data, raw, col = table()
+    data["SurveyElements"][2]["Payload"][0]["BlockElements"][0].pop("SkipLogic")
+    raw["Choices"]["3"]["DisplayLogic"] = {
+        "Type": "BooleanExpression", "inPage": False,
+        "0": {"Type": "If", "0": {
+            "Type": "Expression", "LogicType": "Question", "QuestionID": "QID1",
+            "ChoiceLocator": "q://QID1/SelectableChoice/7", "Operator": "Selected",
+        }},
+    }
+    col["Validation"] = {"Settings": {"ForceResponse": "ON"}}
+    return data, raw
+
+
+def test_cli_lists_all_possible_table_keys(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    data, _ = conditional_table()
+    source = tmp_path / "input.qsf"
+    source.write_text(json.dumps(data))
+    result = CliRunner().invoke(app, ["surveys", "import-qsf", str(source),
+                                      "--output", str(tmp_path / "output.ep")])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["conditional_tables"] == {"feedback": ["row_6", "row_3"]}
+
+
+def test_submitted_rows_survive_reload_and_reject_hidden_cells():
+    data, raw = conditional_table()
+    report = import_qsf(data)
+    item = Survey.from_dict(report.survey.to_dict())["feedback"]
+    assert report.side_by_side["feedback"]["columns"]["4"]["rows"] == {"6": "row_6", "3": "row_3"}
+    both = item.render({"consent": {"answer": "Oui"}})
+    one = item.render({"consent": {"answer": "Non"}})
+    assert both.question_items == ["row_6", "row_3"]
+    assert one.item_labels == {"row_6": "Second"}
+    response = {"answer": {"row_6": {"4": "Never"}}}
+    one._validate_answer(response)
+    with pytest.raises(QuestionAnswerValidationError):
+        both._validate_answer(response)
+    with pytest.raises(QuestionAnswerValidationError):
+        one._validate_answer(both._simulate_answer())
+    with pytest.raises(QuestionAnswerValidationError):
+        item._validate_answer(response)
+    raw["Choices"]["3"]["DisplayLogic"]["inPage"] = True
+    assert not import_qsf(data).side_by_side
+
+
+def test_loop_table_keeps_source_columns_each_visit_and_exact_field():
+    data, raw, col = table()
+    block = data["SurveyElements"][2]["Payload"][0]
+    block["BlockElements"] = block["BlockElements"][-1:]
+    block["Options"] = {"Looping": "Static", "LoopingOptions": {
+        "Static": {"1": {"1": "Tea", "2": "Green"}, "2": {"1": "Juice", "2": "Apple"}},
+        "Randomization": "All",
+    }}
+    raw["Choices"]["6"]["Display"] = "${lm://Field/1}"
+    col["Answers"]["1"]["Display"] = "${lm://Field/2}"
+    raw["Choices"]["3"]["DisplayLogic"] = {
+        "Type": "BooleanExpression", "0": {"Type": "If", "0": {
+            "Type": "Expression", "LogicType": "EmbeddedField",
+            "LeftOperand": "guest", "Operator": "NotEmpty",
+        }},
+    }
+    report = import_qsf(data)
+    assert len(report.side_by_side) == 2
+    for name, mapping in report.side_by_side.items():
+        column = mapping["columns"]["4"]
+        assert column["qid"] == "QID2#4"
+        label, option = {"1": ("Tea", "Green"), "2": ("Juice", "Apple")}[column["loop_row"]]
+        item = report.survey[name]
+        assert item.question_columns[0]["options"] == ["Never", option]
+        assert item.render({"qsf_guest": {"answer": ""}}).item_labels == {"row_6": label}
+        assert item.render({"qsf_guest": {"answer": "yes"}}).question_items == ["row_6", "row_3"]
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_table_agent_sees_only_visible_labels_and_answers_by_key(direct):
+    import json
+    from edsl import Agent, Model, QuestionSideBySide, QuestionMultipleChoice
+
+    table = QuestionSideBySide(
+        question_name="rate", question_text="Rate this route",
+        question_items="{{ ['a'] if route.answer == 'Bus' else ['a', 'b'] }}",
+        item_labels={"a": "By {{ route.answer | verbatim }}", "b": "Private"},
+        question_columns=[dict(key="4", label="Used", kind="radio", options=["Yes", "No"])],
+    )
+    survey = Survey([QuestionMultipleChoice(question_name="route", question_text="Which route?",
+                                            question_options=["Bus", "Train"]), table])
+    answer = {"a": {"4": "Yes"}}
+    person = Agent()
+    prompts = []
+
+    def respond(user_prompt, system_prompt, files_list):
+        prompts.append(user_prompt)
+        return json.dumps("Bus" if "Which route?" in user_prompt else answer)
+
+    def reply(self, question, scenario):
+        if question.question_name == "route":
+            return "Bus"
+        assert question.item_labels == {"a": "By Bus"}
+        return answer
+
+    if direct:
+        person.add_direct_question_answering_method(reply)
+    result = survey.by(person).by(Model("test", func=respond)).run(
+        cache=False, disable_remote_inference=True, disable_remote_cache=True,
+        progress_bar=False, stop_on_exceptions=True,
+    )[0]
+    assert result.answer["rate"] == answer
+    if not direct:
+        assert "By Bus" in prompts[-1] and "Private" not in prompts[-1]

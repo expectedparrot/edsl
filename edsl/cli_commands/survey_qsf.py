@@ -527,6 +527,13 @@ def import_qsf_command(
     for key, bank in (("picture_tables", report), ("archived_picture_tables", report.archived_questions)):
         if bank is None:
             continue
+        conditional = {
+            name: list(bank.survey[name].item_labels) for name in bank.side_by_side
+            if bank.survey[name].question_type == "side_by_side"
+            and isinstance(bank.survey[name].question_items, str)
+        }
+        if conditional:
+            summary[key.replace("picture_tables", "conditional_tables")] = conditional
         dynamic_columns = {
             name: [c["key"] for c in bank.survey[name].question_columns if "{{" in c["label"]]
             for name in bank.side_by_side if bank.survey[name].question_type == "side_by_side"

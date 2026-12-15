@@ -766,6 +766,10 @@ def _known_prompt_fields(compiler, raw):
     for key, text in raw.items():
         if "${e://" not in str(text):
             continue
+        if raw.get("QuestionType") == "SBS" and key in ("Choices", "AdditionalQuestions"):
+            # The table parser verifies identical copies of all rows and
+            # checks each literal field against its guaranteed assignment.
+            continue
         if key not in LOOP_PROMPTS or not isinstance(text, str):
             return False
         matches = [m for m in PROMPT_FIELD.finditer(text) if m[1]]
@@ -969,7 +973,7 @@ def prepare_rows(compiler, block, prior_answers, prefix):
             raw = {k: v for k, v in raw.items() if k != "Language"}
         if (
             raw.get("QuestionType")
-            not in ("TE", "MC", "DB", "Timing", "Matrix", "Slider")
+            not in ("TE", "MC", "DB", "Timing", "Matrix", "Slider", "SBS")
             or re.search(
                 r"\$\{(?!q://|e://Field/|lm://(?:Field/|CurrentLoopNumber\}|TotalLoops\}))",
                 str(raw),
@@ -1105,6 +1109,17 @@ def prepare_rows(compiler, block, prior_answers, prefix):
                 ):
                     prior[qid] = raw["Choices"]
 
+                if raw.get("QuestionType") == "SBS":
+                    columns = payload.get("AdditionalQuestions")
+                    if not isinstance(columns, dict) or not columns or any(
+                        not isinstance(v, dict) or v.get("QuestionID") != f"{qid}#{k}"
+                        for k, v in columns.items()
+                    ):
+                        return None
+                    payload["AdditionalQuestions"] = {
+                        key: dict(col, QuestionID=f"{virtual}#{key}")
+                        for key, col in columns.items()
+                    }
                 row[qid] = {
                     **payload,
                     "QuestionID": virtual,

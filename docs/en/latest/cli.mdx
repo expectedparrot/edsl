@@ -1259,6 +1259,8 @@ Supply trusted nonblank text before running and test the missing-input
 stop. EDSL sends no request to the provider. The external dependency
 keeps the import in review under `--strict`.
 
+Inspect `data.conditional_tables` after `ep surveys import-qsf`. Each entry lists all possible row keys. Try each controlling choice and check the rows on the next page. Edit the choice and confirm hidden cells disappear from the draft. For a Loop & Merge table, use the visit's `loop_row` together with the original column ID to identify each answer. An empty optional contact field can hide a row. Check its spelling against the source before supplying it through a ScenarioList.
+
 For a side-by-side comparison, inspect `data.piped_table_headings` after import. Each entry lists the column keys whose labels depend on earlier embedded data. A balanced draw can swap two labels together. Test both orders, submit different ratings in adjacent columns and confirm the answers stay under their original keys. Missing assignments and headings that can coincide require review.
 
 For a QSF with undeclared contact fields, `ep surveys import-qsf` lists the exact scenario columns and corresponding reader questions in `data.contact_inputs`. Review the spelling and provide the values before deployment. Run `ep skills show edsl-surveys --reference references/contact-inputs.md` to build and check a survey using a contact list. For automatic quotas, `data.completion_quotas[].contact_inputs` lists the columns each counter reads. Check the source of each value before activating a quota that may refer to a deleted field. Run the command in `data.recipient_quota_guide` to rehearse an entry check.

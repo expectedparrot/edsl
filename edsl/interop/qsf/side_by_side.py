@@ -5,8 +5,57 @@ import re
 from ...questions import QuestionMatrix, QuestionSideBySide
 from ...surveys.qsf_parser import Choice, QSFParser
 from .choices import simple_order
+from .logic import boolean_expression
+from .matrix_entries import entry_visibility
 from .piping import pipe_field_labels
 from .questions import display, labels
+
+
+def table_visibility(compiler, q, raw, prior_choice):
+    """Compile complete row predicates and a matching all-hidden skip."""
+    choices = raw.get("Choices")
+    if not isinstance(choices, dict) or not any(
+        isinstance(c, dict) and c.get("DisplayLogic") for c in choices.values()
+    ):
+        return None
+    if any(not isinstance(k, str) or not k.isdigit() or not isinstance(v, dict)
+           for k, v in choices.items()):
+        return None
+    conditions, rules = entry_visibility(compiler, q, raw, prior_choice=prior_choice)
+    if not conditions:
+        # An optional external field can gate a row even in a static loop.
+        # Require an exact, immutable entry binding for the entire predicate.
+        def field(term):
+            key = term.get("LeftOperand")
+            if (
+                term.get("LogicType") != "EmbeddedField" or not isinstance(key, str)
+                or term.get("Type") != "Expression" or term.get("RightOperand") not in (None, "")
+                or term.get("Operator") not in ("Empty", "NotEmpty")
+                or key not in compiler.recipient_fields or key not in compiler.fields
+                or compiler.writer_spellings[key.casefold()] > 1
+            ):
+                return None
+            return compiler.condition_test(term, flow_branch=True)
+
+        for choice in q.choices:
+            logic = choices[choice.id].get("DisplayLogic")
+            if not logic:
+                continue
+            rule = boolean_expression(logic, field)
+            if not rule:
+                return None
+            rules[choice.id] = rule
+            conditions["row_" + choice.id] = re.sub(
+                r"\{\{ (\w+\.answer) \}\}", r"\1", rule
+            )
+            if any(mark in conditions["row_" + choice.id] for mark in ("{{", "}}", "{%", "{#")):
+                return None
+    if not conditions:
+        return None
+    empty = None
+    if len(conditions) == len(q.choices):
+        empty = "not (" + " or ".join(f"({r})" for r in rules.values()) + ")"
+    return conditions, empty
 
 
 def _static_axis(values, order):
@@ -145,7 +194,7 @@ def _column(q, raw, column_id, column, notes, row_ids, bound_heading):
         [
             header if bound_heading is None else "",
             *(v["Display"] for v in answers.values()),
-            *(c.text for c in q.choices),
+            *(re.sub(r"\{\{ \w+\.answer \| verbatim \}\}", "", c.text) for c in q.choices),
         ]
     )
     if (
@@ -197,7 +246,7 @@ def _column(q, raw, column_id, column, notes, row_ids, bound_heading):
     return definition, mapping
 
 
-def side_by_side_question(q, raw, name, notes, *, compiler=None):
+def side_by_side_question(q, raw, name, notes, *, compiler=None, row_conditions=None):
     columns = raw.get("AdditionalQuestions")
     if (
         raw.get("Selector") != "SBSMatrix"
@@ -252,6 +301,28 @@ def side_by_side_question(q, raw, name, notes, *, compiler=None):
         # Validate row and answer text as usual, without treating generated
         # references as authored templates. Only question_text carries files.
         q = replace(q, raw_text="\n".join(native))
+    # Every nested column must describe precisely the same source rows.
+    # ExclusiveAnswer on a statement is redundant for single-choice cells.
+    choices = raw.get("Choices")
+    if not isinstance(choices, dict) or any(c.get("Choices") != choices for c in columns.values()):
+        raise ValueError("Inconsistent side-by-side statements")
+    radio = all(
+        c.get("Selector") == "Likert" and c.get("SubSelector") in ("SingleAnswer", "DL")
+        for c in columns.values()
+    )
+    cleaned = {}
+    for key, row in choices.items():
+        if not isinstance(row, dict):
+            raise ValueError("Invalid table statement")
+        if any(token in display(row.get("Display", "")) for token in ("{{", "{%", "{#")):
+            raise ValueError("Authored templates in table rows require review")
+        cleaned[key] = dict(row)
+        if radio and row.get("ExclusiveAnswer") is True:
+            del cleaned[key]["ExclusiveAnswer"]
+        if row_conditions and "row_" + key in row_conditions:
+            cleaned[key].pop("DisplayLogic")
+    raw = dict(raw, Choices=cleaned)
+    columns = {key: dict(c, Choices=cleaned) for key, c in columns.items()}
     row_ids = _static_axis(raw["Choices"], raw.get("ChoiceOrder"))
     headings = _bound_headings(columns, compiler)
     definitions, mappings = zip(
@@ -262,7 +333,20 @@ def side_by_side_question(q, raw, name, notes, *, compiler=None):
     )
     first = definitions[0]
     rows = list(mappings[0]["rows"].values())
-    if not media and not headings and len(columns) == 1 and first["kind"] in ("radio", "dropdown"):
+    item_labels = None
+    if row_conditions or any("{{" in text for text in rows):
+        keys = ["row_" + key for key in row_ids]
+        item_labels = dict(zip(keys, rows, strict=True))
+        for mapping in mappings:
+            mapping["rows"] = dict(zip(row_ids, keys, strict=True))
+        rows = keys
+        if row_conditions:
+            entries = [
+                f"{key!r} if {row_conditions[key]} else none" if key in row_conditions else repr(key)
+                for key in keys
+            ]
+            rows = "{{ [" + ", ".join(entries) + "] | reject('none') | list }}"
+    if not item_labels and not media and not headings and len(columns) == 1 and first["kind"] in ("radio", "dropdown"):
         if first["kind"] == "dropdown":
             notes.append("Dropdown matrix rendered as a single-choice grid")
         prompt = "\n".join(filter(None, (display(q.raw_text), first["label"])))
@@ -279,6 +363,7 @@ def side_by_side_question(q, raw, name, notes, *, compiler=None):
         question_text=q.raw_text if media else display(q.raw_text) or "Complete the table.",
         question_items=rows,
         question_columns=list(definitions),
+        item_labels=item_labels,
         randomize_items=shuffled,
     )
     if media:

@@ -2281,6 +2281,10 @@ same file references with their column keys. The respondent still answers
 by row and column. Check the archived ScenarioList separately. Missing files,
 picture headings with dynamic captions and pictures in answer options require review.
 
+Inspect `data.conditional_tables` after `ep surveys import-qsf`. Each entry lists all possible row keys. Try each controlling choice and check the rows on the next page. Edit the choice and confirm hidden cells disappear from the draft. For a Loop & Merge table, use the visit's `loop_row` together with the original column ID to identify each answer. An empty optional contact field can hide a row. Check its spelling against the source before supplying it through a ScenarioList.
+
+To build a comparison from a brief, give `QuestionSideBySide` stable keys and separate display labels. For example, set `item_labels={"a": "Outbound", "b": "Return"}` and `question_items="{{ ['a', 'b'] if trip.answer == 'Round trip' else ['a'] }}"`. Ask `trip` on an earlier page. If every row can be hidden, add a skip rule for that case. With a column keyed `used`, a one-way answer looks like `{"a": {"used": "Yes"}}`. A full shuffle moves each visible row across all columns together.
+
 For a side-by-side comparison, inspect `data.piped_table_headings` after import. Each entry lists the column keys whose labels depend on earlier embedded data. A balanced draw can swap two labels together. Test both orders, submit different ratings in adjacent columns and confirm the answers stay under their original keys. Missing assignments and headings that can coincide require review.
 
 ### Blank embedded-data editor rows

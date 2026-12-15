@@ -125,9 +125,8 @@ def entry_visibility(compiler, q, raw, *, prior_choice=None):
     """Use the same submitted selection for row visibility and page skips."""
     rows = {}
     rules = {}
-    if raw.get("Selector") != "Likert" or raw.get("SubSelector") not in (
-        "DL",
-        "SingleAnswer",
+    if q.type != "side_by_side" and (
+        raw.get("Selector") != "Likert" or raw.get("SubSelector") not in ("DL", "SingleAnswer")
     ):
         return rows, rules
 
@@ -147,7 +146,8 @@ def entry_visibility(compiler, q, raw, *, prior_choice=None):
             not source
             or len(source[1]) != 1
             or compiler.question_placements[qid] != 1
-            or source[1][0].question_type not in ("checkbox", "multiple_choice")
+            or (source[1][0].question_type not in ("checkbox", "multiple_choice")
+                and not (q.type == "side_by_side" and source[1][0].question_type == "multiple_choice_with_other"))
             or test.get("LogicType") != "Question"
             or test.get("Operator") not in operators
             or not isinstance(locator, str)

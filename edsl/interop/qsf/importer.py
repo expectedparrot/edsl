@@ -114,7 +114,7 @@ from .conditional_math import (
     compile_calculations, formula, grouped_row_count, integer_totals, score_percentages,
 )
 from .scoring import arithmetic_field, integer_score_condition, score_expression, score_prompt, scored_visits, shuffled_quizzes, visit_scores
-from .side_by_side import side_by_side_question
+from .side_by_side import side_by_side_question, table_visibility
 from .skips import (
     after_jump_guards,
     matrix_cell,
@@ -1573,6 +1573,11 @@ class _Compiler:
             if record["qid"] in self.loop_aliases:
                 qid, row_id, tag = self.loop_aliases[record["qid"]]
                 record.update(qid=qid, loop_row=row_id, export_tag=tag)
+                for name in record.get("edsl_names", []):
+                    table = self.side_by_side.get(name)
+                    if table:
+                        for column in table.get("columns", {"single": table}).values():
+                            column.update(qid=f"{qid}#{column['column_id']}", loop_row=row_id)
                 if "timer" in record:
                     source = record["timer"]["source"]
                     source.update(qid=qid, export_tag=tag)
@@ -6109,6 +6114,10 @@ class _Compiler:
         conditions = []
         for qid, count in self.question_placements.items():
             raw = self.raw.get(qid, {})
+            if count and raw.get("QuestionType") == "SBS" and isinstance(raw.get("Choices"), dict):
+                conditions.extend(
+                    row.get("DisplayLogic") for row in raw["Choices"].values() if isinstance(row, dict)
+                )
             logic = raw.get("DisplayLogic")
             if (
                 count and isinstance(logic, dict)
@@ -8531,6 +8540,26 @@ class _Compiler:
                     submitted or not any(source in page_answers for source in matrix_rows)
                 ) else None,
             ) or (None, None)
+            if q.type == "side_by_side" and fixed_within_block and not (subset or reactive or display_unknown):
+                controllers = set()
+
+                def table_source(source):
+                    if (
+                        source in rows and source in fixed_guards and not fixed_guards[source]
+                        and source not in eligibility and self.question_placements[source] == 1
+                        and self.raw[source].get("QuestionType") == "MC"
+                        and not any(self.raw[source].get(k) for k in (
+                            "DisplayLogic", "InPageDisplayLogic", "DynamicChoices", "ChoiceDisplayLogic", "SkipLogic",
+                        ))
+                    ):
+                        controllers.add(source)
+                        return rows[source]
+                    return prior_matrix_choice(source)
+
+                result = table_visibility(self, q, raw, table_source)
+                if result:
+                    row_conditions, empty = result
+                    submitted = submitted or bool(controllers & page_answers)
             matrix_carry = slider_conditions = None
             if (
                 ordered_page and row_block is None and not subset and not reactive
@@ -9384,7 +9413,7 @@ class _Compiler:
                     "ChoiceOrder": [c.id for c in choices],
                 }
                 self.carried_sliders[q.id] = inherited
-        if row_conditions:
+        if row_conditions and q.type != "side_by_side":
             # Display conditions are now represented on question_items. Let
             # ordinary row-order handling operate on the remaining settings.
             raw = {**raw, "Choices": {
@@ -9672,8 +9701,8 @@ class _Compiler:
             content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
         if (
             self.fields and "${e://Field/" in content
-            and raw.get("QuestionType") in ("MC", "Matrix")
-            and q.type in ("single_choice", "multi_choice", "matrix_single")
+            and raw.get("QuestionType") in ("MC", "Matrix", "SBS")
+            and q.type in ("single_choice", "multi_choice", "matrix_single", "side_by_side")
             and q.id not in self.choice_logic_targets
             and not any(raw.get(k) for k in (
                 "DefaultChoices", "ChoiceDisplayLogic", "DynamicChoices",
@@ -9933,7 +9962,7 @@ class _Compiler:
                 items = convert_item(q, raw, name, notes)
                 self.matrix_settings[name] = settings
             elif q.type == "side_by_side":
-                item, mapping = side_by_side_question(q, raw, name, notes, compiler=self)
+                item, mapping = side_by_side_question(q, raw, name, notes, compiler=self, row_conditions=row_conditions)
                 self.side_by_side[name] = mapping
                 items = [item]
             else:
