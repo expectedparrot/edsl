@@ -652,6 +652,23 @@ when exporting. Check that each timed display appears on its intended
 page. This mapping covers standalone displays. Other question types and
 individual model providers can have narrower format support.
 
+A graphic caption can itself contain images. Supply every inline picture by
+Qualtrics library ID or exact source URL. For example, use
+`--graphic IM_detail detail.png --graphic IM_map@2 map.png` when a detail
+appears before a versioned map. EDSL reads the local files. Keep each
+`img` node in `prompt_content` bound to its scenario field. Use
+`show_prompt_image` only for a separate image after the caption. Check
+that each picture appears once per authored occurrence, in order, with its
+alternative text and dimensions. Simple captions can also show a previously
+computed number, such as a participant ID above a QR code. Keep that answer
+reference in the native message so the respondent sees the assigned value.
+
+For unused or deleted graphics, inspect `archived_questions.questions[].graphic_source`
+before restoring a message. The archive keeps the original caption settings
+and any secondary file ID. A secondary file ID is a reference only. Confirm
+its purpose and the intended caption visibility before putting the item on
+a live page. Ambiguous live settings still require review.
+
 ### Row images
 
 Supply a raster `FileStore` for each image in `graphics`. An exact source

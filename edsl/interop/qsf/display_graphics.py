@@ -9,14 +9,83 @@ from .prompt_content import styled_prompt
 from .questions import _static_message_content, display, static_message_text
 
 
+def _raster(key, image):
+    if not isinstance(image, FileStore) or image.mime_type not in (
+        "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp",
+    ) or not image.base64_string:
+        raise ValueError(f"Supply a raster FileStore for graphic {key[0]!r}")
+    return image
+
+
+def _reference(field, alt):
+    alt = re.sub(r"([\\\[\]])", r"\\\1", " ".join(alt.split()))
+    return "![" + alt + "]({{ scenario." + field + " }})"
+
+
+def _formatted(text, name, graphics, fields, used):
+    from .group_rank import _picture_attributes
+    from .loops import graphic_from_url
+
+    references = []
+
+    def picture(attrs, tag):
+        spec = _picture_attributes(attrs)
+        key, image = graphic_from_url(graphics, attrs["src"])
+        field = bind_graphic(key, _raster(key, image), fields, used)
+        references.append((tag, _reference(field, spec.get("alt", ""))))
+        return {"field": field, **spec}
+
+    nodes, rules = styled_prompt(text, name, image=picture, graphic=True)
+    if any(mark in display(text) for mark in ("${", "{{", "{%", "{#")):
+        raise ValueError("Graphic caption contains a dynamic expression")
+    for tag, reference in references:
+        text = text.replace(tag, reference, 1)
+    return display(text), nodes, rules, bool(references)
+
+
+def _numeric_caption(text, numbers):
+    """Protect generated answer references from literal Markdown escaping."""
+    from .piping import PROMPT_FIELD
+    from .static_messages import markdown_passage
+
+    tokens = {}
+
+    def mask(match):
+        if not match[1] or match[0] not in numbers:
+            return match[0]
+        token = f"QsfCaptionNumber{len(tokens)}End"
+        if token in unescape(text):
+            raise ValueError("Ambiguous numeric caption")
+        tokens[token] = "{{ " + numbers[match[0]] + ".answer }}"
+        return token
+
+    masked = PROMPT_FIELD.sub(mask, text)
+    if not tokens or any(mark in unescape(masked) for mark in ("${", "{{", "{%", "{#")):
+        raise ValueError("Unresolved expression in graphic caption")
+    caption = markdown_passage(masked)
+    if caption is None or any(caption.count(token) != 1 for token in tokens):
+        raise ValueError("Numeric graphic caption requires simple inline formatting")
+    for token, reference in tokens.items():
+        caption = caption.replace(token, reference)
+    return caption
+
+
 def graphic_message(
-    raw, name, graphics, fields, used, css, *, archived=False, prompts=None, graphic_captions=None,
+    raw, name, graphics, fields, used, css, *, archived=False, prompts=None, graphic_captions=None, numbers=None,
 ):
     """Build the display-only message and bind its raster under a reusable field."""
     config = raw.get("Configuration") or {}
     visibility = raw.get("DataVisibility") or {}
+    graphic = raw.get("Graphics")
+    selector = raw.get("SubSelector")
+    text = raw.get("QuestionText") or ""
+    # An archived template has no respondent visibility to infer. Preserve
+    # its text and its graphic together, retaining settings in graphic_source.
+    if archived and graphic and selector is None and display(text):
+        selector = "WTXB"
+    template = archived and bool(graphic) and not raw.get("Choices")
     if (
-        raw.get("SubSelector") not in ("WTXB", "WOTXB")
+        selector not in ("WTXB", "WOTXB")
         or not isinstance(config, dict)
         or not isinstance(visibility, dict)
         or config.keys() - {"QuestionDescriptionOption", "IncludeDescription", "NumColumns"}
@@ -28,20 +97,24 @@ def graphic_message(
         or config.get("IncludeDescription") not in (None, "ON", "OFF")
         or raw.get("Language")
         or raw.get("QuestionJS")
-        or raw.get("Files")
+        or (raw.get("Files") and not (
+            template and isinstance(raw["Files"], str)
+            and re.fullmatch(r"F_[A-Za-z0-9]+", raw["Files"])
+        ))
         or any(visibility.values())
     ):
         raise ValueError("Graphic layout, file or visibility settings require review")
-    graphic = raw.get("Graphics")
+    inline = selector == "WTXB" and bool(re.search(r"<img\b", text, re.I))
+    if inline and (raw.get("Choices") or raw.get("ChoiceOrder")):
+        raise ValueError("Unexpected choices for a graphic caption")
     # Unused graphic templates can have an authored text box without ever
     # having an image. Keep its exact caption in the separate question bank.
     # A live graphic or any evidence of a file still requires the real asset.
     if (
-        archived and raw["SubSelector"] == "WTXB" and not graphic
+        archived and selector == "WTXB" and not graphic and not inline
         and not raw.get("Choices") and not raw.get("DisplayLogic")
         and "GraphicVersion" not in raw and _static_message_content(raw, allow_styled=True)
     ):
-        text = raw.get("QuestionText") or ""
         caption = display(text)
         if not caption or any(token in caption for token in ("${", "{{", "{%", "{#")):
             raise ValueError("Archived graphic needs a static caption or an image")
@@ -55,44 +128,56 @@ def graphic_message(
     # An unconfigured graphic-only element still occupies a survey position.
     # Qualtrics stores editor text even when the respondent text box is disabled.
     if (
-        raw["SubSelector"] == "WOTXB"
+        selector == "WOTXB"
         and not any(raw.get(k) for k in ("Graphics", "GraphicsDescription", "FilesDescription"))
         and (raw.get("QuestionText") or "").strip() in ("", "&nbsp;", "Click to write the question text")
     ):
         return SurveyMessage(question_name=name, question_text="\u00a0")
-    if not isinstance(graphic, str) or not re.fullmatch(r"IM_[A-Za-z0-9]+", graphic):
+    # Only a self-contained image caption can stand on its own without
+    # a trailing library graphic. Never substitute it for a missing file.
+    if not graphic and not (
+        inline and "GraphicVersion" not in raw and not raw.get("GraphicsDescription")
+        and not raw.get("FilesDescription") and not raw.get("Files")
+    ):
         raise ValueError("A graphic display needs its source library image ID")
-    key = (graphic, str(raw.get("GraphicVersion", "")))
-    image = graphics.get(key, graphics.get(graphic))
-    if not isinstance(image, FileStore) or image.mime_type not in (
-        "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp",
-    ) or not image.base64_string:
-        raise ValueError(f"Supply a raster FileStore for graphic {graphic!r}")
-    text = raw.get("QuestionText") or ""
+    if graphic:
+        if not isinstance(graphic, str) or not re.fullmatch(r"IM_[A-Za-z0-9]+", graphic):
+            raise ValueError("Invalid graphic library image ID")
+        key = graphic, str(raw.get("GraphicVersion", ""))
+        image = _raster(key, graphics.get(key, graphics.get(graphic)))
     alt = unescape(raw.get("GraphicsDescription") or "")
-    if any(mark in v for v in (alt, text) for mark in ("${", "{{", "{%", "{#")):
+    values = (alt,) if numbers and selector == "WTXB" else (alt, unescape(text))
+    if any(mark in v for v in values for mark in ("${", "{{", "{%", "{#")):
         raise ValueError("Graphic text contains a dynamic expression")
+    # Bind atomically so a later invalid image cannot leak a scenario field.
+    pending, reserved = fields.copy(), used.copy()
     caption = ""
-    if raw["SubSelector"] == "WTXB" and display(text):
-        if config.get("IncludeDescription") == "OFF":
+    nodes = None
+    if selector == "WTXB" and display(text):
+        if config.get("IncludeDescription") == "OFF" and not template:
             raise ValueError("Graphic with text has an ambiguous description setting")
-        caption = static_message_text(raw, display(text), name, css)
+        if numbers:
+            caption = _numeric_caption(text, numbers)
+        else:
+            caption = None if inline else static_message_text(raw, display(text), name, css)
         if caption is None:
             if prompts is None or graphic_captions is None:
                 raise ValueError("Graphic caption requires layout translation")
-            nodes, rules = styled_prompt(text, name)
-            caption = display(text)
-            if any(mark in caption for mark in ("${", "{{", "{%", "{#")):
-                raise ValueError("Graphic caption contains a dynamic expression")
-            prompts[name] = nodes
-            css[name] = rules
+            caption, nodes, rules, has_images = _formatted(text, name, graphics, pending, reserved)
+            if inline and not has_images:
+                raise ValueError("Missing inline graphic")
+    parts = [caption] if caption else []
+    if graphic:
+        parts.append(_reference(bind_graphic(key, image, pending, reserved), alt))
+    message = SurveyMessage(question_name=name, question_text="\n\n".join(parts))
+    fields.update(pending)
+    used.update(reserved)
+    if nodes:
+        prompts[name] = nodes
+        css[name] = rules
+        if graphic:
             graphic_captions.add(name)
-    field = bind_graphic(key, image, fields, used)
-    alt = re.sub(r"([\\\[\]])", r"\\\1", " ".join(alt.split()))
-    prompt = "![" + alt + "]({{ scenario." + field + " }})"
-    if caption:
-        prompt = caption + "\n\n" + prompt
-    return SurveyMessage(question_name=name, question_text=prompt)
+    return message
 
 
 def bind_graphic(key, image, fields, used):

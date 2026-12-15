@@ -68,7 +68,7 @@ class _PromptParser(HTMLParser):
                     val = " ".join(val.split())
                     if prop in self.office_hints:
                         continue
-                    if prop in {"color", "background-color"}:
+                    if prop in {"color", "background-color", "caret-color"}:
                         rgb = re.fullmatch(
                             r"rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)",
                             val,
@@ -116,6 +116,10 @@ class _CaptionParser(_PromptParser):
     sizes = ("x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large")
 
     def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, self.presentation(tag, attrs))
+
+    @classmethod
+    def presentation(cls, tag, attrs):
         hints, remaining = [], []
         for key, value in attrs:
             if key == "id" and re.fullmatch(
@@ -128,7 +132,7 @@ class _CaptionParser(_PromptParser):
             ):
                 hints.append(("style", f"text-align: {value.lower()}"))
             elif tag == "font" and key == "size" and re.fullmatch("[1-7]", value or ""):
-                hints.append(("style", f"font-size: {self.sizes[int(value) - 1]}"))
+                hints.append(("style", f"font-size: {cls.sizes[int(value) - 1]}"))
             elif tag == "font" and key == "color" and re.fullmatch(
                 r"#[0-9a-fA-F]{6}", value or ""
             ):
@@ -136,7 +140,7 @@ class _CaptionParser(_PromptParser):
             else:
                 remaining.append((key, value))
         # HTML presentation hints have lower priority than inline CSS.
-        super().handle_starttag(tag, hints + remaining)
+        return hints + remaining
 
     def handle_endtag(self, tag):
         # A stray closer in a scale label cannot close a previous label. Never
@@ -161,6 +165,8 @@ class _CardPromptParser(_PromptParser):
         if tag == "img":
             if len(attrs) != len(dict(attrs)):
                 raise ValueError("Duplicate image attributes")
+            if self.image is None:
+                raise ValueError("Missing picture bindings")
             self.append({"tag": "img", **self.image(dict(attrs), self.get_starttag_text())})
             return
         if tag == "li" and (not self.parents or self.parents[-1][0] != "ul"):
@@ -186,10 +192,36 @@ class _CardPromptParser(_PromptParser):
             super().handle_startendtag(tag, attrs)
 
 
-def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=None, styles=None, image=None):
+class _GraphicPromptParser(_CardPromptParser):
+    """Graphic captions can combine editor formatting, lists and pictures."""
+
+    properties = _CardPromptParser.properties | {"vertical-align", "margin-left"}
+    office_hints = _PromptParser.office_hints | {
+        "mso-bidi-font-size", "mso-bidi-font-family", "mso-bidi-theme-font", "mso-font-kerning",
+    }
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "img":
+            attrs = _CaptionParser.presentation(tag, attrs)
+            attrs = [(k, v) for k, v in attrs if (k, v) != ("style", "")]
+            for key, value in attrs:
+                if key != "style" or not value:
+                    continue
+                for declaration in value.split(";"):
+                    prop, _, val = declaration.partition(":")
+                    if prop.strip().lower() == "margin-left" and not re.fullmatch(r"\d{1,3}px", val.strip()):
+                        raise ValueError("Unsupported caption indent")
+                    if prop.strip().lower() == "vertical-align" and val.strip() != "baseline":
+                        raise ValueError("Unsupported caption alignment")
+        super().handle_starttag(tag, attrs)
+
+
+def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=None, styles=None, image=None, graphic=False):
     if any(mark in text for mark in ("${", "{{", "{%", "{#")):
         raise ValueError("Dynamic prompt content requires review")
-    if image is not None:
+    if graphic:
+        parser = _GraphicPromptParser(image)
+    elif image is not None:
         parser = _CardPromptParser(image)
     elif caption_index is None:
         parser = _PromptParser()
@@ -201,7 +233,7 @@ def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=
         parser.styles = styles
     parser.feed(text)
     parser.close()
-    if image is not None and parser.parents:
+    if (image is not None or graphic) and parser.parents:
         raise ValueError("Unclosed card content")
     root = f'.edsl-survey-item[data-question-name="{name}"] {container}'
     rules = [root + " { white-space: normal; }"]

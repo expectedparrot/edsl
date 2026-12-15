@@ -686,6 +686,23 @@ schema pairs `prompt_content` with `show_prompt_image=True`. Check that the
 caption appears once above the correct image, including after a refresh.
 The native message retains plain text and the scenario image reference.
 
+A graphic caption can itself contain images. Supply every inline picture by
+Qualtrics library ID or exact source URL. For example, use
+`--graphic IM_detail detail.png --graphic IM_map@2 map.png` when a detail
+appears before a versioned map. EDSL reads the local files. Keep each
+`img` node in `prompt_content` bound to its scenario field. Use
+`show_prompt_image` only for a separate image after the caption. Check
+that each picture appears once per authored occurrence, in order, with its
+alternative text and dimensions. Simple captions can also show a previously
+computed number, such as a participant ID above a QR code. Keep that answer
+reference in the native message so the respondent sees the assigned value.
+
+For unused or deleted graphics, inspect `archived_questions.questions[].graphic_source`
+before restoring a message. The archive keeps the original caption settings
+and any secondary file ID. A secondary file ID is a reference only. Confirm
+its purpose and the intended caption visibility before putting the item on
+a live page. Ambiguous live settings still require review.
+
 An unused graphic template can have a text box (`GRB` with `WTXB`) and no image reference. The archive keeps that caption as a `SurveyMessage`, including editor placeholder text. Check its source location and any Humanize styling before reusing it. A configured graphic still needs the source file. This archive rule never turns a live image into a text-only question.
 
 A leading randomizer that assigns embedded fields can select a scenario

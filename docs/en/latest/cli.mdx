@@ -565,6 +565,11 @@ ep surveys import-qsf study.qsf --output balanced.ep --allocation-scope study-1 
 ep surveys import-qsf study.qsf --graphic IM_boxes@2 boxes.bmp --output boxes.ep
 ```
 
+Repeat `--graphic` for pictures inside a caption and for the separate graphic
+that follows it. Supply a local file for each library ID or exact image URL.
+For archived graphics, review `graphic_source` in the question mapping for
+original display flags and file references before reusing the message.
+
 The command accepts a local file or HTTP(S) QSF URL, and saves a Survey plus a
 JSON report containing source mappings, recodes, and conversion diagnostics.
 The receipt exposes `requires_review`; unresolved features produce a warning.

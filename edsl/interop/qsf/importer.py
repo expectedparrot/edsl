@@ -1731,6 +1731,15 @@ class _Compiler:
                     **self.numeric_row_mapping(question, items),
                 }
             )
+            if items and kind == "DB" and raw.get("Selector") == "GRB":
+                # Keep editor-only file references and display flags separate
+                # from the reusable message. They have no live page here.
+                self.crosswalk[-1]["graphic_source"] = {
+                    key: raw[key] for key in (
+                        "SubSelector", "Configuration", "Graphics", "GraphicVersion",
+                        "GraphicsDescription", "Files", "FilesDescription", "QuestionText",
+                    ) if key in raw
+                }
         bank = survey_class(self.items, questions_to_randomize=self.shuffled_questions, options_to_pin=self.pinned_options)
         if self.reversed_scales:
             bank.randomize_scale_direction(*self.reversed_scales, consistent=bool(self.shared_reversals))
@@ -8911,6 +8920,7 @@ class _Compiler:
                 q = replace(q, raw_text=sheet.text)
                 treatment_css.extend(sheet.css)
                 content = " ".join([sheet.text] + [str(c.text) for c in q.choices + q.scale])
+        caption_numbers = {}
         if self.fields and "${e://Field/" in q.raw_text:
 
             def render_field(match):
@@ -8923,6 +8933,8 @@ class _Compiler:
                     treatment_css.extend(prompt.css)
                     return prompt.text
                 if field in self.positioned_fields:
+                    if self.numeric_fields.get(field) == self.positioned_fields[field]:
+                        caption_numbers[match[0]] = self.positioned_fields[field]
                     suffix = " | verbatim" if (
                         field in self.piped_text_fields or field in self.recipient_fields
                     ) else ""
@@ -9023,6 +9035,7 @@ class _Compiler:
                     raw, name, self.graphics, self.graphic_fields, self.scenario_field_names,
                     self.message_css, archived=archived, prompts=self.message_prompts,
                     graphic_captions=self.graphic_captions,
+                    numbers=caption_numbers if not archived else None,
                 )]
                 self.names.update(field for field, _ in self.graphic_fields.values())
             elif raw.get("QuestionType") == "HotSpot":

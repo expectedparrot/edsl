@@ -146,3 +146,95 @@ def test_formatted_caption_keeps_scenario_image_and_humanize_content(tmp_path):
         result = import_qsf(data, graphics=files)
         assert result.questions[-1]["edsl_names"] == []
         assert result.scenario_list is None
+
+
+@pytest.fixture
+def rasters(tmp_path):
+    from PIL import Image
+
+    files = {}
+    for key, color in [(("IM_abc", "2"), "red"), (("IM_detail", ""), "blue")]:
+        path = tmp_path / (color + ".png")
+        Image.new("RGB", (3, 2), color).save(path)
+        files[key] = FileStore(str(path))
+    return files
+
+
+DETAIL = '<img src="https://study.qualtrics.com/CP/Graphic.php?IM=IM_detail" alt="Detail" width="30" style="width: 30px; height: 20px;" />'
+
+
+@pytest.mark.parametrize("trailing", [False, True])
+def test_inline_pictures_keep_order_dimensions_and_distinct_files(rasters, trailing):
+    from edsl import Survey
+    from edsl.coop.coop_humanize_schema import SurveyMessageHumanizeSchema
+
+    data = graphic_source()
+    q = data["SurveyElements"][0]["Payload"]
+    q["QuestionText"] = '<ul><li>Look ' + DETAIL + '</li></ul><font color="#008000">Then</font>' + DETAIL
+    if not trailing:
+        del q["Graphics"], q["GraphicVersion"], q["GraphicsDescription"]
+    result = import_qsf(data, graphics=rasters)
+    message = Survey.from_dict(result.survey.to_dict())["feedback"]
+    detail = "![Detail]({{ scenario.qsf_graphic_IM_detail }})"
+    assert message.question_text == "Look " + detail + "\nThen" + detail + (
+        "\n\n" + r"![Map \[A\]]({{ scenario.qsf_graphic_IM_abc_2 }})" if trailing else ""
+    )
+    options = SurveyMessageHumanizeSchema(**result.humanize_schema["questions"]["feedback"])
+    assert bool(options.show_prompt_image) == trailing
+    first = options.prompt_content[0].children[0].children[1]
+    assert first == options.prompt_content[-1]
+    assert (first.alt, first.width, first.height) == ("Detail", 30, 20)
+    row = result.scenario_list[0]
+    assert row[first.field].base64_string == rasters["IM_detail", ""].base64_string
+    assert ("qsf_graphic_IM_abc_2" in row) == trailing
+    assert "color: #008000" in result.humanize_schema["survey"]["custom_css"]
+
+
+def test_invalid_inline_picture_leaves_no_partial_bindings(rasters):
+    data = graphic_source()
+    q = data["SurveyElements"][0]["Payload"]
+    for suffix in [
+        DETAIL.replace("IM_detail", "IM_missing"), DETAIL.replace("30px", "10px"),
+        DETAIL.replace("width=", 'onload="bad()" width='), '<a href="#">Go</a>',
+        '<span style="margin-left: -90px">X</span>', '<li>Orphan</li>',
+    ]:
+        q["QuestionText"] = DETAIL + suffix
+        result = import_qsf(data, graphics=rasters)
+        assert not result.questions[-1]["edsl_names"]
+        assert not result.message_prompts and result.scenario_list is None
+
+
+def test_legacy_graphic_flags_and_file_reference_survive_only_in_archive(rasters):
+    for flags in [
+        {"SubSelector": None},
+        {"Configuration": {"IncludeDescription": "OFF"}},
+        {"Files": "F_item", "FilesDescription": "Original"},
+    ]:
+        data = graphic_source()
+        source = data["SurveyElements"][0]["Payload"]
+        source.update(flags)
+        assert not import_qsf(data, graphics=rasters).questions[-1]["edsl_names"]
+        saved = archived_caption(**dict(source, QuestionID="QID3", DataExportTag="saved"))
+        result = import_qsf(saved, graphics=rasters, include_archived_questions=True)
+        bank = result.archived_questions
+        assert bank.survey["saved"].question_text.startswith("Look below.\n\n![Map")
+        assert bank.questions[0]["graphic_source"].items() >= flags.items()
+        assert result.scenario_list is None
+        assert not import_qsf(saved, include_archived_questions=True).archived_questions.questions[0]["edsl_names"]
+
+
+def test_graphic_caption_pipes_a_prior_numeric_draw_without_raw_templates(rasters):
+    from test_qsf_random_integer_fields import with_fields
+
+    data = with_fields("${rand://int/1000:9999}")
+    data["SurveyElements"][-1]["Payload"]["Flow"][0]["EmbeddedData"][0]["Field"] = "My code"
+    data["SurveyElements"][0] = graphic_source()["SurveyElements"][0]
+    q = data["SurveyElements"][0]["Payload"]
+    q["QuestionText"] = "<strong>ID: ${e://Field/My%20code}</strong>"
+    result = import_qsf(data, graphics=rasters)
+    name = next(item["question"] for item in result.assignments if item["kind"] == "random_integer")
+    assert result.survey["feedback"].question_text.startswith(r"**ID\: {{ " + name + ".answer }}**\n\n![Map")
+    assert "feedback" not in result.message_prompts
+    for suffix in ["{{ other.answer }}", "${e://Field/missing}", "<img src='x'>"]:
+        q["QuestionText"] = "${e://Field/My%20code}" + suffix
+        assert not import_qsf(data, graphics=rasters).questions[-1]["edsl_names"]
