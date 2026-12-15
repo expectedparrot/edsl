@@ -1015,3 +1015,23 @@ def test_selected_shuffles_link_to_last_page_guide(tmp_path):
     assert shown.exit_code == 0, shown.output
     for data in (reply["data"], json.loads(shown.output)["data"]):
         assert "ep skills show edsl-surveys --reference references/last-eligible-page.md" in data["randomization_guides"]
+
+
+@pytest.mark.parametrize("balanced", [False, True])
+def test_conditional_arm_guide_survives_qsf_reopening(tmp_path, balanced):
+    from tests.surveys.test_qsf_nested_permutations import nested, randomizer
+
+    data, _ = nested()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    draw = flow[1]["Flow"][0]
+    control = dict(flow[2], FlowID="FL_control")
+    flow[1:] = [randomizer([draw, control], "FL_sample", SubSet=1, EvenPresentation=balanced)]
+    path = tmp_path / "arms.qsf"
+    path.write_text(json.dumps(data))
+    dest = tmp_path / "arms.ep"
+    result, reply = invoke(path, dest, "--allocation-scope", "example", "--strict")
+    assert result.exit_code == 0, result.output
+    shown = CliRunner().invoke(app, ["surveys", "show", str(dest)])
+    assert shown.exit_code == 0, shown.output
+    for summary in (reply["data"], json.loads(shown.output)["data"]):
+        assert any(g.endswith("/conditional-arm-shuffles.md") for g in summary["randomization_guides"])

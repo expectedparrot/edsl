@@ -398,6 +398,7 @@ def test_show_accepts_qualified_bundle_names_and_returns_canonical_names():
     "topic, reference, count",
     [
         ("nested randomizers", "nested-randomizers.md", 2),
+        ("conditional arm shuffles", "conditional-arm-shuffles.md", 6),
         ("conditional follow-ups in shuffled blocks", "shuffled-follow-ups.md", 4),
     ],
 )
@@ -908,7 +909,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 31
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 32
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -928,6 +929,8 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
 
 
 @pytest.mark.parametrize("brief, recipe", [
+    ("Assign one arm then shuffle the eligible pages within it", "conditional-arm-shuffles"),
+    ("Pick a section and shuffle its optional questions", "conditional-arm-shuffles"),
     ("Shuffle unchecked rows in a matrix", "selected-matrix-rows"),
     ("Randomize the grid rows for previously selected choices", "selected-matrix-rows"),
     ("Draw without repeats from independent story pools across shuffled rounds", "interleaved-rounds"),
@@ -1331,3 +1334,14 @@ def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename
         assert result.exit_code == 0, result.output
         if recipe in ("independent-samples", "between-blocks"):
             assert json.loads(result.output)["data"]["randomization_guides"][0] == command
+
+
+@pytest.mark.parametrize("brief", [
+    "Assign one eligible arm and shuffle all pages",
+    "Balance two arms and shuffle eligible pages within each",
+    "Pick a section then sample two eligible questions and shuffle them",
+])
+def test_eligible_arm_or_sample_is_not_a_conditional_page_shuffle(brief):
+    from edsl.skills.randomization import guides_for_brief
+
+    assert "conditional-arm-shuffles" not in {g["design"] for g in guides_for_brief(brief)}

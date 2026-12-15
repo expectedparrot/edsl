@@ -307,7 +307,8 @@ Use `ep scenarios create --help` for supported source types and options.
 Survey commands let agents construct surveys without writing Python.
 
 ```bash
-ep surveys randomization-guides
+ep surveys randomization-guides --brief "Assign one arm then shuffle the eligible pages within it"
+ep skills show edsl-surveys --reference references/conditional-arm-shuffles.md
 ep surveys import-qsf study.qsf --output draft.ep --report import-report.json
 ep surveys create --question-type free_text --question-name q0 --question-text "What do you think?" --output survey.ep
 ep surveys add-question survey.ep --question-type multiple_choice --question-name q1 --question-text "Pick one." --option A --option B
@@ -330,7 +331,7 @@ ep surveys move-question survey.ep --help
 ep surveys drop-question survey.ep --help
 ```
 
-For a randomization brief, start with `ep surveys randomization-guides` and run the closest `data.guides[].show_command`. Identify the unit of the draw, when eligibility becomes known and who shares counts. Combine guides as needed. Save and reopen the survey, test skipped and forced paths and compare assignments with actual exposure. For imports, check `data.randomization_guides` in the import receipt for source-specific guidance.
+For a randomization brief, start with `ep surveys randomization-guides --brief "DESCRIBE THE DRAW"`. Check the matched terms and run the closest `data.guides[].show_command`. Omit `--brief` to see all examples. Identify the unit of the draw, when eligibility becomes known and who shares counts. Combine guides as needed. Save and reopen the survey, test skipped and forced paths and compare assignments with actual exposure. For imports, check `data.randomization_guides` in the import receipt for source-specific guidance.
 
 Use `ep surveys show survey.ep --markdown` to present the questionnaire in a terminal. The same command on Jobs or Results reads the saved survey, including routing, separately from the response rows. Add `--with-question-names` or `--with-question-types` to label the headings. Add `--expand-options` to list every dropdown choice. On success, stdout contains Markdown. On failure, inspect the JSON error envelope.
 

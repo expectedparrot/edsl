@@ -1748,6 +1748,37 @@ def _independent_sample_order(survey, allocations):
     return False
 
 
+def _has_conditional_arm_shuffle(survey, allocations, layout, parents, full):
+    """Recognize both nested block orders and an assignment gating a shuffle."""
+    names = survey.question_names
+    assignments = {q.question_name for q in survey.questions if q.question_type == "random"}
+    assignments.update(a["question"] for a in allocations if (a.get("sample_size") or 1) == 1)
+    single = {o["name"] for o in layout.orders if o.get("sample_size") == 1}
+    if not assignments and not single:
+        return False
+    guards = {}
+    for rule in _non_default_rules(survey):
+        if rule.before_rule and rule.current_q in range(len(names)):
+            guards.setdefault(names[rule.current_q], set()).update(
+                names[i] for i in rule.named_questions_by_index if 0 <= i < rule.current_q
+            )
+    for child in full:
+        members = layout.block_by_question[child]
+        # At least one page also depends on an earlier screener.
+        if not any(guards.get(q, set()) - assignments - members.keys() for q in members):
+            continue
+        if parents.get(child, {}).get("parent_order") in single:
+            return True
+        # An imported QSF can use a random question or shared allocation
+        # instead of an explicit parent block order. It must gate every page.
+        common = assignments.difference(members)
+        for q in members:
+            common.intersection_update(guards.get(q, ()))
+        if common:
+            return True
+    return False
+
+
 def _randomization_guides(survey, allocations, *, field_shuffles=()):
     """Return runnable help commands for the design features we can identify."""
     guides = []
@@ -1783,15 +1814,19 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             for q in survey.questions
         ):
             guides.append(_guide_command("last-eligible-page"))
-        if len(orders) > 1 and not allocations and all(
-            not order.get("allowed_orders")
-            and order.get("sample_size") in (None, len(order["blocks"]))
-            for order in orders
-        ):
-            from edsl.surveys.block_order import OrderLayout
+        from edsl.surveys.block_order import OrderLayout
 
-            if OrderLayout(survey.question_order, survey.question_names).nested_orders():
-                guides.append(_guide_command("nested-shuffles"))
+        layout = OrderLayout(survey.question_order, survey.question_names)
+        parents = layout.nested_orders()
+        full = {
+            order["name"] for order in orders
+            if not order.get("allowed_orders")
+            and order.get("sample_size") in (None, len(order["blocks"]))
+        }
+        if full and _has_conditional_arm_shuffle(survey, allocations or (), layout, parents, full):
+            guides.append(_guide_command("conditional-arm-shuffles"))
+        if parents and not allocations and len(full) == len(orders):
+            guides.append(_guide_command("nested-shuffles"))
         guides.append(_guide_command("nested-randomizers"))
         moving = {block for order in survey.question_order["block_order"] for block in order["blocks"]}
         if any(

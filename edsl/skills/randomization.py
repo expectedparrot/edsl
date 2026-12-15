@@ -16,6 +16,7 @@ _RANDOMIZATION_GUIDES = {
     "numeric-rows": ("edsl-surveys", "Shuffle numeric rows and show a running total"),
     "matrix-write-ins": ("edsl-surveys", "Shuffle rating rows with a write-in beside Other"),
     "matrix-rows": ("edsl-surveys", "Shuffle days in an activity grid and keep Tuesday second"),
+    "conditional-arm-shuffles": ("edsl-surveys", "Assign one arm and shuffle its eligible pages"),
     "nested-shuffles": ("edsl-surveys", "Shuffle sections and the questions inside each section"),
     "nested-randomizers": ("edsl-surveys", "Sample topics and then sample questions inside selected topics"),
     "randomized-endings": ("edsl-surveys", "Shuffle a stop with two optional sections"),
@@ -52,6 +53,7 @@ _GUIDE_TERMS = {
     "numeric-rows": "numerical number numeric boxes sum total units row input",
     "matrix-write-ins": "matrix writein write text box field other row",
     "matrix-rows": "matrix row grid fixed position pin",
+    "conditional-arm-shuffles": "conditional gated optional question section block pick choose select random order treatment",
     "nested-shuffles": "shuffle random order group block topic section item question",
     "nested-randomizers": "nested inner outer subblock block section within inside level choose drinks products",
     "randomized-endings": "exit ending termination finish random position",
@@ -109,6 +111,17 @@ def _nested_policy(query, terms):
             )
             return "independent-samples", terms & hit
     if not terms & balance:
+        # Eligibility applies to pages inside the chosen arm, not to
+        # which arms can be drawn. A sample of pages is a different design.
+        arm = outer | stems("arm", "treatment")
+        page = items | stems("page")
+        gates = stems("eligible", "conditional", "gated", "optional")
+        assignment = sampling | stems("assign", "allocate")
+        if (terms & arm and terms & page and terms & gates and terms & assignment
+                and (query.stem("shuffle") in terms or {random, query.stem("order")} <= terms)):
+            boundary = next(i for i, w in enumerate(words) if w in arm)
+            if gates.intersection(words[boundary + 1:]) and not sampling.intersection(words[boundary + 1:]):
+                return "conditional-arm-shuffles", terms & (arm | page | gates | assignment)
         containers = outer | stems("group")
         if not (terms & containers and terms & items) or terms & stems("choice", "option", "answer"):
             return None, set()
@@ -184,7 +197,9 @@ def guides_for_brief(brief):
     ranked = []
     for guide in guides:
         design = guide["design"]
-        if design in {"mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles"} and design != policy:
+        if design in {
+            "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "conditional-arm-shuffles",
+        } and design != policy:
             continue
         if design == "between-blocks" and not terms.intersection(
             map(query.stem, ("break", "pause", "intermission", "whichever", "precedes"))

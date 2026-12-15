@@ -70,6 +70,19 @@ ep surveys randomization-guides --brief "Shuffle ratings and count matching rows
 ep skills show edsl-surveys --reference references/numeric-row-counts.md
 ```
 
+## Assign one arm and shuffle its eligible pages
+
+Ask everyone whether they took a bus. Draw one of two arms with
+`--sample-size 1`. In the travel arm, shuffle the bus and fare pages, then
+skip the bus page for non-riders. The control arm asks about the station.
+Both arms finish with a comment box. The example builds the survey from
+scratch and checks six paths, including both positions of the skipped page.
+
+```sh
+ep surveys randomization-guides --brief "Assign one arm then shuffle the eligible pages within it"
+ep skills show edsl-surveys --reference references/conditional-arm-shuffles.md
+```
+
 ## Save the code of the last eligible page
 
 Suppose each section writes its own code when it ends. Draw the order once
@@ -657,6 +670,7 @@ received a reservation and which questions they actually saw.
 | --- | --- |
 | Shuffle choices with repeating labels | `ep skills show edsl-surveys --reference references/shuffled-choice-labels.md` |
 | Sample one prompt between two shuffled ratings | `ep skills show edsl-surveys --reference references/page-slots.md` |
+| Assign one arm and shuffle its eligible pages | `ep skills show edsl-surveys --reference references/conditional-arm-shuffles.md` |
 | Save the last eligible page in a shuffled survey | `ep skills show edsl-surveys --reference references/last-eligible-page.md` |
 | Show a break between two shuffled sections | `ep skills show edsl-surveys --reference references/between-blocks.md` |
 | Keep each follow-up with its screener as the blocks move | `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md` |
