@@ -132,3 +132,46 @@ def test_unmapped_prompt_does_not_make_metadata_inactive():
     (receipt,) = import_qsf(data).browser_metadata
     assert "unmapped member" in receipt["reason"]
     assert "inactive_template" not in receipt
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_browser_sample_stays_on_decision_page(live):
+    from edsl import Survey
+    from edsl.surveys.in_page_conditions import group_navigation_survey
+    from tests.surveys.test_qsf_page_timers import conditional_source
+
+    data, block, timer, follow = conditional_source()
+    timer.clear()
+    timer.update(instrument()[2])
+    elements = block["BlockElements"]
+    elements[1:4] = [elements[3], elements[2]]
+    if live:
+        follow["InPageDisplayLogic"] = dict(follow.pop("DisplayLogic"), inPage=True)
+    result = import_qsf(data)
+    survey = Survey.from_dict(result.survey.to_dict())
+    (receipt,) = result.browser_metadata
+    assert receipt["source_page"] == 1
+    (capture,) = result.humanize_schema["survey"]["browser_metadata"]
+    assert capture == receipt["capture"]
+    assert receipt.get("submitted_before") == (None if live else "QID2")
+    first = group_navigation_survey(survey, result.in_page_conditions).next_group()
+    assert first["group_name"] == capture["page"]
+    assert first["question_names"] == (["consent", "feedback"] if live else ["consent"])
+    for answer in ("Oui", "Non"):
+        answers = {"consent": answer}
+        shown = survey.next_group(None, answers)["question_names"]
+        assert ("feedback" in shown) == (live and answer == "Oui")
+        following = survey.next_group(capture["page"], answers)
+        assert ("feedback" in following["question_names"]) == (not live and answer == "Oui")
+
+
+def test_capture_after_submit_cannot_move_back_to_the_controller():
+    from tests.surveys.test_qsf_page_timers import conditional_source
+
+    data, block, timer, _ = conditional_source()
+    timer.clear()
+    timer.update(instrument()[2])
+    block["BlockElements"].pop(1)
+    result = import_qsf(data)
+    assert "reason" in result.browser_metadata[0]
+    assert "browser_metadata" not in result.humanize_schema.get("survey", {})

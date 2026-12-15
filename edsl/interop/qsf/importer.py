@@ -1413,6 +1413,8 @@ class _Compiler:
             self.occurrences,
             self.raw,
             self.source.options.raw,
+            in_page_conditions=in_page_conditions,
+            submitted_followups=self.submitted_followups,
         )
         for record in metadata:
             self.report(

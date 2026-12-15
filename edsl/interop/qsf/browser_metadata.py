@@ -9,7 +9,7 @@ from ...coop.coop_humanize_schema import (
 from ...coop.exceptions import HumanizeSchemaValidationError
 from .randomization import uses_source_order
 from .skips import source_page_elements
-from .timing import check_page_visibility
+from .timing import check_page_visibility, page_anchors
 
 FIELDS = {
     "Browser": ("browser", "Browser"),
@@ -78,7 +78,9 @@ def metadata_fields(raw, element):
     return fields, ids
 
 
-def bind_browser_metadata(survey, occurrences, raw_questions, options):
+def bind_browser_metadata(
+    survey, occurrences, raw_questions, options, *, in_page_conditions=(), submitted_followups=()
+):
     if not any(q.get("QuestionType") == "Meta" for q in raw_questions.values()):
         return []
     names = survey.question_names
@@ -96,7 +98,14 @@ def bind_browser_metadata(survey, occurrences, raw_questions, options):
             def kind(e):
                 return raw_questions.get(e.question_id, {}).get("QuestionType")
 
-            members = [e for e in page if kind(e) not in {"Meta", "Timing"}]
+            # Ordinary follow-ups read a submitted answer. The importer has
+            # already placed them behind an implicit submit boundary. A Meta
+            # item before that boundary belongs to the decision page only.
+            cut = next((
+                i for i, e in enumerate(page)
+                if (items := rows.get(e.question_id, (None, []))[1])
+                and items[0].question_name in submitted_followups
+            ), len(page))
             for element in (e for e in page if kind(e) == "Meta"):
                 qid = element.question_id
                 raw = raw_questions[qid]
@@ -114,7 +123,12 @@ def bind_browser_metadata(survey, occurrences, raw_questions, options):
                         "QuestionsPerPage"
                     ) not in (None, "", "0", 0):
                         raise ValueError("Source page order or pagination needs review")
-                    for e in page:
+                    segment = page
+                    if cut < len(page) and element in page[:cut] and not raw.get("DisplayLogic"):
+                        segment = page[:cut]
+                        record["submitted_before"] = page[cut].question_id
+                    members = [e for e in segment if kind(e) not in {"Meta", "Timing"}]
+                    for e in segment:
                         if e.question_id in eligibility:
                             raise ValueError(eligibility[e.question_id])
                     # A Meta item samples the browser only when its page is
@@ -135,7 +149,8 @@ def bind_browser_metadata(survey, occurrences, raw_questions, options):
                         raise ValueError(
                             "Browser metadata requires its visible source page"
                         )
-                    check_page_visibility(raw, members, rows, raw_questions, domains)
+                    anchors = page_anchors(members, rows, in_page_conditions)
+                    check_page_visibility(raw, anchors, rows, raw_questions, domains)
                     record.update(
                         choice_ids=ids,
                         capture=dict(key="qsf_" + qid, page=group, fields=fields),

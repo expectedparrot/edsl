@@ -596,6 +596,14 @@ def _can_skip_empty_page(guards, field_domains):
     )
 
 
+def page_anchors(members, rows, in_page_conditions):
+    """Only prompts independent of live edits establish whether a page opens."""
+    return [
+        member for member in members
+        if not all(item.question_name in in_page_conditions for item in rows[member.question_id][1])
+    ]
+
+
 def check_page_visibility(
     timer,
     members,
@@ -847,11 +855,7 @@ def bind_timers(
                     # A validated live follow-up can appear or disappear after
                     # the clock starts. Only the remaining items establish whether
                     # the page is shown. Keep every item in the group binding.
-                    anchors = [
-                        member for member in members
-                        if not all(item.question_name in in_page_conditions
-                                   for item in rows[member.question_id][1])
-                    ]
+                    anchors = page_anchors(members, rows, in_page_conditions)
                     may_skip = not standalone and check_page_visibility(
                         raw,
                         anchors,

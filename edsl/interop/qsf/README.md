@@ -1934,8 +1934,15 @@ columns such as `browser_metadata.MetaInfo_Resolution`. An unvisited or
 unsubmitted page has empty cells. Questions answered by a model produce no
 browser sample.
 
-A metadata-only page, an unresolved display condition, or repeated placements
-or export tags require review. With `include_archived_questions=True`, eligible
+A live follow-up shares the decision page. The browser samples that group
+whether or not the respondent reveals the follow-up. An ordinary follow-up
+that reads a submitted answer starts a new page. When the Meta item comes
+before that boundary, the capture stays on the decision page and
+`submitted_before` identifies the first follow-up QID. The original
+`source_page` number is unchanged. Never move the capture back from a
+later page. A Meta item alone on its page becomes an inactive template.
+Unresolved display conditions and repeated placements or export tags
+require review. With `include_archived_questions=True`, eligible
 Trash items appear under `archived_questions.metadata_templates`. To restore
 one, use `bind_metadata_to_page(template, page_name)` and add the result to the
 destination survey's `survey.browser_metadata` list. The page name must match

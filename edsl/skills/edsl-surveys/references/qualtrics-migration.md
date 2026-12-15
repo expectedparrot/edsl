@@ -193,6 +193,13 @@ When a balanced pick-one has an empty control, verify that the control still get
 
 Review `inactive_branch_sources` for a deleted or unplaced question before using the survey. Verify that a missing screener was intentionally retired. A positive test on that item contributes false. Exercise both outcomes of any remaining OR term and check the saved survey stops at the correct exit.
 
+For a decision with a conditional follow-up, open both routes and inspect
+`browser_metadata`. When `submitted_before` names the follow-up, the capture
+belongs on the controller group before the submit. A live reveal stays
+inside the same group. Check that either answer produces a single sample
+on submission. Keep the original export names and disclose which browser
+fields are collected.
+
 Check `browser_metadata` for an `inactive_template`. Verify the source item was alone on its page, including implicit breaks after skip logic. Confirm that Humanize has no capture for its key and that both branches keep their original page sequence. Moving the capture onto a visible page changes what data is collected.
 
 When importing archives, follow `data.timer_restoration_guide` for [deleted or unplaced timers](../../edsl-human-survey/references/archived-timers.md). Keep the two scopes distinct. Verify the original survey is unchanged and restore the timer only on a deliberately chosen page. Check the condition with matching and nonmatching inputs.
