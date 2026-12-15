@@ -37,7 +37,7 @@ from ...surveys.exceptions import SurveyError
 from .distinct_rounds import (
     compile_distinct_rounds, compile_display_rounds, compile_unseen_rounds,
 )
-from .drill_down import drill_down_question
+from .drill_down import deleted_drill_down_template, drill_down_question
 from .page_writes import PageWrites, emit_page_writes, page_writes
 from .first_display import first_display
 from .group_conditions import _has_jump, bind_positions, group_condition, valid_sources
@@ -512,6 +512,7 @@ class QSFArchivedQuestions:
     metadata_templates: dict[str, dict] = field(default_factory=dict)
     scale_templates: dict[str, dict] = field(default_factory=dict)
     input_templates: dict[str, dict] = field(default_factory=dict)
+    drill_down_templates: dict[str, dict] = field(default_factory=dict)
     metadata_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
     side_by_side: dict[str, dict] = field(default_factory=dict)
@@ -1842,6 +1843,7 @@ class _Compiler:
         metadata_templates = {}
         scale_templates = {}
         input_templates = {}
+        drill_down_templates = {}
         for qid, question in self.questions.items():
             if qid in active_questions:
                 continue
@@ -1857,6 +1859,14 @@ class _Compiler:
                     carry_forward_blocks[qid] = restored
             if qid in carry_forward_blocks:
                 self.report(qid, kind, f"Deleted follow-up retained with checkbox {source} in a separate survey")
+                items = []
+            elif (
+                kind == "DD" and qid not in self.duplicate_qids
+                and qid in discarded and len(locations[qid]) == 1
+                and (template := deleted_drill_down_template(raw, discarded[qid]))
+            ):
+                drill_down_templates[qid] = template
+                self.report(qid, kind, "Deleted drill-down has no tree. Supply answer IDs and paths with restore_drill_down.")
                 items = []
             elif (
                 kind in ("MC", "TE") and qid not in self.duplicate_qids
@@ -1987,6 +1997,7 @@ class _Compiler:
             metadata_templates=metadata_templates,
             scale_templates=scale_templates,
             input_templates=input_templates,
+            drill_down_templates=drill_down_templates,
             metadata_blocks=metadata_blocks,
             optional_budgets=self.optional_budgets,
             group_ranks=self.group_ranks,
@@ -10383,7 +10394,7 @@ class _Compiler:
                 self.slider_settings[name] = settings
                 items = [item]
             elif raw.get("QuestionType") == "DD":
-                item, settings = drill_down_question(raw, name, self.message_css)
+                item, settings = drill_down_question(raw, name, self.message_css, notes)
                 self.drill_down_settings[name] = settings
                 items = [item]
             elif raw.get("QuestionType") == "PGR":
@@ -10565,8 +10576,8 @@ class _Compiler:
                 )
         if not items and not notes:
             notes.append("Source item yielded no questions")
-        if items and raw.get("Selector") == "NPS" and notes:
-            # Caption placement and derived export columns need no repair.
+        if items and notes and (raw.get("Selector") == "NPS" or raw.get("QuestionType") == "DD"):
+            # Preserve presentation decisions on the source question receipt.
             self.item_notes[q.id] = notes
         else:
             for note in notes:

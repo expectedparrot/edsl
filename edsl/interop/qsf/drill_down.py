@@ -1,6 +1,7 @@
 """Map a Qualtrics DD answer tree onto selectable paths and per-level exports."""
 
-from html import unescape
+from copy import deepcopy
+from html import escape, unescape
 import re
 
 from ...questions import QuestionMultipleChoice
@@ -19,29 +20,27 @@ def _label(text):
     return value
 
 
-def drill_down_question(raw, name, css):
+def _levels(raw, notes=None):
     choices, order = raw.get("Choices"), raw.get("ChoiceOrder")
-    answers, tree = raw.get("Answers"), raw.get("AnswerMap")
     if (
         raw.get("Selector") != "DL"
         or not isinstance(choices, dict)
         or not isinstance(order, list)
         or not order
         or sorted(map(str, order)) != sorted(choices)
-        or not isinstance(tree, dict)
-        or not tree
     ):
         raise ValueError("Drill-down level order or answer tree is missing")
-    if isinstance(answers, list):
-        answers = {str(i): answer for i, answer in enumerate(answers)}
-    if not isinstance(answers, dict) or not answers:
-        raise ValueError("Drill-down choices need source answer IDs")
     if any(
         not isinstance(v, dict) or set(v) != {"Display"}
-        for v in (*choices.values(), *answers.values())
+        for v in choices.values()
     ):
         raise ValueError("Drill-down choice has additional behavior")
-    levels = [_label(choices[str(k)]["Display"]) for k in order]
+    labels = [choices[str(k)]["Display"] for k in order]
+    if len(labels) == 1 and isinstance(labels[0], str) and not unescape(labels[0]).strip():
+        labels = [raw.get("QuestionText")]
+        if notes is not None:
+            notes.append("Used the question text for the sole blank menu label.")
+    levels = [_label(label) for label in labels]
     config = raw.get("Configuration") or {}
     if (
         not isinstance(config, dict)
@@ -80,6 +79,26 @@ def drill_down_question(raw, name, css):
     ):
         raise ValueError("Drill-down validation requires review")
     optional = settings.get("ForceResponse") != "ON" or settings.get("ForceResponseType") == "RequestResponse"
+    tag = raw.get("DataExportTag")
+    if not isinstance(tag, str) or not tag.strip():
+        raise ValueError("Drill-down export tag is missing")
+    text = raw.get("QuestionText")
+    if not isinstance(text, str) or not display(text):
+        raise ValueError("Drill-down question text is missing")
+    return levels, order, optional, tag, text
+
+
+def drill_down_question(raw, name, css, notes=None):
+    levels, order, optional, tag, text = _levels(raw, notes)
+    answers, tree = raw.get("Answers"), raw.get("AnswerMap")
+    if not isinstance(tree, dict) or not tree:
+        raise ValueError("Drill-down answer tree is missing")
+    if isinstance(answers, list):
+        answers = {str(i): answer for i, answer in enumerate(answers)}
+    if not isinstance(answers, dict) or not answers:
+        raise ValueError("Drill-down choices need source answer IDs")
+    if any(not isinstance(v, dict) or set(v) != {"Display"} for v in answers.values()):
+        raise ValueError("Drill-down choice has additional behavior")
     paths = {}
     seen = set()
     options = []
@@ -90,7 +109,14 @@ def drill_down_question(raw, name, css):
                 raise ValueError("Unknown or repeated drill-down answer ID")
             seen.add(code)
             path = _label(answers[code]["Display"])
-            if path.rpartition(" ~ ")[0] != parent or any(
+            # A separately coded empty last cell must be selectable independently
+            # of leaving the menu unanswered. Never guess between siblings.
+            if (parent and path == parent + " ~ " and depth == len(levels)
+                    and len(branch) == 1 and children is None):
+                path += "(blank)"
+                if notes is not None:
+                    notes.append(f"Displayed empty terminal answer {code} as (blank).")
+            if path.rpartition(" ~ ")[0] != parent or path.count(" ~ ") != depth - 1 or any(
                 not part.strip() for part in path.split(" ~ ")
             ):
                 raise ValueError("Drill-down label does not match its parent")
@@ -112,12 +138,6 @@ def drill_down_question(raw, name, css):
         or max(len(p.split(" ~ ")) for p in paths) < len(levels)
     ):
         raise ValueError("Drill-down levels do not match the available answers")
-    tag = raw.get("DataExportTag")
-    if not isinstance(tag, str) or not tag.strip():
-        raise ValueError("Drill-down export tag is missing")
-    text = raw.get("QuestionText")
-    if not isinstance(text, str) or not display(text):
-        raise ValueError("Drill-down question text is missing")
     presentation = {
         "optional": optional,
         "format": {
@@ -141,3 +161,64 @@ def drill_down_question(raw, name, css):
         + "Only one option may be selected."
     )
     return question, presentation
+
+
+def _template_levels(raw):
+    allowed = {
+        "QuestionID", "QuestionType", "Selector", "QuestionText", "DataExportTag",
+        "QuestionDescription", "Configuration", "Choices", "ChoiceOrder", "Validation",
+        "NextChoiceId", "NextAnswerId", "DataVisibility", "Language", "GradingData", "DefaultChoices",
+    }
+    if (
+        not isinstance(raw, dict) or raw.keys() - allowed or raw.get("QuestionType") != "DD"
+        or not isinstance(raw.get("QuestionID"), str) or not raw["QuestionID"]
+    ):
+        raise ValueError("Expected a deleted drill-down without answers or an answer map")
+    _label(raw.get("QuestionText"))
+    return _levels(raw)[0]
+
+
+def deleted_drill_down_template(raw, element):
+    """Keep an explicit trash placement only when the entire answer tree is absent."""
+    if element.raw != {"Type": "Question", "QuestionID": raw.get("QuestionID")}:
+        return None
+    try:
+        _template_levels(raw)
+    except (TypeError, ValueError):
+        return None
+    return deepcopy(raw)
+
+
+def restore_drill_down(template, paths):
+    """Bind answer IDs to plain paths, parents first, and import as a separate survey."""
+    from .scale_templates import _import_restored
+
+    levels = _template_levels(template)
+    if not isinstance(paths, dict) or not paths:
+        raise ValueError("Provide source answer IDs and paths")
+    answers, tree, nodes = {}, {}, {}
+    for code, path in paths.items():
+        if (not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_]+", code)
+                or not isinstance(path, str) or path in nodes):
+            raise ValueError("Provide distinct IDs and paths")
+        parts = path.split(" ~ ")
+        if len(parts) > len(levels) or any(not part.strip() for part in parts):
+            raise ValueError("Each path needs a label at each supplied level")
+        parent = " ~ ".join(parts[:-1])
+        branch = tree
+        if parent:
+            if parent not in nodes:
+                raise ValueError("Provide every parent before its children")
+            container, parent_code = nodes[parent]
+            if container[parent_code] is None:
+                container[parent_code] = {}
+            branch = container[parent_code]
+        branch[code] = None
+        nodes[path] = branch, code
+        answers[code] = {"Display": escape(path)}
+    payload = deepcopy(template)
+    payload.update(Answers=answers, AnswerMap=tree)
+    result = _import_restored(payload)
+    if len(result.drill_down_settings) != 1:
+        raise ValueError("Cannot restore drill-down with these paths")
+    return result

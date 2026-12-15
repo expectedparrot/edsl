@@ -2656,3 +2656,33 @@ analysis. The library warning remains even when this predicate resolves.
 For shuffled groups of fixed pages a submitted Likert answer can filter
 rows in a subsequent block of the same group. The group can move as a unit.
 A sibling group cannot supply that answer.
+
+### Linked dropdowns with missing labels or missing trees
+
+For a live drill-down (`DD/DL`), `ChoiceOrder` defines the menus and export
+columns. `AnswerMap` defines which answers a respondent can reach. A single
+menu with a blank caption can use the plain question text. A separately
+coded empty cell at the final level appears as `(blank)` only when it is
+the sole child of its parent. Choosing it exports that cell's ID. Stopping
+at the parent on an optional question leaves the final column empty.
+Check the question's `notes` in the import report for these decisions.
+Ambiguous blank siblings, broken paths and absent live trees need review.
+
+When a deleted question still defines menus but contains neither `Answers`
+nor `AnswerMap`, import with `--include-archived-questions`. Inspect
+`data.drill_down_templates` for its source ID. Supply the original answer
+IDs and plain paths in sibling order, with each parent before its children.
+
+```python
+from edsl.interop.qsf import restore_drill_down
+
+template = report.archived_questions.drill_down_templates["QID7"]
+restored = restore_drill_down(template, {
+    "1": "East", "2": "East ~ Center",
+    "3": "West", "4": "West ~ Center",
+})
+```
+
+This example assumes two menus. The result contains a separate survey
+and Humanize settings. The original survey and deleted template stay
+unchanged. Only use verified answer IDs and labels when restoring a study.

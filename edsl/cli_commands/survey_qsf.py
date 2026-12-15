@@ -851,6 +851,8 @@ def import_qsf_command(
         archive = report.archived_questions
         if archive.input_templates:
             summary["input_templates"] = sorted(archive.input_templates)
+        if archive.drill_down_templates:
+            summary["drill_down_templates"] = sorted(archive.drill_down_templates)
             summary["input_restoration_guide"] = (
                 "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
             )
@@ -875,6 +877,7 @@ def import_qsf_command(
             "metadata_templates": archive.metadata_templates,
             "scale_templates": archive.scale_templates,
             "input_templates": archive.input_templates,
+            "drill_down_templates": archive.drill_down_templates,
             **{
                 field: {
                     block_id: {

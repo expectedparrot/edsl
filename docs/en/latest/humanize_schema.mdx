@@ -58,6 +58,8 @@ A respondent who chooses **East** sees **Center** and **Harbor** in the Town men
 
 When importing a Qualtrics drill-down, EDSL fills in two optional export settings. `format.source.columns` lists the original column names in level order. `format.source.codes` maps each path prefix, such as `East` or `East ~ Center`, to its original answer code. For an optional drill-down, the importer includes partial paths among the allowed answers. A respondent who stops at **East** supplies only the region code, and the town column stays empty.
 
+If a one-menu export has a blank heading, the importer can reuse the question text. A final menu with just one explicitly coded empty choice shows **(blank)**. Selecting that choice exports its code. Leaving the menu unanswered supplies no code. Check the question's import notes for these label changes.
+
 ## Revise a local settings file
 
 Use the saved survey to validate changes to an existing Humanize schema. For example, to make the final comment optional while keeping the survey's approved styling, login requirement, and other question settings:

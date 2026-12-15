@@ -115,8 +115,6 @@ def restore_scale_columns(template, columns):
 
 def _restore_question(template, bindings, axis):
     """Reimport a copy with author-supplied IDs in their declared order."""
-    from .importer import import_qsf
-
     columns = axis == "column"
     if not isinstance(bindings, dict) or not bindings or any(
         not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_]+", key)
@@ -126,10 +124,17 @@ def _restore_question(template, bindings, axis):
         raise ValueError(f"Provide {axis} IDs and nonempty static labels")
     if len(set(bindings.values())) != len(bindings):
         raise ValueError(f"{axis.title()} labels must be distinct")
-    qid = template["QuestionID"]
     payload = deepcopy(template)
     payload["Answers" if columns else "Choices"] = {k: {"Display": escape(v)} for k, v in bindings.items()}
     payload["AnswerOrder" if columns else "ChoiceOrder"] = list(bindings)
+    return _import_restored(payload)
+
+
+def _import_restored(payload):
+    """Build an independent one-question block without changing the live survey."""
+    from .importer import import_qsf
+
+    qid = payload["QuestionID"]
     block = {
         "ID": "BL_scale", "Type": "Standard", "Description": "Restored question",
         "BlockElements": [{"Type": "Question", "QuestionID": qid}],

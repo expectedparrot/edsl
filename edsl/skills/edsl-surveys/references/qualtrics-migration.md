@@ -391,6 +391,14 @@ Record any differences in routing, validation, randomization, embedded data or b
 
 For a Qualtrics drill-down (`DD/DL`), the importer creates one multiple-choice question. Each option records a path, such as `East ~ Center`. The Humanize format uses the ordered level labels to show linked menus and preserves the source export column and code for each level. Required items allow terminal paths. Optional items also allow partial paths and leave later export columns blank. If the answer tree is missing or inconsistent, inspect the import report before fielding the survey. [Linked dropdown example](https://docs.expectedparrot.com/en/latest/humanize_schema#show-linked-dropdowns-for-one-multiple-choice-answer)
 
+Check the question's `notes` for a single menu caption taken from the prompt or a
+separately coded empty leaf displayed as `(blank)`. Test both a partial answer and
+an explicit empty leaf when optional. Confirm the latter exports a code. With
+`--include-archived-questions`, inspect `data.drill_down_templates`. Restore a
+deleted tree only with supplied answer IDs and paths, parents first. For example,
+`restore_drill_down(template, {"7": "East", "8": "East ~ Hill", "9": "East ~ Bay"})`
+from `edsl.interop.qsf` builds a separate two-level survey. Keep it out of live flow.
+
 The importer maps full flow-block shuffles (including nested static blocks) to
 native block orders. Advanced question layouts with a single whole-block random
 pool and one question per page can map to question shuffling and exact-count
