@@ -1849,6 +1849,18 @@ For a later uniform pick-one, EDSL draws when the flow reaches the randomizer
 and keeps the selected row’s string and nominal values (including `01`) as
 text. An ineligible respondent receives empty fields.
 
+A plain Group of field declarations and draws within a Branch executes
+in order under its parent condition. A one-of-one randomizer inside the
+group runs its only child. A full shuffle of complete rows may overwrite
+an earlier draw. When skipped it retains the last value, recorded in
+`fallback_fields`. The original group IDs remain in the parsed source.
+
+When a balanced draw reads a field whose only custom declaration lies
+in a later branch, inspect `pre_branch_scenario_input` for the exact
+incoming column and the later write ID. A missing input reads as blank.
+An unmatched or ambiguous name still needs review. The incoming text
+does not supply a finite set of values for later routing.
+
 A later draw can read a field set earlier. For example, a row that assigns
 `message` the value `Welcome to ${e://Field/city}` uses the participant’s
 previously assigned city. This works for uniform and balanced pick-one draws

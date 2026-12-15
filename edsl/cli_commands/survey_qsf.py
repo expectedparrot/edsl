@@ -151,6 +151,8 @@ def import_qsf_command(
     Match data.shuffled_treatments[].treatment_sections to the draw flow IDs.
     For balanced slider and matrix samples, check data.allocations[].rows
     against source row IDs. Run data.row_sample_guide to check the draw.
+    Inspect data.pre_branch_inputs when a draw reads an incoming scenario
+    value before a later branch can overwrite it.
     Match separate balanced samples in data.allocations by parent_flow_id.
     Inspect data.excluded_question_placements for questions hidden by
     Advanced block randomization. Check always_hidden before assuming
@@ -390,6 +392,9 @@ def import_qsf_command(
             if a.get("kind") == "numeric_recipient_input"
             for key, name in a["fields"].items()
         },
+        "pre_branch_inputs": [
+            a for a in report.assignments if a.get("kind") == "pre_branch_scenario_input"
+        ],
         "pre_draw_inputs": [
             a for a in report.assignments if a.get("kind") == "pre_draw_scenario_input"
         ],
@@ -429,7 +434,7 @@ def import_qsf_command(
         "field_shuffles": [
             {
                 **{key: a[key] for key in (
-                    "flow_id", "write_order", "fields", "last_writer_field", "eligibility"
+                    "flow_id", "write_order", "fields", "last_writer_field", "eligibility", "fallback_fields"
                 ) if key in a},
                 "written_fields": {child: list(row) for child, row in a["writes"].items()},
             }

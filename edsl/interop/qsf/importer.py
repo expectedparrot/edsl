@@ -1201,6 +1201,7 @@ class _Compiler:
         self.numeric_pipe_sources = {}
         self.guaranteed_field_domains = {}
         self.guarded_draw_answers = {}
+        self.incoming_draw_answers = {}
         self.subset_memberships = []
         self.assigned_rows = []
         self.branch_domains = {}
@@ -3880,6 +3881,21 @@ class _Compiler:
             return None
         return rows, arms
 
+    @staticmethod
+    def branch_field_steps(child):
+        """Expose sequential field declarations without moving any step across a draw."""
+        if child.type != "group" or child.raw.keys() - {"Type", "FlowID", "Description", "Flow"}:
+            return [child]
+        steps = [selected_single_child(c) for c in child.children]
+        if not steps or not all(
+            step.type == "embedded_data" or (
+                step.type == "randomizer" and step.children
+                and all(c.type == "embedded_data" for c in step.children)
+            ) for step in steps
+        ):
+            return [child]
+        return steps
+
     def coalesce_field_arms(self, node):
         """Keep independent writes in a group together as one draw alternative."""
         if not node.children:
@@ -3930,7 +3946,11 @@ class _Compiler:
                 ))
             return replace(node, children=arms)
         children = [self.coalesce_field_arms(c) for c in node.children]
-        if all(a is b for a, b in zip(children, node.children)):
+        if node.type == "branch":
+            # A group is sequential here. Inside a randomizer, the same
+            # group would be a single alternative and must stay together.
+            children = [step for c in children for step in self.branch_field_steps(c)]
+        if len(children) == len(node.children) and all(a is b for a, b in zip(children, node.children)):
             return node
         return replace(node, children=children)
 
@@ -4273,6 +4293,8 @@ class _Compiler:
         copies = self.random_integer_copies(children)
         preserved = set()
         incoming = self.before_draw_inputs(children, routing) if routing else {}
+        if self.literal_writes and self.conditional_fields:
+            self.bind_early_draw_inputs(root, children)
         ordered = iter(enumerate(children))
         for index, child in ordered:
             # A later date assignment could run after a midnight rollover.
@@ -4491,6 +4513,58 @@ class _Compiler:
                     self.positioned_fields.pop(key, None)
             if not self.scripted:
                 writers.subtract(recipient_inputs(child))
+
+    def bind_early_draw_inputs(self, root, children):
+        """A draw in one branch can read a field first assigned in a later branch."""
+        if not self.allocation_scope or not self.closed_inventory:
+            return
+        later, inputs = {}, {}
+        for child in reversed(children):
+            if child.type != "branch":
+                continue
+            for draw in child.children:
+                if not (
+                    draw.type == "randomizer" and draw.randomizer.evenly
+                    and self.complete_draw_fields(draw, allow_field_pipes=True)
+                    and draw.id
+                ):
+                    continue
+                for arm in draw.children:
+                    for entry in arm.raw["EmbeddedData"]:
+                        for match in BRANCH_PIPE.finditer(entry["Value"]):
+                            key = match[2]
+                            if key in later:
+                                inputs.setdefault(id(draw), {})[key] = later[key]
+            for write in child.children:
+                for key in initial_literals(write) or {}:
+                    if (
+                        write.id and key in self.conditional_fields and self.supports_positioned_literal(write)
+                        and self.writers[key] == self.writer_spellings[key.casefold()] == 1
+                    ):
+                        later[key] = write.id
+        if not inputs:
+            return
+        # Match the exact spelling. Never substitute a similarly named field
+        # or the future literal. The incoming scenario defaults to blank.
+        fields = {k: v for values in inputs.values() for k, v in values.items()}
+        reserved = {k.strip().casefold() for k in self.writers if k not in fields}
+        keys = contact_fields(replace(root, children=[]), {
+            key for key in fields if key not in self.fields and key.casefold() not in reserved
+        })
+        if not keys:
+            return
+        self.bind_recipient_fields(root, keys)
+        self.piped_text_fields.update(keys)
+        self.assignments[-1].update(
+            kind="pre_branch_scenario_input", replaced_by={k: fields[k] for k in keys}
+        )
+        for draw, sources in inputs.items():
+            self.incoming_draw_answers[draw] = {k: self.fields[k] for k in keys if k in sources}
+        self.report(
+            root.id, "EmbeddedData",
+            "A guarded draw reads a field before its first conditional write. "
+            "Supply the incoming scenario value if it should not be blank.",
+        )
 
     def before_draw_inputs(self, children, routing):
         """Find ordinary display tests before a complete root treatment assignment."""
@@ -5141,10 +5215,9 @@ class _Compiler:
                         for k in counts
                     ):
                         continue
-                    # Each unconditional full shuffle supplies a fresh value
-                    # for every field in its union, including later overwrites.
-                    # A guarded shuffle could lose an earlier value on a skip.
-                    if not self.complete_draw_fields(node, allow_field_pipes=True) and not (
+                    # A full permutation of complete rows has the same
+                    # writer inventory as a pick-one. Check pipes at entry.
+                    if not self.complete_draw_fields(node, allow_field_pipes=True, full=True) and not (
                         id(node) in root_draws and self.plain_draw(node)
                         and shuffled_field_writes(node, counts)
                     ):
@@ -5269,10 +5342,11 @@ class _Compiler:
             if counts[key] > 1 and counts[key] == self.writers[key] == spellings[key.casefold()]
         }
 
-    def complete_draw_fields(self, node, *, allow_field_pipes=False):
+    def complete_draw_fields(self, node, *, allow_field_pipes=False, full=False):
         """Fields assigned by every arm. Resolve pipes at the actual draw."""
         if (
-            node.type != "randomizer" or node.randomizer.present != 1
+            node.type != "randomizer"
+            or (node.randomizer.present != 1 and not (full and node.randomizer.present == len(node.children)))
             or len(node.children) < 2 or not self.plain_draw(node)
             or node.randomizer.evenly is None
             or (node.randomizer.evenly and not self.allocation_scope)
@@ -6314,14 +6388,20 @@ class _Compiler:
         if not self.literal_writes or not self.plain_draw(node):
             return None
         outputs = writer_counts(node)
-        return {
-            key: (name, domain)
-            for key, (name, domain) in self.fields.items()
-            if key not in outputs and domain and (
+        sources = {}
+        for key, (name, domain) in self.fields.items():
+            if key in outputs:
+                continue
+            if domain and (
                 self.guaranteed_field_domains.get(key) == domain
                 or (guard and self.guarded_draw_answers.get(name) == guard)
-            )
-        }
+            ):
+                sources[key] = name, domain
+            elif guard and not domain and self.branch_domains.get(name):
+                # Inside the writing branch, only its new literal can reach
+                # the draw, even if the fallback is open-ended scenario text.
+                sources[key] = name, self.branch_domains[name]
+        return sources
 
     @staticmethod
     def record_pipes(audit, rows):
@@ -6369,17 +6449,21 @@ class _Compiler:
         for field in dict.fromkeys(key for row in writes.values() for key in row):
             values = {flow: row[field] for flow, row in writes.items() if field in row}
             name = make_name(f"qsf_{field}", node.id, self.names)
+            previous, prior_domain = self.fields.get(field, (None, {""}))
+            fallback = previous + ".answer" if guard and previous else "''"
             self.items.append(
                 QuestionCompute(
                     question_name=name,
-                    question_text=last_write_template(order, values),
+                    question_text=last_write_template(order, values, fallback=fallback),
                     result_type="text",
                 )
             )
             fields[field] = name
             domain = write_domain(values.values())
             if guard:
-                domain.add("")
+                domain.update(prior_domain)
+                if previous:
+                    audit.setdefault("fallback_fields", {})[field] = previous
             self.fields[field] = name, domain
             if guard is None:
                 self.guaranteed_field_domains[field] = domain
@@ -6694,7 +6778,7 @@ class _Compiler:
             return False
         if not (uncertain or self.scripted):
             writes = shuffled_field_writes(node, writers, sources=self.draw_sources(node, guard))
-            if writes:
+            if writes and not (guard and self.piped_text_fields.intersection(writer_counts(node))):
                 self.assignments.append(self.shuffled_writes(node, writes, guard))
                 return True
             if self.nested_treatments(node, guard, writers):
@@ -6764,7 +6848,8 @@ class _Compiler:
                         writers,
                         target="balanced",
                         allow_sparse=self.literal_writes,
-                        sources=self.draw_sources(node, guard),
+                        sources=(self.draw_sources(node, guard) or {})
+                        | self.incoming_draw_answers.get(id(node), {}),
                     )
                 except ValueError as exc:
                     if (
@@ -7350,6 +7435,15 @@ class _Compiler:
             if guard:
                 # A skipped draw preserves the incoming value without allocating a row.
                 value += f" if {draw} is defined and {draw}.answer in {indices} else {fallback}"
+            if any(isinstance(v, PipedWrite) and not v.domain for v in values) or (
+                key in self.piped_text_fields and (guard or None in values)
+            ):
+                # A free-text input makes the domain open even when another
+                # arm supplies a constant or a later skipped draw forwards it.
+                domain.clear()
+                self.guaranteed_field_domains.pop(key, None)
+                self.piped_text_fields.add(key)
+                value = f"({value}) | verbatim"
             text = "{{ " + value + " }}"
             self.items.append(
                 QuestionCompute(

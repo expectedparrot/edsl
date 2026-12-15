@@ -27,6 +27,15 @@ page on the first value and use the second in all follow-ups. Test with
 opposite labels and with a missing input. Verify that the first page never
 changes when only the draw changes.
 
+A branch can contain a Group that first writes a label and then draws
+a message using that label. Keep the label and draw in execution order.
+For a skipped full shuffle, compare `fallback_fields` in the report with
+the prior assignment. If `data.pre_branch_inputs` lists an incoming field,
+test with an explicit ScenarioList value and again with a blank. Check
+the exact spelling against the questionnaire and verify that a later
+conditional write changes only subsequent reads. On resume, confirm the
+same message and no extra reservation.
+
 For a QSF with display logic before a complete pick-one assignment, inspect
 `data.pre_draw_inputs` in the import receipt. Confirm the scenario column
 or the default blank value with the survey author. The `replaced_by` flow ID

@@ -969,7 +969,7 @@ def eligible_sample_template(pool, draws):
     return "".join(steps)
 
 
-def last_write_template(order, values):
+def last_write_template(order, values, *, fallback="''"):
     mapping = ", ".join(
         json.dumps(key) + ": " + write_expression(value) for key, value in values.items()
     )
@@ -984,7 +984,7 @@ def last_write_template(order, values):
         + order
         + ".answer is string and '|' in "
         + order
-        + ".answer else '' }}"
+        + ".answer else " + fallback + " }}"
     )
 
 

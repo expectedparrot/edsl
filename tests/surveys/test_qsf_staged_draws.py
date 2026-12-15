@@ -139,3 +139,107 @@ def test_pick_one_cannot_assume_a_default_with_unresolved_writers(case):
         default["EmbeddedData"][0]["DataVisibility"] = ["Private"]
     result = import_qsf(data, allocation_scope="test")
     assert any(d.feature == "Randomizer" for d in result.diagnostics)
+
+
+def grouped_fields(*, incoming=False):
+    from tests.surveys.test_qsf_stratified_allocation import source, branch
+
+    data = source(nested=True)
+    root = data["SurveyElements"][-1]["Payload"]
+    first, *_, last = root["Flow"]
+    data["SurveyElements"][4]["Payload"]["QuestionText"] = "Message: ${e://Field/message}"
+
+    def sequence(i, word, qid, choice):
+        initial = write(i, **({"title_extra": "unrelated"} if incoming and i == 1 else {"title": word}))
+        if i == 2:
+            initial = randomizer([initial], "FL_one", SubSet=1, EvenPresentation=True)
+        rows = [write(10 * i + j, message=f"{i}-{j} ${{e://Field/title}}") for j in (1, 2)]
+        draw = randomizer(rows, f"FL_draw_{i}", SubSet=1 if incoming or i == 1 else 2, EvenPresentation=True)
+        group = dict(Type="Group", Description="Fields", FlowID=f"FL_group_{i}", Flow=[initial, draw])
+        return branch(qid, choice, [group], f"FL_path_{i}")
+
+    root["Flow"] = [
+        first, sequence(1, "A", "QIDgender", 1), sequence(2, "B", "QIDage", 2), last
+    ]
+    return data
+
+
+def test_branch_sequences_apply_writes_in_order_and_keep_prior_when_skipped(tmp_path):
+    from tests.surveys.test_qsf_stratified_allocation import run
+
+    data = grouped_fields()
+    original = deepcopy(data)
+    report = import_qsf(data, allocation_scope=str(tmp_path))
+    assert data == original and not report.diagnostics
+    gate, draw, update, shuffle = report.assignments
+    assert gate["branch_flow_id"] == "FL_path_1" and update["branch_flow_id"] == "FL_path_2"
+    assert draw["field_inputs"] == gate["fields"]
+    assert shuffle["field_inputs"] == update["fields"]
+    assert shuffle["fallback_fields"] == draw["fields"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert shuffle["fields"]["message"] + ".answer" in survey["end"].question_text
+    profiles = [("a", "Woman", "Younger"), ("b", "Man", "Older"),
+                ("both", "Woman", "Older"), ("neither", "Man", "Younger")]
+    results = run(survey, profiles)
+    for result in results:
+        rid = result.agent.traits["respondent_id"]
+        answers = result.answer
+        value = answers[shuffle["fields"]["message"]]
+        if rid in ("both", "b"):
+            final = answers[shuffle["write_order"]].split("|")[-1]
+            assert value == f"2-{final[-1]} B"
+        else:
+            assert not answers.get(shuffle["write_order"])
+            assert value == (answers[draw["fields"]["message"]] if rid == "a" else "")
+            if rid == "a":
+                assert value in ("1-1 A", "1-2 A")
+
+
+def test_early_input_is_not_a_later_assignment_or_a_nearby_spelling(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    path = tmp_path / "branch.qsf"
+    path.write_text(json.dumps(grouped_fields(incoming=True)))
+    dest = tmp_path / "branch.ep"
+    result = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(path), "--output", str(dest), "--allocation-scope", "study",
+    ])
+    assert result.exit_code == 0, result.output
+    summary = json.loads(result.output)["data"]
+    entry, = summary["pre_branch_inputs"]
+    assert entry["replaced_by"] == {"title": "FL_write_2"}
+    first, second = summary["allocations"]
+    assert first["field_inputs"] == entry["fields"]
+    assert second["field_inputs"] != entry["fields"]
+    survey = Survey.load(str(dest))
+    for scenario, expected in [({}, ""), ({"title": "007 {{ verbatim }}"}, "007 {{ verbatim }}")]:
+        reader = entry["fields"]["title"]
+        context = {reader: survey[reader].answer_question_directly({"scenario": scenario}),
+                   first["question"]: {"answer": "0"}}
+        message = first["fields"]["message"]
+        context[message] = survey[message].answer_question_directly(context)
+        assert context[message]["answer"] == "1-1 " + expected
+        final = survey[second["fields"]["message"]]
+        assert final.answer_question_directly(context) == context[message]
+    assert "| verbatim" in survey["end"].question_text
+
+
+@pytest.mark.parametrize("issue", ["unknown", "case_collision", "hidden", "opaque_group"])
+def test_early_draw_needs_an_unambiguous_later_declaration(issue):
+    data = grouped_fields(incoming=True)
+    children = data["SurveyElements"][-1]["Payload"]["Flow"]
+    second = children[2]["Flow"][0]
+    write_row = second["Flow"][0]["Flow"][0]["EmbeddedData"][0]
+    if issue == "unknown":
+        write_row["Field"] = "description"
+    elif issue == "case_collision":
+        children.append(write(4, TITLE="other"))
+    elif issue == "hidden":
+        write_row["DataVisibility"] = ["Private"]
+    else:
+        second["CustomOptions"] = True
+    report = import_qsf(data, allocation_scope="study")
+    assert not any(a.get("kind") == "pre_branch_scenario_input" for a in report.assignments)
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)

@@ -732,6 +732,25 @@ key resembles an assignment. For worked examples, run
 `ep skills show edsl-surveys --reference references/assigned-block-fields.md`
 and `ep skills show edsl-shared-state --reference references/balanced-arms.md`.
 
+## Keep field values across branches
+
+Suppose the first branch selects a delivery message and the second branch
+can replace it. Store the decisions and the field values as separate
+answers. Within each branch, compute the current service name before
+drawing the message that uses it. Skip the allocator when the branch is
+inactive. Run the final message computation on every path so it can copy
+the earlier answer when the second branch is skipped.
+
+Try four paths after reloading the survey. With only the first branch,
+keep its message. With only the second branch, use the second message.
+With both branches, keep the second message and verify both reservations.
+With neither branch, keep the input value or the original blank.
+
+For a Qualtrics import, inspect `data.pre_branch_inputs` to find fields
+read before a later conditional write. Supply those columns in the
+ScenarioList when the study has incoming values. A similar spelling in a
+different assignment is a separate field.
+
 ## Shuffle field assignments before a conditional draw
 
 Suppose A sets delivery to standard and disables an upgrade. B enables the upgrade and leaves delivery alone. Shuffle both assignments. Only respondents eligible for an upgrade draw between free and express delivery.
