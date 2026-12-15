@@ -1148,3 +1148,33 @@ def test_budget_shuffle_guide_and_source_ids(tmp_path):
     assert shown.exit_code == 0, shown.output
     for summary in (reply["data"], json.loads(shown.output)["data"]):
         assert summary["randomization_guides"][0].endswith("/shuffled-budgets.md")
+
+
+@pytest.mark.parametrize("locator", ["SelectedChoices", "UnselectedChoices"])
+def test_answer_dependent_samples_link_to_recipe_on_import_and_reopen(tmp_path, locator):
+    from tests.surveys.test_qsf_loop_rows import subset_loop
+
+    source = tmp_path / "drinks.qsf"
+    source.write_text(json.dumps(subset_loop(locator)))
+    saved = tmp_path / "drinks.ep"
+    result, reply = invoke(source, saved, "--strict")
+    assert result.exit_code == 0, result.output
+    shown = CliRunner().invoke(app, ["surveys", "show", str(saved)])
+    assert shown.exit_code == 0, shown.output
+    for data in (reply["data"], json.loads(shown.output)["data"]):
+        assert data["randomization_guides"][0].endswith("/eligible-loop-sample.md")
+
+
+def test_fixed_pool_sample_does_not_suggest_answer_filter(tmp_path):
+    from tests.surveys.test_qsf_loop_rows import source as static_loop
+
+    data = static_loop("Subset")
+    data["SurveyElements"][2]["Payload"][0]["Options"]["LoopingOptions"]["TotalRandSubset"] = "1"
+    path = tmp_path / "fixed.qsf"
+    path.write_text(json.dumps(data))
+    result, reply = invoke(path, tmp_path / "fixed.ep", "--strict")
+    assert result.exit_code == 0, result.output
+    assert not any(
+        cmd.endswith("/eligible-loop-sample.md")
+        for cmd in reply["data"]["randomization_guides"]
+    )

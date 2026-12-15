@@ -163,6 +163,29 @@ ep surveys randomization-guides --brief "Shuffle unchecked rows in a matrix"
 ep skills show edsl-surveys --reference references/selected-matrix-rows.md
 ```
 
+## Sample follow-ups from earlier checkbox selections
+
+A respondent checked Tea and Juice. Ask about up to two drinks they tried.
+If the planned order is Coffee, Tea, Juice, drawing the first two and
+skipping Coffee loses the Juice questions.
+
+Use `randomize_block_order` to shuffle **all** drink blocks. Before the
+first block, use `QuestionCompute` to keep the checked IDs in
+`run.block_positions` order and take the first two. Skip each block whose
+ID is absent from that answer. This gives a uniform sample without
+replacement within each person's selections. Someone who checks one
+drink gets one block. An empty answer skips all three.
+
+```sh
+ep surveys randomization-guides --brief "Sample two drinks from the drinks checked earlier"
+ep skills show edsl-surveys --reference references/eligible-loop-sample.md
+```
+
+The recipe builds a survey and reopens it to check all eight checkbox
+answers against all six orders. For an imported Loop & Merge subset,
+compare the IDs in the computed selection with the questions actually
+shown to the respondent.
+
 ## Give respondents a second attempt
 
 Assign one fare quiz per person. Offer a retry only after a miss, then
@@ -743,6 +766,7 @@ received a reservation and which questions they actually saw.
 | Shuffle numeric boxes within a page and move the whole page | `ep skills show edsl-surveys --reference references/numeric-rows.md` |
 | Keep a write-in beside Other when rating rows shuffle | `ep skills show edsl-surveys --reference references/matrix-write-ins.md` |
 | Ask a follow-up when every shuffled rating equals zero | `ep skills show edsl-surveys --reference references/all-loop-ratings.md` |
+| Sample two drinks from the drinks checked earlier | `ep skills show edsl-surveys --reference references/eligible-loop-sample.md` |
 | Shuffle repeated pages and reveal a follow-up on the same page | `ep skills show edsl-surveys --reference references/live-loop-rows.md` |
 | Shuffle cards then rank them within named groups | `ep skills show edsl-surveys --reference references/group-rank.md` |
 | Shuffle matrix rows based on earlier checkbox selections | `ep skills show edsl-surveys --reference references/selected-matrix-rows.md` |

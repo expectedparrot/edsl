@@ -909,7 +909,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 35
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 36
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -992,6 +992,8 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     ("Balance topics and take a uniform sample of drinks inside products", "mixed-nested-draws"),
     ("Randomly choose two sections and then two blocks within each section", "nested-randomizers"),
     ("Balance eligible products separately in each city", "eligible-by-group"),
+    ("Sample two of the products each person selected and ask follow-up questions about each one", "eligible-loop-sample"),
+    ("Loop and merge with a random subset of checked items", "eligible-loop-sample"),
     ("Loop and merge with a live follow up on the same page", "live-loop-rows"),
 ])
 def test_skill_search_partial_match_agrees_with_survey_brief(brief, recipe):
@@ -1330,6 +1332,7 @@ def test_live_loop_guide_import_and_authoring(tmp_path):
     ("edsl-surveys", "numeric-row-counts", "ratings.ep"),
     ("edsl-surveys", "shuffled-page-fields", "campaign.ep"),
     ("edsl-surveys", "shuffled-budgets", "services.ep"),
+    ("edsl-surveys", "eligible-loop-sample", "drinks.ep"),
     ("edsl-surveys", "between-blocks", "travel.ep"),
 ])
 def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename):
@@ -1354,7 +1357,7 @@ def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename
                     assert result.exit_code == 0, result.output
         result = runner.invoke(app, ["surveys", "show", filename])
         assert result.exit_code == 0, result.output
-        if recipe in ("shuffled-budgets", "independent-samples", "between-blocks", "balanced-arms"):
+        if recipe in ("eligible-loop-sample", "shuffled-budgets", "independent-samples", "between-blocks", "balanced-arms"):
             assert json.loads(result.output)["data"]["randomization_guides"][0] == command
 
 

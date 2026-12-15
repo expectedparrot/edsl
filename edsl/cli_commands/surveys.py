@@ -1825,6 +1825,16 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         guides.append(_guide_command("shuffled-choice-labels"))
     if survey.question_order.get("block_order"):
         orders = survey.question_order["block_order"]
+        # In a response-dependent Loop & Merge sample the order contains
+        # every candidate. A separate computation limits the eligible IDs.
+        if any(
+            q.question_type == "compute"
+            and "run.block_positions" in q.question_text
+            and ".answer" in q.question_text
+            and "|select|sort|map(attribute=1)|list)[:" in "".join(q.question_text.split())
+            for q in survey.questions
+        ):
+            guides.append(_guide_command("eligible-loop-sample"))
         if any(
             q.question_type == "compute"
             and q.question_text.count("run.block_positions") >= 2

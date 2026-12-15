@@ -9,7 +9,7 @@ Write down what the researcher expects to observe before choosing an API. Distin
 | Ask about two of three drinks, each with a follow-up | Use one named block per drink with `survey.randomize_block_order(name, blocks, sample_size=2)`. | Exactly two different drinks appear. Each follow-up stays with its own drink. |
 | Repeat the draw in a second round | Create disjoint question names, block names and order names for each visit in one Survey. | Both answers survive if a drink recurs. Replaying an attempt preserves its draws. |
 | Ask why only after Yes | Add a skip rule on the reason question that reads the same visit's answer for that drink. | Reverse Yes and No between visits. The follow-up switches visits. |
-| Ask about two of the drinks checked earlier | Shuffle candidates, filter them by the earlier answer, then take up to two. A fixed two-row sample followed by skips can underfill. | Try zero, one and three eligible drinks. Expect zero, one and two rows. |
+| Ask about two of the drinks checked earlier | [Shuffle candidates, filter by the earlier answer, then take up to two](eligible-loop-sample.md). A fixed two-row sample followed by skips can underfill. | Try zero, one and three eligible drinks. Expect zero, one and two rows. |
 | Keep treatment counts balanced across people | Use shared state with a stable scope and respondent identity. Decide whether to count assignments, admissions or completions. | Retry the same respondent, then start a different one. Check both the route and the count. |
 
 ## Build an independent draw for each visit
