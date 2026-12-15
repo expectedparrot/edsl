@@ -3,6 +3,7 @@
 _RANDOMIZATION_GUIDES = {
     "shuffled-choice-labels": ("edsl-surveys", "Shuffle choices with repeating labels"),
     "page-slots": ("edsl-surveys", "Sample one prompt between two shuffled ratings"),
+    "last-eligible-page": ("edsl-surveys", "Save the last eligible page in a shuffled survey"),
     "between-blocks": ("edsl-surveys", "Show a break between two shuffled sections"),
     "shuffled-follow-ups": ("edsl-surveys", "Keep each follow-up with its screener as the blocks move"),
     "live-loop-rows": ("edsl-surveys", "Shuffle repeated pages and reveal a follow-up on the same page"),
@@ -38,6 +39,7 @@ _RANDOMIZATION_GUIDES = {
 _GUIDE_TERMS = {
     "shuffled-choice-labels": "duplicate identical option wording label",
     "page-slots": "fixed position page slot anchor instruction",
+    "last-eligible-page": "final record code visited shown section block assignment embedded field randomize order",
     "between-blocks": "pause intermission whichever first block comes precedes randomize",
     "shuffled-follow-ups": "paired dependent followup together screener linked retry second attempt wrong assigned quiz",
     "live-loop-rows": "loop merge current iteration same page live immediate reactive reveal",
@@ -193,6 +195,11 @@ def guides_for_brief(brief):
             and terms.intersection(map(query.stem, (
                 "checkbox", "selected", "unselected", "checked", "unchecked", "picked", "selections", "ticked",
             )))
+        ):
+            continue
+        if design == "last-eligible-page" and not (
+            terms.intersection(map(query.stem, ("last", "final")))
+            and terms.intersection(map(query.stem, ("page", "section", "block", "field")))
         ):
             continue
         extra_terms = policy_terms if design == policy else set()

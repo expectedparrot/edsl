@@ -36,6 +36,7 @@ from .distinct_rounds import (
     compile_distinct_rounds, compile_display_rounds, compile_unseen_rounds,
 )
 from .drill_down import drill_down_question
+from .page_writes import PageWrites, emit_page_writes, page_writes
 from .group_conditions import bind_positions, group_condition, valid_sources
 from .group_rank import GroupRankColumns, group_rank_question
 from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, numeric_rows
@@ -3200,6 +3201,15 @@ class _Compiler:
                     for child in node.children)
         ):
             return [node]
+        # A full inner permutation remains one executable arm. Validate
+        # branch inputs before selection, then compile each branch at its
+        # actual position when the chosen shuffle runs.
+        if (
+            node.type == "randomizer" and len(node.children) > 1
+            and node.randomizer.present == len(node.children)
+            and self.full_draw_with_conditional_arms(node, [])
+        ):
+            return [node]
         decision = inside_group and node.type == "branch"
         if node.type != "group" and not decision:
             return block_arm_steps(
@@ -5162,21 +5172,31 @@ class _Compiler:
 
     def nested_treatments(self, root, guard, writers):
         """Validate the complete tree before installing a draw or binding a field."""
-        if not self.literal_writes or not any(
-            arm.type == "randomizer"
-            or (arm.type == "group" and any(step.type == "randomizer" for step in arm.children))
-            for arm in root.children
+        if not self.literal_writes or not (
+            root.randomizer.present == len(root.children)
+            or any(
+                arm.type == "randomizer"
+                or (arm.type == "group" and any(step.type == "randomizer" for step in arm.children))
+                for arm in root.children
+            )
         ):
             return False
 
         plans = {}
 
         def prepare(node):
+            if not node.id or node.id in plans:
+                return False
+            if node.randomizer.present != 1:
+                shuffle = page_writes(self, node)
+                if not shuffle:
+                    return False
+                plans[node.id] = node, shuffle, None
+                return True
             if (
-                not self.plain_draw(node) or node.randomizer.present != 1
+                not self.plain_draw(node)
                 or node.randomizer.evenly is None or len(node.children) < 2
                 or (node.randomizer.evenly and not self.allocation_scope)
-                or not node.id or node.id in plans
             ):
                 return False
             if all(child.type in ("embedded_data", "randomizer") for child in node.children):
@@ -5247,7 +5267,7 @@ class _Compiler:
             plans[node.id] = node, rows, arms
             return True
 
-        if not prepare(root) or len(plans) < 2:
+        if not prepare(root) or (len(plans) < 2 and not isinstance(plans[root.id][1], PageWrites)):
             return False
         # Sibling draws may write the same field. A declaration outside the
         # tree, including one with a different spelling, needs a separate merge.
@@ -5263,6 +5283,9 @@ class _Compiler:
     def emit_treatment_draw(self, node, guard, plans):
         """Advance fields through skipped siblings without entering their allocators."""
         _, rows, arms = plans[node.id]
+        if isinstance(rows, PageWrites):
+            emit_page_writes(self, node, guard, rows)
+            return
         # An inactive sibling must forward every previously selected value,
         # including a field present in only the last arm of a sparse draw.
         preserve = {

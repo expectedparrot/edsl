@@ -1723,3 +1723,22 @@ Test empty, partial and complete selections in each arm.
 A supported CAPTCHA inside a sampled block travels with its page. Publish
 the returned Humanize settings to enable Turnstile. The report keeps the
 verification notice, and an unsupported challenge still blocks the draw.
+
+### Pick a shuffle and retain the last page assignment
+
+A pick-one draw can contain full permutations with conditional groups.
+The parent reserves one alternative. The selected permutation keeps its
+own order and the conditions on the pages inside it. A full permutation
+needs no second allocation because all eligible groups participate.
+
+When each group or branch ends in literal embedded data after ordinary
+blocks, the importer computes the eligible pool and uses the saved block
+positions to take the last eligible write to each field. An omitted arm
+forwards the previous value. The CLI returns `data.shuffled_page_writes`
+with the source IDs, field values, eligibility pool and order name.
+Check the [construction example](../../skills/edsl-surveys/references/last-eligible-page.md)
+with both page orders, a skipped final page and an omitted parent.
+
+This mapping requires known writers. A read of the pending value within
+the same permutation, a jump that could bypass the write, a dynamic
+assignment or an unresolved guard still needs review.

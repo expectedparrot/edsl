@@ -998,3 +998,20 @@ def test_excluded_placements_visible_in_cli_and_archive(tmp_path):
     hidden, = report["archived_questions"]["questions"]
     assert hidden["qid"] == "QIDexcluded"
     assert hidden["locations"] == [{"scope": "undisplayed", "block_id": "BL_1"}]
+
+
+def test_selected_shuffles_link_to_last_page_guide(tmp_path):
+    from tests.surveys.test_qsf_page_writes import nested
+
+    path = tmp_path / "pages.qsf"
+    path.write_text(json.dumps(nested()))
+    dest = tmp_path / "pages.ep"
+    result, reply = invoke(path, dest, "--allocation-scope", "example", "--strict")
+    assert result.exit_code == 0, result.output
+    draws = reply["data"]["shuffled_page_writes"]
+    assert [p["flow_id"] for p in draws] == ["public", "private"]
+    assert [arm["values"]["last_service"] for arm in draws[0]["arms"]] == ["bus", "rail"]
+    shown = CliRunner().invoke(app, ["surveys", "show", str(dest)])
+    assert shown.exit_code == 0, shown.output
+    for data in (reply["data"], json.loads(shown.output)["data"]):
+        assert "ep skills show edsl-surveys --reference references/last-eligible-page.md" in data["randomization_guides"]

@@ -32,6 +32,8 @@ For a separate auditor or judge on one item, keep the original question type. Us
 
 For directions on a grouped browser page, use `ep surveys add-instruction survey.ep --name directions --text "Count visits during the past month." --before clinic_visits`. Group the questions using their names. Inspect `item_order` in `ep surveys show survey.ep` to verify that the instruction precedes the first question on the intended page.
 
+To [retain the code of the last section visited](references/last-eligible-page.md), combine the saved block positions with the eligibility rules. Test a skipped final section and an empty path.
+
 For [a stop at a random position](references/randomized-endings.md), shuffle a hidden compute marker with the optional sections. Verify the served prefix for every possible stop position. For a pick-one exit, check which marker actually received an answer and which alternatives were skipped.
 
 For a follow-up after every shuffled rating matches a target, use [a rule across all rows](references/all-loop-ratings.md). Check both orders, a missing answer and a mismatch in either position.

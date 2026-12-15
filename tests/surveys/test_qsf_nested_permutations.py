@@ -124,3 +124,30 @@ def test_dollar_before_a_price_keeps_the_amount_and_real_unresolved_pipes():
     )
     follow["QuestionText"] += " or $${e://Field/unknown}"
     assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
+
+
+@pytest.mark.parametrize("balanced", [False, True])
+def test_pick_one_keeps_a_gated_inner_shuffle_as_one_arm(balanced):
+    data, _ = nested()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    draw = flow[1]["Flow"][0]
+    other = dict(flow[2], FlowID="FL_control")
+    flow[1] = randomizer([draw, other], "FL_sample", SubSet=1, EvenPresentation=balanced)
+    flow.pop()
+    result = import_qsf(data, allocation_scope="picked_pages")
+    assert not result.diagnostics
+    saved = Survey.from_dict(result.survey.to_dict())
+    parent, = [a for a in result.assignments if a["flow_id"] == "FL_sample"]
+    key = parent["question" if balanced else "draw"]
+    paths = set()
+    for seed in range(24):
+        for answer in ("No", "Yes"):
+            control = {key: "1" if balanced else 0.8, "entry": answer}
+            assert path(saved, seed, control) == ("entry", key, "end")
+            chosen = {key: "0" if balanced else 0.2, "entry": answer}
+            paths.add(path(saved, seed, chosen))
+    assert paths == {
+        ("entry", key, "fixed"),
+        ("entry", key, "left", "fixed"),
+        ("entry", key, "fixed", "left"),
+    }

@@ -715,6 +715,8 @@ def test_eligible_randomizer_recipe_reopens_and_runs_all_screening_paths(
 
 
 @pytest.mark.parametrize("brief, skill, recipe", [
+    ("Save the last eligible page in a shuffled survey", "edsl-surveys", "last-eligible-page"),
+    ("Record the last block shown in random order", "edsl-surveys", "last-eligible-page"),
     ("nested randomizers sample drinks", "edsl-surveys", "nested-randomizers"),
     ("sample two topics and sample drinks within products", "edsl-surveys", "nested-randomizers"),
     ("balance eligible services by store", "edsl-shared-state", "eligible-by-group"),
@@ -906,7 +908,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 30
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 31
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -1143,8 +1145,9 @@ def test_uniform_block_field_recipe_reopens_and_rehearses_both_arms(tmp_path):
 @pytest.mark.parametrize("recipe, package", [
     ("conditional-matrix-rows", "people.ep"),
     ("selected-matrix-rows", "commute.ep"),
+    ("last-eligible-page", "travel.ep"),
 ])
-def test_conditional_matrix_recipes_run_and_reopen(tmp_path, recipe, package):
+def test_conditional_recipes_run_and_reopen(tmp_path, recipe, package):
     import re
     import runpy
     from edsl.__main__ import app

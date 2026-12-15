@@ -109,6 +109,7 @@ def import_qsf_command(
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For branches based on relative group order, check data.block_precedence.
+    For assignments at the end of shuffled pages, check data.shuffled_page_writes.
     For shuffled field assignments, check data.field_shuffles for the order
     question and the fields each child writes.
     For a field moving alongside pages, inspect data.shuffled_literal_writes.
@@ -351,6 +352,9 @@ def import_qsf_command(
     if budgets:
         summary["budget_guide"] = "ep skills show edsl-surveys --reference references/matrix-budgets.md"
         summary["budget_cells"] = budgets
+    page_writes = [a for a in report.assignments if a.get("kind") == "shuffled_page_writes"]
+    if page_writes:
+        summary["shuffled_page_writes"] = page_writes
     positions = [a for a in report.assignments if a.get("kind") == "block_precedence"]
     if positions:
         summary["block_precedence"] = positions

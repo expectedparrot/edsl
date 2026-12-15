@@ -1777,6 +1777,12 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             for q in survey.questions
         ):
             guides.append(_guide_command("between-blocks"))
+        if any(
+            q.question_type == "compute" and "run.block_positions" in q.question_text
+            and "| max | last" in q.question_text
+            for q in survey.questions
+        ):
+            guides.append(_guide_command("last-eligible-page"))
         if len(orders) > 1 and not allocations and all(
             not order.get("allowed_orders")
             and order.get("sample_size") in (None, len(order["blocks"]))

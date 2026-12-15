@@ -70,6 +70,20 @@ ep surveys randomization-guides --brief "Shuffle ratings and count matching rows
 ep skills show edsl-surveys --reference references/numeric-row-counts.md
 ```
 
+## Save the code of the last eligible page
+
+Suppose each section writes its own code when it ends. Draw the order once
+with `randomize_block_order`. For each field, use `QuestionCompute` to take
+the value with the highest `run.block_positions` position among eligible
+writers. Reserve position zero for the incoming value. If a parent draw
+omits the section, the incoming value survives. Check both page orders
+and a route that skips the page in the final position.
+
+```sh
+ep surveys randomization-guides --brief "Record the last block shown in random order"
+ep skills show edsl-surveys --reference references/last-eligible-page.md
+```
+
 ## Rate selected services and ask about the rest
 
 Ask commuters which services they used. On a later page, ask for satisfaction
@@ -643,6 +657,7 @@ received a reservation and which questions they actually saw.
 | --- | --- |
 | Shuffle choices with repeating labels | `ep skills show edsl-surveys --reference references/shuffled-choice-labels.md` |
 | Sample one prompt between two shuffled ratings | `ep skills show edsl-surveys --reference references/page-slots.md` |
+| Save the last eligible page in a shuffled survey | `ep skills show edsl-surveys --reference references/last-eligible-page.md` |
 | Show a break between two shuffled sections | `ep skills show edsl-surveys --reference references/between-blocks.md` |
 | Keep each follow-up with its screener as the blocks move | `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md` |
 | Follow up if any sampled copy of a message appeared | `ep skills show edsl-surveys --reference references/message-exposure.md` |
