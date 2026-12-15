@@ -232,3 +232,58 @@ def test_revisited_prompt_draws_are_independent():
     assert draws[0]["draw"] != draws[1]["draw"]
     for name, draw in zip(["banner", "banner_2"], draws, strict=True):
         assert result.survey[name].question_text == "Code {{ " + draw["question"] + ".answer }}"
+
+
+def mixed_range_branch():
+    from tests.surveys.test_qsf_recipient_scenarios import source
+
+    data, _, test = source()
+    root = data["SurveyElements"][-1]["Payload"]["Flow"]
+    root[0]["EmbeddedData"].extend([
+        {"Type": "Recipient", "Field": "metric", "VariableType": "Scale"},
+        {"Type": "Custom", "Field": "ticket", "Value": "${rand://int/1:60}"},
+    ])
+    root.append(dict(Type="EmbeddedData", FlowID="FL_later", EmbeddedData=[
+        dict(Type="Custom", Field="site", Value="local")
+    ]))
+    test.update(LeftOperand="ticket", Operator="GreaterThan", RightOperand="23")
+    return data
+
+
+def test_mixed_draw_survives_an_unrelated_recipient_overwrite():
+    data = mixed_range_branch()
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert data == original
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    plan, = [a for a in report.assignments if a.get("kind") == "random_integer"]
+    assert plan["field"] == "ticket"
+    assert plan["flow_id"] == "FL_input"
+    survey = Survey.from_dict(report.survey.to_dict())
+    rules = survey.rule_collection
+    index = survey.question_name_to_index["followup"]
+    for value in range(1, 61):
+        computed = survey[plan["question"]].answer_question_directly(
+            {plan["draw"]: {"answer": (value - 0.5) / 60}}
+        )
+        assert computed["answer"] == value
+        assert rules.skip_question_before_running(index, {plan["question"]: value}) == (value <= 23)
+
+
+@pytest.mark.parametrize("case", ["duplicate", "case", "active", "unknown", "recipient_value", "hidden"])
+def test_mixed_draw_cannot_hide_conflicting_or_dynamic_writes(case):
+    data = mixed_range_branch()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    fields = flow[0]["EmbeddedData"]
+    if case in ("duplicate", "case"):
+        flow[-1]["EmbeddedData"][0]["Field"] = "ticket" if case == "duplicate" else "Ticket"
+    elif case == "active":
+        fields.append(dict(Type="Custom", Field="copy", Value="${e://Field/ticket}"))
+    elif case == "unknown":
+        fields[1]["Other"] = "Unsupported"
+    elif case == "recipient_value":
+        fields[1]["Value"] = "10"
+    else:
+        fields[1]["DataVisibility"] = "Private"
+    result = import_qsf(data)
+    assert any(d.feature == "BranchLogic" for d in result.diagnostics)

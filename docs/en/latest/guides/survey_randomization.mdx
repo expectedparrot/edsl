@@ -52,6 +52,19 @@ The example reopens the saved survey and checks both orders, including
 a name containing template syntax. For a live follow-up on the same
 page, use a Humanize in-page condition instead.
 
+## Assign unequal probabilities and shuffle the selected pages
+
+For a 3-to-1 split, draw one ticket from 1 through 4. Send tickets 1 to 3
+to the first arm and ticket 4 to the second. Shuffle pages within each
+arm and apply the same ticket to every skip rule. Test the cutoff and
+both page orders after reopening the survey. With independent draws the
+observed counts can vary.
+
+```sh
+ep surveys randomization-guides --brief "Branch on a random integer and shuffle pages within each range"
+ep skills show edsl-surveys --reference references/integer-routes.md
+```
+
 ## Shuffle independent draws or field assignments
 
 Suppose every visitor reviews two drinks and two snacks. Give each menu
@@ -784,6 +797,7 @@ received a reservation and which questions they actually saw.
 | Keep a write-in beside Other when rating rows shuffle | `ep skills show edsl-surveys --reference references/matrix-write-ins.md` |
 | Ask a follow-up when every shuffled rating equals zero | `ep skills show edsl-surveys --reference references/all-loop-ratings.md` |
 | Sample two drinks from the drinks checked earlier | `ep skills show edsl-surveys --reference references/eligible-loop-sample.md` |
+| Draw a random integer and route people to shuffled blocks | `ep skills show edsl-surveys --reference references/integer-routes.md` |
 | Shuffle visits and repeat a name from the previous page of each visit | `ep skills show edsl-surveys --reference references/visit-pipes.md` |
 | Shuffle repeated pages and reveal a follow-up on the same page | `ep skills show edsl-surveys --reference references/live-loop-rows.md` |
 | Shuffle cards then rank them within named groups | `ep skills show edsl-surveys --reference references/group-rank.md` |

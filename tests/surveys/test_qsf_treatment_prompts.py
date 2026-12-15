@@ -168,3 +168,103 @@ def test_fixed_sheet_and_randomized_sheet_share_files_and_preserve_grid_order():
     assert "repeat(2," in report.message_css["intro"]
     missing = import_qsf(data, graphics={}, allocation_scope="study")
     assert any(d.feature == "Media" for d in missing.diagnostics)
+
+
+def copied_passage():
+    data, draw = treatment_source()
+    source, dest = [e["Payload"] for e in data["SurveyElements"][:2]]
+    source.update(QuestionType="DB", Selector="TB",
+                  QuestionText="<ol><li><strong>Tea</strong> &amp; fruit</li><li><p>Coffee</p></li></ol>")
+    dest.update(QuestionText="${e://Field/description}", QuestionType="DB", Selector="TB")
+    for index, arm in enumerate(draw["Flow"]):
+        picture, description, group = arm["EmbeddedData"]
+        description["Value"] = "Menu " + str(index) + ": ${q://" + source["QuestionID"] + "/QuestionText}"
+        arm["EmbeddedData"] = [description, group]
+    return data, draw
+
+
+def test_copied_numbered_passage_and_routing_field_share_the_saved_allocation():
+    from copy import deepcopy
+
+    data, draw = copied_passage()
+    original = deepcopy(data)
+    result = import_qsf(data, allocation_scope="study")
+    assert data == original
+    plan, = result.assignments
+    assert plan["prompt_fields"] == ["description"]
+    survey = Survey.from_dict(result.survey.to_dict())
+    for index, group in enumerate(("red", "green")):
+        ctx = {plan["question"]: {"answer": str(index)}}
+        assert survey[plan["fields"]["group"]].answer_question_directly(ctx)["answer"] == group
+        text = survey["later"].render(ctx).question_text
+        assert text.startswith(f"Menu {index}")
+        assert "\n\n1. **Tea** " in text and text.endswith("\n2. Coffee")
+        assert "${" not in text
+
+
+@pytest.mark.parametrize("case", ["nested", "answer", "attribute", "active", "duplicate", "missing", "gap"])
+def test_copied_passage_requires_a_unique_static_definition(case):
+    from copy import deepcopy
+
+    data, draw = copied_passage()
+    element = data["SurveyElements"][0]
+    source = element["Payload"]
+    field = draw["Flow"][0]["EmbeddedData"][0]
+    if case == "nested":
+        source["QuestionText"] = "<ol><li><ol><li>Nested</li></ol></li></ol>"
+    elif case == "answer":
+        field["Value"] = field["Value"].replace("QuestionText", "ChoiceTextEntryValue")
+    elif case == "attribute":
+        field["Value"] = '<p title="' + field["Value"] + '">Hello</p>'
+    elif case == "active":
+        source["QuestionText"] += "<script>go()</script>"
+    elif case == "duplicate":
+        data["SurveyElements"].insert(0, deepcopy(element))
+    elif case == "gap":
+        source["QuestionText"] = "<ol><li>One</li>lost<li>Two</li></ol>"
+    else:
+        field["Value"] = "${q://QID999/QuestionText}"
+    result = import_qsf(data, allocation_scope="study")
+    assert not any(p.get("prompt_fields") for p in result.assignments)
+    assert any(d.feature == "Randomizer" for d in result.diagnostics)
+
+
+def treatment_grid():
+    data, draw = treatment_source()
+    for arm in draw["Flow"]:
+        arm["EmbeddedData"] = arm["EmbeddedData"][-1:]
+    data["SurveyElements"][1]["Payload"].update(
+        QuestionType="Matrix", Selector="Likert", SubSelector="SingleAnswer",
+        QuestionText="Rate the colors.",
+        Choices={"1": {"Display": "Favorite"}, "2": {"Display": "Familiar"}},
+        ChoiceOrder=[1, 2],
+        Answers={
+            "7": {"Display": "Like ${e://Field/group}"},
+            "3": {"Display": "&nbsp;"},
+            "1": {"Display": "Dislike ${e://Field/group}"},
+        },
+        AnswerOrder=[7, 3, 1],
+    )
+    return data, draw
+
+
+def test_treatment_labels_keep_matrix_column_order_and_blank_codes():
+    data, _ = treatment_grid()
+    result = import_qsf(data, allocation_scope="study")
+    plan, = result.assignments
+    survey = Survey.from_dict(result.survey.to_dict())
+    field = plan["fields"]["group"]
+    for index, color in enumerate(("red", "green")):
+        value = survey[field].answer_question_directly({plan["question"]: {"answer": str(index)}})
+        rendered = survey["later"].render({field: value})
+        assert rendered.question_options == ["Like " + color, "[3]", "Dislike " + color]
+        answers = {"Favorite": "Like " + color, "Familiar": "[3]"}
+        assert rendered.create_response_model()(answer=answers).model_dump()["answer"] == answers
+
+
+def test_treatment_scale_collision_in_one_arm_preserves_finding():
+    data, draw = treatment_grid()
+    data["SurveyElements"][1]["Payload"]["Answers"]["7"]["Display"] = "${e://Field/group}"
+    draw["Flow"][1]["EmbeddedData"][0]["Value"] = "[3]"
+    result = import_qsf(data, allocation_scope="study")
+    assert any(d.feature == "PipedText" for d in result.diagnostics)

@@ -520,6 +520,40 @@ def integer_expression(draw, low, high, scale=1, offset=0):
     return "{{ " + expression + " }}"
 
 
+def independent_integer_fields(node, writers, spellings):
+    """Separate a complete group of draws from passive contact declarations.
+
+    A contact column can have a later writer or a provider-specific type.
+    Keep those declarations for the normal recipient pass. Never split off a
+    dynamic assignment which could read or replace a draw in the same step.
+    """
+    if node.type != "embedded_data" or node.children:
+        return None
+    fields = node.raw.get("EmbeddedData")
+    if not isinstance(fields, list) or not all(isinstance(f, dict) for f in fields):
+        return None
+    declarations = [f for f in fields if f.get("Type") == "Recipient"]
+    if not declarations or len(declarations) == len(fields):
+        return None
+    if any(
+        not isinstance(f.get("Field"), str) or not f["Field"]
+        or f.get("Value") is not None or not supported_field_metadata(f)
+        or f.get("DataVisibility") or f.get("AnalyzeText") not in (None, False)
+        or f.get("VariableType") not in (None, "String", "Nominal", "Scale")
+        for f in declarations
+    ):
+        return None
+    draws = [f for f in fields if f.get("Type") != "Recipient"]
+    if any(not isinstance(f.get("Field"), str) or spellings[f["Field"].casefold()] != 1
+           for f in draws):
+        return None
+    isolated = replace(node, raw={**node.raw, "EmbeddedData": draws})
+    values = random_integer_fields(isolated, writers)
+    if not values or values[1] or values[2]:
+        return None
+    return values, replace(node, raw={**node.raw, "EmbeddedData": declarations})
+
+
 def random_integer_fields(node, writers):
     """Read independent integer draws, preserving literal siblings and recipient declarations."""
     if node.type != "embedded_data" or node.children:

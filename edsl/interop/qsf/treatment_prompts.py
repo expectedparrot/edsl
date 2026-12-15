@@ -1,11 +1,12 @@
 """Compile static stimuli selected alongside routing fields in a balanced draw."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import unescape
 import json
 import re
 
 from .loops import bind_prompt_graphic, has_graphic, prompt_graphic, prompt_images
+from .piping import expand_prompt, prompt_sources, static_prompt
 from .static_messages import markdown_passage
 from .treatment import treatment_rows
 
@@ -46,6 +47,55 @@ def _image_rows(value, graphics):
     return (columns, len(tags), widths.pop(), bool(centered)), tags
 
 
+def _numbered_passage(text):
+    """A single flat list with optional introductory text and trailing breaks."""
+    parts = re.fullmatch(
+        r"(.*?)<ol>(.*?)</ol>(?:\s|&nbsp;|<br\s*/?>)*", text, re.S | re.I
+    )
+    if not parts:
+        return None
+    intro = markdown_passage(parts[1]) if parts[1] else ""
+    if intro is None:
+        return None
+    lines = []
+    items = re.split(r"<li>(.*?)</li>", parts[2], flags=re.S | re.I)
+    if len(items) < 3 or any(gap.strip() for gap in items[::2]):
+        return None
+    for item in items[1::2]:
+        paragraph = re.fullmatch(r"\s*<p>(.*?)</p>\s*", item, re.S | re.I)
+        body = markdown_passage(paragraph[1] if paragraph else item)
+        if not body or not body.strip() or "\n" in body.strip():
+            return None
+        lines.append(f"{len(lines) + 1}. {body.strip()}")
+    return (intro.rstrip() + "\n\n" if intro.strip() else "") + "\n".join(lines)
+
+
+def _copy_passages(compiler, node):
+    """Resolve a unique passive text definition before reserving an arm."""
+    definitions = {}
+    arms = []
+    for arm in node.children:
+        fields = []
+        for field in arm.raw["EmbeddedData"]:
+            value = field.get("Value")
+            if isinstance(value, str) and "${q://" in value:
+                for qid in prompt_sources(value):
+                    if not isinstance(qid, str) or qid in compiler.duplicate_qids:
+                        raise ValueError("ambiguous treatment passage")
+                    raw = compiler.raw.get(qid, {})
+                    text = static_prompt(raw)
+                    if (
+                        not text or raw.get("QuestionType") != "DB" or raw.get("Selector") != "TB"
+                        or raw.get("Choices") or re.search(r"<(?:img|source)\b", text, re.I)
+                    ):
+                        raise ValueError("non-text treatment passage")
+                    definitions[qid] = text
+                field = {**field, "Value": expand_prompt(value, definitions).strip()}
+            fields.append(field)
+        arms.append(replace(arm, raw={**arm.raw, "EmbeddedData": fields}))
+    return replace(node, children=arms)
+
+
 def _emphasis(value):
     """Convert passive authored emphasis to Markdown, keeping punctuation literal."""
     # Some exports close the two emphasis tags in the same order they opened.
@@ -75,7 +125,7 @@ def _emphasis(value):
     )
     if len(rules) > 1:
         raise ValueError("different emphasis styles in a treatment")
-    result = markdown_passage(value)
+    result = _numbered_passage(value) if "<ol>" in value.lower() else markdown_passage(value)
     if result is None:
         raise ValueError("unsupported formatted treatment")
     return result, tuple(rules)
@@ -98,7 +148,7 @@ def treatment_prompts(compiler, node, writers):
         )
     ):
         raise ValueError("unsupported treatment metadata")
-    rows = treatment_rows(node, writers, target="balanced", allow_markup=True)
+    rows = treatment_rows(_copy_passages(compiler, node), writers, target="balanced", allow_markup=True)
     bank = {}
     for key in rows[0]:
         values = [row[key] for row in rows]

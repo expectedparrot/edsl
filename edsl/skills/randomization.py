@@ -8,6 +8,7 @@ _RANDOMIZATION_GUIDES = {
     "last-eligible-page": ("edsl-surveys", "Save the last eligible page in a shuffled survey"),
     "between-blocks": ("edsl-surveys", "Show a break between two shuffled sections"),
     "shuffled-follow-ups": ("edsl-surveys", "Keep each follow-up with its screener as the blocks move"),
+    "integer-routes": ("edsl-surveys", "Draw a random integer and route people to shuffled blocks"),
     "visit-pipes": ("edsl-surveys", "Shuffle visits and repeat a name from the previous page of each visit"),
     "live-loop-rows": ("edsl-surveys", "Shuffle repeated pages and reveal a follow-up on the same page"),
     "all-loop-ratings": ("edsl-surveys", "Shuffle rating pages and follow up only if every score is zero"),
@@ -50,6 +51,7 @@ _GUIDE_TERMS = {
     "last-eligible-page": "final record code visited shown section block assignment embedded field randomize order",
     "between-blocks": "pause intermission whichever first block comes precedes randomize",
     "shuffled-follow-ups": "paired dependent followup together screener linked retry second attempt wrong assigned quiz",
+    "integer-routes": "integer ticket number threshold ranges route random id skip logic branch split unequal odds ratio loop pages",
     "visit-pipes": "loop merge shuffle row block follow up pipe piping answer text entered submitted earlier reuse next",
     "live-loop-rows": "loop merge current iteration same page live immediate reactive reveal",
     "all-loop-ratings": "loop merge all slider rating score equal every match zero",
@@ -281,6 +283,12 @@ def guides_for_brief(brief):
             "screened-draws", "balanced-arms",
             "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "conditional-arm-shuffles",
         } and design != policy:
+            continue
+        if design == "integer-routes" and not (
+            terms.intersection(map(query.stem, ("integer", "ticket", "number", "threshold", "ratio")))
+            and terms.intersection(map(query.stem, ("route", "branch", "split", "skip", "range", "odds")))
+            and not terms.intersection(map(query.stem, ("balance", "evenly", "quota")))
+        ):
             continue
         if design == "visit-pipes" and not (
             terms.intersection(map(query.stem, ("visit", "loop", "row", "block")))

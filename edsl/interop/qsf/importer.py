@@ -117,6 +117,7 @@ from .treatment import (
     unused_editor_fields,
     without_editor_fields,
     random_integer_fields,
+    independent_integer_fields,
     integer_expression,
     prompt_integers,
     random_integer_service,
@@ -771,16 +772,19 @@ def import_qsf(
     data = _load(source, encoding)
     original = QSFParser(data).parse()
     parsed, after_end = _reachable_root(original)
-    raw_questions = {
-        e["Payload"].get("QuestionID", e["PrimaryAttribute"]): _compiler_payload(
-            e["Payload"]
-        )
-        for e in data["SurveyElements"]
-        if e["Element"] == "SQ"
-    }
+    raw_questions = {}
+    duplicate_qids = set()
+    for element in data["SurveyElements"]:
+        if element["Element"] == "SQ":
+            payload = element["Payload"]
+            qid = payload.get("QuestionID", element["PrimaryAttribute"])
+            if qid in raw_questions:
+                duplicate_qids.add(qid)
+            raw_questions[qid] = _compiler_payload(payload)
     compiler = _Compiler(
         parsed,
         raw_questions,
+        duplicate_qids=duplicate_qids,
         allocation_scope=allocation_scope,
         attach_random_rows=attach_random_rows,
         graphics=graphics,
@@ -804,8 +808,9 @@ def import_qsf(
 class _Compiler:
     def __init__(
         self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True, graphics=None, completion_messages=None,
-        ignore_editor_fields=False,
+        ignore_editor_fields=False, duplicate_qids=frozenset(),
     ):
+        self.duplicate_qids = duplicate_qids
         self.completion_messages = validate_completion_library(completion_messages)
         self.pending_in_page_conditions = []
         self.default_completion_text = None
@@ -834,7 +839,7 @@ class _Compiler:
             counts = Counter(question.id for question in parsed.questions)
             for key in referenced_prompts:
                 qid = key[0] if isinstance(key, tuple) else key
-                if counts[qid] != 1:
+                if counts[qid] != 1 or qid in self.duplicate_qids:
                     continue
                 raw = self.raw.get(qid, {})
                 text = static_choice(raw, key[1]) if isinstance(key, tuple) else static_prompt(raw)
@@ -845,6 +850,7 @@ class _Compiler:
         self.choice_logic_targets = set()
         if any(
             re.search(r"\$\{[qe]://", str(raw.get("Choices", "")))
+            or (raw.get("QuestionType") == "Matrix" and "${e://Field/" in str(raw.get("Answers", "")))
             for raw in raw_questions.values()
         ):
             for value in (parsed.flow.raw, *(b.raw for b in parsed.blocks), *raw_questions.values()):
@@ -3739,6 +3745,15 @@ class _Compiler:
                 if not remaining:
                     continue
                 child = replace(child, raw={**child.raw, "EmbeddedData": remaining})
+            if (
+                self.literal_writes and child.type == "embedded_data"
+                and not random_integer_fields(child, self.writers)
+            ):
+                split = independent_integer_fields(child, self.writers, spellings)
+                if split:
+                    values, declarations = split
+                    self.bind_random_integer_fields(child, values)
+                    child = declarations
             recipients = routed_inputs(child) if inputs or spaced_inputs else []
             if recipients and random_integer_fields(child, self.writers) is None:
                 # Bind these inputs when the declaration executes. Its other
@@ -5531,7 +5546,11 @@ class _Compiler:
                 except ValueError as exc:
                     if (
                         guard is None and not self.scripted
-                        and any("<" in str(child.raw.get("EmbeddedData")) for child in node.children)
+                        and any(
+                            "<" in str(child.raw.get("EmbeddedData"))
+                            or "/QuestionText}" in str(child.raw.get("EmbeddedData"))
+                            for child in node.children
+                        )
                     ):
                         try:
                             rows, bank = treatment_prompts(self, node, writers)
@@ -7888,6 +7907,26 @@ class _Compiler:
             q = replace(q, choices=pipe_field_labels(
                 q.choices, self.fields, self.guaranteed_field_domains, self.assigned_rows
             ))
+            if (
+                q.type == "matrix_single" and raw.get("Selector") == "Likert"
+                and raw.get("SubSelector") == "SingleAnswer"
+                and not raw.get("AnswerDisplayLogic")
+                and isinstance(raw.get("Answers"), dict)
+                and all(isinstance(v, dict) and not v.get("DisplayLogic")
+                        and not v.get("TextEntry") for v in raw["Answers"].values())
+                and any("${e://Field/" in str(c.text) for c in q.scale)
+            ):
+                # Blank Likert anchors use their existing [ID] keys. Include
+                # them in the uniqueness proof for every treatment row.
+                scale = [
+                    c if display(c.text) else replace(c, text=f"[{c.id}]")
+                    for c in q.scale
+                ]
+                bound = pipe_field_labels(
+                    scale, self.fields, self.guaranteed_field_domains, self.assigned_rows
+                )
+                if bound is not scale:
+                    q = replace(q, scale=bound)
             content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
         if (
             not (carry or subset or sample_size)

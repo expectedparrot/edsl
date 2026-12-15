@@ -398,6 +398,18 @@ A fire-and-forget service with an explicit empty response map has no field
 outputs. Importing its surrounding survey never calls the service.
 
 Suppose only eligible participants draw a version from 1 through 2.
+A root declaration can mix an independent integer draw with contact
+columns. A later change to an unrelated column leaves the draw intact.
+Inspect the `random_integer` entry in the report. Rehearse both sides of
+each cutoff and any uncovered values. Run
+`ep skills show edsl-surveys --reference references/integer-routes.md`
+for a 3-to-1 split with shuffled pages.
+
+A balanced treatment can copy a static text question into a passage,
+including a flat numbered list. Check the original order of the list
+and the displayed matrix scale for every arm. The importer requires
+distinct column labels after substitution, including IDs for blank anchors.
+
 For a branch containing a declaration of independent integer draws,
 inspect each `random_integer` assignment's `skip_if`, `draw` and `question`.
 The same branch gate controls the random number and its conversion to an

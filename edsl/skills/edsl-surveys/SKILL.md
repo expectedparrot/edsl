@@ -52,6 +52,8 @@ For a draw from submitted form entries, give each field its own ID and use the [
 
 To [sample from earlier checkbox selections](references/eligible-loop-sample.md), shuffle every candidate, filter by the answer, then limit the list. Rehearse a respondent who checked only the last option in the saved order.
 
+For unequal probabilities, [draw a ticket and shuffle pages in each arm](references/integer-routes.md). Check every boundary, including gaps and overlaps. Use shared state for balancing across people.
+
 For a name or text answer repeated on the next page of a shuffled visit, use [submitted text inside each visit](references/visit-pipes.md). Keep both pages together and test both orders with different names.
 
 For a live follow-up inside Loop & Merge, use [shuffled pages with same-page follow-ups](references/live-loop-rows.md). Verify separate answer names per row, paired Humanize conditions and skip rules, and both orders after reopening the survey.

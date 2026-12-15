@@ -1789,6 +1789,24 @@ def _has_conditional_arm_shuffle(survey, allocations, layout, parents, full):
     return False
 
 
+def _has_integer_route(survey):
+    """Find a rule on an integer computed from a saved random draw."""
+    draws = {q.question_name for q in survey.questions if q.question_type == "random"}
+    if not draws:
+        return False
+    controls = {
+        index for rule in _non_default_rules(survey) if rule.before_rule
+        for index in rule.named_questions_by_index
+    }
+    for i in controls:
+        q = survey.questions[i]
+        if q.question_type == "compute" and "| int" in q.question_text:
+            refs = q.extract_parameters(q.question_text)
+            if any((draw, "answer") in refs for draw in draws):
+                return True
+    return False
+
+
 def _has_visit_pipe(survey, orders):
     """Look for an earlier text input in the same shuffled block on another page."""
     moving = {name for order in orders for name in order["blocks"]}
@@ -1883,6 +1901,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             if not order.get("allowed_orders")
             and order.get("sample_size") in (None, len(order["blocks"]))
         }
+        if _has_integer_route(survey):
+            guides.append(_guide_command("integer-routes"))
         if survey.question_groups and _has_visit_pipe(survey, orders):
             guides.append(_guide_command("visit-pipes"))
         if full and _has_conditional_arm_shuffle(survey, allocations or (), layout, parents, full):
