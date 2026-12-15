@@ -51,3 +51,54 @@ submit the screener before its follow-up and preview both responses.
 If importing a QSF that reuses a group across arms, match the source
 question to the answer name in each visit. Confirm that switching arms
 cannot make a follow-up read the other arm's answer.
+
+## Give a second attempt inside a randomly assigned block
+
+Each visitor gets one fare quiz. If they miss the first question, let them
+try again. Ask what was confusing only after two misses. Keep both attempts
+and the explanation in the same block. Use a different answer key for each
+attempt in each block.
+
+Run this in a fresh directory. The second skip rule checks **both** answers.
+If someone goes back and corrects the first answer, an old retry must have
+no effect. Here each attempt requires an answer.
+
+```python
+from edsl import QuestionMultipleChoice, QuestionFreeText, Survey
+
+fares = {"bus": "2", "train": "4"}
+questions, blocks = [], {}
+for service in fares:
+    first, retry, explain = service, service + "_retry", service + "_why"
+    blocks[service + "_quiz"] = [first, retry, explain]
+    for key, prefix in [(first, ""), (retry, "Try again. ")]:
+        questions.append(QuestionMultipleChoice(
+            question_name=key, question_text=prefix + f"How many tokens for the {service}?",
+            question_options=["2", "4"],
+        ))
+    questions.append(QuestionFreeText(question_name=explain, question_text="What was confusing?"))
+questions.append(QuestionFreeText(question_name="finish", question_text="Any other comments?"))
+survey = Survey(questions)
+survey.randomize_block_order("quiz", blocks, sample_size=1)
+for service, correct in fares.items():
+    first, retry, explain = blocks[service + "_quiz"]
+    passed = "{{ " + first + ".answer }} == " + repr(correct)
+    survey.add_skip_rule(retry, passed)
+    survey.add_skip_rule(explain, passed + " or {{ " + retry + ".answer if " + retry
+                         + " else 'None' }} == " + repr(correct))
+survey.git.save("quiz.ep", sync_coop=False)
+```
+
+Reopen the saved survey with `ep surveys show quiz.ep`. Check both assignments
+with `ep surveys check-paths quiz.ep --cases quiz.json` after saving these
+cases to `quiz.json`. The first case checks a hidden retry, the second a
+successful retry and the last two a second miss in each block.
+
+```json
+{"cases":[
+  {"name":"first correct","block_order":{"quiz":["bus_quiz"]},"answers":{"bus":"2"},"expected_path":["bus","finish"]},
+  {"name":"retry correct","block_order":{"quiz":["train_quiz"]},"answers":{"train":"2","train_retry":"4"},"expected_path":["train","train_retry","finish"]},
+  {"name":"two bus misses","block_order":{"quiz":["bus_quiz"]},"answers":{"bus":"4","bus_retry":"4"},"expected_path":["bus","bus_retry","bus_why","finish"]},
+  {"name":"two train misses","block_order":{"quiz":["train_quiz"]},"answers":{"train":"2","train_retry":"2"},"expected_path":["train","train_retry","train_why","finish"]}
+]}
+```

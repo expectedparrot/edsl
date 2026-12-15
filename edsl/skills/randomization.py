@@ -35,7 +35,7 @@ _RANDOMIZATION_GUIDES = {
 _GUIDE_TERMS = {
     "shuffled-choice-labels": "duplicate identical option wording label",
     "page-slots": "fixed position page slot anchor instruction",
-    "shuffled-follow-ups": "paired dependent followup together screener linked",
+    "shuffled-follow-ups": "paired dependent followup together screener linked retry second attempt wrong answer assigned random",
     "live-loop-rows": "loop merge current iteration same page live immediate reactive reveal",
     "all-loop-ratings": "loop merge all slider rating score equal every match zero",
     "group-rank": "card sort placement pile drag drop ranking",

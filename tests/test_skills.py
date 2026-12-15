@@ -429,6 +429,29 @@ def test_block_randomizer_recipe_is_discoverable_and_executable(tmp_path, topic,
         assert len(json.loads(reply.output)["data"]["cases"]) == count
 
 
+def test_retry_recipe_builds_and_checks_both_quizzes(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    brief = "Randomly assign a quiz block with a second attempt after a wrong answer"
+    result = runner.invoke(app, ["surveys", "randomization-guides", "--brief", brief])
+    guide = json.loads(result.output)["data"]["guides"][0]
+    assert guide["design"] == "shuffled-follow-ups"
+    result = runner.invoke(app, guide["show_command"].split()[1:])
+    content = json.loads(result.output)["data"]["files"][0]["content"]
+    code, = re.findall(r"```python\n(.*?)\n```", content, re.S)
+    cases = re.findall(r"```json\n(.*?)\n```", content, re.S)[-1]
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("quiz.py").write_text(code)
+        runpy.run_path("quiz.py")
+        Path("quiz.json").write_text(cases)
+        result = runner.invoke(app, ["surveys", "check-paths", "quiz.ep", "--cases", "quiz.json"])
+        assert result.exit_code == 0, result.output
+        assert len(json.loads(result.output)["data"]["cases"]) == 4
+
+
 def test_nested_sampling_recipe_checks_each_selected_topic(tmp_path):
     import re
     import runpy

@@ -281,6 +281,16 @@ Use `write_in_not_selected` for its inverse on a source that stays visible.
 Ordinary choices on the same question still use the usual choice conditions.
 Check both changing the selection and editing its text.
 
+When a quiz retries a missed question inside several alternatives, test
+each assignment with a first success, a successful retry and two misses.
+Go back and correct the first answer. A hidden retry must no longer count.
+The [fare quiz](shuffled-follow-ups.md) includes runnable path checks.
+
+For a cutoff on a single-line entry or static form field, check the field ID
+in `ChoiceTextEntryValue/<id>`. Try 17, 18, a blank and nonnumeric text
+for a “less than 18” branch. Only 17 should match. A skipped page must
+also fail a negative test, even if an older answer is still present.
+
 A later flow branch can compare the text typed into a single-choice option.
 For example, if the answer is **Other: Denver**, a comparison of
 `ChoiceTextEntryValue/5` with **Denver** succeeds when option 5 is **Other**.

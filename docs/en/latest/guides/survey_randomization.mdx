@@ -70,6 +70,23 @@ ep surveys randomization-guides --brief "Shuffle ratings and count matching rows
 ep skills show edsl-surveys --reference references/numeric-row-counts.md
 ```
 
+## Give respondents a second attempt
+
+Assign one fare quiz per person. Offer a retry only after a miss, then
+ask for an explanation only after two misses. Keep the first question,
+retry and explanation in one block. Give each attempt its own answer key.
+Recheck the first answer when deciding whether to show the explanation,
+so correcting it on Back also hides the follow-up.
+
+```sh
+ep surveys randomization-guides --brief "Randomly assign a quiz block with a second attempt after a wrong answer"
+ep skills show edsl-surveys --reference references/shuffled-follow-ups.md
+```
+
+The fare quiz example builds a survey and includes four paths to check
+with `ep surveys check-paths`. For a Qualtrics import, match each repeated
+source question to the answer key from its own visit before testing.
+
 ## Sample sections within sections
 
 Suppose everyone rates two of three topics. People assigned products also rate two of three drinks. With independent uniform draws, each drink appears with probability 4/9. With balanced draws, each drink's count depends on how many people reach products.

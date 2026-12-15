@@ -1045,6 +1045,7 @@ class _Compiler:
         self.submitted_messages = defaultdict(list)
         self.choice_path = {}
         self.choice_visits = defaultdict(list)
+        self.guarded_choices = {}
         self.has_repeats = any(n > 1 for n in self.question_placements.values())
         self.prior_choice_pages = {}
         self.active_answer_branch = None
@@ -2208,12 +2209,18 @@ class _Compiler:
                     if match:
                         return f"(not ({skipped}) and ({match}))" if skipped else match
             return None
-        if (
-            (flow_branch or prior_entry)
-            and test.get("ChoiceLocator") == f"q://{qid}/ChoiceTextEntryValue"
-        ):
-            return self.entry_condition(test, previous or branch_answer)
         locator = test.get("ChoiceLocator")
+        if flow_branch and raw.get("QuestionType") == "TE":
+            source = previous or branch_answer
+            skip = None
+            if not source and qid in self.exposure_blocks and self.referenced[qid] == 1:
+                # A guarded entry can feed a later sibling only after a
+                # fixed page. An omitted entry fails even a negative test.
+                skip, source = self.flow_exposures[qid]
+            match = self.entry_condition(test, source, flow_branch=True)
+            return f"(not ({skip}) and ({match}))" if skip and match else match
+        if prior_entry and locator == f"q://{qid}/ChoiceTextEntryValue":
+            return self.entry_condition(test, previous)
         if (
             (flow_branch or (prior_entry and raw.get("QuestionType") == "Matrix"))
             and isinstance(locator, str)
@@ -2243,6 +2250,16 @@ class _Compiler:
         ):
             if branch_answer:
                 return self.answer_test(test, branch_answer, allow_missing=True)
+            # A conditional retry belongs to this visit. Recheck its
+            # display rule even if an edit left a stale answer behind.
+            guarded = self.guarded_choices.get(qid)
+            if guarded:
+                visit, scope, skip, answer = guarded
+                if visit == self.referenced[qid] and (
+                    scope is None or scope is self.active_answer_branch
+                ):
+                    match = self.answer_test(test, answer, allow_missing=True)
+                    return f"(not ({skip}) and ({match}))" if match else None
             # A submitted choice is sufficient even if the source was sampled
             # or guarded. A blank answer alone cannot establish NotSelected.
             page = self.prior_choice_pages.get(qid)
@@ -2428,21 +2445,42 @@ class _Compiler:
         item = self.numeric_row_item(test, answer)
         return entry_comparison(item, test) if item is not None else None
 
-    def entry_condition(self, test, previous):
-        """Compare one earlier text entry, retaining its imported answer type."""
-        if not previous or len(previous[1]) != 1:
+    def entry_condition(self, test, previous, *, flow_branch=False):
+        """Resolve scalar text or a static form field by its authored ID."""
+        if not previous:
             return None
-        question, (item,) = previous
+        question, items = previous
         raw = self.raw[question.id]
-        locator = f"q://{question.id}/ChoiceTextEntryValue"
+        locator = test.get("ChoiceLocator")
         if (
             raw.get("QuestionType") != "TE"
-            or raw.get("Selector") not in ("SL", "ML", "ESTB")
+            or question.id != test.get("QuestionID")
             or self.question_placements[question.id] != 1
+            or not isinstance(locator, str)
             or not self.valid_entry_locator(test, question.id, locator)
         ):
             return None
-        return entry_comparison(item, test)
+        base = f"q://{question.id}/ChoiceTextEntryValue"
+        selector = raw.get("Selector")
+        if flow_branch and selector == "FORM":
+            choices = raw.get("Choices")
+            ids = [str(c.id) for c in question.choices]
+            row = locator.rsplit("/", 1)[-1]
+            if (
+                not row or locator != f"{base}/{row}" or row not in ids
+                or not isinstance(choices, dict) or set(choices) != set(ids)
+                or len(items) != len(ids) or len(ids) != len(choices)
+                or any(not isinstance(c, dict) or c.get("DisplayLogic") for c in choices.values())
+                or any(raw.get(k) for k in (
+                    "DynamicChoices", "DynamicChoicesData", "ChoiceDisplayLogic",
+                    "CarryForwardChoices", "Randomization",
+                ))
+            ):
+                return None
+            return entry_comparison(items[ids.index(row)], test, numeric_text=True)
+        if selector not in ("SL", "ML", "ESTB") or locator != base or len(items) != 1:
+            return None
+        return entry_comparison(items[0], test, numeric_text=flow_branch and selector == "SL")
 
     def static_choice_display(self, test, source):
         """Test presentation, including when a visible input was left blank."""
@@ -6943,6 +6981,26 @@ class _Compiler:
                 if current_guard:
                     self.rules.append((item.question_name, current_guard))
             rows[qid] = q, items
+            # A later placement cannot change a decision made after
+            # the first fixed visit. Within a pick-one arm, only direct
+            # siblings can read this arm's copy of a conditional question.
+            if (
+                placements > 1 and unique_for_visit and ordered_page and row_block is None
+                and show and not (page_test or display_unknown) and qid not in eligibility
+                and len(items) == 1 and items[0].question_type in (
+                    "multiple_choice", "checkbox", "linear_scale"
+                )
+                and not any(raw.get(key) for key in (
+                    "DynamicChoices", "DynamicChoicesData", "ChoiceDisplayLogic",
+                    "CarryForwardChoices", "InPageDisplayLogic",
+                ))
+            ):
+                scope = self.active_answer_branch
+                first_fixed = self.referenced[qid] == 1 and block.id in self.fixed_visits
+                if first_fixed or (scope and any(node is child for child in scope.children)):
+                    self.guarded_choices[qid] = (
+                        self.referenced[qid], None if first_fixed else scope, current_guard, (q, items)
+                    )
             if (
                 ordered_page and not (page_test or display_unknown)
                 and (
@@ -7328,7 +7386,7 @@ class _Compiler:
                     (
                         len(items) == 1 and items[0].question_type in (
                             "checkbox", "multiple_choice", "linear_scale", "free_text", "numerical",
-                            "group_rank",
+                            "group_rank", "multiple_choice_with_other",
                         )
                         or self.raw[qid].get("QuestionType") in ("Slider", "CS")
                         and items and all(item.question_type == "numerical" for item in items)

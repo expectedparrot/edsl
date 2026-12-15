@@ -47,6 +47,7 @@ def source(operator, value, *, numeric=False, **options):
     [
         ("LessThan", "18", {"numeric": True}, [17.99, 0], [18, 18.01, None]),
         ("GreaterThanOrEqual", "18.5", {"numeric": True}, [18.5, 20], [18, None]),
+        ("LessThan", "18", {}, ["0", " 017 ", "17.9", "-2"], ["18", "y", "1 + 2", "", None]),
         ("EqualTo", "001", {}, ["001"], ["1", None]),
         ("NotEqualTo", "A'B", {"IgnoreCase": 1}, ["xx", None], ["a'b", "A'B"]),
         ("Contains", "ありがとう", {}, ["ありがとう!"], ["!", None]),
@@ -81,7 +82,7 @@ def test_saved_entry_condition(tmp_path, operator, value, options, yes, no):
     [
         ("EqualTo", "${e://Field/secret}", {}),
         ("EqualTo", "{{x}}", {}),
-        ("LessThan", "18", {}),
+        ("LessThan", "18x", {}),
         ("LessThan", "18x", {"numeric": True}),
         ("EqualTo", "foo", {"QuestionIsInLoop": "yes"}),
         ("EqualTo", "foo", {"QuestionIDFromLocator": "QIDother"}),
@@ -149,18 +150,31 @@ def test_nested_entry_uses_answer_only_inside_its_parent(numeric, match, miss):
         assert survey.next_question("gate", answers).question_name == "everyone"
 
 
-@pytest.mark.parametrize("case", ["sibling", "conditional", "repeated"])
-def test_nested_entry_requires_unambiguous_prior_block(case):
+@pytest.mark.parametrize("case", ["sibling", "conditional"])
+def test_guarded_entry_rechecks_visibility_before_negative_comparison(case):
     data = nested_source()
     elements = data["SurveyElements"]
     flow = elements[-1]["Payload"]["Flow"]
     parent = flow[1]
     if case == "sibling":
         flow.insert(2, parent["Flow"].pop())
-    elif case == "conditional":
-        elements[1]["Payload"]["DisplayLogic"] = parent["BranchLogic"]
     else:
-        flow.append(dict(parent["Flow"][0], FlowID="FL_again"))
+        elements[1]["Payload"]["DisplayLogic"] = parent["BranchLogic"]
+    report = import_qsf(data)
+    assert not [d for d in report.diagnostics if d.feature in ("BranchLogic", "DisplayLogic")]
+    saved = Survey.from_dict(report.survey.to_dict())
+    for answer in ("wrong", "18", None):
+        answers = {"gate": "enter", "entry": answer}
+        dest = saved.next_question("entry", answers)
+        assert dest.question_name == ("everyone" if answer == "18" else "matched")
+        answers["gate"] = "decline"
+        assert saved.next_question("gate", answers).question_name == "everyone"
+
+
+def test_repeated_text_entry_requires_unambiguous_prior_block():
+    data = nested_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow.append(dict(flow[1]["Flow"][0], FlowID="FL_again"))
     report = import_qsf(data)
     assert any(
         d.feature == "BranchLogic" and d.source_id == "FL_test"
@@ -238,3 +252,29 @@ def test_conditional_entry_exit_resumes_at_the_next_shuffled_block():
             actual = survey.next_question_with_instructions("entry", {"entry": answer}, order=order)
             assert actual.question_name == expected
     assert following == {"other", "finish"}
+
+@pytest.mark.parametrize("problem", [None, "unknown", "dynamic", "conditional", "mismatch"])
+def test_submitted_form_uses_the_authored_field_id(problem):
+    data = source("LessThan", "18")
+    elements = data["SurveyElements"]
+    question = elements[0]["Payload"]
+    question.update(Selector="FORM", ChoiceOrder=[8, 2],
+                    Choices={"2": {"Display": "Age"}, "8": {"Display": "Store"}})
+    test = elements[-1]["Payload"]["Flow"][1]["BranchLogic"]["0"]["0"]
+    suffix = "1" if problem == "unknown" else "2"
+    test["LeftOperand"] = test["ChoiceLocator"] = test["ChoiceLocator"] + "/" + suffix
+    if problem == "dynamic":
+        question["DynamicChoices"] = {"Type": "Dynamic"}
+    if problem == "conditional":
+        question["Choices"]["2"]["DisplayLogic"] = {"Type": "BooleanExpression"}
+    if problem == "mismatch":
+        test["QuestionIDFromLocator"] = "QIDother"
+    report = import_qsf(data)
+    if problem:
+        assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+        return
+    assert not [d for d in report.diagnostics if d.feature == "BranchLogic"]
+    saved = Survey.from_dict(report.survey.to_dict())
+    for age, match in [("17", True), ("18", False), ("abc", False), (None, False)]:
+        dest = saved.next_question("entry_2", {"entry_8": "1", "entry_2": age})
+        assert dest.question_name == ("matched" if match else "everyone")

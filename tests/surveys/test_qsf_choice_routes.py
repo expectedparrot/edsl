@@ -422,3 +422,87 @@ def test_display_does_not_borrow_a_choice_from_another_branch(problem):
         data["SurveyElements"][1]["Payload"]["DisplayLogic"] = flow[1]["BranchLogic"]
     result = import_qsf(data)
     assert any(d.feature == "DisplayLogic" and d.source_id == "QIDfollow" for d in result.diagnostics)
+
+
+def retry_source():
+    data, flow = repeated_choice()
+    elements = data["SurveyElements"]
+    # Only a respondent choosing A sees a second question. The same
+    # question and block are reused later in the survey.
+    elements[1]["Payload"]["DisplayLogic"] = flow[1]["BranchLogic"]
+    gate = flow[-2]
+    gate["BranchLogic"]["0"]["0"]["Operator"] = "NotSelected"
+    flow[:] = [flow[0], flow[1]["Flow"][0], flow[3], gate, flow[2]["Flow"][0], flow[-1]]
+    return data, flow
+
+
+@pytest.mark.parametrize("operator", ["Selected", "NotSelected"])
+def test_guarded_first_visit_survives_reload_and_edits(operator):
+    data, flow = retry_source()
+    flow[3]["BranchLogic"]["0"]["0"]["Operator"] = operator
+    report = import_qsf(data)
+    assert not report.diagnostics
+    saved = Survey.from_dict(report.survey.to_dict())
+    for route in ("A", "B"):
+        for answer in ("Red", "Blue", None):
+            values = dict(route=route, color=answer, color_2="Red", checkpoint="ok")
+            dest = saved.next_question("checkpoint", values)
+            shown = route == "A" and ((answer == "Red") == (operator == "Selected"))
+            assert (dest.question_name == "follow") == shown
+
+
+def test_negative_test_after_two_conditional_visits_remains_unresolved():
+    data, flow = retry_source()
+    flow[3], flow[4] = flow[4], flow[3]
+    result = import_qsf(data)
+    assert any(d.feature == "BranchLogic" for d in result.diagnostics)
+
+
+def test_guarded_write_in_comparison_uses_the_answer_text():
+    data = write_in_branch("DoesNotContain", "purple", IgnoreCase=1)
+    elements = data["SurveyElements"]
+    gate = instrument([("gate",)])["SurveyElements"]
+    gate[0]["Payload"].update(QuestionType="MC", Selector="SAVR", ChoiceOrder=[1, 2],
+                              Choices={"1": {"Display": "A"}, "2": {"Display": "B"}})
+    elements.insert(0, gate[0])
+    elements[-2]["Payload"].append(dict(gate[-2]["Payload"][0], ID="BL_gate"))
+    flow = elements[-1]["Payload"]["Flow"]
+    flow[:2] = [dict(Type="Block", ID="BL_gate", FlowID="FL_gate"),
+                branch("QIDgate", 1, flow[:2], "FL_arm")]
+    report = import_qsf(data)
+    assert not [d for d in report.diagnostics if d.feature == "BranchLogic"]
+    saved = Survey.from_dict(report.survey.to_dict())
+    for answer, shown in [("Specify: PURPLE", False), ("Specify: blue", True), ("Red", True)]:
+        values = {"gate": "A", "color": answer}
+        assert (saved.next_question("color", values).question_name == "follow") == shown
+        values["gate"] = "B"
+        assert saved.next_question("gate", values).question_name == "closing"
+
+
+@pytest.mark.parametrize("even", [False, True])
+def test_retry_in_a_pick_one_group_uses_only_its_own_attempt(even):
+    from copy import deepcopy
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    data, flow = retry_source()
+    arms = []
+    for index in range(2):
+        steps = deepcopy(flow[1:4])
+        for step in steps + steps[2]["Flow"]:
+            step["FlowID"] += f"_{index}"
+        arms.append(dict(Type="Group", FlowID=f"FL_arm_{index}", Flow=steps))
+    flow[1:-1] = [randomizer(arms, SubSet=1, EvenPresentation=even)]
+    report = import_qsf(data, allocation_scope="retries")
+    assert not [d for d in report.diagnostics if d.feature in ("BranchLogic", "Randomizer", "DisplayLogic")]
+    saved = Survey.from_dict(report.survey.to_dict())
+    (assignment,) = report.assignments
+    draw = assignment["question" if even else "draw"]
+    for index, suffix in enumerate(("", "_2")):
+        pick = str(index) if even else (index + 0.5) / 2
+        for route in ("A", "B"):
+            for answer in ("Red", "Blue", None):
+                values = {draw: pick, "route": route, "color": "Blue", "color_2": "Blue",
+                          "color" + suffix: answer, "checkpoint" + suffix: "ok"}
+                dest = saved.next_question("checkpoint" + suffix, values)
+                expected = route == "A" and answer != "Red"
+                assert dest.question_name == ("follow" + suffix if expected else "closing")

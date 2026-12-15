@@ -181,6 +181,13 @@ choice. A conditional `NotSelected` also needs a rule proving that the
 respondent reached the question. A visible optional question left blank
 can satisfy that test. A question outside the sample cannot.
 
+When a conditional retry appears in several pick-one alternatives, an
+immediate branch in each alternative reads its own retry. A branch after
+the first fixed visit can also read that visit before a later copy appears.
+The skip rule checks the original display condition again, so an answer
+retained after an edit cannot make a hidden retry count as a miss. Negative
+tests after multiple possible visits remain under review.
+
 For a descriptive message, the saved `continued` acknowledgement can
 establish exposure when the imported draw alone cannot. This fallback
 requires a single non-loop placement. It leaves any unresolved display
@@ -496,10 +503,14 @@ block. Same-page text reactions still require review.
 A number-validated entry uses numeric comparisons, so a threshold of 18 includes
 18 only for an inclusive operator. A free-text entry keeps leading zeros and
 supports equality, substring and empty tests. Text matching is case-sensitive
-unless the export sets `IgnoreCase` to 1. An omitted answer is empty and does
-not satisfy an ordered numeric comparison. Form rows, loop locators, ambiguous
-placements, piped operands and numeric comparisons on unvalidated text stay
-under review.
+unless the export sets `IgnoreCase` to 1. A flow branch can also compare a single-line
+answer or a field in a static form against a numeric cutoff. It uses the same
+decimal parsing as a forward skip. For example, `017` is below 18 and differs
+from the text `17`. Blank or nonnumeric text fails an ordered comparison.
+Form field IDs come from the locator, regardless of the displayed order.
+A conditional entry on a fixed page must have been visible for a later
+branch comparison to match. Ambiguous visits, dynamic form rows and piped
+operands still need review.
 
 An unconditional literal embedded-field write after a page becomes a background
 compute question at that point. Later pages and branch conditions can read its
