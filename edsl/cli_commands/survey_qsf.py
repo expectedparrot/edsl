@@ -124,6 +124,8 @@ def import_qsf_command(
     For a field moving alongside pages, inspect data.shuffled_literal_writes.
     For conditional writes between pages of a pick-one group, inspect
     data.arm_writes in order. Match arm_flow_id to the selected group.
+    For a shuffled group that records a field and ends the interview,
+    match data.exit_writes[].exit_flow_id to the stop in the report.
     Match separate balanced samples in data.allocations by parent_flow_id.
     Inspect data.excluded_question_placements for questions hidden by
     Advanced block randomization. Check always_hidden before assuming
@@ -354,6 +356,9 @@ def import_qsf_command(
         ],
         "inactive_essay_orders": [
             a for a in report.assignments if a.get("kind") == "inactive_essay_order"
+        ],
+        "exit_writes": [
+            a for a in report.assignments if a.get("kind") == "exit_literal_write"
         ],
         "arm_writes": [
             a for a in report.assignments

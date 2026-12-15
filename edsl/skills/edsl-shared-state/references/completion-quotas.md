@@ -63,6 +63,13 @@ fills, and a nonmatch. A draft missing a terminal `question` is unresolved.
 
 ## Close a survey to new respondents when a quota fills
 
+If the brief includes shuffled screening pages, put each exclusion code
+and stop inside the same section as its check. Use one guard for both
+steps. Test both orders against a fresh counter with a limit of one. When
+only successful completions count, each early stop should leave a place
+available. A successful finish should close the next entry. For imports,
+compare `data.exit_writes` with `data.completion_quotas[].exit_records`.
+
 Stop accepting new shoppers after one East shopper completes the form.
 People who started before the threshold can finish. This differs from
 screening East shoppers after they tell you which store they visited.

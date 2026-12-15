@@ -749,6 +749,11 @@ If `report.country_code_field` is set, keep the Humanize schema and check the Co
 
 ## Verify Loop & Merge and completion quotas
 
+For an attention check in a shuffled group, match `data.exit_writes` to
+the report's `flow_endings` by `exit_flow_id`. Try an incorrect answer in
+both orders. Only the first failed check should record a reason. Also try
+a passing answer and a skipped group. See the [entry quota rehearsal](../../edsl-shared-state/references/completion-quotas.md#close-a-survey-to-new-respondents-when-a-quota-fills).
+
 When a quota closes the survey to new respondents (`DontDisplaySurvey`), verify `data.entry_quota` and the first read before opening an attempt. Count qualifying completions only. Test that an existing attempt can finish after closure. Load the construction example with `ep skills show edsl-shared-state --reference references/completion-quotas.md`.
 
 For automatic quota exits, check `EndCurrentSurvey` even when Survey Flow has no explicit branch. Supply `--allocation-scope`, inspect `data.completion_quotas` and run `ep skills show edsl-shared-state --reference references/completion-quotas.md`. Verify the correct last submitted page, the full-counter stop and whether over-quota completions should increment the count.

@@ -44,6 +44,33 @@ def _preceding_literals(parent, ending):
     return None
 
 
+def _literal_match(test, literals):
+    """Only equality on a field set just before this stop is known here."""
+    if test.get("LogicType") != "EmbeddedField":
+        return None
+    field = test.get("LeftOperand")
+    if (
+        isinstance(field, str)
+        and field in literals
+        and test.get("Operator") == "EqualTo"
+        and test.get("Type") == "Expression"
+        and isinstance(test.get("RightOperand"), str)
+        and not test.keys()
+        - {
+            "Type",
+            "LogicType",
+            "Description",
+            "LeftOperand",
+            "Operator",
+            "RightOperand",
+            "Conjunction",
+            "Conjuction",
+        }
+    ):
+        return str(literals[field] == test["RightOperand"])
+    return None
+
+
 class EntryQuotaPlan(QuotaPlan):
     action_type = "DontDisplaySurvey"
 
@@ -73,6 +100,15 @@ class EntryQuotaPlan(QuotaPlan):
                 "QuotaMessage",
                 "restore the inactive survey message from the Qualtrics library",
             )
+
+    def can_record_literal_exit(self, ending, literals):
+        """A shuffled stop must never depend on the order of sibling pages."""
+        if ending.id in self.excluded:
+            return True
+        definition, = self.definitions.values()
+        return bool(boolean_expression(
+            definition["Logic"], lambda test: _literal_match(test, literals),
+        ))
 
     def at_exit(self, compiler, node, guard):
         if node.id not in self.excluded:
@@ -123,26 +159,9 @@ class EntryQuotaPlan(QuotaPlan):
                 ):
                     return "False"
             elif kind == "EmbeddedField":
-                field = test.get("LeftOperand")
-                if (
-                    isinstance(field, str)
-                    and field in literals
-                    and test.get("Operator") == "EqualTo"
-                    and test.get("Type") == "Expression"
-                    and isinstance(test.get("RightOperand"), str)
-                    and not test.keys()
-                    - {
-                        "Type",
-                        "LogicType",
-                        "Description",
-                        "LeftOperand",
-                        "Operator",
-                        "RightOperand",
-                        "Conjunction",
-                        "Conjuction",
-                    }
-                ):
-                    return str(literals[field] == test["RightOperand"])
+                result = _literal_match(test, literals)
+                if result is not None:
+                    return result
             else:
                 return None
             return compiler.condition_test(test, flow_branch=True)

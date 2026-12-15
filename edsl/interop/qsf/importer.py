@@ -124,6 +124,7 @@ from .skips import (
     source_pages,
 )
 from .treatment import (
+    _SYSTEM_FIELDS,
     EDITOR_FIELD,
     unused_editor_fields,
     without_editor_fields,
@@ -3375,7 +3376,7 @@ class _Compiler:
         self.allocation_gates.append((name, answer + " < 0"))
         return answer + " < " + seconds
 
-    def visit_branch(self, node, guard, uncertain, position_test=None):
+    def visit_branch(self, node, guard, uncertain, position_test=None, *, exit_fields=None):
         if position_test:
             expr = position_test
         elif self.quotas and not uncertain and _uses_quota(node.branch_logic):
@@ -3417,6 +3418,15 @@ class _Compiler:
                             enclosing.get(name, domain),
                             other_tests_match=True,
                         )
+            if not exit_fields and isinstance(self.quotas, EntryQuotaPlan):
+                # Preserve a fixed screening code just like one in a moving
+                # group, unless the ordinary field compiler already binds it.
+                values = self.exit_literals(node)
+                if values and self.conditional_fields.isdisjoint(values):
+                    exit_fields = values
+            if expr and not uncertain and exit_fields:
+                self.bind_exit_literals(node, exit_fields, exclude_when(guard, f"not ({expr})"))
+                return
             if self.conditional_fields and self.visit_literal_branch(
                 node, expr if not uncertain else None, guard, local_draws
             ):
@@ -3548,17 +3558,22 @@ class _Compiler:
         # position, after the preceding blocks in this alternative.
         return [node] if decision else steps
 
-    def visit_selected_steps(self, arm, steps, guard, exposure_skip, plans=None):
-        """Limit repeated answer bindings to this arm of a pick-one draw."""
+    def visit_selected_steps(
+        self, arm, steps, guard, exposure_skip, plans=None, *, exit_fields=None, position_tests=()
+    ):
+        """Keep answers local to an ordered alternative or a shuffled group."""
         outer, answers = self.active_answer_branch, self.branch_answers
         self.active_answer_branch, self.branch_answers = replace(arm, children=steps), {}
         try:
             for step in steps:
                 if plans and step.id in plans and step is plans[step.id][0]:
                     self.emit_treatment_draw(step, guard, plans)
+                elif exit_fields and id(step) in exit_fields:
+                    condition = next((expr for branch, expr in position_tests if branch is step), None)
+                    self.visit_branch(step, guard, False, condition, exit_fields=exit_fields[id(step)])
                 else:
                     start = len(self.assignments)
-                    self.visit(step, guard, arm_guard=exposure_skip)
+                    self.visit(step, guard, arm_guard=exposure_skip, position_tests=position_tests)
                     if step.type == "branch":
                         for assignment in self.assignments[start:]:
                             if (assignment.get("kind") == "conditional_literal_write"
@@ -4154,6 +4169,14 @@ class _Compiler:
                     # An unbound joint declaration could have supplied the
                     # default. Never substitute an empty fallback in its place.
                     self.invalidate_conditional_fields(literals)
+            if (
+                not values and self.literal_writes and isinstance(self.quotas, EntryQuotaPlan)
+                and index + 2 == len(children) and children[-1] is self.quotas.final
+                and _end_settings(self.source, children[-1], quotas=True)
+            ):
+                # Other writes may be confined to earlier stops. This final
+                # assignment still runs on every normal completion.
+                values = self.exit_row(child, children[-1])
             if values and self.supports_positioned_literal(child):
                 self.bind_positioned_literals(child, values)
                 self.recipient_fields.difference_update(values)
@@ -4533,6 +4556,55 @@ class _Compiler:
             or str(node.raw["Count"]).strip() == str(node.randomizer.present)
         )
 
+    def exit_literals(self, branch):
+        """Values saved only on a reached stop cannot feed a later page."""
+        if (
+            branch.type != "branch" or not branch.branch_logic
+            or not self.literal_writes or len(branch.children) != 2
+            # EntryQuotaPlan reads the immediately preceding literals at
+            # each exit. Other quota plans schedule counts separately.
+            or (self.quotas and not isinstance(self.quotas, EntryQuotaPlan))
+            or branch.children[1].type != "end_survey"
+            or not _end_settings(self.source, branch.children[1], quotas=bool(self.quotas))
+        ):
+            return None
+        return self.exit_row(*branch.children)
+
+    def exit_row(self, write, ending):
+        values = initial_literals(write, branch=True)
+        if (
+            not values or not self.supports_positioned_literal(write)
+            or len(values) != len(write.raw["EmbeddedData"])
+            or any(key.casefold().startswith("q_") or key.casefold() in _SYSTEM_FIELDS
+                   or self.writer_spellings[key.casefold()] != self.writers[key]
+                   or "{" in value for key, value in values.items())
+        ):
+            return None
+        if self.quotas and not self.quotas.can_record_literal_exit(ending, values):
+            return None
+        return values
+
+    def bind_exit_literals(self, branch, values, guard):
+        # Save each answer under the same skip rule as its exit. Publishing
+        # it as a later field binding would leak a skipped sibling's value.
+        write, ending = branch.children
+        fields = {}
+        for field, value in values.items():
+            name = make_name(f"qsf_exit_{field}", write.id, self.names)
+            start = len(self.items)
+            self.items.append(QuestionCompute(
+                question_name=name, question_text="{{ " + json.dumps(value) + " }}",
+                result_type="text",
+            ))
+            self.field_windows.append((start, start))
+            self.rules.append((name, guard))
+            fields[field] = name
+        self.assignments.append(dict(
+            kind="exit_literal_write", flow_id=write.id, branch_flow_id=branch.id,
+            exit_flow_id=ending.id, fields=fields,
+        ))
+        self.end_survey(ending, guard, uncertain=False)
+
     def full_draw_with_conditional_arms(self, node, positions=None):
         """A permutation visits every eligible child; each child keeps its own draws."""
         if (
@@ -4559,6 +4631,8 @@ class _Compiler:
                         return False
                 if step.raw.keys() - allowed or not step.children:
                     return False
+                if group and self.exit_literals(step):
+                    return True
                 parent = step if top_level and step.type == "group" else None
                 return all(movable(child, parent) for child in step.children)
             if step.type == "randomizer" and len(step.children) > 1:
@@ -6472,14 +6546,24 @@ class _Compiler:
                     guard, f"'|{index}|' not in ({answer} or '')"
                 )
             before_arm = len(self.occurrences)
-            if visit_round:
+            exits = {}
+            if child.type == "group" and not (sample_size or visit_round or pool):
+                exits = {
+                    id(step): values for step in child.children if (values := self.exit_literals(step))
+                }
+            if exits:
+                self.visit_selected_steps(
+                    child, child.children, child_guard, child_guard,
+                    exit_fields=exits, position_tests=tests,
+                )
+            elif visit_round:
                 visit_round(index)
             else:
                 self.visit(
                     child, child_guard, arm_guard=child_guard if pool is not None else arm_guard,
                     position_tests=tests,
                 )
-            if pool is not None:
+            if pool is not None or exits:
                 # Eligibility is known at entry, but presentation is not.
                 # Hide the arm's exposure guards from unordered siblings.
                 for _, _, _, rows, _, _ in self.occurrences[before_arm:]:

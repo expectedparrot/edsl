@@ -91,6 +91,19 @@ reports `inactive_essay_order` when a live prompt reads the single answer,
 the field is placed once and no active reference addresses a specific row.
 Plain text entry references can also span inert formatting tags.
 
+### Record a reason before a shuffled exit
+
+An ordered group in a full shuffle can contain a branch with one literal
+field row followed immediately by a supported end action. Both steps use
+the same skip rule. Each field has its own compute answer and travels with
+its page. The value is specific to that exit. Later pages cannot read it.
+The CLI lists the mappings in `data.exit_writes`.
+
+A local radio question can control that branch after a full question
+permutation. A sample, display condition or jump that can omit the
+controller needs separate review. An entry quota can use equality tests
+on the assigned fields or exclude the exit from counting explicitly.
+
 ### Keep screening exits separate from deployment URLs
 
 An explicitly empty private quota group has no counters. A quota definition

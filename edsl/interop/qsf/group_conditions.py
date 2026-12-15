@@ -3,16 +3,27 @@
 from ...questions import QuestionCompute
 from .logic import boolean_expression
 from .questions import make_name
-from .randomization import block_arm_steps, uses_source_order
+from .randomization import block_arm_steps, question_layout, uses_source_order
 
 
-def _fixed_sources(compiler, step):
+def _fixed_sources(compiler, step, *, allow_permutation=False):
     """Return questions on a direct, unsampled block without skips."""
     if step.type not in ("block", "standard"):
         return []
     block = compiler.blocks.get(step.block_id)
-    if not block or not uses_source_order(block):
+    if not block:
         return []
+    if not uses_source_order(block):
+        if not allow_permutation:
+            return []
+        # A complete permutation guarantees membership even though the
+        # position of the attention check within its page can vary.
+        try:
+            block, draw = question_layout(block, compiler.raw, reserved_ids=compiler.reserved_question_ids)
+        except ValueError:
+            return []
+        if not draw or draw.by_placement or draw.count != len(draw.qids) or draw.sample_page is not None:
+            return []
     options = block.raw.get("Options") or {}
     if (
         options.get("LoopingOptions") or options.get("BlockRandomization")
@@ -85,7 +96,7 @@ def group_condition(compiler, shuffle, group, branch, positions):
     for earlier in group.children:
         if earlier is branch:
             break
-        local.update(_fixed_sources(compiler, earlier))
+        local.update(_fixed_sources(compiler, earlier, allow_permutation=True))
 
     def question_test(test):
         qid = test.get("QuestionID")

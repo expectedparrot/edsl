@@ -655,6 +655,11 @@ group and `branch_flow_id` to the condition. For balanced draws,
 Check `condition_question` to see whether each branch ran. A skipped branch
 forwards the prior value. Use the latest name in `fields` before each page.
 
+For a conditional exit in a shuffled group, `data.exit_writes` links the
+branch and literal field names to `exit_flow_id`. Match that ID to
+`flow_endings` in the report. If an entry quota is active, check
+`data.completion_quotas[].exit_records` for early stops that count.
+
 Check `data.inactive_essay_orders` for old form choices attached to an essay.
 Confirm that the prompt asks for a single response and the follow-up reads
 that answer without a row index.

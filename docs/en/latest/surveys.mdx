@@ -972,6 +972,18 @@ QSF imports use this design for a supported `DontDisplaySurvey` quota with
 `--allocation-scope`. Check the report for missing inactive text, unsupported
 quota groups and unresolved early exits.
 
+For example, suppose two sections appear in random order. Each contains
+an attention check. If the respondent fails either one, record the reason
+and stop. Keep each check, its field computation and its stop rule in the
+same movable section. All items on the page can shuffle as long as every
+respondent who reaches that page sees the check. Sampling can omit it.
+
+A completion quota can count only interviews with `excluded = 0` when each
+failure writes `excluded = 1` immediately before its stop and a normal
+finish sets it to zero. Test both section orders with both answers wrong.
+Only the first failure should appear in the results. Check a successful
+completion and the next entry against the same shared state.
+
 ### Use verified panel data
 
 Suppose a follow-up survey asks participants about a goal they identified
