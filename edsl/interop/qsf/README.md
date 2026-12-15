@@ -345,9 +345,24 @@ row can both have the source export tag `M2_Wrong`. The field
 `edsl_names` identifies their separate answer columns. A current-row
 display condition reads the answer from its own visit.
 
+For static tables, a stale `QuestionText_Unsafe` draft may mention a
+column absent from every row. When the live prompt and description
+identify the same field, the importer expands `QuestionText` and leaves
+the draft in the original source. Missing live fields require review.
+
 Numeric row keys use numeric order. Named rows such as `M2` and `M10`
 keep their authored order before any draw. Repeated blocks with missing
 or duplicate flow IDs and references to an unspecified visit require review.
+
+For **Entered Choices Text Entry** (`EnteredChoicesTextEntry`), each
+filled field on a submitted form creates a visit. If a participant lists
+French, leaves the second field blank and enters French again, expect
+two visits with separate answers. Match each `loop_row` to the original
+form choice ID. The text entered in that slot supplies `Field/1` in
+prompts and form labels. Without a shuffle, visits follow the form's
+`ChoiceOrder`. A random subset filters the saved order to filled slots
+before applying the limit. A subset with a conditional source that
+could retain stale text still requires review.
 
 A check such as `BL_drinks,2 EqualTo lm://CurrentLoop` applies to the
 source row with ID `2`, wherever it appears in the draw. A reference to

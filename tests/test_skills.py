@@ -993,6 +993,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     ("Randomly choose two sections and then two blocks within each section", "nested-randomizers"),
     ("Balance eligible products separately in each city", "eligible-by-group"),
     ("Sample two of the products each person selected and ask follow-up questions about each one", "eligible-loop-sample"),
+    ("Sample two of the names entered earlier", "eligible-loop-sample"),
     ("Loop and merge with a random subset of checked items", "eligible-loop-sample"),
     ("Loop and merge with a live follow up on the same page", "live-loop-rows"),
 ])

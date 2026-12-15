@@ -718,6 +718,16 @@ run `ep skills show edsl-shared-state --reference references/interleaved-rounds.
 
 ### Check imported loop rows
 
+For **Entered Choices Text Entry** (`EnteredChoicesTextEntry`), each
+filled field on a submitted form creates a visit. If a participant lists
+French, leaves the second field blank and enters French again, expect
+two visits with separate answers. Match each `loop_row` to the original
+form choice ID. The text entered in that slot supplies `Field/1` in
+prompts and form labels. Without a shuffle, visits follow the form's
+`ChoiceOrder`. A random subset filters the saved order to filled slots
+before applying the limit. A subset with a conditional source that
+could retain stale text still requires review.
+
 A check such as `BL_drinks,2 EqualTo lm://CurrentLoop` applies to the
 source row with ID `2`, wherever it appears in the draw. A reference to
 another block or a missing ID requires review. A same-page choice test

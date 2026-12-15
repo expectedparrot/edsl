@@ -18,6 +18,7 @@ from .choices import selected_choice_source
 from .piping import pipe_choices
 from .questions import labels, make_name
 from .randomization import question_layout, uses_source_order
+from .skips import entry_presence
 from .treatment import exclude_when
 
 _FIELD = re.compile(r"\$\{lm://Field/([1-9][0-9]*)/?\}")
@@ -511,11 +512,14 @@ def bind_row(qid, raw, cells, prior_answers, referenced):
     choices = payload.get("Choices")
     if "${q://" not in str(choices):
         return payload
+    # Each form field becomes a separate question with a stable answer
+    # name. Its label can use the same submitted pipes as the prompt.
+    form = raw.get("QuestionType") == "TE" and raw.get("Selector") == "FORM"
     # Routing tests compare against source labels. A dynamically rendered
     # label cannot safely serve as a literal in a current-row condition.
     if (
-        referenced
-        or raw.get("QuestionType") != "MC"
+        (referenced and not form)
+        or (raw.get("QuestionType") != "MC" and not form)
         or not isinstance(choices, dict)
         or any(
             raw.get(k)
@@ -531,15 +535,59 @@ def bind_row(qid, raw, cells, prior_answers, referenced):
     # Check all labels together before expanding any rows. Leave the source
     # locators intact for the ordinary question compiler to bind once.
     q = QSFParser({})._normalize_question(qid, payload)
-    if q.type not in ("single_choice", "multi_choice") or not q.choices:
+    if not q.choices or (not form and q.type not in ("single_choice", "multi_choice")):
         raise ValueError("Unsupported loop choice type")
-    bound = pipe_choices(q.choices, prior_answers, used_as_keys=True)
+    bound = pipe_choices(q.choices, prior_answers, used_as_keys=not form)
     if any("${q://" in str(c.text) for c in bound):
         raise ValueError("Loop choices need stable, distinct answer labels")
     return payload
 
 
-def answer_rows(compiler, spec, table, *, compute=False):
+def entered_rows(compiler, question, items, table, prior_answers, compute):
+    """Repeat in form order, keeping distinct slots even for identical text."""
+    qid = question.id
+    source = compiler.raw[qid]
+    ids = [c.id for c in question.choices]
+    if (
+        source.get("QuestionType") != "TE"
+        or source.get("Selector") != "FORM"
+        or source.get("Randomization")
+        or len(ids) != len(items)
+        or len(set(ids)) != len(ids)
+        or set(ids) != set(table)
+    ):
+        return None
+    rows, conditions = {}, {}
+    for key, item in zip(ids, items):
+        name = item.question_name
+        if (
+            item.question_type != "free_text"
+            or prior_answers.get((qid, "ChoiceTextEntryValue", key)) != name
+            or name not in compiler.text_entry_guards
+        ):
+            return None
+        skip = compiler.text_entry_guards[name]
+        if compute:
+            # A computed selection cannot apply a prior page's skip rule.
+            # A stale answer after Back must not enter the eligible pool.
+            if skip:
+                return None
+            test = (
+                f"{name} is defined and {name}.answer is string and {name}.answer != ''"
+            )
+        else:
+            test = entry_presence(name, "NotEmpty")
+            if skip:
+                test = f"not ({skip}) and ({test})"
+        conditions[key] = test
+        rows[key] = {
+            **table[key],
+            "1": "${q://" + qid + "/ChoiceTextEntryValue/" + key + "}",
+        }
+    return rows, conditions
+
+
+def answer_rows(compiler, spec, table, prior_answers, *, compute=False):
     """Bind Field/1 and eligibility to the same stable source choice ID."""
     qid = spec.get("QID")
     locator = spec.get("Locator")
@@ -555,7 +603,7 @@ def answer_rows(compiler, spec, table, *, compute=False):
         return None
     question, items = compiler.earlier_answers[qid]
     source = compiler.raw[qid]
-    if len(items) != 1 or any(
+    if any(
         source.get(k)
         for k in (
             "ChoiceRandomization",
@@ -567,6 +615,10 @@ def answer_rows(compiler, spec, table, *, compute=False):
             "QuestionJS",
         )
     ):
+        return None
+    if locator == f"q://{qid}/ChoiceGroup/EnteredChoicesTextEntry":
+        return entered_rows(compiler, question, items, table, prior_answers, compute)
+    if len(items) != 1:
         return None
     item = items[0]
     if source.get("Randomization") and not (
@@ -745,7 +797,9 @@ def prepare_rows(compiler, block, prior_answers, prefix):
             table = {c.id: {} for c in driver.choices}
         if not table or (policy == "Subset" and int(size) > len(table)):
             return None
-        bound = answer_rows(compiler, spec, table, compute=policy == "Subset")
+        bound = answer_rows(
+            compiler, spec, table, prior_answers, compute=policy == "Subset"
+        )
         if not bound:
             return None
         table, conditions = bound
@@ -774,6 +828,26 @@ def prepare_rows(compiler, block, prior_answers, prefix):
     payloads = {}
     for qid in qids:
         raw = compiler.raw.get(qid, {})
+        # The parser reads QuestionText. Some copies retain an older
+        # editor draft referencing columns that no longer exist. Only omit
+        # that draft from the virtual copy when the current prompt and
+        # description agree on a live field. Keep the source untouched.
+        prompt = raw.get("QuestionText")
+        draft = raw.get("QuestionText_Unsafe")
+        description = raw.get("QuestionDescription")
+        if (
+            isinstance(prompt, str)
+            and isinstance(draft, str)
+            and isinstance(description, str)
+            and not raw.get("QuestionText_Safe")
+            and not re.search(r"<(?:audio|video|iframe|script|img)\b", draft, re.I)
+            and set(_FIELD.findall(prompt)).intersection(_FIELD.findall(description))
+            and any(
+                all(key not in cells for cells in table.values())
+                for key in _FIELD.findall(draft)
+            )
+        ):
+            raw = {k: v for k, v in raw.items() if k != "QuestionText_Unsafe"}
         # Exports can retain translations for disabled languages. Only omit
         # them from the expanded copy when the source offers the base locale alone.
         overlays = raw.get("Language")

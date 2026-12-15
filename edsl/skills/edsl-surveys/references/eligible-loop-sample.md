@@ -95,3 +95,45 @@ Run `ep surveys show drinks.ep` to inspect the full block order. For a
 Qualtrics Loop & Merge import, use the assignment's `selection_question`
 to find the ordered source IDs. Compare those IDs with actual exposure
 when checking a completed interview. An early exit may shorten the visit.
+
+## Form variation
+
+When people type names instead of checking boxes, draw **slot IDs**.
+Keep each answer in its own field. Use the slot's text only to render
+the question. The example below tries a gap and a repeated name. It
+also samples from three filled slots and verifies the first two in the
+saved order.
+
+```python
+from edsl import QuestionCompute, QuestionFreeText, Survey
+from edsl.surveys.question_plan import block_positions
+
+slots = ["first", "second", "third"]
+fields = [QuestionFreeText(question_name=s, question_text=f"Enter the {s} name.") for s in slots]
+pairs = [
+    f"[run.block_positions['people']['{s}'], '{s}'] if {s}.answer else none"
+    for s in slots
+]
+picked = QuestionCompute(
+    question_name="picked", result_type="json",
+    question_text="{{ ([" + ", ".join(pairs) + "] | select | sort | map(attribute=1) | list)[:2] | tojson }}",
+)
+follow = [
+    QuestionFreeText(question_name="ask_" + s, question_text="How did you meet {{ " + s + ".answer | verbatim }}?")
+    for s in slots
+]
+survey = Survey([*fields, picked, *follow])
+survey.randomize_block_order("people", {s: ["ask_" + s] for s in slots})
+for s in slots:
+    survey.add_skip_rule("ask_" + s, repr(s) + " not in {{ picked.answer }}")
+survey.git.save("people.ep", sync_coop=False)
+saved = Survey.git.load("people.ep", sync_coop=False)
+plan = saved.draw_question_plan(order_seed=17)
+for names in [["Ada", "", "Ada"], ["Ada", "Lin", "Roy"], ["", "", ""]]:
+    context = {s: {"answer": name} for s, name in zip(slots, names)}
+    context["run"] = {"block_positions": block_positions(plan["block_order"])}
+    actual = saved["picked"].answer_question_directly(context)["answer"]
+    assert actual == [s for s in plan["block_order"]["people"] if context[s]["answer"]][:2]
+    for s in actual:
+        assert saved["ask_" + s].render(context).question_text == f"How did you meet {context[s]['answer']}?"
+```

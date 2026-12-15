@@ -48,6 +48,8 @@ For [a stop at a random position](references/randomized-endings.md), shuffle a h
 
 For a follow-up after every shuffled rating matches a target, use [a rule across all rows](references/all-loop-ratings.md). Check both orders, a missing answer and a mismatch in either position.
 
+For a draw from submitted form entries, give each field its own ID and use the [form variation](references/eligible-loop-sample.md). Equal names in two fields represent two eligible visits.
+
 To [sample from earlier checkbox selections](references/eligible-loop-sample.md), shuffle every candidate, filter by the answer, then limit the list. Rehearse a respondent who checked only the last option in the saved order.
 
 For a live follow-up inside Loop & Merge, use [shuffled pages with same-page follow-ups](references/live-loop-rows.md). Verify separate answer names per row, paired Humanize conditions and skip rules, and both orders after reopening the survey.

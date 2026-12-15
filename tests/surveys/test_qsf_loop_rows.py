@@ -1304,3 +1304,142 @@ def test_unresolved_sibling_does_not_supply_a_branch_default(case):
     report = import_qsf(data)
     assert not any(p.get("flow_id") == "FL_write_defaults" for p in report.assignments)
     assert any(d.feature == "EmbeddedData" for d in report.diagnostics)
+
+
+def entered_form_loop(policy):
+    data = source(policy)
+    elements = data["SurveyElements"]
+    form = dict(
+        QuestionID="QID3",
+        QuestionType="TE",
+        Selector="FORM",
+        DataExportTag="languages",
+        QuestionText="Languages spoken",
+        ChoiceOrder=[7, 4, 12],
+        Choices={str(k): {"Display": str(k)} for k in (4, 7, 12)},
+    )
+    elements.append(dict(Element="SQ", PrimaryAttribute="QID3", Payload=form))
+    locator = "q://QID3/ChoiceGroup/EnteredChoicesTextEntry"
+    block = elements[2]["Payload"][0]
+    block["Options"] = dict(
+        Looping="Question",
+        LoopingOptions=dict(
+            Locator=locator,
+            ChoiceGroupLocator=locator,
+            QID="QID3",
+            Static={"12": {}, "4": {}, "7": {}},
+            Randomization=policy,
+        ),
+    )
+    if policy == "Subset":
+        block["Options"]["LoopingOptions"]["TotalRandSubset"] = "2"
+    elements[2]["Payload"].insert(
+        0,
+        dict(
+            ID="BL_intake",
+            Description="Languages",
+            BlockElements=[dict(Type="Question", QuestionID="QID3")],
+        ),
+    )
+    elements[3]["Payload"]["Flow"].insert(
+        0, dict(Type="Block", ID="BL_intake", FlowID="FL_intake")
+    )
+    elements[0]["Payload"].update(
+        Selector="FORM",
+        ChoiceOrder=[9, 5],
+        QuestionText="When?",
+        Choices={
+            "9": {"Display": "Read ${lm://Field/1}"},
+            "5": {"Display": "Speak ${lm://Field/1}"},
+        },
+    )
+    return data
+
+
+@pytest.mark.parametrize("policy", ["None", "All", "Subset"])
+def test_entered_form_loops_preserve_source_slots_after_reload(policy):
+    from itertools import combinations
+    from edsl.surveys.question_plan import block_positions
+
+    report = import_qsf(entered_form_loop(policy))
+    survey = Survey.from_dict(report.survey.to_dict())
+    (plan,) = [p for p in report.assignments if p.get("kind") == "loop_rows"]
+    ids = ["7", "4", "12"]
+    assert list(plan["rows"]) == ids
+    by_block = {row["block"]: key for key, row in plan["rows"].items()}
+    for seed in range(8):
+        draw = survey.draw_question_plan(order_seed=seed)
+        order = (
+            [by_block[b] for b in draw["block_order"][plan["order"]]]
+            if policy != "None"
+            else ids
+        )
+        for n in range(4):
+            for filled in combinations(ids, n):
+                # Duplicates must produce separate answers. The empty middle
+                # slot must not renumber the last one.
+                values = {
+                    f"languages_{key}": {"answer": "O'Brien" if key in filled else ""}
+                    for key in ids
+                }
+                expected = [key for key in order if key in filled]
+                if policy == "Subset":
+                    expected = expected[:2]
+                    selection = plan["selection_question"]
+                    result = survey[selection].answer_question_directly(
+                        {
+                            **values,
+                            "run": {
+                                "block_positions": block_positions(draw["block_order"])
+                            },
+                        }
+                    )
+                    assert result["answer"] == expected
+                    values[selection] = result
+                answers = {name + ".answer": v["answer"] for name, v in values.items()}
+                seen = [
+                    name
+                    for name in draw["order"]
+                    if name.startswith("loop_")
+                    and not survey.rule_collection.skip_question_before_running(
+                        survey.question_name_to_index[name], answers
+                    )
+                ]
+                assert seen == [
+                    name for key in expected for name in plan["rows"][key]["questions"]
+                ]
+    for key in ids:
+        context = {f"languages_{key}": {"answer": "Farsi {{literal}}"}}
+        for field, action in [("9", "Read"), ("5", "Speak")]:
+            item = survey[f"loop_{key}_feedback_{field}"]
+            assert (
+                item.render(context).question_text
+                == "When?\n" + action + " Farsi {{literal}}"
+            )
+
+
+@pytest.mark.parametrize("problem", ["wrong_id", "overwritten", "wrong_driver"])
+def test_ambiguous_entered_form_loop_is_not_expanded(problem):
+    data = entered_form_loop("None")
+    spec = data["SurveyElements"][2]["Payload"][1]["Options"]["LoopingOptions"]
+    if problem == "wrong_id":
+        spec["Static"]["5"] = spec["Static"].pop("4")
+    elif problem == "overwritten":
+        spec["Static"]["4"]["1"] = "stale"
+    else:
+        data["SurveyElements"][-1]["Payload"]["Selector"] = "SL"
+    assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)
+
+
+def test_obsolete_loop_editor_column_is_not_a_live_field():
+    data = source("All")
+    prompt = data["SurveyElements"][0]["Payload"]
+    prompt.update(
+        QuestionDescription="Why ${lm://Field/1}?",
+        QuestionText_Unsafe="Why ${lm://Field/2}?",
+    )
+    report = import_qsf(data)
+    assert report.survey["loop_2_feedback"].question_text == "Why Coffee?"
+    assert prompt["QuestionText_Unsafe"] == "Why ${lm://Field/2}?"
+    prompt["QuestionText"] = prompt["QuestionText_Unsafe"]
+    assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)

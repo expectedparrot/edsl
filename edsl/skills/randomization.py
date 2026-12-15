@@ -42,7 +42,7 @@ _RANDOMIZATION_GUIDES = {
 
 # Additional search terms for concepts that have several common names.
 _GUIDE_TERMS = {
-    "eligible-loop-sample": "loop merge subset draw eligible checkbox selected ticked picked products follow questions",
+    "eligible-loop-sample": "loop merge subset draw eligible checkbox selected ticked picked products follow questions names entered form",
     "shuffled-budgets": "constant sum allocation amount allocate divide split percentage points options random order",
     "shuffled-choice-labels": "duplicate identical option wording label",
     "page-slots": "fixed position page slot anchor instruction",
@@ -282,7 +282,7 @@ def guides_for_brief(brief):
             continue
         if design == "eligible-loop-sample" and not (
             terms.intersection(map(query.stem, ("sample", "subset", "draw")))
-            and terms.intersection(map(query.stem, ("checked", "ticked", "checkbox", "selected", "picked")))
+            and terms.intersection(map(query.stem, ("checked", "ticked", "checkbox", "selected", "picked", "entered")))
             and terms.intersection(map(query.stem, ("earlier", "checked", "ticked", "checkbox", "loop", "follow")))
             and not terms.intersection(map(query.stem, ("balance", "evenly", "matrix", "grid")))
         ):
