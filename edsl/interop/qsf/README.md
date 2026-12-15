@@ -158,6 +158,21 @@ The source must explicitly exclude earlier exits with `CountQuotas=No`.
 The final path tests the authored question or embedded-field predicate
 before recording one completion per respondent per counter.
 
+For a balanced pick-one draw with quota conditions on its immediate
+branches, inspect `quota_reads` and `eligible_question` in the assignment.
+The importer reads each referenced counter once per reached draw. It
+evaluates the branch tests against those observations before reserving
+an eligible alternative. An empty pool skips the allocation and its pages.
+If a selected arm writes a field, the automatic quota check runs after
+the write, on the same side of the arm's pages as in the source. A second
+draw may use the same field when the importer can prove the two draws
+belong to mutually exclusive alternatives of a prior assignment.
+
+Rehearse an empty pool, a single remaining alternative and a skipped
+parent. Check both the reservation and the eventual completion record.
+Run `ep skills show edsl-shared-state --reference references/quota-filtered-draws.md`
+for a local exercise with three arrivals.
+
 This follows [Qualtrics completion counting](https://www.qualtrics.com/support/survey-platform/survey-module/survey-tools/quotas/).
 Concurrent respondents past the last check can both finish. For a hard cap
 at entry, see the EDSL shared-state `survey_quota` example. An abandoned

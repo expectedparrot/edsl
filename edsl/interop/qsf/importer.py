@@ -3242,7 +3242,7 @@ class _Compiler:
             self.choice_path = outer_path
             self.active_answer_branch, self.branch_answers = outer_branch, outer_answers
 
-    def conditional_draw_arms(self, node):
+    def conditional_draw_arms(self, node, *, quota_reads=None):
         """Read each immediate arm's admission condition before entering its body."""
         if not self.plain_draw(node) or not any(
             c.type == "branch" for c in node.children
@@ -3262,7 +3262,10 @@ class _Compiler:
                 "BranchLogic",
             }:
                 return None
-            condition = self.branch_condition(child.branch_logic)
+            if quota_reads is not None and self.quotas and _uses_quota(child.branch_logic):
+                condition = self.quotas.condition(self, child, quota_reads)
+            else:
+                condition = self.branch_condition(child.branch_logic)
             if not condition:
                 return None
             conditions.append(condition)
@@ -5640,20 +5643,25 @@ class _Compiler:
                 # With one shared predicate, all arms become eligible together.
                 candidate, eligible = node, guard
                 conditions = None
-                gated = self.conditional_draw_arms(node)
-                if gated:
+                # Commit a shared set of quota reads only after every arm
+                # and its body can be represented by a native allocation.
+                reads = {}
+                gated = self.conditional_draw_arms(node, quota_reads=reads)
+                if not gated:
+                    reads.clear()
+                else:
                     candidate, conditions = gated
-                    if len(set(conditions)) == 1:
+                    if not reads and len(set(conditions)) == 1:
                         eligible = exclude_when(guard, f"not ({conditions[0]})")
                         conditions = None
                 grouped = self.treatment_group_arms(candidate, writers, target="balanced")
                 if grouped:
                     rows, arms = grouped
                     return self.balanced_randomizer(
-                        candidate, arms, eligible, rows, conditions
+                        candidate, arms, eligible, rows, conditions, quota_reads=reads
                     )
                 if self.pick_one_arm_fields(
-                    candidate, eligible, writers, conditions
+                    candidate, eligible, writers, conditions, quota_reads=reads
                 ):
                     return True
                 if candidate is node and not guard and self.literal_writes and self.plain_draw(node):
@@ -5672,7 +5680,7 @@ class _Compiler:
                     )
                 ):
                     return self.balanced_randomizer(
-                        candidate, arms, eligible, conditions=conditions
+                        candidate, arms, eligible, conditions=conditions, quota_reads=reads
                     )
             if not (uncertain or node.raw.get("BranchLogic")) and all(
                 child.type == "embedded_data" for child in node.children
@@ -6046,10 +6054,12 @@ class _Compiler:
         self.assignments.append(assignment)
         return True
 
-    def eligible_pool(self, node, conditions, guard):
+    def eligible_pool(self, node, conditions, guard, *, quota_reads=None):
         """Evaluate arm predicates with ordinary EDSL skip rules at this point in the flow."""
         if conditions is None:
             return None, guard
+        if quota_reads:
+            self.quotas.install_reads(self, node, guard, quota_reads)
         start = len(self.items)
         flags = []
         for index, condition in enumerate(conditions):
@@ -6252,7 +6262,7 @@ class _Compiler:
                     fields.add(unquote(key))
         return fields
 
-    def pick_one_arm_fields(self, node, guard, writers, conditions=None):
+    def pick_one_arm_fields(self, node, guard, writers, conditions=None, *, quota_reads=None):
         """Apply literal writes at their source position in the selected arm."""
         if not self.literal_writes or not self.plain_draw(node):
             return False
@@ -6283,6 +6293,15 @@ class _Compiler:
                         boundary -= 1
                     body, writes = group.children[:boundary], group.children[boundary:]
                 steps = self.selected_arm_steps(replace(group, children=body))
+                if quota_reads and any(
+                    step.type in ("block", "standard")
+                    and not self.blocks[step.block_id].elements
+                    and not self.empty_local_block(step)
+                    for step in steps
+                ):
+                    # A block with a missing element list is not proof of a
+                    # deliberately empty arm. Keep the original review finding.
+                    return False
                 if not steps and (body or not writes):
                     return False
             elif group.type in ("standard", "block"):
@@ -6339,11 +6358,18 @@ class _Compiler:
 
         # The pages may read the incoming value. A skipped or partial write
         # must also forward it to the following block.
-        pool, guard = self.eligible_pool(node, conditions, guard)
+        pool, guard = self.eligible_pool(node, conditions, guard, quota_reads=quota_reads)
         retained = {
             key for key in counts if guard or any(row.get(key) is None for row in rows)
         }
-        needed = retained if leading else retained | self.arm_field_references(node)
+        read_before_write = set() if leading else self.arm_field_references(node)
+        # A closed quota pool is an ordinary route with no assignment.
+        # A complete literal bank needs no incoming value on that route.
+        needed = retained | read_before_write
+        if quota_reads:
+            needed = read_before_write | {
+                key for key in retained if any(row.get(key) is None for row in rows)
+            }
         inputs = [key for key in counts if key in needed and key not in self.fields]
         if node.randomizer.evenly:
             audit = self.allocate_at_entry(node, guard, pool=pool)
@@ -6377,14 +6403,18 @@ class _Compiler:
             alternative.update(values=source_row(row), fields_flow_ids=ids)
         self.record_pipes(audit, rows)
         audit.update(alternatives=alternatives, fields_after_blocks=not leading)
+        if quota_reads:
+            audit["quota_reads"] = quota_reads
         self.assignments.append(audit)
         return True
 
     def balanced_randomizer(
-        self, node, arms, guard=None, rows=None, conditions=None, *, suffixes=None
+        self, node, arms, guard=None, rows=None, conditions=None, *, suffixes=None, quota_reads=None
     ):
-        pool, guard = self.eligible_pool(node, conditions, guard)
+        pool, guard = self.eligible_pool(node, conditions, guard, quota_reads=quota_reads)
         audit = self.allocate_at_entry(node, guard, pool=pool)
+        if quota_reads:
+            audit["quota_reads"] = quota_reads
         if rows:
             self.bind_selected_fields(node, rows, guard, audit)
         audit["alternatives"] = self.selected_blocks(

@@ -909,7 +909,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 43
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 44
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -935,6 +935,8 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     ("Randomize participants to one of two groups then shuffle the eligible questions inside the assigned group", "conditional-arm-shuffles"),
     ("Assign one arm before shuffling the eligible pages", "conditional-arm-shuffles"),
     ("Evenly present two of five blocks and randomly show one question from each", "mixed-nested-draws"),
+    ("Balance blocks with open quotas", "quota-filtered-draws"),
+    ("Balance eligible arms after excluding full quotas", "quota-filtered-draws"),
     ("Balance pictures separately by region", "stratified-images"),
     ("Assign posters evenly within each store", "stratified-images"),
     ("Assign treatments evenly within each region", "stratified-randomizers"),
@@ -1340,6 +1342,7 @@ def test_live_loop_guide_import_and_authoring(tmp_path):
 
 
 @pytest.mark.parametrize("skill, recipe, filename", [
+    ("edsl-shared-state", "quota-filtered-draws", "clinics.ep"),
     ("edsl-shared-state", "stratified-images", "posters.ep"),
     ("edsl-shared-state", "treatment-scales", "checkout.ep"),
     ("edsl-shared-state", "balanced-arms", "offers.ep"),
@@ -1377,7 +1380,7 @@ def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename
                     assert result.exit_code == 0, result.output
         result = runner.invoke(app, ["surveys", "show", filename])
         assert result.exit_code == 0, result.output
-        if recipe in ("stratified-images", "shuffle-exits", "treatment-scales", "integer-routes", "visit-pipes", "eligible-loop-sample", "shuffled-budgets", "independent-samples", "shuffled-timer-slots", "first-eligible-section", "between-blocks", "balanced-arms"):
+        if recipe in ("quota-filtered-draws", "stratified-images", "shuffle-exits", "treatment-scales", "integer-routes", "visit-pipes", "eligible-loop-sample", "shuffled-budgets", "independent-samples", "shuffled-timer-slots", "first-eligible-section", "between-blocks", "balanced-arms"):
             guides = json.loads(result.output)["data"]["randomization_guides"]
             assert guides[0] == command
             if recipe == "integer-routes":

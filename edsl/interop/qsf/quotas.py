@@ -207,7 +207,13 @@ class QuotaPlan:
         # Freeze one observation per counter at this branch, even when its
         # predicate occurs twice. A later branch takes a fresh observation.
         reads = {}
+        condition = self.condition(compiler, node, reads)
+        if condition:
+            self.install_reads(compiler, node, guard, reads)
+        return condition
 
+    def condition(self, compiler, node, reads):
+        """Stage reads so all alternatives of one draw see each counter once."""
         def translate(test):
             if test.get("LogicType") != "Quota":
                 return compiler.condition_test(test, flow_branch=True)
@@ -239,12 +245,12 @@ class QuotaPlan:
             value = "met" if op == "QuotaMet" else "open"
             return "{{ " + reads[key] + ".answer }} == " + repr(value)
 
-        condition = boolean_expression(node.branch_logic, translate)
-        if condition:
-            for key, name in reads.items():
-                self._gate(compiler, key, name, guard, record=False)
-                self.audit[key]["checks"].append(dict(flow_id=node.id, question=name))
-        return condition
+        return boolean_expression(node.branch_logic, translate)
+
+    def install_reads(self, compiler, node, guard, reads):
+        for key, name in reads.items():
+            self._gate(compiler, key, name, guard, record=False)
+            self.audit[key]["checks"].append(dict(flow_id=node.id, question=name))
 
     def finish(self, compiler):
         self.finished = True

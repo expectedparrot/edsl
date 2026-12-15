@@ -674,6 +674,23 @@ In `ep surveys show`, inspect `data.balanced_allocations[].eligible_question`.
 For an imported QSF, match it to the pool in the allocation report. Counts
 advance when a place is reserved. Restricted pools can force unequal totals.
 
+## Balance assignments among open quotas
+
+Read each completion counter once before building the eligible list.
+Give the balanced allocator only the open alternatives. Decide what
+happens when the list is empty. The clinic example stops before the draw.
+A survey can also skip the draw and continue to an explanation.
+
+Record a completion only for the selected clinic after the review.
+An abandoned review can leave an assignment without a completion.
+Concurrent arrivals can both observe an open quota. Test that case
+separately if you need a strict limit.
+
+```bash
+ep surveys randomization-guides --brief "Balance assignments only among arms with open quotas"
+ep skills show edsl-shared-state --reference references/quota-filtered-draws.md
+```
+
 ## Balance separately within each group
 
 Suppose East and West stores each need half their shoppers to see free
@@ -891,6 +908,7 @@ received a reservation and which questions they actually saw.
 | Balance both draws across respondents | `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` |
 | Shuffle rounds from independent story pools without repeats | `ep skills show edsl-shared-state --reference references/interleaved-rounds.md` |
 | [Draw a different show each round](/en/latest/shared-state/balanced-assignment#draw-distinct-items-across-rounds) with one balanced and one uniform draw | `ep skills show edsl-shared-state --reference references/distinct-rounds.md` |
+| Balance assignments only among arms with open quotas | `ep skills show edsl-shared-state --reference references/quota-filtered-draws.md` |
 | Balance images within each store and reuse the selected image | `ep skills show edsl-shared-state --reference references/stratified-images.md` |
 | Balance offers independently within each store | `ep skills show edsl-shared-state --reference references/stratified-randomizers.md` |
 | Balance reviews only among services each shopper used | `ep skills show edsl-shared-state --reference references/eligible-randomizers.md` |

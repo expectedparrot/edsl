@@ -1797,6 +1797,35 @@ def _has_conditional_arm_shuffle(survey, allocations, layout, parents, full):
     return False
 
 
+def _quota_filtered_draw(survey, allocations):
+    """Follow quota observations through eligibility flags to an allocator."""
+    pools = {a.get("eligible_question") for a in allocations}
+    sources = {
+        name for name, reads in survey._state_reads.items()
+        if name not in survey._state_before_writes
+        and any(getattr(r.definition.machines.get(r.target), "name", None) == "CompletionQuota"
+                for r in reads)
+    }
+    if not sources:
+        return False
+    guards = {}
+    for rule in _non_default_rules(survey):
+        if rule.before_rule:
+            guards.setdefault(rule.current_q, set()).update(
+                survey.question_names[i] for i in rule.named_questions_by_index
+                if 0 <= i < rule.current_q
+            )
+    for i, q in enumerate(survey.questions):
+        if q.question_type != "compute":
+            continue
+        refs = {ref[0] for ref in q.extract_parameters(q.question_text) if ref}
+        if sources.intersection(refs | guards.get(i, set())):
+            if q.question_name in pools:
+                return True
+            sources.add(q.question_name)
+    return False
+
+
 def _has_stratified_image(survey, draws):
     """Find an image indexed by a computation combining guarded draws."""
     import re
@@ -2060,6 +2089,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         guides.extend(_balanced_child_guides(survey, allocations))
         if any(a.get("with_eligibility") or a.get("eligible_question") for a in allocations):
             guides.append(_guide_command("eligible-randomizers"))
+            if _quota_filtered_draw(survey, allocations):
+                guides.insert(0, _guide_command("quota-filtered-draws"))
         round_pools = {
             (a["state_id"], a["machine"], a.get("scope_group"))
             for a in allocations if "round_id" in a

@@ -79,6 +79,92 @@ class DirectQuotaPlan(QuotaPlan):
                     points[key] = positions[name] + 1, tuple(prior_exits[key])
         return points
 
+    def _allocation_points(self, compiler, positions):
+        """A quota-filtered pick can establish a field before or after its pages.
+
+        Require all writes to come from one draw or from disjoint paths
+        through an earlier pick. Never check a later copy of the field at
+        the first draw, or count a skipped draw as a match.
+        """
+        draws = {
+            a["flow_id"]: a
+            for a in compiler.assignments
+            if a.get("quota_reads") and a.get("fields")
+        }
+        if not draws:
+            return {}
+        paths = {}
+        for node in compiler.execution_flow.children:
+            if node.id in draws:
+                paths[node.id] = (node.id, None)
+                continue
+            if (
+                node.type != "branch"
+                or len(node.children) != 1
+                or node.children[0].id not in draws
+            ):
+                continue
+
+            def displayed(term):
+                qid = term.get("QuestionID")
+                if (
+                    not isinstance(qid, str)
+                    or term.get("LogicType") != "Question"
+                    or term.get("Operator") != "Displayed"
+                    or term.get("ChoiceLocator") != f"q://{qid}/DisplayableQuestion/1"
+                    or compiler.question_placements[qid] != 1
+                ):
+                    return None
+                return qid
+
+            qid = boolean_expression(node.branch_logic, displayed, lambda *_: None)
+            if not qid:
+                continue
+            names = {
+                item.question_name
+                for _, _, _, rows, _, _ in compiler.occurrences
+                if qid in rows
+                for item in rows[qid][1]
+            }
+            owners = [
+                (draw["flow_id"], arm["alternative"])
+                for draw in draws.values()
+                for arm in draw["alternatives"]
+                if names.intersection(arm["questions"])
+            ]
+            if len(owners) == 1 and owners[0][0] in paths:
+                paths[node.children[0].id] = owners[0]
+
+        writes = defaultdict(list)
+        for fid, draw in draws.items():
+            if fid not in paths:
+                continue
+            for key, name in draw["fields"].items():
+                values = [
+                    arm.get("values", {}).get(key) for arm in draw["alternatives"]
+                ]
+                if all(
+                    isinstance(v, str) and v and not set("{}").intersection(v)
+                    for v in values
+                ):
+                    writes[key].append((paths[fid], name, values))
+        points = {}
+        for key, entries in writes.items():
+            if (
+                compiler.writer_spellings[key.casefold()]
+                != sum(len(v) for _, _, v in entries)
+                or len({fid for (fid, _), _, _ in entries}) != 1
+                or len({arm for (_, arm), _, _ in entries}) != len(entries)
+                or len(entries) > 1
+                and any(arm is None for (_, arm), _, _ in entries)
+            ):
+                continue
+            for _, name, values in entries:
+                for value in set(values):
+                    if sum(value in options for _, _, options in entries) == 1:
+                        points[key, value] = positions[name] + 1, name
+        return points
+
     def _checkpoint(self, compiler, data, pages, field_points, submitted):
         """Find one boundary where a match first becomes possible and decidable.
 
@@ -93,10 +179,32 @@ class DirectQuotaPlan(QuotaPlan):
                 key = term.get("LeftOperand")
                 if (
                     not isinstance(key, str)
-                    or key not in field_points
                     or term.get("Operator") != "EqualTo"
-                    or not term.get("RightOperand")
+                    or not isinstance(term.get("RightOperand"), str)
+                    or not term["RightOperand"]
                 ):
+                    return None
+                selected = field_points.get((key, term["RightOperand"]))
+                if selected:
+                    if (
+                        term.keys()
+                        - {
+                            "Type",
+                            "LogicType",
+                            "LeftOperand",
+                            "Operator",
+                            "RightOperand",
+                            "Description",
+                            "Conjunction",
+                            "Conjuction",
+                        }
+                        or term.get("Type") != "Expression"
+                    ):
+                        return None
+                    boundary, name = selected
+                    expr = "{{ " + name + ".answer }} == " + repr(term["RightOperand"])
+                    return boundary, boundary, expr
+                if key not in field_points:
                     return None
                 boundary, earlier = field_points[key]
                 if term["RightOperand"] in earlier:
@@ -287,10 +395,33 @@ class DirectQuotaPlan(QuotaPlan):
                 return False
         return True
 
+    def _skipped_selections(self, stage, rows, positions, start, end):
+        """A positive selection on a later, bypassed page cannot match."""
+
+        def skipped(term):
+            qid = term.get("QuestionID")
+            if (
+                term.get("LogicType") == "Question"
+                and term.get("Operator") == "Selected"
+                and qid in rows
+                and len(rows[qid][1]) == 1
+                and start <= positions[rows[qid][1][0].question_name] < end
+            ):
+                return True
+            return None
+
+        return all(
+            boolean_expression(
+                self.definitions[key]["Logic"], skipped, lambda op, terms: all(terms)
+            )
+            for key in stage
+        )
+
     def _validate_skips(self, compiler, checkpoints, positions):
         """A forward jump may cross ordinary pages but never an applicable check."""
         terminal = False
-        for block, _, block_end, rows, _, _ in compiler.occurrences:
+        bypass = set()
+        for block, fid, block_end, rows, _, _ in compiler.occurrences:
             for element in block.elements:
                 for rule in skip_statements(element):
                     pair = rows.get(element.question_id)
@@ -315,10 +446,24 @@ class DirectQuotaPlan(QuotaPlan):
                                 return None
                             terminal = True
                     elif target == "ENDOFBLOCK" and uses_source_order(block):
-                        # Block exits resume at ends[block_end], immediately
-                        # before any check inserted at that same boundary.
-                        if any(idx < end < block_end for end in checkpoints):
+                        # A jump directly to a hidden quota question can
+                        # bypass its own skip rule. If the last page is
+                        # unvisited, resume beyond the whole checkpoint.
+                        # Only answers strictly after the submitting page
+                        # are known to be absent on an end-of-block jump.
+                        page_end = next(
+                            (b for _, a, b in compiler.pages if a <= idx < b), block_end
+                        )
+                        if any(
+                            idx < end <= block_end
+                            and not self._skipped_selections(
+                                stage, rows, positions, page_end, end
+                            )
+                            for end, stage in checkpoints.items()
+                        ):
                             return None
+                        if block_end in checkpoints:
+                            bypass.add(fid)
                     else:
                         dest = rows.get(target) if isinstance(target, str) else None
                         if not dest or not dest[1]:
@@ -326,7 +471,7 @@ class DirectQuotaPlan(QuotaPlan):
                         limit = positions[dest[1][0].question_name]
                         if any(idx < end <= limit for end in checkpoints):
                             return None
-        return terminal
+        return terminal, bypass
 
     def finish(self, compiler):
         self.finished = True
@@ -343,6 +488,7 @@ class DirectQuotaPlan(QuotaPlan):
         checkpoints = defaultdict(dict)
         positions = {item.question_name: i for i, item in enumerate(compiler.items)}
         field_points = self._field_points(compiler, positions)
+        field_points.update(self._allocation_points(compiler, positions))
         submitted = {
             qid: end
             for _, _, end, rows, _, _ in compiler.occurrences
@@ -404,8 +550,8 @@ class DirectQuotaPlan(QuotaPlan):
                 compiler.source.id, "Quota", "unresolved early counting exit"
             )
             return
-        terminal = self._validate_skips(compiler, checkpoints, positions)
-        if terminal is None:
+        jumps = self._validate_skips(compiler, checkpoints, positions)
+        if jumps is None:
             compiler.report(
                 compiler.source.id,
                 "Quota",
@@ -413,6 +559,7 @@ class DirectQuotaPlan(QuotaPlan):
             )
             return
 
+        terminal, bypass = jumps
         # Interleave hidden questions at page boundaries or after field writes.
         # The original page windows and skip destinations refer to old offsets.
         original = compiler.items
@@ -465,7 +612,7 @@ class DirectQuotaPlan(QuotaPlan):
             self.terminal = compiler.items[starts[len(original)]].question_name
         compiler.pages = [(block, starts[a], ends[b]) for block, a, b in compiler.pages]
         compiler.occurrences = [
-            (block, fid, ends[end], rows, eligibility, domains)
+            (block, fid, starts[end] if fid in bypass else ends[end], rows, eligibility, domains)
             for block, fid, end, rows, eligibility, domains in compiler.occurrences
         ]
         compiler.display_page_breaks = {starts[i] for i in compiler.display_page_breaks}

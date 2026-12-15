@@ -36,6 +36,7 @@ _RANDOMIZATION_GUIDES = {
     "balanced-randomizers": ("edsl-shared-state", "Balance both draws across respondents"),
     "interleaved-rounds": ("edsl-shared-state", "Shuffle rounds from independent story pools without repeats"),
     "distinct-rounds": ("edsl-shared-state", "Draw a different show each round with one balanced and one uniform draw"),
+    "quota-filtered-draws": ("edsl-shared-state", "Balance assignments only among arms with open quotas"),
     "stratified-images": ("edsl-shared-state", "Balance images within each store and reuse the selected image"),
     "stratified-randomizers": ("edsl-shared-state", "Balance offers independently within each store"),
     "eligible-randomizers": ("edsl-shared-state", "Balance reviews only among services each shopper used"),
@@ -84,6 +85,7 @@ _GUIDE_TERMS = {
     "balanced-randomizers": "balanced evenly present equal exposure allocation",
     "interleaved-rounds": "interleave separate pool story multiple histories draw",
     "distinct-rounds": "without replacement distinct repeat round unique",
+    "quota-filtered-draws": "quota eligible limit full completion group block arm treatment draw open remaining filter exclude allocate",
     "stratified-images": "stratified stratum strata site city region country group subgroup separately assign evenly picture photo poster graphic stimulus",
     "stratified-randomizers": "stratified stratum strata site city region country group subgroup treatment separately assign evenly",
     "eligible-randomizers": "screen eligible used selected",
@@ -225,6 +227,8 @@ def _nested_policy(query, terms):
     # A single reservation can be gated for the whole person. Separate
     # counts per stratum or a changing pool of arms require other recipes.
     strata = stems(*_STRATA, "within")
+    if terms & stems("quota") and terms & stems("eligible", "open", "full", "remaining", "exclude"):
+        return "quota-filtered-draws", terms & (balance | audience | stems("quota", "assign", "allocate"))
     images = stems("image", "picture", "photo", "poster", "graphic")
     if terms & images and terms & stems(*_STRATA) and not terms & stems("eligible"):
         return "stratified-images", terms & (images | strata | balance | audience)
@@ -293,7 +297,7 @@ def guides_for_brief(brief):
     for guide in guides:
         design = guide["design"]
         if design in {
-            "screened-draws", "balanced-arms", "stratified-images",
+            "screened-draws", "balanced-arms", "stratified-images", "quota-filtered-draws",
             "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "conditional-arm-shuffles",
         } and design != policy:
             continue
