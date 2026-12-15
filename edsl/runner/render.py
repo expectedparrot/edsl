@@ -27,7 +27,7 @@ from ..surveys.memory import MemoryPlan
 from ..invigilators.prompt_constructor import PromptConstructor
 from ..invigilators.prompt_helpers import PromptPlan
 from ..caching import CacheEntry
-from .presentation import capture_presentation
+from .presentation import capture_presentation, served_option_content
 
 
 def _question_from_data_with_presentation_order(question_data: dict):
@@ -37,6 +37,7 @@ def _question_from_data_with_presentation_order(question_data: dict):
     Randomized presentation changes only the display order, so construct from the
     canonical ascending values and then set the validated display list directly.
     """
+    question_data = served_option_content(question_data)
     if question_data.get("question_type") == "linear_scale":
         options = question_data.get("question_options")
         if isinstance(options, list) and options != sorted(options):

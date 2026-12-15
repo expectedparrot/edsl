@@ -336,8 +336,12 @@ def test_bundle_arm_binds_each_occurrence_and_retains_display_rule(tmp_path):
     file, = files.values()
     report = import_qsf(data, graphics={"IM_a": file, "IM_b": file})
     assert not any(d.feature in ("Media", "DisplayLogic") for d in report.diagnostics)
-    left, right = report.survey["bundle"].question_options
-    assert left.count("scenario.qsf_graphic_IM_a") == right.count("scenario.qsf_graphic_IM_b") == 2
+    bundle = report.survey["bundle"]
+    assert bundle.question_options == ["choice_1", "choice_2"]
+    assert [[p["field"] for p in bundle.option_content[k]] for k in bundle.question_options] == [
+        ["qsf_graphic_IM_a", "qsf_graphic_IM_a", "qsf_graphic_IM_b"],
+        ["qsf_graphic_IM_b", "qsf_graphic_IM_b", "qsf_graphic_IM_a"],
+    ]
     assert len(report.scenario_list[0]) == 2
     partial = import_qsf(data, graphics={"IM_a": file})
     assert any(d.feature == "Media" for d in partial.diagnostics)

@@ -335,6 +335,11 @@ many options appear. Check the full pool and `option_sample_size` in
 `data.questions`. After an interview, inspect `randomization.option_orders`
 to see which options the respondent received.
 
+For pictures, run `ep skills show edsl-surveys --reference references/picture-options.md`.
+The QSF import response includes `data.option_content` for converted pictures.
+Compare the source IDs in `data.choice_keys` with the saved question in
+`ep surveys show` and check the files in the attached scenario list.
+
 ### Review edited question orders
 
 Try `ep surveys randomization-guides --brief "Shuffle sections and questions within each section but keep the comment last"`.

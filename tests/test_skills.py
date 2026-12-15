@@ -951,7 +951,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 51
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 52
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -1317,6 +1317,7 @@ def test_card_sort_recipe_reopens_and_checks_both_routes(tmp_path):
     ("Give everyone a random subset of the choices for a question", "sampled-options"),
     ("Draw three answer options at random, then branch on the respondent's choice", "sampled-options"),
     ("Pick one block and record its code for each question", "assigned-block-fields"),
+    ("Draw three pictures as answer choices", "picture-options"),
     ("Shuffle photos and ask why one picture was ranked first", "image-cards"),
     ("Randomize the order of cards and follow up based on where the participant put one", "group-rank"),
     ("Randomly choose two sections and then two blocks within each section", "nested-randomizers"),
@@ -1661,20 +1662,21 @@ def test_start_date_guide_checks_both_sides_of_midnight(tmp_path):
         assert Path("weekly.ep").exists()
 
 
-def test_picture_card_recipe_reopens_files_and_checks_first_place(tmp_path):
+@pytest.mark.parametrize("design", ["image-cards", "picture-options"])
+def test_picture_recipe_reopens_files_and_checks_routes(tmp_path, design):
     import re
     import runpy
     from PIL import Image
     from edsl.__main__ import app
 
     runner = CliRunner()
-    command = "ep skills show edsl-surveys --reference references/image-cards.md"
+    command = f"ep skills show edsl-surveys --reference references/{design}.md"
     result = runner.invoke(app, command.split()[1:])
     assert result.exit_code == 0, result.output
     guide = json.loads(result.output)["data"]["files"][0]["content"]
     build, rehearse = re.findall(r"```python\n(.*?)\n```", guide, re.S)
     with runner.isolated_filesystem(temp_dir=tmp_path):
-        for name, color in [("a.png", "blue"), ("b.png", "green")]:
+        for name, color in [("a.png", "blue"), ("b.png", "green"), ("c.png", "red")]:
             Image.new("RGB", (3, 2), color).save(name)
         for code in (build, rehearse):
             Path("pictures.py").write_text(code)

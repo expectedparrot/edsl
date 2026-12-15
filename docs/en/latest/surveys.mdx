@@ -237,6 +237,11 @@ A skipped question contributes zero. A skipped replacement carries the
 original value forward. To build this design and check all six outcomes, run
 `ep skills show edsl-surveys --reference references/score-snapshots.md`.
 
+Use `option_content={"A": [{"field": "front"}], "B": ["Side ", {"field": "side"}]}`
+with fixed answer keys `["A", "B"]` on a multiple-choice or checkbox question.
+Attach both images as scenario files. Branch on the key and keep each
+caption with its picture. See [sampling picture options](/en/latest/guides/survey_randomization#sample-picture-options).
+
 A full option shuffle preserves which choices appear. A later choice
 visibility test follows the question's display rule even if the respondent
 left it blank. An option sample requires separate evidence of which

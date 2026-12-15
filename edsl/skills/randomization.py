@@ -1,6 +1,7 @@
 """Shared catalog for ep surveys randomization-guides and ep skills search."""
 
 _RANDOMIZATION_GUIDES = {
+    "picture-options": ("edsl-surveys", "Sample picture options and ask why one image was chosen"),
     "sampled-options": ("edsl-surveys", "Sample three answer options and branch on the selected choice"),
     "eligible-loop-sample": ("edsl-surveys", "Sample two drinks from the drinks checked earlier"),
     "shuffled-budgets": ("edsl-surveys", "Shuffle rows in a fixed budget"),
@@ -57,6 +58,7 @@ _RANDOMIZATION_GUIDES = {
 
 # Additional search terms for concepts that have several common names.
 _GUIDE_TERMS = {
+    "picture-options": "photo graphic logo symbol pictures shuffle randomize subset draw answer choices choose selection",
     "sampled-options": "subset random draw choices options multiple choice display question pool without replacement follow",
     "eligible-loop-sample": "loop merge subset draw eligible checkbox selected ticked picked products follow questions names entered form",
     "shuffled-budgets": "constant sum allocation amount allocate divide split percentage points options random order",
@@ -401,6 +403,12 @@ def guides_for_brief(brief):
             "sampled-options", "screened-draws", "balanced-arms", "stratified-images", "quota-filtered-draws", "quota-fallback", "eligible-block-samples", "balanced-question-samples",
             "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "fixed-section-endings", "conditional-arm-shuffles",
         } and design != policy:
+            continue
+        if design == "picture-options" and not (
+            terms.intersection(map(query.stem, ("image", "picture", "photo", "symbol", "logo", "graphic")))
+            and terms.intersection(map(query.stem, ("option", "choice", "answer", "choose")))
+            and not terms.intersection(map(query.stem, ("balance", "evenly", "rank", "card", "sort")))
+        ):
             continue
         if design == "image-cards" and not (
             terms.intersection(map(query.stem, ("image", "picture", "photo", "symbol")))

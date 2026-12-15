@@ -52,6 +52,8 @@ For a follow-up after every shuffled rating matches a target, use [a rule across
 
 For a draw from submitted form entries, give each field its own ID and use the [form variation](references/eligible-loop-sample.md). Equal names in two fields represent two eligible visits.
 
+For [picture options](references/picture-options.md), keep one answer key per choice and put all the files in one scenario. Use `option_content` to bind each key to its text and images. Verify that a sample sends only the displayed files and that the follow-up uses the selected key.
+
 To [sample answer options and branch on a selection](references/sampled-options.md), pass `--option-sample-size` to `ep surveys create` or `ep surveys add-question` for a multiple-choice question. Test the saved rule for each answer, then verify displayed options and decoded answers in a local run.
 
 To [sample from earlier checkbox selections](references/eligible-loop-sample.md), shuffle every candidate, filter by the answer, then limit the list. Rehearse a respondent who checked only the last option in the saved order.

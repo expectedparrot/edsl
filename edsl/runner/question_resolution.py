@@ -9,6 +9,7 @@ so the two cannot drift apart.
 
 from typing import Any, Optional
 
+from .presentation import served_option_content
 from .service import JobService
 
 
@@ -143,4 +144,4 @@ def resolve_question_for_validation(
         resolved["question_options"] = job_service._resolve_interview_options(
             question_data, interview_def, answer_dict, scenario
         )
-    return resolved
+    return served_option_content(resolved)

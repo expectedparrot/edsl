@@ -380,7 +380,7 @@ def _blank_slider_text(value):
 
 def convert_item(
     q, raw, name, notes, *, option_sample_size=None, archived=False, message_css=None, message_prompts=None,
-    stable_matrix_rows=False, choice_labels=None, row_conditions=None,
+    stable_matrix_rows=False, choice_labels=None, row_conditions=None, option_content=None,
 ):
     prompt = display(q.raw_text)
     opts = labels(q.choices)
@@ -726,6 +726,9 @@ def convert_item(
         if choice_labels is not None:
             opts = list(choice_labels)
             kwargs["option_labels"] = choice_labels
+        if option_content is not None:
+            opts = list(option_content)
+            kwargs["option_content"] = option_content
         if q.type == "multi_choice":
             kwargs["exclusive_options"] = [
                 label

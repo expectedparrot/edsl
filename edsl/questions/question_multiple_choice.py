@@ -7,6 +7,7 @@ from jinja2.exceptions import SecurityError
 from pydantic import BaseModel, Field, StrictFloat, StrictInt
 
 from . import markdown_layout as md
+from .option_content import OptionContentMixin, _checked_option_content
 from .question_base import QuestionBase
 from .descriptors import QuestionOptionsDescriptor
 from .decorators import inject_exception
@@ -447,7 +448,7 @@ class MultipleChoiceResponseValidator(ResponseValidatorABC):
     ]
 
 
-class QuestionMultipleChoice(QuestionBase):
+class QuestionMultipleChoice(OptionContentMixin, QuestionBase):
     """
     A question that prompts the agent to select one option from a list of choices.
 
@@ -529,6 +530,7 @@ class QuestionMultipleChoice(QuestionBase):
         probabilistic_response: ProbabilisticResponse | dict | None = None,
         option_sample_size: int | None = None,
         option_labels: dict[str, str] | None = None,
+        option_content: dict[str, list[str | dict]] | None = None,
     ):
         """
         Initialize a new multiple choice question.
@@ -550,6 +552,9 @@ class QuestionMultipleChoice(QuestionBase):
             - Numbers: [1, 2, 3, 4, 5] or [0.1, 0.2, 0.3]
             - Template strings: ["{{var1}}", "{{var2}}"] which will be rendered with scenario variables
 
+        option_content : dict, optional
+            Literal text and scenario image parts by answer key. Supports
+            sampling and shuffling without changing the answer values.
         option_labels : dict[str, str], optional
             Display text for each fixed string answer key in question_options.
             Labels can contain templates and may repeat. Responses use the key.
@@ -648,6 +653,12 @@ class QuestionMultipleChoice(QuestionBase):
         self.question_name = question_name
         self.question_text = question_text
         self.question_options = self._clean_nan_from_options(question_options)
+        if option_content is not None:
+            if option_labels is not None or self._enumeration != AnswerEnumeration.NONE:
+                from .exceptions import QuestionValueError
+
+                raise QuestionValueError("option_content uses answer keys without enumeration or option_labels.")
+            self._option_content = _checked_option_content(question_options, option_content)
         if option_labels is not None:
             from .exceptions import QuestionValueError
 

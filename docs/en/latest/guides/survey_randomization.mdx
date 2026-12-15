@@ -423,6 +423,19 @@ a sampled answer into the prompt also requires that answer to be present.
 When testing the saved plan with `next_group`, pass both `order` and
 `unselected` from the same draw.
 
+## Sample picture options
+
+Give each photo an answer key and bind the file to that key with
+`option_content`. For example, show two of three pictures and ask a
+follow-up when the shopper chooses B. A model should receive only the
+two pictures shown. In Humanize, verify that clicking either picture
+submits the right key after reloading the page.
+
+```sh
+ep surveys randomization-guides --brief "Draw three pictures as answer choices"
+ep skills show edsl-surveys --reference references/picture-options.md
+```
+
 ## Shuffle all choices, or show only a few
 
 To show three of four drinks and ask a follow-up only when the customer
@@ -957,6 +970,7 @@ received a reservation and which questions they actually saw.
 | Research brief | Example to build and check |
 | --- | --- |
 | Shuffle rows in a fixed budget | `ep skills show edsl-surveys --reference references/shuffled-budgets.md` |
+| Sample picture options and ask why one image was chosen | `ep skills show edsl-surveys --reference references/picture-options.md` |
 | Sample three answer options and branch on the selected choice | `ep skills show edsl-surveys --reference references/sampled-options.md` |
 | Shuffle choices with repeating labels | `ep skills show edsl-surveys --reference references/shuffled-choice-labels.md` |
 | Shuffle sections and ratings while keeping a comment last on each page | `ep skills show edsl-surveys --reference references/fixed-section-endings.md` |

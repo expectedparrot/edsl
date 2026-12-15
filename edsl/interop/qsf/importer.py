@@ -40,6 +40,7 @@ from .page_writes import PageWrites, emit_page_writes, page_writes
 from .first_display import first_display
 from .group_conditions import bind_positions, group_condition, valid_sources
 from .group_rank import GroupRankColumns, group_rank_question
+from .picture_options import picture_options
 from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, numeric_rows
 from .matrix_entries import bind_entries, entry_choices, entry_visibility
 from .display_graphics import graphic_message
@@ -7691,14 +7692,23 @@ class _Compiler:
                       and isinstance(raw.get("Choices"), dict)
                       and not any(c.get("TextEntry") for c in raw["Choices"].values())
                       and isinstance(items[0].question_options, list)):
-                    fields[qid, "ChoiceGroup/SelectedChoices", None] = (
-                        SelectedLabel(items[0].question_name, items[0].option_labels)
-                        if items[0].option_labels else items[0].question_name
-                    )
+                    display_labels = items[0].option_labels
+                    if items[0].option_content:
+                        # Pipe a respondent-facing caption only when every key
+                        # has one. A library filename or answer ID is not a caption.
+                        display_labels = {
+                            key: " ".join("".join(p for p in parts if isinstance(p, str)).split())
+                            for key, parts in items[0].option_content.items()
+                        }
+                    if not items[0].option_content or all(display_labels.values()):
+                        fields[qid, "ChoiceGroup/SelectedChoices", None] = (
+                            SelectedLabel(items[0].question_name, display_labels)
+                            if display_labels else items[0].question_name
+                        )
                     if (
                         q.validation and q.validation.force_response is True
                         and q.validation.raw.get("ForceResponseType") in (None, "ON")
-                        and len(q.choices) == 2 and not subset and not carry
+                        and len(q.choices) == 2 and not subset and not carry and not items[0].option_content
                         and not items[0].option_sample_size
                         and not raw.get("ChoiceDisplayLogic")
                         and not any(c.get("DisplayLogic") for c in raw["Choices"].values())
@@ -7718,7 +7728,7 @@ class _Compiler:
                     # A required draw of one has exactly one possible answer.
                     # Reuse its submitted label, never sample the option bank again.
                     if (
-                        (subset.count if subset else items[0].option_sample_size) == 1
+                        not items[0].option_content and (subset.count if subset else items[0].option_sample_size) == 1
                         and q.validation and q.validation.force_response is True
                         and q.validation.raw.get("ForceResponseType") in (None, "ON")
                     ):
@@ -8248,7 +8258,10 @@ class _Compiler:
             f'{answer}.split("|")[{i + 1}]' for i in range(subset.count)
         ]
         options = ["{{ " + lookup + "[" + key + "] }}" for key in keys]
-        return type(item)(**{**item.data, "question_options": options})
+        spec = {**item.data, "question_options": options}
+        if item.option_content:
+            spec["option_content"] = {key: item.option_content[key] for key in pool.values()}
+        return type(item)(**spec)
 
     def numeric_row_mapping(self, question, items):
         raw = self.raw.get(question.id, {})
@@ -8646,6 +8659,27 @@ class _Compiler:
         # A Qualtrics arithmetic expression can contain bare answer locators.
         if re.search(r"\$\{(?!\{)|\$e\{[^{}]*q://", content):
             self.report(q.id, "PipedText", "Qualtrics piped text retained literally")
+        option_content = None
+        option_css = []
+        if (q.type in ("single_choice", "multi_choice") and raw.get("QuestionType") == "MC"
+                and raw.get("Selector") in ("SAVR", "SAHR", "SACOL", "MAVR", "MAHR", "MACOL")
+                and not carry and not choice_labels
+                and q.id not in self.loop_positions
+                and q.id not in self.choice_logic_targets and q.choices and not q.scale
+                and not any(raw.get(k) for k in (
+                    "DefaultChoices", "ChoiceDisplayLogic", "DynamicChoices", "DynamicChoicesData"
+                ))):
+            definitions = choice_definitions(raw)
+            if any(isinstance(item, dict) and (
+                item.get("Image") or re.search(r"<img\b", str(item.get("Display")), re.I)
+            ) for item in definitions.values()):
+                try:
+                    option_content, option_css = picture_options(self, raw, q.choices)
+                except ValueError as exc:
+                    self.report(q.id, "Media", str(exc))
+                else:
+                    self.picture_options[q.id] = list(option_content)
+                    content = q.raw_text
         # Group/rank handles every picture in its typed parser below.
         # Missing or unsupported references reject the question there.
         if raw.get("QuestionType") != "PGR" and re.search(
@@ -8741,6 +8775,7 @@ class _Compiler:
                     message_prompts=self.message_prompts,
                     stable_matrix_rows=stable_matrix_rows, row_conditions=row_conditions,
                     choice_labels=choice_labels,
+                    option_content=option_content,
                     option_sample_size=sample_size,
                     archived=archived,
                 )
@@ -8754,6 +8789,11 @@ class _Compiler:
                 f'.edsl-survey-item[data-question-name="{name}"] {rule}'
                 for rule in dict.fromkeys(treatment_css)
             )
+        if option_css and items:
+            self.message_css[name] = "\n".join(filter(None, [
+                self.message_css.get(name),
+                *(f'.edsl-survey-item[data-question-name="{name}"] {rule}' for rule in option_css),
+            ]))
         if (
             not treatment_css and has_static_prompt and raw.get("Selector") == "TB" and len(items) == 1
             and items[0].question_type == "survey_message"
@@ -8873,10 +8913,10 @@ class _Compiler:
                     category="question_content" if items else "import_review",
                 )
         if not archived and len(items) == 1:
-            if choice_labels:
+            if choice_labels or option_content:
                 self.assignments.append(dict(
                     kind="choice_keys", source_id=q.id, target=items[0].question_name,
-                    keys={c.id: key for c, key in zip(q.choices, choice_labels, strict=True)},
+                    keys={c.id: key for c, key in zip(q.choices, choice_labels or option_content, strict=True)},
                 ))
             appended = appended_choice_ids(q, raw, pinned_choices)
             if appended:
@@ -8917,7 +8957,7 @@ class _Compiler:
                 self.checkboxes[name] = self.checkboxes[carry]
             elif item.question_type in ("checkbox", "checkbox_with_other"):
                 choices = {
-                    c.id: label for c, label in zip(q.choices, labels(q.choices))
+                    c.id: label for c, label in zip(q.choices, option_content or labels(q.choices))
                 }
                 write_in = getattr(item, "other_option_text", None)
                 self.checkboxes[name] = CheckboxChoices(

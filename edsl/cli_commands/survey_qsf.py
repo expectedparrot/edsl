@@ -404,6 +404,12 @@ def import_qsf_command(
     }
     if image_cards:
         summary["choice_images"] = image_cards
+    picture_options = {
+        q.question_name: q.option_content for q in report.survey.questions
+        if getattr(q, "option_content", None)
+    }
+    if picture_options:
+        summary["option_content"] = picture_options
     summary.update(_answer_piping_guidance(report.survey))
     starts = [
         {key: record[key] for key in ("qid", "flow_id", "midpoint_keyboard_starts")}

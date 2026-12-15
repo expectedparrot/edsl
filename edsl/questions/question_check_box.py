@@ -17,6 +17,7 @@ from .exceptions import QuestionAnswerValidationError, QuestionValueError
 from ..scenarios import Scenario
 
 from . import markdown_layout as md
+from .option_content import OptionContentMixin, _checked_option_content
 from .question_base import QuestionBase
 from .descriptors import (
     IntegerDescriptor,
@@ -666,7 +667,7 @@ class CheckBoxResponseValidator(ResponseValidatorABC):
         return response
 
 
-class QuestionCheckBox(QuestionBase):
+class QuestionCheckBox(OptionContentMixin, QuestionBase):
     """
     A question that prompts the agent to select multiple options from a list.
 
@@ -733,6 +734,7 @@ class QuestionCheckBox(QuestionBase):
         permissive: bool = False,
         probabilistic_response: ProbabilisticResponse | dict | None = None,
         exclusive_options: Optional[list[str]] = None,
+        option_content: dict[str, list[str | dict]] | None = None,
     ):
         """
         Initialize a new checkbox question.
@@ -786,6 +788,10 @@ class QuestionCheckBox(QuestionBase):
         self.min_selections = min_selections
         self.max_selections = max_selections
         self.question_options = question_options
+        if option_content is not None:
+            if use_code:
+                raise QuestionValueError("option_content uses answer keys without enumeration.")
+            self._option_content = _checked_option_content(question_options, option_content)
         if exclusive_options is not None and (
             not isinstance(exclusive_options, list)
             or not all(isinstance(label, str) for label in exclusive_options)

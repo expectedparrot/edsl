@@ -2076,3 +2076,16 @@ with both page orders, a skipped final page and an omitted parent.
 This mapping requires known writers. A read of the pending value within
 the same permutation, a jump that could bypass the write, a dynamic
 assignment or an unresolved guard still needs review.
+
+## Picture options
+
+Supply each raster original with `--graphic IM_example photo.png` for a library
+choice or `--graphic 'https://example.org/photo.png' photo.png` for an inline
+image. The importer never retrieves these URLs. It binds complete static
+pools to scenario files and keeps each source ID as an answer key. Check
+`data.option_content` and `data.choice_keys` in the import response.
+Review Media diagnostics for missing files or unsupported markup. Inspect
+the question stem separately for video and other stimuli.
+
+Run `ep skills show edsl-surveys --reference references/picture-options.md`
+to build and rehearse a draw without a QSF.
