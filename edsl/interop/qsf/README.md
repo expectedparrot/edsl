@@ -63,6 +63,17 @@ source question, choice ID and, for ordinary display conditions, target
 `display_qid`. Dynamic menus, conflicting locators and negative tests
 cannot use this shortcut.
 
+When all immediate branches of a uniform pick-one randomizer have the
+same entry test, the importer skips the whole draw if the test fails.
+An eligible visitor gets one uniform draw, even inside a moving section.
+A displayed fixed choice can establish eligibility when a different
+choice on that question accepts a write-in. Check the actual choice ID.
+
+When each ordinary follow-up submits separately and has its own trailing
+clock, check the timer's native group. Several groups can have the same
+exported page number. A follow-up skipped on entry has no timer visit.
+Live in-page reactions still share their controller's visit.
+
 For a timed decision and its timed follow-ups, every live option must have
 one matching prompt to infer a page break from that pattern. A prompt
 whose sole condition is an absent selection stays in the second group

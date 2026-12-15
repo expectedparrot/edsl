@@ -129,6 +129,8 @@ Check `data.discard_on_exit` before fielding. Follow `data.discard_guide` and re
 
 For [constant sums labelled by earlier answers](budget-labels.md), check `data.labelled_budgets` and `data.choice_keys` on import. Follow `data.budget_label_guide` to check allocations after saving. Check the source IDs even when the labels match.
 
+If all branches in a pick-one draw have the same condition, [screen before drawing](screened-draws.md). Check that the skipped path preserves any incoming field and that the selected path writes its code at the right point. For timed follow-ups, reopen the Humanize companion and check the timer group for each submitted page, including visits when no follow-up appears.
+
 For a [conditional shuffle inside a sampled arm](conditional-arm-shuffles.md), rehearse the control arm and every inner order. Check the skipped page in both the first and last position. Keep the parent assignment fixed when the screener hides a page.
 
 For writes at the end of shuffled pages, inspect `data.shuffled_page_writes`. Match each source arm to its block and check the saved [last eligible value](last-eligible-page.md). A skipped sibling should forward the previous code. In a nested draw, verify every parent alternative and a failed entry condition.

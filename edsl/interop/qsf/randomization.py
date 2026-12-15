@@ -198,8 +198,7 @@ def block_arm_steps(node, blocks, allocation_scope, *, nested=False, branch_draw
     # its source branches so eligibility is checked when that draw is reached.
     branches = (
         branch_draw(node)
-        if (branch_draw and node.type == "randomizer" and node.randomizer.evenly
-            and node.randomizer.present == 1)
+        if branch_draw and node.type == "randomizer" and node.randomizer.present == 1
         else None
     )
     children = branches[0].children if branches else node.children

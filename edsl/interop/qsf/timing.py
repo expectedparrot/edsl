@@ -532,6 +532,25 @@ def submitted_timer_pages(block, raw_questions, rows, submitted_followups):
         if cuts and timed == [0]:
             yield number, page[:cuts[0]], covered
         elif (
+            cuts and cuts[0] > 0
+            and (timed[0] >= cuts[0] or cuts[0] - 1 in timed)
+            and all(not raw_questions[page[i].question_id].get("DisplayLogic") for i in timed)
+            and all(
+                end > start + 1 and all(
+                    raw_questions.get(page[i].question_id, {}).get("QuestionType") == "Timing"
+                    for i in range(start + 1, end)
+                )
+                for start, end in zip(cuts, cuts[1:] + [len(page)])
+            )
+        ):
+            # Each submitted follow-up is immediately followed by its own
+            # clock(s). A skipped follow-up has no visit or elapsed time.
+            # Keep the original page number. The group check below still
+            # requires an exact match for each set of visible questions.
+            yield number, page[:cuts[0]], covered
+            for start, end in zip(cuts, cuts[1:] + [len(page)]):
+                yield number, page[start:end], False
+        elif (
             len(cuts) == len(timed) and cuts[-1] == len(page) - 1
             and all(start < clock == end - 1 for start, clock, end in zip(
                 [0] + [i + 1 for i in cuts[:-1]], timed, cuts

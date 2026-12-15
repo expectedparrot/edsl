@@ -70,6 +70,22 @@ ep surveys randomization-guides --brief "Shuffle ratings and count matching rows
 ep skills show edsl-surveys --reference references/numeric-row-counts.md
 ```
 
+## Screen respondents before drawing an arm
+
+A shopper who visited today gets a question about either price or service.
+Everyone rates the location. Put the visit rule on a `QuestionRandom`,
+use its answer to route the two alternatives, then move that entire
+section with `randomize_block_order`. Check both positions of the section
+and verify that a nonvisitor has no draw or assigned question.
+
+```sh
+ep surveys randomization-guides --brief "Screen respondents before drawing a random arm"
+ep skills show edsl-surveys --reference references/screened-draws.md
+```
+
+If the alternatives have different entry conditions, compute eligibility
+for each alternative before sampling from the available set.
+
 ## Assign one arm and shuffle its eligible pages
 
 Ask everyone whether they took a bus. Draw one of two arms with
@@ -670,6 +686,7 @@ received a reservation and which questions they actually saw.
 | --- | --- |
 | Shuffle choices with repeating labels | `ep skills show edsl-surveys --reference references/shuffled-choice-labels.md` |
 | Sample one prompt between two shuffled ratings | `ep skills show edsl-surveys --reference references/page-slots.md` |
+| Screen everyone before a uniform draw | `ep skills show edsl-surveys --reference references/screened-draws.md` |
 | Assign one arm and shuffle its eligible pages | `ep skills show edsl-surveys --reference references/conditional-arm-shuffles.md` |
 | Save the last eligible page in a shuffled survey | `ep skills show edsl-surveys --reference references/last-eligible-page.md` |
 | Show a break between two shuffled sections | `ep skills show edsl-surveys --reference references/between-blocks.md` |

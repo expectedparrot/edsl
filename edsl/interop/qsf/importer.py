@@ -2608,7 +2608,12 @@ class _Compiler:
             options = raw.get("Choices") or {}
             if (
                 raw.get("QuestionType") != "MC"
-                or items[0].question_type not in ("multiple_choice", "checkbox", "linear_scale")
+                # A write-in on a different choice does not change
+                # whether this static option is visible.
+                or items[0].question_type not in (
+                    "multiple_choice", "checkbox", "linear_scale",
+                    "multiple_choice_with_other", "checkbox_with_other",
+                )
                 or not isinstance(options, dict)
                 or choice_id not in options
                 or not isinstance(options[choice_id], dict)
@@ -4056,7 +4061,10 @@ class _Compiler:
                     return self.full_draw_with_conditional_arms(step)
                 if self.exhausts_eligible_branches(step):
                     return True
-            return bool(block_arm_steps(step, self.blocks, self.allocation_scope, nested=True))
+            return bool(block_arm_steps(
+                step, self.blocks, self.allocation_scope, nested=True,
+                branch_draw=self.common_branch_draw,
+            ))
 
         return all(movable(child, top_level=True) for child in node.children)
 
@@ -5542,6 +5550,16 @@ class _Compiler:
                 "children included in source order without allocation",
             )
             return False
+        # For a uniform pick-one with the same entry test on every arm,
+        # the pool is either empty or complete. Apply that test once before
+        # drawing, including when the entire draw moves inside a shuffle.
+        # Distinct tests must never be approximated by post-draw filtering.
+        if not uncertain and not self.scripted:
+            common = self.common_branch_draw(node)
+            if common:
+                node, condition = common
+                if condition != "True":
+                    guard = exclude_when(guard, f"not ({condition})")
         if (
             not uncertain and not self.scripted
             and any(c.type == "group" for c in node.children)

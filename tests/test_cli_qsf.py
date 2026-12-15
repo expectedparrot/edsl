@@ -1077,3 +1077,17 @@ def test_no_record_exit_reports_discard_and_guide(tmp_path):
         command, = re.findall(r"^ep humanize .*", guide, re.M)
         checked = runner.invoke(app, command.split()[1:])
         assert checked.exit_code == 0, checked.output
+
+
+def test_screened_draw_recipe_survives_import_and_reload(tmp_path):
+    from tests.surveys.test_qsf_nested_permutations import screened_draw
+
+    source = tmp_path / "condition.qsf"
+    source.write_text(json.dumps(screened_draw()[0]))
+    output = tmp_path / "condition.ep"
+    guide = "ep skills show edsl-surveys --reference references/screened-draws.md"
+    result, receipt = invoke(source, output, "--strict")
+    assert result.exit_code == 0, result.output
+    assert guide in receipt["data"]["randomization_guides"]
+    result = CliRunner().invoke(app, ["surveys", "show", str(output)])
+    assert guide in json.loads(result.output)["data"]["randomization_guides"]

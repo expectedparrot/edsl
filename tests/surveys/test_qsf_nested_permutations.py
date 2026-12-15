@@ -151,3 +151,59 @@ def test_pick_one_keeps_a_gated_inner_shuffle_as_one_arm(balanced):
         ("entry", key, "left", "fixed"),
         ("entry", key, "fixed", "left"),
     }
+
+
+def screened_draw():
+    data, _ = nested()
+    root = data["SurveyElements"][-1]["Payload"]
+    entry, _, end = root["Flow"]
+    def gate(i, target):
+        return branch("QIDentry", 1, [target], f"FL_gate_{i}")
+    left, right, fixed = [
+        dict(Type="Block", ID=f"BL_{i}", FlowID=f"FL_{i}") for i in (1, 2, 3)
+    ]
+    lottery = randomizer([gate(1, left), gate(2, right)], "FL_pick", SubSet=1)
+    root["Flow"] = [entry, randomizer([lottery, fixed]), end]
+    return data, lottery
+
+
+def test_uniform_draw_with_shared_screen_moves_as_one_block(tmp_path):
+    data, _ = screened_draw()
+    report = import_qsf(data)
+    assert not report.diagnostics
+    assignment, = [a for a in report.assignments if a.get("flow_id") == "FL_pick"]
+    draw = assignment["draw"]
+    assert assignment["alternatives"] == ["FL_gate_1", "FL_gate_2"]
+    file = str(tmp_path / "screen.ep")
+    report.survey.save(file, sync_coop=False)
+    survey = Survey.git.load(file, sync_coop=False)
+    for value, chosen in [(0, "left"), (0.499, "left"), (0.5, "right"), (0.999, "right")]:
+        seen = set()
+        for seed in range(12):
+            assert path(survey, seed, {"entry": "No"}) == ("entry", "fixed", "end")
+            seen.add(path(survey, seed, {"entry": "Yes", draw: value}))
+        assert seen == {
+            ("entry", draw, chosen, "fixed", "end"),
+            ("entry", "fixed", draw, chosen, "end"),
+        }
+
+
+@pytest.mark.parametrize("change", ["distinct", "unknown", "later", "metadata"])
+def test_uniform_draw_cannot_assume_shared_eligibility(change):
+    data, lottery = screened_draw()
+    last = lottery["Flow"][-1]
+    test = last["BranchLogic"]["0"]["0"]
+    if change == "distinct":
+        test["ChoiceLocator"] = "q://QIDentry/SelectableChoice/2"
+    elif change == "unknown":
+        test["Operator"] = "Unknown"
+    elif change == "later":
+        for arm in lottery["Flow"]:
+            arm["BranchLogic"]["0"]["0"].update(
+                QuestionID="QIDfixed", ChoiceLocator="q://QIDfixed/SelectableChoice/1"
+            )
+    else:
+        last["Settings"] = {"unsupported": True}
+    result = import_qsf(data)
+    assert any(d.feature == "Randomizer" for d in result.diagnostics)
+    assert not any(a.get("flow_id") == "FL_pick" for a in result.assignments)

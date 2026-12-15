@@ -16,6 +16,7 @@ _RANDOMIZATION_GUIDES = {
     "numeric-rows": ("edsl-surveys", "Shuffle numeric rows and show a running total"),
     "matrix-write-ins": ("edsl-surveys", "Shuffle rating rows with a write-in beside Other"),
     "matrix-rows": ("edsl-surveys", "Shuffle days in an activity grid and keep Tuesday second"),
+    "screened-draws": ("edsl-surveys", "Screen respondents before drawing a random arm"),
     "conditional-arm-shuffles": ("edsl-surveys", "Assign one arm and shuffle its eligible pages"),
     "nested-shuffles": ("edsl-surveys", "Shuffle sections and the questions inside each section"),
     "nested-randomizers": ("edsl-surveys", "Sample topics and then sample questions inside selected topics"),
@@ -53,6 +54,7 @@ _GUIDE_TERMS = {
     "numeric-rows": "numerical number numeric boxes sum total units row input",
     "matrix-write-ins": "matrix writein write text box field other row",
     "matrix-rows": "matrix row grid fixed position pin",
+    "screened-draws": "shared same common eligibility condition gate skip assign pick choose block treatment lottery",
     "conditional-arm-shuffles": "conditional gated optional question section block pick choose select random order treatment",
     "nested-shuffles": "shuffle random order group block topic section item question",
     "nested-randomizers": "nested inner outer subblock block section within inside level choose drinks products",
@@ -117,6 +119,11 @@ def _nested_policy(query, terms):
         page = items | stems("page")
         gates = stems("eligible", "conditional", "gated", "optional")
         assignment = sampling | stems("assign", "allocate")
+        screen = stems("screen", "screener", "eligibility", "condition", "gate")
+        if terms & arm and terms & assignment and terms & screen and (
+            terms & stems("shared", "same", "common") or "before" in query.words
+        ):
+            return "screened-draws", terms & (arm | screen | assignment | audience)
         if (terms & arm and terms & page and terms & gates and terms & assignment
                 and (query.stem("shuffle") in terms or {random, query.stem("order")} <= terms)):
             boundary = next(i for i, w in enumerate(words) if w in arm)
@@ -198,6 +205,7 @@ def guides_for_brief(brief):
     for guide in guides:
         design = guide["design"]
         if design in {
+            "screened-draws",
             "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "conditional-arm-shuffles",
         } and design != policy:
             continue

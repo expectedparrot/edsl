@@ -1458,3 +1458,25 @@ def test_choice_visibility_cannot_be_inferred_from_subset(policy):
         )
     result = import_qsf(data, allocation_scope="visibility")
     assert any(d.feature == "BranchLogic" for d in result.diagnostics)
+
+
+@pytest.mark.parametrize("selector", ["SAVR", "MAVR"])
+def test_visible_static_choice_alongside_a_write_in_can_admit_a_draw(selector):
+    data = source()
+    intro, first, *_, end = root = data["SurveyElements"][-1]["Payload"]["Flow"]
+    draw = first["Flow"][0]
+    q = data["SurveyElements"][0]["Payload"]
+    q.update(Selector=selector)
+    q["Choices"]["4"].update(TextEntry="true", Display="Other")
+    def shown(i, child):
+        arm = branch("QIDgender", 1, [child], f"FL_shown_{i}")
+        arm["BranchLogic"]["0"]["0"].update(Operator="Displayed", LeftOperand="q://QIDgender/ChoiceDisplayed/1")
+        return arm
+    draw["Flow"] = [shown(i, child) for i, child in enumerate(draw["Flow"])]
+    root[:] = [intro, draw, end]
+    report = import_qsf(data, allocation_scope="study")
+    assert report.survey["gender"].question_type.endswith("_with_other")
+    assert any(a.get("kind") == "balanced_allocation" for a in report.assignments)
+    q["Choices"]["1"]["DisplayLogic"] = {"Type": "BooleanExpression"}
+    result = import_qsf(data, allocation_scope="study")
+    assert any(d.feature == "Randomizer" for d in result.diagnostics)

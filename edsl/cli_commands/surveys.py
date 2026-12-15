@@ -1788,6 +1788,18 @@ def _has_conditional_arm_shuffle(survey, allocations, layout, parents, full):
 def _randomization_guides(survey, allocations, *, field_shuffles=()):
     """Return runnable help commands for the design features we can identify."""
     guides = []
+    # A skip before the uniform draw screens the entire lottery. A page
+    # skipped after assignment can only affect that page.
+    screened = {
+        rule.current_q for rule in _non_default_rules(survey)
+        if rule.before_rule and rule.current_q in range(len(survey.questions))
+        and survey.questions[rule.current_q].question_type == "random"
+    }
+    if screened and any(
+        rule.before_rule and screened.intersection(rule.named_questions_by_index)
+        for rule in _non_default_rules(survey)
+    ):
+        guides.append(_guide_command("screened-draws"))
     messages = {i for i, q in enumerate(survey.questions) if q.question_type == "survey_message"}
     if len(messages) >= 2 and any(
         rule.before_rule and "continued" in rule.expression

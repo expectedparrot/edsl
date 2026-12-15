@@ -144,6 +144,11 @@ ep humanize schema create --survey survey.ep --base-schema pilot.json.gz \
       info = survey.humanize(humanize_schema=schema)
       ```
 
+      For a separately submitted follow-up, bind its timer to its own group.
+      A skipped follow-up has no visit or timing measurements. When checking
+      a QSF import, use the saved timer groups to distinguish pages that
+      share one exported page number.
+
       Page timers require a Coopr instance with Humanize page-timing support. EDSL model runs use the original survey questions.
     </ParamField>
     <ParamField path="survey.navigation" type="dict" required={false}>

@@ -929,6 +929,8 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
 
 
 @pytest.mark.parametrize("brief, recipe", [
+    ("Screen participants before randomly assigning an arm", "screened-draws"),
+    ("Pick a random treatment with the same eligibility condition", "screened-draws"),
     ("Assign one arm then shuffle the eligible pages within it", "conditional-arm-shuffles"),
     ("Pick a section and shuffle its optional questions", "conditional-arm-shuffles"),
     ("Shuffle unchecked rows in a matrix", "selected-matrix-rows"),
@@ -1366,3 +1368,20 @@ def test_budget_label_guide_builds_and_rehearses_allocations(tmp_path):
         check, = re.findall(r"```python\n(.*?)\n```", content, re.S)
         Path("check.py").write_text(check)
         runpy.run_path("check.py")
+
+
+def test_screened_draw_recipe_runs_from_brief_and_reopens(tmp_path, monkeypatch):
+    import re
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    monkeypatch.chdir(tmp_path)
+    command = ["skills", "show", "edsl-surveys", "--reference", "references/screened-draws.md"]
+    result = runner.invoke(app, command)
+    content = json.loads(result.output)["data"]["files"][0]["content"]
+    build, rehearse = re.findall(r"```python\n(.*?)\n```", content, re.S)
+    exec(build, {})
+    show = runner.invoke(app, ["surveys", "show", "shopping.ep"])
+    assert show.exit_code == 0, show.output
+    assert "ep " + " ".join(command) in json.loads(show.output)["data"]["randomization_guides"]
+    exec(rehearse, {})

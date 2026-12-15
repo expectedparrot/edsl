@@ -2470,3 +2470,41 @@ def test_successive_timed_entries_stop_at_their_own_feedback():
     survey = Survey.from_dict(report.survey.to_dict())
     for i, timer in enumerate(timers):
         assert survey.question_groups[timer["page"]["group"]] == (2 * i, 2 * i)
+
+
+@pytest.mark.parametrize("time_controller", [True, False])
+@pytest.mark.parametrize("repeat", [True, False])
+def test_ordinary_followup_has_its_own_trailing_clocks(time_controller, repeat):
+    data, block, timer, feedback = conditional_source()
+    del timer["DisplayLogic"]
+    choice, _, followup, clock, boundary, closing = block["BlockElements"]
+    elements = [choice]
+    if time_controller:
+        first = dict(timer, QuestionID="QIDfirst", DataExportTag="DecisionTime")
+        data["SurveyElements"].append({"Element": "SQ", "PrimaryAttribute": "QIDfirst", "Payload": first})
+        elements.append({"Type": "Question", "QuestionID": "QIDfirst"})
+    elements.extend([followup, clock])
+    if repeat:
+        for raw, tag in [(feedback, "details"), (timer, "detail_time")]:
+            qid = "QID" + tag
+            data["SurveyElements"].append({
+                "Element": "SQ", "PrimaryAttribute": qid,
+                "Payload": dict(raw, QuestionID=qid, DataExportTag=tag),
+            })
+            elements.append({"Type": "Question", "QuestionID": qid})
+    block["BlockElements"] = elements + [boundary, closing]
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    timers = report.humanize_schema["survey"]["page_timers"]
+    expected = (["consent"] if time_controller else []) + ["feedback"] + (["details"] if repeat else [])
+    assert [t["page"]["group"] for t in timers] == [survey.get_question_group(q) for q in expected]
+    assert all(r["source_page"] == 1 for r in report.page_timers)
+    assert all(r["skip_if_empty"] for r in report.page_timers[int(time_controller):])
+    first = survey.next_group()
+    for answer in ("Oui", "Non"):
+        answers = {"consent": answer}
+        page = first
+        for name in (["feedback"] + (["details"] if repeat else []) if answer == "Oui" else []) + ["closing"]:
+            page = survey.next_group(page["group_name"], answers)
+            assert page["question_names"] == [name]
+            answers[name] = "ok"

@@ -34,6 +34,8 @@ For directions on a grouped browser page, use `ep surveys add-instruction survey
 
 To [divide a fixed budget between earlier answers](references/budget-labels.md), keep stable option keys, pipe the names into labels with `verbatim` and test repeated names and invalid totals.
 
+To [screen before a uniform draw](references/screened-draws.md), check the common entry condition before drawing. Rehearse both orders of a movable section and check that ineligible respondents have no assignment.
+
 To [shuffle eligible pages within a selected arm](references/conditional-arm-shuffles.md), sample one outer block and shuffle all its pages. Place the screener before the draw. Check both page orders, both screener answers and the control arm.
 
 To [retain the code of the last section visited](references/last-eligible-page.md), combine the saved block positions with the eligibility rules. Test a skipped final section and an empty path.

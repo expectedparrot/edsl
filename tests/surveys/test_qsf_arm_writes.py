@@ -160,3 +160,37 @@ def test_selected_group_shares_one_decision_with_fields_and_preserves_recipient(
                 name: {"answer": value} for name, value in answers.items()
             }).question_text
             assert ("incoming" if trailing else answers[plan["fields"]["code"]]) in shown
+
+
+def test_uniform_draw_with_common_condition_writes_after_selected_pages():
+    from edsl import Scenario
+    from tests.surveys.test_qsf_stratified_allocation import field_and_block_source, run
+
+    data, arms = field_and_block_source(False)
+    root = data["SurveyElements"][-1]["Payload"]
+    entry, gate, finish = root["Flow"]
+    draw, = gate["Flow"]
+    draw["EvenPresentation"] = False
+    for arm in arms:
+        arm.update(Type="Branch", BranchLogic=gate["BranchLogic"])
+        arm["Flow"].reverse()
+    root["Flow"] = [entry, draw, finish]
+    report = import_qsf(data)
+    assert not report.diagnostics
+    plan, = [a for a in report.assignments if a.get("fields_after_blocks")]
+    assert plan["kind"] == "uniform_block_assignment"
+    saved = Survey.from_dict(report.survey.to_dict())
+    rows = run(saved.by(Scenario({"code": "initial"})), [("A", "Woman", ""), ("B", "Man", "")])
+    assert len(rows) == 2
+    for row in rows:
+        answers = row.answer
+        code = answers[plan["fields"]["code"]]
+        if row.agent.traits["respondent_id"] == "B":
+            assert code == "initial"
+            assert all(answers.get(k) is None for k in (plan["draw"], plan["question"], "control", "treatment"))
+        else:
+            arm = int(answers[plan["draw"]] >= 0.5)
+            assert answers[plan["question"]] == str(arm)
+            assert code == ("01", "02")[arm]
+            assert answers[("control", "treatment")[arm]] == "ok"
+            assert answers.get(("treatment", "control")[arm]) is None
