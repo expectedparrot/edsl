@@ -128,6 +128,7 @@ def import_qsf_command(
     For fixed-total matrices, data.budget_cells maps budget options to row and column IDs.
     With --include-archived-questions, inspect data.timer_restoration_guide
     for deleted or unplaced timers. They remain outside the live survey.
+    Check data.spacers and data.archived_spacers for blank display steps.
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
@@ -482,6 +483,12 @@ def import_qsf_command(
     for prefix, bank in (("", report), ("archived_", report.archived_questions)):
         if bank is None:
             continue
+        spacers = [
+            {k: row[k] for k in ("qid", "edsl_names", "flow_id", "locations") if k in row}
+            for row in bank.questions if row.get("spacer")
+        ]
+        if spacers:
+            summary[prefix + "spacers"] = spacers
         for key, attr in (("ranked_write_ins", "write_in_options"), ("initial_groups", "initial_groups")):
             values = {
                 name: getattr(bank.survey[name], attr) for name in bank.group_ranks

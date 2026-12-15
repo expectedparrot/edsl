@@ -9132,6 +9132,12 @@ class _Compiler:
     def item_mapping(self, question, items):
         raw = self.raw.get(question.id, {})
         mapping = {}
+        if (
+            raw.get("QuestionType") == "DB" and raw.get("Selector") in ("TB", "PTB")
+            and len(items) == 1 and items[0].question_type == "survey_message"
+            and not items[0].question_text.strip()
+        ):
+            return {"spacer": True}
         if items and items[0].question_name in self.passage_fields:
             return {"passage_fields": self.passage_fields[items[0].question_name]}
         if items and question.id in self.carried_sliders:

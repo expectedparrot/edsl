@@ -84,6 +84,66 @@ def visible_message_html(text):
     return text
 
 
+class _EmptyFormatting(HTMLParser):
+    """Recognize empty text layout, including wrappers left by writing tools."""
+
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "br" and not attrs:
+            return
+        if tag not in ("div", "p", "span") or len(dict(attrs)) != len(attrs):
+            raise ValueError
+        editor = dict(attrs).get("data-grammarly-part") in ("highlights", "button")
+        if self.stack and self.stack[-1][1]:
+            editor = True
+        for key, value in attrs:
+            if key == "style" and value is not None:
+                for declaration in value.split(";"):
+                    if declaration.strip() and not re.fullmatch(
+                        r"(?:(?:left|top|width|height|font-size|border-radius|padding|margin)\s*:\s*-?[0-9.]+px"
+                        r"|border\s*:\s*0(?:px)?|position\s*:\s*(?:absolute|relative)"
+                        r"|box-sizing\s*:\s*content-box|pointer-events\s*:\s*(?:none|all)"
+                        r"|overflow\s*:\s*hidden|display\s*:\s*flex|flex-direction\s*:\s*row"
+                        r"|font-family\s*:\s*sans-serif|text-align\s*:\s*(?:left|center|right)"
+                        r"|transform\s*:\s*(?:scaleX\([0-9.]+\)|translate\([-0-9.% ,]+\)))",
+                        declaration.strip(), re.I,
+                    ):
+                        raise ValueError
+            elif not editor or key not in ("data-grammarly-part", "class", "title"):
+                raise ValueError
+            elif key == "title" and value != "Protected by Grammarly":
+                raise ValueError
+        self.stack.append((tag, editor))
+
+    def handle_startendtag(self, tag, attrs):
+        if tag != "br" or attrs:
+            raise ValueError
+
+    def handle_endtag(self, tag):
+        if not self.stack or self.stack.pop()[0] != tag:
+            raise ValueError
+
+    def handle_data(self, data):
+        if data.strip():
+            raise ValueError
+
+
+def empty_formatting(text):
+    """Accept only balanced, textless layout. Never copy its markup to Humanize."""
+    if not isinstance(text, str) or any(t in text for t in ("<!", "<?", "${", "{{", "{%", "{#")):
+        return False
+    parser = _EmptyFormatting()
+    try:
+        parser.feed(text)
+        parser.close()
+    except ValueError:
+        return False
+    return not parser.stack
+
+
 def supported_markup(text):
     if not isinstance(text, str) or any(t in text for t in ("${", "{{", "{%", "{#")):
         return False

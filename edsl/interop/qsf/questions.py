@@ -24,6 +24,7 @@ from ...questions import (
 from ...utilities.utilities import is_valid_variable_name
 from .prompt_content import styled_prompt
 from .static_messages import (
+    empty_formatting,
     markdown_passage,
     render_styled_passage,
     styled_passage,
@@ -267,7 +268,7 @@ def bound_choice_passage(raw, bound, *, archived):
     return markdown, underline, sorted({m[1] for m in pipes if m[1]})
 
 
-def _static_message_content(raw, *, allow_styled=False):
+def _static_message_settings(raw):
     # Unknown nonempty settings can supply choices or behavior outside the stem.
     metadata = {
         "QuestionID",
@@ -310,6 +311,12 @@ def _static_message_content(raw, *, allow_styled=False):
         or not isinstance(config, dict)
         or config.keys() - {"QuestionDescriptionOption", "LabelPosition", "NumColumns"}
     ):
+        return False
+    return True
+
+
+def _static_message_content(raw, *, allow_styled=False):
+    if not _static_message_settings(raw):
         return False
     for key in ("QuestionText", "QuestionText_Unsafe", "QuestionText_Safe"):
         text = raw.get(key, "")
@@ -354,14 +361,30 @@ def static_message_text(raw, plain, name, css):
     return markdown
 
 
-def static_spacer(raw):
-    return (
-        raw.get("Selector") == "TB"
-        and not raw.get("Choices")
-        and not raw.get("DisplayLogic")
-        and _static_message_content(raw)
-        and not display(raw.get("QuestionText"))
-    )
+def static_spacer(raw, name, css, *, archived):
+    """Keep an explicit space as a page member without inventing missing text."""
+    if (
+        raw.get("QuestionType") != "DB" or raw.get("Selector") not in ("TB", "PTB")
+        or raw.get("Choices") or raw.get("DisplayLogic") or raw.get("SubSelector")
+    ):
+        return None
+    text = raw.get("QuestionText")
+    if not isinstance(text, str) or display(text) or not _static_message_settings(raw):
+        return None
+    # A second copy may contain a passage or a graphic even when the
+    # primary text is blank. Never silently choose between those versions.
+    for key in ("QuestionText_Unsafe", "QuestionText_Safe"):
+        copy = raw.get(key, "")
+        if copy != text and not empty_formatting(copy):
+            return None
+    # Only explicit nonbreaking spaces qualify on a live page. An empty
+    # string alone is insufficient evidence for a timed wait.
+    if not archived:
+        decoded = unescape(text)
+        return decoded if "\u00a0" in decoded and not decoded.strip() else None
+    if supported_markup(text):
+        return static_message_text(raw, "", name, css)
+    return "\u00a0" if empty_formatting(text) else None
 
 
 def _numeric_budget_labels(labels, total):
@@ -648,11 +671,10 @@ def convert_item(
             )
         ]
     if q.type == "descriptive":
-        if not prompt and archived and static_spacer(raw):
-            text = static_message_text(raw, prompt, name, message_css)
+        if not prompt:
+            text = static_spacer(raw, name, message_css, archived=archived)
             if text is not None:
                 return [SurveyMessage(question_name=name, question_text=text)]
-        if not prompt:
             notes.append("Display item omitted because it has no static text")
             return []
         return [SurveyMessage(question_name=name, question_text=prompt)]

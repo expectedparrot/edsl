@@ -650,6 +650,14 @@ unconditional stop. Look up those IDs in the report's `source.flow` to see
 any nested draws. Use `--include-archived-questions` to inspect unused
 question definitions.
 
+Check `data.spacers` for explicit blank display steps. A timed waiting page
+keeps its display question and the timer on the same page. Compare the
+timer's original question ID, time limits and direction with the saved
+Humanize settings. With `--include-archived-questions`, inspect
+`data.archived_spacers` separately. An empty layout in the archive becomes
+a native display message with a nonbreaking space. A conflicting prompt
+copy or evidence of a missing file still needs review.
+
 An export can retain quotas tied to questions outside the live flow.
 Inspect `data.inactive_quotas` for the source IDs, thresholds, unplaced
 questions and dependencies. For a fresh study, a positive counter cannot

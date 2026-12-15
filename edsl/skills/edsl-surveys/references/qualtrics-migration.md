@@ -230,6 +230,13 @@ fields are collected.
 
 Check `browser_metadata` for an `inactive_template`. Verify the source item was alone on its page, including implicit breaks after skip logic. Confirm that Humanize has no capture for its key and that both branches keep their original page sequence. Moving the capture onto a visible page changes what data is collected.
 
+For a blank waiting page, match `data.spacers[].edsl_names` to its page
+group and check the Humanize clock. Reopen the page and confirm the same
+timer remains bound. For a new design, use a display-only `SurveyMessage`
+with a nonbreaking space on its own page and set the timer in Humanize.
+Keep `data.archived_spacers` outside the live flow. Check all prompt copies
+for text or media before treating an unmapped display as a spacer.
+
 When importing archives, follow `data.timer_restoration_guide` for [deleted or unplaced timers](../../edsl-human-survey/references/archived-timers.md). Keep the two scopes distinct. Verify the original survey is unchanged and restore the timer only on a deliberately chosen page. Check the condition with matching and nonmatching inputs.
 
 For a condition on Page Submit, check the timer’s `source.choice_ids.page_submit` against the QSF locator. The block must finish before the condition can run, even after shuffling. Verify the `page_submit_field` rule below, at and above the cutoff. Replay a sample that omits the page, check that no comparison matches, and test a refresh after a measured submission. For model simulations explicitly supply the scenario value in seconds.
