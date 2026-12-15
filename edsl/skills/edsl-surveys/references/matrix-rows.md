@@ -1,5 +1,26 @@
 # Shuffle matrix rows while keeping a fixed reference row
 
+## Flip two statements and shuffle the others
+
+Use a single-answer matrix. Keep the last row fixed, flip the first pair as
+a unit, and shuffle the middle two independently. Give the columns and
+the first pair one direction per attempt.
+
+```sh
+ep surveys create --question-type matrix --question-name service --question-text "Rate each aspect" --question-item Speed --question-item Care --question-item Cost --question-item Access --question-item Overall --option Poor --option Good --param randomize_items=true --param 'items_to_pin=["Overall"]' --param 'items_to_reverse=["Speed","Care"]' --param consistent_item_reversal=true --output service.ep
+ep surveys set-scale-direction-randomization service.ep --question service --consistent
+ep surveys show service.ep
+```
+
+Check `items_to_reverse`, `consistent_item_reversal` and the
+`shared_forward_reverse` policy. Repeat `--question` for other grids
+or fixed choice lists sharing the same direction. Verify that whenever
+Good comes first, Care precedes Speed. Overall stays last. Check
+`randomization.matrix_row_orders` and `randomization.scale_directions`
+in Results. Only the direction is shared. Each shuffle uses a separate seed.
+
+## Keep a reference row in place
+
 Shuffle days in an activity grid and keep Tuesday second. Each day can have
 several activities. Shuffle Monday and Wednesday and keep the
 activity columns in their original order. Run in an empty directory.

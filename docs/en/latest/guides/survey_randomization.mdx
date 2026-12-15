@@ -568,6 +568,30 @@ when a respondent returns to the same attempt.
 
 The matrix leaves “Overall experience” in its original row. On the scale, a saved answer of `5` always means “Very satisfied”, even when it appeared first. The runner makes a 50/50 forward/reverse draw for each configured scale and shares it across models for the same agent, scenario, and iteration. Small samples can be uneven. Choose either direction reversal or ordinary choice shuffling for a given scale.
 
+### Reverse a pair and shuffle other rows
+
+Suppose Speed and Care should exchange places together with the direction
+of the answer scale. Cost and Access should shuffle independently while
+Overall stays last. Use the row keys for each group.
+
+```python
+from edsl import QuestionMatrix, Survey
+
+grid = QuestionMatrix(
+    "service", "Rate each aspect", ["Speed", "Care", "Cost", "Access", "Overall"],
+    ["Poor", "Good"], randomize_items=True, items_to_pin=["Overall"],
+    items_to_reverse=["Speed", "Care"], consistent_item_reversal=True,
+)
+survey = Survey([grid]).randomize_scale_direction("service", consistent=True)
+```
+
+When Good appears first, Care also appears first. When Poor appears first,
+Speed appears first. Add more question names to the call for a shared
+direction across grids or fixed single-choice lists. Inspect
+`randomization.matrix_row_orders` and `randomization.scale_directions`
+together. To reverse all rows, supply the full row list in `items_to_reverse`.
+Without `consistent_item_reversal`, a grid draws its own direction.
+
 ## Ask a subset of questions
 
 Every shopper answers a common outcome question. To shorten the interview, add one randomly chosen diagnostic from a question bank. Make the outcome required and count it toward the sample size.

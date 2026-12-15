@@ -368,9 +368,14 @@ def test_coupled_column_reversal_does_not_become_independent_draws():
     raw["AnswerRandomization"] = {"Type": "ScaleReversal", "ConsistentScaleReversal": True}
     other = dict(raw, QuestionID="QID_copy", DataExportTag="other")
     data["SurveyElements"].append(dict(Element="SQ", PrimaryAttribute="QID_copy", Payload=other))
+    data["SurveyElements"][2]["Payload"][0]["BlockElements"].append(
+        {"Type": "Question", "QuestionID": "QID_copy"}
+    )
     result = import_qsf(data)
-    assert result.survey.scale_direction_randomization is None
-    assert any(d.feature == "AnswerRandomization" for d in result.diagnostics)
+    assert not any(d.feature == "AnswerRandomization" for d in result.diagnostics)
+    survey = Survey.from_dict(result.survey.to_dict())
+    assert survey.scale_direction_randomization["method"] == "shared_forward_reverse"
+    assert survey.scale_direction_randomization["questions"] == ["preference", "other"]
 
 
 def test_new_matrix_rows_follow_live_pool_in_authored_order():
@@ -576,3 +581,51 @@ def test_edited_identity_grid_requires_consistent_live_rows(edit):
         assert not grid.randomize_items
         assert grid.question_items == ["Row 1", "Row 9", "Row 3", "Row 10", "Row 4"]
         assert report.assignments[-1]["fixed_ids"] == ["9", "10"]
+
+
+@pytest.mark.parametrize("broken", [None, "duplicate", "unbound", "overlap", "sample"])
+def test_reversal_and_shuffle_use_separate_authored_slots(broken):
+    from edsl.surveys.option_draw import replay_row_draw
+    data, raw = pinned_matrix_source()
+    raw["Choices"].update({"27": {"Display": "Milk"}, "31": {"Display": "Soda"}})
+    raw["ChoiceOrder"] += [27, 31]
+    layout = raw["Randomization"]["Advanced"]
+    raw["Randomization"]["ConsistentScaleReversal"] = True
+    layout.update(
+        FixedOrder=["{~ScaleReversal~}", "{~Randomized~}", 8, "{~ScaleReversal~}", "{~Randomized~}"],
+        ScaleReversal=["31", 27],
+    )
+    if broken == "duplicate":
+        layout["ScaleReversal"][1] = "31"
+    if broken == "overlap":
+        layout["RandomizeAll"][0] = "31"
+    if broken == "sample":
+        layout["RandomSubSet"] = ["2"]
+    if broken == "unbound":
+        layout["FixedOrder"].pop()
+    result = import_qsf(data)
+    if broken:
+        assert any(d.feature == "Randomization" for d in result.diagnostics)
+        return
+    grid, = Survey.from_dict(result.as_survey(strict=True).to_dict()).questions
+    assert grid.consistent_item_reversal
+    assert grid.items_to_pin == ["Water"]
+    assert grid.items_to_reverse == ["Soda", "Milk"]
+    assert grid.question_items == ["Soda", "Tea", "Water", "Milk", "Juice"]
+    draws = set()
+    for seed in range(24):
+        rows = replay_row_draw(grid.question_items, grid.items_to_pin, seed, grid.items_to_reverse)
+        assert rows[2] == "Water" and set(rows[1::3]) == {"Juice", "Tea"}
+        assert rows[0::3] == (["Milk", "Soda"] if seed % 2 else ["Soda", "Milk"])
+        draws.add(tuple(rows))
+    assert len(draws) == 4
+
+
+@pytest.mark.parametrize("policy", ["Advanced", "ScaleReversal"])
+def test_passive_message_order_requires_an_empty_inventory(policy):
+    from edsl.interop.qsf.choices import inactive_choice_order
+    passage = {"QuestionType": "DB", "Selector": "TB", "Randomization": policy}
+    assert inactive_choice_order(passage)
+    assert not inactive_choice_order(dict(passage, Choices={"1": {"Display": "Active"}}))
+    assert not inactive_choice_order(dict(passage, DynamicChoices={"QID": "QID2"}))
+    assert not inactive_choice_order(dict(passage, QuestionType="MC", Selector="SAVR"))

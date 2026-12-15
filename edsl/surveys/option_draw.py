@@ -11,7 +11,7 @@ draw or record that order differently. Four kinds of draw:
   a seed up front (``draw_deferred_options``). Once its options are resolved,
   ``replay_option_draw`` shuffles or samples them from that seed.
 - A linear scale or matrix answer scale is shown forward or reversed
-  (``draw_scale_directions``), each from its own seed; ``scale_direction``
+  (``draw_scale_directions``), from separate seeds or one shared seed; ``scale_direction``
   gives the direction a seed draws, and ``present_scale`` puts the options in it.
 - A matrix with ``randomize_items`` gets a seed up front (``draw_row_seeds``).
   Once its rows are resolved, ``replay_row_draw`` shuffles them from that seed,
@@ -184,39 +184,67 @@ def scale_direction(seed: int) -> ScaleDirection:
 
 
 def draw_scale_directions(
-    question_names: Iterable[str], rng: SeedSource = random
+    question_names: Iterable[str], rng: SeedSource = random, *, consistent: bool = False
 ) -> dict[str, tuple[int, ScaleDirection]]:
     """Each scale's seed and the direction it draws, by question name.
 
     ``scale_direction(seed)`` reproduces each direction.
     """
     directions: dict[str, tuple[int, ScaleDirection]] = {}
+    shared = rng.getrandbits(64) if consistent else None
     for name in question_names:
-        seed = rng.getrandbits(64)
+        seed = shared if shared is not None else rng.getrandbits(64)
         directions[name] = (seed, scale_direction(seed))
     return directions
 
 
-def present_scale(options: Sequence[T], direction: ScaleDirection) -> list[T]:
+def present_scale(
+    options: Sequence[T], direction: ScaleDirection, pins: Collection[Any] = (),
+) -> list[T]:
     """A scale's options in the order ``direction`` shows them."""
-    return list(options) if direction == "forward" else list(reversed(options))
+    if direction == "forward":
+        return list(options)
+    choices = iter(v for v in reversed(options) if v not in pins)
+    return [v if v in pins else next(choices) for v in options]
 
 
-def draw_row_seeds(questions: Iterable["QuestionBase"]) -> dict[str, int]:
+def draw_row_seeds(
+    questions: Iterable["QuestionBase"], *, shared_direction: ScaleDirection | None = None,
+    rng: SeedSource = random,
+) -> dict[str, int]:
     """A row seed for each matrix with ``randomize_items``, by question name.
 
     ``questions`` are the survey's questions being asked. The rows are shuffled
     once resolved, with ``replay_row_draw``.
     """
-    return {
-        question.question_name: random.getrandbits(64)
-        for question in questions
-        if question.to_dict().get("randomize_items")
-    }
+    seeds = {}
+    for question in questions:
+        if not question.to_dict().get("randomize_items"):
+            continue
+        seed = rng.getrandbits(64)
+        if getattr(question, "consistent_item_reversal", False):
+            # Reserve one bit for direction only on grids with a reversal.
+            # Keep a distinct 63-bit draw for the rest of each grid.
+            if shared_direction is None:
+                shared_direction = "reverse" if seed & 1 else "forward"
+            seed = (seed & ~1) | int(shared_direction == "reverse")
+        seeds[question.question_name] = seed
+    return seeds
 
 
 def replay_row_draw(
-    items: Sequence[T], items_to_pin: Collection[Any], seed: int
+    items: Sequence[T], items_to_pin: Collection[Any], seed: int,
+    items_to_reverse: Collection[Any] = (),
 ) -> list[T]:
-    """A matrix's resolved rows in the order its ``seed`` draws, pins in place."""
-    return shuffle_pinned(items, items_to_pin, random.Random(seed))
+    """Replay a row permutation, optionally reversing a separate set of slots."""
+    if not items_to_reverse:
+        return shuffle_pinned(items, items_to_pin, random.Random(seed))
+    group = set(items_to_reverse)
+    slots = [i for i, key in enumerate(items) if key in group]
+    if len(slots) != len(group) or group.intersection(items_to_pin):
+        raise ValueError("Reversal rows must occupy distinct unpinned positions")
+    rows = shuffle_pinned(items, [*items_to_pin, *group], random.Random(seed >> 1))
+    if seed & 1:
+        for dest, src in zip(slots, reversed(slots)):
+            rows[dest] = items[src]
+    return rows

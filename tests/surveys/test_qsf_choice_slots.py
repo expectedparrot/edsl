@@ -321,7 +321,7 @@ def test_empty_reversal_pool_keeps_balanced_subset_and_source_ids():
 
 
 @pytest.mark.parametrize("policy", [
-    {"Type": "ScaleReversal"},
+    {"Type": "ScaleReversal", "Unknown": True},
     {"Type": "All", "Advanced": {"ScaleReversal": ["1", "2"]}},
     {"Type": "Advanced", "Advanced": {"FixedOrder": ["1"], "ScaleReversal": ["1"]}},
     {"Type": "All", "Unknown": True},
@@ -333,6 +333,27 @@ def test_active_or_unknown_order_policy_still_blocks_outer_draw(policy):
         **policy, "ConsistentScaleReversal": True,
     }
     assert {"Randomizer", "Randomization"} <= {d.feature for d in import_qsf(data).diagnostics}
+
+
+@pytest.mark.parametrize("pin", [False, True])
+def test_shared_choice_reversal_survives_outer_draw(pin):
+    from edsl.surveys.option_draw import present_scale
+    data = authored()
+    shuffle(data)
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Randomization"] = {"Type": "ScaleReversal", "ConsistentScaleReversal": True}
+    if pin:
+        raw["Randomization"].update(Type="Advanced", Advanced={
+            "ScaleReversal": ["1", "2", "3"], "FixedOrder": ["{~ScaleReversal~}"] * 3 + ["4", "5"],
+        })
+    result = import_qsf(data)
+    assert not any(d.feature in ("Randomization", "Randomizer") for d in result.diagnostics)
+    survey = Survey.from_dict(result.survey.to_dict())
+    assert survey.scale_direction_randomization["method"] == "shared_forward_reverse"
+    assert survey.scale_direction_randomization["questions"] == ["answer"]
+    options = survey["answer"].question_options
+    reversed_options = present_scale(options, "reverse", survey.options_to_pin.get("answer", []))
+    assert reversed_options == (options[2::-1] + options[3:] if pin else options[::-1])
 
 
 def test_all_choices_with_even_presentation_preserves_both_shuffles():

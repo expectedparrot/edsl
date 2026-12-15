@@ -802,6 +802,8 @@ class JobService:
         scale_question_names = (scale_policy or {}).get("questions", [])
         scale_assignments = {}
         scale_assignment_ids = {}
+        consistent_scales = (scale_policy or {}).get("method") == "shared_forward_reverse"
+        shared_row_directions = {}
 
         # Resolve source positions in plan order, including duplicate rows.
         t0 = time.time()
@@ -879,7 +881,7 @@ class JobService:
                     if assignment_key not in scale_assignments:
                         scale_assignment_ids[assignment_key] = generate_id()
                         scale_assignments[assignment_key] = draw_scale_directions(
-                            scale_question_names
+                            scale_question_names, consistent=consistent_scales
                         )
                     questions_by_name = {
                         self._get_question_name(question): question
@@ -891,9 +893,16 @@ class JobService:
                         scale_directions[name] = direction
                         scale_direction_seeds[name] = seed
                         question_option_permutations[name] = present_scale(
-                            questions_by_name[name].question_options, direction
+                            questions_by_name[name].question_options, direction, survey.options_to_pin.get(name, [])
                         )
-                question_item_randomization_seeds = draw_row_seeds(interview_questions)
+                if assignment_key not in shared_row_directions:
+                    if consistent_scales and scale_directions:
+                        shared_row_directions[assignment_key] = next(iter(scale_directions.values()))
+                    elif any(getattr(q, "consistent_item_reversal", False) for q in interview_questions):
+                        shared_row_directions[assignment_key] = random.choice(("forward", "reverse"))
+                question_item_randomization_seeds = draw_row_seeds(
+                    interview_questions, shared_direction=shared_row_directions.get(assignment_key)
+                )
                 # Whole-list templates cannot be permuted until their inputs exist.
                 # Persist the draw now so rendering/retries/validation use one order.
                 question_option_randomizations = draw_deferred_options(
@@ -4203,7 +4212,8 @@ class JobService:
         if not question_data.get("randomize_items") or randomization_seed is None:
             return items
         return replay_row_draw(
-            items, question_data.get("items_to_pin") or [], randomization_seed
+            items, question_data.get("items_to_pin") or [], randomization_seed,
+            question_data.get("items_to_reverse") or [],
         )
 
     # =========================================================================

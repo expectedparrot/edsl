@@ -79,6 +79,7 @@ from .choices import (
     effective_choice_order,
     inactive_choice_order,
     matrix_column_order,
+    matrix_reversal, choice_reversal,
     matrix_row_layout,
     shuffles_budget,
     simple_choice_draw,
@@ -1041,7 +1042,10 @@ class _Compiler:
         self.shared_reversals = sum(
             1 for definition in self.raw.values() for key in ("Randomization", "AnswerRandomization")
             if isinstance((policy := definition.get(key)), dict)
-            and policy.get("Type") == "ScaleReversal"
+            and (key == "AnswerRandomization" or definition.get("QuestionType") == "MC")
+            and (policy.get("Type") == "ScaleReversal" or (
+                isinstance(policy.get("Advanced"), dict) and policy["Advanced"].get("ScaleReversal")
+            ))
             and policy.get("ConsistentScaleReversal") in (True, "true")
         )
         self.names = set()
@@ -1232,7 +1236,7 @@ class _Compiler:
             options_to_pin=self.pinned_options,
         )
         if self.reversed_scales:
-            survey.randomize_scale_direction(*self.reversed_scales)
+            survey.randomize_scale_direction(*self.reversed_scales, consistent=bool(self.shared_reversals))
         for name, guard in self.rules:
             survey.add_skip_rule(name, guard)
         for name, invalid in self.allocation_gates:
@@ -1689,7 +1693,7 @@ class _Compiler:
             )
         bank = survey_class(self.items, questions_to_randomize=self.shuffled_questions, options_to_pin=self.pinned_options)
         if self.reversed_scales:
-            bank.randomize_scale_direction(*self.reversed_scales)
+            bank.randomize_scale_direction(*self.reversed_scales, consistent=bool(self.shared_reversals))
         slider_pages = {p["source_id"] for p in self.question_plans if p["kind"] == "slider_row_order"}
         slider_pages.update(self.carried_sliders)
         if slider_pages or self.numeric_row_settings or any(len(r.get("budget_cells", {})) > 1 for r in self.crosswalk):
@@ -8396,6 +8400,7 @@ class _Compiler:
         if independent_numbers(raw) and simple_order(raw.get("Randomization"), "All"):
             row_pool = [choice.id for choice in q.choices]
         shuffle, sample_size = simple_choice_draw(q, raw)
+        flip_options = choice_reversal(q, raw) if not carry else None
         budget_shuffle = raw.get("QuestionType") == "CS" and shuffles_budget(raw)
         if carry:
             shuffle = simple_order(raw.get("Randomization"), "All")
@@ -8426,6 +8431,7 @@ class _Compiler:
                 or row_pool is not None
                 or (independent_numbers(raw) and simple_order(raw.get(key), "None"))
                 or (sum_matrix and fixed_matrix_order(q, raw))
+                or flip_options or (not row_conditions and matrix_reversal(q, raw) is not None)
                 or matrix_row_layout(q, raw) is not None
                 or (
                     q.type == "side_by_side"
@@ -8874,6 +8880,16 @@ class _Compiler:
             else:
                 self.message_prompts[name] = nodes
                 self.message_css[name] = css
+        if flip_options:
+            if len(items) == 1 and items[0].question_type in ("multiple_choice", "linear_scale"):
+                self.reversed_scales.append(items[0].question_name)
+                if flip_options.pinned:
+                    self.pinned_options[items[0].question_name] = [
+                        key for cid, key in zip(flip_options.order, items[0].question_options)
+                        if cid in flip_options.pinned
+                    ]
+            else:
+                self.report(q.id, "Randomization", "choice reversal requires fixed options")
         columns = raw.get("AnswerRandomization")
         if raw.get("QuestionType") == "Matrix" and columns and columns != {"TotalRandSubset": ""}:
             mode = matrix_column_order(q, raw)
@@ -8882,8 +8898,8 @@ class _Compiler:
             if mode == "All":
                 self.shuffled_questions.append(items[0].question_name)
             elif mode == "ScaleReversal" and (
-                columns.get("ConsistentScaleReversal") not in (True, "true")
-                or (self.shared_reversals == 1 and self.question_placements[q.id] <= 1)
+                (columns.get("ConsistentScaleReversal") in (True, "true"))
+                == bool(self.shared_reversals)
             ):
                 self.reversed_scales.append(items[0].question_name)
             else:

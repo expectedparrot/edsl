@@ -2029,12 +2029,15 @@ class Survey(Base):
             scale_names = [name for policy in scale_policies for name in policy["questions"]]
             if len(set(scale_names)) != len(scale_names):
                 raise SurveyCreationError("Cannot combine surveys with overlapping scale-direction targets.")
+            if len({policy["method"] for policy in scale_policies}) != 1:
+                raise SurveyCreationError("Cannot combine independent and shared scale-direction policies.")
             scale_policy = {**scale_policies[0], "questions": scale_names}
         sampling_policies = [policy for policy in (self.question_sampling, other.question_sampling) if policy]
         if len(sampling_policies) > 1:
             raise SurveyCreationError("Cannot combine surveys that both define question sampling.")
         combined = Survey(questions=self.questions + other.questions,
                           scale_direction_randomization=scale_policy,
+                          options_to_pin={**self.options_to_pin, **other.options_to_pin},
                           question_sampling=sampling_policies[0] if sampling_policies else None)
         blocks = self.question_order["blocks"] + other.question_order["blocks"]
         if blocks:
@@ -3106,9 +3109,9 @@ class Survey(Base):
             raise SurveyError(
                 "Unsupported scale-direction policy version; supported version is 1."
             )
-        if policy["method"] != "uniform_forward_reverse":
+        if policy["method"] not in ("uniform_forward_reverse", "shared_forward_reverse"):
             raise SurveyError(
-                "Scale-direction method must be 'uniform_forward_reverse'."
+                "Scale-direction method must be 'uniform_forward_reverse' or 'shared_forward_reverse'."
             )
         if policy["assignment_unit"] != "agent_scenario_iteration":
             raise SurveyError(
@@ -3135,12 +3138,13 @@ class Survey(Base):
         non_scales = [
             name
             for name in names
-            if getattr(question_by_name[name], "question_type", None) not in ("linear_scale", "matrix")
+            if getattr(question_by_name[name], "question_type", None) not in ("linear_scale", "matrix", "multiple_choice")
             or getattr(question_by_name[name], "cell_labels", None) is not None
+            or getattr(question_by_name[name], "option_sample_size", None) is not None
         ]
         if non_scales:
             raise SurveyError(
-                "Scale-direction randomization only supports QuestionLinearScale or QuestionMatrix without cell labels; "
+                "Scale-direction randomization only supports QuestionLinearScale, unsampled QuestionMultipleChoice or QuestionMatrix without cell labels; "
                 f"unsupported question(s): {non_scales}."
             )
         conflicts = set(names).intersection(self.questions_to_randomize or [])
@@ -3156,20 +3160,28 @@ class Survey(Base):
                     f"Scale-direction question {name!r} must have at least two options."
                 )
 
-    def randomize_scale_direction(self, *question_names) -> "Survey":
-        """Randomize the direction of a linear scale or a matrix's answer columns.
+            pins = self.options_to_pin.get(name, [])
+            if any(options.count(p) != 1 for p in pins) or sum(o not in pins for o in options) < 2:
+                raise SurveyError("A reversible scale needs valid pins and two or more movable choices.")
+
+    def randomize_scale_direction(self, *question_names, consistent: bool = False) -> "Survey":
+        """Flip fixed choices, linear scales or matrix answer columns.
 
         One direction is assigned per agent/scenario/iteration and shared across
-        model variants. V1 uses independent draws and promises no exact balance.
+        model variants. Set consistent=True for one direction across all
+        named questions and opted-in matrix rows. No exact balance is promised.
         Pass question names as arguments or as one list.
         """
         if len(question_names) == 1 and not isinstance(question_names[0], str):
             question_names = tuple(question_names[0])
+        if not isinstance(consistent, bool):
+            from .exceptions import SurveyError
+            raise SurveyError("consistent must be boolean")
         questions = list(question_names)
         policy = {
             "version": 1,
             "questions": questions,
-            "method": "uniform_forward_reverse",
+            "method": "shared_forward_reverse" if consistent else "uniform_forward_reverse",
             "assignment_unit": "agent_scenario_iteration",
             "balance": "none",
         }

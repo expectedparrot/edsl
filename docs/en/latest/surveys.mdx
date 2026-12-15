@@ -558,8 +558,10 @@ to shuffle rows. Put the question name in the survey’s `questions_to_randomize
 for a full column shuffle, or call `survey.randomize_scale_direction(name)`
 to keep the answer scale intact and draw forward or reverse. A row draw can
 accompany either column policy. Check that each saved response still names
-the original row and answer. Coupled reversals across questions and matrices
-with position-specific cell text need separate handling.
+the original row and answer. Use `consistent=True` for one direction
+across questions. Set `items_to_reverse` and `consistent_item_reversal=True`
+on a grid to share this direction with a group of statement rows.
+Matrices with position-specific cell text need separate handling.
 
 When a follow-up depends on whether a text box was displayed, test both
 arms with an empty answer. A single text box in a randomized block can
@@ -1198,19 +1200,20 @@ satisfaction = QuestionLinearScale(
 survey = Survey([satisfaction]).randomize_scale_direction("satisfaction")
 ```
 
-The policy accepts one or more question names. Every named question must be a
-`QuestionLinearScale` with at least two options. A scale cannot use ordinary
-option shuffling at the same time. The method returns the survey, so it can be
+The policy accepts linear scales, fixed multiple-choice lists and matrix
+columns without cell-specific text. Each needs at least two movable options.
+Use `options_to_pin` to keep an opt-out in its original slot. A scale cannot
+use ordinary option shuffling or option sampling at the same time. The method returns the survey, so it can be
 chained while constructing the instrument.
 
 ### How assignments work
 
-EDSL draws forward or reverse independently for each scale and each
-agent/scenario/iteration assignment. The same draw is reused for every model
+By default, EDSL draws forward or reverse independently for each scale
+and each agent/scenario/iteration assignment. To give two questions the
+same direction, use `survey.randomize_scale_direction("first", "second", consistent=True)`
+or `ep surveys set-scale-direction-randomization form.ep --question first --question second --consistent`. The same draw is reused for every model
 variant in that assignment. This lets you compare models under the same scale
-presentation while getting a fresh assignment for another iteration. V1 uses
-independent 50/50 draws, so small samples may be uneven; it does not promise
-exact balance.
+presentation while getting a fresh assignment for another iteration. Each draw has equal odds. Small samples may be uneven.
 
 For example, this runs two models over two iterations. Within each iteration,
 both models see the same direction:

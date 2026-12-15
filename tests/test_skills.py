@@ -809,6 +809,11 @@ def test_matrix_rows_recipe_pins_a_reference_row(tmp_path):
         for line in re.findall(r"^ep surveys .*", text, re.MULTILINE):
             result = runner.invoke(app, shlex.split(line)[1:])
             assert result.exit_code == 0, result.output
+            if line == "ep surveys show service.ep":
+                summary = json.loads(result.output)["data"]
+                row, = summary["questions"]
+                assert row["items_to_reverse"] == ["Speed", "Care"] and row["consistent_item_reversal"]
+                assert summary["scale_direction_randomization"]["method"] == "shared_forward_reverse"
         data = json.loads(result.output)["data"]
         assert command in data["randomization_guides"]
         grid, = data["questions"]

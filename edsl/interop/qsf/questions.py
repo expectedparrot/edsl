@@ -29,7 +29,7 @@ from .static_messages import (
     styled_passage,
     supported_markup,
 )
-from .choices import shuffles_budget, choice_definitions, flagged, matrix_row_layout, single_response_matrix
+from .choices import shuffles_budget, choice_definitions, flagged, matrix_row_layout, matrix_reversal, single_response_matrix
 from .rankings import fixed_rank_count, rank_choice_fields, shuffles_all_choices
 
 
@@ -677,7 +677,16 @@ def convert_item(
         if stable_matrix_rows:
             opts = [f"row_{choice.id}" for choice in q.choices]
             item_labels = {key: display(c.text) for key, c in zip(opts, q.choices)}
-        opts, shuffle_rows, pinned = ordered_matrix_items(q, raw, opts)
+        reversal = matrix_reversal(q, raw) if not row_conditions else None
+        flip_keys = None
+        if reversal and len(reversal.reversible) >= 2:
+            by_id = dict(zip((choice.id for choice in q.choices), opts))
+            opts = [by_id[cid] for cid in reversal.order]
+            pinned = [by_id[cid] for cid in reversal.pinned]
+            flip_keys = [by_id[cid] for cid in reversal.reversible]
+            shuffle_rows = True
+        else:
+            opts, shuffle_rows, pinned = ordered_matrix_items(q, raw, opts)
         if row_conditions:
             entries = [
                 f"{key!r} if {row_conditions[key]} else none" if key in row_conditions else repr(key)
@@ -694,6 +703,8 @@ def convert_item(
                 cell_labels={row: cells[row] for row in opts} if cells else None,
                 allow_partial=allow_partial,
                 randomize_items=shuffle_rows,
+                items_to_reverse=flip_keys,
+                consistent_item_reversal=bool(flip_keys and reversal.consistent),
                 items_to_pin=pinned,
             )
         ]

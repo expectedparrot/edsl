@@ -869,6 +869,8 @@ class QuestionMatrix(QuestionBase):
         allow_partial: bool = False,
         cell_labels: Optional[Dict[str, List[str]]] = None,
         item_labels: Optional[Dict[str, str]] = None,
+        items_to_reverse: Optional[List[str]] = None,
+        consistent_item_reversal: bool = False,
     ):
         """
         Initialize a matrix question.
@@ -884,6 +886,10 @@ class QuestionMatrix(QuestionBase):
             question_presentation: Custom presentation template
             permissive: Whether to allow any values & extra items instead of strictly checking
             randomize_items: Whether to randomize the matrix rows for each interview
+            items_to_reverse: Row keys that flip together in their own slots.
+                Other unpinned rows shuffle independently.
+            consistent_item_reversal: Share the direction with other opted-in
+                grids and consistent scale-direction draws.
             items_to_pin: Row values that should remain in their declared positions
             item_labels: Display text by stable row key. With templated question_items,
                 supply labels for all possible keys. Only visible labels are served.
@@ -943,6 +949,32 @@ class QuestionMatrix(QuestionBase):
             self._randomize_items = True
         if items_to_pin:
             self._items_to_pin = items_to_pin
+        if not isinstance(consistent_item_reversal, bool):
+            raise QuestionCreationValidationError("consistent_item_reversal must be boolean")
+        if items_to_reverse is not None:
+            if (
+                not randomize_items or not isinstance(question_items, list)
+                or not isinstance(items_to_reverse, list) or len(items_to_reverse) < 2
+                or not all(isinstance(k, str) and question_items.count(k) == 1
+                           and k not in (items_to_pin or []) for k in items_to_reverse)
+                or len(set(items_to_reverse)) != len(items_to_reverse)
+            ):
+                raise QuestionCreationValidationError(
+                    "items_to_reverse requires randomize_items and at least two distinct unpinned row keys"
+                )
+            self._items_to_reverse = list(items_to_reverse)
+        if consistent_item_reversal:
+            if not items_to_reverse:
+                raise QuestionCreationValidationError("consistent_item_reversal needs items_to_reverse")
+            self._consistent_item_reversal = True
+
+    @property
+    def items_to_reverse(self) -> List[str]:
+        return getattr(self, "_items_to_reverse", [])
+
+    @property
+    def consistent_item_reversal(self) -> bool:
+        return getattr(self, "_consistent_item_reversal", False)
 
     @property
     def item_labels(self) -> Optional[Dict[str, str]]:

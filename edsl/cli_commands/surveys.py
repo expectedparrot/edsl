@@ -1104,8 +1104,9 @@ def register(surveys_group: click.Group) -> None:
         "--question",
         "question_names",
         multiple=True,
-        help="Linear-scale question name. Repeat for multiple scales.",
+        help="Linear scale, fixed multiple choice or matrix columns. Repeat for multiple questions.",
     )
+    @click.option("--consistent", is_flag=True, help="Share one direction across the named questions.")
     @click.option(
         "--clear", "clear_policy", is_flag=True, help="Remove scale-direction randomization."
     )
@@ -1118,16 +1119,17 @@ def register(surveys_group: click.Group) -> None:
     def set_scale_direction_randomization(
         survey_path: str,
         question_names: tuple[str, ...],
+        consistent: bool,
         clear_policy: bool,
         output_path: str | None,
     ):
-        """Randomly present linear scales forward or in reverse, keeping their labels.
+        """Present choices or matrix columns forward or in reverse, keeping their labels.
 
         In Humanize each web response gets its own draw. In model jobs the draw
         is shared across models for each agent, scenario, and iteration.
         """
         try:
-            if clear_policy == bool(question_names):
+            if clear_policy == bool(question_names) or (clear_policy and consistent):
                 error(
                     "USAGE_ERROR",
                     "Provide one or more --question options, or use --clear.",
@@ -1137,7 +1139,7 @@ def register(surveys_group: click.Group) -> None:
             if clear_policy:
                 survey.clear_scale_direction_randomization()
             else:
-                survey.randomize_scale_direction(*question_names)
+                survey.randomize_scale_direction(*question_names, consistent=consistent)
             saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
@@ -2318,6 +2320,11 @@ def _question_summary(question) -> dict:
         data["item_labels"] = question.item_labels
     if getattr(question, "randomize_items", False):
         data.update(randomize_items=True, items_to_pin=question.items_to_pin)
+        if getattr(question, "items_to_reverse", None):
+            data.update(
+                items_to_reverse=question.items_to_reverse,
+                consistent_item_reversal=question.consistent_item_reversal,
+            )
     for attr in (
         "min_value", "max_value", "question_items",
         "num_selections", "min_selections", "max_selections",

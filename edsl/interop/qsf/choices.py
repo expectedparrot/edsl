@@ -84,6 +84,10 @@ def simple_order(policy, kind):
 def inactive_choice_order(raw):
     """Recognize editor remnants without dropping real draws or hidden rows."""
     policy = raw.get("Randomization")
+    if raw.get("QuestionType") == "DB" and policy in ("ScaleReversal", "Advanced"):
+        # A passive passage has no slots to reorder. Still check the source
+        # inventories and dynamic writers below.
+        policy = {"Type": "All"}
     if (
         raw.get("QuestionType") in ("DB", "TE")
         and policy in ("All", "None")
@@ -186,6 +190,102 @@ def matrix_column_order(q, raw):
     ):
         return None
     return scale["Type"]
+
+
+def choice_reversal(q, raw):
+    """One fixed list of labels, flipped as a unit with the other scales."""
+    policy = _row_policy(raw.get("Randomization"))
+    if not (
+        raw.get("QuestionType") == "MC" and q.type == "single_choice"
+        and raw.get("Selector") in ("SAVR", "SAHR")
+        and isinstance(policy, dict)
+        and policy.get("ConsistentScaleReversal") in (True, "true")
+        and isinstance(raw.get("Choices"), dict) and len(q.choices) >= 2
+        and set(raw["Choices"]) == {c.id for c in q.choices}
+        and all(isinstance(c, dict) and not c.get("TextEntry") and not c.get("DisplayLogic")
+                for c in raw["Choices"].values())
+        and not any(raw.get(k) for k in (
+            "ChoiceGroups", "ChoiceDisplayLogic", "DynamicChoices", "DynamicChoicesData",
+        ))
+    ):
+        return None
+    layout = reversal_slots(q, raw)
+    if layout and layout.order == [c.id for c in q.choices] and (
+        len(layout.reversible) + len(layout.pinned) == len(layout.order)
+    ):
+        return layout
+    return None
+
+
+@dataclass(frozen=True)
+class ReversibleSlots:
+    order: list[str]
+    pinned: list[str]
+    reversible: list[str]
+    consistent: bool
+
+
+def matrix_reversal(q, raw):
+    """Decode disjoint fixed, shuffled and reversible slots, keyed by statement ID."""
+    if (
+        raw.get("QuestionType") != "Matrix"
+        or not (raw.get("Selector") == "Bipolar" and single_response_matrix(q, raw)
+                or q.type == "matrix_single" and raw.get("Selector") == "Likert"
+                and raw.get("SubSelector") == "SingleAnswer")
+        or any(raw.get(k) for k in (
+            "ChoiceGroups", "DynamicChoices", "DynamicChoicesData", "ChoiceDisplayLogic",
+            "DynamicAnswers", "DynamicAnswersData", "CarryForwardChoices",
+        ))
+        or not isinstance(raw.get("Choices"), dict)
+        or any(not isinstance(c, dict) or c.get("DisplayLogic") or c.get("TextEntry")
+               for c in raw["Choices"].values())
+        or any(mark in str(c.text) for c in q.choices for mark in ("${", "{{", "{%", "{#"))
+    ):
+        return None
+    return reversal_slots(q, raw)
+
+
+def reversal_slots(q, raw):
+    policy = _row_policy(raw.get("Randomization"))
+    if (
+        not isinstance(policy, dict) or policy.get("Type") not in ("ScaleReversal", "Advanced")
+        or policy.keys() - {"Type", "ConsistentScaleReversal", "Advanced", "TotalRandSubset"}
+        or policy.get("TotalRandSubset") not in (None, "")
+        or policy.get("ConsistentScaleReversal") not in (None, True, "true")
+    ):
+        return None
+    ids = [c.id for c in q.choices]
+    if not ids or sorted(ids) != sorted(raw["Choices"]):
+        return None
+    shared = policy.get("ConsistentScaleReversal") in (True, "true")
+    layout = policy.get("Advanced")
+    if policy["Type"] == "ScaleReversal":
+        if layout is None:
+            return ReversibleSlots(ids, [], ids, shared)
+        return None
+    if (
+        not isinstance(layout, dict)
+        or layout.keys() - {"FixedOrder", "ScaleReversal", "RandomizeAll",
+                            "RandomSubSet", "TotalRandSubset", "Undisplayed"}
+        or layout.get("RandomSubSet") or layout.get("Undisplayed")
+        or layout.get("TotalRandSubset") not in (None, "", 0, "0")
+    ):
+        return None
+    groups = [position_list(layout.get(k, [])) for k in ("FixedOrder", "RandomizeAll", "ScaleReversal")]
+    if not all(isinstance(g, list) for g in groups):
+        return None
+    slots, shuffled, reversible = ([str(i) for i in group] for group in groups)
+    flip, draw = "{~ScaleReversal~}", "{~Randomized~}"
+    pinned = [i for i in slots if i not in (flip, draw)]
+    if (
+        len(reversible) < 2 or slots.count(flip) != len(reversible)
+        or slots.count(draw) != len(shuffled)
+        or sorted(pinned + reversible + shuffled) != sorted(ids)
+    ):
+        return None
+    pools = {flip: iter(reversible), draw: iter(shuffled)}
+    order = [next(pools[s]) if s in pools else s for s in slots]
+    return ReversibleSlots(order, pinned, reversible, shared)
 
 
 def matrix_row_layout(q, raw):

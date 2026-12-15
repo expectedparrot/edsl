@@ -1844,7 +1844,15 @@ Advanced statement order also maps to the native matrix when every row is
 accounted for in the shuffle pool, a fixed slot, or the list of hidden rows. The importer uses
 `items_to_pin` for the fixed statements, including fixed slots that differ
 from the original choice order. Explicitly hidden rows are omitted from the response grid. A
-random subset or scale reversal requires review.
+random subset still requires review.
+
+[Qualtrics choice randomization](https://www.qualtrics.com/support/survey-platform/survey-module/question-options/choice-randomization/)
+can reverse a list as a unit. With `ConsistentScaleReversal`, supported
+multiple-choice lists and matrix columns use one shared direction. A fixed
+opt-out stays in place. A matrix can also have a reversible group of
+statements and a separate shuffled group. Each source ID must occupy one
+slot. The grid stores `items_to_reverse` and `consistent_item_reversal`.
+Incomplete layouts, ambiguous IDs and conditional pools still need review.
 
 A recipient field can take an initial value from the contact record or survey
 link. When every arm of a later top-level randomizer explicitly writes this

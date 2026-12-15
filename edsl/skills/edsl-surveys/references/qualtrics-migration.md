@@ -629,8 +629,10 @@ to shuffle rows. Put the question name in the survey’s `questions_to_randomize
 for a full column shuffle, or call `survey.randomize_scale_direction(name)`
 to keep the answer scale intact and draw forward or reverse. A row draw can
 accompany either column policy. Check that each saved response still names
-the original row and answer. Coupled reversals across questions and matrices
-with position-specific cell text need separate handling.
+the original row and answer. Use `consistent=True` for one direction
+across questions. Set `items_to_reverse` and `consistent_item_reversal=True`
+on a grid to share this direction with a group of statement rows.
+Matrices with position-specific cell text need separate handling.
 
 When a follow-up depends on whether a text box was displayed, test both
 arms with an empty answer. A single text box in a randomized block can
