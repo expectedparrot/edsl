@@ -73,3 +73,19 @@ For a Qualtrics import, compare `checks[].flow_id` for explicit reads with
 `checks[].after` for the first point where a match can be decided. Check
 `exit_records` on **each** counter when an early exit counts. The source
 dashboard flag never grants access to the new study.
+
+## Close admission and track several segments
+
+When a brief says to close after 100 completions and report East and West
+totals separately, put the overall read before the first page. Bind that
+question to `survey.entry_quota.question` in Humanize. Create one
+`completion_quota` per segment and skip its record step on a nonmatch.
+Only the overall read has a stop rule for a full counter. Use the same
+respondent ID for all matching writes.
+
+For QSF imports, check `data.entry_quota` for the admission gate and
+`data.completion_quotas` for each segment marked `record_only`. Test a
+segment reaching its limit while the overall counter is open. A new
+respondent can still start. Then fill the overall counter and try a new
+session in another segment. Also test a screen-out before the final
+completion field is assigned.

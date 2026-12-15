@@ -539,3 +539,45 @@ def test_different_automatic_messages_need_exclusive_matches(overlap):
         assert answer[result.quotas[i]["exit_question"]] == "QuotaMet"
         assert not answer.get(result.quotas[1 - i]["exit_question"])
         assert not answer.get("end")
+
+
+def visit_screen(limit=1):
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = entry_screen()
+    root = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    root["Flow"][1:2] = [
+        branch("QIDgender", i, [dict(Type="Block", ID="BL_1", FlowID=f"FL_v{i}")], f"FL_b{i}")
+        for i in (1, 2)
+    ]
+    data["SurveyElements"][-1]["Payload"]["Occurrences"] = limit
+    return data
+
+
+@pytest.mark.parametrize("first, second", [("Woman", "Man"), ("Man", "Woman")])
+def test_not_empty_quota_uses_the_reached_visit(first, second):
+    report = import_qsf(visit_screen(), allocation_scope="visits")
+    assert not report.diagnostics
+    plan, = report.quotas
+    survey = Survey.from_dict(report.survey.to_dict())
+    checks = plan["checks"]
+    assert [x["after"] for x in checks] == ["control", "control_2"]
+    assert [r["exit_question"] for r in plan["exit_records"]] == [c["exit_question"] for c in checks]
+    a = run(survey, [("first", first, "")])[0].answer
+    assert a[plan["question"]] == "counted" and a["end"] == "ok"
+    b = run(survey, [("second", second, "")])[0].answer
+    reached = int(second == "Man")
+    assert b[checks[reached]["question"]] == "met"
+    assert b[checks[reached]["exit_question"]] == "QuotaMet"
+    assert b[plan["exit_records"][reached]["question"]] == "counted"
+    assert not b.get(checks[1 - reached]["question"]) and not b.get("end")
+    c = run(survey, [("third", "Nonbinary", "")])[0].answer
+    assert c["end"] == "ok" and not c.get(plan["question"])
+
+
+def test_visit_check_rejects_unknown_locator():
+    data = visit_screen()
+    data["SurveyElements"][-1]["Payload"]["Logic"]["0"]["0"]["LeftOperand"] += "/2"
+    result = import_qsf(data, allocation_scope="wrong")
+    assert any(d.feature == "Quota" for d in result.diagnostics)
+    assert not result.survey._state_before_writes

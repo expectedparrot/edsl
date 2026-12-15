@@ -32,6 +32,8 @@ For eligibility supplied by a panel, [check the quota for a recipient segment](r
 
 To mix a study-wide stop with a segment-specific follow-up, use the [mixed quota example](references/mixed-quotas.md). Test the segment filling first, then the whole study. Check the writes on both counters at each exit.
 
+For an [entry limit with segment totals](references/mixed-quotas.md), let only the overall threshold close admission. For [checks on repeated branch visits](references/multi-page-quotas.md), pair the reached page with its own exit marker.
+
 To close new sessions based on completed interviews, check the quota before the first question and configure Humanize `survey.entry_quota`. For a segment-specific screen after a qualifying answer, read after the screener and record at the qualifying exit. See the [completion quota recipe](references/completion-quotas.md) for a saved survey and three rehearsals.
 
 For shuffled rounds from disjoint story pools, use one allocator per pool. See the [interleaved rounds example](references/interleaved-rounds.md).

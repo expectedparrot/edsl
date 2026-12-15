@@ -343,6 +343,20 @@ existing attempts. Restore the inactive message via `completion_messages`
 using `InactiveMessageLibrary` and `InactiveMessage` from the action.
 The action counts matching completions, including enabled early exits.
 
+An entry limit can share a `PlaceInAll` group with `ForBranching`
+counters. When there are no explicit quota branches, the entry limit
+alone determines admission. The other counters have `record_only=true`
+and each records matching completions independently. A mandatory field
+written only at the finish can rule out matches on earlier exits. Check
+`nonmatching_endings` and `exit_records` for each counter.
+
+For a `NotEmpty` quota on a repeated scalar text or number field, each
+stationary branch visit gets a check after submission. A skipped visit
+cannot match. Zero is a response. The first match fixes the quota result,
+and an enabled quota exit records the response before stopping. Match
+`checks[].exit_question` with `exit_records[].exit_question` when multiple
+visits share one quota ID. Moving or ambiguous visits need review.
+
 For `EndCurrentSurvey` without a quota branch, a supported question condition
 triggers a check after its last required page. For example, if an East
 shopper selects delivery, read the East delivery counter before showing the

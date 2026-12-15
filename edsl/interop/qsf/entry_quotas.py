@@ -2,7 +2,7 @@
 
 from .logic import boolean_expression
 from .questions import make_name
-from .quotas import QuotaPlan
+from .quotas import QuotaPlan, _before_any_match
 from .skips import skip_statements
 from .treatment import initial_literals
 
@@ -20,7 +20,11 @@ def entry_quota_plan(compiler):
     plan = EntryQuotaPlan.prepare(compiler)
     if (
         not plan
-        or len(plan.definitions) != 1
+        or len(actions) != 1
+        or any(
+            "ActionElement" in data
+            for data in plan.definitions.values() if data["QuotaAction"] == "ForBranching"
+        )
         or actions[0].get("OverQuotaAction") not in (None, "Record")
         or actions[0].get("ActionElement", compiler.source.id) != compiler.source.id
     ):
@@ -73,9 +77,15 @@ def _literal_match(test, literals):
 
 class EntryQuotaPlan(QuotaPlan):
     action_type = "DontDisplaySurvey"
+    include_branch_counters = True
 
     def begin(self, compiler):
-        key, data = next(iter(self.definitions.items()))
+        key, data = next(
+            (k, d) for k, d in self.definitions.items() if d["QuotaAction"] == self.action_type
+        )
+        for other, plan in self.audit.items():
+            if other != key:
+                plan.update(action="ForBranching", record_only=True, exit_records=[])
         name = make_name("qsf_quota_entry", key, compiler.names)
         # The first read is the whole interview's entry decision. A missing
         # state observation stops here too, before any allocation or question.
@@ -105,10 +115,10 @@ class EntryQuotaPlan(QuotaPlan):
         """A shuffled stop must never depend on the order of sibling pages."""
         if ending.id in self.excluded:
             return True
-        definition, = self.definitions.values()
-        return bool(boolean_expression(
-            definition["Logic"], lambda test: _literal_match(test, literals),
-        ))
+        return all(
+            boolean_expression(data["Logic"], lambda test: _literal_match(test, literals))
+            for data in self.definitions.values()
+        )
 
     def at_exit(self, compiler, node, guard):
         if node.id not in self.excluded:
@@ -138,7 +148,6 @@ class EntryQuotaPlan(QuotaPlan):
         self._record(compiler, self.final, None, final=True)
 
     def _record(self, compiler, node, guard, *, final=False):
-        key, data = next(iter(self.definitions.items()))
         root = compiler.execution_flow
         literals = (
             _preceding_literals(root, node)
@@ -166,19 +175,28 @@ class EntryQuotaPlan(QuotaPlan):
                 return None
             return compiler.condition_test(test, flow_branch=True)
 
-        condition = boolean_expression(data["Logic"], matches)
-        if not condition:
-            compiler.report(key, "Quota", "unresolved entry quota completion condition")
-            return
-        if condition == "False" and not final:
-            return
-        name = make_name("qsf_quota_record", key, compiler.names)
-        if condition != "True":
-            guard = f"({guard}) or not ({condition})" if guard else f"not ({condition})"
-        self._gate(compiler, key, name, guard, record=True)
-        if final:
-            self.audit[key].update(question=name, condition=condition)
-        else:
-            self.audit[key]["exit_records"].append(
-                dict(flow_id=node.id, question=name, condition=condition)
-            )
+        # Validate this entire PlaceInAll group before emitting any write.
+        conditions = {}
+        for key, data in self.definitions.items():
+            if not final and _before_any_match(compiler, {key: data}, {node.id}):
+                self.audit[key].setdefault("nonmatching_endings", []).append(node.id)
+                continue
+            condition = boolean_expression(data["Logic"], matches)
+            if not condition:
+                compiler.report(key, "Quota", "unresolved entry quota completion condition")
+                return
+            if condition != "False" or final:
+                conditions[key] = condition
+
+        for key, condition in conditions.items():
+            name = make_name("qsf_quota_record", key, compiler.names)
+            skip = guard
+            if condition != "True":
+                skip = f"({guard}) or not ({condition})" if guard else f"not ({condition})"
+            self._gate(compiler, key, name, skip, record=True)
+            if final:
+                self.audit[key].update(question=name, condition=condition)
+            else:
+                self.audit[key]["exit_records"].append(
+                    dict(flow_id=node.id, question=name, condition=condition)
+                )

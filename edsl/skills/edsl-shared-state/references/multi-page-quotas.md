@@ -65,3 +65,10 @@ a QSF, inspect `data.completion_quotas[].checks` and use the exit marker
 for the page that matched. A jump in `data.deferred_jumps` runs after
 the quota check for another question on that page. Rehearse the case
 where both the quota and the jump would end the page.
+
+If the same scalar question appears on separate branches, use one
+counter and a distinct check per visit. Guard each check with the route
+and the presence of that visit’s answer. Include zero for a numerical
+response. Test a skipped route and a full quota on each path. When the
+exit counts, match the write to its own `exit_question` in the import
+report. The source quota ID alone can refer to several stops.

@@ -164,3 +164,81 @@ def test_displayed_question_only_counts_after_its_page():
         run(result.survey, [("2", "Man", "")])[0].answer[plan["question"]] == "counted"
     )
     assert not run(result.survey, [("3", "Man", "")])[0].answer.get("gender")
+
+
+def mixed_entry_source():
+    from copy import deepcopy
+
+    data = source(limit=2)
+    group, entry = data["SurveyElements"][-2:]
+    passive = deepcopy(entry)
+    passive["PrimaryAttribute"] = passive["Payload"]["ID"] = "QO_B"
+    passive["Payload"].update(QuotaAction="ForBranching", Occurrences=1)
+    passive["Payload"]["ActionInfo"]["0"]["0"]["ActionType"] = "ForBranching"
+    group["Payload"]["Quotas"].insert(0, "QO_B")
+    data["SurveyElements"].insert(-1, passive)
+    return data
+
+
+def test_only_entry_counter_closes_the_survey(tmp_path):
+    report = import_qsf(mixed_entry_source(), allocation_scope="mixed_entry")
+    assert not report.diagnostics
+    passive, entry = report.quotas
+    assert passive["record_only"] and passive["checks"] == []
+    gate = entry["checks"][0]["question"]
+    assert report.humanize_schema["survey"]["entry_quota"]["question"] == gate
+    path = tmp_path / "mixed.ep"
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    validate_humanize_schema(survey, report.humanize_schema)
+
+    def visit(rid, gender):
+        return run(survey, [(rid, gender, "")])[0].answer
+
+    first = visit("a", "Woman")
+    assert first[passive["question"]] == first[entry["question"]] == "counted"
+    other = visit("b", "Man")
+    assert other["end"] == "ok" and not other.get(passive["question"])
+    assert visit("c", "Woman")[entry["question"]] == "counted"
+    assert visit("d", "Man")[gate] == "met"
+
+
+@pytest.mark.parametrize("fault", ["two_gates", "unknown_condition", "invalid_action"])
+def test_incomplete_entry_group_has_no_final_writes(fault):
+    data = mixed_entry_source()
+    passive = data["SurveyElements"][-2]["Payload"]
+    if fault == "two_gates":
+        passive["QuotaAction"] = "DontDisplaySurvey"
+        passive["ActionInfo"]["0"]["0"]["ActionType"] = "DontDisplaySurvey"
+    elif fault == "invalid_action":
+        passive["OverQuotaAction"] = "Delete"
+    else:
+        passive["Logic"]["0"]["0"]["Operator"] = "Unknown"
+    report = import_qsf(data, allocation_scope="broken")
+    assert any(d.feature == "Quota" for d in report.diagnostics)
+    assert not report.survey._state_before_writes
+
+
+@pytest.mark.parametrize("join", ["And", "Or"])
+def test_early_stop_requires_a_mandatory_late_input(join):
+    data = mixed_entry_source()
+    steps = next(e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    stop = dict(Type="EndSurvey", FlowID="FL_stop", EndingType="Advanced",
+                Options={"SurveyTermination": "DefaultMessage"})
+    steps.insert(1, branch("QIDgender", 1, [stop], "FL_leave"))
+    steps.append(dict(Type="EmbeddedData", FlowID="FL_completed", EmbeddedData=[
+        dict(Type="Custom", Field="completed", Value="yes", VariableType="String"),
+    ]))
+    for item in data["SurveyElements"][-2:]:
+        item["Payload"]["Logic"]["0"]["1"] = dict(
+            Type="Expression", LogicType="EmbeddedField", LeftOperand="completed",
+            RightOperand="yes", Operator="EqualTo", Conjunction=join,
+        )
+    report = import_qsf(data, allocation_scope="late")
+    if join == "And":
+        assert not any(d.feature == "Quota" for d in report.diagnostics)
+        for plan in report.quotas:
+            assert plan["nonmatching_endings"] == ["FL_stop"]
+            assert not plan["exit_records"]
+    else:
+        assert all(not p.get("nonmatching_endings") for p in report.quotas)

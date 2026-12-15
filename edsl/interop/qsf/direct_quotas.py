@@ -9,7 +9,7 @@ from .logic import boolean_expression
 from .questions import make_name
 from .quotas import QuotaPlan, _endings
 from .randomization import uses_source_order
-from .skips import skip_statements
+from .skips import entry_comparison, skip_statements
 from .treatment import initial_literals, recipient_inputs
 
 
@@ -334,6 +334,58 @@ class DirectQuotaPlan(QuotaPlan):
                     pages[qid] = ends[name]
         return pages
 
+    def _visit_points(self, compiler, data):
+        """Check an answered scalar on each ordered visit to its source block."""
+        term = boolean_expression(data["Logic"], lambda t: t, lambda *_: None)
+        if not term or term.get("Type") != "Expression" or term.get("LogicType") != "Question":
+            return {}
+        qid = term.get("QuestionID")
+        if not isinstance(qid, str):
+            return {}
+        raw = compiler.raw.get(qid, {})
+        if (
+            term.get("Operator") != "NotEmpty" or term.get("RightOperand") not in (None, "")
+            or raw.get("QuestionType") != "TE" or raw.get("Selector") not in ("SL", "ML", "ESTB")
+            or not compiler.valid_entry_locator(term, qid, f"q://{qid}/ChoiceTextEntryValue")
+            or raw.get("DisplayLogic") or raw.get("InPageDisplayLogic")
+        ):
+            return {}
+        # Traverse ordered branches only. A moving section needs its own
+        # placement proof before the quota steps may be inserted.
+        fixed = set()
+        pending = [compiler.execution_flow]
+        while pending:
+            node = pending.pop()
+            if node.type in ("root", "group", "branch"):
+                pending.extend(node.children)
+            elif node.type in ("block", "standard"):
+                fixed.add(node.id)
+        ends = {
+            compiler.items[i].question_name: end
+            for _, start, end in compiler.pages for i in range(start, end)
+        }
+        points = {}
+        for block, fid, _, rows, issues, _ in compiler.occurrences:
+            if qid not in rows:
+                continue
+            items = rows[qid][1]
+            if (
+                fid not in fixed or qid in issues or len(items) != 1
+                or not uses_source_order(block)
+                or any(skip_statements(e) for e in block.elements)
+            ):
+                return {}
+            name = items[0].question_name
+            end = ends.get(name)
+            expr = entry_comparison(items[0], term)
+            if not expr or not end or end in points:
+                return {}
+            for target, skip in compiler.rules:
+                if target == name:
+                    expr = f"not ({skip}) and ({expr})"
+            points[end] = [(term, expr)]
+        return points if 1 < len(points) == compiler.question_placements[qid] else {}
+
     def _moving_entry(self, compiler, data):
         """Keep a lone entry check in the same moving section as its page.
 
@@ -646,6 +698,8 @@ class DirectQuotaPlan(QuotaPlan):
             options = data.get("EndSurveyOptions")
             if not point and key in automatic and isinstance(options, dict) and options.get("CountQuotas") == "No":
                 alternatives = self._choice_points(compiler, data, pages)
+            if not point and not alternatives and key in automatic:
+                alternatives = self._visit_points(compiler, data)
             if not point and not alternatives:
                 compiler.report(
                     key, "Quota", "no single safe checkpoint for the quota condition"
@@ -775,9 +829,15 @@ class DirectQuotaPlan(QuotaPlan):
         full = " or ".join(f"({checks[key]} == 'met')" for key in stops)
         skip = f"not ({full})"
         node = self._exit(compiler, stops[0], options)
-        if options.get("CountQuotas") != "No":
+        counts = options.get("CountQuotas") != "No"
+        if counts:
             self._record(compiler, checks, skip, node.id)
         compiler.end_survey(node, skip, False)
+        if counts and any(k in stops for k, _ in self.choice_stages):
+            # Several checkpoints can lead to the same source quota ID.
+            # Identify the exact exit associated with each record operation.
+            for key in checks:
+                self.audit[key]["exit_records"][-1]["exit_question"] = compiler.flow_endings[-1]["question"]
         for key in stops:
             plan = self.audit[key]
             marker = compiler.flow_endings[-1]["question"]

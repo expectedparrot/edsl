@@ -613,7 +613,8 @@ def import_qsf_command(
             )
         if any(p.get("moving_check") for p in report.quotas):
             summary["moving_quota_guide"] = _guide_command("moving-quotas")
-        if {"ForBranching", "EndCurrentSurvey"} <= {p.get("action") for p in report.quotas}:
+        actions = {p.get("action") for p in report.quotas}
+        if "ForBranching" in actions and actions.intersection({"EndCurrentSurvey", "DontDisplaySurvey"}):
             summary["mixed_quota_guide"] = (
                 "ep skills show edsl-shared-state --reference references/mixed-quotas.md"
             )

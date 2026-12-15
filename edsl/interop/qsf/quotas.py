@@ -74,7 +74,7 @@ def _definitions(elements, action_type, *, include_branch_counters=False):
         ):
             return None
         action = data.get("ActionInfo")
-        if action_type == "DontDisplaySurvey" and action:
+        if action_name == "DontDisplaySurvey" and action:
             if not isinstance(action, dict) or not isinstance(action.get("0"), dict):
                 return None
             info = action["0"].get("0")
@@ -203,7 +203,16 @@ def _before_any_match(compiler, counters, early):
             return "later"
         return None
 
-    return all(boolean_expression(data["Logic"], later) for data in counters.values())
+    # A mandatory late field rules out an entire conjunction, even when
+    # some questions in it were already answered. Every alternative in a
+    # disjunction needs its own proof. Unknown tests supply no evidence.
+    def combine(op, values):
+        return any(values) if op == "and" else all(values)
+
+    return all(
+        boolean_expression(data["Logic"], lambda term: bool(later(term)), combine)
+        for data in counters.values()
+    )
 
 
 @dataclass
