@@ -68,7 +68,7 @@ from .sliders import (
 )
 from .piping import (
     SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, RankedChoices, choice_field_values,
-    static_choice, write_in_sources, matrix_sources, rank_sources,
+    static_choice, write_in_sources, checkbox_sources, matrix_sources, rank_sources,
     pipe_answer_sums, pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
     text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
 )
@@ -7452,6 +7452,10 @@ class _Compiler:
         current_page = 1
         page_answers = set()
         page_text_answers = {}
+        # An unknown enclosing branch or draw can still contain an intact
+        # sequence of pages. These answers belong only to this block visit.
+        local_page_pipes = {}
+        local_prior_pipes = {}
         # A permutation changes the visit order within this block. Only a
         # later block can rely on the submitted answers from the whole draw.
         shuffled_answers = {}
@@ -7576,6 +7580,7 @@ class _Compiler:
             plain_node and intact_layout and draw is None and not self.scripted
             and all(map(terminal_exits, block.elements))
         )
+        local_piping = local_reactions and not known_placement and row_block is None
 
         local_messages = {}
         entry_visits = {}
@@ -7878,6 +7883,8 @@ class _Compiler:
                 followup_page.clear()
                 text_answers.update(page_text_answers)
                 page_text_answers.clear()
+                local_prior_pipes.update(local_page_pipes)
+                local_page_pipes.clear()
             if element.kind != "question":
                 source_reachable = False
                 track_arm = False
@@ -8070,7 +8077,8 @@ class _Compiler:
                 if raw.get("QuestionType") in {"Timing", "Meta"}
                 else self.question(
                     q, raw, flow_id=node.id, drawn_prompt=prompts.get(qid),
-                    text_answers=submitted_answers, row_conditions=row_conditions,
+                    text_answers=(submitted_answers | local_prior_pipes if local_prior_pipes else submitted_answers),
+                    row_conditions=row_conditions,
                     score_inputs={
                         key: answer for key, answer in self.earlier_answers.items()
                         if key in rows and key not in page_answers
@@ -8140,7 +8148,7 @@ class _Compiler:
                 placements > 1 and placements == self.block_placements[block.id]
             )
             if (
-                (fixed_within_block or collect_permutation)
+                (fixed_within_block or collect_permutation or local_piping)
                 and unique_for_visit and not display_unknown and items and not slider_conditions
             ):
                 fields = {}
@@ -8248,6 +8256,12 @@ class _Compiler:
                 ):
                     fields.update(write_in_sources(q, items[0], raw))
                 if (
+                    raw.get("QuestionType") == "MC" and len(items) == 1
+                    and items[0].question_type in ("checkbox", "checkbox_with_other")
+                    and not subset and not carry and not pins
+                ):
+                    fields.update(checkbox_sources(q, items[0], raw, fields))
+                if (
                     (entry_order_known or full_shuffle)
                     and not page_test and raw.get("QuestionType") == "TE"
                 ):
@@ -8257,7 +8271,9 @@ class _Compiler:
                                 exclude_when(current_guard, prior_exit)
                                 if prior_exit else current_guard
                             )
-                if collect_permutation:
+                if local_piping:
+                    local_page_pipes.update(fields)
+                elif collect_permutation:
                     shuffled_answers.update(fields)
                 else:
                     page_text_answers.update(fields)

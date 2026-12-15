@@ -231,6 +231,40 @@ class SelectedWriteIn:
         )
 
 
+@dataclass(frozen=True)
+class CheckboxSelection:
+    name: str
+    options: tuple[str, ...]
+    labels: tuple[str, ...]
+
+    def expression(self, use_text):
+        return _answer_filter(self.name, "selected_choices", self.options, self.labels, use_text)
+
+
+def checkbox_sources(question, item, raw, entries):
+    """Only publish a fixed list of literal labels in the respondent's display order."""
+    options = item.question_options
+    order = raw.get("Randomization") or {}
+    if (
+        not isinstance(options, list) or len(options) != len(question.choices)
+        or any(not isinstance(opt, str) or re.search(r"[{}<>]", opt) for opt in options)
+        or any(getattr(item, key, None) for key in ("use_code", "option_content", "option_labels", "option_sample_size"))
+        or any(raw.get(k) for k in ("DynamicChoices", "ChoiceRandomization", "ChoiceDisplayLogic"))
+        or not isinstance(order, dict) or order.get("Type") not in (None, "None")
+    ):
+        return {}
+    labels = tuple(source.label for source in entries.values() if isinstance(source, WriteInText))
+    if item.question_type == "checkbox_with_other":
+        modes = getattr(item, "write_in_options", None) or {item.other_option_text}
+        if set(labels) != set(modes):
+            return {}
+    selected = CheckboxSelection(item.question_name, tuple(options), labels)
+    return {
+        (question.id, "ChoiceGroup/" + locator, None): selected
+        for locator in ("SelectedChoices", "SelectedChoicesTextEntry")
+    }
+
+
 def write_in_sources(question, item, raw):
     """Bind source IDs only when each written answer identifies one label."""
     from .choices import flagged
@@ -250,7 +284,7 @@ def write_in_sources(question, item, raw):
         )
     }
     # Group-level pipes need an unambiguous mapping for every write-in.
-    # Keep checkbox list ordering and separators under review.
+    # Checkbox lists use checkbox_sources to enforce fixed display order.
     if item.question_type == "multiple_choice_with_other" and sources:
         entries = getattr(item, "write_in_options", None) or {item.other_option_text}
         labels = tuple(source.label for source in sources.values())
@@ -432,7 +466,7 @@ def pipe_text(text, answers, *, prompt=False):
             if not prompt and not isinstance(name, MatrixAnswer):
                 return match[0]
             return "{{ " + name.expression() + " | verbatim }}"
-        if isinstance(name, SelectedWriteIn):
+        if isinstance(name, (SelectedWriteIn, CheckboxSelection)):
             if not prompt:
                 return match[0]
             expression = name.expression(match[2] == "ChoiceGroup/SelectedChoicesTextEntry")

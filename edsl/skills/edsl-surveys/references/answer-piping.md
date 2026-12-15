@@ -50,6 +50,15 @@ Use `selected_choice(["Other"], true)` for the entered value and
 Pass all write-in labels for a question with several named fields. Keep
 `verbatim` last so participant text containing braces stays literal.
 
+For a checkbox list with fixed labels, use
+`{{ stores.answer | selected_choices(["West", "East", "Other"], ["Other"], true) | verbatim }}`
+in a later question. The first list specifies display order, the second
+names write-ins and the last argument substitutes entered details.
+For `["Other: Hill Road", "West"]` this renders `West, Hill Road`.
+Set the last argument to `false` to show `West, Other`. Use a separate
+page after the checkbox. Test the empty list and a reversed click order
+with `ep surveys check-prompts`.
+
 For a QSF import, `SelectedChoicesForAnswer/8` refers to the source column
 ID 8. Check the column label and row order after reopening. The filter
 lists matching rows in the order supplied, independent of the order in

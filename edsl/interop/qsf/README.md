@@ -459,6 +459,18 @@ even when their text is identical. Use `report.checkboxes[name].encode(answer)`
 to recover the selected Qualtrics choice IDs and a mapping from IDs to text.
 Selecting an exclusive option still clears all other choices.
 
+For fixed checkbox labels, a later prompt can use
+`ChoiceGroup/SelectedChoices` for the labels or `SelectedChoicesTextEntry`
+to substitute details. The importer uses a comma and space between values
+and the order of the displayed choices. Review shuffled lists, image keys
+and dynamic labels. Verify exact punctuation against a live export when it
+matters to the study.
+
+If an unresolved flow encloses an intact block, an explicit page break
+still lets the next page use the current visit's answers. The enclosing
+flow remains under review. This local binding cannot supply other blocks
+or establish a routing condition.
+
 For Constant Sum text boxes (`CS` with `TX` and validation type `None`),
 the importer creates one numerical answer per source choice. `VR` stacks
 the inputs, `HR` lays them out horizontally and `VRTL` shows a running

@@ -641,7 +641,7 @@ def test_selected_choice_with_write_in_uses_the_requested_part_after_reload(tmp_
 
 
 @pytest.mark.parametrize("multiple", [False, True])
-def test_selected_text_from_two_named_write_ins_is_single_choice_only(multiple):
+def test_selected_text_from_two_named_write_ins(multiple):
     data = recoded_choice()
     follow, source, _, _ = data["SurveyElements"]
     source["Payload"].pop("Randomization")
@@ -651,8 +651,11 @@ def test_selected_text_from_two_named_write_ins_is_single_choice_only(multiple):
         option["TextEntry"] = "true"
     follow["Payload"]["QuestionText"] = "Value [${q://QID1/ChoiceGroup/SelectedChoicesTextEntry}]"
     report = import_qsf(data)
-    assert any(d.feature == "PipedText" for d in report.diagnostics) == multiple
-    if not multiple:
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    if multiple:
+        context = {"consent": {"answer": ["Non: elsewhere", "Oui: here: {{ x }}"]}, "x": "wrong"}
+        assert report.survey["feedback"].render(context).question_text == "Value [here: {{ x }}, elsewhere]"
+    else:
         for label in ["Oui", "Non"]:
             context = {"consent": {"answer": label + ": text"}}
             assert report.survey["feedback"].render(context).question_text == "Value [text]"
@@ -889,3 +892,57 @@ def test_uncertain_message_visibility_needs_review(fragment):
     report = import_qsf(data)
     assert any(d.feature == "Visibility" for d in report.diagnostics)
     assert "feedback" not in report.survey.question_names
+
+
+@pytest.mark.parametrize("same_page", [False, True])
+def test_unknown_enclosing_branch_keeps_only_submitted_local_pipes(same_page):
+    from tests.surveys.test_qsf_native_randomization import instrument as blocks
+
+    data = blocks([["entry", "follow"], ["outside"]])
+    entry, follow, outside, bank, flow = data["SurveyElements"]
+    follow["Payload"]["QuestionText"] = outside["Payload"]["QuestionText"] = (
+        "Recall [${q://QIDentry/ChoiceTextEntryValue}]"
+    )
+    if not same_page:
+        bank["Payload"][0]["BlockElements"].insert(1, {"Type": "Page Break"})
+    steps = flow["Payload"]["Flow"]
+    first = steps[0]
+    steps[0] = {
+        "Type": "Branch", "FlowID": "FL_unknown", "BranchLogic": {"Type": "unknown"},
+        "Flow": [first, dict(first, FlowID="FL_again")],
+    }
+    report = import_qsf(data)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert "${q://" in survey["outside"].question_text
+    for suffix in ("", "_2"):
+        q = survey["follow" + suffix]
+        if same_page:
+            assert "${q://" in q.question_text
+        else:
+            context = {"entry": {"answer": "one"}, "entry_2": {"answer": "two"}}
+            assert q.render(context).question_text == ("Recall [two]" if suffix else "Recall [one]")
+
+
+@pytest.mark.parametrize("shuffle", [False, True])
+def test_checkbox_pipe_requires_fixed_display_order(shuffle):
+    from edsl.cli_commands.surveys import _answer_piping_guidance
+
+    data = recoded_choice()
+    follow, source, _, _ = data["SurveyElements"]
+    source["Payload"]["Selector"] = "MAVR"
+    if not shuffle:
+        source["Payload"].pop("Randomization")
+    follow["Payload"]["QuestionText"] = "Picked [${q://QID1/ChoiceGroup/SelectedChoices}]"
+    report = import_qsf(data)
+    if shuffle:
+        assert any(d.feature == "PipedText" for d in report.diagnostics)
+        return
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert _answer_piping_guidance(survey)["answer_piping_questions"] == ["feedback"]
+    for answer, expected in [
+        (["Non", "Oui"], "Oui, Non"), (["Non"], "Non"), ([], ""), (None, ""),
+        (["Oui", "Oui"], ""), (["Unknown"], ""), (["Non: unlisted"], ""),
+    ]:
+        values = {"consent": {"answer": answer}} if answer is not None else {}
+        assert survey["feedback"].render(values).question_text == f"Picked [{expected}]"

@@ -34,6 +34,23 @@ def selected_choice(answer, write_ins, use_text=False):
     return answer
 
 
+def selected_choices(answer, options, write_ins=(), use_text=False):
+    """Recall checkbox values in a fixed displayed order, independent of click order."""
+    if not isinstance(answer, list) or not isinstance(options, (list, tuple)):
+        return ""
+    if not isinstance(write_ins, (list, tuple)) or not all(isinstance(x, str) for x in options):
+        return ""
+    selected = {}
+    for value in answer:
+        if not isinstance(value, str):
+            return ""
+        label = value if value in options else selected_choice(value, write_ins)
+        if label not in options or label in selected:
+            return ""
+        selected[label] = selected_choice(value, write_ins, True) if use_text and label != value else label
+    return ", ".join(selected[key] for key in options if key in selected)
+
+
 def ranked_card_labels(values, write_ins, use_text=False):
     """Keep rank order while routing on card identities or piping entered details."""
     if not isinstance(values, list) or not isinstance(write_ins, (list, tuple)):
@@ -146,6 +163,7 @@ _TEXT_FILTERS = {
     "verbatim": verbatim,
     "write_in_text": write_in_text,
     "selected_choice": selected_choice,
+    "selected_choices": selected_choices,
     "single_ranked_choice": single_ranked_choice,
     "ranked_card_labels": ranked_card_labels,
     "ranked_selection": ranked_selection,
