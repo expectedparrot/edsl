@@ -290,6 +290,14 @@ def import_qsf_command(
             a["source"]: a["scenario_field"] for a in report.assignments
             if a.get("kind") == "location_input"
         },
+        "recipient_inputs": {
+            key: name for a in report.assignments
+            if a.get("kind") == "recipient_scenario_input"
+            for key, name in a["fields"].items()
+        },
+        "recipient_remainders": [
+            a for a in report.assignments if a.get("kind") == "recipient_remainder_write"
+        ],
         "numeric_recipient_inputs": {
             key: name for a in report.assignments
             if a.get("kind") == "numeric_recipient_input"
@@ -437,6 +445,10 @@ def import_qsf_command(
             for plan in report.quotas
         ]
         summary["quota_guide"] = QUOTA_GUIDE
+        if summary["recipient_inputs"]:
+            summary["recipient_quota_guide"] = (
+                "ep skills show edsl-shared-state --reference references/recipient-quotas.md"
+            )
         if any(p.get("moving_check") for p in report.quotas):
             summary["moving_quota_guide"] = _guide_command("moving-quotas")
         if {"ForBranching", "EndCurrentSurvey"} <= {p.get("action") for p in report.quotas}:

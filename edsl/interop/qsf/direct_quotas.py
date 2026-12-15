@@ -1,5 +1,6 @@
 """Lower automatic quota exits to page checks, completion writes and native stops."""
 
+import re
 from collections import defaultdict
 from types import SimpleNamespace
 
@@ -8,7 +9,7 @@ from .questions import make_name
 from .quotas import QuotaPlan, _endings
 from .randomization import uses_source_order
 from .skips import skip_statements
-from .treatment import initial_literals
+from .treatment import initial_literals, recipient_inputs
 
 
 def _inactive(logic, placements):
@@ -61,9 +62,21 @@ class DirectQuotaPlan(QuotaPlan):
         """An unconditional literal becomes available where its reader executes."""
         points = {}
         guarded = {name for name, _ in compiler.rules}
+        # A declaration may contain several columns on one hidden page.
+        # Insert the check after the whole page, never between siblings.
+        boundaries = {i: b + 1 for a, b in compiler.field_windows for i in range(a, b + 1)}
         prior_exits = defaultdict(list)
         compiled = {step["flow_id"] for step in compiler.flow_endings}
         for node in compiler.execution_flow.children:
+            for key in recipient_inputs(node):
+                if (
+                    key in compiler.recipient_fields
+                    and compiler.writer_spellings[key.casefold()] == 1
+                    and key in compiler.fields
+                ):
+                    name, _ = compiler.fields[key]
+                    if name not in guarded and positions.get(name) in boundaries:
+                        points[key] = boundaries[positions[name]], ()
             # A screening branch may set a different disposition just
             # before an excluded stop. That value cannot reach the main path.
             if node.type == "branch" and len(node.children) == 2:
@@ -71,12 +84,15 @@ class DirectQuotaPlan(QuotaPlan):
                 if stop.type == "end_survey" and stop.id in self.excluded and stop.id in compiled:
                     for key, value in (initial_literals(write) or {}).items():
                         prior_exits[key].append(value)
-            for key in initial_literals(node) or {}:
+            literals = initial_literals(node) or {}
+            if node.id in compiler.remainder_writes:
+                literals = compiler.remainder_writes[node.id][0]
+            for key in literals:
                 if compiler.writers[key] != 1 + len(prior_exits[key]) or key not in compiler.fields:
                     continue
                 name, _ = compiler.fields[key]
                 if name in positions and name not in guarded:
-                    points[key] = positions[name] + 1, tuple(prior_exits[key])
+                    points[key] = boundaries.get(positions[name], positions[name] + 1), tuple(prior_exits[key])
         return points
 
     def _allocation_points(self, compiler, positions):
@@ -177,6 +193,13 @@ class DirectQuotaPlan(QuotaPlan):
             kind = term.get("LogicType")
             if kind == "EmbeddedField":
                 key = term.get("LeftOperand")
+                if (
+                    isinstance(key, str) and key in field_points
+                    and key in compiler.recipient_fields and term.get("Operator") == "NotEmpty"
+                ):
+                    boundary, _ = field_points[key]
+                    expr = compiler.condition_test(term, flow_branch=True)
+                    return (boundary, boundary, expr) if expr else None
                 if (
                     not isinstance(key, str)
                     or term.get("Operator") != "EqualTo"
@@ -371,6 +394,44 @@ class DirectQuotaPlan(QuotaPlan):
         ):
             return node
 
+    def _disjoint_numeric_skip(self, stage, qid, rule):
+        """Prove that a numeric jump misses every quota interval at this page."""
+        locator = f"q://{qid}/ChoiceTextEntryValue"
+        value = rule.get("Value", rule.get("RightOperand"))
+        action = rule.get("Condition")
+        if (
+            rule.get("ChoiceLocator") != locator
+            or action not in ("LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual")
+            or not isinstance(value, str) or not re.fullmatch(r"-?[0-9]{1,12}", value)
+        ):
+            return False
+
+        def impossible(term):
+            bound = term.get("RightOperand")
+            op = term.get("Operator")
+            if (
+                term.get("LogicType") != "Question" or term.get("QuestionID") != qid
+                or term.get("ChoiceLocator") != locator
+                or not isinstance(bound, str) or not re.fullmatch(r"-?[0-9]{1,12}", bound)
+            ):
+                return False
+            if action.startswith("Less") and op in ("GreaterThan", "GreaterThanOrEqual"):
+                gap = int(bound) - int(value)
+            elif action.startswith("Greater") and op in ("LessThan", "LessThanOrEqual"):
+                gap = int(value) - int(bound)
+            else:
+                return False
+            return gap > 0 or (gap == 0 and not (action.endswith("Equal") and op.endswith("Equal")))
+
+        # An impossible conjunct rules out a match. Every disjunct must fail.
+        def combine(op, parts):
+            return any(parts) if op == "and" else all(parts)
+
+        return all(
+            boolean_expression(self.definitions[key]["Logic"], impossible, combine)
+            for key in stage
+        )
+
     def _disjoint_skip(self, stage, element, rule, item):
         """An opposite single-choice exit cannot hide a qualifying answer."""
         locator = rule.get("ChoiceLocator")
@@ -462,6 +523,10 @@ class DirectQuotaPlan(QuotaPlan):
                         )
                         if any(
                             idx < end <= block_end
+                            and not (
+                                end == page_end and item.question_type == "numerical"
+                                and self._disjoint_numeric_skip(stage, element.question_id, rule)
+                            )
                             and not self._skipped_selections(
                                 stage, rows, positions, page_end, end
                             )

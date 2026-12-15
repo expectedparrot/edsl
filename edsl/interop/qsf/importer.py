@@ -154,6 +154,7 @@ from .treatment import (
     literal_field_row,
     writer_counts,
     recipient_inputs,
+    recipient_remainders,
     numeric_recipient_inputs,
     supported_field_metadata,
 )
@@ -3677,6 +3678,21 @@ class _Compiler:
                     else "randomize"
                 )
         routing = self.routing_fields(root) if self.literal_writes else set()
+        self.remainder_writes = {}
+        if self.literal_writes:
+            declared = set()
+            for node in root_children:
+                declared.update(recipient_inputs(node))
+                parsed = recipient_remainders(node)
+                if not parsed or not self.supports_positioned_literal(node):
+                    continue
+                _, calculations = parsed
+                sources = {source for source, _, _ in calculations.values()}
+                if sources <= declared and all(
+                    self.writer_spellings[k.casefold()] == 1 for k in sources | calculations.keys()
+                ):
+                    self.remainder_writes[node.id] = parsed
+                    routing.update(sources)
         prompts = set()
         if self.literal_writes:
             # A contact-list column can be used without a Flow declaration.
@@ -3938,6 +3954,8 @@ class _Compiler:
                 if not remaining:
                     continue
                 child = replace(child, raw={**child.raw, "EmbeddedData": remaining})
+            if child.id in self.remainder_writes and self.bind_remainders(child):
+                continue
             values = defaults.get(index) or (
                 initial_literals(child, writers) if self.literal_writes else None
             )
@@ -4472,6 +4490,27 @@ class _Compiler:
             **{k: n for k, n in local.items() if k in self.stratified_fields},
         }
 
+    def bind_remainders(self, node):
+        """Compute from an earlier scenario reader, never from a pasted formula."""
+        literals, calculations = self.remainder_writes[node.id]
+        if any(self.writers[k] != 1 and k not in self.conditional_fields for k in literals):
+            return False
+        inputs, expressions = {}, {}
+        for key, (source, divisor, factor) in calculations.items():
+            if source not in self.recipient_fields or source not in self.fields:
+                return False
+            name = inputs[source] = self.fields[source][0]
+            value = f"({name}.answer | string)"
+            valid = f"{value}.isascii() and {value}.isdigit() and {value} | length <= 15"
+            expression = f"(({value} | int) % {divisor}) * {factor} if {valid} else ''"
+            expressions[key] = expression, set()
+        self.bind_positioned_literals(
+            node, {entry["Field"]: entry["Value"] for entry in node.raw["EmbeddedData"]},
+            calculations=expressions,
+        )
+        self.assignments[-1].update(kind="recipient_remainder_write", field_inputs=inputs)
+        return True
+
     def bind_routing_literals(self, node):
         """Keep a declaration atomic, including copies of earlier free-text answers."""
         values = initial_literals(node, branch=True)
@@ -4644,6 +4683,8 @@ class _Compiler:
                 counts.update(scores.keys())
             prior.update(writes)
             values = mixed_defaults[index][1] if index in mixed_defaults else initial_literals(child)
+            if child.id in self.remainder_writes:
+                values = self.remainder_writes[child.id][0]
             if values and self.supports_positioned_literal(child):
                 counts.update(values.keys())
         root_counts = counts.copy()
@@ -5198,8 +5239,18 @@ class _Compiler:
             )
 
     def routing_fields(self, root):
-        """Find inputs used in branches and ordinary display tests on live questions."""
+        """Find live branch, display and quota dependencies."""
         fields = set()
+        # Quota definitions can survive a deleted field. Only pull declared
+        # inputs into the survey on their account, never infer a contact key.
+        if self.quotas:
+            fields.update(
+                k for data in self.quotas.definitions.values()
+                for group in data["Logic"].values() if isinstance(group, dict)
+                for term in group.values()
+                if isinstance(term, dict) and term.get("LogicType") == "EmbeddedField"
+                and isinstance(k := term.get("LeftOperand"), str) and k in self.writers
+            )
         conditions = []
         for qid, count in self.question_placements.items():
             raw = self.raw.get(qid, {})

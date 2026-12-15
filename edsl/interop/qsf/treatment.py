@@ -282,6 +282,35 @@ def initial_literals(
     return row
 
 
+def recipient_remainders(node):
+    """Recognize integer remainder buckets alongside ordinary literal writes."""
+    if node.type != "embedded_data":
+        return None
+    entries = node.raw.get("EmbeddedData")
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        return None
+    calculations, checked = {}, []
+    for entry in entries:
+        value = entry.get("Value")
+        if not isinstance(value, str) or not isinstance(entry.get("Field"), str):
+            return None
+        match = re.fullmatch(
+            r"\$e\{\s*\(\s*\$\{e://Field/(\w+)\}\s*%\s*([1-9]\d{0,8})\s*\)"
+            r"\s*\*\s*([1-9]\d{0,4})\s*\}", value, re.ASCII,
+        )
+        if match:
+            calculations[entry["Field"]] = (match[1], int(match[2]), int(match[3]))
+            # Validate the declaration metadata with the ordinary literal parser.
+            entry = dict(entry, Value="0")
+        checked.append(entry)
+    if not calculations:
+        return None
+    literals = initial_literals(replace(node, raw=dict(node.raw, EmbeddedData=checked)))
+    if not literals or any(source in literals for source, _, _ in calculations.values()):
+        return None
+    return {k: v for k, v in literals.items() if k not in calculations}, calculations
+
+
 def recipient_label(key):
     """A scenario key read by subscript, including labels such as 'Goal 1'."""
     first, *rest = key.split(" ")

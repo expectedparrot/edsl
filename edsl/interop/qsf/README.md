@@ -150,6 +150,21 @@ Save and reuse the imported survey, backend and scope across respondents.
 Provide a stable `agent.respondent_id` for local runs. Coopr supplies one
 and keeps deployments and previews separate.
 
+An automatic quota can use a declared recipient column, even when no
+other branch reads it. Supply the exact column name on each scenario.
+Inspect `recipient_inputs` and `completion_quotas[].checks[].after` in the
+import receipt. A segment match can be checked after the declared fields
+are read. A conjunction with a later completion flag waits for that flag.
+An age jump below 18 can bypass quota checks for ages 18 and up. If an
+age belongs to both the jump and the quota, the importer requests review.
+
+A literal completion flag can share a declaration with an integer bucket
+such as `$e{(${e://Field/code}%17)*3}`. The code must be an earlier,
+unique recipient input. Supply one to fifteen ASCII digits. Missing or
+malformed codes leave the bucket blank. The importer keeps leading zeros
+on the original column, computes the remainder separately and never runs
+the source formula as code.
+
 For example, a branch after an age question can end the survey when the
 respondent selected 18–24 and that segment is full. Each `QuotaMet` or
 `QuotaNotMet` check reads the current counter. A second check near the end

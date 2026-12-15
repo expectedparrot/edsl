@@ -538,6 +538,12 @@ write appears in `question`. After saving, `ep surveys show` lists
 `record_questions` by counter. Run the command in `data.quota_guide` to
 rehearse matching and nonmatching paths.
 
+For a panel survey, `data.recipient_inputs` maps declared scenario columns
+to their compute questions. Supply these columns even if the study uses
+them only in a quota. Inspect `data.recipient_remainders` for calculated
+fields that depend on integer panel codes. When present, follow
+`data.recipient_quota_guide` to build and rehearse a segment limit.
+
 After `ep surveys import-qsf`, inspect `data.in_page_sources`. Each key
 names a live follow-up and its value lists the questions that control it.
 For example, `{"detail":["screen"],"reason":["screen","detail"]}` describes

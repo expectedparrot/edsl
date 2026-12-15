@@ -26,6 +26,8 @@ For [screening without a saved response](../edsl-human-survey/references/discard
 
 For a quota check inside a shuffled section, use the [moving quota example](references/moving-quotas.md). Keep the read with its qualifying page. Guard the final write against a skipped read and test a blank answer before filling the quota.
 
+For eligibility supplied by a panel, [check the quota for a recipient segment](references/recipient-quotas.md). Rehearse an open segment, a full segment, a different segment and a missing column.
+
 To mix a study-wide stop with a segment-specific follow-up, use the [mixed quota example](references/mixed-quotas.md). Test the segment filling first, then the whole study. Check the writes on both counters at each exit.
 
 To close new sessions based on completed interviews, check the quota before the first question and configure Humanize `survey.entry_quota`. For a segment-specific screen after a qualifying answer, read after the screener and record at the qualifying exit. See the [completion quota recipe](references/completion-quotas.md) for a saved survey and three rehearsals.
