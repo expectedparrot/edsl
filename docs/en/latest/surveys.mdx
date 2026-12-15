@@ -323,6 +323,12 @@ a single text box and immediately copy it to that same field. Check the
 `site="001"` should skip the question and keep the leading zeros. A missing
 site should trigger the prompt and use the answer in later branches.
 
+For a US region or metro branch, inspect `report.location_maps`. Test the
+saved rules locally with `survey.by(Scenario({area["field"]: True}))` and
+again with `False`, using the map entry as `area`. A scenario column can
+control a skip rule even when no question mentions it. Inspect
+`survey.routing_scenario_fields` to list direct rule references.
+
 For a country branch, keep the [Humanize country field](/en/latest/humanize_schema) when publishing. To simulate the route in EDSL, use `Scenario({report.country_code_field: "FR"})` for France. Test the matching country, a different country and an empty string. An unknown country satisfies an explicit blank check and neither comparison with a named country. A branch can also read an embedded field that directly copies the country name or code. Inspect `report.country_branch_fields` for those fields and review exports of the original location text separately.
 
 When the flow visits the same block twice, a question on a later page of that block can display the answer from the current visit. For example, if a respondent enters **Monday** on the first visit and **Friday** on the second, the two follow-ups display **Monday** and **Friday** respectively. Leaving the second answer blank leaves the second follow-up blank.

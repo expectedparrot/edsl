@@ -889,6 +889,17 @@ the verification flag from a survey answer or a URL parameter.
 
 Verify the source prompts in archived blocks separately from live pages.
 
+## Check a location map
+
+Read `data.location_maps` from `ep surveys import-qsf`. Compare the original
+`RG|` and `MET|` keys against `regions` and `metro_codes`. A US match in
+either list is inside. Preserve the direction of `Is` or `IsNot` when
+checking a screen. For a local simulation supply a Boolean for each
+`field`, even if no prompt mentions the column. Run the same saved survey
+with both values. Check the message and termination as well as the next
+question. For browser deployment, run
+`ep skills show edsl-human-survey --reference references/location-maps.md`.
+
 ## Verify country screening
 
 When a branch reads a field assigned from `${loc://CountryName}` or
@@ -900,7 +911,7 @@ to `residence` exactly once. Supply the two-letter code in `country_code_field`
 for a simulation. Check any `EmbeddedData` findings for exports or other uses
 of the raw location value separately.
 
-If `report.country_code_field` is set, keep the Humanize schema and check the Coopr country provider before collecting responses. Replay the branch with the expected two-letter code, another code and a blank value in that scenario field. Check both the first page and resume. Unknown country data should never trigger a foreign-country exclusion by itself. Review region maps and untranslated names separately.
+If `report.country_code_field` is set, keep the Humanize schema and check the Coopr country provider before collecting responses. Replay the branch with the expected two-letter code, another code and a blank value in that scenario field. Check both the first page and resume. Unknown country data should never trigger a foreign-country exclusion by itself. Check untranslated names separately.
 
 ## Verify assignments across draws
 

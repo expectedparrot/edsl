@@ -1993,6 +1993,28 @@ class Survey(Base):
         return set.union(*[q.parameters for q in self.questions])
 
     @property
+    def routing_scenario_fields(self) -> set[str]:
+        """Scenario columns read directly by Jinja rules, including before the first prompt."""
+        from jinja2 import nodes
+        from ..utilities.jinja import make_environment
+
+        fields = set()
+        environment = None
+        for rule in self.rule_collection.non_default_rules:
+            if "scenario" not in rule.expression or "{{" not in rule.expression:
+                continue
+            if environment is None:
+                environment = make_environment()
+            tree = environment.parse(rule.expression)
+            for ref in tree.find_all((nodes.Getattr, nodes.Getitem)):
+                if isinstance(ref.node, nodes.Name) and ref.node.name == "scenario":
+                    if isinstance(ref, nodes.Getattr):
+                        fields.add(ref.attr)
+                    elif isinstance(ref.arg, nodes.Const) and isinstance(ref.arg.value, str):
+                        fields.add(ref.arg.value)
+        return fields
+
+    @property
     def parameters_by_question(self) -> dict[str, set]:
         """Return a dictionary of parameters by question in the survey.
         >>> from edsl import QuestionFreeText

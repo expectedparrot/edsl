@@ -176,6 +176,8 @@ def import_qsf_command(
     Check data.service_inputs for branch values required from a trusted provider.
     Supply nonblank text in scenario_fields. The importer sends no requests.
     Check data.contact_inputs for undeclared fields that need scenario columns.
+    Review data.location_maps for US region and metro selections. Supply Boolean
+    membership in each field for simulations. Humanize requires a trusted provider.
     Inspect data.location_inputs for text the study must supply per respondent.
     For panel lookups, data.panel_lookups lists the external verification
     flag, declaration_placement and recipient columns for each lookup.
@@ -332,6 +334,7 @@ def import_qsf_command(
         },
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,
+        "location_maps": report.location_maps,
         "start_date": report.start_date,
         "country_branch_fields": report.country_branch_fields,
         "redirects_to_review": [
@@ -732,6 +735,7 @@ def import_qsf_command(
         "carried_matrix_rows": summary["carried_matrix_rows"],
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,
+        "location_maps": report.location_maps,
         "start_date": report.start_date,
         "country_branch_fields": report.country_branch_fields,
     }

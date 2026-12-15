@@ -10,6 +10,8 @@ For an optional side-by-side table, [request missing cells once](references/tabl
 
 For [anonymous public links](references/anonymous-links.md), use `survey.anonymous_link_only`. Check both saved responses and exported metadata before fielding.
 
+For [US state and metro screening](references/location-maps.md), use `survey.location_maps` and verify the inside and outside routes on resume.
+
 For [weekday routing](references/start-date.md), set `survey.start_date` and an explicit IANA time zone. Test interviews starting on opposite sides of local midnight and a resume on the following day.
 
 To [restore an archived QSF timer](references/archived-timers.md), choose the new page explicitly. Restore the condition along with the controls, then test that a skipped page creates no timed visit.

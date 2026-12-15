@@ -128,3 +128,46 @@ def location_aliases(node, inputs, spellings, routing):
                 yield key, match[1]
             elif key in routing and value == "${loc://IPAddress}":
                 yield key, "IPAddress"
+
+
+def location_map_codes(test):
+    """Read a flat US selection. Reject unknown nodes instead of dropping areas."""
+    import json
+    from ...coop.location_map import US_REGIONS, metro_code
+
+    if (
+        test.get("Type") != "Expression" or test.get("LogicType") != "GeoIP"
+        or test.get("LeftOperand") != "LocationMap" or test.get("Operator") not in ("Is", "IsNot")
+        or test.keys() - {"Type", "LogicType", "LeftOperand", "Operator", "Description",
+                         "Location", "Conjunction", "Conjuction"}
+        or not isinstance(test.get("Location"), str)
+    ):
+        return None
+
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("Duplicate location keys")
+        return dict(pairs)
+
+    try:
+        tree = json.loads(test["Location"], object_pairs_hook=unique)
+    except (ValueError, RecursionError):
+        return None
+    for key in ("NorthAmerica", "US"):
+        if not isinstance(tree, dict) or tree.keys() != {key}:
+            return None
+        tree = tree[key]
+    if not isinstance(tree, dict) or not tree:
+        return None
+    regions, metros = [], []
+    for key, children in tree.items():
+        if children != {}:
+            return None
+        kind, _, code = key.partition("|")
+        if kind == "RG" and code in US_REGIONS:
+            regions.append(code)
+        elif kind == "MET" and metro_code(code):
+            metros.append(code)
+        else:
+            return None
+    return dict(country="US", regions=sorted(regions), metro_codes=sorted(metros))

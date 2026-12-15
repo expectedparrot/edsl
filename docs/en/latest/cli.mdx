@@ -714,6 +714,11 @@ and provide the matched scenario. A missing or non-Boolean result stops
 the survey. The `Authenticator` diagnostic remains, so `--strict` writes
 only the review report. See [panel inputs](/en/latest/surveys#use-verified-panel-data).
 
+For map screening, `data.location_maps` lists each Boolean scenario field
+with the selected US regions and metro codes. Rehearse both values with
+`ep skills show edsl-human-survey --reference references/location-maps.md`.
+Check the [provider settings](/en/latest/humanize_schema) before deployment.
+
 For country screening, `data.country_code_field` names the scenario column
 to supply in simulations. `data.country_branch_fields` identifies embedded
 fields that route on the country provider. Check the report for remaining

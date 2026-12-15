@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from typing import TYPE_CHECKING, Annotated, Any, Dict, Literal, Optional, Type, Union
 from uuid import UUID
 
+from edsl.coop.location_map import LocationMap
 from edsl.coop.response_quality import ResponseQualityField
 
 from pydantic import (
@@ -547,6 +548,7 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     response_quality_fields: list[ResponseQualityField] = Field(default_factory=list)
     start_date: Optional[StartDate] = None
     country_code_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    location_maps: list[LocationMap] = Field(default_factory=list)
     # Whole seconds since the server created the attempt, including time away.
     elapsed_seconds_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -557,6 +559,10 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
         ):
             raise ValueError("Country routing needs its own scenario field")
         reserved = {self.device_types_field, self.country_code_field, self.elapsed_seconds_field}
+        for area in self.location_maps:
+            if area.field in reserved:
+                raise ValueError("Each location map needs its own scenario field")
+            reserved.add(area.field)
         if self.start_date:
             if self.start_date.field in reserved:
                 raise ValueError("Start date needs its own scenario field")

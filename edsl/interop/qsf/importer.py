@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 
 from .country import (
     LOCATION_TEXT, country_alias_test, country_aliases, country_condition,
-    country_operand, location_aliases,
+    country_operand, location_aliases, location_map_codes,
 )
 from .response_quality import (
     quality_expression, quality_inputs, quality_key, quality_predicate, quality_sources,
@@ -578,6 +578,7 @@ class QSFImportResult:
 
     device_types_field: str | None = None
     country_code_field: str | None = None
+    location_maps: list[dict] = field(default_factory=list)
     country_branch_fields: dict[str, str] = field(default_factory=dict)
     response_quality_fields: list[str] = field(default_factory=list)
     elapsed_seconds_field: str | None = None
@@ -693,6 +694,8 @@ class QSFImportResult:
             schema.setdefault("survey", {})["response_quality_fields"] = self.response_quality_fields
         if self.country_code_field:
             schema.setdefault("survey", {})["country_code_field"] = self.country_code_field
+        if self.location_maps:
+            schema.setdefault("survey", {})["location_maps"] = copy.deepcopy(self.location_maps)
         if any(self.response_reminders.values()) or any(
             "row_text_questions" in v for v in self.matrix_settings.values()
         ):
@@ -940,6 +943,7 @@ class _Compiler:
         self.stimulus_fields = {}
         self.device_types_field = None
         self.country_code_field = None
+        self.location_maps = []
         self.country_aliases = {}
         self.location_columns = {}
         self.country_branch_fields = {}
@@ -1530,6 +1534,11 @@ class _Compiler:
                     source.update(qid=qid, export_tag=tag)
                     if self.block_placements[record["block_id"]] > 1:
                         source["placement"] = record["flow_id"]
+        # Probing a compound branch may reserve an input before another
+        # predicate fails. Only require location data for saved rules.
+        if self.location_maps:
+            used = survey.routing_scenario_fields
+            self.location_maps = [area for area in self.location_maps if area["field"] in used]
         self.attach_graphics()
         return QSFImportResult(
             self.source,
@@ -1558,6 +1567,7 @@ class _Compiler:
             browser_metadata=metadata,
             device_types_field=self.device_types_field,
             country_code_field=self.country_code_field,
+            location_maps=self.location_maps,
             country_branch_fields=self.country_branch_fields,
             response_quality_fields=list(self.quality_bindings),
             elapsed_seconds_field=self.elapsed_seconds_field,
@@ -2357,6 +2367,19 @@ class _Compiler:
         if flow_branch and test.get("LogicType") == "EmbeddedField":
             alias = country_alias_test(test, self.country_aliases)
         if flow_branch and (alias or test.get("LogicType") == "GeoIP"):
+            if area := location_map_codes(test):
+                for existing in self.location_maps:
+                    if all(existing[k] == v for k, v in area.items()):
+                        field = existing["field"]
+                        break
+                else:
+                    field = make_name("qsf_location_match", "location", self.scenario_field_names)
+                    self.names.add(field)
+                    self.location_maps.append(dict(field=field, **area))
+                # Unknown membership cannot establish either side of the test.
+                expected = "true" if test["Operator"] == "Is" else "false"
+                match = f"scenario is defined and scenario.{field} is {expected}"
+                return f"'{{{{ {match} }}}}' == 'True'"
             code = country_operand(alias or test)
             if code is None:
                 return None

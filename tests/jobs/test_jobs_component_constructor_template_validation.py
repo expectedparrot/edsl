@@ -187,3 +187,12 @@ class TestJobsComponentConstructorTemplateValidation:
         error_msg = str(exc_info.value)
         assert "user_nam.answer" in error_msg
         assert "Did you mean: '{{user_name.answer}}'" in error_msg
+
+@pytest.mark.parametrize("ref", ["scenario.site", "scenario['site']"])
+def test_routing_reference_consumes_only_the_named_column(ref):
+    survey = Survey([QuestionFreeText(question_name="entry", question_text="Hello")])
+    survey.add_skip_rule("entry", f"\"{{{{ {ref} }}}}\" == 'north'")
+    assert survey.routing_scenario_fields == {"site"}
+    assert len(survey.by(Scenario(site="north")).scenarios) == 1
+    with pytest.raises(JobsCompatibilityError, match="none of these fields are used"):
+        survey.by(Scenario(other="north"))

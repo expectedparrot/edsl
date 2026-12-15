@@ -1462,3 +1462,16 @@ def test_service_inputs_report_provider_columns_without_request_details(tmp_path
     assert envelope["data"]["requires_review"]
     strict, _ = invoke(path, tmp_path / "strict.ep", "--strict")
     assert strict.exit_code != 0
+
+
+def test_location_map_cli_keeps_exact_provider_codes(tmp_path):
+    from tests.surveys.test_qsf_location_maps import map_source
+
+    path = tmp_path / "map.qsf"
+    path.write_text(json.dumps(map_source()[0]))
+    result, envelope = invoke(path, tmp_path / "map.ep")
+    assert result.exit_code == 0, result.output
+    summary = envelope["data"]
+    area, = summary["location_maps"]
+    assert area == dict(field="qsf_location_match", country="US", regions=["OR", "WA"], metro_codes=["511"])
+    assert json.loads(Path(summary["report"]["path"]).read_text())["location_maps"] == [area]

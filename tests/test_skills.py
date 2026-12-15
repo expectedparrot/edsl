@@ -278,6 +278,10 @@ def test_qualtrics_import_search_surfaces_both_source_workflows():
     assert ref.exit_code == 0, ref.output
     assert "ChoiceOrder" in json.loads(ref.output)["data"]["files"][0]["content"]
     assert "data.service_inputs" in json.loads(ref.output)["data"]["files"][0]["content"]
+    assert "data.location_maps" in json.loads(ref.output)["data"]["files"][0]["content"]
+    area = runner.invoke(skills_command, ["show", "edsl-human-survey", "--reference", "references/location-maps.md"])
+    assert area.exit_code == 0, area.output
+    assert "LocationMap(" in json.loads(area.output)["data"]["files"][0]["content"]
 
 
 def test_repeated_block_guidance_is_discoverable_without_a_qsf():
