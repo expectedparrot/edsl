@@ -445,6 +445,13 @@ def test_nested_sampling_recipe_checks_each_selected_topic(tmp_path):
         Path("shopping.py").write_text(code)
         example = runpy.run_path("shopping.py")
         assert len(example["samples"]) == 27
+        for filename, outer, inner in (("all_topics.ep", None, 2), ("all_questions.ep", 2, None)):
+            reply = runner.invoke(app, ["surveys", "show", filename])
+            assert reply.exit_code == 0, reply.output
+            saved = json.loads(reply.output)["data"]
+            orders = saved["question_order"]["block_order"]
+            assert [order.get("sample_size") for order in orders] == [outer, inner, inner, inner]
+            assert saved["randomization_guides"][0].endswith("/nested-randomizers.md")
         reply = runner.invoke(app, ["surveys", "show", "shopping.ep"])
         assert reply.exit_code == 0, reply.output
         data = json.loads(reply.output)["data"]
@@ -869,6 +876,15 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
 
 
 @pytest.mark.parametrize("brief, recipe", [
+    ("Give everyone two randomly selected questions from each of two randomly selected sections", "nested-randomizers"),
+    ("Randomize sections then ask two random questions in each section", "nested-randomizers"),
+    ("Pick two sections and shuffle all their questions", "nested-randomizers"),
+    ("Randomize all questions inside each section and randomize the order of the sections", "nested-shuffles"),
+    ("Shuffle blocks and their questions independently", "nested-shuffles"),
+    ("Evenly present two blocks and evenly present two questions per block", "balanced-randomizers"),
+    ("Balance topics then balance questions within each chosen topic", "balanced-randomizers"),
+    ("Show two of three topics equally often across people and shuffle all questions within each topic", "balanced-section-shuffles"),
+    ("Give each respondent two items from every category and balance exposure across people", "independent-samples"),
     ("Evenly present two of three items from each category", "independent-samples"),
     ("Run two independent balanced randomizers in random order", "independent-samples"),
     ("Shuffle blocks with an embedded data assignment", "shuffled-page-fields"),

@@ -77,34 +77,40 @@ from edsl import QuestionFreeText, Survey
 topics = {"food": ["soup", "salad", "toast"],
           "drinks": ["tea", "coffee", "juice"],
           "service": ["greeting", "wait", "checkout"]}
-survey = Survey([
-    QuestionFreeText(question_name=item, question_text=f"How was the {item}?")
-    for items in topics.values() for item in items
-])
-survey.randomize_block_order("sections", topics, sample_size=2)
-for topic, items in topics.items():
-    survey.randomize_block_order(
-        f"{topic}_items", {item: [item] for item in items}, sample_size=2
-    )
-survey.git.save("shopping.ep", sync_coop=False)
 
-saved = Survey.git.load("shopping.ep", sync_coop=False)
-samples = set()
-for seed in range(256):
-    plan = saved.draw_question_plan(sampling_seed=seed, order_seed=seed)
-    draws = plan["block_order"]
-    chosen = draws["sections"]
-    assert len(set(chosen)) == len(chosen) == 2
-    assert set(draws) == {"sections", *(f"{topic}_items" for topic in chosen)}
-    expected = []
-    for topic in chosen:
-        pair = draws[f"{topic}_items"]
-        assert len(set(pair)) == len(pair) == 2
-        assert set(pair) <= set(topics[topic])
-        expected.extend(pair)
-    assert plan["order"] == expected
-    samples.add(frozenset(expected))
+def rehearse(filename, topic_count=None, question_count=None):
+    survey = Survey([
+        QuestionFreeText(question_name=item, question_text=f"How was the {item}?")
+        for items in topics.values() for item in items
+    ])
+    survey.randomize_block_order("sections", topics, sample_size=topic_count)
+    for topic, items in topics.items():
+        survey.randomize_block_order(
+            f"{topic}_items", {item: [item] for item in items}, sample_size=question_count
+        )
+    survey.git.save(filename, sync_coop=False)
+    saved = Survey.git.load(filename, sync_coop=False)
+    samples = set()
+    for seed in range(256):
+        plan = saved.draw_question_plan(sampling_seed=seed, order_seed=seed)
+        draws = plan["block_order"]
+        chosen = draws["sections"]
+        assert len(set(chosen)) == len(chosen) == (topic_count or len(topics))
+        assert set(draws) == {"sections", *(f"{topic}_items" for topic in chosen)}
+        expected = []
+        for topic in chosen:
+            items = draws[f"{topic}_items"]
+            assert len(set(items)) == len(items) == (question_count or len(topics[topic]))
+            assert set(items) <= set(topics[topic])
+            expected.extend(items)
+        assert plan["order"] == expected
+        samples.add(frozenset(expected))
+    return samples
+
+samples = rehearse("shopping.ep", topic_count=2, question_count=2)
 assert len(samples) == 27
+assert len(rehearse("all_topics.ep", question_count=2)) == 27
+assert len(rehearse("all_questions.ep", topic_count=2)) == 3
 ```
 
 There are three possible pairs of topics and three pairs of questions
@@ -112,6 +118,22 @@ per topic. The rehearsal covers all 3 × 3 × 3 = 27 sets of four
 questions, ignoring order when counting sets. It checks the order
 separately for every plan. These are planned questions. If you add
 skip rules, check which questions respondents actually reach too.
+
+## Sample at just one level
+
+Ask how many topics each person gets and how many questions they answer
+per topic. Omit `--sample-size` at any level that keeps every member.
+Both variants above serve six questions, but they have different coverage.
+
+| Saved survey | Topics per person | Questions per topic | Possible sets |
+| --- | --- | --- | --- |
+| `shopping.ep` | 2 | 2 | 3 × 3 × 3 = 27 |
+| `all_topics.ep` | All 3 | 2 | 3 × 3 × 3 = 27 |
+| `all_questions.ep` | 2 | All 3 | 3 |
+
+For instance, “shuffle the sections and ask two random questions in each”
+maps to `all_topics.ep`. Check that every section has a draw on every
+interview. To keep everything at both levels, use [nested shuffles](nested-shuffles.md).
 
 Run `ep surveys show shopping.ep` and look for three entries under
 `data.block_order_parents`. Each should identify `sections` as its

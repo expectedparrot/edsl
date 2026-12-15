@@ -74,15 +74,20 @@ def _nested_policy(query, terms):
     def stems(*words):
         return set(map(query.stem, words))
 
-    balance = stems("balance", "evenly")
     words = [query.stem(w) for w in query.words]
+    balance = stems("balance", "evenly")
+    if ("equally", "often") in zip(query.words, query.words[1:]):
+        balance |= stems("equally")
     outer = stems("block", "section", "topic", "outer")
     inner = stems("within", "inside", "each", "inner", "per")
     sampling = stems("sample", "select", "choose", "draw", "pick")
     items = stems("item", "question")
     random = query.stem("random")
+    # Keep these terms specific to a recognized nested design. Otherwise a
+    # mention of people or participants could suggest a randomization guide.
+    audience = stems("exposure", "across", "people", "respondent", "participant", "often")
     # All categories are visited. No outer allocation selects a category.
-    if terms & balance and not terms & (outer | stems("inner", "nested", "eligible", "within")):
+    if terms & balance and not terms & (outer | stems("inner", "nested", "eligible")):
         per_category = any(
             w in stems("each", "every", "per") and next_word == query.stem("category")
             for w, next_word in zip(words, words[1:])
@@ -90,40 +95,49 @@ def _nested_policy(query, terms):
         separate_draws = terms & stems("independent", "separate") and (
             terms & sampling or {random, query.stem("order")} <= terms
         )
-        if (per_category and terms & items) or separate_draws:
-            hit = balance | sampling | items | stems(
+        if (per_category and terms & items) or (separate_draws and query.stem("within") not in words):
+            hit = balance | sampling | items | audience | stems(
                 "independent", "separate", "category", "present", "random", "order", "flag"
             )
             return "independent-samples", terms & hit
-    # Look for a second operation after the outer allocation. "Randomly
-    # select balanced topics within each region" has only one draw.
-    topic = next((i for i, w in enumerate(words) if w in outer), len(words))
     if not terms & balance:
-        # "Pick two blocks, then pick two questions per block" has two
-        # selections. A single pick followed by saving its code does not.
-        child = words[topic + 1:]
-        if (
-            sampling.intersection(words[:topic])
-            and sampling.intersection(child)
-            and inner.intersection(child)
-            and items.intersection(child)
-        ):
-            return "nested-randomizers", terms & (sampling | items | outer | inner | {random})
-        # In a full shuffle, the parent and child both keep all members.
-        # Exclude subset requests and shuffles of answer options.
         containers = outer | stems("group")
-        first_item = next((i for i, w in enumerate(words) if w in items), len(words))
-        if (
-            first_item < len(words) and containers.intersection(words[:first_item])
-            and inner.intersection(words) and terms & stems("shuffle", "random")
-            and not terms & (sampling | stems("choice", "option", "answer", "subset"))
-        ):
-            return "nested-shuffles", terms & (containers | items | inner | stems("shuffle", "random", "order"))
+        if not (terms & containers and terms & items) or terms & stems("choice", "option", "answer"):
+            return None, set()
+        # Either level can come first. "Shuffle questions within sections"
+        # alone leaves the sections fixed. Look for evidence of both levels.
+        actions = stems("shuffle", "random")
+        first_item = next(i for i, w in enumerate(words) if w in items)
+        first_group = next(i for i, w in enumerate(words) if w in containers)
+        parent_action = (
+            first_group < first_item
+            or words[first_group - 1] in sampling
+            or any(w in actions | sampling for w in words[first_group + 1:])
+        )
+        if not parent_action or not (inner.intersection(words) or "their" in words):
+            return None, set()
+        context = terms & (containers | items | inner | actions | stems("order", "all", "independent"))
+        # "Random questions" implies a draw. "Randomize questions"
+        # can be a permutation. Stemming alone loses this distinction.
+        random_subset = any(
+            adj == "random" and noun in items | containers
+            for adj, noun in zip(query.words, words[1:])
+        )
+        subset = sampling | stems("subset")
+        if terms & subset or random_subset:
+            return "nested-randomizers", context | (terms & subset)
+        if terms & actions:
+            return "nested-shuffles", context
         return None, set()
 
+    # "Randomly select balanced topics within each region" has only one draw.
+    topic = next((i for i, w in enumerate(words) if w in outer), len(words))
     allocation = max(i for i, w in enumerate(words) if w in balance)
     child = words[max(topic, allocation) + 1:]
-    context = terms & (balance | outer | inner | items | stems("present"))
+    context = terms & (balance | outer | inner | items | audience | stems("present"))
+    # Two explicit balancing instructions require separate reservations.
+    if topic < allocation and balance.intersection(words[:topic]) and items.intersection(words[topic + 1:]):
+        return "balanced-randomizers", context
     if (inner | items).intersection(child):
         pairs = set(zip(child, child[1:]))
         # Selecting a subset takes priority if the brief also asks for
@@ -189,7 +203,10 @@ def suggested_guide(search):
     """Use a stricter threshold outside the dedicated randomization catalog."""
     triggers = ("balance", "shuffle", "randomize", "randomly", "randomizer",
                 "draw", "sample", "quota", "loop", "counterbalance")
-    even_presentation = {search.stem(w) for w in ("evenly", "present")} <= search.stems
+    even_presentation = any(
+        {search.stem(w) for w in phrase} <= search.stems
+        for phrase in (("evenly", "present"), ("equally", "often"))
+    )
     if not even_presentation and not any(search.stem(word) in search.stems for word in triggers):
         return None
     guides = guides_for_brief(search.text)

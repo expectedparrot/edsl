@@ -98,6 +98,29 @@ sets of four questions. It also checks that questions from the same topic
 stay together and that an omitted topic has no inner draw. Use both
 `sampling_seed` and `order_seed` to replay a plan.
 
+### Decide where to sample
+
+“Shuffle sections and ask two random questions in each” gives everyone
+every section. “Pick two sections and shuffle all their questions” omits a
+section. With three sections of three questions, both designs serve six
+questions. Check which sections appeared as well as the question count.
+
+| Brief | Outer order | Each inner order | Saved example |
+| --- | --- | --- | --- |
+| Shuffle all sections and pick two questions per section | Omit `sample_size` | `sample_size=2` | `all_topics.ep` |
+| Pick two sections and shuffle every question inside them | `sample_size=2` | Omit `sample_size` | `all_questions.ep` |
+| Pick two sections and two questions in each | `sample_size=2` | `sample_size=2` | `shopping.ep` |
+
+The nested randomizers recipe builds and reopens all three examples.
+These are uniform draws. If the brief calls for even exposure across
+people at both levels, use a shared allocator for each draw and guard
+the inner reservation so only people assigned its section count.
+
+```sh
+ep surveys randomization-guides --brief "Shuffle sections and ask two random questions in each"
+ep skills search "Evenly present two blocks and evenly present two questions per block" --snippets
+```
+
 ### Balance topics and shuffle every question inside them
 
 Suppose each shopper gets two of three topics and answers both questions in

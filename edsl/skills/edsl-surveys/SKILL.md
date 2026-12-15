@@ -90,6 +90,8 @@ For a quota check that travels with a section, run `ep skills show edsl-shared-s
 
 When everyone gets all sections and all questions in random order, use [nested shuffles](references/nested-shuffles.md). Omit `--sample-size` at both levels. Check that each section stays together and any closing question stays last.
 
+If everyone visits all topics, put `--sample-size` only on the draws inside them. If everyone answers all items in an assigned topic, put it only on the topic draw. The [nested randomizers recipe](references/nested-randomizers.md) checks both variants after reopening the saved surveys.
+
 For nested randomizers, use `ep surveys set-block-order` once per level. To show two of three blocks, supply all three blocks and add `--sample-size 2` for a uniform draw without replacement. Inspect `data.block_order_parents` in `ep surveys show` to see which block contains each inner draw. For Qualtrics “Evenly Present Elements”, use `ep surveys import-qsf` with `--allocation-scope` for supported block draws. Inspect the allocation rules in `data.allocations` and check actual reservations in Results. Follow the [nested randomizers recipe](references/nested-randomizers.md) to build the survey from a brief and check both paths. For balanced draws from scratch, run `ep skills show edsl-shared-state --reference references/balanced-randomizers.md`.
 
 If every selected section gets its own random subset of questions, give each section a separate inner order. The [nested randomizers recipe](references/nested-randomizers.md) checks all 27 possible sets for two of three topics with two of three items per topic. Reuse both seeds to replay a plan.
