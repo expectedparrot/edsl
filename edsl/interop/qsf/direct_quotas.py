@@ -55,6 +55,51 @@ def direct_quota_plan(compiler, *, flow_quotas=False):
     return plan
 
 
+def _numeric_band(compiler, logic):
+    """Return conservative inclusive bounds on a single submitted number."""
+    def bound(term):
+        qid = term.get("QuestionID")
+        value = term.get("RightOperand")
+        op = term.get("Operator")
+        locator = f"q://{qid}/ChoiceTextEntryValue"
+        if (
+            term.get("LogicType") != "Question" or not isinstance(qid, str)
+            or term.get("ChoiceLocator") != locator or term.get("LeftOperand", locator) != locator
+            or compiler.question_placements[qid] != 1
+            or not isinstance(value, str) or not re.fullmatch(r"-?(0|[1-9][0-9]{0,8})", value)
+            or op not in ("LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual")
+        ):
+            return None
+        source = compiler.earlier_answers.get(qid)
+        if not source or len(source[1]) != 1 or source[1][0].question_type != "numerical":
+            return None
+        if op.startswith("Less"):
+            return qid, float("-inf"), int(value)
+        return qid, int(value), float("inf")
+
+    def intersect(op, bounds):
+        if op != "and" or len({b[0] for b in bounds}) != 1:
+            return None
+        return bounds[0][0], max(b[1] for b in bounds), min(b[2] for b in bounds)
+
+    return boolean_expression(logic, bound, intersect)
+
+
+def _disjoint_conditions(compiler, conditions):
+    """Prove that no two conditions can match one submitted answer."""
+    choices = [compiler.branch_selection(c, fixed_write_in_choices=True) for c in conditions]
+    if all(choices) and len({name for name, _ in choices}) == 1:
+        sets = [labels for _, labels in choices]
+        return sum(map(len, sets)) == len(set().union(*sets))
+    bands = [_numeric_band(compiler, c) for c in conditions]
+    if not all(bands) or len({b[0] for b in bands}) != 1:
+        return False
+    ordered = sorted(bands)
+    return all(low <= high for _, low, high in ordered) and all(
+        left[2] < right[1] for left, right in zip(ordered, ordered[1:])
+    )
+
+
 class DirectQuotaPlan(QuotaPlan):
     action_type = "EndCurrentSurvey"
     include_branch_counters = True
@@ -94,6 +139,41 @@ class DirectQuotaPlan(QuotaPlan):
                 name, _ = compiler.fields[key]
                 if name in positions and name not in guarded:
                     points[key] = boundaries.get(positions[name], positions[name] + 1), tuple(prior_exits[key])
+        return points
+
+    def _conditional_points(self, compiler, positions):
+        """Check each distinct segment at its own conditional assignment.
+
+        A skipped write forwards the earlier value. Only use a nonempty code
+        assigned once and prove that no other branch can overwrite the match.
+        """
+        plans = {
+            (a["branch_flow_id"], a["flow_id"]): a["fields"]
+            for a in compiler.assignments if a.get("kind") == "conditional_literal_write"
+        }
+        writes = defaultdict(list)
+        for branch in compiler.execution_flow.children:
+            if branch.type != "branch" or len(branch.children) != 1:
+                continue
+            write, = branch.children
+            fields = plans.get((branch.id, write.id))
+            row = initial_literals(write, branch=True)
+            if not fields or len(fields) != 1 or not row or row.keys() != fields.keys():
+                continue
+            key, value = next(iter(row.items()))
+            if value and not set("{}").intersection(value) and fields[key] in positions:
+                writes[key].append((branch.branch_logic, value, fields[key]))
+        points = {}
+        for key, entries in writes.items():
+            if (
+                compiler.writer_spellings[key.casefold()] != len(entries)
+                or len({v for _, v, _ in entries}) != len(entries)
+                or len({name for _, _, name in entries}) != len(entries)
+                or (len(entries) > 1 and not _disjoint_conditions(compiler, [c for c, _, _ in entries]))
+            ):
+                continue
+            for _, value, name in entries:
+                points[key, value] = positions[name] + 1, name
         return points
 
     def _allocation_points(self, compiler, positions):
@@ -430,6 +510,23 @@ class DirectQuotaPlan(QuotaPlan):
 
         return boolean_expression(data["Logic"], locate, lambda *_: None)
 
+    @staticmethod
+    def _deployment_redirects(options):
+        """The same uncounted stop may have different, unbound panel URLs."""
+        from .importer import completion_url
+
+        # _exit has already checked every option. Keep the original markers
+        # distinct for deployment review. Never choose between live URLs,
+        # or between exits with different counting or collection policies.
+        common = dict(options[0], EOSRedirectURL=None)
+        return all(
+            opt.get("SurveyTermination") == "Redirect"
+            and opt.get("CountQuotas") == "No"
+            and completion_url(opt) is None
+            and dict(opt, EOSRedirectURL=None) == common
+            for opt in options
+        )
+
     def _exclusive_choices(self, compiler, keys):
         """Different exit settings on one page need mutually exclusive matches."""
         source = None
@@ -672,6 +769,7 @@ class DirectQuotaPlan(QuotaPlan):
         checkpoints = defaultdict(dict)
         positions = {item.question_name: i for i, item in enumerate(compiler.items)}
         field_points = self._field_points(compiler, positions)
+        field_points.update(self._conditional_points(compiler, positions))
         field_points.update(self._allocation_points(compiler, positions))
         submitted = {
             qid: end
@@ -733,6 +831,10 @@ class DirectQuotaPlan(QuotaPlan):
                 routes[end].append((keys, options[0]))
             elif self._exclusive_choices(compiler, keys):
                 routes[end].extend(([key], option) for key, option in zip(keys, options))
+            elif self._deployment_redirects(options):
+                for key, option in zip(keys, options):
+                    self.audit[key]["review_redirect"] = True
+                    routes[end].append(([key], option))
             else:
                 compiler.report(keys[0], "Quota", "overlapping automatic quota exit settings")
                 return

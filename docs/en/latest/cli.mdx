@@ -682,6 +682,19 @@ write appears in `question`. After saving, `ep surveys show` lists
 `record_questions` by counter. Run the command in `data.quota_guide` to
 rehearse matching and nonmatching paths.
 
+For segment quotas assigned in branches, `checks[].after` points to the
+conditional field write for the matching code. The importer checks for
+distinct codes and mutually exclusive choices or numeric ranges before
+placing the counters. For an inclusive speed screen, `data.elapsed_seconds_field`
+names the whole-attempt clock supplied by Coopr. A threshold of 900 seconds
+with `LessThanOrEqual` screens at 900 and allows 901.
+
+When uncounted automatic stops differ only in unavailable redirect URLs,
+`data.completion_quotas[].review_redirect` flags the destinations for setup.
+The checks run before the stop. If several limits are full, the first
+matching marker in survey order ends the attempt. Configure and verify the
+panel destinations before launching.
+
 For a panel survey, `data.recipient_inputs` maps declared scenario columns
 to their compute questions. Supply these columns even if the study uses
 them only in a quota. Inspect `data.recipient_remainders` for calculated

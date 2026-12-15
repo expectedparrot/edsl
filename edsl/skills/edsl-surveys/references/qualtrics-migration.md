@@ -951,6 +951,12 @@ a passing answer and a skipped group. See the [entry quota rehearsal](../../edsl
 
 When a quota closes the survey to new respondents (`DontDisplaySurvey`), verify `data.entry_quota` and the first read before opening an attempt. Count qualifying completions only. Test that an existing attempt can finish after closure. Load the construction example with `ep skills show edsl-shared-state --reference references/completion-quotas.md`.
 
+When branches set segment codes, match each quota check to the field
+assignment in `checks[].after`. Test numeric boundaries and whether a
+speed screen at exactly the limit counts. The import receipt gives the
+attempt clock in `data.elapsed_seconds_field`. Inspect `review_redirect`
+on quota plans before configuring panel destinations.
+
 For automatic quota exits, check `EndCurrentSurvey` even when Survey Flow has no explicit branch. Supply `--allocation-scope`, inspect `data.completion_quotas` and run `ep skills show edsl-shared-state --reference references/completion-quotas.md`. Verify the correct last submitted page, the full-counter stop and whether over-quota completions should increment the count.
 
 - When a prompt reuses a [name from the same visit](visit-pipes.md), check for a page break and test each order with distinct names. For a required two-option question whose selected and unselected labels appear in later choices, try both answers and verify the labels swap while their price suffixes stay put.

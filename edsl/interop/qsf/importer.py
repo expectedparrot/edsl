@@ -2199,7 +2199,7 @@ class _Compiler:
         finally:
             self.choice_path = outer
 
-    def branch_selection(self, logic):
+    def branch_selection(self, logic, *, fixed_write_in_choices=False):
         """Recognize a branch gated solely by choices of one single-answer item."""
         def choice(test):
             qid = test.get("QuestionID")
@@ -2213,18 +2213,25 @@ class _Compiler:
                 or test.get("LeftOperand", test["ChoiceLocator"]) != test["ChoiceLocator"]
                 or test.get("QuestionIsInLoop") not in (None, "no")
                 or self.question_placements[qid] != 1 or len(source[1]) != 1
-                or source[1][0].question_type != "multiple_choice"
+                or (source[1][0].question_type != "multiple_choice" and not (
+                    fixed_write_in_choices and source[1][0].question_type == "multiple_choice_with_other"
+                ))
                 or test.get("QuestionIDFromLocator", qid) != qid
             ):
                 return None
             try:
                 _, label = predicate(
                     {"Condition": "Selected", "ChoiceLocator": test.get("ChoiceLocator")},
-                    *source,
+                    *source, raw=self.raw.get(qid),
                 )
             except ValueError:
                 return None
-            return source[1][0].question_name, frozenset([label])
+            item = source[1][0]
+            if item.question_type == "multiple_choice_with_other" and (
+                label == item.other_option_text or label in (getattr(item, "write_in_options", None) or {})
+            ):
+                return None
+            return item.question_name, frozenset([label])
 
         def combine(op, terms):
             if any(term is None for term in terms):
@@ -3553,18 +3560,19 @@ class _Compiler:
                 test.get("Type") == "Expression"
                 and test.get("LogicType") == "EmbeddedField"
                 and test.get("LeftOperand") == "Q_TotalDuration"
-                and test.get("Operator") == "LessThan"
+                and test.get("Operator") in ("LessThan", "LessThanOrEqual")
                 and test.get("_HiddenExpression", False) is False
                 and isinstance(seconds, str) and re.fullmatch(r"[0-9]{1,9}", seconds)
                 and not test.keys() - {"Type", "LogicType", "LeftOperand", "Operator",
                                        "RightOperand", "_HiddenExpression", "Description"}
             ):
-                return str(int(seconds))
+                return ("<=" if test["Operator"] == "LessThanOrEqual" else "<", int(seconds))
             return None
 
-        seconds = boolean_expression(node.branch_logic, threshold)
-        if not seconds or not seconds.isdigit():
+        comparison = boolean_expression(node.branch_logic, threshold, lambda *_: None)
+        if not comparison:
             return None
+        operator, seconds = comparison
         if self.elapsed_seconds_field is None:
             self.elapsed_seconds_field = make_name(
                 "qsf_elapsed_seconds", "duration", self.scenario_field_names
@@ -3580,7 +3588,7 @@ class _Compiler:
             self.rules.append((name, guard))
         answer = "{{ " + name + ".answer }}"
         self.allocation_gates.append((name, answer + " < 0"))
-        return answer + " < " + seconds
+        return f"{answer} {operator} {seconds}"
 
     def visit_branch(self, node, guard, uncertain, position_test=None, *, exit_fields=None):
         # A root branch with no actions cannot change the path. A branch

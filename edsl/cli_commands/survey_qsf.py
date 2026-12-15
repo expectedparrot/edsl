@@ -622,6 +622,9 @@ def import_qsf_command(
             for plan in loops
         ]
 
+    if report.elapsed_seconds_field:
+        summary["elapsed_seconds_field"] = report.elapsed_seconds_field
+
     if report.quotas:
         policy = ((report.humanize_schema or {}).get("survey") or {}).get("entry_quota")
         if policy:
@@ -633,7 +636,7 @@ def import_qsf_command(
             {key: plan[key] for key in (
                 "quota_id", "action", "machine", "limit", "initial_count", "checks",
                 "source_public_dashboard",
-                "nonmatching_endings", "record_only",
+                "nonmatching_endings", "record_only", "review_redirect",
                 "exit_records", "moving_check", "exit_question", "question", "excluded_endings",
             ) if key in plan}
             for plan in report.quotas

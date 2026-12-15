@@ -61,6 +61,24 @@ For combined limits and routing, see [mixed quotas](mixed-quotas.md). Check `exi
 should have no write. Replay a match below the limit, a match after it
 fills, and a nonmatch. A draft missing a terminal `question` is unresolved.
 
+### Check segment codes assigned by branches
+
+For an age split such as 18–39 and 40–95, assign a distinct nonempty
+code to each branch and condition each automatic quota on its code.
+Use one numeric answer and disjoint bounds. For a single-choice split,
+each fixed option should belong to at most one segment. In an imported
+survey, compare `checks[].after` against the code written by that branch.
+Try 39, 40 and an out-of-range answer. Fill each segment separately and
+verify that the next match stops without filling the other segment.
+
+For a time screen, compare the attempt seconds in
+`data.elapsed_seconds_field` at the threshold and one second above and
+below it. Coopr supplies this clock. For an offline rehearsal supply an
+integer scenario value. Verify that an excluded speed screen skips all
+completion writes. Resolve any `review_redirect` flags before deployment.
+When uncounted stops differ only by unavailable URLs, inspect all quota
+check answers to identify simultaneous matches.
+
 ## Close a survey to new respondents when a quota fills
 
 If the brief includes shuffled screening pages, put each exclusion code
