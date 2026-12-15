@@ -56,7 +56,7 @@ For [picture options](references/picture-options.md), keep one answer key per ch
 
 To [sample answer options and branch on a selection](references/sampled-options.md), pass `--option-sample-size` to `ep surveys create` or `ep surveys add-question` for a multiple-choice question. Test the saved rule for each answer, then verify displayed options and decoded answers in a local run.
 
-To [sample from earlier checkbox selections](references/eligible-loop-sample.md), shuffle every candidate, filter by the answer, then limit the list. Rehearse a respondent who checked only the last option in the saved order.
+To [sample from earlier checkbox selections](references/eligible-loop-sample.md), shuffle every candidate, filter by the answer, then limit the list. Rehearse a respondent who checked only the last option in the saved order. If the brief also asks to shuffle pages inside eligible sections, add one full inner order per section. The same recipe checks all 48 plans.
 
 When a rating scale names a balanced treatment, [reuse the saved assignment in the passage and matrix labels](../edsl-shared-state/references/treatment-scales.md). Check every arm after reopening.
 

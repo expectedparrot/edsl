@@ -486,6 +486,13 @@ def test_nested_sampling_recipe_checks_each_selected_topic(tmp_path):
         }
 
 
+def test_question_draw_within_eligible_sections_keeps_the_sections():
+    from edsl.skills.randomization import guides_for_brief
+
+    brief = "Choose two questions from each eligible section and shuffle pages"
+    assert "eligible-loop-sample" not in {g["design"] for g in guides_for_brief(brief)}
+
+
 def test_full_nested_shuffle_rehearses_all_orders(tmp_path):
     import re
     import runpy
@@ -1023,6 +1030,12 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     ("Shuffle blocks and pause after whichever comes first", "between-blocks"),
     ("Give everyone two randomly selected questions from each of two randomly selected sections", "nested-randomizers"),
     ("Randomize sections then ask two random questions in each section", "nested-randomizers"),
+    ("Randomly choose two eligible sections, then shuffle pages within each section", "eligible-loop-sample"),
+    ("Sample up to two qualifying blocks and shuffle the questions inside each", "eligible-loop-sample"),
+    ("Randomly pick two of three sections and shuffle the pages in each", "nested-randomizers"),
+    ("Shuffle three sections then shuffle the pages inside each section", "nested-shuffles"),
+    ("Assign users evenly to two arms and shuffle questions within each arm", "balanced-section-shuffles"),
+    ("Assign respondents evenly to two arms and shuffle the pages in each arm", "balanced-section-shuffles"),
     ("Pick two sections and shuffle all their questions", "nested-randomizers"),
     ("Randomize all questions inside each section and randomize the order of the sections", "nested-shuffles"),
     ("Shuffle blocks and their questions independently", "nested-shuffles"),
@@ -1113,6 +1126,8 @@ def test_full_shuffle_requires_an_inner_permutation(brief):
 
 @pytest.mark.parametrize("brief", [
     "Shuffle questions within each section",
+    "Shuffle pages within each section",
+    "Shuffle pages within each block and keep the blocks in order",
     "Randomize questions within each block and keep the blocks in order",
     "Shuffle the answer options for questions in each block",
     "Pick two topics and shuffle questions within each topic",
@@ -1480,6 +1495,12 @@ def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename
         if recipe in ("sampled-options", "sampled-thresholds", "balanced-question-samples", "quota-fallback", "eligible-block-samples", "quota-filtered-draws", "stratified-images", "shuffle-exits", "treatment-scales", "integer-routes", "visit-pipes", "eligible-loop-sample", "shuffled-budgets", "independent-samples", "shuffled-timer-slots", "first-eligible-section", "between-blocks", "balanced-arms"):
             guides = json.loads(result.output)["data"]["randomization_guides"]
             assert guides[0] == command
+            if recipe == "eligible-loop-sample":
+                nested = runner.invoke(app, ["surveys", "show", "drink_pages.ep"])
+                assert nested.exit_code == 0, nested.output
+                data = json.loads(nested.output)["data"]
+                assert data["randomization_guides"][0] == command
+                assert len(data["block_order_parents"]) == 3
             if recipe == "eligible-block-samples":
                 draw, = json.loads(result.output)["data"]["balanced_allocations"]
                 assert draw["allow_shortfall"] and draw["eligible_question"] == "pool"

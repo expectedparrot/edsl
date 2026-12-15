@@ -254,11 +254,29 @@ def _nested_policy(query, terms):
         if (terms & stems("arm", "treatment") and terms & assignment and random in terms
                 and not terms & (gates | screen | page | stems("shuffle", "order"))):
             return "assigned-block-fields", terms & (arm | assignment | audience | {random})
+        # Drawing from eligible sections requires filtering *before* the
+        # limit. "Choose a section, then shuffle eligible pages" instead
+        # gates the children and is handled above.
+        eligible = stems("eligible", "qualifying")
+        # "Choose questions from each eligible section" samples children.
+        units = arm | page | options | stems("row", "rating", "prompt")
+        if not terms & stems("quota", "matrix", "grid") and any(
+            next((w for w in reversed(words[:i]) if w in sampling | units), None) in sampling
+            for i, (adj, noun) in enumerate(zip(words, words[1:]))
+            if adj in eligible and noun in outer
+        ):
+            hit = eligible | outer | sampling | page | stems("shuffle", "random", "order")
+            return "eligible-loop-sample", terms & hit
         containers = outer | stems("group", "page")
         # Ratings can be standalone prompts on a page. A grid shuffle
         # moves rows within a single question instead.
         if not terms & stems("grid", "matrix", "row"):
             items |= stems("rating", "prompt")
+        # Pages can contain items, or themselves move within sections.
+        # Never count the same page as both levels of a nested order.
+        if terms & (outer | stems("group")) and not terms & items:
+            containers -= stems("page")
+            items |= stems("page")
         if not (terms & containers and terms & items) or terms & stems("choice", "option", "answer"):
             return None, set()
         # Either level can come first. "Shuffle questions within sections"
@@ -342,6 +360,11 @@ def _nested_policy(query, terms):
             "condition", "assign", "allocate", "separate", "present", "group", "bracket"
         )
         return "stratified-randomizers", terms & hit
+    # An arm can be the outer section when its pages are shuffled.
+    if (terms & arms and terms & (items | stems("page")) and query.stem("shuffle") in terms
+            and not terms & stems("eligible", "quota") and not by_partition):
+        outer |= arms
+        items |= stems("page")
     if (terms & arms and not strata.intersection(words)
             and not terms & (outer | items | stems("round", "nested"))):
         assignment = sampling | stems("assign", "allocate")
@@ -448,7 +471,7 @@ def guides_for_brief(brief):
             and not terms.intersection(map(query.stem, ("matrix", "grid", "live", "sample", "subset")))
         ):
             continue
-        if design == "eligible-loop-sample" and not (
+        if design == "eligible-loop-sample" and design != policy and not (
             terms.intersection(map(query.stem, ("sample", "subset", "draw")))
             and terms.intersection(map(query.stem, ("checked", "ticked", "checkbox", "selected", "picked", "entered")))
             and terms.intersection(map(query.stem, ("earlier", "checked", "ticked", "checkbox", "loop", "follow")))

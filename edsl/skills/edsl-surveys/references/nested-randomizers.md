@@ -36,7 +36,7 @@ has `parent_order` equal to `topics` and `parent_block` equal to `products`.
 If the entry is missing, check that the drinks are all inside products.
 
 This is a uniform draw without replacement.
-Omit `--sample-size` to show every block. To restrict the possible sequences
+Omit `--sample-size` to show every block. To sample sections and shuffle all pages inside each one, set `--sample-size` only on the outer draw. Use one inner block per page. If eligibility varies by respondent, [filter before limiting the draw](eligible-loop-sample.md). To restrict the possible sequences
 when showing all blocks, use `--allowed-orders`.
 
 ## Verify both paths

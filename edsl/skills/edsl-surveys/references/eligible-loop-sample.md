@@ -96,6 +96,60 @@ Qualtrics Loop & Merge import, use the assignment's `selection_question`
 to find the ordered source IDs. Compare those IDs with actual exposure
 when checking a completed interview. An early exit may shorten the visit.
 
+## Shuffle pages within each eligible section
+
+Suppose taste and price are separate pages and either can come first.
+Reopen the example and add one inner order per drink. Leave the outer
+order and the selection step intact. Prefix each page ID with its drink
+so IDs stay unique across orders. A drink that was skipped can still
+have a planned page order. Check which pages survive the skip rules.
+
+```python
+from itertools import combinations
+from edsl import Survey
+from edsl.surveys.question_plan import block_positions
+
+survey = Survey.git.load("drinks.ep", sync_coop=False)
+keys = ("tea", "coffee", "juice")
+for key in keys:
+    survey.randomize_block_order(key + "_pages", {
+        key + "_" + topic: [key + "_" + topic] for topic in ("taste", "price")
+    })
+survey.git.save("drink_pages.ep", sync_coop=False)
+saved = Survey.git.load("drink_pages.ep", sync_coop=False)
+seen = set()
+for seed in range(512):
+    plan = saved.draw_question_plan(order_seed=seed)
+    draws = plan["block_order"]
+    signature = tuple(plan["order"])
+    if signature in seen:
+        continue
+    seen.add(signature)
+    for n in range(4):
+        for checked in combinations(keys, n):
+            context = {
+                "tried": {"answer": [key.title() for key in checked]},
+                "run": {"block_positions": block_positions(draws)},
+            }
+            picked = saved["picked"].answer_question_directly(context)["answer"]
+            assert picked == [key for key in draws["drinks"] if key in checked][:2]
+            expected = [page for key in picked for page in draws[key + "_pages"]]
+            visible = [
+                name for name in plan["order"] if name not in ("tried", "picked")
+                and not saved.rule_collection.skip_question_before_running(
+                    saved.question_names.index(name), {"picked.answer": picked}
+                )
+            ]
+            assert visible == expected
+    if len(seen) == 48:
+        break
+assert len(seen) == 48
+```
+
+The check covers all six section orders and both page orders in each
+section, for 48 plans and eight possible answers per plan. With several
+questions per page, put their names together in that page's inner block.
+
 ## Form variation
 
 When people type names instead of checking boxes, draw **slot IDs**.

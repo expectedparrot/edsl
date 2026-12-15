@@ -9,6 +9,15 @@ to both questions in a topic so they stay together. Leave `sample_size`
 off every block order. The allocator already chose the topics, and each
 shopper should see all the questions in the topics they get.
 
+## Assign one of two arms and shuffle its pages
+
+For a two-arm experiment, use the two arm IDs as section keys. Set
+`sample_size=1` on the allocator and pass `1` to
+`allocation_answer_template`. A single assignment returns a plain ID.
+Use `survey.add_skip_rule(q, "{{ topics.answer }} != " + repr(topic))`
+for every question in that arm. Retain both inner shuffles. Check that
+only the assigned arm has answers and that both page orders occur.
+
 ## Build and save
 
 Run in a fresh directory. Use short topic IDs without `|` because that

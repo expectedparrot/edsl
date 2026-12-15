@@ -44,7 +44,7 @@ When a screener limits the choices and each group needs independent counts, guar
 
 After a screener, list the eligible alternatives before reserving a place. Skip the draw for an empty list. Follow the [eligible randomizers example](references/eligible-randomizers.md) and check `eligible_question` with `ep surveys show`.
 
-When all items in each assigned topic must appear in random order, use the [balanced topics with shuffled questions example](references/balanced-section-shuffles.md). Set the number of topics on the allocator alone. Check that each topic’s questions stay together.
+When all items in each assigned topic must appear in random order, use the [balanced topics with shuffled questions example](references/balanced-section-shuffles.md). Set the number of topics on the allocator alone. Check that each topic’s questions stay together. For one assigned arm, compare its ID directly with the saved answer. The recipe covers both assignment sizes.
 
 When only the outer draw must balance and each topic shows a subset of items, use the [mixed nested example](references/mixed-nested-draws.md). Reserve topics once, guard every child question by topic and sample items uniformly within the selected topic. Verify counts at each level separately.
 
