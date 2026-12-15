@@ -2557,6 +2557,34 @@ block draws. If the combined plan fails, it retries the individual draws
 to preserve diagnostics and independent valid shuffles. Samples and draws
 that change page boundaries still use individual validation.
 
+### Empty forms and deleted inputs
+
+A text-entry form with an explicit empty field list and order, optional
+validation and free response disabled in the search settings can serve as
+a display step. Inspect `data.forms_without_fields` in the CLI receipt. A
+`SurveyMessage` records continuation only. Check that the author intended
+a passage, especially if the text asks the participant to enter information.
+A required live form missing its inputs still needs review.
+
+For a single Trash placement, the importer keeps eligible empty forms and
+required vertical single-choice questions in `archived_questions.input_templates`.
+Inspect `data.input_templates` in the CLI receipt after importing with
+`--include-archived-questions`. To reuse a deleted definition, supply
+ordered IDs and distinct plain labels from the study records.
+
+```python
+from edsl.interop.qsf import restore_input_rows
+
+template = report.archived_questions.input_templates["QID7"]
+restored = restore_input_rows(template, {"8": "First example", "2": "Second example"})
+print(restored.survey, restored.humanize_schema)
+```
+
+The helper returns a separate survey with one free-text question per form
+field or one multiple-choice question. Inspect the original wording and
+styling before launch. Form fields repeat the stem in plain text. The
+original HTML remains available in the template.
+
 ### Reuse the scale from a deleted question
 
 Qualtrics can leave a stem, scale and start positions in Trash after every

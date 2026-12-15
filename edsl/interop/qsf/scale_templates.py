@@ -113,10 +113,11 @@ def restore_scale_columns(template, columns):
     return _restore(template, columns, columns=True)
 
 
-def _restore(template, bindings, *, columns):
+def _restore_question(template, bindings, axis):
+    """Reimport a copy with author-supplied IDs in their declared order."""
     from .importer import import_qsf
 
-    axis = "column" if columns else "row"
+    columns = axis == "column"
     if not isinstance(bindings, dict) or not bindings or any(
         not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_]+", key)
         or not isinstance(label, str) or not label.strip() or not _static(label)
@@ -130,10 +131,10 @@ def _restore(template, bindings, *, columns):
     payload["Answers" if columns else "Choices"] = {k: {"Display": escape(v)} for k, v in bindings.items()}
     payload["AnswerOrder" if columns else "ChoiceOrder"] = list(bindings)
     block = {
-        "ID": "BL_scale", "Type": "Standard", "Description": "Restored scale",
+        "ID": "BL_scale", "Type": "Standard", "Description": "Restored question",
         "BlockElements": [{"Type": "Question", "QuestionID": qid}],
     }
-    result = import_qsf({
+    return import_qsf({
         "SurveyEntry": {},
         "SurveyElements": [
             {"Element": "SQ", "PrimaryAttribute": qid, "Payload": payload},
@@ -143,6 +144,10 @@ def _restore(template, bindings, *, columns):
             }},
         ],
     })
+
+
+def _restore(template, bindings, *, columns):
+    result = _restore_question(template, bindings, "column" if columns else "row")
     items = result.survey.questions
     if template["QuestionType"] == "Slider":
         settings = (result.humanize_schema or {}).get("questions", {})
@@ -152,7 +157,7 @@ def _restore(template, bindings, *, columns):
         ):
             raise ValueError("Cannot restore the archived slider settings for these bindings")
     elif len(items) != 1 or items[0].question_type != "matrix" or (
-        len(items[0].question_items) != len(payload["Choices"])
+        len(items[0].question_items) != (len(template["Choices"]) if columns else len(bindings))
         or (columns and items[0].question_options != list(bindings.values()))
     ):
         raise ValueError("Cannot restore the archived matrix for these labels")

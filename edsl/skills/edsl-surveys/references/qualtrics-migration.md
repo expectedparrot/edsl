@@ -24,6 +24,14 @@ and labels, then verify the row order and any shuffle in the separate result.
 Use study records for historical labels. Keep live grids with missing columns
 under review.
 
+Check `data.forms_without_fields` for optional forms imported as messages.
+Make sure the text can stand alone without an answer. If the brief asks for
+a response, use a free-text question per field. For deleted forms or required
+choice questions, inspect `data.input_templates` and call
+`restore_input_rows(template, {"8": "First", "2": "Second"})` from
+`edsl.interop.qsf` with the supplied IDs and labels. Review required status
+and the restored prompt separately before adding it to a new survey.
+
 ### Read a field before and after a draw
 
 A respondent can arrive with a value for `arm` and later receive a random

@@ -57,6 +57,7 @@ from .logic import (
     inactive_question_test, legacy_page_selection, question_exposure,
 )
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template, user_agent_comparison
+from .input_templates import deleted_input_template
 from .scale_templates import deleted_scale_template
 from .timing import (
     bind_timers, deleted_timer_template, page_submit_comparison, standalone_timer_pages,
@@ -510,6 +511,7 @@ class QSFArchivedQuestions:
     unplaced_timer_templates: dict[str, dict] = field(default_factory=dict)
     metadata_templates: dict[str, dict] = field(default_factory=dict)
     scale_templates: dict[str, dict] = field(default_factory=dict)
+    input_templates: dict[str, dict] = field(default_factory=dict)
     metadata_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
     side_by_side: dict[str, dict] = field(default_factory=dict)
@@ -1839,6 +1841,7 @@ class _Compiler:
         carry_forward_blocks = {}
         metadata_templates = {}
         scale_templates = {}
+        input_templates = {}
         for qid, question in self.questions.items():
             if qid in active_questions:
                 continue
@@ -1854,6 +1857,14 @@ class _Compiler:
                     carry_forward_blocks[qid] = restored
             if qid in carry_forward_blocks:
                 self.report(qid, kind, f"Deleted follow-up retained with checkbox {source} in a separate survey")
+                items = []
+            elif (
+                kind in ("MC", "TE") and qid not in self.duplicate_qids
+                and qid in discarded and len(locations[qid]) == 1
+                and (template := deleted_input_template(raw, discarded[qid]))
+            ):
+                input_templates[qid] = template
+                self.report(qid, kind, "Deleted input has no choices or fields. Use restore_input_rows with IDs and labels.")
                 items = []
             elif (
                 kind in ("Slider", "Matrix") and qid not in self.duplicate_qids
@@ -1974,6 +1985,7 @@ class _Compiler:
             unplaced_timer_templates=unplaced_templates,
             metadata_templates=metadata_templates,
             scale_templates=scale_templates,
+            input_templates=input_templates,
             metadata_blocks=metadata_blocks,
             optional_budgets=self.optional_budgets,
             group_ranks=self.group_ranks,
@@ -9754,6 +9766,9 @@ class _Compiler:
     def item_mapping(self, question, items):
         raw = self.raw.get(question.id, {})
         mapping = {}
+        if (raw.get("QuestionType") == "TE" and raw.get("Selector") == "FORM"
+                and len(items) == 1 and items[0].question_type == "survey_message"):
+            return {"form_without_fields": True}
         if items and question.id in self.copied_banks:
             mapping["copied_choices"] = {
                 "source_id": self.copied_banks[question.id],

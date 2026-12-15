@@ -183,6 +183,35 @@ def nps_scale(q, raw, name, prompt, opts, notes):
     )
 
 
+def form_metadata(raw):
+    """Remove only explicitly disabled free-response search settings."""
+    config = raw.get("Configuration", {})
+    if not isinstance(config, dict) or raw.get("SearchSource") not in (
+        None, {}, {"AllowFreeResponse": "false"}
+    ):
+        return None
+    if config.get("AllowFreeResponse", "false") != "false":
+        return None
+    clean = dict(raw, Configuration={k: v for k, v in config.items() if k != "AllowFreeResponse"})
+    clean.pop("SearchSource", None)
+    return clean
+
+
+def is_static_form_message(raw):
+    """An optional FORM can contain a passage after all rows were removed."""
+    if (
+        raw.get("Selector") != "FORM" or raw.get("SubSelector")
+        or raw.get("Choices") not in ([], {}) or raw.get("ChoiceOrder") != []
+        or raw.get("SearchSource") != {"AllowFreeResponse": "false"}
+    ):
+        return False
+    clean = form_metadata(raw)
+    return bool(
+        clean and _static_message_content(clean, allow_styled=True)
+        and (clean.get("Validation") or {}).get("Settings", {}).get("ForceResponse") == "OFF"
+    )
+
+
 def is_static_choice_message(raw):
     """Recognize a text passage authored as an optional MC with zero response slots."""
     if (
@@ -489,9 +518,13 @@ def convert_item(
     )
     if qtype == "MC" and raw.get("Selector") == "NPS":
         return [nps_scale(q, raw, name, prompt, opts, notes)]
-    if qtype == "MC" and not opts and prompt and is_static_choice_message(raw):
+    if not opts and prompt and (
+        (qtype == "MC" and is_static_choice_message(raw))
+        or (qtype == "TE" and not archived and is_static_form_message(raw))
+    ):
+        stem = "form with no fields" if qtype == "TE" else "multiple-choice stem with no choices"
         notes.append(
-            "Optional multiple-choice stem with no choices retained as a display step. "
+            f"Optional {stem} retained as a display step. "
             "Configure carry-forward memory so later model prompts include the passage."
         )
         plain = prompt

@@ -592,6 +592,10 @@ def import_qsf_command(
         }
         if tables:
             summary[key] = tables
+    form_messages = [r["qid"] for r in report.questions if r.get("form_without_fields")]
+    if form_messages:
+        summary["forms_without_fields"] = form_messages
+        summary["passage_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
     for key, bank in (("passage_fields", report), ("archived_passage_fields", report.archived_questions)):
         if bank is None:
             continue
@@ -831,6 +835,11 @@ def import_qsf_command(
     }
     if report.archived_questions is not None:
         archive = report.archived_questions
+        if archive.input_templates:
+            summary["input_templates"] = sorted(archive.input_templates)
+            summary["input_restoration_guide"] = (
+                "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
+            )
         if archive.scale_templates:
             summary["scale_restoration"] = {
                 qid: "restore_scale_columns" if template.get("Choices") else "restore_scale_rows"
@@ -851,6 +860,7 @@ def import_qsf_command(
             "unplaced_timer_templates": archive.unplaced_timer_templates,
             "metadata_templates": archive.metadata_templates,
             "scale_templates": archive.scale_templates,
+            "input_templates": archive.input_templates,
             **{
                 field: {
                     block_id: {
