@@ -939,6 +939,13 @@ class PromptElement(HumanizeSchemaBase):
         return self
 
 
+class SideBySideHumanizeSchema(OptionalQuestionHumanizeSchema):
+    """Display passive content above the table and on exact column keys."""
+
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
+    column_content: Optional[dict[str, list[Union[str, PromptElement]]]] = None
+
+
 class HotSpot(HumanizeSchemaBase):
     """Draw one selectable polygon per checkbox option on the final prompt image."""
 
@@ -1801,6 +1808,7 @@ class SurveyMessageHumanizeSchema(QuestionHumanizeSchemaBase):
 
 
 HumanizeQuestionSchema = Union[
+    SideBySideHumanizeSchema,
     FreeTextHumanizeSchema,
     BudgetHumanizeSchema,
     DistributionHumanizeSchema,
@@ -1886,7 +1894,7 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "linear_scale": LinearScaleHumanizeSchema,
     "list": ListHumanizeSchema,
     "matrix": MatrixHumanizeSchema,
-    "side_by_side": OptionalQuestionHumanizeSchema,
+    "side_by_side": SideBySideHumanizeSchema,
     "multiple_choice": MultipleChoiceHumanizeSchema,
     "multiple_choice_with_other": MultipleChoiceWithOtherHumanizeSchema,
     "numerical": NumericalHumanizeSchema,
@@ -2580,6 +2588,12 @@ def validate_humanize_schema(
         # an option exists is a fact about the question, and only this function has
         # both halves.
         _validate_preselection_targets(question_name, q, validated_entry)
+        if question_type == "side_by_side" and validated_entry.column_content:
+            keys = {column["key"] for column in q.question_columns}
+            if any(key not in keys or not nodes for key, nodes in validated_entry.column_content.items()):
+                raise HumanizeSchemaValidationError(
+                    f"Table {question_name!r} requires nonempty content on existing column keys."
+                )
         if question_type == "side_by_side" and validated_entry.optional and any(
             column.get("required") for column in q.question_columns
         ):

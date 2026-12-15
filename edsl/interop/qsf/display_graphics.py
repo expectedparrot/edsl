@@ -22,7 +22,7 @@ def _reference(field, alt):
     return "![" + alt + "]({{ scenario." + field + " }})"
 
 
-def _formatted(text, name, graphics, fields, used):
+def graphic_prompt(text, name, graphics, fields, used, *, container=".edsl-question-text"):
     from .group_rank import _picture_attributes
     from .loops import graphic_from_url
 
@@ -35,7 +35,7 @@ def _formatted(text, name, graphics, fields, used):
         references.append((tag, _reference(field, spec.get("alt", ""))))
         return {"field": field, **spec}
 
-    nodes, rules = styled_prompt(text, name, image=picture, graphic=True)
+    nodes, rules = styled_prompt(text, name, image=picture, graphic=True, container=container)
     if any(mark in display(text) for mark in ("${", "{{", "{%", "{#")):
         raise ValueError("Graphic caption contains a dynamic expression")
     for tag, reference in references:
@@ -163,7 +163,7 @@ def graphic_message(
         if caption is None:
             if prompts is None or graphic_captions is None:
                 raise ValueError("Graphic caption requires layout translation")
-            caption, nodes, rules, has_images = _formatted(text, name, graphics, pending, reserved)
+            caption, nodes, rules, has_images = graphic_prompt(text, name, graphics, pending, reserved)
             if inline and not has_images:
                 raise ValueError("Missing inline graphic")
     parts = [caption] if caption else []

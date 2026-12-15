@@ -1312,3 +1312,19 @@ def test_cli_identifies_shuffled_treatment_allocators(tmp_path):
     draws = {row["flow_id"] for row in data["allocations"]}
     assert draws == {"FL_site", "FL_parent", "FL_child0", "FL_child1"}
     assert any(g.endswith("/independent-samples.md") for g in data["randomization_guides"])
+
+
+def test_qsf_table_pictures_require_files_and_report_column_keys(tmp_path):
+    from tests.surveys.test_qsf_side_by_side import picture_table
+
+    data, _, _ = picture_table(tmp_path)
+    source = tmp_path / "table.qsf"
+    source.write_text(json.dumps(data))
+    dest = tmp_path / "table.ep"
+    left = ("--graphic", "IM_left", str(tmp_path / "IM_left.png"))
+    result, _ = invoke(source, dest, "--strict", *left)
+    assert result.exit_code != 0 and not dest.exists()
+    result, envelope = invoke(source, tmp_path / "ready.ep", "--strict", *left, "--graphic", "IM_right",
+                              str(tmp_path / "IM_right.png"))
+    assert result.exit_code == 0, result.output
+    assert envelope["data"]["picture_tables"] == {"feedback": ["4", "9"]}

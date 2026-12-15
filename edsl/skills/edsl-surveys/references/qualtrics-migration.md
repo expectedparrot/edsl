@@ -193,6 +193,17 @@ When a balanced pick-one has an empty control, verify that the control still get
 
 Review `inactive_branch_sources` for a deleted or unplaced question before using the survey. Verify that a missing screener was intentionally retired. A positive test on that item contributes false. Exercise both outcomes of any remaining OR term and check the saved survey stops at the correct exit.
 
+For a comparison table with pictures, supply each original file with
+`--graphic IM_id file.png`. Inspect `data.picture_tables` and
+`data.archived_picture_tables`. Each value lists column keys with pictures.
+An empty list means the pictures appear only in the prompt. When building
+from a brief, use a fixed `QuestionSideBySide` with stable column keys and
+ScenarioList files. Reference each file in the question text. Use Humanize
+`prompt_content` above the table and `column_content` keyed by column for
+headings. An image node such as `{"tag":"img","field":"left","width":100}`
+uses a file from that prompt. Verify the image order and submit different
+ratings in adjacent columns to check that the answers retain their keys.
+
 For a decision with a conditional follow-up, open both routes and inspect
 `browser_metadata`. When `submitted_before` names the follow-up, the capture
 belongs on the controller group before the submit. A live reveal stays

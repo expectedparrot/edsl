@@ -111,6 +111,8 @@ def import_qsf_command(
     a public browser link without login, invitations or Prolific attribution.
     Inspect data.passage_fields for scenario inputs to display-only choice
     stems and data.archived_passage_fields before reusing old messages.
+    For table images, supply each --graphic ID FILE and check data.picture_tables
+    and data.archived_picture_tables for the column keys with image headings.
     Check data.star_ratings for the maximum whole stars on each numerical row.
     For incomplete slider position tables, data.midpoint_keyboard_starts lists
     the rows with a minimum visual start and midpoint keyboard start.
@@ -460,6 +462,16 @@ def import_qsf_command(
     if report.source.options.raw.get("AnonymizeResponse") == "Yes":
         summary["anonymous_link_only"] = True
         summary["anonymous_link_guide"] = "ep skills show edsl-human-survey --reference references/anonymous-links.md"
+    for key, bank in (("picture_tables", report), ("archived_picture_tables", report.archived_questions)):
+        if bank is None:
+            continue
+        tables = {
+            name: list(settings.get("column_content", {}))
+            for name, settings in bank.matrix_settings.items()
+            if name in bank.side_by_side and "prompt_content" in settings
+        }
+        if tables:
+            summary[key] = tables
     for key, bank in (("passage_fields", report), ("archived_passage_fields", report.archived_questions)):
         if bank is None:
             continue

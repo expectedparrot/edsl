@@ -9184,9 +9184,9 @@ class _Compiler:
                 else:
                     self.picture_options[q.id] = list(option_content)
                     content = q.raw_text
-        # Group/rank handles every picture in its typed parser below.
+        # Group/rank and side-by-side handle pictures in their typed parsers.
         # Missing or unsupported references reject the question there.
-        if raw.get("QuestionType") != "PGR" and re.search(
+        if raw.get("QuestionType") not in ("PGR", "SBS") and re.search(
             r"<(?:img|iframe|video|audio|object|embed)\b", content, re.I
         ):
             self.report(
@@ -9278,7 +9278,7 @@ class _Compiler:
                 items = convert_item(q, raw, name, notes)
                 self.matrix_settings[name] = settings
             elif q.type == "side_by_side":
-                item, mapping = side_by_side_question(q, raw, name, notes)
+                item, mapping = side_by_side_question(q, raw, name, notes, compiler=self)
                 self.side_by_side[name] = mapping
                 items = [item]
             else:

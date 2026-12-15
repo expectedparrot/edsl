@@ -2089,6 +2089,16 @@ under `report.side_by_side[name]["columns"]` is keyed by source column ID.
 Numeric zero and text such as `"05"` retain their original types. Shared row
 shuffles on multi-column tables and custom scripts or validation require review.
 
+For a fixed side-by-side table with images in the prompt or headings,
+pass the source raster files in `graphics`. The importer keeps a
+`QuestionSideBySide` even for a single column so the heading can be
+displayed separately. Each distinct file occupies one scenario field.
+Humanize renders `prompt_content` above the table and `column_content`
+inside header cells by source column key. The native prompt includes the
+same file references with their column keys. The respondent still answers
+by row and column. Check the archived ScenarioList separately. Missing files,
+dynamic headings and pictures in answer options require review.
+
 ### Blank embedded-data editor rows
 
 Some QSFs include untouched “Create New Field or Choose From Dropdown...”

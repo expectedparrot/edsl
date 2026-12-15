@@ -167,3 +167,77 @@ def test_request_whole_optional_table_only_when_columns_agree():
     q.question_columns[0]["required"] = True
     with pytest.raises(HumanizeSchemaValidationError, match="required columns"):
         validate_humanize_schema(survey, report.humanize_schema)
+
+
+def picture_table(tmp_path):
+    from PIL import Image
+    from edsl import FileStore
+
+    data, raw, col = table()
+    images = {}
+    for key, color in (("IM_left", "red"), ("IM_right", "blue")):
+        path = tmp_path / (key + ".png")
+        Image.new("RGB", (2, 3), color).save(path)
+        images[key, ""] = FileStore(str(path))
+    left = '<img alt="First" width="80" src="https://example.qualtrics.com/CP/Graphic.php?IM=IM_left">'
+    right = '<img height="70" src="https://example.qualtrics.com/CP/Graphic.php?IM=IM_right" />'
+    raw.update(QuestionText="Compare " + left + " to " + right, NumberOfQuestions=2)
+    col["QuestionText"] = right + "</div>"
+    raw["AdditionalQuestions"]["9"] = dict(col, QuestionID="QID2#9", QuestionText="<b>Other</b>" + left)
+    return data, raw, images
+
+
+@pytest.mark.parametrize("archived", [False, True])
+def test_table_pictures_share_files_and_keep_column_keys(tmp_path, archived):
+    from copy import deepcopy
+    from edsl import ScenarioList
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+    from edsl.coop.exceptions import HumanizeSchemaValidationError
+
+    data, _, images = picture_table(tmp_path)
+    if archived:
+        data["SurveyElements"][2]["Payload"][0]["BlockElements"].pop()
+    original = deepcopy(data)
+    report = import_qsf(data, graphics=images, include_archived_questions=True)
+    assert data == original
+    package = report.archived_questions if archived else report
+    survey = Survey.from_dict(package.survey.to_dict())
+    row = ScenarioList.from_dict(package.scenario_list.to_dict())[0]
+    item = survey["feedback"]
+    assert item.question_type == "side_by_side"
+    assert [c["key"] for c in item.question_columns] == ["4", "9"]
+    assert "https:" not in item.question_text
+    for key, _ in images:
+        field = "qsf_graphic_" + key
+        assert item.question_text.count("scenario." + field) == 2
+        assert row[field].base64_string == images[key, ""].base64_string
+    options = deepcopy(package.humanize_schema)
+    validate_humanize_schema(survey, options)
+    entry = options["questions"]["feedback"]
+    assert entry["prompt_content"][1]["width"] == 80
+    headers = entry["column_content"]
+    assert headers["4"] == [{"tag": "img", "field": "qsf_graphic_IM_right", "height": 70}]
+    assert headers["9"][-1]["field"] == "qsf_graphic_IM_left"
+    headers["invalid"] = headers.pop("4")
+    with pytest.raises(HumanizeSchemaValidationError, match="column keys"):
+        validate_humanize_schema(survey, options)
+
+
+@pytest.mark.parametrize("change", ["missing", "script", "dynamic", "bad_attributes", "invalid_axis"])
+def test_failed_table_never_leaks_partial_files(tmp_path, change):
+    data, raw, images = picture_table(tmp_path)
+    col = raw["AdditionalQuestions"]["9"]
+    if change == "missing":
+        images.pop(("IM_left", ""))
+    elif change == "script":
+        col["QuestionText"] += "<script>bad()</script>"
+    elif change == "dynamic":
+        col["QuestionText"] += "${e://Field/unknown}"
+    elif change == "bad_attributes":
+        col["QuestionText"] = col["QuestionText"].replace("<img", '<img onerror="bad()"')
+    else:
+        col["Answers"] = {}
+    report = import_qsf(data, graphics=images)
+    assert not report.side_by_side
+    assert not report.scenario_list
+    assert "feedback" not in report.humanize_schema["questions"]

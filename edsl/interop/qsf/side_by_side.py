@@ -171,12 +171,13 @@ def _column(q, raw, column_id, column, notes, row_ids):
     return definition, mapping
 
 
-def side_by_side_question(q, raw, name, notes):
+def side_by_side_question(q, raw, name, notes, *, compiler=None):
     columns = raw.get("AdditionalQuestions")
     if (
         raw.get("Selector") != "SBSMatrix"
         or not isinstance(columns, dict)
         or not columns
+        or not all(isinstance(column, dict) for column in columns.values())
         or str(raw.get("NumberOfQuestions")) != str(len(columns))
     ):
         raise ValueError("Side-by-side column count or layout requires review")
@@ -184,6 +185,47 @@ def side_by_side_question(q, raw, name, notes):
     shuffled = simple_order(policy, "All")
     if policy and not (shuffled or simple_order(policy, "None")):
         raise ValueError("Side-by-side row selection requires review")
+    picture = re.compile(r"<img\b[^>]*>", re.I)
+    media = picture.search(q.raw_text) or any(
+        picture.search(col.get("QuestionText") or "")
+        for col in columns.values()
+    )
+    if media:
+        if not compiler or shuffled:
+            raise ValueError("Side-by-side pictures require a fixed table and scenario files")
+        from dataclasses import replace
+        from .display_graphics import graphic_prompt
+
+        # Stage all bindings until the entire table, including every scale, validates.
+        fields = compiler.graphic_fields.copy()
+        reserved = compiler.scenario_field_names | compiler.names
+        prompt, nodes, css, _ = graphic_prompt(q.raw_text, name, compiler.graphics, fields, reserved)
+        settings = {"prompt_content": nodes or ["Complete the table."]}
+        native = [prompt or "Complete the table."]
+        columns = columns.copy()
+        for index, (key, column) in enumerate(columns.items()):
+            header = column.get("QuestionText") or ""
+            if not picture.search(header):
+                continue
+            # HTML fragment parsing ignores a stray closing div after
+            # a lone void image. Never relax matching for nested markup.
+            lone = re.fullmatch(r"\s*(<img\b[^>]*>)\s*</div>\s*", header, re.I)
+            if lone:
+                header = lone[1]
+            caption, parts, rules, bound = graphic_prompt(
+                header, name, compiler.graphics, fields, reserved,
+                container=f".edsl-table-heading-{index}",
+            )
+            if not bound:
+                raise ValueError("Missing side-by-side column picture")
+            settings.setdefault("column_content", {})[key] = parts
+            css += "\n" + rules
+            label = display(picture.sub("", header)) or f"Column {key}"
+            columns[key] = dict(column, QuestionText=label)
+            native.append(f"Column {key}: {caption}")
+        # Validate row and answer text as usual, without treating generated
+        # references as authored templates. Only question_text carries files.
+        q = replace(q, raw_text="\n".join(native))
     row_ids = _static_axis(raw["Choices"], raw.get("ChoiceOrder"))
     definitions, mappings = zip(
         *(
@@ -193,7 +235,7 @@ def side_by_side_question(q, raw, name, notes):
     )
     first = definitions[0]
     rows = list(mappings[0]["rows"].values())
-    if len(columns) == 1 and first["kind"] in ("radio", "dropdown"):
+    if not media and len(columns) == 1 and first["kind"] in ("radio", "dropdown"):
         if first["kind"] == "dropdown":
             notes.append("Dropdown matrix rendered as a single-choice grid")
         prompt = "\n".join(filter(None, (display(q.raw_text), first["label"])))
@@ -209,8 +251,15 @@ def side_by_side_question(q, raw, name, notes):
         raise ValueError("Randomized side-by-side tables require one shared row order")
     table = QuestionSideBySide(
         question_name=name,
-        question_text=display(q.raw_text) or "Complete the table.",
+        question_text=q.raw_text if media else display(q.raw_text) or "Complete the table.",
         question_items=rows,
         question_columns=list(definitions),
     )
+    if media:
+        compiler.graphic_fields.update(fields)
+        for field, _ in fields.values():
+            compiler.scenario_field_names.add(field)
+            compiler.names.add(field)
+        compiler.matrix_settings[name] = settings
+        compiler.message_css[name] = css
     return table, {"columns": {m["column_id"]: m for m in mappings}}
