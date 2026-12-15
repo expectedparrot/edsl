@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import math
+import re
 from typing import Any, Literal
 
 from jinja2 import Environment
@@ -78,13 +80,42 @@ class TableColumn(BaseModel):
         )
 
 
+_CLOSING_FENCE = re.compile(r"^```")
+_COMMENT_LABEL = re.compile(r"^COMMENT:\s*", re.I)
+
+
 class SideBySideResponseValidator(ResponseValidatorABC):
     required_params = []
     valid_examples = []
     invalid_examples = []
 
     def fix(self, response, verbose=False):
-        return response
+        r"""Read the whole answer object back from the model's reply.
+
+        Without a ``COMMENT:`` line, the reply is split at its first newline, so an
+        object written over several lines arrives as ``{`` with the rest taken as the
+        comment. The first object in the reply is the answer, and any text after it
+        the comment.
+
+        >>> v = SideBySideResponseValidator(response_model=None)
+        >>> v.fix({"answer": "{", "generated_tokens": '{\n  "A": {}\n}\nFine.'})
+        {'answer': {'A': {}}, 'generated_tokens': '{\n  "A": {}\n}\nFine.', 'comment': 'Fine.'}
+        """
+        tokens = (
+            response.get("generated_tokens") if isinstance(response, dict) else None
+        )
+        start = tokens.find("{") if isinstance(tokens, str) else -1
+        if start == -1:
+            return response
+        try:
+            answer, end = json.JSONDecoder().raw_decode(tokens, start)
+        except json.JSONDecodeError:
+            return response
+        if not isinstance(answer, dict):
+            return response
+        rest = _CLOSING_FENCE.sub("", tokens[end:].strip(), count=1).strip()
+        rest = _COMMENT_LABEL.sub("", rest, count=1).strip()
+        return {**response, "answer": answer, "comment": rest or None}
 
 
 class QuestionSideBySide(QuestionBase):
@@ -136,6 +167,36 @@ class QuestionSideBySide(QuestionBase):
         if len({c.key for c in columns}) != len(columns):
             raise QuestionCreationValidationError("Column keys must be unique")
         self._question_columns = [c.model_dump(exclude_defaults=True) for c in columns]
+
+    def _apply_function_dict(self, func, exclude_components=None):
+        """Apply ``func`` to each column's label, options and field labels too.
+
+        The shared walk hands each column to ``func`` whole, so templates in them
+        weren't filled in: the model was shown a scenario's value, while the answer
+        check still expected the template. Keys and kinds are left alone, since
+        answers are stored by key.
+        """
+        if exclude_components is None:
+            exclude_components = ["question_name", "question_type"]
+        d = super()._apply_function_dict(
+            func, [*exclude_components, "question_columns"]
+        )
+        if "question_columns" in exclude_components:
+            return d
+
+        def apply(column):
+            applied = {**column, "label": func(column["label"])}
+            if "options" in column:
+                applied["options"] = [func(option) for option in column["options"]]
+            if "fields" in column:
+                applied["fields"] = [
+                    {**field, "label": func(field["label"])}
+                    for field in column["fields"]
+                ]
+            return applied
+
+        d["question_columns"] = [apply(column) for column in d["question_columns"]]
+        return d
 
     def create_response_model(self):
         rows = set(self.question_items)
