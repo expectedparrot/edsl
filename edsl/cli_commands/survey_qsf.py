@@ -107,6 +107,8 @@ def import_qsf_command(
     Check data.discard_on_exit for server stops that remove the human response.
     For independent numeric boxes, data.numeric_rows maps original choice IDs
     to numerical answers. The optional running total is display-only.
+    Check data.anonymous_link_only before distributing a survey. It requires
+    a public browser link without login, invitations or Prolific attribution.
     Inspect data.passage_fields for scenario inputs to display-only choice
     stems and data.archived_passage_fields before reusing old messages.
     Check data.star_ratings for the maximum whole stars on each numerical row.
@@ -455,6 +457,9 @@ def import_qsf_command(
     if picture_options:
         summary["option_content"] = picture_options
     summary.update(_answer_piping_guidance(report.survey))
+    if report.source.options.raw.get("AnonymizeResponse") == "Yes":
+        summary["anonymous_link_only"] = True
+        summary["anonymous_link_guide"] = "ep skills show edsl-human-survey --reference references/anonymous-links.md"
     for key, bank in (("passage_fields", report), ("archived_passage_fields", report.archived_questions)):
         if bank is None:
             continue
@@ -725,6 +730,11 @@ def import_qsf_command(
     except Exception as exc:
         error("QSF_WRITE_ERROR", str(exc), details=[summary], exit_code=EXIT_ERROR)
     warnings = []
+    if summary.get("anonymous_link_only"):
+        warnings.append({
+            "code": "QSF_ANONYMOUS_LINK_ONLY",
+            "message": "Use the Humanize companion on a public browser link. Review embedded fields, metadata and answers for identifiers before fielding.",
+        })
     if discard:
         warnings.append({
             "code": "QSF_DISCARD_ON_EXIT",

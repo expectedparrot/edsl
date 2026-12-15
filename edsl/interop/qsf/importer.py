@@ -321,6 +321,14 @@ def _ending_options(source, options, *, quotas=False):
     ):
         del options["IgnoreResponse"]
         options.pop("AnonymizeResponse", None)
+    if (
+        options.get("AnonymizeResponse") == "Yes"
+        and source.options.raw.get("AnonymizeResponse") == "Yes"
+        and options.get("IgnoreResponse") in (None, "No")
+    ):
+        # This stop repeats the collection policy applied before the first
+        # page. A path-only request still needs a different runtime policy.
+        del options["AnonymizeResponse"]
     if options.get("IgnoreResponse") == "No":
         del options["IgnoreResponse"]
     if (
@@ -599,6 +607,8 @@ class QSFImportResult:
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
 
+        if self.source.options.raw.get("AnonymizeResponse") == "Yes":
+            schema.setdefault("survey", {})["anonymous_link_only"] = True
         for quota in self.quotas:
             if quota.get("action") == "DontDisplaySurvey" and quota.get("question"):
                 schema.setdefault("survey", {})["entry_quota"] = {

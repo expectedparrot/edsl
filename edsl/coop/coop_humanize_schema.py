@@ -583,6 +583,16 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     custom_css: Optional[str] = None
     # Require an Expected Parrot account for browser respondents.
     login_required: bool = False
+
+    # Anonymous public browser links cannot also require attribution to an account.
+    anonymous_link_only: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def check_anonymous_link(self):
+        if self.anonymous_link_only and self.login_required:
+            raise ValueError("Anonymous links cannot require sign-in.")
+        return self
+
     presentation: Literal["question", "group"] = "question"
     page_timers: list[PageTimer] = Field(default_factory=list)
     navigation: Optional[SurveyNavigationConfig] = None

@@ -694,6 +694,15 @@ use `report.encode_slider_answers(result.answer)`. Inspect
 `data.slider_alternatives` in the CLI receipt to see which rows map the
 alternate answer to a blank. Keep the original responses for analysis.
 
+For surveys with `AnonymizeResponse=Yes` in survey options, check
+`data.anonymous_link_only` and deploy the Humanize companion on a public
+browser link. Coopr keeps the answers without linking the signed-in account.
+Login requirements, individual invitations, agent runs and Prolific attribution
+are incompatible with this mode. Review answers, attachments, scenario data,
+location and browser metadata for identifiers. Earlier records are unchanged.
+A request made only at an exit still needs review. See
+`ep skills show edsl-human-survey --reference references/anonymous-links.md`.
+
 A multiple-choice item with no options can contain instructions. If the
 stem is optional and has no dynamic choices, the importer can preserve a
 scenario field or a submitted text answer in a `SurveyMessage`. The respondent

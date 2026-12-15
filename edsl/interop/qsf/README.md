@@ -246,7 +246,7 @@ For `IgnoreResponse=Yes` together with `CountQuotas=No`, a supported
 `discard_response` flag to the report and a marker to Humanize
 `survey.discard_on_exit`. The CLI reports `QSF_DISCARD_ON_EXIT`.
 Coopr removes the current attempt on that route and suppresses submission
-callbacks. Model results still show the exit. Standalone anonymization,
+callbacks. Model results still show the exit. Exit-only anonymization,
 conflicting actions and a summary or saved completion message on the
 discarded path need review. Test the retained route too.
 
@@ -1154,6 +1154,15 @@ For a source stem with a raster, supply `graphics={url: file_store}` to
 its image ID. EDSL attaches the same file to the original and copied prompt
 through the returned ScenarioList. Supported styled messages use Humanize
 prompt content. Check the native Markdown layout when media and prose mix.
+
+For surveys with `AnonymizeResponse=Yes` in survey options, check
+`data.anonymous_link_only` and deploy the Humanize companion on a public
+browser link. Coopr keeps the answers without linking the signed-in account.
+Login requirements, individual invitations, agent runs and Prolific attribution
+are incompatible with this mode. Review answers, attachments, scenario data,
+location and browser metadata for identifiers. Earlier records are unchanged.
+A request made only at an exit still needs review. See
+`ep skills show edsl-human-survey --reference references/anonymous-links.md`.
 
 A multiple-choice item with no options can contain instructions. If the
 stem is optional and has no dynamic choices, the importer can preserve a
