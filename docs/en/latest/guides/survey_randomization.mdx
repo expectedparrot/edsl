@@ -536,6 +536,25 @@ fixed_form = Survey([fixed_window])
 
 Save the fixed form and run each model against it. For a small number of choices, `window.option_permutations()` creates a separately named question for every ordering. Four choices have 24 orders; ten have over three million. For larger lists, sample a manageable set of forms. [Question variants](/en/latest/questions)
 
+## Balance a subset of rating rows
+
+Suppose each respondent rates nine of sixteen services. Use a shared
+`balanced_allocator` with `sample_size=9` and one stable ID per service.
+Reserve once per respondent at page entry. For sliders, give each service
+its own numerical question and skip it when its ID is absent. Call
+`survey.randomize_question_order("services", names, fixed_page_slots=True)`
+on the full group. The skip rules leave nine controls in random order.
+
+For a grid, assemble `question_items` from the reserved IDs and keep
+the wording in `item_labels`. Insert any always-visible rows at their
+authored positions and list them in `items_to_pin`. Use
+`randomize_items=True` to shuffle the remaining rows after the IDs resolve.
+Check counts at entry separately from responses because people can leave
+the page unfinished.
+
+For Qualtrics imports, pass `--allocation-scope` to `ep surveys import-qsf`.
+Inspect `data.allocations` and run `data.row_sample_guide` to test resumption.
+
 ## Shuffle matrix rows or reverse a scale
 
 A shopper rates three aspects of delivery. Shuffle the **rows** to vary which aspect they consider first. Keep the response columns in their meaningful order. For a separate satisfaction question, reverse the **whole scale** on some interviews to test which endpoint appears first.

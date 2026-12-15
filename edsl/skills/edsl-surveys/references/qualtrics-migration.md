@@ -76,6 +76,17 @@ precision, compare `data.slider_ticks` with every position. Test two
 neighboring stops that round to the same answer and a number that falls
 between selectable answers. Use `data.slider_tick_guide` to build one.
 
+For evenly presented rows, import with `--allocation-scope` and inspect
+`data.allocations`. Match each `balanced_matrix_subset` or
+`balanced_slider_subset` to its source question and map `rows` by choice ID.
+A grid with 40 sampled slots and two fixed rows needs 42 answers when
+required. Check the two fixed positions after changing the row seed. For
+nine sliders drawn from sixteen, each respondent sees nine. Run sixteen
+distinct respondents and check that each slider appears nine times. Resume
+one attempt and verify identical row IDs, order and reservation counts.
+For a full slider shuffle, a retained consistency switch is harmless only
+when the advanced layout explicitly lists an empty reversal pool.
+
 For sliders, inspect `data.midpoint_keyboard_starts` and run
 `data.slider_start_guide` when present. A partial table can leave the
 thumb at the minimum while the keyboard starts at the midpoint. Reopen

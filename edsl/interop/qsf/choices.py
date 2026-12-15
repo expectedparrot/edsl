@@ -60,8 +60,12 @@ def effective_choice_order(raw, key):
     ):
         return _row_policy({k: v for k, v in policy.items() if k != "ConsistentScaleReversal"})
     if (
-        raw.get("QuestionType") not in ("Matrix", "MC")
-        or not isinstance(policy, dict)
+        not isinstance(policy, dict)
+        or not (
+            raw.get("QuestionType") in ("Matrix", "MC")
+            or (raw.get("QuestionType") == "Slider" and key == "Randomization"
+                and policy.get("Type") == "Advanced")
+        )
         or policy.get("ConsistentScaleReversal") not in (True, "true")
     ):
         return policy
@@ -599,14 +603,42 @@ class ChoiceSubset:
     ids: tuple[str, ...]
     count: int
     balanced: bool
+    slots: tuple[str, ...] = ()
 
 
 def choice_subset(q, raw):
     """Resolve a static subset with hidden IDs or balanced membership."""
+    if q.type != "single_choice" or raw.get("QuestionType") != "MC" or raw.get("Selector") == "NPS":
+        return None
+    return static_subset(q, raw)
+
+
+def balanced_row_subset(q, raw):
+    """Balanced samples of whole slider rows or Likert rows with fixed slots."""
+    matrix = (
+        q.type == "matrix_single" and raw.get("Selector") == "Likert"
+        and raw.get("SubSelector") == "SingleAnswer"
+    )
+    slider = q.type == "slider" and raw.get("Selector") in ("HSLIDER", "HBAR")
+    if not (matrix or slider) or raw.get("AnswerRandomization"):
+        return None
+    policy = _row_policy(raw.get("Randomization"))
+    if not isinstance(policy, dict) or policy.get("EvenPresentation") not in (True, "true"):
+        return None
+    sample = static_subset(q, {**raw, "Randomization": policy}, allow_fixed=matrix)
+    if (
+        sample and sample.balanced and not policy["Advanced"].get("Undisplayed")
+        and all(c.id.isascii() and c.id.isdecimal() for c in q.choices)
+    ):
+        return sample
+    return None
+
+
+def static_subset(q, raw, *, allow_fixed=False):
+    """Check a single pool with one sample token per visible slot."""
     policy = raw.get("Randomization")
     if (
-        q.type != "single_choice" or raw.get("QuestionType") != "MC"
-        or raw.get("Selector") == "NPS" or not isinstance(policy, dict)
+        not isinstance(policy, dict)
         or policy.get("Type") != "Advanced"
         or policy.keys() - {"Type", "Advanced", "EvenPresentation", "TotalRandSubset"}
         or policy.get("TotalRandSubset") not in (None, "")
@@ -643,18 +675,20 @@ def choice_subset(q, raw):
         return None
     ids = tuple(map(str, pool))
     source = [c.id for c in q.choices]
+    count = slots.count("{~SubSet~}")
+    fixed = [str(cid) for cid in slots if cid != "{~SubSet~}"]
     if (
-        not 1 <= len(slots) <= len(ids)
-        or slots != ["{~SubSet~}"] * len(slots)
-        or str(layout.get("TotalRandSubset")) != str(len(slots))
+        not 1 <= count <= len(ids)
+        or (fixed and not allow_fixed)
+        or str(layout.get("TotalRandSubset")) != str(count)
         or len(set(source)) != len(source)
-        or sorted([*ids, *map(str, hidden)]) != sorted(source)
+        or sorted([*ids, *fixed, *map(str, hidden)]) != sorted(source)
     ):
         return None
-    balanced = even in (True, "true") and len(slots) < len(ids)
+    balanced = even in (True, "true") and count < len(ids)
     if balanced and any(not cid.isascii() or not cid.isdecimal() for cid in ids):
         return None
-    return ChoiceSubset(ids, len(slots), balanced)
+    return ChoiceSubset(ids, count, balanced, tuple(map(str, slots)) if allow_fixed else ())
 
 
 def shuffles_budget(raw):

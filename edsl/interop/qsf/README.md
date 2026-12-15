@@ -1099,6 +1099,17 @@ the gate with its bank. Inspect `sample_size` and `companion_order` in
 `balanced_page_sample`. Splitting a partial sample across multi-question
 pages needs a separate layout check because filtering could move a boundary.
 
+For a static Likert or horizontal slider bank, an evenly presented
+`RandomSubSet` reserves the sampled IDs on entry to the ordered page.
+Pass `allocation_scope` and a stable respondent ID. Inspect the
+`balanced_matrix_subset` or `balanced_slider_subset` assignment for
+`rows`, `sample_size` and the gate question. A grid can include fixed
+rows outside the sample. A slider bank uses one numerical control per
+row with skips and an independent fixed-slot permutation. The importer
+requires a complete, disjoint inventory. Missing IDs, active scale
+reversal, conditional rows and mixed fixed and sampled slider slots
+still need review.
+
 Several fixed timers can refer to the same randomized page. The advanced
 layout overrides manual breaks. Each timer retains its key and source ID.
 Conflicting controls or clocks still require review.

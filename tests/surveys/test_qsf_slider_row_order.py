@@ -198,3 +198,106 @@ def test_archived_slider_shuffles_separately_and_preserves_missing_start_on_its_
     orders = {tuple(saved.draw_question_plan(order_seed=i)["order"]) for i in range(60)}
     assert len(orders) == 6
     assert all(order[-1] == "note" for order in orders)
+
+
+def row_sample(size=2, fixed=False):
+    slots = ["{~SubSet~}"] * size
+    if fixed:
+        slots.insert(1, "4")
+    policy = dict(
+        Type="Advanced", ConsistentScaleReversal=False, EvenPresentation=True,
+        Advanced=dict(
+            FixedOrder=slots, RandomSubSet=["3", "1", "2"], TotalRandSubset=size,
+            RandomizeAll=[], Undisplayed=[], ScaleReversal=[],
+        ),
+    )
+    data = slider_source(policy)
+    if fixed:
+        source = data["SurveyElements"][1]["Payload"]
+        source["Choices"]["4"] = {"Display": "Overall"}
+        source["ChoiceOrder"].append(4)
+        source.update(QuestionType="Matrix", Selector="Likert", SubSelector="SingleAnswer",
+                      Answers={"1": {"Display": "No"}, "2": {"Display": "Yes"}},
+                      AnswerOrder=[1, 2], Configuration={})
+    return data
+
+
+@pytest.mark.parametrize("size", [1, 2])
+def test_balanced_slider_slots_keep_selection_distinct_from_order(size):
+    from collections import Counter
+    from edsl import Agent, AgentList, Model
+
+    data = row_sample(size)
+    report = import_qsf(data, allocation_scope="ratings")
+    gate, shuffle = report.assignments
+    assert gate["kind"] == "balanced_slider_subset"
+    assert gate["sample_size"] == size
+    assert list(gate["rows"].values()) == shuffle["questions"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    results = survey.by(AgentList([Agent(traits={"respondent_id": str(i)}) for i in range(6)])).by(
+        Model("test", canned_response="42")
+    ).run(cache=False, disable_remote_inference=True, disable_remote_cache=True,
+          progress_bar=False, stop_on_exceptions=True)
+    counts = Counter()
+    for result in results:
+        answers = result.answer
+        selected = answers[gate["question"]].strip("|").split("|")
+        assert len(set(selected)) == size
+        counts.update(selected)
+        for cid, name in gate["rows"].items():
+            assert answers.get(name) == (42 if cid in selected else None)
+    assert counts == dict.fromkeys(gate["rows"], 2 * size)
+
+
+def test_balanced_matrix_keeps_fixed_row_and_id_labels_after_save(tmp_path):
+    import json
+    import shlex
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+    from jinja2.nativetypes import NativeEnvironment
+
+    path = tmp_path / "grid.qsf"
+    path.write_text(json.dumps(row_sample(fixed=True)))
+    dest = tmp_path / "grid.ep"
+    result = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(path), "--output", str(dest), "--allocation-scope", "study",
+    ])
+    assert result.exit_code == 0, result.output
+    summary = json.loads(result.output)["data"]
+    plan, = summary["allocations"]
+    assert plan["kind"] == "balanced_matrix_subset"
+    grid = Survey.load(str(dest))[plan["target"]]
+    assert grid.randomize_items and grid.items_to_pin == ["row_4"]
+    assert grid.item_labels["row_4"] == "Overall"
+    template = NativeEnvironment().from_string(grid.question_items)
+    assert template.render({plan["question"]: {"answer": "|3|1|"}}) == ["row_3", "row_4", "row_1"]
+    guide = CliRunner().invoke(app, shlex.split(summary["row_sample_guide"])[1:])
+    assert guide.exit_code == 0, guide.output
+    assert "balanced_matrix_subset" in guide.output
+
+
+@pytest.mark.parametrize("change", ["no_scope", "wrong_size", "reversal", "duplicate", "unknown_fixed"])
+def test_ambiguous_sample_or_missing_state_never_silently_shuffles_every_row(change):
+    data = row_sample(fixed=change == "unknown_fixed")
+    layout = data["SurveyElements"][1]["Payload"]["Randomization"]["Advanced"]
+    if change == "wrong_size":
+        layout["TotalRandSubset"] = 1
+    elif change == "reversal":
+        layout["ScaleReversal"] = ["2"]
+    elif change == "duplicate":
+        layout["RandomSubSet"][0] = "1"
+    elif change == "unknown_fixed":
+        layout["FixedOrder"][1] = "99"
+    report = import_qsf(data, allocation_scope=None if change == "no_scope" else "ratings")
+    assert not report.assignments
+    assert any(d.feature == "Randomization" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("reversal", [None, [], ["1"]])
+def test_slider_retained_reversal_switch_requires_explicit_empty_pool(reversal):
+    layout = {"RandomizeAll": ["3", "1", "2"], "FixedOrder": ["{~Randomized~}"] * 3}
+    if reversal is not None:
+        layout["ScaleReversal"] = reversal
+    report = import_qsf(slider_source(dict(Type="Advanced", ConsistentScaleReversal=True, Advanced=layout)))
+    assert bool(report.assignments) == (reversal == [])
+    assert any(d.feature == "Randomization" for d in report.diagnostics) == (reversal != [])

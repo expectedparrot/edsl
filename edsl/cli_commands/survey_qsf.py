@@ -149,6 +149,8 @@ def import_qsf_command(
     For a shuffled group that records a field and ends the interview,
     match data.exit_writes[].exit_flow_id to the stop in the report.
     Match data.shuffled_treatments[].treatment_sections to the draw flow IDs.
+    For balanced slider and matrix samples, check data.allocations[].rows
+    against source row IDs. Run data.row_sample_guide to check the draw.
     Match separate balanced samples in data.allocations by parent_flow_id.
     Inspect data.excluded_question_placements for questions hidden by
     Advanced block randomization. Check always_hidden before assuming
@@ -451,6 +453,8 @@ def import_qsf_command(
     from edsl.skills.randomization import guide_command as _guide_command
     from .surveys import QUOTA_GUIDE, _answer_piping_guidance, _randomization_guides
 
+    if any(a.get("kind") in ("balanced_slider_subset", "balanced_matrix_subset") for a in summary["allocations"]):
+        summary["row_sample_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
     discard = [e["question"] for e in report.flow_endings if e.get("discard_response")]
     if discard:
         summary["discard_on_exit"] = discard
