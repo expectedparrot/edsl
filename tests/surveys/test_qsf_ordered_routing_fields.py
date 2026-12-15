@@ -146,3 +146,29 @@ def test_unresolved_mixed_declarations_stay_in_review(change):
     report = import_qsf(data)
     assert not report.assignments
     assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("op", ["Contains", "DoesNotContain"])
+def test_early_recipient_check_survives_later_literal_replacement(op):
+    data = source(op)
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[0]["EmbeddedData"] = [{"Field": "codes", "Type": "Recipient"}]
+    flow[2]["BranchLogic"]["0"]["0"]["RightOperand"] = "2"
+    flow.insert(3, dict(Type="EmbeddedData", FlowID="FL_stamp",
+                        EmbeddedData=[dict(Type="Custom", Field="codes", Value="2")]))
+    report = import_qsf(data)
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    read, write = [a["fields"]["codes"] for a in report.assignments]
+    assert read != write
+    for value in ("12", "1", "02", "", None):
+        incoming = survey[read].answer_question_directly({"scenario": {"codes": value}})["answer"]
+        later = survey[write].answer_question_directly({})["answer"]
+        assert later == "2"
+        answers = {read: incoming, write: later}
+        expected = "matched" if (("2" in (value or "")) == (op == "Contains")) else write
+        assert survey.next_question("code", answers).question_name == expected
+    # An unknown third write breaks the proof of which versions exist.
+    flow.insert(2, dict(Type="EmbeddedData", FlowID="FL_other",
+                        EmbeddedData=[dict(Type="Custom", Field="codes", Value="$e{unknown}")]))
+    assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)

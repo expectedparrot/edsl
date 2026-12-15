@@ -970,6 +970,28 @@ Construct questions before passing them to `Survey([...])`. Each question must h
 
 To choose what varies across interviews and see how to verify the draw in Results, use the [survey randomization guide](/en/latest/guides/survey_randomization). It includes worked designs for question banks, shuffled blocks, matrix rows, treatment schedules, and counterbalanced forms.
 
+## Route by the date an interview starts
+
+To keep Friday respondents on the Friday path when they return on
+Saturday, configure a start date on the survey. Coopr reads the original
+attempt time in the supplied IANA zone. For example, a Friday night in
+New York can already be Saturday in UTC.
+
+```python
+from edsl.coop.start_date import StartDate
+
+clock = StartDate(field="local_day", format="weekday", time_zone="America/New_York")
+schema = {"survey": {"start_date": clock.model_dump()}}
+```
+
+Pass this schema as `humanize_schema`. The field must be distinct from
+the other runtime inputs. `weekday` uses English names, `iso` gives a
+calendar date such as `2026-01-02` and `weekday_month_day` gives
+`Friday, January 2`. For a model interview, pass an aware datetime to
+`clock.value_at` and attach the result as the scenario field. Run
+`ep skills show edsl-human-survey --reference references/start-date.md`
+for a saved example with tests for both sides of local midnight.
+
 ## Randomize answer-option order
 
 To shuffle three options while leaving “Other” and “Decline” at the end,

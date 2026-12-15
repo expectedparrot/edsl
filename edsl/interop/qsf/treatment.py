@@ -1240,6 +1240,26 @@ def numeric_field_predicate(test, name, *, optional=False):
     return f"({answer} not in [None, ''] and {answer} {symbols[op]} {value})"
 
 
+def text_contains(test, name, *, calendar=False):
+    """Search an open text domain for a literal without interpolating respondent input."""
+    value = test.get("RightOperand")
+    if (
+        not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_./ -]+", value)
+        or value.strip() != value or test.get("_HiddenExpression") not in (None, False, "")
+        or test.get("Operator") not in ("Contains", "DoesNotContain")
+        or test.keys() - {"Type", "LogicType", "LeftOperand", "RightOperand",
+                          "Operator", "Description", "Conjunction", "Conjuction", "_HiddenExpression"}
+    ):
+        return None
+    if calendar:
+        from ...coop.start_date import MONTHS, WEEKDAYS
+
+        if value not in WEEKDAYS + MONTHS:
+            return None
+    operation = " in " if test["Operator"] == "Contains" else " not in "
+    return repr(value) + operation + "{{ " + name + ".answer }}"
+
+
 def field_predicate(test, fields, guaranteed_domains, *, recipient_fields=()):
     field, value, op = (
         test.get("LeftOperand"),

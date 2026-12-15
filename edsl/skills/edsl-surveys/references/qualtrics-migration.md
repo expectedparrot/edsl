@@ -542,6 +542,19 @@ positions, page limits and any timer on both paths. With a balanced
 sample on a later page, leave before reaching that page and confirm the
 counter is unchanged. See [page slots](page-slots.md) for a runnable build.
 
+## Check the value at each branch
+
+A panel column can be read at entry and overwritten later. Compare the
+`recipient_scenario_input` and `literal_write` assignments for the same key.
+Each has its own answer name. Test an incoming code containing the marker,
+a code without it and a missing value. A later stamp must leave the earlier
+decision intact. `Contains` checks a substring, so a target of `2` also
+matches `12`.
+
+For a weekday branch, pass `--time-zone` to `ep surveys import-qsf` and
+inspect `data.start_date`. Run `ep skills show edsl-human-survey --reference references/start-date.md`
+for an example that exercises both dates.
+
 ## Check edits to a randomized block
 
 Check `data.recovered_question_orders` even after a strict import. For each

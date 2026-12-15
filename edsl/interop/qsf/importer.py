@@ -136,6 +136,7 @@ from .treatment import (
     slider_row_score,
     field_values_for_logic,
     matching_field_values,
+    text_contains,
     exclude_when,
     field_predicate,
     field_template,
@@ -501,6 +502,7 @@ class QSFImportResult:
     country_branch_fields: dict[str, str] = field(default_factory=dict)
     response_quality_fields: list[str] = field(default_factory=list)
     elapsed_seconds_field: str | None = None
+    start_date: dict | None = None
     browser_metadata: list[dict] = field(default_factory=list)
 
     side_by_side: dict[str, dict] = field(default_factory=dict)
@@ -597,6 +599,8 @@ class QSFImportResult:
             if default_url:
                 redirects["default_url"] = default_url
             schema.setdefault("survey", {})["completion_redirects"] = redirects
+        if self.start_date:
+            schema.setdefault("survey", {})["start_date"] = dict(self.start_date)
         if self.elapsed_seconds_field:
             schema.setdefault("survey", {})["elapsed_seconds_field"] = self.elapsed_seconds_field
         if self.device_types_field:
@@ -757,6 +761,7 @@ def import_qsf(
     attach_random_rows=True,
     graphics=None,
     completion_messages=None,
+    time_zone="UTC",
 ) -> QSFImportResult:
     """Read a path, URL, FileStore or QSF dict and return a reviewable translation.
 
@@ -766,6 +771,7 @@ def import_qsf(
     qualifying completions independently of allocation. Reuse the saved
     survey identity and backend when resuming. Set ``include_archived_questions``
     to collect native definitions outside the source flow in a separate bank.
+    Set ``time_zone`` to the source account's IANA zone for start-date routing.
     A uniform entry draw over literal fields becomes a randomly sampled
     ScenarioList. Set attach_random_rows=False to keep an in-survey draw.
     Supply library images as a mapping from image ID to raster FileStore. A
@@ -797,6 +803,7 @@ def import_qsf(
         attach_random_rows=attach_random_rows,
         graphics=graphics,
         completion_messages=completion_messages,
+        time_zone=time_zone,
         ignore_editor_fields=(
             any(f.name == EDITOR_FIELD for f in parsed.embedded_data)
             and unused_editor_fields(data)
@@ -834,7 +841,7 @@ def import_qsf(
 class _Compiler:
     def __init__(
         self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True, graphics=None, completion_messages=None,
-        ignore_editor_fields=False, duplicate_qids=frozenset(),
+        ignore_editor_fields=False, duplicate_qids=frozenset(), time_zone="UTC",
     ):
         self.duplicate_qids = duplicate_qids
         self.completion_messages = validate_completion_library(completion_messages)
@@ -851,6 +858,9 @@ class _Compiler:
         self.country_branch_fields = {}
         self.quality_bindings = {}
         self.elapsed_seconds_field = None
+        self.start_date = None
+        self.start_date_key = None
+        self.time_zone = time_zone
         self.scenario_field_names = {f.name for f in parsed.embedded_data}
         self.scenario_field_names.update(q.export_tag for q in parsed.questions)
         self.source = parsed
@@ -1427,6 +1437,7 @@ class _Compiler:
             country_branch_fields=self.country_branch_fields,
             response_quality_fields=list(self.quality_bindings),
             elapsed_seconds_field=self.elapsed_seconds_field,
+            start_date=self.start_date,
             optional_budgets=self.optional_budgets,
             group_ranks=self.group_ranks,
             group_rank_settings=self.group_rank_settings,
@@ -2197,6 +2208,10 @@ class _Compiler:
                 value = test.get("RightOperand")
                 if isinstance(value, str) and "${" in value:
                     return self.piped_contains(test)
+                if isinstance(field, str) and field in self.fields and (
+                    field in self.recipient_fields or field == self.start_date_key
+                ):
+                    return text_contains(test, self.fields[field][0], calendar=field == self.start_date_key)
             return field_predicate(
                 test,
                 self.fields,
@@ -3718,6 +3733,30 @@ class _Compiler:
         spellings = self.writer_spellings
         fallback_keys = self.recipient_answer_defaults(root_children, inputs, spellings)
 
+        # An incoming panel value and a later unconditional stamp are
+        # different versions. Only expose the first when both writes are
+        # accounted for and the replacement is a stand-alone literal.
+        if self.literal_writes:
+            declared = set()
+            read_before_write = set()
+            for child in root_children:
+                if child.type == "branch" and isinstance(child.branch_logic, dict):
+                    read_before_write.update(
+                        key for group in child.branch_logic.values() if isinstance(group, dict)
+                        for test in group.values()
+                        if isinstance(test, dict) and test.get("LogicType") == "EmbeddedField"
+                        and isinstance(key := test.get("LeftOperand"), str) and key in declared
+                    )
+                declared.update(recipient_inputs(child))
+                if not read_before_write or child.type != "embedded_data":
+                    continue
+                values = initial_literals(child)
+                if (values and len(values) == 1 and len(child.raw["EmbeddedData"]) == 1
+                        and self.supports_positioned_literal(child)):
+                    key = next(iter(values))
+                    if key in read_before_write and self.writers[key] == spellings[key.casefold()] == 2:
+                        fallback_keys.add(key)
+
         def routed_inputs(node):
             return [
                 key
@@ -3807,6 +3846,9 @@ class _Compiler:
         preserved = set()
         ordered = iter(enumerate(children))
         for index, child in ordered:
+            # A later date assignment could run after a midnight rollover.
+            if self.literal_writes and index == 0 and child is root.children[0] and self.bind_start_date(child):
+                continue
             if (
                 self.literal_writes and index + 1 < len(children)
                 and index not in locations and index + 1 not in locations
@@ -3970,6 +4012,7 @@ class _Compiler:
                     self.invalidate_conditional_fields(literals)
             if values and self.supports_positioned_literal(child):
                 self.bind_positioned_literals(child, values)
+                self.recipient_fields.difference_update(values)
             elif not (
                 self.literal_writes
                 and child.type == "embedded_data"
@@ -5378,6 +5421,51 @@ class _Compiler:
             self.report(flow_id, "LocationInput",
                         f"Supply {kind} in scenario column {key} before deployment")
         return self.location_columns[kind]
+
+    def bind_start_date(self, node):
+        from ...coop.start_date import StartDate
+
+        entries = node.raw.get("EmbeddedData")
+        if (
+            node.type != "embedded_data" or node.children or not isinstance(entries, list)
+            or len(entries) != 1 or not isinstance(entries[0], dict)
+            or node.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description"}
+        ):
+            return False
+        entry = entries[0]
+        key = entry.get("Field")
+        if (
+            entry.get("Value") != "${date://CurrentDate/DM}"
+            or self.source.language != "EN" or entry.get("Type") != "Custom"
+            or not isinstance(key, str) or not key.isidentifier()
+            or self.writer_spellings[key.casefold()] != 1
+            or entry.get("VariableType") not in (None, "String")
+            or entry.get("DataVisibility") or entry.get("AnalyzeText")
+            or entry.keys() - {"Type", "Field", "Value", "Description", "VariableType", "DataVisibility", "AnalyzeText"}
+        ):
+            return False
+        column = make_name("qsf_start_date", node.id, self.scenario_field_names)
+        self.start_date = StartDate(
+            field=column, time_zone=self.time_zone, format="weekday_month_day"
+        ).model_dump()
+        self.start_date_key = key
+        self.names.add(column)
+        name = make_name(f"qsf_{key}", node.id, self.names)
+        clock = "scenario." + column
+        self.items.append(QuestionCompute(
+            question_name=name,
+            question_text="{{ (" + clock + " if scenario is defined and " + clock
+                          + " is string else '') | verbatim }}",
+            result_type="text",
+        ))
+        self.allocation_gates.append((name, "{{ " + name + ".answer }} == ''"))
+        self.fields[key] = name, set()
+        self.piped_text_fields.add(key)
+        self.positioned_fields[key] = name
+        # The missing-input gate already owns this compute-only page.
+        self.assignments.append(dict(kind="start_date", flow_id=node.id, fields={key: name},
+                                     scenario_field=column))
+        return True
 
     def bind_recipient_fields(self, node, keys, *, inferred=False, location_columns=None):
         start = len(self.items)

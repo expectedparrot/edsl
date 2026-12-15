@@ -8,6 +8,8 @@ tags: [edsl, reference]
 
 For an optional side-by-side table, [request missing cells once](references/table-reminder.md). Test a blank table, a partly filled row and a complete table containing a zero.
 
+For [weekday routing](references/start-date.md), set `survey.start_date` and an explicit IANA time zone. Test interviews starting on opposite sides of local midnight and a resume on the following day.
+
 To [restore an archived QSF timer](references/archived-timers.md), choose the new page explicitly. Restore the condition along with the controls, then test that a skipped page creates no timed visit.
 
 `Survey.humanize()` configures an EDSL survey for browser-based respondents. EDSL's `ep humanize` commands create and manage deployed surveys, previews, schemas, responses, respondents, schedules, deliveries, and callbacks, and pause or resume response collection. Discover exact flags with `ep humanize --help` and the relevant subcommand help.

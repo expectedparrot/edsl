@@ -2,6 +2,20 @@
 
 The importer follows block references in the survey flow, retains original choice IDs and recodes in the normalized source, and records a question mapping per visit to a block. Inspect the import report before executing a draft. A survey with unresolved flow, media or input validation can still contain useful individual questions. The migration checklist tracks the outstanding cases. [EDSL #2842](https://github.com/expectedparrot/edsl/issues/2842)
 
+## Start dates and incoming panel values
+
+Use `--time-zone` to match the source account. [Qualtrics date piping](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/piped-text/piped-text-overview/)
+uses the account's time zone. The importer defaults to UTC because the
+zone can be absent in the export. An English `${date://CurrentDate/DM}`
+assignment at entry maps to the Humanize start date. For a model interview,
+supply a formatted value in the column named by `report.start_date["field"]`.
+A missing value stops the interview. Later writes, other locales and
+unsupported formats stay under review.
+
+A declared panel value may control a branch before a later, unconditional
+literal overwrites it. Match each assignment to its own answer name. For
+a substring test, include a longer code that contains the target.
+
 ## Check edits to a randomized block
 
 Check `data.recovered_question_orders` even after a strict import. For each

@@ -45,6 +45,7 @@ from .browser_metadata import BrowserMetadataCapture, validate_capture_names
 
 from .completion_messages import CompletionMessages
 from .entry_quota import EntryQuota
+from .start_date import StartDate
 from .completion_redirects import CompletionRedirects
 
 
@@ -544,6 +545,7 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     entry_quota: Optional[EntryQuota] = None
     device_types_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     response_quality_fields: list[ResponseQualityField] = Field(default_factory=list)
+    start_date: Optional[StartDate] = None
     country_code_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     # Whole seconds since the server created the attempt, including time away.
     elapsed_seconds_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -555,6 +557,10 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
         ):
             raise ValueError("Country routing needs its own scenario field")
         reserved = {self.device_types_field, self.country_code_field, self.elapsed_seconds_field}
+        if self.start_date:
+            if self.start_date.field in reserved:
+                raise ValueError("Start date needs its own scenario field")
+            reserved.add(self.start_date.field)
         for key in self.response_quality_fields:
             if key in reserved:
                 raise ValueError("Each response-quality input needs its own scenario field")

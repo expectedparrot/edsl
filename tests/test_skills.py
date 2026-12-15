@@ -1585,3 +1585,17 @@ def test_moving_pages_keep_their_own_closing_question(tmp_path):
         result = runner.invoke(app, ["surveys", "show", "comments.ep"])
         assert result.exit_code == 0, result.output
         assert any(s.endswith(ref) for s in json.loads(result.output)["data"]["randomization_guides"])
+
+
+def test_start_date_guide_checks_both_sides_of_midnight(tmp_path):
+    import runpy
+
+    runner = CliRunner()
+    ref = "references/start-date.md"
+    response = runner.invoke(skills_command, ["show", "edsl-human-survey", "--reference", ref])
+    assert response.exit_code == 0, response.output
+    text = json.loads(response.output)["data"]["files"][0]["content"]
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("start.py").write_text(text.split("```python\n")[1].split("```")[0])
+        runpy.run_path("start.py")
+        assert Path("weekly.ep").exists()

@@ -53,6 +53,10 @@ def _scenario_attachment(package):
     "--encoding", default="utf-8", show_default=True, help="Source QSF text encoding."
 )
 @click.option(
+    "--time-zone", default="UTC", show_default=True,
+    help="IANA time zone for survey-start date fields. Use the Qualtrics account's time zone.",
+)
+@click.option(
     "--allocation-scope",
     help=(
         'Enable shared-state balancing for Qualtrics “Evenly Present Elements” '
@@ -91,6 +95,7 @@ def import_qsf_command(
     encoding,
     strict,
     allocation_scope,
+    time_zone,
     include_archived_questions,
     graphic_paths,
     completion_messages,
@@ -211,6 +216,7 @@ def import_qsf_command(
             graphics=graphics,
             completion_messages=json.loads(completion_messages.read_text(encoding="utf-8")) if completion_messages else None,
             allocation_scope=allocation_scope,
+            time_zone=time_zone,
             include_archived_questions=include_archived_questions,
         )
     except FileNotFoundError as exc:
@@ -277,6 +283,7 @@ def import_qsf_command(
         "response_quality_fields": report.response_quality_fields,
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,
+        "start_date": report.start_date,
         "country_branch_fields": report.country_branch_fields,
         "redirects_to_review": [
             {"flow_id": e["flow_id"], "question": e["question"]}
@@ -493,6 +500,8 @@ def import_qsf_command(
     slots = "ep skills show edsl-surveys --reference references/page-slots.md"
     if summary["placement_shuffles"] and slots not in guides:
         guides.append(slots)
+    if report.start_date:
+        summary["start_date_guide"] = "ep skills show edsl-human-survey --reference references/start-date.md"
     if summary["recovered_question_orders"]:
         guides.append("ep skills show edsl-surveys --reference references/qualtrics-migration.md")
     if guides:
@@ -534,6 +543,7 @@ def import_qsf_command(
         "response_quality_fields": report.response_quality_fields,
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,
+        "start_date": report.start_date,
         "country_branch_fields": report.country_branch_fields,
     }
     if report.archived_questions is not None:
