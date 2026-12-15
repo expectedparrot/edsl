@@ -35,8 +35,15 @@ def effective_choice_order(raw, key):
     """Remove retained switches only when their associated draw is inactive."""
     policy = raw.get(key)
     if (
-        raw.get("QuestionType") in ("MC", "Matrix", "SBS", "RO", "Slider")
-        and isinstance(policy, dict) and policy.get("Type") == "None"
+        isinstance(policy, dict) and policy.get("Type") == "None"
+        and (
+            raw.get("QuestionType") in ("MC", "Matrix", "SBS", "RO")
+            # For slider rows require explicit empty layout and sample
+            # settings. Never infer the direction of the scale itself.
+            or (raw.get("QuestionType") == "Slider" and key == "Randomization"
+                and "Advanced" in policy and policy.get("TotalRandSubset") == ""
+                and policy.get("EvenPresentation") in (None, False, "false"))
+        )
         and policy.get("Advanced") is None and policy.get("TotalRandSubset") in (None, "")
         and all(policy.get(k) in (None, True, False, "true", "false")
                 for k in ("EvenPresentation", "ConsistentScaleReversal"))

@@ -246,6 +246,18 @@ def test_inactive_order_settings_preserve_authored_slider_row_order(advanced):
     assert data == original
 
 
+def test_explicit_empty_slider_layout_has_no_reversal_pool():
+    data, _ = slider_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    expected = import_qsf(data)
+    raw["Randomization"] = {"Type": "None", "Advanced": None, "TotalRandSubset": "",
+                            "ConsistentScaleReversal": True}
+    report = import_qsf(data)
+    assert report.slider_settings == expected.slider_settings
+    assert report.survey.to_dict() == expected.survey.to_dict()
+    assert not any(d.feature == "Randomization" for d in report.diagnostics)
+
+
 @pytest.mark.parametrize("setting", [
     {"EvenPresentation": True}, {"ConsistentScaleReversal": True},
     {"Advanced": {"RandomSubSet": ["7"]}}, {"TotalRandSubset": "1"}, {"UnknownSetting": True},
