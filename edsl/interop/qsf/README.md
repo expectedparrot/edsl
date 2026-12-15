@@ -2219,6 +2219,23 @@ does not clamp results for partial answers. Inspect `score_percentages`
 and test both sides of each cutoff. Unknown categories, extra writers and
 nonconstant bounds require review.
 
+An ordered Embedded Data declaration can also compute a new field from
+earlier numeric text entries, single-row slider totals and numeric fields,
+including previously assigned treatment values. For example,
+`$e{round((q://QID1/TotalSum - 5) * e://Field/weight, 0)}` becomes a
+`QuestionCompute` at that point in the flow. Inspect `data.field_calculations`
+for each source operand and the corresponding EDSL question name. Each
+later conditional replacement has its own name. A skipped replacement
+forwards the previous value. A subsequent summary can show the final value
+alongside the same scenario pictures used for the ratings.
+
+This path supports parentheses, addition, subtraction, multiplication,
+division and outer whole-number rounding with ties away from zero.
+The compiler translates bounded tokens without running the source expression.
+A missing operand or zero divisor leaves a blank, which fails ordered
+comparisons. Check that convention with the author. Ambiguous same-row
+dependencies, unbound references and other functions require review.
+
 Conditional writes can add or subtract up to 32 integer terms drawn from
 earlier bounded fields and integer constants. Each step needs a bounded
 set of possible totals. A blank operand leaves the sum blank. A skipped

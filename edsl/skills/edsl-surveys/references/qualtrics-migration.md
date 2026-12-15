@@ -47,6 +47,21 @@ restored from an editor description. Check the locator and both answer
 paths. In `data.appended_choices`, a fixed grid can have new rows inserted
 between surviving ones. Compare their positions with `ChoiceOrder`.
 
+For a calculation that feeds later routing, inspect `data.field_calculations`.
+Follow each `operands` entry back to its source question or earlier assignment.
+Check zero, blank, negative and boundary values. The arithmetic importer
+leaves a missing input or a division by zero blank. A blank fails ordered tests.
+Confirm that behavior with the survey author.
+
+When building from a brief such as “show the average of two required ratings
+and ask why if the average exceeds 8”, place both numerical questions before
+a `QuestionCompute(question_name="average", question_text="{{ (a.answer + b.answer) / 2 }}")`.
+Pipe `{{ average.answer }}` into the summary. Skip the follow-up when
+`{{ average.answer }} <= 8`. For optional ratings, guard missing operands
+before computing and specify what the follow-up should do with a blank.
+For a cap or floor, use a separate compute and pipe its final value.
+Keep any randomized inputs tied to their original draw.
+
 For a branch or display rule on a slider or an independent numeric box,
 match the row by source ID even when the page shuffles. Test zero, blank,
 the boundary value and a skipped source. For [counts of matching rows](numeric-row-counts.md),

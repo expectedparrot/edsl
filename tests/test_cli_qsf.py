@@ -1342,3 +1342,15 @@ def test_qsf_shared_table_row_draw_and_guide(tmp_path):
     assert result.exit_code == 0, result.output
     assert envelope["data"]["shuffled_tables"] == ["feedback"]
     assert "ep skills show edsl-surveys --reference references/matrix-rows.md" in envelope["data"]["randomization_guides"]
+
+
+def test_qsf_arithmetic_sources_and_guide(tmp_path):
+    from tests.surveys.test_qsf_field_math import ratio_source
+
+    source = tmp_path / "math.qsf"
+    source.write_text(json.dumps(ratio_source()[0]))
+    result, envelope = invoke(source, tmp_path / "math.ep", "--strict")
+    assert result.exit_code == 0, result.output
+    row, = envelope["data"]["field_calculations"]
+    assert row["operands"]["difference"] == {"q://QID1/TotalSum": "a", "q://QID2/TotalSum": "b"}
+    assert "qualtrics-migration.md" in envelope["data"]["field_calculation_guide"]

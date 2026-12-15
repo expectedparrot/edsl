@@ -428,6 +428,10 @@ def import_qsf_command(
         summary["discard_guide"] = "ep skills show edsl-human-survey --reference references/discard-on-exit.md"
     if summary["score_fields"] or summary["redirects_to_review"]:
         summary["score_exit_guide"] = "ep skills show edsl-surveys --reference references/score-based-exits.md"
+    calculations = [a for a in report.assignments if a.get("kind") == "arithmetic_write"]
+    if calculations:
+        summary["field_calculations"] = calculations
+        summary["field_calculation_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
     slider_scores = [a for a in report.assignments if a.get("row_inputs")]
     if slider_scores:
         summary["slider_row_scores"] = slider_scores

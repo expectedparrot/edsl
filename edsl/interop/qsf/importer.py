@@ -108,6 +108,7 @@ from .randomization import (
     preceding_flow_blocks,
     uses_source_order,
 )
+from .field_math import calculation
 from .conditional_math import (
     compile_calculations, formula, grouped_row_count, integer_totals, score_percentages,
 )
@@ -4103,13 +4104,15 @@ class _Compiler:
                     continue
                 # Resolve every category at the original read, before a
                 # following branch can change either the grade or the field.
-                compiled = compile_calculations(self, values, writer_counts(child))
-                if compiled and all(
-                    key in self.conditional_fields or self.writers[key] == 1
-                    for key in values
+                if all(
+                    key in self.conditional_fields or self.writers[key] == 1 for key in values
                 ):
-                    self.bind_positioned_literals(child, values, calculations=compiled[0])
-                    continue
+                    if all(value.startswith("$e{") for value in values.values()):
+                        if self.bind_arithmetic(child, values):
+                            continue
+                    elif compiled := compile_calculations(self, values, writer_counts(child)):
+                        self.bind_positioned_literals(child, values, calculations=compiled[0])
+                        continue
                 self.invalidate_conditional_fields(values)
             if index in sums:
                 # A total can replace its initial value only after every
@@ -5062,6 +5065,15 @@ class _Compiler:
                     sums[index] = key
         return mixed, sums
 
+    @staticmethod
+    def math_defaults(node, writes):
+        if node.raw.get("BranchLogic") or not isinstance(node.raw.get("EmbeddedData"), list):
+            return None
+        values = numeric_field_values(node, writes)
+        if values and all(v.startswith("$e{") for v in values.values()):
+            return values
+        return None
+
     def conditional_literal_fields(self, children, spellings, mixed_defaults):
         """Only bind fields whose every write has a known position and guard."""
         counts = Counter()
@@ -5083,7 +5095,7 @@ class _Compiler:
                 and any(self.writers[key] > 1 for key in writes)
                 and all(self.writers[key] == spellings[key.casefold()] for key in writes)
                 and self.supports_positioned_literal(child)
-                and (scores := category_defaults(child, writes))
+                and (scores := category_defaults(child, writes) or self.math_defaults(child, writes))
             ):
                 score_defaults[index] = scores
                 counts.update(scores.keys())
@@ -5448,6 +5460,28 @@ class _Compiler:
         ))
         return True
 
+    def bind_arithmetic(self, node, values):
+        if any(self.writer_spellings[key.casefold()] != self.writers[key] for key in values):
+            return False
+        compiled = {key: calculation(self, value, values) for key, value in values.items()}
+        if not all(compiled.values()):
+            return False
+        start = len(self.items)
+        fields, inputs = {}, {}
+        for key, (expression, sources) in compiled.items():
+            name = make_name(f"qsf_{key}", node.id, self.names)
+            self.items.append(QuestionCompute(question_name=name, question_text=expression))
+            self.fields[key] = name, set()
+            self.numeric_pipe_names.add(name)
+            self.piped_text_fields.add(key)
+            fields[key], inputs[key] = name, sources
+        self.positioned_fields.update(fields)
+        self.field_windows.append((start, len(self.items) - 1))
+        self.assignments.append(dict(
+            kind="arithmetic_write", flow_id=node.id, fields=fields, operands=inputs,
+        ))
+        return True
+
     def bind_score_arithmetic(self, node, values):
         if not self.score_domains or not all(
             op and op[0] in ("add", "linear") for op in map(formula, values.values())
@@ -5561,7 +5595,10 @@ class _Compiler:
                     if not expression:
                         # Arithmetic on an earlier score can also produce a
                         # new field, e.g. the number of points still needed.
-                        return overwrite is None and self.bind_score_arithmetic(node, values)
+                        return overwrite is None and (
+                            self.bind_score_arithmetic(node, values)
+                            or self.bind_arithmetic(node, values)
+                        )
                     expressions[key] = expression
                     if domain := integer_totals(domains):
                         totals[key] = domain
@@ -5621,6 +5658,12 @@ class _Compiler:
                 (ref[1] and ref[1] in self.numeric_pipe_sources)
                 or (ref[2] and self.numeric_field_source(self.field_key(ref[2])))
             ) and (not marker or field not in self.fields or self.numeric_field_source(field)):
+                self.numeric_pipe_names.add(name)
+            if (
+                marker and not calculations and field not in expressions
+                and self.numeric_field_source(field) in self.numeric_pipe_names
+                and numeric_code_domain({value})
+            ):
                 self.numeric_pipe_names.add(name)
             # Either side can forward respondent text. Keep it literal across
             # repeated renders and never infer a finite routing domain.
@@ -8946,6 +8989,17 @@ class _Compiler:
             raw = {**raw, "QuestionText": q.raw_text}
             content = " ".join([q.raw_text] + [str(c.text) for c in q.choices])
             self.picture_options[q.id] = labels(q.choices)
+        # A rating and its later summary may show the same picture. Bind
+        # all files before substituting values, never inside media attributes.
+        if (
+            raw.get("QuestionType") in ("MC", "Slider") and q.id not in self.loop_positions
+            and self.graphics and re.search(r"\$\{(?:q|e)://", q.raw_text)
+            and has_graphic(self.graphics, q.raw_text)
+            and not re.search(r"<[^>]*\$\{|<(?:script|iframe|audio|video|object|embed)\b", q.raw_text, re.I)
+        ):
+            q = replace(q, raw_text=prompt_graphic(self, q.raw_text))
+            raw = {**raw, "QuestionText": q.raw_text}
+            content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
         if self.static_prompts and q.id not in self.loop_positions:
             text = q.raw_text
             if "${q://" in text:

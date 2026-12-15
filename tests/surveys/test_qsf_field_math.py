@@ -1,0 +1,120 @@
+from copy import deepcopy
+
+import pytest
+
+from edsl import Survey
+from edsl.interop.qsf import import_qsf
+from tests.surveys.test_qsf_slider_fields import slider_source
+
+
+def ratio_source():
+    data, write = slider_source()
+    write["EmbeddedData"].pop(0)
+    write["EmbeddedData"][0]["Value"] = "$e{ (q://QID1/TotalSum - 5) / ${q://QID2/TotalSum} }"
+    return data, write, data["SurveyElements"][-1]["Payload"]["Flow"]
+
+
+def test_quotient_routing_survives_save(tmp_path):
+    data, _, _ = ratio_source()
+    report = import_qsf(data)
+    path = str(tmp_path / "quotient.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    (assignment,) = report.assignments
+    assert assignment["kind"] == "arithmetic_write"
+    name = assignment["fields"]["difference"]
+    (skip,) = survey.rule_collection.applicable_rules(survey.question_names.index("follow"), before_rule=True)
+    for a, b, expected, skipped in (
+        (10, 2, 2.5, False), (5, 1, 0, False), (1, 2, -2, True),
+        (2, 0, "", True), (None, 2, "", True), ("", 2, "", True),
+    ):
+        answer = survey[name].answer_question_directly({"a": {"answer": a}, "b": {"answer": b}})
+        assert answer["answer"] == expected
+        assert bool(skip.evaluate({name + ".answer": expected})) is skipped
+    assert survey[name].answer_question_directly({})["answer"] == ""
+
+
+def test_rounded_field_versions_and_overrides():
+    data, write, flow = ratio_source()
+    write["EmbeddedData"][0]["Field"] = "ratio"
+    rounding = deepcopy(write)
+    rounding["FlowID"] = "FL_round"
+    rounding["EmbeddedData"][0].update(
+        Field="difference", Value="$e{round(e://Field/ratio * 2 + 1, 0)}"
+    )
+    branch = deepcopy(flow[-1])
+    branch["FlowID"] = "FL_bound"
+    replacement = deepcopy(rounding)
+    replacement["FlowID"] = "FL_limit"
+    replacement["EmbeddedData"][0]["Value"] = "10"
+    branch["Flow"] = [replacement]
+    branch["BranchLogic"]["0"]["0"].update(Operator="GreaterThan", RightOperand="10")
+    flow[2:2] = [rounding, branch]
+    report = import_qsf(data)
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    first, second, last = report.assignments
+    name = first["fields"]["ratio"]
+    rounded = second["fields"]["difference"]
+    limit = last["fields"]["difference"]
+    assert name == second["operands"]["difference"]["e://Field/ratio"]
+    marker = last["condition_question"]
+    for x, expected in [(0.75, 3), (-1.75, -3), (6, 13), ("", "")]:
+        value = report.survey[rounded].answer_question_directly({name: {"answer": x}})
+        assert value["answer"] == expected
+        ctx = {rounded: value}
+        if expected == 13:
+            ctx[marker] = {"answer": "taken"}
+        result = report.survey[limit].answer_question_directly(ctx)
+        assert result["answer"] == ("10" if expected == 13 else str(expected))
+
+
+@pytest.mark.parametrize("body", [
+    "q://QID1/TotalSum ** 2", "q://QID1/TotalSum + e://Field/difference",
+    "q://QID1/TotalSum + e://Field/future", "q://QID1/TotalSum | int",
+    "q://QID1/TotalSum + 1e50", "q://QID1/TotalSum + (1 + 2",
+    "round(q://QID1/TotalSum, 1)", "q://QID1/TotalSum + {{bad}}",
+    "q://QID1/ChoiceTextEntryValue + 1", "q://QID1/TotalSum +" + "2+" * 140 + "1",
+])
+def test_unknown_or_ambiguous_calculation_blocks_whole_write(body):
+    data, write, _ = ratio_source()
+    write["EmbeddedData"].append(dict(write["EmbeddedData"][0], Field="other", Value="$e{" + body + "}"))
+    report = import_qsf(data)
+    assert not report.assignments
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+def test_numeric_entry_nested_division_and_missing_source():
+    data, write, _ = ratio_source()
+    for q in data["SurveyElements"][:2]:
+        raw = q["Payload"]
+        raw.update(QuestionType="TE", Selector="SL", Validation={"Settings": {
+            "ForceResponse": "OFF", "Type": "ContentType", "ContentType": "ValidNumber",
+            "ValidNumber": {"Min": "", "Max": "", "NumDecimals": "0"},
+        }})
+        for key in ("Choices", "ChoiceOrder", "Configuration"):
+            raw.pop(key)
+    write["EmbeddedData"][0]["Value"] = (
+        "$e{ q://QID1/ChoiceTextEntryValue / (100 / q://QID2/ChoiceTextEntryValue) }"
+    )
+    report = import_qsf(data)
+    compute = report.survey[report.assignments[0]["fields"]["difference"]]
+    for a, b, result in [(2, 25, 0.5), (2, 0, ""), (None, 4, ""), (0, 3, 0)]:
+        assert compute.answer_question_directly({"a": {"answer": a}, "b": {"answer": b}})["answer"] == result
+
+
+def test_summary_pipes_values_only_when_all_pictures_can_be_bound(tmp_path):
+    from tests.surveys.test_qsf_side_by_side import picture_table
+
+    _, _, images = picture_table(tmp_path)
+    data, _, _ = ratio_source()
+    prompt = data["SurveyElements"][2]["Payload"]
+    prompt.update(QuestionType="MC", Selector="SAVR", ChoiceOrder=["1", "2"],
+                  Choices={"1": {"Display": "Agree"}, "2": {"Display": "Disagree"}})
+    picture = '<img src="https://example.qualtrics.com/CP/Graphic.php?IM=IM_{}">'
+    prompt["QuestionText"] = (
+        picture.format("left") + " First ${q://QID1/TotalSum} "
+        + picture.format("right") + " Second ${q://QID2/TotalSum}"
+    )
+    text = import_qsf(data, graphics=images).survey["follow"].question_text
+    assert text.index("IM_left") < text.index("a.answer") < text.index("IM_right") < text.index("b.answer")
+    assert "${q://" in import_qsf(data, graphics={("IM_left", ""): images["IM_left", ""]}).survey["follow"].question_text
