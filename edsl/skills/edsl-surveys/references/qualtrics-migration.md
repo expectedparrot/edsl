@@ -900,6 +900,7 @@ If `report.country_code_field` is set, keep the Humanize schema and check the Co
 
 ## Verify carried choices and text lookups
 
+- For a checkbox grid with “None of these”, set `exclusive_options=["None of these"]` on `QuestionCheckboxMatrix`. On import check `data.exclusive_matrix_options`. Test a single exclusive check, switching back to an ordinary column and a second row with two checks.
 - For a single choice carried into a later radio question, compare `selected_choice_source` with the source on that visit. Try a blank, a one-character option and a label with leading zeros. See [answer piping](answer-piping.md#confirm-one-selection).
 - For a checkbox that narrows an earlier selection, submit zero, one and several options. Verify that an empty list skips the follow-up. Check shuffled labels on refresh and change the selection on the next loop row to detect leakage.
 - For a single favorite or a required drag ranking, run `ep skills show edsl-surveys --reference references/answer-piping.md`. Reopen the survey and verify the ranking contains exactly the selected labels. Check `x`-prefixed IDs against the source choice bank.

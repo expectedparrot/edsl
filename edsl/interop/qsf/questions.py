@@ -705,6 +705,13 @@ def convert_item(
             "Review missing or partially answered matrix rows against source validation"
         )
         opts, shuffle_rows, pinned = ordered_matrix_items(q, raw, opts)
+        columns = labels(q.scale)
+        answers = raw.get("Answers")
+        exclusive = [
+            label for choice, label in zip(q.scale, columns)
+            if isinstance(answers, dict) and isinstance(answers.get(choice.id), dict)
+            and flagged(answers[choice.id].get("ExclusiveAnswer"))
+        ]
         return [
             QuestionCheckboxMatrix(
                 randomize_items=shuffle_rows,
@@ -712,7 +719,8 @@ def convert_item(
                 question_name=name,
                 question_text=prompt or "Select applicable options.",
                 question_items=opts,
-                question_options=labels(q.scale),
+                question_options=columns,
+                exclusive_options=exclusive,
             )
         ]
     if q.type == "matrix_single" or (

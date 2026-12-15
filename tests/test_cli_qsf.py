@@ -1303,6 +1303,24 @@ def test_explicit_card_url_maps_only_to_the_supplied_local_file(tmp_path):
     assert envelope["data"]["choice_images"]["sort"]["card_9"]["width"] == 90
 
 
+def test_matrix_summary_identifies_exclusive_columns(tmp_path):
+    from tests.surveys.test_qsf_import import instrument
+
+    data = instrument()
+    data["SurveyElements"][0]["Payload"].update(
+        QuestionType="Matrix", Selector="Likert", SubSelector="MultipleAnswer",
+        Choices={"1": {"Display": "Breakfast"}, "2": {"Display": "Dinner"}},
+        Answers={"3": {"Display": "Tea"}, "7": {"Display": "Neither", "ExclusiveAnswer": True}},
+    )
+    path = tmp_path / "food.qsf"
+    path.write_text(json.dumps(data))
+    result, envelope = invoke(path, tmp_path / "food.ep")
+    assert result.exit_code == 0, result.output
+    report = json.loads((tmp_path / "food.ep.qsf-report.json").read_text())
+    expected = {"feedback": ["Neither"]}
+    assert envelope["data"]["exclusive_matrix_options"] == report["exclusive_matrix_options"] == expected
+
+
 def test_matrix_carry_summary_matches_saved_row_map(tmp_path):
     from tests.surveys.test_qsf_matrix_carry import slider_grid
 

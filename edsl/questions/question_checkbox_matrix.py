@@ -69,6 +69,7 @@ def create_checkbox_matrix_response(
     min_selections: int,
     max_selections: int,
     permissive: bool = False,
+    exclusive_options: Optional[List[str]] = None,
 ) -> Type[BaseModel]:
     """Build a response model with per-row checkbox validation."""
 
@@ -104,6 +105,10 @@ def create_checkbox_matrix_response(
                     raise ValueError(f"Invalid options for row {row!r}: {invalid}")
                 if len(selected) != len(set((type(value).__name__, repr(value)) for value in selected)):
                     raise ValueError(f"Duplicate selections for row {row!r}")
+                if exclusive_options and any(value in exclusive_options for value in selected):
+                    if len(selected) != 1:
+                        raise ValueError(f"Exclusive options must be selected alone in row {row!r}")
+                    continue
                 if not min_selections <= len(selected) <= max_selections:
                     raise ValueError(
                         f"Row {row!r} must have between {min_selections} and {max_selections} selections; got {len(selected)}"
@@ -167,6 +172,7 @@ class QuestionCheckboxMatrix(QuestionBase):
         permissive: bool = False,
         randomize_items: bool = False,
         items_to_pin: Optional[List[str]] = None,
+        exclusive_options: Optional[List[str]] = None,
     ):
         self.question_name = question_name
         self.question_text = question_text
@@ -185,6 +191,18 @@ class QuestionCheckboxMatrix(QuestionBase):
             )
         self.question_items = question_items
         self.question_options = question_options
+        if exclusive_options is not None and (
+            not isinstance(exclusive_options, list)
+            or not isinstance(question_options, list)
+            or any(not isinstance(value, str) or value not in question_options for value in exclusive_options)
+            or len(set(exclusive_options)) != len(exclusive_options)
+            or (exclusive_options and self.max_selections == 0)
+        ):
+            raise QuestionCreationValidationError(
+                "exclusive_options must be unique text options that can be selected."
+            )
+        if exclusive_options:
+            self._exclusive_options = list(exclusive_options)
         self.option_labels = option_labels or {}
         self.include_comment = include_comment
         self.answering_instructions = answering_instructions
@@ -214,6 +232,11 @@ class QuestionCheckboxMatrix(QuestionBase):
         """Labels that stay at their authored positions."""
         return getattr(self, "_items_to_pin", [])
 
+    @property
+    def exclusive_options(self) -> list[str]:
+        """Columns that must be checked alone within their row."""
+        return list(getattr(self, "_exclusive_options", []))
+
     def create_response_model(self) -> Type[BaseModel]:
         return create_checkbox_matrix_response(
             self.question_items,
@@ -221,20 +244,29 @@ class QuestionCheckboxMatrix(QuestionBase):
             self.min_selections,
             self.max_selections,
             self.permissive,
+            self.exclusive_options,
         )
 
     def _simulate_answer(self) -> dict:
         answer = {}
+        exclusive = self.exclusive_options
+        regular = [value for value in self.question_options if value not in exclusive]
+        maximum = min(self.max_selections, len(regular))
         for row in self.question_items:
-            count = random.randint(self.min_selections, self.max_selections)
-            answer[row] = random.sample(self.question_options, count)
+            if exclusive and (maximum < self.min_selections or random.choice([True, False])):
+                answer[row] = [random.choice(exclusive)]
+            else:
+                count = random.randint(self.min_selections, maximum)
+                answer[row] = random.sample(regular, count)
         return {"answer": answer, "comment": "Sample checkbox matrix response"}
 
     def _markdown_answer(self, view):
         return md.matrix(
             self,
             "For each row: "
-            + md.select_count(self.min_selections, self.max_selections),
+            + md.select_count(self.min_selections, self.max_selections)
+            + (". Choose any of these alone in its row: " + ", ".join(self.exclusive_options)
+               if self.exclusive_options else ""),
             marker="☐",
         )
 

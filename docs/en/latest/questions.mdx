@@ -192,7 +192,8 @@ q = QuestionCheckboxMatrix(
     question_name="weekly_activities",
     question_text="Which activities do you do on each day?",
     question_items=["Monday", "Tuesday", "Wednesday"],
-    question_options=["Exercise", "Cooking", "Reading"],
+    question_options=["Exercise", "Cooking", "Reading", "None"],
+    exclusive_options=["None"],
     min_selections=0,
     max_selections=2,
     option_labels={"Exercise": "Workout or sport"},
@@ -200,6 +201,12 @@ q = QuestionCheckboxMatrix(
 ```
 
 The answer maps each row label to a list, for example `{"Monday": ["Exercise", "Reading"], "Tuesday": [], "Wednesday": ["Cooking"]}`. The bounds apply independently to every row. By default, every declared row must be present and all selections must be declared options.
+
+An exclusive option must be the only selection in its row. It satisfies
+the row minimum by itself. Choosing `None` for Monday still allows
+Exercise and Cooking on Tuesday. An empty list records no selection,
+which is distinct from explicitly choosing `None`. Use exact text
+options in `exclusive_options`.
 
 Date and datetime answers use explicit machine-readable formats. A `date_time`
 answer must include its timezone offset; a naive datetime is rejected. A

@@ -233,6 +233,46 @@ def test_multi_answer_likert_uses_native_checkbox_grid():
     assert matrix._validate_answer({"answer": value})["answer"] == value
 
 
+def test_checkbox_matrix_exclusive_columns_are_per_row_and_follow_answer_ids():
+    from edsl.questions.exceptions import QuestionAnswerValidationError
+
+    data = instrument()
+    data["SurveyElements"][0]["Payload"].update(
+        QuestionType="Matrix", Selector="Likert", SubSelector="MultipleAnswer",
+        Choices={"1": {"Display": "Breakfast"}, "2": {"Display": "Dinner"}},
+        AnswerOrder=[7, 3, 9, 4],
+        Answers={
+            "3": {"Display": "Tea", "ExclusiveAnswer": False},
+            "4": {"Display": "Coffee"},
+            "7": {"Display": "Neither", "ExclusiveAnswer": True},
+            "9": {"Display": "Unknown", "ExclusiveAnswer": "true"},
+        },
+    )
+    matrix = Survey.from_dict(import_qsf(data).survey.to_dict()).questions[1]
+    assert matrix.exclusive_options == ["Neither", "Unknown"]
+    answer = {"Breakfast": ["Tea", "Coffee"], "Dinner": ["Neither"]}
+    assert matrix._validate_answer({"answer": answer})["answer"] == answer
+    for conflict in (["Neither", "Coffee"], ["Unknown", "Neither"]):
+        with pytest.raises(QuestionAnswerValidationError):
+            matrix._validate_answer({"answer": {**answer, "Dinner": conflict}})
+
+
+def test_checkbox_matrix_exclusive_selection_satisfies_minimum():
+    from edsl.questions.question_checkbox_matrix import QuestionCheckboxMatrix
+    from edsl.questions.exceptions import QuestionErrors
+
+    spec = dict(question_name="days", question_text="Which days?", question_items=["A", "B"],
+                question_options=["Mon", "Tue", "None"], min_selections=2)
+    matrix = QuestionCheckboxMatrix(**spec, exclusive_options=["None"])
+    answer = {"A": ["None"], "B": ["Mon", "Tue"]}
+    assert matrix._validate_answer({"answer": answer})["answer"] == answer
+    for _ in range(10):
+        matrix._validate_answer(matrix._simulate_answer())
+    for invalid in (["Wed"], ["Mon", "Mon"], "Mon"):
+        with pytest.raises(QuestionErrors):
+            QuestionCheckboxMatrix(**spec, exclusive_options=invalid)
+
+
 def rank_instrument():
     data = instrument()
     source = data["SurveyElements"][1]["Payload"]

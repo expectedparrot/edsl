@@ -1654,6 +1654,15 @@ integer. Test both versions and the path that skips the branch. Verify
 that a refresh keeps the version and that a skipped participant sees
 neither follow-up. Readers outside that branch still require review.
 
+### Exclusive options in checkbox grids
+
+For a multiple-answer Likert matrix the importer reads `ExclusiveAnswer`
+from each answer column. The EDSL `QuestionCheckboxMatrix` stores
+`exclusive_options` by label. In the CLI, check `data.exclusive_matrix_options`
+after `ep surveys import-qsf`. In Coopr, selecting an exclusive column
+clears other checks on that row. Choosing a regular column clears the
+exclusive answer. Confirm that selections in other rows stay put.
+
 ### Carry rows from a matrix column
 
 For a required single-answer Likert matrix, a later grid or horizontal

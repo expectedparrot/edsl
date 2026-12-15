@@ -133,6 +133,7 @@ def import_qsf_command(
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For branches based on relative group order, check data.block_precedence.
     For assignments at the end of shuffled pages, check data.shuffled_page_writes.
+    Check data.exclusive_matrix_options for columns that must be selected alone in a row.
     For rows carried from a required matrix, check data.carried_matrix_rows
     for the source question, scale ID and row keys or slider names.
     Check data.response_quality_fields for provider inputs and
@@ -350,6 +351,10 @@ def import_qsf_command(
             key: name for a in report.assignments
             if a.get("kind") == "recipient_scenario_input"
             for key, name in a["fields"].items()
+        },
+        "exclusive_matrix_options": {
+            q.question_name: q.exclusive_options for q in report.survey.questions
+            if q.question_type == "checkbox_matrix" and q.exclusive_options
         },
         "matrix_jumps": [
             s for s in report.skips
@@ -712,6 +717,7 @@ def import_qsf_command(
         "slider_alternatives": report.slider_alternatives,
         "response_quality_fields": report.response_quality_fields,
         "response_quality_options": summary["response_quality_options"],
+        "exclusive_matrix_options": summary["exclusive_matrix_options"],
         "carried_matrix_rows": summary["carried_matrix_rows"],
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,
