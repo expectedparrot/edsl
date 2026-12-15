@@ -727,3 +727,14 @@ For automatic quota exits, check `EndCurrentSurvey` even when Survey Flow has no
 - For a [sample drawn from earlier selections](eligible-loop-sample.md), inspect the answer named by `selection_question`. It holds the ordered IDs that qualified and were sampled. Test zero, fewer than requested and more than requested. For static draws compare the selected blocks directly. See [Repeated survey blocks and eligibility](repeated-blocks.md).
 - For quota reassignment, compare the original reservation with the final field used for routing and completion. In `data.completion_quotas`, check `nonmatching_endings` for stops before a match is possible and `record_only` for a counter that no branch reads. Run `ep skills show edsl-shared-state --reference references/quota-fallback.md` for a rehearsal.
 - For a completion quota, opt into `allocation_scope` and inspect `report.quotas`. Verify the branch checks and the final recording step, including which early exits are excluded. Reuse the saved survey and storage with stable respondent IDs. The count starts at zero. Concurrent participants can pass the last check together. Use an atomic admission quota when a hard cap at entry is required.
+
+## Pick, Group, & Rank with library pictures
+
+Supply the original files with repeated `--graphic IM_id@version path`
+arguments. Inspect `choice_images` in the CLI response and keep the
+scenario list from the report. Match answer keys to original IDs in
+`group_ranks`. Keep library titles private and check both orders after a
+shuffle. A single-group rank equality can route on first place. Review
+ambiguous ranks across groups and pictures embedded in choice HTML.
+Run `ep skills show edsl-surveys --reference references/image-cards.md`
+to build the equivalent survey from a brief.

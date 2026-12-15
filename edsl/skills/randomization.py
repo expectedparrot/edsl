@@ -17,6 +17,7 @@ _RANDOMIZATION_GUIDES = {
     "visit-pipes": ("edsl-surveys", "Shuffle visits and repeat a name from the previous page of each visit"),
     "live-loop-rows": ("edsl-surveys", "Shuffle repeated pages and reveal a follow-up on the same page"),
     "all-loop-ratings": ("edsl-surveys", "Shuffle rating pages and follow up only if every score is zero"),
+    "image-cards": ("edsl-surveys", "Shuffle picture cards and follow up on the top ranked image"),
     "group-rank": ("edsl-surveys", "Shuffle cards then rank them within named groups"),
     "selected-matrix-rows": ("edsl-surveys", "Shuffle matrix rows based on earlier checkbox selections"),
     "conditional-matrix-rows": ("edsl-surveys", "Shuffle only the matrix rows with names entered earlier"),
@@ -71,6 +72,7 @@ _GUIDE_TERMS = {
     "visit-pipes": "loop merge shuffle row block follow up pipe piping answer text entered submitted earlier reuse next",
     "live-loop-rows": "loop merge current iteration same page live immediate reactive reveal",
     "all-loop-ratings": "loop merge all slider rating score equal every match zero",
+    "image-cards": "photo image picture symbol card sort rank position first placement pile",
     "group-rank": "card sort placement pile drag drop ranking",
     "selected-matrix-rows": "grid selected unselected checked unchecked picked choices rated filter ticked",
     "conditional-matrix-rows": "conditional visible entered previously named roster",
@@ -370,6 +372,11 @@ def guides_for_brief(brief):
             "screened-draws", "balanced-arms", "stratified-images", "quota-filtered-draws", "quota-fallback", "eligible-block-samples", "balanced-question-samples",
             "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "fixed-section-endings", "conditional-arm-shuffles",
         } and design != policy:
+            continue
+        if design == "image-cards" and not (
+            terms.intersection(map(query.stem, ("image", "picture", "photo", "symbol")))
+            and terms.intersection(map(query.stem, ("card", "sort", "rank", "pile")))
+        ):
             continue
         if design == "treatment-scales" and not (
             terms.intersection(map(query.stem, ("balance", "evenly")))

@@ -77,7 +77,7 @@ def _scenario_attachment(package):
     "--graphic", "graphic_paths", multiple=True,
     type=(str, click.Path(exists=True, dir_okay=False, path_type=Path)),
     metavar="IMAGE_ID[@VERSION] FILE",
-    help="Supply a local Qualtrics library image. Standalone graphics accept PNG, JPEG, GIF, WebP and BMP. Repeat for each image in every arm of a balanced draw. Inspect allocations[].prompt_fields for the selected stimuli.",
+    help="Supply a local Qualtrics library image. For picture cards inspect choice_images by answer key. Standalone graphics accept PNG, JPEG, GIF, WebP and BMP. Repeat for each image in every arm of a balanced draw. Inspect allocations[].prompt_fields for the selected stimuli.",
 )
 @click.option(
     "--completion-messages", type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -395,6 +395,12 @@ def import_qsf_command(
             and versioned.intersection(a["fields"])
         ]
         summary["score_replacement_guide"] = "ep skills show edsl-surveys --reference references/score-snapshots.md"
+    image_cards = {
+        q.question_name: q.choice_images for q in report.survey.questions
+        if q.question_type == "group_rank" and q.choice_images
+    }
+    if image_cards:
+        summary["choice_images"] = image_cards
     summary.update(_answer_piping_guidance(report.survey))
     starts = [
         {key: record[key] for key in ("qid", "flow_id", "midpoint_keyboard_starts")}

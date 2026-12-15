@@ -1971,6 +1971,15 @@ one placement. Review ambiguous labels, active content, subset draws and
 custom validation. Rehearse the design with
 `ep skills show edsl-surveys --reference references/group-rank.md`.
 
+For library pictures, supply each original with `--graphic IM_id@version path`
+(or `IM_id` for an unversioned reference). Retain the scenario attachment.
+Inspect `choice_images` by question and answer key. An uncaptioned card uses
+`card_<choice ID>` and hides the label. The library title can reveal the
+answer. Do not pipe image keys as selected captions. A single-group
+`ChoiceNumericEntryValue/Rank/<id>` equality can test a one-based position.
+An unscoped rank with multiple groups requires review. See
+`ep skills show edsl-surveys --reference references/image-cards.md`.
+
 ### Score fields, visibility and exit destinations
 
 A prompt can display one or more integer category totals from submitted

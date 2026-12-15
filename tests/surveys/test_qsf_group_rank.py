@@ -171,3 +171,84 @@ def test_card_membership_skipped_and_escaped_values(selected):
     for placed in [True, False]:
         answer = {group: [item] if placed else [], "Other": [] if placed else [item]}
         assert study.next_group("page", {"cards": answer})["is_end"] == (placed == selected)
+
+
+def _picture_task(tmp_path, operator="EqualTo", position="1"):
+    from edsl import FileStore
+    from PIL import Image
+
+    data = _sort_and_followup("Selected")
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.update(Groups=["Chosen"], NumberOfGroups=1)
+    raw["Validation"]["Settings"].update(MaxChoices="2", MinChoices="1")
+    path = tmp_path / "shape.png"
+    Image.new("RGB", (4, 2), "orange").save(path)
+    files = {("IM_shape", "2"): FileStore(str(path))}
+    for cid in ("7", "9"):
+        raw["Choices"][cid] = {
+            "Display": "&nbsp;" if cid == "9" else "Red",
+            "Image": {"ImageLocation": "IM_shape", "Display": "Private title", "GraphicVersion": 2},
+        }
+    test = data["SurveyElements"][-1]["Payload"]["Flow"][1]["BranchLogic"]["0"]["0"]
+    locator = "q://QIDsort/ChoiceNumericEntryValue/Rank/9"
+    test.update(ChoiceLocator=locator, LeftOperand=locator, RightOperand=position, Operator=operator)
+    return data, files
+
+
+def test_image_cards_keep_identity_and_rank_routes_after_shuffle(tmp_path):
+    from edsl import Survey
+
+    data, files = _picture_task(tmp_path)
+    report = import_qsf(data, graphics=files)
+    assert not report.diagnostics
+    path = str(tmp_path / "cards.ep")
+    report.survey.git.save(path, sync_coop=False)
+    saved = Survey.git.load(path, sync_coop=False)
+    assert "Private title" not in str(saved.to_dict())
+    assert saved["sort"].choice_images == {
+        "card_9": {"field": "qsf_graphic_IM_shape_2", "show_label": False},
+        "Red": {"field": "qsf_graphic_IM_shape_2", "show_label": True},
+    }
+    assert report.scenario_list[0]["qsf_graphic_IM_shape_2"].base64_string == files["IM_shape", "2"].base64_string
+    for cards in [["card_9", "Red"], ["Red", "card_9"], ["Red"]]:
+        session = saved.draw().start_session()
+        answer = {"Chosen": cards}
+        session.answer("sort", answer)
+        session.forward()
+        assert (session.current_name == "later") == (cards[0] == "card_9")
+        columns = report.group_ranks["sort"].encode(answer)
+        assert report.group_ranks["sort"].decode(*columns) == answer
+
+
+@pytest.mark.parametrize("operator, rank", [("NotEqualTo", "1"), ("EqualTo", "0"), ("EqualTo", "3"),
+                                             ("EqualTo", "1.5"), ("EqualTo", "01")])
+def test_unresolved_card_rank_requires_review(tmp_path, operator, rank):
+    data, files = _picture_task(tmp_path, operator, rank)
+    result = import_qsf(data, graphics=files)
+    assert any(d.feature == "BranchLogic" for d in result.diagnostics)
+
+
+def test_unscoped_card_rank_must_have_one_group(tmp_path):
+    data, files = _picture_task(tmp_path)
+    data["SurveyElements"][0]["Payload"].update(Groups=["Chosen", "Other"], NumberOfGroups=2)
+    assert any(d.feature == "BranchLogic" for d in import_qsf(data, graphics=files).diagnostics)
+
+
+@pytest.mark.parametrize("case", ["wrong_version", "no_file", "invalid_id", "extra_behavior", "collision"])
+def test_incomplete_card_images_leave_no_fields(tmp_path, case):
+    data, files = _picture_task(tmp_path)
+    pool = data["SurveyElements"][0]["Payload"]["Choices"]
+    if case == "no_file":
+        files.clear()
+    elif case == "wrong_version":
+        pool["7"]["Image"]["GraphicVersion"] = 3
+    elif case == "invalid_id":
+        pool["7"]["Image"]["ImageLocation"] = "../example"
+    elif case == "extra_behavior":
+        pool["7"]["Image"]["Link"] = "example"
+    else:
+        pool["7"]["Display"] = "card_9"
+    report = import_qsf(data, graphics=files)
+    assert "sort" not in report.survey.question_names
+    assert any(d.feature == "PGR" for d in report.diagnostics)
+    assert not report.scenario_list

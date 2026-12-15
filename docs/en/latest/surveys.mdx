@@ -48,6 +48,13 @@ keeps the respondent's order. Use `group_rank_condition` from `edsl.surveys.rule
 to test membership at any rank on a later page. A missing answer satisfies
 neither a positive nor a negative membership test.
 
+To ask about first place, use `group_rank_condition(cards, "Signs", "Now", rank=1)`.
+In the example above, moving Shelters above Signs changes that result.
+For pictures, map each stable answer key to a scenario field in `choice_images`.
+Use `show_label=False` to hide a neutral key on a picture-only card. Keep the
+keys neutral because they appear in accessible controls, model prompts and exports.
+Run `ep skills show edsl-surveys --reference references/image-cards.md` for an example.
+
 Run `ep skills show edsl-surveys --reference references/group-rank.md` to build
 the survey and check both paths after reopening it. In a QSF report, inspect
 `group_ranks` for original choice IDs, group order and custom export names.

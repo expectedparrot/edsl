@@ -2364,6 +2364,19 @@ class _Compiler:
         # decision is reached. Use only the answer from its latest placement.
         local = self.branch_answers.get(qid) if flow_branch and previous is None else None
         branch_answer = local[1] if local and local[0] == self.referenced[qid] else None
+        if (raw.get("QuestionType") == "PGR" and operator == "EqualTo"
+                and self.question_placements[qid] == self.referenced[qid] == 1):
+            # A randomized arm can leave a stale ranking on a return visit.
+            # Test the arm guard as well as the submitted rank.
+            source = previous or branch_answer
+            if source:
+                return self.answer_test(test, source)
+            exposure = self.flow_exposures.get(qid)
+            if submitted and exposure:
+                skip, answer = exposure
+                match = self.answer_test(test, answer)
+                return f"(not ({skip}) and ({match}))" if skip and match else match
+            return None
         if raw.get("QuestionType") == "HeatMap":
             source = previous or branch_answer
             if (not source or self.scripted or self.question_placements[qid] != 1
@@ -2939,14 +2952,34 @@ class _Compiler:
             if (
                 len(items) != 1 or items[0].question_type != "group_rank"
                 or test.get("QuestionID") != question.id
-                or test.get("Operator") not in ("Selected", "NotSelected")
-                or test.get("RightOperand") not in ("", None)
-                or not isinstance(locator, str) or not locator.startswith(prefix)
+                or not isinstance(locator, str)
                 or not self.valid_entry_locator(test, question.id, locator)
             ):
                 return None
-            match = re.fullmatch(r"Group/([0-9]+)/(0|[1-9][0-9]*)", locator[len(prefix):])
             mapping = self.group_ranks.get(items[0].question_name)
+            rank_prefix = f"q://{question.id}/ChoiceNumericEntryValue/Rank/"
+            if locator.startswith(rank_prefix):
+                cid = locator[len(rank_prefix):]
+                rank = str(test.get("RightOperand"))
+                # The locator has no group ID. Multiple groups can each
+                # have a first choice, so leave that case for review.
+                if (
+                    not mapping or len(mapping.groups) != 1 or cid not in mapping.choices
+                    or test.get("Operator") != "EqualTo"
+                    or not re.fullmatch(r"[1-9][0-9]{0,8}", rank)
+                    or int(rank) > min(items[0].max_items, items[0].max_per_group)
+                ):
+                    return None
+                return group_rank_condition(
+                    items[0], mapping.choices[cid], mapping.groups[0], rank=int(rank)
+                )
+            if (
+                test.get("Operator") not in ("Selected", "NotSelected")
+                or test.get("RightOperand") not in ("", None)
+                or not locator.startswith(prefix)
+            ):
+                return None
+            match = re.fullmatch(r"Group/([0-9]+)/(0|[1-9][0-9]*)", locator[len(prefix):])
             if not match or not mapping or match[1] not in mapping.choices:
                 return None
             group = next((g for i, g in enumerate(mapping.groups) if str(i) == match[2]), None)
@@ -7618,6 +7651,7 @@ class _Compiler:
                 elif (
                     raw.get("QuestionType") == "PGR" and len(items) == 1
                     and items[0].question_type == "group_rank" and items[0].max_items == 1
+                    and not items[0].choice_images
                 ):
                     fields[qid, "ChoiceGroup/SelectedChoices", None] = SingleRankedChoice(
                         items[0].question_name
@@ -8653,7 +8687,7 @@ class _Compiler:
                 self.drill_down_settings[name] = settings
                 items = [item]
             elif raw.get("QuestionType") == "PGR":
-                item, mapping, presentation = group_rank_question(raw, name, self.message_css)
+                item, mapping, presentation = group_rank_question(raw, name, self.message_css, compiler=self)
                 self.group_ranks[name] = mapping
                 self.group_rank_settings[name] = presentation
                 if simple_order(raw.get("Randomization"), "All"):

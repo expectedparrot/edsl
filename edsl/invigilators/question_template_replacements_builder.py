@@ -85,6 +85,14 @@ class QuestionTemplateReplacementsBuilder:
             result = self._extract_file_keys_from_question_text(
                 question_text, file_keys
             )
+            if getattr(self.question, "question_type", None) == "group_rank" and self.question.choice_images:
+                # Leave the cached text lookup untouched. Two questions can
+                # share a stem and have different image cards.
+                result = list(result)
+                for option in self.question.question_options:
+                    image = self.question.choice_images.get(option)
+                    if image and image["field"] in file_keys and image["field"] not in result:
+                        result.append(image["field"])
             self._cached_question_file_keys = result
 
         return self._cached_question_file_keys

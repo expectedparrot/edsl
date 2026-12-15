@@ -2133,6 +2133,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         for block in survey.question_order["blocks"]
     ):
         guides.append(_guide_command("numeric-rows"))
+    if any(q.question_type == "group_rank" and q.choice_images for q in survey.questions):
+        guides.append(_guide_command("image-cards"))
     if any(q.question_type == "group_rank" for q in survey.questions):
         guides.append(_guide_command("group-rank"))
     if any(getattr(q, "randomize_items", False) for q in survey.questions):

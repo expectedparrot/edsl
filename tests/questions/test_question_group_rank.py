@@ -103,3 +103,36 @@ def test_partial_group_rank_roundtrip():
         ):
             with pytest.raises(ValueError):
                 mapping.decode(groups, bad, blank=blank)
+
+
+def test_model_sees_only_current_cards_and_attaches_a_shared_file_once(tmp_path):
+    from edsl import FileStore, Scenario
+    from PIL import Image
+
+    cards = question(choice_images={"Words": {"field": "tree"}, "Music": {"field": "tree"}})
+    path = tmp_path / "tree.png"
+    Image.new("RGB", (3, 2), "red").save(path)
+    scenario = Scenario({"tree": FileStore(str(path)), "irrelevant": FileStore(str(path))})
+    calls = []
+
+    def respond(user_prompt, system_prompt, files_list):
+        calls.append((user_prompt, files_list))
+        return json.dumps({"A": ["Words"], "B": ["Music"]})
+
+    Survey([cards]).by(scenario).by(Model("test", func=respond)).run(
+        disable_remote_inference=True, disable_remote_cache=True, cache=False, stop_on_exceptions=True
+    )
+    (prompt, files), = calls
+    assert 'Image for "Words": <see file tree>' in prompt
+    assert 'Image for "Music": <see file tree>' in prompt
+    assert "irrelevant" not in prompt and len(files) == 1
+
+
+@pytest.mark.parametrize("images", [
+    {"Unknown": {"field": "file"}}, {"Words": {"field": "file()"}},
+    {"Words": {"field": "one", "show_label": "true"}}, {"Music": {"field": "all"}},
+    {"Words": {"field": "one", "url": "http://example.com"}},
+])
+def test_invalid_card_image_binding(images):
+    with pytest.raises(QuestionCreationValidationError):
+        question(choice_images=images)

@@ -82,6 +82,8 @@ For [conditional score replacements](references/score-snapshots.md), keep the or
 
 For [score-based exits](references/score-based-exits.md), compute points from answer labels and test both sides of the cutoff. Check whether an early exit should suppress the survey-wide redirect.
 
+For [randomized picture cards](references/image-cards.md), bind each key to a scenario file in `choice_images`. Test the submitted position with `group_rank_condition(..., rank=1)` when only first place should trigger a follow-up.
+
 For [a shuffled card sort with a conditional follow-up](references/group-rank.md), use `QuestionGroupRank` and test placement with `group_rank_condition`. Verify that changing rank within a group keeps the same route.
 
 For a follow-up about a [notice repeated in several arms](references/message-exposure.md), give each message a separate name. Test for any `continued` response after all the arms. Exercise each copy and a path without the notice.

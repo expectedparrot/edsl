@@ -37,6 +37,7 @@ class QuestionGroupRank(QuestionBase):
         include_comment: bool = True,
         question_presentation: Optional[str] = None,
         answering_instructions: Optional[str] = None,
+        choice_images: Optional[dict[str, dict]] = None,
     ):
         self.question_name = question_name
         self.question_text = question_text
@@ -72,6 +73,24 @@ class QuestionGroupRank(QuestionBase):
                 "Total and per-group bounds do not permit any assignment."
             )
         self._question_options = question_options.copy()
+        if choice_images is not None:
+            if not isinstance(choice_images, dict) or not choice_images.keys() <= set(question_options):
+                raise QuestionCreationValidationError("Images must name existing group/rank choices.")
+            for image in choice_images.values():
+                if (
+                    not isinstance(image, dict)
+                    or image.keys() - {"field", "show_label"}
+                    or not isinstance(image.get("field"), str)
+                    or not image["field"].isascii()
+                    or not image["field"].isidentifier()
+                    or image["field"].startswith("_")
+                    or image["field"] == "all"
+                    or type(image.get("show_label", True)) is not bool
+                ):
+                    raise QuestionCreationValidationError(
+                        "Each card needs a public scenario image field and optional boolean show_label."
+                    )
+            self._choice_images = {key: spec.copy() for key, spec in choice_images.items()}
         self._group_labels = group_labels.copy()
         self._min_items = min_items
         self._max_items = max_items
@@ -96,6 +115,18 @@ class QuestionGroupRank(QuestionBase):
                 "A served permutation must preserve all group/rank choices."
             )
         self._question_options = options.copy()
+
+    def _all_text(self):
+        # Include picture dependencies in the same scenario checks as a
+        # file named directly in the question stem.
+        return super()._all_text() + "".join(
+            "{{ scenario." + image["field"] + " }}" for image in self.choice_images.values()
+        )
+
+    @property
+    def choice_images(self):
+        """Images follow the stable choice key as the pool is shuffled and sorted."""
+        return getattr(self, "_choice_images", {})
 
     @property
     def group_labels(self):

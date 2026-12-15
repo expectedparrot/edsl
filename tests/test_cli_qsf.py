@@ -1221,3 +1221,20 @@ def test_import_reports_single_surviving_subset_member(tmp_path):
     assert envelope["data"]["recovered_question_orders"] == [
         {"flow_id": "FL_0", "block_id": "BL_0", "removed_subset_id": "QID99"}
     ]
+
+
+def test_qsf_picture_card_guide_and_bindings(tmp_path):
+    from tests.surveys.test_qsf_group_rank import _picture_task
+
+    data, _ = _picture_task(tmp_path)
+    source = tmp_path / "cards.qsf"
+    source.write_text(json.dumps(data))
+    result, envelope = invoke(source, tmp_path / "cards.ep", "--strict", "--graphic",
+                              "IM_shape@2", str(tmp_path / "shape.png"))
+    assert result.exit_code == 0, result.output
+    summary = envelope["data"]
+    assert "Private title" not in result.output
+    assert summary["choice_images"]["sort"]["card_9"] == {
+        "field": "qsf_graphic_IM_shape_2", "show_label": False,
+    }
+    assert "ep skills show edsl-surveys --reference references/image-cards.md" in summary["randomization_guides"]

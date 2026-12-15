@@ -1,4 +1,5 @@
 {{ question_text }}
 Choices: {{ question_options | tojson }}
-Groups: {{ group_labels | tojson }}
+{% if choice_images %}{% for option in question_options %}{% if option in choice_images %}Image for {{ option | tojson }}: {{ scenario[choice_images[option]["field"]] }}
+{% endif %}{% endfor %}{% endif %}Groups: {{ group_labels | tojson }}
 Assign {{ min_items }} to {{ max_items }} choices in total, with {{ min_per_group }} to {{ max_per_group }} choices in each group.

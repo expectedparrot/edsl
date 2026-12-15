@@ -23,6 +23,9 @@ class _PromptParser(HTMLParser):
         "word-spacing",
         "white-space",
         "font-variant-caps",
+        "font-variant-numeric",
+        "font-variant-east-asian",
+        "font-stretch",
         "background-color",
         "caret-color",
     }

@@ -96,12 +96,14 @@ class GroupRankColumns:
         return groups, ranks
 
 
-def group_rank_question(raw, name, css):
+def group_rank_question(raw, name, css, *, compiler=None):
     """Compile an ordered choice pool with total or per-group count validation."""
     import re
     from html import unescape
 
     from ...questions import QuestionGroupRank
+    from ...scenarios import FileStore
+    from .display_graphics import bind_graphic
     from .choices import choice_definitions, simple_order
     from .prompt_content import styled_prompt
     from .questions import display
@@ -170,13 +172,37 @@ def group_rank_question(raw, name, css):
     ):
         raise ValueError("Group/rank source choice IDs and order do not agree")
     choices = {}
+    cards = {}
     for cid in map(str, order):
         item = definitions[cid]
         if not isinstance(item, dict) or any(
-            value for key, value in item.items() if key != "Display"
+            value for key, value in item.items() if key not in ("Display", "Image")
         ):
             raise ValueError("Group/rank choice has additional behavior")
-        choices[cid] = label(item.get("Display"), "choice_content")
+        if not item.get("Image"):
+            choices[cid] = label(item.get("Display"), "choice_content")
+            continue
+        image = item["Image"]
+        if (
+            compiler is None or not isinstance(image, dict)
+            or image.keys() - {"Display", "ImageLocation", "GraphicVersion"}
+            or not isinstance(image.get("ImageLocation"), str)
+            or not re.fullmatch(r"IM_[a-zA-Z0-9]+", image["ImageLocation"])
+            or not re.fullmatch(r"[0-9]*", str(image.get("GraphicVersion", "")))
+            or not cid.isdecimal()
+        ):
+            raise ValueError("Unsupported group/rank image reference")
+        key = (image["ImageLocation"], str(image.get("GraphicVersion", "")))
+        file = compiler.graphics.get(key, compiler.graphics.get(key[0]))
+        if not isinstance(file, FileStore) or not file.base64_string or file.mime_type not in (
+            "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"
+        ):
+            raise ValueError(f"Supply a raster FileStore for card {key[0]!r}")
+        # The library name can disclose the intended group. Only the
+        # choice's own Display is respondent-facing.
+        caption = label(item.get("Display", ""), "choice_content")
+        choices[cid] = caption or f"card_{cid}"
+        cards[choices[cid]] = (key, file, bool(caption))
     raw_groups = raw.get("Groups")
     if not isinstance(raw_groups, list) or str(len(raw_groups)) != str(
         raw.get("NumberOfGroups")
@@ -232,7 +258,16 @@ def group_rank_question(raw, name, css):
         styled_prompt(alternate, name)
     else:
         alternate = None
-    question = QuestionGroupRank(name, prompt, list(choices.values()), groups, **limits)
+    images = {}
+    if cards:
+        fields = compiler.graphic_fields.copy()
+        used = compiler.scenario_field_names | compiler.names
+        for choice, (key, file, caption) in cards.items():
+            field_name = bind_graphic(key, file, fields, used)
+            images[choice] = {"field": field_name, "show_label": caption}
+    question = QuestionGroupRank(
+        name, prompt, list(choices.values()), groups, choice_images=images or None, **limits
+    )
     mapping = GroupRankColumns(
         choices, groups, raw.get("RecodeValues") or {}, raw.get("VariableNaming") or {},
         alternate_prompt=alternate,
@@ -248,4 +283,8 @@ def group_rank_question(raw, name, css):
         css[name] = rules
     if label_css:
         css[name] = "\n".join(filter(None, [css.get(name), label_css]))
+    if cards:
+        compiler.graphic_fields.update(fields)
+        compiler.scenario_field_names.update(used)
+        compiler.names.update(field for field, _ in fields.values())
     return question, mapping, presentation
