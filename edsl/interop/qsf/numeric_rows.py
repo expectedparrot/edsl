@@ -5,7 +5,7 @@ import re
 
 from ...questions import QuestionBudget, QuestionNumerical
 from .choices import choice_definitions, simple_order
-from .questions import display, labels, source_number
+from .questions import display, labels, source_number, text_box_config
 
 
 def independent_numbers(raw):
@@ -20,9 +20,43 @@ def independent_numbers(raw):
     )
 
 
-def numeric_rows(q, raw, name):
+def independent_scales(raw):
+    """Only a disabled total permits each bar to move independently."""
+    if raw.get("QuestionType") != "CS" or raw.get("Selector") not in ("HBAR", "HSLIDER"):
+        return False
+    validation = raw.get("Validation")
+    check = validation.get("Settings") if isinstance(validation, dict) else None
+    config = raw.get("Configuration")
+    choices = raw.get("Choices")
+    return (
+        isinstance(check, dict) and set(validation) == {"Settings"}
+        and check.get("Type") == "None" and check.get("EnforceRange") in (None, "OFF")
+        and not check.keys() - {"Type", "EnforceRange", "ForceResponse", "ForceResponseType"}
+        and check.get("ForceResponse", "OFF") in ("ON", "OFF")
+        and check.get("ForceResponseType", "ON") in ("ON", "OFF")
+        and isinstance(config, dict)
+        and not config.keys() - {"CSSliderMin", "CSSliderMax", "GridLines", "NumDecimals",
+                                 "ShowValue", "CustomStart", "SliderStartPositions",
+                                 "CenterLabels", "QuestionDescriptionOption", "SnapToGrid"}
+        and all(type(config[k]) is bool for k in ("CustomStart", "ShowValue", "CenterLabels", "SnapToGrid")
+                if k in config)
+        and (not config.get("CustomStart") or isinstance(config.get("SliderStartPositions"), dict))
+        and isinstance(choices, dict) and bool(choices) and isinstance(raw.get("ChoiceOrder"), list)
+        and sorted(map(str, raw["ChoiceOrder"])) == sorted(choices)
+        and all(re.fullmatch(r"[0-9]+", key) and isinstance(row, dict)
+                and not row.keys() - {"Display", "TextEntryLength"} and display(row.get("Display"))
+                for key, row in choices.items())
+        and raw.get("ClarifyingSymbolType") in (None, "None")
+        and not any(raw.get(k) for k in ("DefaultChoices", "DynamicChoices", "DynamicChoicesData",
+            "ChoiceDisplayLogic", "Randomization", "QuestionJS", "Language", "ClarifyingSymbol"))
+        and not re.search(r"\$e?\{|\{[{%#]|<(?:img|video|audio|iframe|script|object)\b",
+                          str((raw.get("QuestionText"), choices, raw.get("Labels"))), re.I)
+    )
+
+
+def numeric_rows(q, raw, name, *, prompt=None):
     """Preserve the row ID as the answer key even when the rows shuffle."""
-    config = raw.get("Configuration") or {}
+    config = text_box_config(raw)
     check = raw["Validation"]["Settings"]
     policy = raw.get("Randomization")
     choices = choice_definitions(raw)
@@ -64,10 +98,10 @@ def numeric_rows(q, raw, name):
         raise ValueError("Missing numeric row unit")
     prefix = unit if symbol == "Before" else ""
     suffix = unit if symbol == "After" else ""
-    text = [q.raw_text, unit, *(c.text for c in q.choices)]
+    text = [q.raw_text if prompt is None else "", unit, *(c.text for c in q.choices)]
     if any(re.search(r"\$\{|\{[{%#]|<(?:img|video|audio|iframe|script|object)\b", t, re.I) for t in text):
         raise ValueError("Numeric rows require static text")
-    heading = display(q.raw_text)
+    heading = display(q.raw_text) if prompt is None else prompt
     labels = [display(c.text) for c in q.choices]
     if any(not label for label in labels) and (len(ids) != 1 or not heading):
         raise ValueError("Missing numeric row label")

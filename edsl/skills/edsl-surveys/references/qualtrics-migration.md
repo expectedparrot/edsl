@@ -124,6 +124,18 @@ to the source. Run `data.budget_guide` to build and validate two budgets
 on one page. In the report, see `questions[].budget_cells` for each
 placement and the corresponding questions in the archive.
 
+For Constant Sum bars or sliders, check whether the author requires a
+specific total. Use `QuestionBudget` for a required allocation. For
+independent ratings, create a numerical question for each row, keep them
+on one page and specify the slider bounds and appearance in Humanize.
+Inspect `data.independent_scales` and `data.archived_independent_scales`
+for the imported row keys. Try two values that exceed the nominal sum
+together. Check the thumb positions before submitting either value.
+
+For `data.numerical_pictures`, check each arm with its original scenario
+file. Keep the picture in `prompt_content` and its file reference in the
+numerical question text. Verify the row label, unit and bounds after an edit.
+
 For Constant Sum text boxes, inspect `data.numeric_rows` and run
 `data.numeric_row_guide` from the import response. Test the two levels of
 randomization separately. The page can move among the blocks, and the

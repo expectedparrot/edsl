@@ -424,15 +424,31 @@ def _numeric_budget_labels(labels, total):
     )
 
 
+def text_box_config(raw):
+    """A CS text box has no slider handle. Leave active defaults and snaps for review."""
+    config = raw.get("Configuration") or {}
+    if not isinstance(config, dict) or raw.get("SubSelector") != "TX":
+        return config
+    positions = config.get("SliderStartPositions")
+    if positions is not None and (
+        not isinstance(positions, dict) or any(not 0 <= source_number(v) <= 1 for v in positions.values())
+    ):
+        raise ValueError("Invalid editor thumb positions")
+    return {k: v for k, v in config.items() if k != "SliderStartPositions"}
+
+
 def bounded_budget_prompt(raw, validation, total, prompt):
     """A nonnegative fixed-total vector already bounds each entry by its total."""
-    config = raw.get("Configuration") or {}
+    config = text_box_config(raw)
     visibility = raw.get("DataVisibility") or {}
     if (
         raw.get("Selector") not in {"VR", "HR", "VRTL", "HRTL"}
         or raw.get("SubSelector") != "TX"
         or not isinstance(config, dict)
-        or set(config) - {"QuestionDescriptionOption", "CSSliderMin", "CSSliderMax", "TextPosition"}
+        or set(config) - {"QuestionDescriptionOption", "CSSliderMin", "CSSliderMax", "TextPosition",
+                          "GridLines", "NumDecimals"}
+        or str(config.get("NumDecimals", 0)) != "0"
+        or not str(config.get("GridLines", 0)).isdigit()
         or config.get("TextPosition") not in (None, "inline")
         or (raw.get("Labels") and not _numeric_budget_labels(raw["Labels"], total))
         or (raw.get("Randomization") and not shuffles_budget(raw))
@@ -610,10 +626,16 @@ def convert_item(
                 ),
             )
         ]
-    if qtype == "CS" and validation.get("Type") == "ChoicesTotal" and opts and prompt:
+    if qtype == "CS" and validation.get("Type") == "ChoicesTotal" and opts:
         total = str(validation.get("ChoiceTotal", ""))
         enforce_range = validation.get("EnforceRange", "OFF")
         if total.isdecimal() and int(total) > 0 and enforce_range in ("OFF", "ON"):
+            if not prompt:
+                if (enforce_range != "ON" or not _blank_slider_text(q.raw_text)
+                        or not all(display(c.text) for c in q.choices)):
+                    raise ValueError("Constant-sum question needs a prompt or complete row labels")
+                prompt = f"Allocate a total of {int(total)} across these items."
+                notes.append("Unlabelled total uses its required sum as the allocation instruction")
             if enforce_range == "ON":
                 prompt = bounded_budget_prompt(raw, validation, int(total), prompt)
             notes.append(

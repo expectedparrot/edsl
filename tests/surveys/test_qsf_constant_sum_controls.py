@@ -1,0 +1,111 @@
+"""Constant Sum controls must respect the active input type and validation."""
+
+from copy import deepcopy
+import json
+
+import pytest
+
+from edsl import Survey
+from edsl.coop.coop_humanize_schema import validate_humanize_schema
+from edsl.interop.qsf import import_qsf
+from edsl.questions.exceptions import QuestionAnswerValidationError
+from tests.surveys.test_qsf_display_graphics import DETAIL, rasters
+from tests.surveys.test_qsf_numeric_rows import numbers
+from tests.test_cli_qsf import invoke
+
+
+def scales(selector="HBAR"):
+    data = numbers()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.pop("SubSelector")
+    raw.pop("ClarifyingSymbol")
+    raw.update(
+        Selector=selector, ClarifyingSymbolType="None",
+        Validation={"Settings": {"Type": "None", "EnforceRange": None}},
+        Configuration={"CSSliderMin": 0, "CSSliderMax": 100, "NumDecimals": "0",
+                       "CustomStart": True, "SliderStartPositions": {"7": 0.3, "2": 0.41}},
+    )
+    return data, raw
+
+
+@pytest.mark.parametrize("selector", ["HBAR", "HSLIDER"])
+def test_untotalled_scales_retain_position_and_identity(selector):
+    data, _ = scales(selector)
+    original = deepcopy(data)
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    validate_humanize_schema(survey, report.humanize_schema)
+    assert data == original
+    assert survey.next_group(answers={})["question_names"] == ["trips_7", "trips_2"]
+    for key, position in (("7", 30), ("2", 41)):
+        name = report.questions[0]["independent_scales"][key]
+        fmt = report.humanize_schema["questions"][name]["format"]
+        assert fmt["initial_position"] == position and "default_value" not in fmt
+        assert (fmt.get("appearance") == "bar") == (selector == "HBAR")
+        model = survey[name].create_response_model()
+        assert model(answer=90).answer == 90
+        with pytest.raises(QuestionAnswerValidationError):
+            model(answer=101)
+
+
+def test_scale_cli_and_disabled_handle(tmp_path):
+    data, raw = scales()
+    raw["Configuration"]["CustomStart"] = False
+    path = tmp_path / "bars.qsf"
+    path.write_text(json.dumps(data))
+    result, receipt = invoke(path, tmp_path / "bars.ep")
+    assert result.exit_code == 0, result.output
+    entry, = receipt["data"]["independent_scales"]
+    assert entry["rows"] == {"7": "trips_7", "2": "trips_2"}
+    assert "initial_position" not in import_qsf(data).slider_settings["trips_7"]["format"]
+
+
+@pytest.mark.parametrize("change", [
+    {"Validation": {"Settings": {"Type": "CustomValidation"}}},
+    {"Validation": {"Settings": {"Type": "ChoicesTotal", "ChoiceTotal": "5, 100"}}},
+    {"ChoiceOrder": [2, 2]}, {"ChoiceDisplayLogic": {"7": "conditional"}},
+    {"Configuration": {"CustomStart": True, "CSSliderMin": 0, "CSSliderMax": 10}},
+])
+def test_cannot_drop_a_total_or_condition(change):
+    data, raw = scales()
+    raw.update(change)
+    assert not import_qsf(data).questions[0]["edsl_names"]
+
+
+def test_single_box_keeps_the_stimulus_and_active_range(rasters):
+    data = numbers(layout="HR", bounded=True)
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.update(Choices={"7": {"Display": "Bus"}}, ChoiceOrder=["7"],
+               QuestionText="<strong>Estimate travel time</strong>" + DETAIL)
+    raw["Configuration"]["SliderStartPositions"] = {"7": 0.5}
+    assert not import_qsf(data).questions[0]["edsl_names"]
+    report = import_qsf(data, graphics=rasters)
+    settings = report.humanize_schema["questions"]["trips"]
+    picture = settings["prompt_content"][-1]
+    assert picture["tag"] == "img" and picture["width"] == 30
+    assert settings["format"]["heading"] == "" and settings["format"]["suffix"] == "minutes"
+    assert report.scenario_list[0][picture["field"]].base64_string == rasters["IM_detail", ""].base64_string
+    assert picture["field"] in report.survey["trips"].question_text
+    validate_humanize_schema(report.survey, report.humanize_schema)
+    model = report.survey["trips"].create_response_model()
+    with pytest.raises(QuestionAnswerValidationError):
+        model(answer=91)
+
+
+def test_text_budget_with_spacer_keeps_total_and_no_default():
+    data = numbers(layout="VRTL", bounded=True)
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.update(QuestionText="&nbsp;", ClarifyingSymbol="%", Configuration={
+        "CSSliderMin": 0, "CSSliderMax": 100, "GridLines": 10, "NumDecimals": 0,
+        "SliderStartPositions": {"2": 0.45, "7": 0.55},
+    })
+    raw["Validation"]["Settings"]["Type"] = "ChoicesTotal"
+    budget = import_qsf(data).survey["trips"]
+    assert budget.question_type == "budget" and "100" in budget.question_text
+    assert budget.question_options == ["Bus", "Train"]
+    model = budget.create_response_model()
+    assert model(answer=[45, 55]).answer == [45, 55]
+    with pytest.raises(QuestionAnswerValidationError):
+        model(answer=[60, 60])
+    raw["Configuration"]["CSSliderMin"] = 1
+    assert not import_qsf(data).questions[0]["edsl_names"]

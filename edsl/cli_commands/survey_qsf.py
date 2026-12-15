@@ -592,6 +592,20 @@ def import_qsf_command(
         }
         if tables:
             summary[key] = tables
+    for prefix, bank in (("", report), ("archived_", report.archived_questions)):
+        if bank is None:
+            continue
+        scales = [
+            {"qid": row["qid"], "flow_id": row.get("flow_id"), "rows": row["independent_scales"]}
+            for row in bank.questions if row.get("independent_scales")
+        ]
+        pictures = [name for name, settings in bank.numeric_row_settings.items() if settings.get("prompt_content")]
+        if scales:
+            summary[prefix + "independent_scales"] = scales
+        if pictures:
+            summary[prefix + "numerical_pictures"] = pictures
+        if scales or pictures:
+            summary["constant_sum_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
     form_messages = [r["qid"] for r in report.questions if r.get("form_without_fields")]
     if form_messages:
         summary["forms_without_fields"] = form_messages

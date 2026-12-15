@@ -43,11 +43,11 @@ from .first_display import first_display
 from .group_conditions import _has_jump, bind_positions, group_condition, valid_sources
 from .group_rank import GroupRankColumns, group_rank_question
 from .picture_options import picture_options
-from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, numeric_rows
+from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, independent_scales, numeric_rows
 from .matrix_entries import (
     bind_entries, carried_matrix_rows, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
-from .display_graphics import graphic_message, reading_passage
+from .display_graphics import graphic_message, graphic_prompt, reading_passage
 from .treatment_prompts import treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .heat_maps import heat_map, region_index, surplus_region_tests
 from .hot_spots import hot_spot
@@ -471,7 +471,7 @@ def _question_schema(
             settings["request_response"] = True
         entries[name] = settings
     schema = {"questions": entries}
-    if any(len(row.get("budget_cells", {})) > 1 for row in questions) or any(
+    if any(len(row.get("budget_cells", {})) > 1 or row.get("independent_scales") for row in questions) or any(
         isinstance(entry.get("format"), dict) and entry["format"].get("type") == "numeric_row"
         for entry in choice_settings.values()
     ):
@@ -1946,6 +1946,7 @@ class _Compiler:
             bank.randomize_scale_direction(*self.reversed_scales, consistent=bool(self.shared_reversals))
         slider_pages = {p["source_id"] for p in self.question_plans if p["kind"] == "slider_row_order"}
         slider_pages.update(self.carried_sliders)
+        slider_pages.update(row["qid"] for row in self.crosswalk if row.get("independent_scales"))
         if slider_pages or self.numeric_row_settings or any(len(r.get("budget_cells", {})) > 1 for r in self.crosswalk):
             # An archive normally serves one item at a time. Keep the
             # individual fields of a single numeric prompt on one page.
@@ -3090,7 +3091,7 @@ class _Compiler:
             or any(not isinstance(c, dict) or c.get("DisplayLogic") for c in raw["Choices"].values())
         ):
             return None
-        settings = self.slider_settings if raw["QuestionType"] == "Slider" else self.numeric_row_settings
+        settings = self.numeric_row_settings if independent_numbers(raw) else self.slider_settings
         matches = [item for choice, item in zip(question.choices, items) if choice.id == row]
         if len(matches) != 1:
             return None
@@ -9089,7 +9090,7 @@ class _Compiler:
                 ):
                     for choice, item in zip(q.choices, items):
                         fields[qid, "ChoiceNumericEntryValue", choice.id] = NumericalEntry(item.question_name)
-                elif raw.get("QuestionType") == "Slider" and all(
+                elif (raw.get("QuestionType") == "Slider" or independent_scales(raw)) and all(
                     item.question_name in self.slider_settings and not item.not_applicable_label
                     for item in items
                 ):
@@ -9789,7 +9790,11 @@ class _Compiler:
                 "source_id": source, "scenario_fields": fields,
                 "rows": {c.id: item.question_name for c, item in zip(choices, items, strict=True)},
             }
-        if raw.get("QuestionType") == "Slider" and len(question.choices) == len(items):
+        if (raw.get("QuestionType") == "Slider" or independent_scales(raw)) and len(question.choices) == len(items):
+            if items and raw.get("QuestionType") == "CS":
+                mapping["independent_scales"] = {
+                    choice.id: item.question_name for choice, item in zip(question.choices, items, strict=True)
+                }
             starts = {
                 c.id: item.question_name for c, item in zip(question.choices, items)
                 if self.slider_settings.get(item.question_name, {}).get("format", {}).get("keyboard_start")
@@ -9859,6 +9864,9 @@ class _Compiler:
             )
             if not supported:
                 return []
+        separate_scales = independent_scales(raw)
+        if separate_scales:
+            q = replace(q, type="slider")
         sum_matrix = raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "CS"
         row_pool = slider_row_pool(q, raw) if q.type == "slider" else None
         if row_sample and q.type == "slider":
@@ -10261,9 +10269,15 @@ class _Compiler:
             and isinstance(q.raw_text, str) and raw.get("QuestionText") == q.raw_text
             and re.search(r"""<(?:img|a)\b|class=["'](?:cursor-hover|il)["']""", q.raw_text, re.I)
         )
+        # A single numeric row can carry the full prompt above its control.
+        # Preserve the source row label and units separately from the stimulus.
+        numeric_prompt = (
+            independent_numbers(raw) and len(q.choices) == 1 and display(q.choices[0].text)
+            and "<img" in q.raw_text.lower() and q.raw_text == raw.get("QuestionText")
+        )
         # Group/rank and side-by-side handle pictures in their typed parsers.
         # Missing or unsupported references reject the question there.
-        if not reading and raw.get("QuestionType") not in ("PGR", "SBS") and re.search(
+        if not reading and not numeric_prompt and raw.get("QuestionType") not in ("PGR", "SBS") and re.search(
             r"<(?:img|iframe|video|audio|object|embed)\b", content, re.I
         ):
             self.report(
@@ -10342,6 +10356,20 @@ class _Compiler:
                 items = [item]
             elif sum_matrix:
                 items, number_formats = constant_sum_matrix(q, raw, name)
+            elif numeric_prompt:
+                fields = dict(self.graphic_fields)
+                used = self.scenario_field_names | self.names
+                text, nodes, css, pictured = graphic_prompt(q.raw_text, name, self.graphics, fields, used)
+                if not pictured:
+                    raise ValueError("Numerical prompt requires a bound image")
+                items, number_formats = numeric_rows(q, raw, name, prompt=text)
+                number_formats[0]["heading"] = ""
+                self.message_prompts[name] = nodes
+                if css:
+                    self.message_css[name] = css
+                self.graphic_fields.update(fields)
+                self.scenario_field_names.update(used)
+                self.names.update(field for field, _ in fields.values())
             elif independent_numbers(raw):
                 items, number_formats = numeric_rows(q, raw, name)
             elif raw.get("QuestionType") == "HeatMap":
@@ -10639,8 +10667,13 @@ class _Compiler:
                 item.question_name: {"optional": not q.validation.force_response, "format": fmt}
                 for item, fmt in zip(items, number_formats, strict=True)
             })
-        if raw.get("QuestionType") == "Slider":
+            if numeric_prompt:
+                self.numeric_row_settings[name]["prompt_content"] = self.message_prompts[name]
+        if raw.get("QuestionType") == "Slider" or separate_scales:
             settings = slider_settings(raw, q, items, self.message_css, row_pool=row_pool)
+            if separate_scales and not settings:
+                self.report(q.id, "CS", "Cannot preserve independent scale settings")
+                return []
             if inherited and not settings:
                 self.report(q.id, "DynamicChoices", "Inherited slider settings require review")
                 return []

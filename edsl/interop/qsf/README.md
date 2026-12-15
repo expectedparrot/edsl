@@ -531,6 +531,20 @@ page slots inside any surrounding block order. Run
 `ep skills show edsl-surveys --reference references/numeric-rows.md`
 to build and verify both levels independently of a QSF.
 
+Qualtrics [Constant Sum bars and sliders](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/specialty-questions/constant-sum/)
+can have no total requirement. With validation type `None`, supported
+static bars and sliders become grouped numerical controls. Inspect
+`data.independent_scales` for source row IDs and answer names by visit.
+Look in `data.archived_independent_scales` for deleted definitions. Each
+control has its own bounds. A saved thumb position controls initial
+appearance only when custom starts are enabled. It supplies no answer.
+
+For a single numerical text box with a picture, pass the original
+`FileStore` under its Qualtrics graphic ID. Inspect `data.numerical_pictures`
+and verify the Humanize `prompt_content` against the attachment in the
+scenario. Keep the answer label and unit in the numeric row format. The
+picture, formatting and label stay with that question when its block moves.
+
 A slider's optional “Not Applicable” checkbox records `"NA"` in EDSL,
 including for a required row. To match [Qualtrics slider exports](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/standard-content/slider/),
 call `report.encode_slider_answers(result.answer)`. This returns submitted
@@ -2004,6 +2018,12 @@ nonnegative and the entries must add to the authored total. The importer keeps
 the authored order by default, marks optional budgets in the Humanize settings and retains
 percentage units in the prompt. A positive lower bound or a cap below the
 total can exclude otherwise valid allocations and still requires review.
+
+A text box can retain fractions from an earlier slider configuration.
+These have no effect on the typed starting value. A bounded, fixed-total
+text grid with an explicit spacer and complete row labels uses the required
+sum as its instruction. Active defaults, missing labels or an additional
+entry restriction still need review.
 
 A fixed-total text-entry budget can label its options with answers from
 earlier pages, including fields of a text-entry form. Each label renders

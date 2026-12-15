@@ -1762,6 +1762,7 @@ NumericalFormatSchema = Union[
 class NumericalHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the numerical question type."""
 
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
     time_limit: Optional[TimeLimit] = None
     format: NumericalFormatSchema = Field(default_factory=NumericalFormatInputSchema)
     comment: Optional[CommentConfig] = None
