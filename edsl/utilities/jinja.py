@@ -130,10 +130,54 @@ def matrix_rows_for(answer, column, rows):
     return ", ".join(matched)
 
 
+def _answer_decimal(value):
+    from decimal import Decimal
+    import re
+
+    if type(value) not in (str, int, float) or (type(value) is int and value.bit_length() > 214):
+        return None
+    text = str(value).strip()
+    if len(text) <= 64 and re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", text):
+        return Decimal(text)
+    return None
+
+
+def _decimal_label(value):
+    if not value:
+        return "0"
+    result = format(value, "f")
+    return result.rstrip("0").rstrip(".") if "." in result else result
+
+
+def answer_scale(value, factor, subtract_from=None, divisor=1, places=None):
+    """Display a scaled response. Division requires explicit rounding."""
+    from decimal import Decimal, ROUND_HALF_UP, localcontext
+
+    value, factor, divisor = map(_answer_decimal, (value, factor, divisor))
+    if value is None or factor is None or not divisor or divisor < 0:
+        return ""
+    if places is None:
+        if divisor != 1:
+            return ""
+    elif type(places) is not int or not 0 <= places <= 8:
+        return ""
+    with localcontext() as context:
+        # Four bounded decimal operands, with space for the rounding digit.
+        context.prec = 320
+        result = value * factor
+        if subtract_from is not None:
+            base = _answer_decimal(subtract_from)
+            if base is None:
+                return ""
+            result = base - result
+        if places is not None:
+            result = (result / divisor).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+        return _decimal_label(result)
+
+
 def answer_sum(values):
     """Display a decimal sum only if every submitted operand is numeric."""
     from decimal import Decimal, localcontext
-    import re
 
     if not isinstance(values, (list, tuple)) or not 1 <= len(values) <= 128:
         return ""
@@ -142,14 +186,11 @@ def answer_sum(values):
         context.prec = 132
         total = Decimal(0)
         for value in values:
-            if type(value) not in (str, int, float):
+            number = _answer_decimal(value)
+            if number is None:
                 return ""
-            text = str(value).strip()
-            if len(text) > 64 or not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", text):
-                return ""
-            total += Decimal(text)
-        result = format(total, "f")
-        return result.rstrip("0").rstrip(".") if "." in result else result
+            total += number
+        return _decimal_label(total)
 
 
 def image_region_hit(answer, polygons):
@@ -171,6 +212,7 @@ _TEXT_FILTERS = {
     "matrix_answer": matrix_answer,
     "matrix_rows_for": matrix_rows_for,
     "answer_sum": answer_sum,
+    "answer_scale": answer_scale,
 }
 _MISSING_TRAIT = object()
 

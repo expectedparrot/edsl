@@ -134,7 +134,7 @@ def text_answer_expression(name):
     return f"({name}.answer if {name} is defined and {name}.answer is string else '')"
 
 
-def choice_field_values(question, item, raw, *, recode):
+def choice_field_values(question, item, raw, *, recode, decimal_codes=False):
     """Resolve a saved choice label to its source value regardless of presentation order."""
     # Blank source labels have stable [choice-id] keys. These keys identify
     # a code but are not a substitute for the original text in a label pipe.
@@ -156,7 +156,8 @@ def choice_field_values(question, item, raw, *, recode):
     codes = raw.get("RecodeValues")
     if not isinstance(codes, dict) or set(codes) != {str(c.id) for c in question.choices}:
         return None
-    if any(not re.fullmatch(r"-?[0-9]+", str(code)) for code in codes.values()):
+    number = r"-?[0-9]+(?:\.[0-9]+)?" if decimal_codes else r"-?[0-9]+"
+    if any(not re.fullmatch(number, str(code)) for code in codes.values()):
         return None
     return {label: str(codes[str(c.id)]) for label, c in zip(options, question.choices)}
 
@@ -421,11 +422,51 @@ _SUM = re.compile(r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$e\{([^{}]+)\}""
 _SUM_OPERAND = re.compile(r"q://([^/{}\s]+)/(ChoiceTextEntryValue|SelectedChoicesRecode)(?:/([0-9]+))?")
 
 
-def pipe_answer_sums(text, answers):
-    """Translate only complete sums of known submitted values in prompt text."""
+_DECIMAL = r"[0-9]{1,12}(?:\.[0-9]{1,8})?"
+
+
+def _scaled_answer(body, answers):
+    """Parse a single submitted value times a constant, with optional units and baseline."""
+    if len(body) > 512:
+        return None
+    body = body.strip()
+    places = None
+    divisor = "1"
+    baseline = None
+    rounded = re.fullmatch(r"round\s*\(([^,]+)(?:,\s*([0-8])\s*)?\)", body, re.S)
+    if rounded:
+        places = int(rounded[2] or 0)
+        body = rounded[1].strip()
+        ratio = re.fullmatch(rf"\((.+)\)\s*/\s*({_DECIMAL})", body, re.S)
+        if ratio:
+            body, divisor = ratio[1].strip(), ratio[2]
+            if not divisor.strip("0."):
+                return None
+    if body.startswith("(") and body.endswith(")"):
+        body = body[1:-1].strip()
+    difference = re.fullmatch(rf"({_DECIMAL})\s*-\s*\((.+)\)", body, re.S)
+    if difference:
+        baseline, body = difference[1], difference[2].strip()
+    product = re.fullmatch(rf"(q://QID[0-9]+/(?:ChoiceTextEntryValue|SelectedChoicesRecode))\s*\*\s*({_DECIMAL})", body)
+    if not product:
+        return None
+    source = answers.get(_SUM_OPERAND.fullmatch(product[1]).groups())
+    if isinstance(source, ChoiceRecode):
+        value = source.expression()
+    elif isinstance(source, NumericalEntry):
+        value = f"({source.name}.answer if {source.name} is defined else none)"
+    else:
+        return None
+    return "{{ " + value + f" | answer_scale({product[2]!r}, {baseline!r}, {divisor!r}, {places!r})" + " }}"
+
+
+def pipe_answer_math(text, answers):
+    """Translate only complete operations on known submitted values."""
     def substitute(match):
         if not match[1]:
             return match[0]
+        if "*" in match[1]:
+            return _scaled_answer(match[1], answers) or match[0]
         terms = match[1].split("+")
         if len(terms) > 128:
             return match[0]

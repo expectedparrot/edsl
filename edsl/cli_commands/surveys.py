@@ -1660,7 +1660,7 @@ def _answer_piping_guidance(survey):
     import re
     structured = re.compile(
         r"\{\{(?:(?!\}\}).)*?\|\s*(?:matrix_rows_for|matrix_answer|first_ranked_choice|"
-        r"single_ranked_choice|ranked_selection|selected_choices?|write_in_text|answer_sum)\b", re.S,
+        r"single_ranked_choice|ranked_selection|selected_choices?|write_in_text|answer_sum|answer_scale)\b", re.S,
     )
     questions = [
         q.question_name for q in survey.questions

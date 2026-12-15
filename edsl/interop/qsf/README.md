@@ -2302,12 +2302,27 @@ still needs an allocation scope. An active reversal stays under review.
 
 A later prompt can display `${q://QID1/SelectedChoicesRecode}` from an
 earlier submitted single-choice question. The importer joins each label to
-its original choice ID and looks up the explicit integer in `RecodeValues`.
+its original choice ID and looks up the explicit decimal or integer in `RecodeValues`.
 Leading zeroes and negative signs survive option shuffles. A blank source
 label uses its stable `[id]` answer key. Missing or incomplete code tables,
 duplicate nonempty labels, dynamic choices, write-ins and references across
 unordered siblings stay under review. A skipped source renders as empty.
 In a visible prompt, check literal formulas separately from direct pipes.
+
+A validated single numeric entry with no choice bank also supports
+`${q://QID1/ChoiceNumericEntryValue/1}`. A later prompt or a Likert row
+can multiply a submitted number or a single-choice recode by a nonnegative
+decimal constant. For example, `$$e{round(q://QID1/ChoiceTextEntryValue * 0.1,2)}`
+displays a tenth of a price with a dollar sign. The first dollar sign is
+literal. The second starts the calculation. Row keys remain tied to source
+IDs when several offers display the same price.
+
+For a unit conversion, `$e{round((100 - (q://QID2/SelectedChoicesRecode * 10)) / 2)}`
+subtracts the product from 100, divides by 2 and rounds to the nearest
+integer. Division needs a positive constant and an explicit round operation.
+EDSL rounds ties away from zero, with zero to eight decimal places.
+A missing value displays as blank. Verify rounding against your source
+survey before launch. Other formulas remain visible for review.
 
 For an embedded score, `$e{ 1 - (1 - q://QID1/SelectedChoicesRecode) *
 (1 - q://QID2/SelectedChoicesRecode) }` can feed later numeric branches.

@@ -100,6 +100,20 @@ a period as the decimal separator and omit currency symbols. A supplied
 formula is never evaluated. An imported sum of choice recodes uses the
 explicit code of each selected option.
 
+For a price list, ask for a number named `price` on a separate page.
+Give the next matrix stable keys such as `offer_low` and `offer_high`.
+Set their `item_labels` to `${{ price.answer | answer_scale("0.1", places=2) }}`
+and `${{ price.answer | answer_scale("0.2", places=2) }}`.
+Test 10.05, then edit the price to zero. Expect $1.01 and $2.01 first,
+then two $0 labels with separately saved answers. For an optional input
+use `(price.answer if price is defined else none)` as the filter input.
+Missing or nonnumeric inputs produce a blank number.
+
+For a unit conversion, `{{ amount.answer | answer_scale("10", subtract_from="100", divisor="2", places=0) }}`
+multiplies by ten, subtracts that result from 100, divides by two and
+rounds to a whole number. Division requires rounding. Ties round away
+from zero. Check `answer_piping_questions` in the CLI receipt.
+
 For [a card sort](group-rank.md) that permits one placement in total,
 use `{{ priorities.answer | single_ranked_choice | verbatim }}` on the
 next page. Zero or multiple placements render blank.

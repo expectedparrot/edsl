@@ -196,13 +196,23 @@ The running total displays the sum without enforcing a target.
 Run `ep skills show edsl-surveys --reference references/numeric-rows.md`
 for an example that checks both page orders and both row orders.
 
-### Pipe a sum into a later prompt
+### Pipe a total or a scaled answer into a later prompt
 
 For a total, use `{{ [cost.answer, tax.answer] | answer_sum }}`.
 The importer translates [Qualtrics math operations](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/piped-text/math-operations/)
 that add submitted text entries or explicit single-choice recodes. Use
 plain decimal numbers. An incomplete or nonnumeric sum displays as blank.
-Other operators, missing source IDs and references to an unsubmitted page
+
+To offer 10% of a price on the next page, use
+`${{ price.answer | answer_scale("0.1", places=2) }}`. A price of 10.05
+displays as $1.01. Check missing inputs and ties before launch. In a matrix,
+use stable row IDs in `question_items` and put the calculations in `item_labels`.
+Two offers may coincide when the respondent enters zero.
+
+The importer recognizes products of one submitted number or explicit
+choice recode and a nonnegative decimal constant. It can subtract the
+product from a fixed amount and round after division by a positive
+constant. Unknown formulas and references to unsubmitted answers still
 require review. To build and rehearse the examples, run
 `ep skills show edsl-surveys --reference references/answer-piping.md`.
 

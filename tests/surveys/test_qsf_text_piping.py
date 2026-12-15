@@ -1016,3 +1016,100 @@ def test_ambiguous_branch_entry_is_left_for_review(case):
     result = import_qsf(data)
     assert "${q://" in result.survey["recall"].question_text
     assert any(d.feature == "PipedText" and d.source_id == "QIDrecall" for d in result.diagnostics)
+
+
+def numeric_followup():
+    data, block, follow = source()
+    data["SurveyElements"][1]["Payload"]["Validation"] = {"Settings": {
+        "Type": "ContentType", "ContentType": "ValidNumber",
+        "ValidNumber": {"Min": "0", "Max": "2000", "NumDecimals": "2"},
+    }}
+    return data, block, follow
+
+
+def test_scaled_matrix_prices_keep_keys_on_backtrack_and_duplicate_labels(tmp_path):
+    from edsl.cli_commands.surveys import _answer_piping_guidance
+
+    data, _, follow = numeric_followup()
+    follow.update(
+        QuestionType="Matrix", Selector="Likert", SubSelector="SingleAnswer",
+        QuestionText="Accept these offers?", ChoiceOrder=["7", "3"],
+        Choices={
+            "7": {"Display": "$$e{round(q://QID1/ChoiceTextEntryValue * 0.1,2)}"},
+            "3": {"Display": "$$e{q://QID1/ChoiceTextEntryValue * 0.2}"},
+        },
+        AnswerOrder=["9", "7"], Answers={"7": {"Display": "Keep"}, "9": {"Display": "Sell"}},
+    )
+    report = import_qsf(data)
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    report.survey.git.save(tmp_path / "offers.ep")
+    survey = Survey.git.load(tmp_path / "offers.ep", sync_coop=False)
+    assert "feedback" in _answer_piping_guidance(survey)["answer_piping_questions"]
+    for price, labels in [(None, ["$", "$"]), (0, ["$0", "$0"]), (10.05, ["$1.01", "$2.01"])]:
+        question = survey["feedback"].render({"my_goal": {"answer": price}})
+        assert question.question_items == ["row_7", "row_3"]
+        assert question.item_labels == dict(zip(question.question_items, labels))
+        supplied = {"row_7": "Sell", "row_3": "Keep"}
+        assert question.create_response_model()(answer=supplied).model_dump()["answer"] == supplied
+
+
+def test_scaled_decimal_recodes_are_looked_up_after_shuffle():
+    data = recoded_choice()
+    data["SurveyElements"][1]["Payload"]["RecodeValues"] = {"3": "1", "7": "0.25"}
+    data["SurveyElements"][0]["Payload"]["QuestionText"] = (
+        "Units $e{round( (1014 - (q://QID1/SelectedChoicesRecode * 110)) / 19.5) }"
+    )
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    for label, expected in [("Oui", "51"), ("Non", "46"), ("missing", ""), (None, "")]:
+        assert survey["feedback"].render({"consent": {"answer": label}}).question_text == "Units " + expected
+
+
+def test_ordinal_numeric_pipe_and_rounded_product_use_the_submitted_number():
+    data, _, follow = numeric_followup()
+    follow["QuestionText"] = (
+        "Entered ${q://QID1/ChoiceNumericEntryValue/1}, total $e{round(q://QID1/ChoiceTextEntryValue * 57.2)}!"
+    )
+    question = import_qsf(data).survey["feedback"]
+    assert question.render({"my_goal": {"answer": 2.5, "entered_text": "02.50"}}).question_text == "Entered 02.50, total 143!"
+    assert question.render({}).question_text == "Entered , total !"
+
+
+@pytest.mark.parametrize("body", [
+    "q://QID1/ChoiceTextEntryValue * unknown()", "q://QID1/ChoiceTextEntryValue * 2 + 1",
+    "round((q://QID1/ChoiceTextEntryValue * 5) / 0)", "round(q://QID1/ChoiceTextEntryValue * 3,9)",
+    "round(q://QID1/ChoiceTextEntryValue * 2", "q://QID1/ChoiceTextEntryValue * 1e6",
+    "q://QID1/ChoiceTextEntryValue * 1.2)", "q://QID9/ChoiceTextEntryValue * 1",
+])
+def test_unrecognized_scaled_input_is_not_evaluated(body):
+    data, _, follow = numeric_followup()
+    follow["QuestionText"] = "Total $e{" + body + "}"
+    report = import_qsf(data)
+    assert any(d.feature == "PipedText" for d in report.diagnostics)
+    assert report.survey["feedback"].question_text == follow["QuestionText"]
+
+
+@pytest.mark.parametrize("case", ["same page", "unvalidated", "wrong index", "attribute"])
+def test_numeric_references_require_a_known_submitted_input(case):
+    data, block, follow = numeric_followup()
+    follow["QuestionText"] = "Entered ${q://QID1/ChoiceNumericEntryValue/1}"
+    if case == "same page":
+        block["BlockElements"].pop(1)
+    elif case == "unvalidated":
+        del data["SurveyElements"][1]["Payload"]["Validation"]
+    elif case == "wrong index":
+        follow["QuestionText"] = follow["QuestionText"].replace("/1}", "/7}")
+    else:
+        follow["QuestionText"] = '<a title="$e{q://QID1/ChoiceTextEntryValue * 2}">link</a>'
+    assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
+
+
+def test_numeric_feedback_rejects_malformed_operands_and_rounds_ties_away_from_zero():
+    from edsl.utilities.jinja import answer_scale
+
+    assert answer_scale("-1.005", 1, places=2) == "-1.01"
+    assert answer_scale("0.1", "0.2") == "0.02"
+    for value in (False, {}, "1e1000", float("inf"), 10**5000, "{{ other.answer }}"):
+        assert answer_scale(value, "1.2") == ""
+    assert answer_scale(1, 1, divisor=0, places=1) == ""
+    assert answer_scale(1, 1, divisor=3) == ""

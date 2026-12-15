@@ -72,7 +72,7 @@ from .sliders import (
 from .piping import (
     SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, RankedChoices, choice_field_values,
     static_choice, write_in_sources, checkbox_sources, matrix_sources, rank_sources,
-    pipe_answer_sums, pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
+    pipe_answer_math, pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
     text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
 )
 from .choices import (
@@ -9351,6 +9351,8 @@ class _Compiler:
                     and len(items) == 1 and items[0].question_type == "numerical"
                 ):
                     fields[qid, "ChoiceTextEntryValue", None] = NumericalEntry(items[0].question_name)
+                    if not raw.get("Choices") and not raw.get("ChoiceOrder"):
+                        fields[qid, "ChoiceNumericEntryValue", "1"] = fields[qid, "ChoiceTextEntryValue", None]
                 elif (
                     raw.get("QuestionType") == "PGR" and len(items) == 1
                     and items[0].question_type == "group_rank"
@@ -9420,7 +9422,7 @@ class _Compiler:
                                 items[0].question_name, {a: b, b: a}
                             )
                     if raw.get("RecodeValues"):
-                        codes = choice_field_values(q, items[0], raw, recode=True)
+                        codes = choice_field_values(q, items[0], raw, recode=True, decimal_codes=True)
                         if codes:
                             fields[qid, "SelectedChoicesRecode", None] = ChoiceRecode(
                                 items[0].question_name, codes
@@ -10412,13 +10414,13 @@ class _Compiler:
         choice_labels = None
         column_bank = None
         original_choices = q.choices
-        if text_answers and ("${q://" in content or "$e{" in q.raw_text):
+        if text_answers and ("${q://" in content or "$e{" in content):
             column_bank = self.matrix_entry_columns(q, raw, text_answers)
             if column_bank:
                 q = replace(q, scale=[
                     replace(choice, text="column_" + choice.id) for choice in q.scale
                 ])
-            text = pipe_answer_sums(q.raw_text, text_answers) if "$e{" in q.raw_text else q.raw_text
+            text = pipe_answer_math(q.raw_text, text_answers) if "$e{" in q.raw_text else q.raw_text
             q = replace(q, raw_text=pipe_text(text, text_answers, prompt=True))
             # Field names remain stable when a slider or form expands into
             # separate questions. MC answers and matrix rows are keyed by label.
@@ -10452,10 +10454,14 @@ class _Compiler:
                     and isinstance(raw.get("Choices"), dict)
                     and all(isinstance(c, dict) and not c.get("DisplayLogic")
                             and not c.get("TextEntry") for c in raw["Choices"].values())
-                    and any("${q://" in str(c.text) for c in choices)
+                    and any("${q://" in str(c.text) or "$e{" in str(c.text) for c in choices)
                 ):
                     bound = pipe_choices(q.choices, text_answers, used_as_keys=False)
-                    if all("${" not in str(c.text) for c in bound):
+                    bound = [
+                        replace(c, text=pipe_answer_math(c.text, text_answers))
+                        if isinstance(c.text, str) and "$e{" in c.text else c for c in bound
+                    ]
+                    if all(not re.search(r"\$\{(?!\{)|\$e\{", str(c.text)) for c in bound):
                         choices = bound
                         stable_matrix_rows = True
                 q = replace(q, choices=choices)
