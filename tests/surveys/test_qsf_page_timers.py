@@ -2706,3 +2706,19 @@ def test_fixed_timers_on_one_shuffled_page(conflict):
         page = report.survey.next_group(order=order)
         assert page["group_name"] == a["page"]["group"]
         assert page["question_names"][0::3] == ["intro", "outro"]
+
+
+@pytest.mark.parametrize("limit, page, singleton", [(1, 3, True), (2, 2, True), (3, 1, False)])
+def test_automatic_limit_can_isolate_a_clock_on_the_next_page(limit, page, singleton):
+    data, block, _ = source()
+    del block["BlockElements"][1]
+    data["SurveyElements"].append({"Element": "SO", "Payload": {"QuestionsPerPage": str(limit)}})
+    result = import_qsf(data)
+    record, = result.page_timers
+    assert record["source_page"] == page
+    assert ("standalone_message" in record) == singleton
+    assert record["timer"]["source"]["qid"] == "QID3"
+    if singleton:
+        survey = Survey.from_dict(result.survey.to_dict())
+        assert survey.question_groups[record["timer"]["page"]["group"]] == (2, 2)
+        assert survey.questions[-1].question_text == ""

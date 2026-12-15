@@ -196,6 +196,8 @@ def import_qsf_command(
     Inspect data.location_inputs for text the study must supply per respondent.
     For panel lookups, data.panel_lookups lists the external verification
     flag, declaration_placement and recipient columns for each lookup.
+    For data.panel_sections, supply a trusted Boolean verified_field.
+    False skips protected pages. Missing outcomes stop the interview.
     Check data.score_visits for quiz attempts and their source questions.
     A shuffled retry lists condition_question and the previous_score to keep if skipped.
     Inspect data.choice_keys for source choice IDs mapped to stable answer keys.
@@ -414,6 +416,7 @@ def import_qsf_command(
             for key, name in a["fields"].items()
         },
         "panel_lookups": [a for a in report.assignments if a.get("kind") == "panel_lookup"],
+        "panel_sections": [a for a in report.assignments if a.get("kind") == "panel_section"],
         "missing_library_blocks": sorted({
             d.source_id for d in report.diagnostics if d.feature == "LibraryBlock"
         }),

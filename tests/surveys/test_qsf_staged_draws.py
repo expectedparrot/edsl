@@ -243,3 +243,36 @@ def test_early_draw_needs_an_unambiguous_later_declaration(issue):
     report = import_qsf(data, allocation_scope="study")
     assert not any(a.get("kind") == "pre_branch_scenario_input" for a in report.assignments)
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
+
+
+def test_conditional_shuffle_and_literal_share_one_dotted_source_label():
+    from tests.surveys.test_qsf_stratified_allocation import source, branch, run
+
+    data = source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    label = "item.rate"
+    rows = [write(i, **{label: str(i)}) for i in (1, 2, 3)]
+    draw = randomizer(rows, "FL_shuffle", SubSet=3, EvenPresentation=True)
+    flow[1:-1] = [
+        branch("QIDgender", 1, [draw], "FL_shuffled"),
+        branch("QIDgender", 2, [write(4, **{label: "unknown"})], "FL_static"),
+    ]
+    data["SurveyElements"][3]["Payload"]["QuestionText"] = "Value ${e://Field/item.rate}"
+    report = import_qsf(data)
+    shuffle, update = report.assignments
+    assert shuffle["kind"] == "shuffled_field_writes"
+    assert update["kind"] == "conditional_literal_write"
+    saved = Survey.from_dict(report.survey.to_dict())
+    final = update["fields"][label]
+    assert final + ".answer" in saved["end"].question_text
+    profiles = [("draw", "Woman", "Younger"), ("literal", "Man", "Older"), ("none", "Nonbinary", "Older")]
+    results = run(saved, profiles)
+    for result in results:
+        rid = result.agent.traits["respondent_id"]
+        order = result.answer.get(shuffle["write_order"])
+        if rid == "draw":
+            assert set(order.split("|")) == set(shuffle["writes"])
+            assert result.answer[final] == shuffle["writes"][order.split("|")[-1]][label]
+        else:
+            assert not order
+            assert result.answer[final] == ("unknown" if rid == "literal" else "")

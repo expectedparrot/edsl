@@ -17,7 +17,7 @@ from .logic import boolean_expression, inactive_question_test
 from .treatment import field_values_for_logic, matching_field_values
 from .questions import labels, source_number
 from .randomization import uses_source_order
-from .skips import automatic_page_size, paginated_pages, skip_statements, source_pages
+from .skips import automatic_page_size, paginated_pages, skip_statements
 
 
 # Exact display labels from QSF timing choices. Choice IDs and order vary by item.
@@ -666,10 +666,10 @@ def check_page_visibility(
     return False
 
 
-def standalone_timer_pages(block, raw_questions):
+def standalone_timer_pages(block, raw_questions, page_size=0):
     """Find single-clock pages before converting any of their neighbors."""
     pages = set()
-    for number, page, _ in source_pages(block, raw_questions):
+    for number, page, _ in paginated_pages(block, raw_questions, page_size):
         if len(page) != 1:
             continue
         element = page[0]

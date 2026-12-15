@@ -996,6 +996,20 @@ Confirm that a literal period and a blank route as intended. Keep the
 identity verification and the corresponding scenario row. Never collect
 the verification flag from a survey answer or a URL parameter.
 
+For `data.panel_sections`, use the trusted provider's final Boolean
+`verified_field`. Check three routes. True permits the protected section
+and applies any `scenario_fields` replacements. False preserves earlier
+values and resumes on the next public page, or ends for a terminal
+section. Missing or malformed outcomes stop at the check. Inspect
+`previous_fields` and `fields` for the two versions. Leave retries and
+retakes to the provider. A test scenario can exercise the route locally.
+
+For a branch that shuffles assignments to the same field, read the last
+ID in `write_order` and compare it to the corresponding row in `writes`.
+Check that a skipped literal assignment preserves this value. In an
+automatically paginated block, inspect a timer's `standalone_message`
+against the source page size before moving a timer to an adjacent page.
+
 Verify the source prompts in archived blocks separately from live pages.
 
 ## Check a location map

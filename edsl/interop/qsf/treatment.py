@@ -20,7 +20,7 @@ from .logic import boolean_expression
 def known_field_writers(flow, *, protected=None, panels=()):
     """Keep opaque actions out of field analysis unless their outputs are disjoint."""
     if id(flow) in panels:
-        return True  # Its complete set of writes was checked by panel_declaration.
+        return True  # The panel plan accounts for contact reads and protected writes.
     if protected is not None and flow.raw.get("Type") == "WebService":
         # The service remains an external action. We can reason about other
         # fields when the export explicitly enumerates its response targets.
@@ -384,6 +384,84 @@ def recipient_label(key):
     )
 
 
+def _panel_settings(node, *, external_retake=False):
+    if node.type != "authenticator" or not node.id:
+        return False
+    raw = node.raw
+    panel, options = raw.get("PanelData"), raw.get("Options")
+    if (
+        raw.keys() - {"Type", "FlowID", "PanelData", "FieldData", "AutoAuthenticator",
+                      "FilterDataFields", "SSOOptions", "Options", "Flow"}
+        or not isinstance(panel, dict) or panel.get("LogicType") != "Panel"
+        or not isinstance(options, dict)
+        or options.keys() - {"maxAttempts", "questionText", "authenticationError",
+                             "failedAuthenticationError", "allowRetake",
+                             "loadExistingSession", "reauthenticateSession"}
+        or type(options.get("allowRetake", False)) is not bool
+        or (not external_retake and options.get("allowRetake", False))
+        or options.get("loadExistingSession", False) is not False
+        or options.get("reauthenticateSession", False) is not False
+    ):
+        return False
+    return True
+
+
+def panel_section(root, spellings):
+    """Recognize an external verification step with a well-defined continuation.
+
+    A failed check skips only the enclosed pages. When the entire flow is
+    enclosed or no pages follow, a stop rule protects all subsequent writes.
+    """
+    positions = [(i, n) for i, n in enumerate(root.children) if n.type == "authenticator"]
+    if len(positions) != 1:
+        return None
+    index, node = positions[0]
+    raw = node.raw
+    if (
+        not _panel_settings(node, external_retake=True)
+        or not isinstance(raw.get("FieldData"), dict)
+        or raw["FieldData"].get("Type") != "BooleanExpression"
+        or not isinstance(raw["FieldData"].get("0"), dict)
+        or not isinstance(raw["FieldData"]["0"].get("0"), dict)
+        or raw["FieldData"]["0"]["0"].get("LogicType") != "EmbeddedField"
+        or not isinstance(raw.get("Flow", []), list)
+        or not isinstance(raw.get("SSOOptions", {}), dict)
+        or raw.get("SSOOptions", {}).get("respondentMap")
+    ):
+        return None
+    following = root.children[index + 1:]
+    terminal = not following or (
+        len(following) == 1 and following[0].type == "end_survey"
+        and not following[0].children and following[0].raw.keys() <= {"Type", "FlowID"}
+    )
+    counts = writer_counts(root)
+    if node.children and terminal and all(
+        not writer_counts(c) or (
+            random_integer_fields(c, counts) and not any(recipient_inputs(c))
+        )
+        for c in root.children[:index]
+    ):
+        # The only continuation is ordinary completion. The lifted children
+        # pass the same writer checks as other root actions before compilation.
+        gate = replace(node, children=[])
+        children = [*root.children[:index], gate, *node.children, *following]
+        return replace(root, children=children), gate, (), True
+    pending = list(node.children)
+    while pending:
+        step = pending.pop()
+        if step.type not in {"branch", "block", "standard", "group", "end_survey"}:
+            return None
+        pending.extend(step.children)
+    # Earlier distribution-list fields can change at verification. Keep the
+    # earlier version for all preceding references and unsuccessful attempts.
+    prior = []
+    for step in root.children[:index]:
+        prior.extend(recipient_inputs(step))
+    if not prior or any(spellings[k.casefold()] != 1 for k in prior):
+        return None
+    return root, node, tuple(prior), False
+
+
 def panel_steps(root, spellings):
     """Pair a root panel check with its declaration on the execution copy.
 
@@ -424,22 +502,7 @@ def panel_declaration(node, spellings):
     The panel service remains external. A supplied lookup result must come
     from the study operator together with the corresponding recipient row.
     """
-    if node.type != "authenticator" or not node.id or len(node.children) != 1:
-        return None
-    raw = node.raw
-    panel, options = raw.get("PanelData"), raw.get("Options")
-    if (
-        raw.keys() - {"Type", "FlowID", "PanelData", "FieldData", "AutoAuthenticator",
-                      "FilterDataFields", "SSOOptions", "Options", "Flow"}
-        or not isinstance(panel, dict) or panel.get("LogicType") != "Panel"
-        or not isinstance(options, dict)
-        or options.keys() - {"maxAttempts", "questionText", "authenticationError",
-                             "failedAuthenticationError", "allowRetake",
-                             "loadExistingSession", "reauthenticateSession"}
-        or any(options.get(k, False) is not False for k in (
-            "allowRetake", "loadExistingSession", "reauthenticateSession"
-        ))
-    ):
+    if len(node.children) != 1 or not _panel_settings(node):
         return None
     child, = node.children
     if child.raw.get("Options") == {"VarTypes": ""}:

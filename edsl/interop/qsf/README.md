@@ -1629,8 +1629,50 @@ The importer reads declared text fields used in later routing or prompts.
 For a source that uses a single period as a missing-value code, `"."`
 is distinct from empty text. Review any remaining answer labels or pipes
 separately. The original panel settings stay in the source report.
-Nested lookups, session resumption, extra steps inside the lookup and
-ambiguous writes require manual review.
+Nested lookups, session resumption and ambiguous writes require manual review.
+
+### Check clocks at automatic page boundaries
+
+For fixed source order, the survey-wide `QuestionsPerPage` limit applies to
+source questions before one question expands to several inputs. A timer
+alone after this split uses a blank navigation message, like a timer after
+an explicit page break. Check `source_page` and `standalone_message` in
+the timer receipt and preview the page in Coopr.
+
+### Route through a panel section
+
+For a root panel that encloses pages, inspect `data.panel_sections` from
+`ep surveys import-qsf`. Each entry identifies the original flow step and
+the scenario key in `verified_field`. The external provider handles identity
+checks, retry limits and retakes. Supply the final outcome as a trusted
+Boolean in each respondent's scenario. Never pass it in a respondent URL.
+
+* `True` enables the protected pages. For a contact field in `scenario_fields`,
+  a supplied replacement applies from this point forward. Omitting the
+  replacement keeps the old value. Supplying empty text clears the field.
+* `False` keeps the earlier contact values and skips the protected pages.
+  Later public pages remain available. If `terminal` is true, the survey ends.
+* Missing or malformed outcomes stop the interview at the check. Treat them
+  as a provider configuration error.
+
+For example, if the receipt maps `site` to `qsf_panel_site`, a respondent can
+start at one site and authenticate at another. Use the keys in your own
+receipt when assembling the ScenarioList.
+
+```python
+from edsl import Scenario, ScenarioList
+
+rows = ScenarioList([
+    Scenario({"site": "A", "qsf_panel_verified": True, "qsf_panel_site": "B"}),
+    Scenario({"site": "A", "qsf_panel_verified": False}),
+])
+```
+
+Test both rows and inspect the answers named by `previous_fields` and
+`fields`. Compare the pages reached with the nesting in the
+[Qualtrics Authenticator guide](https://www.qualtrics.com/support/survey-platform/survey-module/survey-flow/advanced-elements/authenticator/authenticator-overview/).
+An empty panel can update earlier contact values without hiding later pages.
+Keep the Authenticator finding open until the deployment supplies verified rows.
 
 ### Ask for a missing recipient value
 
@@ -1884,6 +1926,13 @@ the native questions in `field_inputs`. In a full permutation, `write_order`
 records group IDs for grouped writes. A later unconditional full permutation
 creates new answers for the fields it writes. Earlier prompts keep their
 original bindings, and untouched fields retain their earlier values.
+
+A branch may shuffle complete rows while another branch assigns a fixed
+value to the same field, including a dotted label such as `item.rate`.
+The importer uses the saved order for the shuffle and forwards the prior
+value when a later assignment is skipped. Inspect `shuffled_field_writes`
+and `conditional_literal_write` together. Test the last row of the drawn
+order and the alternate fixed value.
 
 The importer requires an earlier
 assignment with a known domain and checks up to 256 input combinations per

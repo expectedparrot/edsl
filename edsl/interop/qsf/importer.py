@@ -164,6 +164,7 @@ from .treatment import (
     known_field_writers,
     contact_fields,
     panel_steps,
+    panel_section,
     recipient_label,
     last_write_template,
     PipedWrite,
@@ -1251,11 +1252,15 @@ class _Compiler:
         # Only direct root lookups have an unconditional point at which the
         # provider outcome can be checked before binding the returned fields.
         self.panel_inputs = {}
+        self.panel_sections = {}
         execution = self.execution_flow
         if execution.type == "root" and not self.scripted:
             execution, self.panel_inputs = panel_steps(execution, self.writer_spellings)
+            if not self.panel_inputs and (section := panel_section(execution, self.writer_spellings)):
+                execution, gate, prior, terminal = section
+                self.panel_sections[id(gate)] = prior, terminal
         self.literal_writes = not self.scripted and known_field_writers(
-            execution, protected=set(self.writer_spellings), panels=self.panel_inputs
+            execution, protected=set(self.writer_spellings), panels=self.panel_inputs | self.panel_sections
         )
         if self.literal_writes:
             self.execution_flow = self.coalesce_field_arms(execution)
@@ -1273,7 +1278,7 @@ class _Compiler:
         self.quiz_scores = {}
         # A supported whole-survey panel has a fixed body after its gate.
         # Keep the original nesting for unresolved providers.
-        order_root = execution if self.literal_writes and self.panel_inputs else parsed.flow
+        order_root = execution if self.literal_writes and (self.panel_inputs or self.panel_sections) else parsed.flow
         self.ordered_blocks = ordered_flow_blocks(order_root)
         self.fixed_visits = ordered_flow_blocks(order_root, include_repeated=True)
         self.message_visits = defaultdict(list)
@@ -4497,6 +4502,9 @@ class _Compiler:
                 self.bind_recipient_fields(child, columns, location_columns=columns)
                 if not child.raw["EmbeddedData"]:
                     continue
+            if self.literal_writes and id(child) in self.panel_sections:
+                self.bind_panel_section(child)
+                continue
             if self.literal_writes and id(child) in self.panel_inputs:
                 self.bind_panel_input(child, routing)
                 continue
@@ -5715,8 +5723,8 @@ class _Compiler:
         counts = Counter()
         score_defaults = {}
         guarded = set()
-        # A simple pick-one is a single version at a known position. Other
-        # randomized subtrees may reorder writes, so leave those unresolved.
+        # A pick-one or full permutation of complete literal rows produces
+        # one version at the draw. Its last selected row supplies the values.
         drawn = Counter()
         dynamic = set()
         first_draw = set()
@@ -5746,6 +5754,14 @@ class _Compiler:
             node = selected_single_child(pending.pop())
             if node.type == "randomizer":
                 keys = self.complete_draw_fields(node, allow_field_pipes=True)
+                if not keys and self.plain_draw(node) and len(node.children) > 1:
+                    # A complete literal shuffle can use the same field spelling
+                    # as a branch write, including dotted source labels.
+                    rows = [initial_literals(arm, branch=True) for arm in node.children]
+                    if (rows[0] and all(row and row.keys() == rows[0].keys() for row in rows)
+                            and all(self.supports_positioned_literal(arm) for arm in node.children)
+                            and shuffled_field_writes(node, writer_counts(node))):
+                        keys = set(rows[0])
                 counts.update({key: len(node.children) for key in keys})
                 drawn.update(keys)
                 continue
@@ -6504,6 +6520,54 @@ class _Compiler:
             kind="response_quality_input", flow_id=node.id, fields=mapping, survey_options=options or {}
         ))
         self.report(node.id, "ResponseQuality", "A trusted provider must supply the required flags and scores at survey entry")
+
+    def bind_panel_section(self, node):
+        """Read a trusted outcome at the authenticator and guard only its subtree."""
+        prior, terminal = self.panel_sections[id(node)]
+        flag = make_name("qsf_panel_verified", node.id, self.scenario_field_names)
+        name = make_name("qsf_panel_check", node.id, self.names)
+        self.items.append(QuestionCompute(
+            question_name=name,
+            question_text=(
+                "{% set ok = (scenario | default({}))[" + repr(flag) + "] | default(none) %}"
+                "{{ 1 if ok is true else (0 if ok is false else -1) }}"
+            ),
+        ))
+        self.allocation_gates.append((name, "{{ " + name + ".answer }} " + ("!= 1" if terminal else "< 0")))
+        fields, columns, previous = {}, {}, {}
+        start = len(self.items)
+        for key in prior:
+            if key not in self.recipient_fields or key not in self.fields:
+                continue
+            old = previous[key] = self.fields[key][0]
+            column = columns[key] = make_name("qsf_panel_" + key, node.id, self.scenario_field_names)
+            reader = fields[key] = make_name("qsf_verified_value_" + key, node.id, self.names)
+            self.items.append(QuestionCompute(
+                question_name=reader, result_type="text",
+                question_text=(
+                    "{% set row = scenario | default({}) %}"
+                    "{% set v = row[" + repr(column) + "] if " + name + ".answer == 1 and "
+                    + repr(column) + " in row else " + old + ".answer %}"
+                    "{{ (v if v is not none else '') | verbatim }}"
+                ),
+            ))
+            self.fields[key] = reader, set()
+            self.positioned_fields[key] = reader
+        if fields:
+            self.field_windows.append((start, len(self.items) - 1))
+        plan = dict(
+            kind="panel_section", flow_id=node.id, question=name, verified_field=flag,
+            terminal=terminal, allow_retake=node.raw["Options"].get("allowRetake", False),
+            fields=fields, scenario_fields=columns, previous_fields=previous,
+        )
+        self.assignments.append(plan)
+        self.report(node.id, "Authenticator",
+                    "Supply a trusted panel outcome and matching contact values. The external provider handles retries and retakes.")
+        first = len(self.items)
+        for child in node.children:
+            self.visit(child, "{{ " + name + ".answer }} != 1")
+        if not terminal:
+            plan["protected_questions"] = [item.question_name for item in self.items[first:]]
 
     def bind_panel_input(self, node, routing):
         recipients, values, placement = self.panel_inputs[id(node)]
@@ -8709,11 +8773,11 @@ class _Compiler:
             # outside the pool. Identify isolated clocks only after the
             # advanced layout has established the page boundaries.
             known_placement and (draw is None or positioned_sample or draw.fixed_page_slots)
-            and no_script and not per_page and row_block is None
+            and no_script and (not per_page or (draw is None and uses_source_order(block))) and row_block is None
             and any(self.raw.get(e.question_id, {}).get("QuestionType") == "Timing"
                     for e in block.elements)
         ):
-            standalone = standalone_timer_pages(block, self.raw)
+            standalone = standalone_timer_pages(block, self.raw, per_page)
         for page_number, element in source_page_elements(block, self.raw, per_page):
             qid = element.question_id
             if page_number != current_page:
