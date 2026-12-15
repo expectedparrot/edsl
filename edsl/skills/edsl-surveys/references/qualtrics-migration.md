@@ -672,6 +672,27 @@ explicit empty string then takes the source's empty route. A stop alone
 does not discard the response. Review recording and completion settings
 before deployment.
 
+A balanced pick-one draw can start each eligible branch with a different
+provider lookup. For example, two providers can both return a field called
+`title`. Check `allocation_question` and `alternative` in each
+`data.service_inputs` entry against `data.allocations`. Supply the two
+verified results in their separate `scenario_fields` columns. Only the
+selected branch reads its columns. Reopen the attempt and check that the
+same assignment and text return. A missing selected value stops the
+interview after reservation. An ineligible respondent gets no reservation.
+
+For a GET query whose parameters read embedded fields, supply the exact
+text from the current `request_fields` in the corresponding
+`expected_fields` columns. This includes field values chosen by a previous
+draw. If a code changes, a response for the old code must stop the
+interview. Trusted scenario inputs must be available for the attempt.
+The importer sends no request.
+
+When a lookup returns an exit code without the later stimulus, check
+`skip_on_exit` in the receipt. The named exit branch can run without
+those fields. Test a matching code, a continuing response with text,
+and a continuing response missing that text.
+
 For a flat JSON lookup, `request_fields` maps each input to the saved
 question that holds its value at the service step. Supply that same text
 in the corresponding `expected_fields` scenario column, alongside the

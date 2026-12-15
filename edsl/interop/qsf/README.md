@@ -1455,7 +1455,7 @@ branch can compare the supplied result to a text code. The report records
 and reader questions. In addition to fixed inputs and immutable contact
 fields, the importer recognizes version-zero flat JSON requests with
 whole-field inputs and session-IP lookups with static headers. Ambiguous
-writers, nested calls and unrecognized request formats still need review.
+writers, chained calls and unrecognized request formats still need review.
 
 For a branch that checks an external service result, inspect
 `data.service_inputs` from `ep surveys import-qsf`. Match each
@@ -1470,6 +1470,27 @@ stops the interview unless the field is listed in `allow_empty`. An
 explicit empty string then takes the source's empty route. A stop alone
 does not discard the response. Review recording and completion settings
 before deployment.
+
+A balanced pick-one draw can start each eligible branch with a different
+provider lookup. For example, two providers can both return a field called
+`title`. Check `allocation_question` and `alternative` in each
+`data.service_inputs` entry against `data.allocations`. Supply the two
+verified results in their separate `scenario_fields` columns. Only the
+selected branch reads its columns. Reopen the attempt and check that the
+same assignment and text return. A missing selected value stops the
+interview after reservation. An ineligible respondent gets no reservation.
+
+For a GET query whose parameters read embedded fields, supply the exact
+text from the current `request_fields` in the corresponding
+`expected_fields` columns. This includes field values chosen by a previous
+draw. If a code changes, a response for the old code must stop the
+interview. Trusted scenario inputs must be available for the attempt.
+The importer sends no request.
+
+When a lookup returns an exit code without the later stimulus, check
+`skip_on_exit` in the receipt. The named exit branch can run without
+those fields. Test a matching code, a continuing response with text,
+and a continuing response missing that text.
 
 For a flat JSON lookup, `request_fields` maps each input to the saved
 question that holds its value at the service step. Supply that same text
@@ -2072,6 +2093,15 @@ A definition with no placement goes into `unplaced_timer_templates` only
 when the export accounts for the blocks that can supply answers. These
 maps use original QIDs. Neither map supplies a page to the live survey.
 Conflicting placements and unsupported conditions still require review.
+
+For a restored quiz timer, look for `display_condition.any_of`. Each
+inner list contains tests that must all hold. Any matching list enables
+the timed page. Pass `controller` as a dictionary mapping the original
+QIDs to required `QuestionMultipleChoice` objects with matching labels.
+A test with `requires` is a retry. It appears only when the named
+earlier test holds. Try a correct first answer, a successful retry and
+two misses. Confirm the original timer metrics retain their source IDs.
+A hidden page timer has no options for the respondent to shuffle.
 
 For an unconditional template, call `bind_timer_to_group(template, group_name)`
 from `edsl.interop.qsf` and add the result to Humanize `survey.page_timers`

@@ -562,7 +562,80 @@ def _service_request_binding(raw):
     return (tuple(sorted(keys)), False) if keys else None
 
 
-def service_routing_inputs(root, routing, spellings):
+def service_prompt_inputs(node, prompts, spellings, *, local=False):
+    """Return only the field names needed by prompts after a synchronous GET.
+
+    Within a selected arm the provider must be independent of prior answers.
+    A top-level lookup can instead use exact submitted field values. Never
+    expose the endpoint, headers, parameter names or static values.
+    """
+    raw = node.raw
+    if (
+        not node.id or node.children or raw.get("Type") != "WebService"
+        or raw.get("Method", "GET") != "GET" or raw.get("FireAndForget", not local) is not False
+        or raw.get("StringifyValues", True) is not True
+        or raw.get("SchemaVersion", 0) != 0
+        or raw.keys() - {
+            "Type", "FlowID", "URL", "RequestParams", "ResponseMap", "FireAndForget",
+            "Method", "Body", "EditBodyParams", "Headers", "ContentType",
+            "SchemaVersion", "StringifyValues",
+        }
+        or any(raw.get(k) for k in ("Body", "EditBodyParams", "Headers"))
+        or not isinstance(raw.get("URL"), str) or not raw["URL"].strip()
+        or not isinstance(raw.get("RequestParams"), list)
+        or not isinstance(raw.get("ResponseMap"), list)
+    ):
+        return None
+    dependencies = []
+    static = [raw["URL"]]
+    for param in raw["RequestParams"]:
+        if (
+            not isinstance(param, dict) or param.keys() != {"key", "value"}
+            or not isinstance(param["key"], str) or not param["key"]
+            or not isinstance(param["value"], str)
+        ):
+            return None
+        static.append(param["key"])
+        match = re.fullmatch(r"\$\{e://Field/([A-Za-z][A-Za-z0-9_]*)\}", param["value"])
+        if match:
+            if local or not spellings[match[1].casefold()]:
+                return None
+            dependencies.append(match[1])
+        else:
+            static.append(param["value"])
+    if any(token in unquote_plus(value) for value in static
+           for token in ("${", "$e{", "{{", "{%", "q://", "e://", "loc://")):
+        return None
+    if not local and not dependencies:
+        return None
+    outputs, seen = {}, set()
+    for item in raw["ResponseMap"]:
+        if local and item == {"key": "", "value": ""}:
+            continue  # Empty row left by the legacy response editor.
+        if (
+            not isinstance(item, dict) or item.keys() != {"key", "value"}
+            or not isinstance(item["key"], str) or not item["key"]
+            or not isinstance(item["value"], str) or not item["value"].isidentifier()
+        ):
+            return None
+        name = item["value"]
+        key = name.casefold()
+        if key in seen or spellings[key]:
+            return None
+        seen.add(key)
+        if name in prompts:
+            if (
+                key in _SYSTEM_FIELDS or key.startswith(("_", "q_", "qsf_"))
+                or key in {"scenario", "agent", "model", "shared_state"}
+                or not re.fullmatch(r"(?:[0-9]+\.)?[A-Za-z][A-Za-z0-9_]*", item["key"])
+            ):
+                return None
+            outputs[name] = item["key"]
+    if outputs:
+        return outputs, tuple(dict.fromkeys(dependencies)), False, []
+
+
+def service_routing_inputs(root, routing, spellings, *, prompt_keys=None):
     """Map flat service outputs that a trusted provider can supply before an interview.
 
     Bind JSON lookups to the field values at the call. Session-IP checks need
@@ -604,6 +677,16 @@ def service_routing_inputs(root, routing, spellings):
             )
         ):
             continue
+        if prompt_keys and raw.get("Method", "GET") == "GET" and raw["RequestParams"]:
+            plan = service_prompt_inputs(node, prompt_keys(root.children[index + 1:]), spellings)
+            if (plan and all(targets[key.casefold()] == 1 for key in plan[0])
+                    and not any(targets[key.casefold()] for key in plan[1])):
+                # A field used for branching as well as presentation must be
+                # read once. Do not discard an independent routing output.
+                other = ({r["value"] for r in raw["ResponseMap"]} & routing) - plan[0].keys()
+                if not other:
+                    inputs[id(node)] = plan
+                    continue
         binding = _service_request_binding(raw)
         if not binding:
             if any(raw.get(k) for k in ("Body", "EditBodyParams", "Headers")):

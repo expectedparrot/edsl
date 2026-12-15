@@ -50,6 +50,15 @@ preview, use the saved survey with its JSON schema and test each scenario.
 Only the long version should open a timed page. Check the minimum wait and
 the recorded Page Submit metric. Do not infer a former page from a timer ID.
 
+For a restored quiz timer, look for `display_condition.any_of`. Each
+inner list contains tests that must all hold. Any matching list enables
+the timed page. Pass `controller` as a dictionary mapping the original
+QIDs to required `QuestionMultipleChoice` objects with matching labels.
+A test with `requires` is a retry. It appears only when the named
+earlier test holds. Try a correct first answer, a successful retry and
+two misses. Confirm the original timer metrics retain their source IDs.
+A hidden page timer has no options for the respondent to shuffle.
+
 For a choice test, read `display_condition.qid` and identify the original
 multiple-choice question. Pass that question as `controller=` to
 `restore_timer_page`. It becomes the first page. Check each option against

@@ -2722,3 +2722,66 @@ def test_automatic_limit_can_isolate_a_clock_on_the_next_page(limit, page, singl
         survey = Survey.from_dict(result.survey.to_dict())
         assert survey.question_groups[record["timer"]["page"]["group"]] == (2, 2)
         assert survey.questions[-1].question_text == ""
+
+
+def test_restored_quiz_retries_and_skip_after_a_correct_answer():
+    from edsl import QuestionFreeText, QuestionMultipleChoice
+    from edsl.interop.qsf import restore_timer_page
+
+    data, block, logic, first = archived_gate("NotSelected")
+    source = data["SurveyElements"][1]["Payload"]
+    source["Validation"] = {"Settings": {"ForceResponse": "ON", "Type": "None"}}
+    timer = data["SurveyElements"][-1]["Payload"]
+    timer["Configuration"].pop("ShowTimer")
+    timer["Randomization"] = {"Type": "All", "Advanced": None, "TotalRandSubset": ""}
+    controls = {}
+    for number in (1, 4, 5):
+        qid = f"QID{number}"
+        controls[qid] = QuestionMultipleChoice(question_name=f"test_{number}", question_text="Quiz",
+                                                question_options=["Oui", "Non"])
+        if number == 1:
+            continue
+        raw = dict(source, QuestionID=qid, DataExportTag=f"test_{number}")
+        if number == 4:
+            raw["DisplayLogic"] = deepcopy(logic)
+        locator = f"q://{qid}/SelectableChoice/7"
+        logic["0"][str(number - 3)] = dict(first, ChoiceLocator=locator, LeftOperand=locator,
+                                            QuestionID=qid, QuestionIDFromLocator=qid,
+                                            Conjuction="And" if number == 4 else "Or")
+        data["SurveyElements"].append(dict(Element="SQ", PrimaryAttribute=qid, Payload=raw))
+        block["BlockElements"].append(dict(Type="Question", QuestionID=qid))
+    report = import_qsf(data, include_archived_questions=True)
+    template = report.archived_questions.timer_templates["QID3"]
+    page = [QuestionFreeText(question_name="read", question_text="Read")]
+    with pytest.raises(ValueError, match="matching controller"):
+        restore_timer_page(template, page, group="reading", controller={"QID1": controls["QID1"]})
+    restored, schema = restore_timer_page(template, page, group="reading", controller=controls)
+    assert not schema["survey"]["page_timers"][0]["show_timer"]
+    saved = Survey.from_dict(restored.to_dict())
+    for a, b, c in [("Oui", "Non", "Oui"), ("Non", "Oui", "Oui"),
+                    ("Non", "Non", "Oui"), ("Oui", "Oui", "Non")]:
+        answers = dict(test_1=a, test_4=b, test_5=c)
+        next_step = saved.next_group("timer_input", answers)
+        assert next_step["question_names"] == (["test_5"] if a == "Oui" else ["test_4"])
+        assert saved.next_group("timer_input_2", answers)["is_end"] == (
+            (a == "Oui" or b == "Oui") and c == "Oui"
+        )
+    source["Validation"]["Settings"]["ForceResponse"] = "OFF"
+    assert not import_qsf(data, include_archived_questions=True).archived_questions.timer_templates
+
+
+@pytest.mark.parametrize("identical", [True, False])
+def test_archived_choice_gate_checks_a_stale_copy_locator(identical):
+    data, _, _, test = archived_gate("Selected")
+    source = data["SurveyElements"][1]["Payload"]
+    source["Choices"]["7"]["Display"] = '<span style="font-size:18px;">Oui</span>'
+    copy = deepcopy(source)
+    copy["QuestionID"] = test["QuestionIDFromLocator"] = "QID4"
+    if not identical:
+        copy["Choices"]["7"]["Display"] = "Other"
+    data["SurveyElements"].append(dict(Element="SQ", PrimaryAttribute="QID4", Payload=copy))
+    bank = import_qsf(data, include_archived_questions=True).archived_questions
+    assert bool(bank.timer_templates) == identical
+    if identical:
+        condition = bank.timer_templates["QID3"]["display_condition"]
+        assert condition["qid"] == "QID1" and condition["options"]["7"] == "Oui"

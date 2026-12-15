@@ -192,6 +192,12 @@ def controls(raw, element):
             raw.get("Randomization")
             and raw["Randomization"]
             != {"Advanced": None, "Type": "None", "TotalRandSubset": ""}
+            # A hidden PageTimer has no visible choices to reorder. Each
+            # metric still binds to its own source ID below.
+            and not (
+                selector == "PageTimer" and not visible
+                and raw["Randomization"] == {"Advanced": None, "Type": "All", "TotalRandSubset": ""}
+            )
         )
         or has_unsupported_timer_translation(raw, visible=visible)
         or raw.get("Validation")
@@ -280,8 +286,44 @@ def page_submit_comparison(test, raw):
 
 
 def _timer_condition(logic, questions, raw_questions):
-    """Keep only an exact comparison with one field or one static choice."""
+    """Retain one comparison or a flat set of choice tests with AND before OR."""
+    group = logic.get("0") if isinstance(logic, dict) else None
+    if isinstance(group, dict) and "1" in group:
+        if "1" in logic or not boolean_expression(logic, lambda _: "True"):
+            raise ValueError("Unresolved timer condition groups")
+        groups, seen = [], set()
+        for i in range(len(group) - 1):
+            term = group[str(i)]
+            join = term.get("Conjuction", term.get("Conjunction"))
+            if not i or join == "Or":
+                groups.append([])
+            qid = term.get("QuestionID")
+            source = raw_questions.get(qid, {})
+            validation = source.get("Validation")
+            settings = validation.get("Settings") if isinstance(validation, dict) else None
+            if (
+                term.get("LogicType") != "Question" or qid in seen
+                or not isinstance(settings, dict) or settings.get("ForceResponse") != "ON"
+                or source.get("InPageDisplayLogic")
+            ):
+                raise ValueError("Expected distinct required timer controllers")
+            leaf = _timer_test(term, questions, raw_questions, allow_retry=True)
+            if source.get("DisplayLogic"):
+                # A hidden retry cannot affect the outcome. Its prerequisite
+                # must already occur in this same conjunction.
+                test = boolean_expression(source["DisplayLogic"], lambda x: x, combine=lambda *_: None)
+                prior = _timer_test(test, questions, raw_questions)
+                if prior not in groups[-1]:
+                    raise ValueError("Timer retry depends on an unrelated controller")
+                leaf["requires"] = prior["qid"]
+            seen.add(qid)
+            groups[-1].append(leaf)
+        return {"any_of": groups}
     test = boolean_expression(logic, lambda term: term, combine=lambda *_: None)
+    return _timer_test(test, questions, raw_questions)
+
+
+def _timer_test(test, questions, raw_questions, *, allow_retry=False):
     if not test or test.get("Type") != "Expression":
         raise ValueError("Unresolved timer display condition")
     op = test.get("Operator")
@@ -308,6 +350,15 @@ def _timer_condition(logic, questions, raw_questions):
         return {"field": field, "operator": op, "value": value}
 
     # Both selection operators need the same single, consistent locator.
+    # Copying a question can leave the informational ID on the original.
+    # Both actual locators must still identify the declared controller.
+    declared, prior = test.get("QuestionID"), test.get("QuestionIDFromLocator")
+    if (
+        isinstance(prior, str) and prior != declared and prior in questions and declared in questions
+        and all(raw_questions[prior].get(key) == raw_questions[declared].get(key)
+                for key in ("QuestionType", "Selector", "QuestionText", "Choices", "ChoiceOrder"))
+    ):
+        test = {**test, "QuestionIDFromLocator": declared}
     qid = inactive_question_test({**test, "Operator": "Selected"})
     raw = raw_questions.get(qid, {})
     if (
@@ -316,15 +367,10 @@ def _timer_condition(logic, questions, raw_questions):
         or op not in ("Selected", "NotSelected")
         or raw.get("QuestionType") != "MC"
         or raw.get("Selector") != "SAVR"
-        or any(
-            raw.get(k)
-            for k in (
-                "DynamicChoices",
-                "ChoiceDisplayLogic",
-                "DisplayLogic",
-                "QuestionJS",
-            )
-        )
+        or (raw.get("DisplayLogic") and not allow_retry)
+        or any(raw.get(k) for k in (
+            "DynamicChoices", "ChoiceDisplayLogic", "InPageDisplayLogic", "QuestionJS",
+        ))
     ):
         raise ValueError("Unresolved question in timer display condition")
     choices = questions[qid].choices
@@ -335,7 +381,10 @@ def _timer_condition(logic, questions, raw_questions):
         or len(options) < 2
         or set(options) != set(raw["Choices"])
         or any(
-            raw["Choices"][key] != {"Display": label} for key, label in options.items()
+            set(raw["Choices"][key]) != {"Display"}
+            or not isinstance(raw["Choices"][key]["Display"], str)
+            or re.sub(r"</?span(?: style=[^<>]*)?>", "", raw["Choices"][key]["Display"]) != label
+            for key, label in options.items()
         )
         or any(
             not value or any(ch in value for ch in "{}") for value in options.values()
@@ -400,11 +449,51 @@ def bind_timer_to_group(template, group):
     return deepcopy(template) | {"page": {"group": group}}
 
 
+def _timer_quiz(gate, controllers):
+    """Restore required inputs and the conditional retry after each failed check."""
+    if not isinstance(controllers, dict) or not isinstance(gate, list) or not gate:
+        raise ValueError("Supply timer controllers by source question ID")
+    inputs, skips, clauses, seen = [], {}, [], set()
+    for terms in gate:
+        if not isinstance(terms, list) or not terms:
+            raise ValueError("Empty timer condition")
+        tests = {}
+        for term in terms:
+            qid = term["qid"]
+            item = controllers.get(qid)
+            options = term["options"]
+            op = term["operator"]
+            if (
+                qid in seen or getattr(item, "question_type", None) != "multiple_choice"
+                or item.use_code or sorted(item.question_options) != sorted(options.values())
+                or op not in ("Selected", "NotSelected") or term["choice_id"] not in options
+            ):
+                raise ValueError("Expected a distinct matching controller for every timer test")
+            label = options[term["choice_id"]]
+            if not isinstance(label, str) or "{" in label or "}" in label:
+                raise ValueError("Expected a static choice label")
+            name = item.question_name
+            if "requires" in term:
+                prior = term["requires"]
+                if prior not in tests:
+                    raise ValueError("Missing prerequisite for a timer retry")
+                skips[name] = "not (" + tests[prior] + ")"
+            read = "{{ " + name + ".answer if " + name + " else 'None' }}"
+            tests[qid] = read + (" == " if op == "Selected" else " != ") + repr(label)
+            inputs.append(item)
+            seen.add(qid)
+        clauses.append("(" + " and ".join(tests.values()) + ")")
+    if seen != controllers.keys():
+        raise ValueError("Unexpected timer controller")
+    return inputs, skips, "not (" + " or ".join(clauses) + ")"
+
+
 def restore_timer_page(template, questions, *, group, controller=None):
     """Build an isolated Survey and Humanize schema for a replacement page.
 
     Field gates read the original key from the scenario. For a choice gate,
     pass the corresponding earlier multiple-choice question as controller.
+    For any_of, pass a mapping from source QID to each radio controller.
     No source or archived survey is modified.
     """
     from ...questions import QuestionCompute
@@ -418,9 +507,12 @@ def restore_timer_page(template, questions, *, group, controller=None):
         raise ValueError("Supply visible questions for the timed page")
     if "display_condition" in template and not isinstance(gate, dict):
         raise ValueError("Invalid timer display condition")
+    inputs, skips = [], {}
     if gate is None:
         if controller is not None:
             raise ValueError("This timer has no controlling question")
+    elif set(gate) == {"any_of"}:
+        inputs, skips, skip = _timer_quiz(gate["any_of"], controller)
     else:
         op = gate.get("operator")
         if set(gate) == {"field", "operator", "value"} and op in (
@@ -470,12 +562,16 @@ def restore_timer_page(template, questions, *, group, controller=None):
             + repr(value)
         )
 
-    restored = Survey(([controller] if controller is not None else []) + prompts)
-    if controller is not None:
-        name = controller.question_name
-        restored.add_question_group(
-            name, name, "timer_input" if group != "timer_input" else "input_page"
-        )
+        inputs = [controller]
+
+    restored = Survey(inputs + prompts)
+    for i, item in enumerate(inputs):
+        name = item.question_name
+        key = "timer_input" if not i else f"timer_input_{i}"
+        restored.add_question_group(name, name, key if group != key else "input_page")
+        if name in skips:
+            restored.add_skip_rule(name, skips[name])
+    if inputs:
         for prompt in prompts:
             restored.add_skip_rule(prompt.question_name, skip)
     restored.add_question_group(

@@ -484,11 +484,35 @@ blank or non-text value stops the interview at the service step. A stop
 alone does not discard the response. Review recording and completion
 settings before deployment.
 
-EDSL imports a flat result when an unconditional service step is followed
-by a branch comparing that field for equality or inequality. Request
-inputs must be fixed or drawn from earlier immutable recipient columns.
-The provider remains external. Calls depending on earlier answers,
-requests with headers or bodies and conflicting writes require review.
+A balanced pick-one draw can start each eligible branch with a different
+provider lookup. For example, two providers can both return a field called
+`title`. Check `allocation_question` and `alternative` in each
+`data.service_inputs` entry against `data.allocations`. Supply the two
+verified results in their separate `scenario_fields` columns. Only the
+selected branch reads its columns. Reopen the attempt and check that the
+same assignment and text return. A missing selected value stops the
+interview after reservation. An ineligible respondent gets no reservation.
+
+For a GET query whose parameters read embedded fields, supply the exact
+text from the current `request_fields` in the corresponding
+`expected_fields` columns. This includes field values chosen by a previous
+draw. If a code changes, a response for the old code must stop the
+interview. Trusted scenario inputs must be available for the attempt.
+The importer sends no request.
+
+When a lookup returns an exit code without the later stimulus, check
+`skip_on_exit` in the receipt. The named exit branch can run without
+those fields. Test a matching code, a continuing response with text,
+and a continuing response missing that text.
+
+For a restored quiz timer, look for `display_condition.any_of`. Each
+inner list contains tests that must all hold. Any matching list enables
+the timed page. Pass `controller` as a dictionary mapping the original
+QIDs to required `QuestionMultipleChoice` objects with matching labels.
+A test with `requires` is a retry. It appears only when the named
+earlier test holds. Try a correct first answer, a successful retry and
+two misses. Confirm the original timer metrics retain their source IDs.
+A hidden page timer has no options for the respondent to shuffle.
 
 [Qualtrics supports contact fields](https://www.qualtrics.com/support/survey-platform/survey-module/survey-flow/standard-elements/embedded-data/) in prompts, display logic and branches even if Survey Flow omits their declaration. EDSL reads supported text columns at entry. Check `data.contact_inputs` from `ep surveys import-qsf` or find `contact_scenario_input` in the report. A missing value becomes empty text. The report retains a review warning because a field name may be a typo or require external data. The importer does not fetch a contact list or infer an alias.
 

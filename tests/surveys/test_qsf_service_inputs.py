@@ -181,3 +181,121 @@ def test_session_ip_response_distinguishes_missing_provider_from_explicit_blank(
             assert saved[reader].answer_question_directly({"scenario": row})["answer"] == value
         else:
             assert target == EndOfSurvey
+
+
+def allocated_source():
+    from tests.surveys.test_qsf_native_randomization import instrument, randomizer
+
+    data = instrument([["entry"], ["left"], ["right"], ["finish"]])
+    root = data["SurveyElements"][-1]["Payload"]
+    entry, *blocks, finish = root["Flow"]
+    arms = []
+    for i, block in enumerate(blocks):
+        data["SurveyElements"][i + 1]["Payload"]["QuestionText"] = "Read ${e://Field/title}"
+        locator = "q://QIDentry/ChoiceTextEntryValue"
+        test = dict(Type="Expression", LogicType="Question", Operator="NotEmpty",
+                    ChoiceLocator=locator, LeftOperand=locator, QuestionID="QIDentry",
+                    QuestionIDFromLocator="QIDentry")
+        call = dict(Type="WebService", FlowID=f"FL_call{i}", URL=f"https://example.invalid/private{i}",
+                    RequestParams=[], ResponseMap=[{"key": "message", "value": "title"}])
+        arms.append(dict(Type="Branch", FlowID=f"FL_arm{i}",
+                         BranchLogic={"Type": "BooleanExpression", "0": {"Type": "If", "0": test}},
+                         Flow=[call, block]))
+    root["Flow"] = [entry, randomizer(arms, SubSet=1, EvenPresentation=True), finish]
+    return data, arms
+
+
+def test_service_allocation_keeps_independent_readers_and_reuses_reservations():
+    from collections import Counter
+    from edsl import Agent, AgentList, Model, Scenario
+
+    data, _ = allocated_source()
+    before = json.dumps(data)
+    report = import_qsf(data, allocation_scope="test")
+    assert json.dumps(data) == before
+    assert report.humanize_schema
+    survey = Survey.from_dict(json.loads(json.dumps(report.survey.to_dict())))
+    plans = [a for a in report.assignments if a["kind"] == "service_scenario_input"]
+    draw, = [a for a in report.assignments if a["kind"] == "balanced_allocation"]
+    assert len(plans) == 2 and all(p["allocation_question"] == draw["question"] for p in plans)
+    assert "private" not in json.dumps([plans, survey.to_dict()])
+    scenario = Scenario({p["scenario_fields"]["title"]: "value" + p["alternative"] for p in plans})
+    assert len(scenario) == 2
+    agents = AgentList([Agent(traits={"respondent_id": str(i)}) for i in range(6)])
+
+    def run():
+        return survey.by(agents).by(scenario).by(Model("test", canned_response="ok")).run(
+            cache=False, disable_remote_inference=True, disable_remote_cache=True,
+            progress_bar=False, stop_on_exceptions=True,
+        )
+
+    assigned = {}
+    for row in run():
+        choice = row.answer[draw["question"]]
+        assigned[row.agent.traits["respondent_id"]] = choice
+        for p, name in zip(plans, ("left", "right")):
+            reader = p["fields"]["title"]
+            assert row.answer.get(reader) == ("value" + choice if p["alternative"] == choice else None)
+            assert row.answer.get(name) == ("ok" if p["alternative"] == choice else None)
+        assert row.answer["finish"] == "ok"
+    assert Counter(assigned.values()) == {"0": 3, "1": 3}
+    assert {row.agent.traits["respondent_id"]: row.answer[draw["question"]] for row in run()} == assigned
+    assert survey.next_question("entry", {"entry": ""}).question_name == "finish"
+
+
+@pytest.mark.parametrize("case", ["dynamic", "background", "conflict", "unused", "headers", "ambiguous"])
+def test_untrusted_or_nonlocal_service_stays_in_review(case):
+    data, arms = allocated_source()
+    call = arms[0]["Flow"][0]
+    if case == "dynamic":
+        call["URL"] += "?id=${q://QIDentry/ChoiceTextEntryValue}"
+    elif case == "background":
+        call["FireAndForget"] = True
+    elif case == "conflict":
+        call["ResponseMap"].append({"key": "second", "value": "Title"})
+    elif case == "unused":
+        data["SurveyElements"][1]["Payload"]["QuestionText"] = "No field here"
+    elif case == "headers":
+        call["Headers"] = [{"key": "token", "value": "secret"}]
+    else:
+        call["FlowID"] = arms[1]["Flow"][0]["FlowID"]
+    report = import_qsf(data, allocation_scope="test")
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)
+    assert not report.survey._state_before_writes
+
+
+def test_query_response_uses_current_field_and_preserves_literal_prompt():
+    data, flow = service_source()
+    flow[2].update(Method="GET", SchemaVersion=0)
+    data["SurveyElements"][1]["Payload"]["QuestionText"] = "Result ${e://Field/site}"
+    report = import_qsf(data)
+    plan, = [a for a in report.assignments if a.get("kind") == "service_scenario_input"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    name = plan["request_fields"]["member"]
+    reader = plan["fields"]["site"]
+    for value in ("7", "007"):
+        scenario = {plan["expected_fields"]["member"]: value,
+                    plan["scenario_fields"]["site"]: "{{ entry.answer }}"}
+        result = survey[reader].answer_question_directly({"scenario": scenario, name: {"answer": "007"}})
+        if value == "7":
+            assert result["answer"] == ""
+        else:
+            assert survey["followup"].render({reader: result, "entry": {"answer": "secret"}}).question_text == (
+                "Result {{ entry.answer }}"
+            )
+
+
+def test_service_exit_does_not_require_unused_stimulus_text():
+    data, flow = service_source()
+    flow[2].update(Method="GET", SchemaVersion=0)
+    flow[2]["ResponseMap"].append({"key": "prompt", "value": "stimulus"})
+    data["SurveyElements"][2]["Payload"]["QuestionText"] = "Read ${e://Field/site} ${e://Field/stimulus}"
+    report = import_qsf(data)
+    plan, = [a for a in report.assignments if a.get("kind") == "service_scenario_input"]
+    assert plan["skip_on_exit"] == {"stimulus": flow[3]["FlowID"]}
+    survey = Survey.from_dict(report.survey.to_dict())
+    status = plan["fields"]["site"]
+    reader = plan["fields"]["stimulus"]
+    assert survey.next_question(status, {status: "0"}).question_name == "followup"
+    assert survey.next_question(status, {status: "1"}).question_name == reader
+    assert survey.next_question(reader, {reader: ""}) == EndOfSurvey

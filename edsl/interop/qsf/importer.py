@@ -146,6 +146,7 @@ from .treatment import (
     integer_expression,
     prompt_integers,
     random_integer_service,
+    service_prompt_inputs,
     service_routing_inputs,
     numeric_field_predicate,
     numeric_code_domain,
@@ -4381,7 +4382,7 @@ class _Compiler:
                 )
         routing, quality_reads = self.routing_fields(root) if self.literal_writes else (set(), {})
         service_inputs = service_routing_inputs(
-            root, routing - quality_reads.keys(), self.writer_spellings
+            root, routing - quality_reads.keys(), self.writer_spellings, prompt_keys=self.prompt_keys
         ) if routing else {}
         for _, dependencies, _, _ in service_inputs.values():
             routing.update(dependencies)
@@ -4548,6 +4549,8 @@ class _Compiler:
                 next(ordered)
                 continue
             if id(child) in service_inputs and self.bind_service_inputs(child, *service_inputs[id(child)]):
+                if index + 1 < len(children):
+                    self.guard_service_prompts(children[index + 1], self.assignments[-1])
                 continue
             if index in locations:
                 columns = {
@@ -6511,6 +6514,49 @@ class _Compiler:
                             fields.add(ref[1])
         return fields, quality_reads
 
+    def prompt_keys(self, steps):
+        """Only consider prompts reachable in the supplied part of the flow."""
+        pending = list(steps)
+        keys = set()
+        while pending:
+            step = pending.pop()
+            pending.extend(step.children)
+            if step.type not in ("block", "standard") or step.block_id not in self.blocks:
+                continue
+            for element in self.blocks[step.block_id].elements:
+                text = self.raw.get(element.question_id, {}).get("QuestionText")
+                keys.update(
+                    key for match in PROMPT_FIELD.finditer(str(text or ""))
+                    if match[1] and (key := prompt_field_key(match[1]))
+                )
+        return keys
+
+    def guard_service_prompts(self, branch, plan):
+        """An early service exit may return just a status, without the later stimulus."""
+        fields = plan["fields"]
+        if (
+            len(fields) < 2 or not plan.get("request_fields") or plan.get("allow_empty")
+            or branch.type != "branch" or not branch.children
+            or branch.children[-1].type != "end_survey"
+            or any(step.type not in ("block", "standard") for step in branch.children[:-1])
+        ):
+            return
+        test = boolean_expression(branch.branch_logic, lambda term: term, combine=lambda *_: None)
+        if (
+            not test or test.get("LogicType") != "EmbeddedField"
+            or test.get("LeftOperand") != next(iter(fields))
+            or test.get("Operator") not in ("EqualTo", "NotEqualTo")
+        ):
+            return
+        condition = self.branch_condition(branch.branch_logic)
+        if not condition:
+            return
+        used = self.prompt_keys(branch.children)
+        for key, reader in list(fields.items())[1:]:
+            if key not in used:
+                self.rules.append((reader, condition))
+                plan.setdefault("skip_on_exit", {})[key] = branch.id
+
     def bind_service_inputs(self, node, outputs, dependencies, session_ip, nullable):
         """Read provider values at the original call site, stopping if absent."""
         fields, columns, details = {}, {}, {}
@@ -7270,6 +7316,12 @@ class _Compiler:
                     if not reads and len(set(conditions)) == 1:
                         eligible = exclude_when(guard, f"not ({conditions[0]})")
                         conditions = None
+                if services := self.service_arms(candidate):
+                    arms, lookups = services
+                    return self.balanced_randomizer(
+                        candidate, arms, eligible, conditions=conditions, quota_reads=reads,
+                        lookups=lookups,
+                    )
                 grouped = self.treatment_group_arms(candidate, writers, target="balanced")
                 if grouped:
                     rows, arms = grouped
@@ -8109,8 +8161,37 @@ class _Compiler:
         self.assignments.append(audit)
         return True
 
+    def service_arms(self, node):
+        """Plan each arm before committing a reservation or any field bindings."""
+        if self.scripted or not self.plain_draw(node) or not distinct_draw_visits(node):
+            return None
+        arms, lookups = [], {}
+        identities = {node.id}
+        for arm in node.children:
+            if (
+                arm.type != "group" or len(arm.children) < 2
+                or arm.raw.keys() - {"Type", "FlowID", "Description", "Flow"}
+            ):
+                return None
+            call, *blocks = arm.children
+            for step in (arm, call, *blocks):
+                if not step.id or step.id in identities:
+                    return None
+                identities.add(step.id)
+            if call.raw.get("Type") != "WebService" or not all(
+                step.type in ("block", "standard") and self.selected_arm_steps(step, nested=True)
+                for step in blocks
+            ):
+                return None
+            plan = service_prompt_inputs(call, self.prompt_keys(blocks), self.writer_spellings, local=True)
+            if not plan:
+                return None
+            arms.append(blocks)
+            lookups[arm.id] = call, plan
+        return arms, lookups
+
     def balanced_randomizer(
-        self, node, arms, guard=None, rows=None, conditions=None, *, quota_reads=None
+        self, node, arms, guard=None, rows=None, conditions=None, *, quota_reads=None, lookups=None
     ):
         pool, guard = self.eligible_pool(node, conditions, guard, quota_reads=quota_reads)
         audit = self.allocate_at_entry(node, guard, pool=pool)
@@ -8119,7 +8200,7 @@ class _Compiler:
         if rows:
             self.bind_selected_fields(node, rows, guard, audit)
         audit["alternatives"] = self.selected_blocks(
-            node, arms, audit["question"], guard, rows
+            node, arms, audit["question"], guard, rows, lookups=lookups
         )
         self.assignments.append(audit)
         return True
@@ -8141,7 +8222,7 @@ class _Compiler:
             and options.get("RandomizeQuestions") in (None, False, "false", "None")
         )
 
-    def selected_blocks(self, node, arms, name, guard, rows):
+    def selected_blocks(self, node, arms, name, guard, rows, *, lookups=None):
         mapping = []
         self.index_pick_one(node, name)
         for index, (child, steps) in enumerate(zip(node.children, arms)):
@@ -8157,7 +8238,23 @@ class _Compiler:
                 if guard else skip
             )
             with self.selected_path(name, index, exposure_skip):
-                self.visit_selected_steps(child, steps, skip, exposure_skip)
+                if lookups:
+                    # Different providers may write identically named fields.
+                    # Limit these readers to this arm, including after reload.
+                    call, plan = lookups[child.id]
+                    outer = self.fields, self.positioned_fields, self.recipient_fields
+                    self.fields, self.positioned_fields, self.recipient_fields = (
+                        self.fields.copy(), self.positioned_fields.copy(), self.recipient_fields.copy()
+                    )
+                    try:
+                        self.bind_service_inputs(call, *plan)
+                        self.assignments[-1].update(allocation_question=name, alternative=alternative)
+                        self.rules.extend((q.question_name, skip) for q in self.items[start:])
+                        self.visit_selected_steps(child, steps, skip, exposure_skip)
+                    finally:
+                        self.fields, self.positioned_fields, self.recipient_fields = outer
+                else:
+                    self.visit_selected_steps(child, steps, skip, exposure_skip)
             members = [q.question_name for q in self.items[start:]]
             if guard:
                 # Evaluate branch eligibility before any rule reading the draw:

@@ -187,7 +187,8 @@ def import_qsf_command(
     unconditional root stop appear in data.after_end_flow_ids.
     Inspect data.inactive_quotas for counters proven unreachable in a fresh study.
     For discarded attempts, a marker-specific message lasts only for the current browser visit.
-    Check data.service_inputs for branch values required from a trusted provider.
+    Check data.service_inputs for branch and prompt values from a trusted provider.
+    For a selected service, match allocation_question and alternative to data.allocations.
     Supply verified text in scenario_fields. Match expected_fields to the
     current request_fields. Only allow_empty columns accept explicit blanks.
     Check requires_session_ip_provider before deployment. No requests are sent.
