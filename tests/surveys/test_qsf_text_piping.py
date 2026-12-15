@@ -946,3 +946,73 @@ def test_checkbox_pipe_requires_fixed_display_order(shuffle):
     ]:
         values = {"consent": {"answer": answer}} if answer is not None else {}
         assert survey["feedback"].render(values).question_text == f"Picked [{expected}]"
+
+
+def branch_entries():
+    from tests.surveys.test_qsf_native_randomization import instrument as blocks
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = blocks([["route"], ["entry"], ["recall"], ["after"]])
+    route, entry, recall, after, bank, root = data["SurveyElements"]
+    route["Payload"].update(
+        QuestionType="MC", Selector="SAVR", ChoiceOrder=["1", "2"],
+        Choices={"1": {"Display": "First"}, "2": {"Display": "Second"}},
+    )
+    recall["Payload"]["QuestionText"] = after["Payload"]["QuestionText"] = (
+        "Recall [${q://QIDentry/ChoiceTextEntryValue}]"
+    )
+    start, source, target, end = root["Payload"]["Flow"]
+    arms = [
+        branch("QIDroute", str(i), [
+            dict(source, FlowID=f"FL_source_{i}"),
+            dict(target, FlowID=f"FL_target_{i}"),
+        ], f"FL_arm_{i}")
+        for i in (1, 2)
+    ]
+    root["Payload"]["Flow"] = [start, *arms, end]
+    return data, arms
+
+
+@pytest.mark.parametrize("numeric", [True, False])
+def test_shared_entry_block_pipes_only_its_own_branch(tmp_path, numeric):
+    data, _ = branch_entries()
+    if numeric:
+        data["SurveyElements"][1]["Payload"]["Validation"] = {"Settings": {
+            "Type": "ContentType", "ContentType": "ValidNumber",
+            "ValidNumber": {"Min": "0", "Max": "250", "NumDecimals": "2"},
+        }}
+    result = import_qsf(data)
+    path = tmp_path / "branches.ep"
+    result.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    context = {
+        "entry": {"answer": 0} if numeric else {"answer": "{{ literal }}"},
+        "entry_2": {"answer": 2.5, "entered_text": "02.50"} if numeric else {"answer": "two"},
+    }
+    for suffix, value in [("", "0" if numeric else "{{ literal }}"), ("_2", "02.50" if numeric else "two")]:
+        q = survey["recall" + suffix]
+        assert q.render(context).question_text == f"Recall [{value}]"
+        other = {k: v for k, v in context.items() if k != "entry" + suffix}
+        assert q.render(other).question_text == "Recall []"
+    assert "${q://" in survey["after"].question_text
+
+
+@pytest.mark.parametrize("case", ["later", "twice", "unknown", "duplicate_flow_id", "form"])
+def test_ambiguous_branch_entry_is_left_for_review(case):
+    data, arms = branch_entries()
+    flow = arms[0]["Flow"]
+    if case == "later":
+        flow.reverse()
+    elif case == "twice":
+        flow.insert(1, dict(flow[0], FlowID="FL_extra"))
+    elif case == "unknown":
+        arms[0]["BranchLogic"] = {"Type": "unknown"}
+    elif case == "duplicate_flow_id":
+        flow[0]["FlowID"] = arms[1]["Flow"][0]["FlowID"]
+    else:
+        data["SurveyElements"][1]["Payload"].update(
+            Selector="FORM", Choices={"1": {"Display": "Goal"}}, ChoiceOrder=["1"]
+        )
+    result = import_qsf(data)
+    assert "${q://" in result.survey["recall"].question_text
+    assert any(d.feature == "PipedText" and d.source_id == "QIDrecall" for d in result.diagnostics)

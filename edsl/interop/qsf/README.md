@@ -601,6 +601,10 @@ display condition reads the answer from its own visit.
 
 A later page can pipe a text entry from its own visit. The source must
 be an unconditional text input or form field on a preceding page.
+When several branches share an entry block, a later block within the
+same branch can read that branch’s submitted text or number. Check both
+paths after reloading the package. A follow-up after the branches rejoin
+still has an ambiguous source and needs review.
 A prompt can also read plain text guaranteed by an earlier assignment.
 For an earlier required binary choice, the selected and unselected labels
 can appear in row options when the fixed text keeps the options distinct.

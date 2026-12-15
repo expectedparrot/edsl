@@ -1255,6 +1255,48 @@ class _Compiler:
         self.round_exposures = {}
         self.referenced = Counter()
 
+    def branch_entry_pipes(self, node):
+        """Read a repeated entry only from its earlier visit in this branch."""
+        branch = self.active_answer_branch
+        if (
+            not self.has_repeats or not self.branch_answers
+            or branch is None or branch.type != "branch"
+            or not any(node is child for child in branch.children)
+        ):
+            return {}
+        # branch_answers records submitted, unconditionally shown items in
+        # direct children. Restrict the binding to a unique source block
+        # visit here, even if several branches share that block definition.
+        earlier = self.preceding_visits.get((node.block_id, node.id), ())
+        visits = Counter(
+            child.block_id for child in branch.children
+            if (child.block_id, child.id) in earlier
+        )
+        pipes = {}
+        for block_id, count in visits.items():
+            if (
+                count != 1 or block_id == node.block_id
+                or self.block_placements[block_id] < 2 or block_id not in self.blocks
+            ):
+                continue
+            for element in self.blocks[block_id].elements:
+                qid = element.question_id
+                local = self.branch_answers.get(qid)
+                if (
+                    not local or local[0] != self.referenced[qid]
+                    or self.question_placements[qid] != self.block_placements[block_id]
+                    or self.raw[qid].get("QuestionType") != "TE"
+                    or self.raw[qid].get("Selector") not in ("SL", "ML", "ESTB")
+                ):
+                    continue
+                _, items = local[1]
+                item, = items
+                if item.question_type == "free_text":
+                    pipes[qid, "ChoiceTextEntryValue", None] = item.question_name
+                elif item.question_type == "numerical" and self.raw[qid]["Selector"] == "SL":
+                    pipes[qid, "ChoiceTextEntryValue", None] = NumericalEntry(item.question_name)
+        return pipes
+
     def prior_answer_pipes(self, node):
         return {
             key: name
@@ -7734,7 +7776,9 @@ class _Compiler:
         # An unknown enclosing branch or draw can still contain an intact
         # sequence of pages. These answers belong only to this block visit.
         local_page_pipes = {}
-        local_prior_pipes = {}
+        local_prior_pipes = (
+            self.branch_entry_pipes(node) if fixed_within_block and row_block is None else {}
+        )
         # A permutation changes the visit order within this block. Only a
         # later block can rely on the submitted answers from the whole draw.
         shuffled_answers = {}

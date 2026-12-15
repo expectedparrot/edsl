@@ -247,7 +247,7 @@ For advanced question shuffles, check the page boundaries in `FixedOrder` using 
 
 For an `inPage` condition, locate the source and target pages first. If an earlier page already submitted the answer, inspect the skip rule with `ep surveys show study.ep`. Rehearse a match, a nonmatch and a blank answer. For a live choice on the same page, check the Humanize `in_page_conditions` and change the selection before advancing. A local display rule can work while its enclosing Authenticator still requires separate configuration. Review all remaining flow diagnostics.
 
-For shuffled blocks, test at least two block orders and check the answer shown by each follow-up after a refresh. A display condition may force a submit even without an explicit page break. In a repeated block, check the answer from each visit. For a matrix, verify statement order separately from scale order. A stored consistency checkbox alone does not request scale reversal.
+For shuffled blocks, test at least two block orders and check the answer shown by each follow-up after a refresh. A display condition may force a submit even without an explicit page break. In a repeated block, check the answer from each visit. When branches share a text or number entry block, submit different values on the two paths. Verify that the later block on each path shows its own value and that a missing answer stays blank. A reference after the paths merge still needs review. For a matrix, verify statement order separately from scale order. A stored consistency checkbox alone does not request scale reversal.
 
 When a completion page quotes a random identifier, inspect `random_integer` and `preserved_by` in the report. Confirm that the displayed code uses the saved draw after refresh.
 
