@@ -15,6 +15,8 @@
   const collection = el("offline-readiness") ? el("sync-panel").dataset.endpoint : location.pathname;
   const recoveryKey = "edsl.offline.recovery:" + JSON.stringify([collection, identity.survey_id, identity.survey_version]);
   let recoveryStorage;
+  // Whether the latest changes reached browser storage
+  let saved = false;
   const now = () => new Date().toISOString();
   const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
   const tell = message => { el("notice").textContent = message; };
@@ -42,14 +44,15 @@
     backupStatus();
     saveRecovery();
   }
-  // Leaving loses nothing: the collection is saved in this browser as it changes.
+  // Leaving loses nothing while the collection is saved in this browser as it changes.
   // A standalone file warns until its JSON backup is current, since that backup can be
   // made offline and is the only copy that leaves the device. A fieldworker link
   // doesn't: its interviews leave by syncing, which may not be possible yet, and the
-  // sync panel counts the ones still to send.
+  // sync panel counts the ones still to send. It still warns when the latest changes
+  // couldn't be saved: storage is full, or another tab holds this collection.
   const hosted = Boolean(el("offline-readiness"));
   window.addEventListener("beforeunload", event => {
-    if (dirty && !hosted) {
+    if (dirty && !(hosted && saved)) {
       event.preventDefault();
       event.returnValue = "";
     }
@@ -464,11 +467,13 @@
     el("recovery-alert").hidden = !failed || el("respondent").hidden;
   }
   function saveRecovery() {
+    saved = false;
     if (!recoveryStorage) return;
     try {
       recoveryStorage.setItem(recoveryKey, JSON.stringify({archive: archiveData(), verified: !dirty,
         sync_endpoint: el("sync-panel").dataset.endpoint, synced: [...acknowledged], damaged}));
       el("clear-local").hidden = false;
+      saved = true;
       recoveryStatus("Current collection saved in this browser.");
     } catch {
       recoveryStatus("The browser could not save the latest changes. Export a JSON archive from the dashboard.", true);
@@ -511,6 +516,8 @@
         storage.removeItem(probe);
       }
       recoveryStorage = storage;
+      // What it holds is what was just restored
+      saved = true;
       recoveryStatus(raw === null ? "Browser recovery will save changes on this device." : "Collection restored from this browser.");
     } catch {
       recoveryStatus(lock ? "Browser recovery could not be opened. Any previous copy is preserved. Use a JSON archive to restore and back up this tab." :
