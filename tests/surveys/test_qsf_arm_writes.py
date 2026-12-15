@@ -75,28 +75,73 @@ def test_terminal_writes_after_shuffled_ratings(tmp_path):
     assert sorted(seen) == ["blue", "plain", "plain", "red"]
 
 
-def test_cli_links_assignment_to_terminal_writes(tmp_path):
+@pytest.mark.parametrize("balanced", [False, True])
+def test_cli_links_assignment_to_terminal_writes(tmp_path, balanced):
     src = tmp_path / "colors.qsf"
-    src.write_text(json.dumps(source()))
+    data = source()
+    data["SurveyElements"][-1]["Payload"]["Flow"][0]["EvenPresentation"] = balanced
+    src.write_text(json.dumps(data))
     result = CliRunner().invoke(app, [
         "surveys", "import-qsf", str(src), "--allocation-scope", "study",
         "--output", str(tmp_path / "colors.ep"),
     ])
     assert result.exit_code == 0, result.output
     receipt = json.loads(result.output)["data"]
+    assert [(w["arm_flow_id"], w["branch_flow_id"]) for w in receipt["arm_writes"]] == [
+        ("FL_color_arm", "FL_if_red"), ("FL_color_arm", "FL_if_other"),
+        ("FL_plain_arm", "FL_if_plain"),
+    ]
+    if not balanced:
+        assert all(a["flow_id"] != "FL_parent" for a in receipt["allocations"])
+        return
     parent = next(a for a in receipt["allocations"] if a["flow_id"] == "FL_parent")
     assert [arm["write_branches"] for arm in parent["alternatives"]] == [
         ["FL_if_red", "FL_if_other"], ["FL_if_plain"]
     ]
 
 
-@pytest.mark.parametrize("problem", ["interleaved", "collision", "pipe", "metadata"])
+@pytest.mark.parametrize("balanced", [True, False])
+def test_interleaved_writes_feed_the_shuffled_pages_in_the_selected_arm(tmp_path, balanced):
+    data = source()
+    elements = data["SurveyElements"]
+    parent = elements[-1]["Payload"]["Flow"][0]
+    parent["EvenPresentation"] = balanced
+    arm = parent["Flow"][0]["Flow"]
+    arm.append(arm.pop(1))  # Both conditional writes precede the ratings.
+    for page in elements[2:4]:
+        page["Payload"]["QuestionText"] = "Rate ${e://Field/color}"
+    report = import_qsf(data, allocation_scope="study")
+    assert [d.feature for d in report.diagnostics] == ["StimulusContext"] * 2
+    path = str(tmp_path / "colors.ep")
+    report.survey.save(path, sync_coop=False)
+    saved = Survey.load(path)
+    colors = [p["fields"]["color"] for p in report.assignments
+              if p.get("kind") == "conditional_literal_write" and "color" in p["fields"]]
+    assert len(colors) == 3
+    names = saved.question_names
+    assert names.index(colors[1]) < names.index("price") < names.index(colors[2])
+    results = run(saved, [str(i) for i in range(8)])
+    assert len(results) == 8
+    for row in results:
+        answers = row.answer
+        chosen, = [q for q in ("red", "blue", "plain") if answers.get(q)]
+        assert answers[colors[-1]] == chosen
+        for rating in ("price", "quality"):
+            assert bool(answers.get(rating)) == (chosen != "plain")
+            if chosen != "plain":
+                assert answers[colors[1]] == chosen
+                assert saved[rating].render({
+                    name: {"answer": value} for name, value in answers.items()
+                }).question_text == "Rate " + chosen
+
+
+@pytest.mark.parametrize("problem", ["before_source", "collision", "pipe", "metadata"])
 def test_unsafe_arm_writes_remain_for_review(problem):
     data = source()
     flow = data["SurveyElements"][-1]["Payload"]["Flow"]
     arm = flow[0]["Flow"][0]["Flow"]
-    if problem == "interleaved":
-        arm.insert(1, arm.pop())
+    if problem == "before_source":
+        arm.insert(0, arm.pop())
     elif problem == "collision":
         flow.append(write("again", Color="another"))
     elif problem == "pipe":

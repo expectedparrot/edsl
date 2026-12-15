@@ -1919,3 +1919,59 @@ def test_unresolved_question_eligibility_still_blocks_the_outer_draw():
     report = import_qsf(data)
     assert {"Randomizer", "PipedText", "DisplayLogic"} <= {d.feature for d in report.diagnostics}
     assert not report.survey.question_order.get("block_order")
+
+
+@pytest.mark.parametrize("conflict", [None, "indexed", "unknown", "unreferenced", "dynamic"])
+def test_single_essay_answer_with_old_form_order(conflict):
+    data = instrument([["a1"], ["a2"], ["other"]])
+    elements = data["SurveyElements"]
+    essay = elements[0]["Payload"]
+    essay.update(Selector="ESTB", Randomization="All", ChoiceOrder=[1, 2], Choices={
+        str(i): dict(Display=str(i), TextEntry="on", TextEntryLength="Essay") for i in (1, 2)
+    })
+    follow = elements[1]["Payload"]
+    follow["QuestionText"] = "You wrote ${q://QIDa1/ChoiceTextEntryValue}"
+    if conflict == "indexed":
+        follow["QuestionText"] += " ${q://QIDa1/ChoiceTextEntryValue/2}"
+    elif conflict == "unreferenced":
+        follow["QuestionText"] = "Follow-up"
+    elif conflict == "unknown":
+        essay["Choices"]["1"]["Logic"] = True
+    elif conflict == "dynamic":
+        essay["DynamicChoices"] = True
+    flow = elements[-1]["Payload"]["Flow"]
+    flow[:] = [randomizer([
+        {"Type": "Group", "FlowID": "essay", "Flow": flow[:2]}, flow[2]
+    ])]
+    report = import_qsf(data)
+    assert essay["Randomization"] == "All"
+    rows = [a for a in report.assignments if a.get("kind") == "inactive_essay_order"]
+    if conflict:
+        assert not rows
+        assert any(d.feature == "Randomization" for d in report.diagnostics)
+    else:
+        assert rows == [dict(kind="inactive_essay_order", source_id="QIDa1", choice_ids=[1, 2])]
+        assert {d.feature for d in report.diagnostics}.isdisjoint({"Randomization", "Randomizer"})
+        assert report.survey["a2"].render({"a1": {"answer": "literal"}}).question_text == "You wrote literal"
+
+
+def test_answer_pipe_split_across_inert_editor_spans():
+    from edsl.interop.qsf.piping import pipe_text
+
+    binding = {("QID1", "ChoiceTextEntryValue", None): "entry"}
+    split = '${q://QID1/</span><span style="color:red">ChoiceTextEntryValue}'
+    plain = "${q://QID1/ChoiceTextEntryValue}"
+    expected = pipe_text(plain, binding, prompt=True)
+    assert "entry.answer" in expected and "verbatim" in expected
+    assert pipe_text(split, binding, prompt=True) == expected
+    assert pipe_text(split, binding) == split
+    assert pipe_text(split, {}, prompt=True) == split
+    for untouched in [
+        split.replace("color:red", "background:url(x)"),
+        split.replace("</span>", ""),
+        split.replace("span style", "span onclick"),
+        split.replace("ChoiceText", "<br>ChoiceText"),
+        "<!--" + split + "-->",
+        "<img alt='" + split + "'>",
+    ]:
+        assert pipe_text(untouched, binding, prompt=True) == untouched

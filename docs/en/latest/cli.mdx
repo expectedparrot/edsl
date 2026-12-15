@@ -648,12 +648,16 @@ Supported conditional branches retain their predicates and independent allocatio
 ledgers, so an earlier answer can determine which stratum's randomizer is reached.
 The receipt records each randomizer's `eligibility`; false branches do not allocate.
 
-When a balanced pick-one group ends with conditional literal field writes,
-`data.allocations[].alternatives[].write_branches` lists their branch IDs in
-source order. Find each `branch_flow_id` in the report's `assignments`.
-For a `conditional_literal_write`, `condition_question` records whether the
-branch ran. The last entry for each field in `fields` names its final value
-question. Use that answer when checking the next page.
+For a uniform or balanced pick-one group, `data.arm_writes` lists the
+conditional literal writes in execution order. Match `arm_flow_id` to the
+group and `branch_flow_id` to the condition. For balanced draws,
+`data.allocations[].alternatives[].write_branches` also lists the branch IDs.
+Check `condition_question` to see whether each branch ran. A skipped branch
+forwards the prior value. Use the latest name in `fields` before each page.
+
+Check `data.inactive_essay_orders` for old form choices attached to an essay.
+Confirm that the prompt asks for a single response and the follow-up reads
+that answer without a row index.
 
 A draft can preserve a whole-block draw while a question in it still needs
 work. In `data.block_question_reviews`, match each flow ID to the

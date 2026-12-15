@@ -15,6 +15,10 @@ _TEXT = re.compile(
     r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(ChoiceTextEntryValue|ChoiceGroup/(?:SelectedChoices(?:TextEntry|ForAnswer)?|DisplayedChoices|UnselectedChoices|ChoiceWithLowestValue|SelectedAnswers)|SelectedAnswerRecode|ChoiceNumericEntryValue|SelectedChoicesRecode|TotalSum)(?:/([^/{}]+(?:/[0-9]+)?))?\}""",
     re.S,
 )
+_SPLIT_ENTRY = re.compile(
+    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://(QID[0-9]+)/([^{}]+)\}""",
+    re.S,
+)
 _SUBSTITUTION = re.compile(r"({{.*?}})", re.S)
 
 
@@ -456,6 +460,17 @@ def pipe_text(text, answers, *, prompt=False):
             )
         return "{{ " + text_answer_expression(name) + " | verbatim }}"
 
+    if prompt and "<span" in text.lower():
+        def join_entry(match):
+            # Only join inert editor spans in a known text-answer token.
+            # Comments, attributes and unresolved references stay intact.
+            if match[1] and "<" in match[2] and prompt_field_key(match[2]) == "ChoiceTextEntryValue":
+                key = (match[1], "ChoiceTextEntryValue", None)
+                if key in answers:
+                    return "${q://" + match[1] + "/ChoiceTextEntryValue}"
+            return match[0]
+
+        text = _SPLIT_ENTRY.sub(join_entry, text)
     return _TEXT.sub(substitute, text)
 
 

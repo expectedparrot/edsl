@@ -78,6 +78,7 @@ from .choices import (
     choice_subset,
     drag_drop_matrix_settings,
     effective_choice_order,
+    inactive_essay_orders,
     inactive_choice_order,
     matrix_column_order,
     matrix_reversal, choice_reversal,
@@ -298,6 +299,10 @@ def _uses_quota(value):
 def _ending_options(source, options, *, quotas=False):
     """Separate recorded exit flags from inactive Qualtrics editor settings."""
     options = options.copy()
+    # Qualtrics retains the generated screen-out label when the checkbox
+    # is cleared. An explicit empty switch is distinct from a missing one.
+    if options.get("Screenout") == "":
+        options.pop("ScreenOutName", None)
     for key in ("AnonymizeResponse", "IgnoreResponse", "EmailThankYou",
                 "ResponseSummary", "Screenout", "ResponseFlag"):
         if options.get(key) == "":
@@ -325,7 +330,12 @@ def _ending_options(source, options, *, quotas=False):
     elif options.get("CountQuotas") in ("Yes", "No") and (
         quotas or (
             not any(
-                e.get("Element") in ("QO", "QG", "QT", "Quota", "Quotas")
+                e.get("Element") in ("QO", "QT", "Quota", "Quotas")
+                or (e.get("Element") == "QG" and not (
+                    isinstance(e.get("Payload"), dict)
+                    and e["Payload"].get("Public") is False
+                    and e["Payload"].get("Quotas") == []
+                ))
                 for e in source.metadata["qsf_misc_elements"]
             ) and not _uses_quota(source.flow.raw)
         )
@@ -1097,6 +1107,14 @@ class _Compiler:
         self.diagnostics = []
         self.item_notes = {}
         self.assignments = []
+        if self.closed_inventory:
+            for qid in inactive_essay_orders(parsed, self.raw, self.question_placements):
+                if qid not in self.duplicate_qids:
+                    raw = self.raw[qid]
+                    self.assignments.append(dict(
+                        kind="inactive_essay_order", source_id=qid, choice_ids=raw["ChoiceOrder"]
+                    ))
+                    self.raw[qid] = {k: v for k, v in raw.items() if k != "Randomization"}
         self.order_plans = []
         self.order_occurrences = {}
         self.question_plans = []
@@ -3539,7 +3557,13 @@ class _Compiler:
                 if plans and step.id in plans and step is plans[step.id][0]:
                     self.emit_treatment_draw(step, guard, plans)
                 else:
+                    start = len(self.assignments)
                     self.visit(step, guard, arm_guard=exposure_skip)
+                    if step.type == "branch":
+                        for assignment in self.assignments[start:]:
+                            if (assignment.get("kind") == "conditional_literal_write"
+                                    and assignment["branch_flow_id"] == step.id):
+                                assignment["arm_flow_id"] = arm.id
         finally:
             self.active_answer_branch, self.branch_answers = outer, answers
 
@@ -5998,25 +6022,37 @@ class _Compiler:
             else:
                 audit.setdefault("arms", []).append(details)
 
-    def arm_write_suffixes(self, node):
-        """Split terminal, conditional literal writes from pick-one block groups."""
+    def arms_with_writes(self, node):
+        """Validate all writers before compiling ordered pick-one alternatives."""
         if not any(
-            c.type == "group" and c.children and c.children[-1].type == "branch"
-            for c in node.children
+            arm.type == "group" and any(step.type == "branch" for step in arm.children)
+            for arm in node.children
         ):
             return None
-        arms, suffixes = [], []
+        arms, branches = [], []
         fields = set()
-        for child in node.children:
-            end = len(child.children)
-            if child.type == "group":
-                while end:
-                    branch = child.children[end - 1]
-                    if branch.type != "branch" or not branch.branch_logic or not branch.children:
-                        break
-                    if not all(c.type == "embedded_data" for c in branch.children):
-                        break
-                    for action in branch.children:
+        for arm in node.children:
+            if arm.type != "group":
+                steps = self.selected_arm_steps(arm, nested=True)
+            else:
+                if arm.raw.keys() - {"Type", "FlowID", "Description", "Flow"}:
+                    return None
+                steps = []
+                for step in arm.children:
+                    if steps and steps[-1].type == "end_survey":
+                        return None
+                    if not (
+                        step.type == "branch" and step.branch_logic and step.children
+                        and all(c.type == "embedded_data" for c in step.children)
+                    ):
+                        members = self.selected_arm_steps(step, nested=True, inside_group=True)
+                        if not members:
+                            return None
+                        steps.extend(members)
+                        continue
+                    if not steps:
+                        return None
+                    for action in step.children:
                         values = initial_literals(action, branch=True)
                         if (
                             not values or len(values) != len(action.raw["EmbeddedData"])
@@ -6024,9 +6060,8 @@ class _Compiler:
                         ):
                             return None
                         fields.update(values)
-                    end -= 1
-            suffixes.append(child.children[end:])
-            steps = self.selected_arm_steps(replace(child, children=child.children[:end]))
+                    branches.append(step)
+                    steps.append(step)
             if not steps:
                 return None
             arms.append(steps)
@@ -6035,12 +6070,13 @@ class _Compiler:
             for key in fields
         ):
             return None
-        branches = [branch for tail in suffixes for branch in tail]
         eligible, _ = self.conditional_literal_fields(branches, self.writer_spellings, {})
         if fields != eligible:
             return None
+        # visit_literal_branch guards the marker, leaving the computation
+        # free to forward the previous value through every unselected arm.
         self.conditional_fields.update(fields)
-        return arms, suffixes
+        return arms
 
     def randomizer(self, node, guard, uncertain, writers, *, arm_guard=None):
         policy = node.randomizer
@@ -6107,10 +6143,9 @@ class _Compiler:
                 ):
                     return True
                 if candidate is node and not guard and self.literal_writes and self.plain_draw(node):
-                    grouped = self.arm_write_suffixes(node)
-                    if grouped:
-                        arms, suffixes = grouped
-                        return self.balanced_randomizer(node, arms, suffixes=suffixes)
+                    arms = self.arms_with_writes(node)
+                    if arms:
+                        return self.balanced_randomizer(node, arms)
                 arms = [self.selected_arm_steps(child) for child in candidate.children]
                 # Keep a blank alternative in the allocator. It consumes an
                 # assignment like every other arm but has no question pages.
@@ -6236,7 +6271,10 @@ class _Compiler:
             return True
         draw = make_name(f"qsf_draw_{len(self.assignments)+1}", node.id, self.names)
         direct = all(c.type in ("block", "standard") for c in node.children)
-        if direct or (
+        ordered = None
+        if not (direct or guard or uncertain) and self.literal_writes and self.plain_draw(node):
+            ordered = self.arms_with_writes(node)
+        if direct or ordered or (
             not uncertain
             and self.plain_draw(node)
             and not all(empty_flow_draw(selected_single_child(c)) for c in node.children)
@@ -6268,7 +6306,7 @@ class _Compiler:
                 skip = f"not ({i/n!r} <= {answer} and {answer} < {(i+1)/n!r})"
                 with self.selected_path(draw, i, skip):
                     if child.type == "group":
-                        steps = self.selected_arm_steps(child, nested=True)
+                        steps = ordered[i] if ordered else self.selected_arm_steps(child, nested=True)
                         self.visit_selected_steps(child, steps, exclude_when(guard, skip), skip)
                     else:
                         self.visit(child, exclude_when(guard, skip), uncertain, arm_guard=skip)
@@ -6902,7 +6940,7 @@ class _Compiler:
         return True
 
     def balanced_randomizer(
-        self, node, arms, guard=None, rows=None, conditions=None, *, suffixes=None, quota_reads=None
+        self, node, arms, guard=None, rows=None, conditions=None, *, quota_reads=None
     ):
         pool, guard = self.eligible_pool(node, conditions, guard, quota_reads=quota_reads)
         audit = self.allocate_at_entry(node, guard, pool=pool)
@@ -6913,17 +6951,6 @@ class _Compiler:
         audit["alternatives"] = self.selected_blocks(
             node, arms, audit["question"], guard, rows
         )
-        if suffixes:
-            # Only one prefix runs. Evaluate its writes before the next page.
-            # Gate the branch marker, never the value computation: an inactive
-            # alternative must carry the previous value forward.
-            for alternative, tail in zip(audit["alternatives"], suffixes):
-                if not tail:
-                    continue
-                skip = "{{ " + audit["question"] + ".answer }} != " + repr(alternative["alternative"])
-                alternative["write_branches"] = [branch.id for branch in tail]
-                for branch in tail:
-                    self.visit_branch(branch, skip, uncertain=False)
         self.assignments.append(audit)
         return True
 
@@ -6988,6 +7015,12 @@ class _Compiler:
                     ),
                 )
             )
+            writes = [
+                step.id for step in steps if step.type == "branch" and step.children
+                and all(c.type == "embedded_data" for c in step.children)
+            ]
+            if writes:
+                mapping[-1]["write_branches"] = writes
             if rows:
                 mapping[-1].update(
                     fields_flow_id=child.children[0].id, values=rows[index]

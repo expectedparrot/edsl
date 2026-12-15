@@ -22,6 +22,23 @@ def redirect_survey():
     return data
 
 
+@pytest.mark.parametrize("group, switch, supported", [
+    ({"Public": False, "Quotas": []}, "", True),
+    ({"Public": False, "Quotas": ["QO_missing"]}, "", False),
+    ({"Public": False}, "", False),
+    ({"Public": True, "Quotas": []}, "", False),
+    ({"Public": False, "Quotas": []}, "Yes", False),
+])
+def test_inactive_screen_label_and_empty_private_quota_group(group, switch, supported):
+    data = redirect_survey()
+    options = data["SurveyElements"][-1]["Payload"]["Flow"][1]["Flow"][0]["Options"]
+    options.update(CountQuotas="No", Screenout=switch, ScreenOutName="Old label")
+    data["SurveyElements"].append({"Element": "QG", "PrimaryAttribute": "QG_test", "Payload": group})
+    report = import_qsf(data, allocation_scope="study")
+    assert any(e["flow_id"] == "FL_out" for e in report.flow_endings) is supported
+    assert any(d.feature == "EndSurvey" for d in report.diagnostics) is not supported
+
+
 def test_both_redirects_survive_import_and_reload(tmp_path):
     report = import_qsf(redirect_survey(), allocation_scope="study")
     path = tmp_path / "study.ep"

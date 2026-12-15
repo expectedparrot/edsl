@@ -81,6 +81,52 @@ def simple_order(policy, kind):
     )
 
 
+def inactive_essay_orders(source, questions, placements):
+    """Identify old form rows on a single essay referenced as one answer."""
+    candidates = set()
+    for qid, raw in questions.items():
+        choices = raw.get("Choices")
+        order = raw.get("ChoiceOrder")
+        if (
+            raw.get("QuestionType") == "TE" and raw.get("Selector") == "ESTB"
+            and raw.get("Randomization") == "All" and placements[qid] == 1
+            and isinstance(choices, dict) and choices and isinstance(order, list)
+            and len(order) == len(choices) and set(map(str, order)) == choices.keys()
+            and all(
+                isinstance(row, dict) and row.get("TextEntry") == "on"
+                and row.get("TextEntryLength") == "Essay"
+                and not row.keys() - {"TextEntry", "TextEntryLength", "TextEntryValidation", "Display"}
+                for row in choices.values()
+            )
+            and not any(raw.get(k) for k in (
+                "DynamicChoices", "DynamicChoicesData", "ChoiceDisplayLogic", "DynamicAnswers",
+                "DynamicAnswersData", "Answers", "AnswerOrder", "DefaultChoices",
+            ))
+        ):
+            candidates.add(qid)
+    if not candidates:
+        return []
+    # A live prompt must read the unqualified value. Any reference to a
+    # particular row, including one from a rule, makes this ambiguous.
+    direct, other = set(), set()
+    references = [source.flow.raw, *(block.raw for block in source.blocks)]
+    for qid, raw in questions.items():
+        if placements[qid]:
+            direct.update(re.findall(
+                r"\$\{q://([^/{}]+)/ChoiceTextEntryValue\}", str(raw.get("QuestionText", ""))
+            ))
+            references.append(raw)
+    while references:
+        value = references.pop()
+        if isinstance(value, dict):
+            references.extend(v for k, v in value.items() if k != "QuestionText_Unsafe")
+        elif isinstance(value, list):
+            references.extend(value)
+        elif isinstance(value, str):
+            other.update(re.findall(r"q://([^/{}\s]+)/(?!ChoiceTextEntryValue(?:\}|$))", value))
+    return sorted((candidates & direct) - other)
+
+
 def inactive_choice_order(raw):
     """Recognize editor remnants without dropping real draws or hidden rows."""
     policy = raw.get("Randomization")

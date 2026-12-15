@@ -76,7 +76,27 @@ timers in that pool need review. To create these designs directly, run
 `ep skills show edsl-surveys --reference references/first-eligible-section.md`
 or `ep skills show edsl-surveys --reference references/shuffled-timer-slots.md`.
 
+### Check what each randomized page reads
+
+For an unguarded pick-one draw of ordered groups, conditional literal
+writes can follow the stimulus and precede other pages or nested draws.
+The compiler checks every writer and preserves branch order. The branch
+marker runs only for the selected group when its condition holds. Its
+value computation carries the prior value through skipped branches.
+Inspect `data.arm_writes` for the group ID, branch ID, marker and field
+names. Check the value immediately before each dependent page.
+
+For one essay field, the editor can retain old form rows. The importer
+reports `inactive_essay_order` when a live prompt reads the single answer,
+the field is placed once and no active reference addresses a specific row.
+Plain text entry references can also span inert formatting tags.
+
 ### Keep screening exits separate from deployment URLs
+
+An explicitly empty private quota group has no counters. A quota definition
+or a quota read still requires a plan. A screen-out name left behind with
+the switch explicitly cleared has no effect on a redirect. Response flags
+and discard settings are checked independently.
 
 An explicit redirect with an unsupported destination still ends the survey
 when the respondent reaches that step. For example, a URL containing a

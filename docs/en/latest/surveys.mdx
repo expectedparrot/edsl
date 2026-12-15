@@ -1459,14 +1459,17 @@ Use `ep skills show edsl-surveys --reference references/nested-randomizers.md` f
 
 To [balance both draws from a brief](/en/latest/shared-state/balanced-assignment#balance-two-nested-samples), run `ep skills show edsl-shared-state --reference references/balanced-randomizers.md`. Reopen the saved survey with `ep surveys show`. The JSON includes `data.balanced_allocations` for built-in allocators, with each reservation question, state ID, alternatives and sample size. Look at `data.question_order` separately for the presentation order.
 
-A balanced pick-one group can draw a stimulus, shuffle all the ratings blocks,
-then record a field based on which stimulus appeared. On QSF import the
-group still gets one reservation. The full shuffle changes order only. A
-condition such as “blue was not displayed” can set a value only inside the
-selected group. Later pages read the last applicable value even when the
-other group has its own writes. Use the [import receipt](/en/latest/cli#import-a-qualtrics-qsf)
-to trace those branches. This mapping requires literal writes at the end of
-the group. Check interleaved writes and calculations separately.
+A pick-one group can draw a stimulus, record a color when the stimulus
+appears, then shuffle two ratings pages that refer to that color. The
+importer evaluates each conditional literal assignment at its position in
+the selected group. A “blue was not displayed” condition in the color
+group cannot set the color for a respondent assigned to control.
+
+For uniform selection, the group uses one random draw. With even presentation,
+the parent reserves one group and each reached inner draw has its own policy.
+Check `data.arm_writes` in the [import receipt](/en/latest/cli#import-a-qualtrics-qsf).
+For each rating, use the last field value computed before the page. Calculations
+and fields written outside those groups still need separate review.
 
 Run `ep surveys set-block-order survey.ep --clear` to restore the authored block positions, or add `--name concepts` to clear only that order.
 

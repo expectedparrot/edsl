@@ -177,7 +177,8 @@ before concluding that a missing draw was unreachable.
 
 ## Check values recorded after a nested draw
 
-For a balanced pick-one group ending in conditional literal writes, match
+For a uniform or balanced pick-one group, inspect `data.arm_writes` in order.
+Group the entries by `arm_flow_id`. On balanced draws also match
 `data.allocations[].alternatives[].write_branches` to `branch_flow_id` in
 the import report's `assignments`. For each `conditional_literal_write`,
 inspect the answer to `condition_question`. A skipped marker must leave
@@ -189,4 +190,11 @@ blocks, then records the color. The control group skips the draw. Rehearse
 all three paths after saving and reopening the survey. Check that both
 ratings appear for either color, that control reserves no color, and that
 a “red was not displayed” write inside the color group never runs for
-control. Review interleaved writes separately.
+control.
+
+If a brief asks to name the color in each rating prompt, put the field
+computation immediately after the stimulus and before the shuffled ratings.
+Guard the branch marker by group membership and exposure. Let its value
+computation run on both paths so an unselected group forwards the prior
+value. Render each rating using the latest field name available before
+that page. Test both orders and a control path that skips both ratings.

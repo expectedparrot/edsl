@@ -280,8 +280,10 @@ initial draw of literal field rows, check the ScenarioList attachment. A
 uniform `--sample-size` limits how many blocks each person sees and keeps
 no shared counts.
 
-For a grouped draw ending in conditional literal field writes, check
-`alternatives[].write_branches` in the CLI receipt. Follow the
+For conditional literal writes between or after pages in a pick-one group,
+check `data.arm_writes` in the CLI receipt. Compare the field available at
+each page with the final value. Check `data.inactive_essay_orders` against
+the original single-answer prompts if they retain old form rows. Follow the
 [nested randomizers example](nested-randomizers.md#check-values-recorded-after-a-nested-draw)
 to verify each possible value and the skipped group.
 
