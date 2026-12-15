@@ -338,6 +338,22 @@ and a blank answer. All three have empty text for this comparison. For an
 inline checkbox write-in, test whether the text is empty or filled. Review
 dynamic comparison values and references to repeated questions separately.
 
+### Keep the same picture across timed practice pages
+
+For a standalone graphic in a QSF, supply the original PNG, JPEG, GIF,
+WebP or BMP. Match the library ID and version. Omit `@2` for an
+unversioned reference.
+
+```sh
+ep surveys import-qsf practice.qsf --graphic IM_boxes@2 boxes.bmp --output practice.ep
+```
+
+Check the scenario list in the report. Every use of that version should
+reference one file field. Load the scenario list alongside the survey,
+check each caption in the respondent view and compare the timer's page
+group with the original page break. Check image support separately if
+sending the same survey to a model.
+
 ### Keep a randomized stimulus and its routing field together
 
 For a balanced QSF draw that assigns one of two pictures, a description

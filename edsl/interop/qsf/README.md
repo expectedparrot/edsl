@@ -608,6 +608,17 @@ An `answer_text_write` can copy a prior free-text answer alongside a literal
 in one declaration. A formula or an unavailable answer keeps the declaration
 under review. Verify the `answer_inputs` crosswalk after saving the survey.
 
+### Standalone library images
+
+For a Qualtrics Graphic element (`DB/GRB`), supply the original PNG, JPEG,
+GIF, WebP or BMP as a `FileStore`. Use the library ID as the key, or
+`("IM_boxes", "2")` for a particular version. Repeated displays of the
+same version share a scenario field. The original file bytes, MIME type
+and caption travel with the survey and its scenario list. Preserve both
+when exporting. Check that each timed display appears on its intended
+page. This mapping covers standalone displays. Other question types and
+individual model providers can have narrower format support.
+
 ### Row images
 
 Supply a raster `FileStore` for each image in `graphics`. An exact source

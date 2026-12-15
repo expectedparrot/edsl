@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from edsl import FileStore, ScenarioList
 from edsl.interop.qsf import import_qsf
 from test_qsf_import import instrument
@@ -13,10 +15,11 @@ def graphic_source(subselector="WTXB"):
     return data
 
 
-def test_versioned_display_graphic_round_trip(tmp_path):
+@pytest.mark.parametrize("suffix", ["png", "bmp"])
+def test_versioned_display_graphic_round_trip(tmp_path, suffix):
     from PIL import Image
 
-    path = tmp_path / "map.png"
+    path = tmp_path / f"map.{suffix}"
     Image.new("RGB", (3, 2), "red").save(path)
     image = FileStore(str(path))
     files = {("IM_abc", "2"): image}
@@ -33,7 +36,8 @@ def test_versioned_display_graphic_round_trip(tmp_path):
         assert package.scenario_list_method == "single_scenario"
         rows = ScenarioList.from_dict(json.loads(json.dumps(package.scenario_list.to_dict())))
         assert rows[0]["qsf_graphic_IM_abc_2"].base64_string == image.base64_string
-        assert rows[0]["qsf_graphic_IM_abc_2"].mime_type == "image/png"
+        assert rows[0]["qsf_graphic_IM_abc_2"].mime_type == f"image/{suffix}"
+        assert rows[0]["qsf_graphic_IM_abc_2"].suffix == suffix
 
 
 def test_missing_or_wrong_version_keeps_question_in_review():

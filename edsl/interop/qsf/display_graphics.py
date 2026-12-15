@@ -65,7 +65,7 @@ def graphic_message(
     key = (graphic, str(raw.get("GraphicVersion", "")))
     image = graphics.get(key, graphics.get(graphic))
     if not isinstance(image, FileStore) or image.mime_type not in (
-        "image/png", "image/jpeg", "image/gif", "image/webp",
+        "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp",
     ) or not image.base64_string:
         raise ValueError(f"Supply a raster FileStore for graphic {graphic!r}")
     text = raw.get("QuestionText") or ""
