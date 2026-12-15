@@ -672,10 +672,16 @@ class DistributionSummary(HumanizeSchemaBase):
 
 
 class DrawingHumanizeSchema(QuestionHumanizeSchemaBase):
-    """Drawing geometry and limits belong to the question itself."""
+    """Drawing geometry and limits belong to the question itself.
+
+    No ``time_limit``: on expiry the page submits what's there, and a half-finished
+    drawing (a required line missing) is refused, so the respondent would have to
+    finish it after time is up.
+    """
 
     optional: bool = False
     comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 

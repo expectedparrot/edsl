@@ -349,6 +349,29 @@ def test_humanize_support_advisory():
     assert "drawing widget" in warnings[0]
 
 
+def test_humanize_takes_a_submitting_indicator_but_no_time_limit():
+    from edsl.coop.coop_humanize_schema import (
+        HumanizeSchemaValidationError,
+        validate_humanize_schema,
+    )
+
+    validate_humanize_schema(
+        Survey([make()]),
+        {"questions": {"sketch": {"submitting_indicator": {"type": "callout", "title": "Thinking"}}}},
+    )
+    with pytest.raises(HumanizeSchemaValidationError, match="time_limit"):
+        validate_humanize_schema(
+            Survey([make()]),
+            {
+                "questions": {
+                    "sketch": {
+                        "time_limit": {"duration": {"type": "fixed", "seconds": 60}}
+                    }
+                }
+            },
+        )
+
+
 def test_programmatic_agent_gets_resolved_definition_and_same_validation():
     import asyncio
     from types import SimpleNamespace

@@ -394,6 +394,8 @@ and stay outside the answer. For scenario-dependent bounds and points, use
 `x_range="{{ scenario.years }}"` or `"points": "{{ scenario.history }}"`.
 Reconstruct the displayed question with
 `QuestionDrawing.from_dict(row["question_to_attributes"]["forecast"]["drawing_definition"])`.
+It holds the question as each respondent saw it, with piped text, bounds and points
+filled in, and is kept when an optional drawing is left blank.
 
 The defaults are 100 strokes and 10,000 points in total. Set `max_strokes` up to
 1,000 and `max_points` up to 100,000. An empty submission is invalid. A skipped
