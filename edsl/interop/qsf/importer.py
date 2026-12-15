@@ -61,7 +61,7 @@ from .timing import (
 )
 from .static_messages import visible_message_html
 from .prompt_content import styled_prompt
-from .questions import convert_item, display, has_numeric_validation, labels, make_name
+from .questions import bound_choice_passage, convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
 from .sliders import (
     archived_slider_label, carried_slider_rows, graphic_rating, slider_row_pool, slider_settings, star_slider,
@@ -1007,6 +1007,7 @@ class _Compiler:
         )
         self.questions = {q.id: q for q in parsed.questions}
         self.carried_sliders = {}
+        self.passage_fields = {}
         self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
         self.layout_repairs = {}
         self.items = []
@@ -1742,7 +1743,7 @@ class _Compiler:
                         qid, [{"scope": "unplaced", "block_id": None}]
                     ),
                     "edsl_names": [item.question_name for item in items],
-                    **self.numeric_row_mapping(question, items),
+                    **self.item_mapping(question, items),
                 }
             )
             if items and kind == "DB" and raw.get("Selector") == "GRB":
@@ -8340,7 +8341,7 @@ class _Compiler:
                     qid=qid,
                     export_tag=q.export_tag,
                     edsl_names=[item.question_name for item in items],
-                    **self.numeric_row_mapping(q, items),
+                    **self.item_mapping(q, items),
                     **({"carried_matrix_rows": matrix_carry} if matrix_carry and items else {}),
                     **({"recovered_page_tests": recovered} if recovered and page_test else {}),
                     **({"row_text_questions": {cid: entry.question_name for cid, entry in companions.items()}}
@@ -8713,9 +8714,11 @@ class _Compiler:
             spec["option_content"] = {key: item.option_content[key] for key in pool.values()}
         return type(item)(**spec)
 
-    def numeric_row_mapping(self, question, items):
+    def item_mapping(self, question, items):
         raw = self.raw.get(question.id, {})
         mapping = {}
+        if items and items[0].question_name in self.passage_fields:
+            return {"passage_fields": self.passage_fields[items[0].question_name]}
         if items and question.id in self.carried_sliders:
             source, choices, fields = self.carried_sliders[question.id]
             question = replace(question, choices=choices)
@@ -9138,6 +9141,11 @@ class _Compiler:
             content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
         if drawn_prompt is not None:
             raw = {**raw, "QuestionText": q.raw_text}
+        passage = None
+        if raw.get("QuestionType") == "MC" and not q.choices and not q.scale and not carry:
+            passage = bound_choice_passage(raw, q.raw_text, archived=archived)
+            if passage:
+                content = passage[0]
         # A currency sign can precede an EDSL expression inserted above.
         # Authored template delimiters were already rejected before piping.
         # A Qualtrics arithmetic expression can contain bare answer locators.
@@ -9183,7 +9191,18 @@ class _Compiler:
         name = make_name(q.export_tag, q.id, self.names)
         notes = []
         try:
-            if carry:
+            if passage:
+                body, underline, columns = passage
+                items = [SurveyMessage(question_name=name, question_text=body)]
+                if columns:
+                    self.passage_fields[name] = columns
+                if underline:
+                    self.message_css[name] = (
+                        f'.edsl-survey-item[data-question-name="{name}"] .edsl-question-text strong '
+                        '{ text-decoration: underline; }'
+                    )
+                notes.append("Optional choice-free passage uses piped text")
+            elif carry:
                 params = dict(
                     question_name=name, question_text=display(q.raw_text),
                     question_options="{{ " + carry + ".answer }}",

@@ -190,7 +190,81 @@ def is_static_choice_message(raw):
         or raw.get("Choices", {}) not in ([], {})
     ):
         return False
+    # A former text box can leave only its dimensions in the editor.
+    config = raw.get("Configuration")
+    if isinstance(config, dict) and all(
+        type(config[key]) is int and config[key] > 0
+        for key in ("InputWidth", "InputHeight") if key in config
+    ):
+        raw = dict(raw, Configuration={
+            key: value for key, value in config.items() if key not in ("InputWidth", "InputHeight")
+        })
     return _static_message_content(raw, allow_styled=True)
+
+
+_PASSAGE_PIPE = re.compile(
+    r"\$\{(?:e://Field/([a-zA-Z_][a-zA-Z_0-9]*)|q://QID[0-9]+/ChoiceTextEntryValue)\}"
+)
+
+
+def bound_choice_passage(raw, bound, *, archived):
+    """Keep compiled slots out of the Markdown parser and out of HTML attributes."""
+    source = raw.get("QuestionText")
+    if (
+        not isinstance(source, str) or "${" not in source
+        or "QsfPassageSlot" in unescape(source)
+        or re.search(r"<[^>]*\$\{", source)
+    ):
+        return None
+    pipes = list(_PASSAGE_PIPE.finditer(source))
+    if not pipes:
+        return None
+    # The archive has no visit history. Its field columns must be supplied
+    # by the caller, like the external labels on archived slider rows.
+    if archived:
+        if any(not match[1] for match in pipes):
+            return None
+        bound = _PASSAGE_PIPE.sub(
+            lambda match: "{{ scenario[" + repr(match[1]) + "] | verbatim }}", source
+        )
+    slots = [match[0] for match in re.finditer(r"\{\{[^{}]*\}\}", bound)]
+    if len(slots) != len(pipes):
+        return None
+    values = iter(slots)
+    if _PASSAGE_PIPE.sub(lambda _: next(values), source) != bound:
+        return None
+    # Accept only whole field lookups and previously compiled, literal
+    # text-entry answers. Never turn an unresolved pipe into an empty label.
+    for match, slot in zip(pipes, slots):
+        if match[1]:
+            field = "scenario[" + repr(match[1]) + "]"
+            if slot not in ("{{ " + field + " }}", "{{ " + field + " | verbatim }}"):
+                return None
+        elif not slot.endswith(" | verbatim }}"):
+            return None
+    numbers = iter(range(len(slots)))
+    masked = _PASSAGE_PIPE.sub(lambda _: f"QsfPassageSlot{next(numbers)}Z", source)
+    if not is_static_choice_message(dict(raw, QuestionText=masked)):
+        return None
+    # A single uniform underline policy for all bold spans can be scoped
+    # to this one message. Mixed runs would require richer presentation.
+    underline = "<u>" in masked
+    if underline:
+        runs = r"<u><strong>([^<>]+)</strong></u>|<strong><u>([^<>]+)</u></strong>"
+        if re.search(r"</?(?:u|strong|b)>", re.sub(runs, "", masked), re.I):
+            return None
+        masked = re.sub(runs, lambda m: "<strong>" + (m[1] or m[2]) + "</strong>", masked)
+    if re.fullmatch(r"(?:\s*<p>(?:(?!</?p>).)*</p>)+\s*", masked, re.S):
+        masked = re.sub(r"</p>\s*<p>", "<br><br>", masked.strip()[3:-4])
+    markdown = markdown_passage(masked)
+    if not markdown:
+        return None
+    for i, slot in enumerate(slots):
+        token = f"QsfPassageSlot{i}Z"
+        if markdown.count(token) != 1:
+            return None
+        markdown = markdown.replace(token, slot)
+    return markdown, underline, sorted({m[1] for m in pipes if m[1]})
 
 
 def _static_message_content(raw, *, allow_styled=False):

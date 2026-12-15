@@ -107,6 +107,8 @@ def import_qsf_command(
     Check data.discard_on_exit for server stops that remove the human response.
     For independent numeric boxes, data.numeric_rows maps original choice IDs
     to numerical answers. The optional running total is display-only.
+    Inspect data.passage_fields for scenario inputs to display-only choice
+    stems and data.archived_passage_fields before reusing old messages.
     Check data.star_ratings for the maximum whole stars on each numerical row.
     For incomplete slider position tables, data.midpoint_keyboard_starts lists
     the rows with a minimum visual start and midpoint keyboard start.
@@ -453,6 +455,16 @@ def import_qsf_command(
     if picture_options:
         summary["option_content"] = picture_options
     summary.update(_answer_piping_guidance(report.survey))
+    for key, bank in (("passage_fields", report), ("archived_passage_fields", report.archived_questions)):
+        if bank is None:
+            continue
+        columns = {
+            name: row["passage_fields"] for row in bank.questions
+            if row.get("passage_fields") for name in row["edsl_names"]
+        }
+        if columns:
+            summary[key] = columns
+            summary["passage_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
     stars = {
         name: int(control["format"]["max"])
         for name, control in report.slider_settings.items()

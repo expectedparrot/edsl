@@ -1155,6 +1155,17 @@ its image ID. EDSL attaches the same file to the original and copied prompt
 through the returned ScenarioList. Supported styled messages use Humanize
 prompt content. Check the native Markdown layout when media and prose mix.
 
+A multiple-choice item with no options can contain instructions. If the
+stem is optional and has no dynamic choices, the importer can preserve a
+scenario field or a submitted text answer in a `SurveyMessage`. The respondent
+continues without selecting anything. For example, a message asking the
+respondent to consider the assigned topic can read the same `topic` column
+as the rest of the block. Reuse the attached ScenarioList and inspect
+`data.passage_fields` for the live columns. Before restoring an archived
+message, supply the columns in `data.archived_passage_fields`. Archived
+messages have no prior answers. Required items, unbound live fields and
+unresolved choice lists still need review.
+
 For discrete star ratings, `ep surveys import-qsf` reports each live row
 and its maximum in `data.star_ratings`. Use `StarCount` even if the export
 still lists a 0–100 slider. Each row becomes a numerical question with
