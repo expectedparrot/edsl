@@ -2099,3 +2099,11 @@ when the hint flag is absent is off. A hint is display text only.
 Custom validation and background images require review. The response
 contains ordered strokes that can be rendered with `render_drawing`.
 Run `ep skills show edsl-surveys --reference references/drawing.md`.
+
+## Repeated page shuffles
+
+The importer validates complete question shuffles together when each pool
+keeps its authored pages. It applies the saved orders before the enclosing
+block draws. If the combined plan fails, it retries the individual draws
+to preserve diagnostics and independent valid shuffles. Samples and draws
+that change page boundaries still use individual validation.

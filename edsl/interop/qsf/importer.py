@@ -1820,6 +1820,40 @@ class _Compiler:
                     qid, "Timed page belongs to an unresolved block order"
                 )
 
+    def install_page_shuffles(self, survey):
+        """Batch complete shuffles that preserve existing authored pages."""
+        from ...surveys.exceptions import SurveyError
+
+        if len(self.question_plans) < 2 or survey.question_order["blocks"]:
+            return False
+        names = survey.question_names
+        pages = {
+            tuple(names[a : b + 1]) for a, b in survey.question_groups.values()
+        }
+        orders = []
+        for plan in self.question_plans:
+            if (
+                plan["kind"] != "question_order"
+                or plan["sample_size"] != len(plan["questions"])
+            ):
+                return False
+            slots = plan.get("slot_pages")
+            if slots:
+                if any(tuple(page) not in pages for page in slots):
+                    return False
+            elif not plan.get("page_questions") or tuple(plan["page_questions"]) not in pages:
+                return False
+            orders.append((plan["name"], plan["questions"], bool(slots)))
+            if other := plan.get("other_pool"):
+                orders.append((other["name"], other["questions"], True))
+        try:
+            survey._add_question_orders(orders)
+        except (SurveyError, ValueError):
+            # Retry individually to keep independent valid draws and diagnostics.
+            return False
+        self.assignments.extend(self.question_plans)
+        return True
+
     def install_randomization(self, survey):
         from ...surveys.exceptions import SurveyError
 
@@ -1849,7 +1883,10 @@ class _Compiler:
         # use the native block sampler with one question per alternative.
         standalone = [p for p in sampling if not p.get("page_questions")]
         supported_pool = standalone[0] if len(standalone) == 1 else None
-        for plan in [*self.question_plans, *self.order_plans]:
+        # Avoid copying the entire survey and recomputing prompt dependencies
+        # for every page. Enclosing block draws still see the inner orders.
+        question_plans = [] if self.install_page_shuffles(survey) else self.question_plans
+        for plan in [*question_plans, *self.order_plans]:
             # A failed mapping must leave both the saved policy and pages intact.
             candidate = copy.deepcopy(survey)
             question_names = candidate.question_names

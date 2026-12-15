@@ -2427,25 +2427,31 @@ class Survey(Base):
         With fixed_page_slots, permute only their authored slots. Intervening
         questions stay put and each slot retains its original display group.
         """
+        self._add_question_orders([(block, questions, fixed_page_slots)])
+        return self
+
+    def _add_question_orders(self, orders):
+        """Validate all new within-block shuffles before installing any of them."""
         from .exceptions import SurveyError
 
         candidate = self.question_order
-        existing = next((b for b in candidate["blocks"] if b["name"] == block), None)
-        if existing is None:
-            candidate["blocks"].append(
-                {"name": block, "questions": list(questions), "method": "permute"}
-            )
-        elif existing["method"] == "fixed" and existing["questions"] == list(questions):
-            existing["method"] = "permute"
-        else:
-            raise SurveyError(f"Question-order block {block!r} already exists.")
-        if fixed_page_slots:
-            next(b for b in candidate["blocks"] if b["name"] == block)[
-                "fixed_page_slots"
-            ] = True
+        by_name = {b["name"]: b for b in candidate["blocks"]}
+        for name, questions, fixed_slots in orders:
+            if not isinstance(name, str):
+                raise SurveyError("Question-order block names must be strings.")
+            existing = by_name.get(name)
+            if existing is None:
+                existing = {"name": name, "questions": list(questions), "method": "permute"}
+                candidate["blocks"].append(existing)
+                by_name[name] = existing
+            elif existing["method"] == "fixed" and existing["questions"] == list(questions):
+                existing["method"] = "permute"
+            else:
+                raise SurveyError(f"Question-order block {name!r} already exists.")
+            if fixed_slots:
+                existing["fixed_page_slots"] = True
         self._validate_question_order(candidate)
         self._question_order = candidate
-        return self
 
     def _validate_fixed_page_slots(
         self, plan, block, sequence, positions, dependencies

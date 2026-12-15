@@ -230,3 +230,82 @@ def test_moving_stop_cannot_become_a_stationary_gate():
         survey.add_stop_rule(source, "{{ " + answer + ".answer }} == 'stop'")
         with pytest.raises(SurveyError):
             survey.randomize_question_order("slots", ["left", "right"], fixed_page_slots=True)
+
+
+def test_full_pools_validate_together_inside_a_section_shuffle(monkeypatch):
+    from edsl.interop.qsf.importer import _Compiler
+    from tests.surveys.test_qsf_native_randomization import instrument, set_options, shuffle
+
+    groups = [("a", "b", "c", "d"), ("j", "k", "l", "m")]
+    data = instrument(groups)
+    for i, group in enumerate(groups):
+        advanced = set_options(data, group, index=i)["Randomization"]["Advanced"]
+        advanced.update(
+            RandomizeAll=["QID" + n for n in group[:2]],
+            RandomSubSet=["QID" + n for n in group[2:]],
+            TotalRandSubset=2,
+            FixedOrder=["{~Randomized~}"] * 2 + ["{~SubSet~}"] * 2,
+        )
+    shuffle(data)
+    batches = []
+    install = Survey._add_question_orders
+
+    def record(survey, orders):
+        orders = list(orders)
+        batches.append(len(orders))
+        return install(survey, orders)
+
+    monkeypatch.setattr(Survey, "_add_question_orders", record)
+    batched = import_qsf(data)
+    assert batches == [4]
+    monkeypatch.setattr(_Compiler, "install_page_shuffles", lambda self, survey: False)
+    original = import_qsf(data)
+    assert batches == [4, 1, 1, 1, 1]
+    assert batched.survey.to_dict() == original.survey.to_dict()
+    assert batched.assignments == original.assignments
+    assert not batched.diagnostics
+    for seed in range(20):
+        assert batched.survey.draw_question_plan(
+            order_seed=seed
+        ) == original.survey.draw_question_plan(order_seed=seed)
+
+
+def test_invalid_batch_leaves_the_order_unchanged():
+    from edsl import QuestionFreeText
+    from edsl.surveys.exceptions import SurveyError
+
+    survey = Survey([QuestionFreeText(name, name) for name in "abcd"])
+    before = survey.question_order
+    with pytest.raises(SurveyError):
+        survey._add_question_orders(
+            [("first", ["a", "b"], False), ("second", ["c", "missing"], False)]
+        )
+    assert survey.question_order == before
+
+
+def test_failed_batch_retries_independent_pages(monkeypatch):
+    from edsl.surveys.exceptions import SurveyError
+    from tests.surveys.test_qsf_native_randomization import instrument, set_options
+
+    groups = [("a", "b"), ("c", "d")]
+    data = instrument(groups)
+    for i, group in enumerate(groups):
+        set_options(data, group, index=i)["Randomization"]["Advanced"].update(
+            QuestionsPerPage=0
+        )
+    install = Survey._add_question_orders
+    batches = []
+
+    def fail_second(survey, orders):
+        orders = list(orders)
+        batches.append(len(orders))
+        if any("c" in members for _, members, _ in orders):
+            raise SurveyError("Rejected test pool")
+        return install(survey, orders)
+
+    monkeypatch.setattr(Survey, "_add_question_orders", fail_second)
+    report = import_qsf(data)
+    assert batches == [2, 1, 1]
+    assert [p["questions"] for p in report.assignments] == [["a", "b"]]
+    assert any("Rejected test pool" in d.message for d in report.diagnostics)
+    assert len(report.survey.question_order["blocks"]) == 1
