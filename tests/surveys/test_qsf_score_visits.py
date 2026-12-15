@@ -124,3 +124,96 @@ def test_earlier_success_skips_remaining_attempts_and_failure_feedback(attempts)
         )
     assert bool(answers["failed"]) == ("Right" not in attempts)
     assert answers["closing"]
+
+
+def shuffled_retry():
+    data = instrument([["one"], ["two"], ["review"], ["failed"], ["passed"], ["closing"]])
+    elements = data["SurveyElements"]
+    template = retry_quiz()["SurveyElements"][0]["Payload"]
+    for row in elements[:2]:
+        raw = row["Payload"]
+        raw.update({k: v for k, v in template.items()
+                    if k not in ("QuestionID", "DataExportTag", "QuestionText")})
+    elements[2]["Payload"]["QuestionText"] = "Previous score ${gr://SC_test/Score}"
+    flow = elements[-1]["Payload"]["Flow"]
+    one, two, review, failed, passed, closing = flow
+
+    def quiz(i):
+        return [
+            dict(Type="BlockRandomizer", FlowID=f"FL_draw{i}", SubSet="2", EvenPresentation=True,
+                 Flow=[dict(row, FlowID=f"FL_{i}_{j}") for j, row in enumerate((one, two))]),
+            dict(Type="EmbeddedData", FlowID=f"FL_score{i}", EmbeddedData=[
+                dict(Field="total", Type="Custom", Value="${gr://SC_test/Score}"),
+            ]),
+        ]
+
+    def branch(i, steps, op="LessThan"):
+        return dict(Type="Branch", FlowID=f"FL_gate{i}", Flow=steps,
+                    BranchLogic={"Type": "BooleanExpression", "0": {
+                        "Type": "If", "0": dict(Type="Expression", LogicType="EmbeddedField",
+                                                LeftOperand="total", Operator=op, RightOperand="4"),
+                    }})
+
+    flow[:] = [
+        *quiz(1), branch(2, [review, *quiz(2)]),
+        branch(3, [dict(review, FlowID="FL_review3"), *quiz(3)]),
+        branch(4, [failed]), branch(5, [passed], "GreaterThanOrEqual"), closing,
+    ]
+    return data
+
+
+@pytest.mark.parametrize("attempts", [[4], [2, 4], [0, 2, 4], [2, 2, 0]])
+def test_complete_shuffles_replace_the_score_only_on_a_taken_retry(attempts):
+    from edsl import Model
+
+    report = import_qsf(shuffled_retry())
+    assert not [d for d in report.diagnostics if d.feature in ("BranchLogic", "Randomizer", "PipedText")]
+    saved = Survey.from_dict(report.survey.to_dict())
+    validate_humanize_schema(saved, report.humanize_schema)
+    plans = [a for a in report.assignments if "score_inputs" in a]
+    assert [a["visit_flow_id"] for a in plans] == ["FL_draw1", "FL_draw2", "FL_draw3"]
+    assert len([a for a in report.assignments if a.get("kind") == "block_order"]) == 3
+    assert saved["review"].question_text == "Previous score {{ " + plans[0]["fields"]["total"] + ".answer }}"
+    assert saved["review_2"].question_text == "Previous score {{ " + plans[1]["fields"]["total"] + ".answer }}"
+    for i, plan in enumerate(plans[1:], 1):
+        assert plan["previous_score"] == plans[i - 1]["fields"]["total"]
+        for qid, name in plan["score_inputs"].items():
+            assert report.humanize_schema["questions"][name]["preselect_from"] == [
+                prev["score_inputs"][qid] for prev in plans[:i][::-1]
+            ]
+
+    replies = iter("Right" if i < score // 2 else "Wrong" for score in attempts for i in range(2))
+
+    def respond(user_prompt, system_prompt, files_list):
+        return json.dumps(next(replies)) if "Right" in user_prompt else "text"
+
+    answers = saved.by(Model("test", func=respond)).run(
+        cache=False, disable_remote_cache=True, disable_remote_inference=True
+    )[0].answer
+    for i, plan in enumerate(plans):
+        assert answers[plan["fields"]["total"]] == attempts[min(i, len(attempts) - 1)]
+        for name in plan["score_inputs"].values():
+            assert (answers[name] is not None) == (i < len(attempts))
+    assert bool(answers["passed"]) == (4 in attempts)
+    assert bool(answers["failed"]) == (4 not in attempts)
+    assert answers["closing"]
+
+
+@pytest.mark.parametrize("case", ["subset", "optional", "other_writer", "different_pool", "missing_grade"])
+def test_incomplete_or_ambiguous_quiz_attempts_require_review(case):
+    data = shuffled_retry()
+    elements = data["SurveyElements"]
+    flow = elements[-1]["Payload"]["Flow"]
+    if case == "subset":
+        flow[2]["Flow"][1]["SubSet"] = "1"
+    elif case == "optional":
+        elements[0]["Payload"]["Validation"]["Settings"]["ForceResponse"] = "OFF"
+    elif case == "other_writer":
+        flow.append(dict(Type="EmbeddedData", FlowID="FL_more",
+                         EmbeddedData=[dict(Type="Custom", Field="total", Value="0")]))
+    elif case == "different_pool":
+        flow[2]["Flow"][1]["Flow"][0]["ID"] = "BL_2"
+    else:
+        elements[5]["Payload"]["GradingData"] = elements[0]["Payload"]["GradingData"]
+    result = import_qsf(data)
+    assert any(d.feature == "BranchLogic" for d in result.diagnostics)

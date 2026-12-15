@@ -220,6 +220,54 @@ def integer_score_condition(logic, score_fields, *, negate=False):
     return boolean_expression(logic, cutoff, combine)
 
 
+def shuffled_quizzes(compiler, children):
+    """Index complete quiz shuffles with one initial score and guarded retries.
+
+    Each attempt writes the same category to the same field. A retry may
+    have instructions before its draw, but no intervening writes or exits.
+    """
+    from .treatment import category_defaults, writer_counts
+
+    groups = {}
+    for index, node in enumerate(children):
+        retry = node.type == "branch"
+        if retry:
+            if len(node.children) < 2 or any(
+                child.type not in ("block", "standard") for child in node.children[:-2]
+            ):
+                continue
+            draw, write = node.children[-2:]
+        elif node.type == "embedded_data" and index:
+            draw, write = children[index - 1], node
+        else:
+            continue
+        if (draw.type != "randomizer" or not draw.randomizer
+                or len(draw.children) < 2 or draw.randomizer.present != len(draw.children)
+                or not all(c.type in ("block", "standard") for c in draw.children)
+                or write.type != "embedded_data" or not isinstance(write.raw.get("EmbeddedData"), list)
+                or len(write.raw["EmbeddedData"]) != 1
+                or not isinstance(write.raw["EmbeddedData"][0], dict)
+                or not compiler.supports_positioned_literal(write)):
+            continue
+        counts = writer_counts(write)
+        if len(counts) != 1 or not (values := category_defaults(write, counts)):
+            continue
+        key, token = next(iter(values.items()))
+        group = (key, token, frozenset(c.block_id for c in draw.children))
+        if len(group[2]) == len(draw.children):
+            groups.setdefault(group, []).append((draw, write, retry))
+
+    result = {}
+    for (key, token, blocks), attempts in groups.items():
+        if (len(attempts) < 2 or attempts[0][2] or not all(a[2] for a in attempts[1:])
+                or len(attempts) != compiler.writer_spellings[key.casefold()]
+                or any(compiler.block_placements[b] != len(attempts) for b in blocks)):
+            continue
+        for draw, write, retry in attempts:
+            result[id(write)] = (draw, key, token, retry)
+    return result
+
+
 def scored_visits(root):
     """Index writes immediately after a block, within the same ordered flow."""
     result = {}
@@ -235,28 +283,44 @@ def scored_visits(root):
     return result
 
 
-def visit_scores(compiler, node, values):
+def visit_scores(compiler, node, values, *, shuffle=None):
     """Score only the latest complete visit to a repeated quiz.
 
     Single-choice questions are required. Conditional items may be hidden by
     a stable treatment. A hidden item has no submitted answer and scores zero.
     A future or unrelated block must never supply part of this attempt.
     """
-    before = compiler.score_predecessors.get(id(node))
+    before = shuffle if shuffle is not None else compiler.score_predecessors.get(id(node))
     if not before or not compiler.occurrences:
         return None
-    block, fid, end, rows, issues, domains = compiler.occurrences[-1]
-    visits = compiler.block_placements[block.id]
-    if (visits < 2 or before.id != fid or before.block_id != block.id
-            or end != len(compiler.items) or issues or (fid, block.id) in compiler.layout_blocks):
+    blocks = shuffle.children if shuffle else [before]
+    current = compiler.occurrences[-len(blocks):]
+    if len(current) != len(blocks) or current[-1][2] != len(compiler.items):
         return None
+    if shuffle and not any(
+        plan.get("kind") == "block_order" and plan.get("flow_id") == shuffle.id and not plan.get("sample_size")
+        and compiler.order_occurrences.get(plan["name"]) == current
+        for plan in compiler.order_plans
+    ):
+        return None
+    rows = {}
+    visits = compiler.block_placements[blocks[0].block_id]
+    for child, (block, fid, _, answers, issues, domains) in zip(blocks, current):
+        if (visits < 2 or child.id != fid or child.block_id != block.id
+                or compiler.block_placements[block.id] != visits or issues
+                or (fid, block.id) in compiler.layout_blocks or rows.keys() & answers.keys()):
+            return None
+        rows.update(answers)
     categories = {key: _SCORE.fullmatch(value) for key, value in values.items()}
     if not all(categories.values()):
         return None
     names = {match[1] for match in categories.values()}
     inputs = {}
+    # Direct score pipes after a shuffled retry reuse this snapshot.
+    # A later graded question outside the pool would make it stale.
+    placed = compiler.question_placements if shuffle else compiler.referenced
     for qid, raw in compiler.raw.items():
-        if not compiler.referenced[qid] or not raw.get("GradingData"):
+        if not placed[qid] or not raw.get("GradingData"):
             continue
         cells = raw["GradingData"]
         if not isinstance(cells, list) or not all(
@@ -275,6 +339,8 @@ def visit_scores(compiler, node, values):
                 or question.validation.raw.get("ForceResponseType") not in (None, "ON")):
             return None
         if raw.get("DisplayLogic"):
+            if shuffle:
+                return None
             # Retry only when the same assignment controls every visit.
             from .logic import boolean_expression
 
@@ -303,10 +369,11 @@ def visit_scores(compiler, node, values):
             return None
         expressions[key] = expression
     defaults = {}
+    block_ids = {child.block_id for child in blocks}
     for qid, name in inputs.items():
         previous = []
-        for earlier, _, _, prior_rows, _, _ in reversed(compiler.occurrences[:-1]):
-            if earlier.id != block.id:
+        for earlier, _, _, prior_rows, _, _ in reversed(compiler.occurrences[:-len(blocks)]):
+            if earlier.id not in block_ids or (shuffle and qid not in prior_rows):
                 continue
             if qid not in prior_rows or len(prior_rows[qid][1]) != 1:
                 return None
@@ -317,4 +384,4 @@ def visit_scores(compiler, node, values):
             previous.append(source.question_name)
         if previous:
             defaults[name] = {"preselect_from": previous}
-    return expressions, dict(visit_flow_id=fid, score_inputs=inputs), defaults
+    return expressions, dict(visit_flow_id=before.id, score_inputs=inputs), defaults

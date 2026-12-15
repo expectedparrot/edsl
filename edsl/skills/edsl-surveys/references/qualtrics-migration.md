@@ -219,7 +219,18 @@ in order. Compare the [original and updated scores](score-snapshots.md) with
 the branch taken and skipped. A skipped question adds zero. A skipped write
 keeps the preceding value.
 
-For running totals, find `conditional_calculated_write` in the report and use its `fields` mapping to inspect the saved answers. Replay the first award, an increment, a skipped update and an exact threshold. Check the total again after refresh. For a repeated graded block, check `data.score_visits` in `ep surveys import-qsf`. Each entry identifies a block visit (`visit_flow_id`), the questions graded on that visit (`score_inputs`), and the stored totals (`fields`). Replay a first-pass success, a correction, and a final failure. Confirm that only submitted choices from the current attempt contribute to its total. Humanize uses `preselect_from` to carry an editable answer into a retry. The saved survey retains separate answer columns for each attempt. Review unbound scores, unknown operands and categories spanning several repeated blocks. Verify any score shown in a prompt separately from the branch decision.
+For running totals, find `conditional_calculated_write` in the report and use its `fields` mapping to inspect the saved answers. Replay the first award, an increment, a skipped update and an exact threshold. Check the total again after refresh. For a repeated graded block, check `data.score_visits` in `ep surveys import-qsf`. Each entry identifies a block visit (`visit_flow_id`), the questions graded on that visit (`score_inputs`), and the stored totals (`fields`). Replay a first-pass success, a correction, and a final failure. Confirm that only submitted choices from the current attempt contribute to its total. Humanize uses `preselect_from` to carry an editable answer into a retry. The saved survey retains separate answer columns for each attempt. Review unbound scores, unknown operands and categories that mix different block pools. Verify any score shown in a prompt separately from the branch decision.
+
+For a shuffled quiz with retries, use a full shuffle of the same blocks on
+every attempt. Put the score write immediately after each shuffle. Keep
+the graded questions required and use one category and one field for all
+attempts. In `data.score_visits`, match `visit_flow_id` to the shuffle and
+`score_inputs` to the current attempt. On a retry, `condition_question`
+records entry and `previous_score` identifies the total to keep if skipped.
+Check that a failed attempt followed by success replaces the score, that
+immediate success survives skipped retries, and that each feedback page
+quotes the latest completed score. Subsets and changes to the graded pool
+need review.
 
 Inspect `data.response_quality_fields` before deploying. If present, keep
 the `ResponseQuality` finding open until the host can supply these exact

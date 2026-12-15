@@ -367,6 +367,17 @@ distinguish repeated attempts. Each entry in `data.redirects_to_review`
 names a stop whose export omits the destination mode while the survey
 uses a redirect. Confirm its destination before deployment.
 
+For a shuffled quiz with retries, use a full shuffle of the same blocks on
+every attempt. Put the score write immediately after each shuffle. Keep
+the graded questions required and use one category and one field for all
+attempts. In `data.score_visits`, match `visit_flow_id` to the shuffle and
+`score_inputs` to the current attempt. On a retry, `condition_question`
+records entry and `previous_score` identifies the total to keep if skipped.
+Check that a failed attempt followed by success replaces the score, that
+immediate success survives skipped retries, and that each feedback page
+quotes the latest completed score. Subsets and changes to the graded pool
+need review.
+
 Run `ep skills show edsl-surveys --reference references/score-based-exits.md`
 to build a two-item quiz and check the cutoff after reopening it.
 

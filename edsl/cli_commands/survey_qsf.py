@@ -155,6 +155,7 @@ def import_qsf_command(
     For panel lookups, data.panel_lookups lists the external verification
     flag, declaration_placement and recipient columns for each lookup.
     Check data.score_visits for quiz attempts and their source questions.
+    A shuffled retry lists condition_question and the previous_score to keep if skipped.
     Inspect data.choice_keys for source choice IDs mapped to stable answer keys.
     Existing output files are never replaced.
     """

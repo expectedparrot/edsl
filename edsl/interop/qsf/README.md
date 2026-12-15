@@ -2,6 +2,19 @@
 
 The importer follows block references in the survey flow, retains original choice IDs and recodes in the normalized source, and records a question mapping per visit to a block. Inspect the import report before executing a draft. A survey with unresolved flow, media or input validation can still contain useful individual questions. The migration checklist tracks the outstanding cases. [EDSL #2842](https://github.com/expectedparrot/edsl/issues/2842)
 
+## Shuffled quiz retries
+
+For a shuffled quiz with retries, use a full shuffle of the same blocks on
+every attempt. Put the score write immediately after each shuffle. Keep
+the graded questions required and use one category and one field for all
+attempts. In `data.score_visits`, match `visit_flow_id` to the shuffle and
+`score_inputs` to the current attempt. On a retry, `condition_question`
+records entry and `previous_score` identifies the total to keep if skipped.
+Check that a failed attempt followed by success replaces the score, that
+immediate success survives skipped retries, and that each feedback page
+quotes the latest completed score. Subsets and changes to the graded pool
+need review.
+
 ## On/Off image regions
 
 Supply the original raster and keep the Humanize settings and scenario

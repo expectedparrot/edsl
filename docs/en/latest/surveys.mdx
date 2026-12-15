@@ -615,6 +615,17 @@ to a numeric cutoff, use the same ordered comparison as a flow branch.
 Check the boundary and both neighbors. Blank or nonnumeric responses fail
 the comparison. Equality still compares text, so \`001\` differs from \`1\`.
 
+For a shuffled quiz with retries, use a full shuffle of the same blocks on
+every attempt. Put the score write immediately after each shuffle. Keep
+the graded questions required and use one category and one field for all
+attempts. In `data.score_visits`, match `visit_flow_id` to the shuffle and
+`score_inputs` to the current attempt. On a retry, `condition_question`
+records entry and `previous_score` identifies the total to keep if skipped.
+Check that a failed attempt followed by success replaces the score, that
+immediate success survives skipped retries, and that each feedback page
+quotes the latest completed score. Subsets and changes to the graded pool
+need review.
+
 For [Hot Spot](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/specialty-questions/hot-spot/)
 items with on/off regions, supply the versioned raster in `graphics`. EDSL
 uses a `QuestionCheckBox` with the source selection limits. Coopr overlays

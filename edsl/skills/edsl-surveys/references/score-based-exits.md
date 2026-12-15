@@ -10,6 +10,17 @@ can become a sum in the prompt, with no separate field in `data.score_fields`.
 Try every correct answer, one wrong answer and a skipped answer. A literal
 `${gr://` in the rendered page means the score still needs review.
 
+For a shuffled quiz with retries, use a full shuffle of the same blocks on
+every attempt. Put the score write immediately after each shuffle. Keep
+the graded questions required and use one category and one field for all
+attempts. In `data.score_visits`, match `visit_flow_id` to the shuffle and
+`score_inputs` to the current attempt. On a retry, `condition_question`
+records entry and `previous_score` identifies the total to keep if skipped.
+Check that a failed attempt followed by success replaces the score, that
+immediate success survives skipped retries, and that each feedback page
+quotes the latest completed score. Subsets and changes to the graded pool
+need review.
+
 Use stable answer values to score the quiz. Put the early stop on its own
 compute question so Humanize can select the right destination. A visible
 choice may be unanswered. A full shuffle leaves every option visible when

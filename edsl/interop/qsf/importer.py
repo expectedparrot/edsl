@@ -109,7 +109,7 @@ from .randomization import (
 from .conditional_math import (
     compile_calculations, formula, grouped_row_count, integer_totals, score_percentages,
 )
-from .scoring import arithmetic_field, integer_score_condition, score_expression, score_prompt, scored_visits, visit_scores
+from .scoring import arithmetic_field, integer_score_condition, score_expression, score_prompt, scored_visits, shuffled_quizzes, visit_scores
 from .side_by_side import side_by_side_question
 from .skips import (
     after_jump_guards,
@@ -1156,6 +1156,8 @@ class _Compiler:
         self.page_submit_fields = {}
         self.optional_score_answers = {}
         self.score_predecessors = scored_visits(self.execution_flow)
+        self.quiz_attempts = {}
+        self.quiz_scores = {}
         # A supported whole-survey panel has a fixed body after its gate.
         # Keep the original nesting for unresolved providers.
         order_root = execution if self.literal_writes and self.panel_inputs else parsed.flow
@@ -3199,6 +3201,11 @@ class _Compiler:
     ):
         node = selected_single_child(node)
         if node.type == "randomizer":
+            # A category prompt inside the next attempt could refer to a
+            # partial score. Only reuse totals outside the graded blocks.
+            for draw, _, token, _ in self.quiz_attempts.values():
+                if node is draw:
+                    self.quiz_scores.pop(token, None)
             if self.randomizer(
                 node,
                 guard,
@@ -4003,6 +4010,8 @@ class _Compiler:
                 children, spellings, mixed_defaults
             )
             self.conditional_fields.update(fallback_keys)
+            if self.has_repeats:
+                self.quiz_attempts = shuffled_quizzes(self, children)
             self.routing_inputs = {
                 key for key in routing if self.writers[key] == spellings[key.casefold()] == 1
             }
@@ -4069,6 +4078,8 @@ class _Compiler:
                 continue
             if index in score_defaults:
                 values = score_defaults[index]
+                if id(child) in self.quiz_attempts and self.bind_quiz_attempt(child):
+                    continue
                 # Resolve every category at the original read, before a
                 # following branch can change either the grade or the field.
                 compiled = compile_calculations(self, values, writer_counts(child))
@@ -5107,6 +5118,9 @@ class _Compiler:
 
     def invalidate_conditional_fields(self, keys):
         for field in self.conditional_fields.intersection(keys):
+            if any(key == field for _, key, _, _ in self.quiz_attempts.values()):
+                self.numeric_fields.pop(field, None)
+                self.quiz_scores = {token: pair for token, pair in self.quiz_scores.items() if pair[0] != field}
             self.conditional_fields.remove(field)
             self.stratified_fields.discard(field)
             self.piped_text_fields.discard(field)
@@ -5147,6 +5161,8 @@ class _Compiler:
         self.rules.append((marker, skip))
         self.field_windows.append((index, index))
         for child, values in zip(branch.children, writes):
+            if id(child) in self.quiz_attempts and self.bind_quiz_attempt(child, marker, branch.id):
+                continue
             if id(child) in self.score_predecessors and self.bind_computed_fields(
                 child, guard=skip, local_draws=local_draws
             ):
@@ -5440,6 +5456,34 @@ class _Compiler:
             {"QuestionID": qid, "ChoiceLocator": f"q://{qid}/ChoiceNumericEntryValue/{row}"},
             self.earlier_answers[qid],
         )
+
+    def bind_quiz_attempt(self, node, marker=None, branch_id=None):
+        draw, key, token, retry = self.quiz_attempts[id(node)]
+        if key not in self.conditional_fields or retry != bool(marker):
+            return False
+        previous = self.numeric_fields.get(key)
+        visit = visit_scores(self, node, {key: token}, shuffle=draw)
+        if not visit or (retry and not previous):
+            self.invalidate_conditional_fields({key})
+            return False
+        expressions, extra, defaults = visit
+        expression = expressions[key]
+        if retry:
+            # Even a skipped retry must forward the last completed score.
+            expression = (
+                "{{ (" + expression[2:-2] + ") if " + marker + " is defined and "
+                + marker + ".answer == 'taken' else " + previous + ".answer }}"
+            )
+            extra.update(condition_question=marker, previous_score=previous, branch_flow_id=branch_id)
+        self.preselected_choices.update(defaults)
+        name = make_name(f"qsf_{key}", node.id, self.names)
+        self.field_windows.append((len(self.items), len(self.items)))
+        self.items.append(QuestionCompute(question_name=name, question_text=expression))
+        self.fields[key] = name, set()
+        self.numeric_fields[key] = self.positioned_fields[key] = name
+        self.quiz_scores[token] = (key, name)
+        self.assignments.append(dict(kind="score_field_write", flow_id=node.id, fields={key: name}, **extra))
+        return True
 
     def bind_computed_fields(self, node, *, guard=None, local_draws=None, overwrite=None):
         if (
@@ -8806,6 +8850,14 @@ class _Compiler:
             q = replace(q, raw_text=text)
             raw = {**raw, "QuestionText": text}
             content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
+        if self.quiz_scores and not archived and not drawn_prompt and "${gr://" in q.raw_text:
+            text = q.raw_text
+            if "$e{" not in text and not re.search(r"<[^>]*\$\{gr:", text):
+                for token, (_, binding) in self.quiz_scores.items():
+                    text = text.replace(token, "{{ " + binding + ".answer }}")
+            if text != q.raw_text:
+                q = replace(q, raw_text=text)
+                content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
         if score_inputs and not drawn_prompt and q.id not in self.loop_positions:
             text = score_prompt(
                 q.raw_text, self.raw, score_inputs, self.question_placements, self.referenced
