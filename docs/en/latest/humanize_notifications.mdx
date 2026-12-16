@@ -15,7 +15,9 @@ Emailing respondents requires an agent list with an email delivery channel. Owne
 The examples below operate on an existing hosted survey. Send and schedule calls contact the service and can deliver real messages to its respondents. Replace placeholder identifiers with values returned by your own survey workflow.
 
 <Note>
-Survey email is available on approved accounts only. Write to [info@expectedparrot.com](mailto:info@expectedparrot.com) to request access. Until your account is approved, sending or scheduling email from a survey is rejected. This includes owner alerts. Callbacks that only call webhooks don't need approval.
+Automatic response alerts, transcripts, and opt-in AI summaries can go to the survey owner's **current verified account email** without enabling email features. This includes a summary that arrives separately. The owner callback cannot forward responses to another address. Webhooks also work without email approval.
+
+Participant emails (including respondent transcripts), manual sends, and scheduled emails require email features to be enabled for the survey owner's account. To request access, email [info@expectedparrot.com](mailto:info@expectedparrot.com).
 </Note>
 
 ## Checking access
@@ -24,7 +26,7 @@ Survey email is available on approved accounts only. Write to [info@expectedparr
 from edsl import Coop
 
 coop = Coop()
-coop.get_humanize_email_access()  # True once your account is approved
+coop.get_humanize_email_access()  # Access to participant, manual and scheduled emails
 ```
 
 Or from the command line:
@@ -33,7 +35,7 @@ Or from the command line:
 ep humanize email-access
 ```
 
-Access follows the survey's owner: once your account is approved, the human surveys you create can send email.
+The check reports the signed-in account's access. The survey owner's access determines whether a send is allowed. If `email_allowed` is `false`, you can still set up an automatic owner callback separately from any participant emails.
 
 ## Check the invitation roster before sending
 
@@ -410,17 +412,35 @@ callback = handler.create_transcript_callback(
 )
 ```
 
-Generation uses the survey owner's normal EDSL key settings. Provider keys are
-billed by their provider; when EP credits are selected, a positive balance is
-required and normal job charges apply. Email permissions are still required.
-EP waits up to five minutes, checking every 30 seconds; if the summary is still
-pending, it sends the transcript first and emails the summary when the same job
-finishes. Failed or cancelled jobs receive an unavailable-summary notice.
+Generation uses the survey owner's normal EDSL key settings. Providers bill
+their own keys directly. When EP credits are selected, the paying account
+needs a positive balance and normal job charges apply.
+
+EP checks every 30 seconds for up to five minutes. If the summary is still
+pending, the first email contains a processing notice and the transcript if
+requested. The summary follows separately when the same job finishes. Failed
+or cancelled jobs produce an unavailable-summary notice.
+
+### Choose an owner callback from the CLI
+
+Choose one option per response notification. To get a transcript with an AI summary, run
+
+```bash
+ep humanize callbacks create SURVEY_UUID --name "Response transcript and summary" \
+  --type human_survey.response_submitted --owner-email-template owner_transcript --include-summary
+```
+
+Omit `--include-summary` for a transcript alone. For a basic alert, use
+`--owner-email-template owner_response_received`. For an AI summary without
+a transcript, use `--owner-summary-only` in place of both options. These
+options also work with `ep humanize callbacks route-add SURVEY_UUID CALLBACK_UUID`.
+Use `ep humanize callbacks get SURVEY_UUID CALLBACK_UUID` to check the saved
+owner route and its `config.include_summary` setting.
 
 For custom owner templates, pass `include_summary=True` to
 `OwnerEmailRouteConfig` and include `{{ transcript_summary }}` in the template.
-The field must be a boolean; a template placeholder alone does not enable AI
-generation. CLI callers can use the existing `ep humanize callbacks create
+The field must be a boolean. A template placeholder alone does not enable AI
+generation. CLI callers can also use `ep humanize callbacks create
 <human_survey_uuid> --name "Owner summary" --type human_survey.response_submitted
 --routes routes.json` command with this route file:
 

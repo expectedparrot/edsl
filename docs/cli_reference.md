@@ -350,7 +350,8 @@ edsl humanize deliveries tasks <human_survey_uuid> <delivery_uuid>
 edsl humanize deliveries wait <human_survey_uuid> <delivery_uuid> --timeout 60
 edsl humanize schedules create-one-time <human_survey_uuid> --name "Invite" --run_at 2026-07-05T12:00:00Z
 edsl humanize schedules create-cron <human_survey_uuid> --name "Weekly" --cron_expression "0 9 * * MON" --timezone America/New_York --max_jobs 4
-edsl humanize callbacks create <human_survey_uuid> --name "Transcript" --type human_survey_respondent.completed
+ep humanize callbacks create SURVEY_UUID --name "Owner transcript" --type human_survey.response_submitted --owner-email-template owner_transcript
+ep humanize callbacks get SURVEY_UUID CALLBACK_UUID
 edsl humanize callbacks list <human_survey_uuid>
 edsl humanize prolific list <human_survey_uuid>
 edsl humanize prolific get <human_survey_uuid> <study_id>
@@ -369,7 +370,9 @@ edsl humanize prolific delete <human_survey_uuid> <draft_study_id> --yes
 
 `edsl humanize schema create` and `edsl humanize schema set` take `--javascript QUESTION:HOOK=FILE` to attach a JavaScript file to a question's hook, for example `--javascript rating:question.ready=rating.js`; `question.ready` is the only hook today. `edsl humanize schema set` also takes `--clear-javascript QUESTION` to remove a question's JavaScript. Custom JavaScript is available on approved accounts only; check with `edsl humanize custom-js-access`. `edsl humanize events` returns the events a survey's scripts logged, oldest first, one batch at a time (`--limit`, at most 200); `--all` fetches every batch and requires `--output` (`.json` or `.jsonl`), so a whole log is written to a file rather than printed. Every result carries `next_cursor`: pass it as `--after` to get only newer events. Fetching only new events can occasionally miss one that was still being saved, so use it to check a survey while it collects, and download the full log for analysis once fielding has ended, at least an hour after the last response. `--count` returns how many events the survey has without fetching any.
 
-Survey email is available on approved accounts only; check with `edsl humanize email-access`.
+Automatic response alerts, transcripts, and opt-in AI summaries can go to the survey owner's current verified account email even when `email_allowed` is false. Check `ep humanize email-access` before emailing participants (including respondent transcripts) or sending manual or scheduled emails. Email info@expectedparrot.com to request access.
+
+For an owner transcript with an AI summary, add `--include-summary` to the transcript callback above. For a summary alone, replace `--owner-email-template owner_transcript` with `--owner-summary-only`. These options also work with `callbacks route-add`. Summaries use the owner's normal EDSL key and billing settings.
 
 Delivery, schedule, and callback commands accept optional `--routes` JSON files where supported. A route file may be a single route object or a list of route objects. Simple routes can also be created with helper flags such as `--owner-email-template owner_response_received` or `--respondent-email-template respondent_invitation`.
 
