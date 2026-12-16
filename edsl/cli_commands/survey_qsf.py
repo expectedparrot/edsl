@@ -136,6 +136,8 @@ def import_qsf_command(
     With --include-archived-questions, inspect data.timer_restoration_guide
     for deleted or unplaced timers. They remain outside the live survey.
     Check data.spacers and data.archived_spacers for blank display steps.
+    Review data.archived_video_urls before restoring an archived player.
+    These messages retain the source link and do not embed executable HTML.
     Review data.dependent_shuffles for submission boundaries and appended warnings.
     Inspect data.score_draw_steps for scores saved alongside independent draws.
     Test ties and missing answers when comparing two submitted numbers.
@@ -569,6 +571,11 @@ def import_qsf_command(
     for prefix, bank in (("", report), ("archived_", report.archived_questions)):
         if bank is None:
             continue
+        if prefix:
+            summary["archived_video_urls"] = {
+                name: row["archived_video_url"] for row in bank.questions
+                if row.get("archived_video_url") for name in row["edsl_names"]
+            }
         spacers = [
             {k: row[k] for k in ("qid", "edsl_names", "flow_id", "locations") if k in row}
             for row in bank.questions if row.get("spacer")

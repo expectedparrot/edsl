@@ -108,6 +108,80 @@ class _PromptParser(HTMLParser):
     handle_pi = unknown_decl = handle_decl
 
 
+class _PassageSpans(_PromptParser):
+    """Accept only inline spans and known passive clipboard defaults."""
+
+    tags = {"span"}
+
+    def handle_starttag(self, tag, attrs):
+        if not attrs:
+            return super().handle_starttag(tag, attrs)
+        if len(attrs) != 1 or attrs[0][0] != "style" or not attrs[0][1]:
+            raise ValueError("Unsupported inline passage attribute")
+        styles = []
+        for declaration in attrs[0][1].split(";"):
+            key, _, value = declaration.partition(":")
+            if (key.strip().lower(), value.strip().lower()) in {
+                ("display", "inline !important"), ("float", "none"),
+                ("-moz-text-size-adjust", "auto"), ("-webkit-text-stroke-width", "0px"),
+            }:
+                continue
+            styles.append(declaration)
+        super().handle_starttag(tag, [("style", ";".join(styles))] if any(styles) else [])
+
+
+def styled_field_passage(text, name):
+    """Use scoped Markdown styles so scenario slots stay in the rendered message."""
+    from html import escape
+    from .static_messages import markdown_passage
+
+    if any(mark in text for mark in ("${", "{{", "{%", "{#")) or "<span" not in text:
+        return None
+    parser = _PassageSpans()
+    try:
+        parser.feed(text)
+        parser.close()
+    except ValueError:
+        return None
+    if parser.parents:
+        return None
+    styles = {number: rule for rule, number in parser.styles.items()}
+    runs = []
+
+    def collect(parts, inherited):
+        for node in parts:
+            if isinstance(node, str):
+                if runs and runs[-1][0] == inherited:
+                    runs[-1][1] += node
+                else:
+                    runs.append([inherited, node])
+            else:
+                css = styles.get(node.get("style_id"))
+                collect(node["children"], inherited + ((css,) if css and inherited[-1:] != (css,) else ()))
+
+    collect(parser.content, ())
+    if not runs:
+        return None
+    common = list(runs[0][0])
+    while common and not all(style[:len(common)] == tuple(common) for style, _ in runs):
+        common.pop()
+    root = f'.edsl-survey-item[data-question-name="{name}"] .edsl-question-text'
+    rules = [root + " { white-space: normal; " + " ".join(common) + " }"]
+    parts = []
+    for style, literal in runs:
+        extra = style[len(common):]
+        if extra:
+            # One static emphasis run. Leave slots outside its delimiters.
+            if len(rules) > 1 or "QsfPassageSlot" in literal or not literal.strip():
+                return None
+            rules.append(root + " strong { font-weight: inherit; " + " ".join(extra) + " }")
+            parts.append("<strong>" + escape(literal) + "</strong>")
+        else:
+            parts.append(escape(literal))
+    body = markdown_passage("".join(parts))
+    return (body, "\n".join(rules)) if body else None
+
+
 class _CaptionParser(_PromptParser):
     """Translate isolated editor fragments without admitting arbitrary attributes."""
 
@@ -230,6 +304,21 @@ class _PassageParser(_CardPromptParser):
     def handle_starttag(self, tag, attrs):
         if len(attrs) != len(dict(attrs)):
             raise ValueError("Duplicate passage attributes")
+        if tag == "img":
+            # Associate the float with this picture only. The raster parser
+            # still validates every other declaration, dimension and binding.
+            image = dict(attrs)
+            declarations = (image.get("style") or "").split(";")
+            floats = [d for d in declarations if d.partition(":")[0].strip().lower() == "float"]
+            if floats:
+                side = floats[0].partition(":")[2].strip().lower()
+                if len(floats) != 1 or side not in ("left", "right"):
+                    raise ValueError("Unsupported picture float")
+                image["style"] = ";".join(d for d in declarations if d != floats[0])
+                super().handle_starttag(tag, list(image.items()))
+                parts = self.parents[-1][1]["children"] if self.parents else self.content
+                parts[-1]["style_id"] = self.styles.setdefault(f"float: {side};", len(self.styles) + 1)
+                return
         if tag in ("span", "em", "b", "strong"):
             # Inline classes left by Gmail and the editor carry no behavior.
             attrs = [(k, v) for k, v in attrs if (k, v) not in {

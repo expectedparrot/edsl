@@ -942,6 +942,26 @@ For a weekday branch, pass `--time-zone` to `ep surveys import-qsf` and
 inspect `data.start_date`. Run `ep skills show edsl-human-survey --reference references/start-date.md`
 for an example that exercises both dates.
 
+## Check choice items with no response slots
+
+When a multiple-choice item has an explicit empty list and order, check
+whether the author intended a display step. Use `SurveyMessage` for
+instructions. A nonbreaking space can hold a place on a page. Keep it
+in the page group and verify `data.spacers` in `ep surveys import-qsf`.
+An empty set has only one order. Never drop an active validation rule
+or a carry-forward list to make a spacer.
+
+For instructions that vary by assignment, check `data.passage_fields`
+and render every scenario. Keep substitutions in the message text.
+Use scoped Humanize CSS for typography. For a picture next to a passage,
+attach the file to the scenario and check its dimensions, float direction
+and link target in the preview.
+
+`data.archived_video_urls` lists standalone YouTube references in unused
+choice items. The archive retains each URL as a link with a media warning.
+It never executes the iframe. Verify playback and supply an appropriate
+player before restoring the item to a live study.
+
 ## Compare submitted numbers and save scores
 
 To show feedback on three estimates, ask three `QuestionNumerical`

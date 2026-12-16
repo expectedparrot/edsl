@@ -22,7 +22,7 @@ from ...questions import (
     SurveyMessage,
 )
 from ...utilities.utilities import is_valid_variable_name
-from .prompt_content import styled_prompt
+from .prompt_content import styled_field_passage, styled_prompt
 from .static_messages import (
     empty_formatting,
     markdown_passage,
@@ -237,7 +237,7 @@ _PASSAGE_PIPE = re.compile(
 )
 
 
-def bound_choice_passage(raw, bound, *, archived):
+def bound_choice_passage(raw, bound, name, *, archived):
     """Keep compiled slots out of the Markdown parser and out of HTML attributes."""
     source = raw.get("QuestionText")
     if (
@@ -274,7 +274,8 @@ def bound_choice_passage(raw, bound, *, archived):
             return None
     numbers = iter(range(len(slots)))
     masked = _PASSAGE_PIPE.sub(lambda _: f"QsfPassageSlot{next(numbers)}Z", source)
-    if not is_static_choice_message(dict(raw, QuestionText=masked)):
+    styled = styled_field_passage(masked, name)
+    if not is_static_choice_message(dict(raw, QuestionText="passage" if styled else masked)):
         return None
     # A single uniform underline policy for all bold spans can be scoped
     # to this one message. Mixed runs would require richer presentation.
@@ -286,7 +287,7 @@ def bound_choice_passage(raw, bound, *, archived):
         masked = re.sub(runs, lambda m: "<strong>" + (m[1] or m[2]) + "</strong>", masked)
     if re.fullmatch(r"(?:\s*<p>(?:(?!</?p>).)*</p>)+\s*", masked, re.S):
         masked = re.sub(r"</p>\s*<p>", "<br><br>", masked.strip()[3:-4])
-    markdown = markdown_passage(masked)
+    markdown, css = styled or (markdown_passage(masked), None)
     if not markdown:
         return None
     for i, slot in enumerate(slots):
@@ -294,7 +295,7 @@ def bound_choice_passage(raw, bound, *, archived):
         if markdown.count(token) != 1:
             return None
         markdown = markdown.replace(token, slot)
-    return markdown, underline, sorted({m[1] for m in pipes if m[1]})
+    return markdown, underline, sorted({m[1] for m in pipes if m[1]}), css
 
 
 def _static_message_settings(raw):
@@ -388,6 +389,60 @@ def static_message_text(raw, plain, name, css):
     if css is not None:
         css[name] = rules
     return markdown
+
+
+def archived_player(raw):
+    """Preserve a standalone archived YouTube reference without executing source HTML."""
+    from html.parser import HTMLParser
+
+    text = raw.get("QuestionText")
+    if (
+        not isinstance(text, str) or raw.get("QuestionType") != "MC"
+        or raw.get("Choices") not in ([], {}) or raw.get("ChoiceOrder") != []
+        or not re.fullmatch(r"\s*<iframe\s+[^<>]+>\s*</iframe>\s*", text, re.I)
+        or not is_static_choice_message(dict(raw, QuestionText="video"))
+    ):
+        return None
+
+    class Player(HTMLParser):
+        source = None
+
+        def handle_starttag(self, tag, attrs):
+            options = dict(attrs)
+            url = options.pop("src", "")
+            if (
+                tag == "iframe" and len(attrs) == len(dict(attrs))
+                and re.fullmatch(r"https?://(?:www\.)?youtube\.com/embed/[\w-]{11}(?:\?rel=[01])?", url or "", re.ASCII)
+                and options.pop("allowfullscreen", None) in (None, "", "true")
+                and options.pop("frameborder", "0") == "0"
+                and all(k in ("width", "height") and re.fullmatch(r"[1-9][0-9]*", v or "") for k, v in options.items())
+            ):
+                self.source = url
+
+    player = Player()
+    player.feed(text)
+    player.close()
+    return player.source
+
+
+def choice_spacer(raw):
+    """An explicit blank with zero response slots still occupies a place on its page."""
+    text = raw.get("QuestionText")
+    config = raw.get("Configuration", {})
+    if (
+        raw.get("QuestionType") != "MC" or raw.get("Choices") not in ([], {})
+        or raw.get("ChoiceOrder") != [] or raw.get("DisplayLogic")
+        or raw.get("Randomization") not in (None, "All", "None", {})
+        or not isinstance(text, str) or "\u00a0" not in unescape(text) or unescape(text).strip()
+        or any(raw.get(key, text) != text for key in ("QuestionText_Safe", "QuestionText_Unsafe"))
+        or not isinstance(config, dict) or config.get("TextPosition", "inline") != "inline"
+    ):
+        return None
+    # An empty list has exactly one order. Neither the placement of text
+    # beside choices nor the legacy full shuffle can affect this spacer.
+    clean = {k: v for k, v in config.items() if k != "TextPosition"}
+    if is_static_choice_message(dict(raw, Randomization=None, Configuration=clean)):
+        return unescape(text)
 
 
 def static_spacer(raw, name, css, *, archived):
@@ -551,6 +606,8 @@ def convert_item(
     validation = (
         q.validation.raw if q.validation and isinstance(q.validation.raw, dict) else {}
     )
+    if not opts and not q.scale and (spacer := choice_spacer(raw)):
+        return [SurveyMessage(question_name=name, question_text=spacer)]
     if qtype == "MC" and raw.get("Selector") == "NPS":
         return [nps_scale(q, raw, name, prompt, opts, notes)]
     if not opts and prompt and (

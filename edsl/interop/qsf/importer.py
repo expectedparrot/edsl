@@ -65,7 +65,10 @@ from .timing import (
 )
 from .static_messages import visible_message_html
 from .prompt_content import styled_prompt
-from .questions import bound_choice_passage, convert_item, display, has_numeric_validation, labels, make_name, source_number
+from .questions import (
+    archived_player, bound_choice_passage, choice_spacer, convert_item, display,
+    has_numeric_validation, labels, make_name, source_number,
+)
 from .capabilities import QSFDiagnostic
 from .sliders import (
     archived_slider_label, carried_slider_rows, graphic_rating, slider_row_pool, slider_settings, star_slider,
@@ -1134,6 +1137,7 @@ class _Compiler:
                 self.copied_banks[qid] = source
         self.carried_sliders = {}
         self.passage_fields = {}
+        self.archived_video_urls = {}
         self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
         self.layout_repairs = {}
         self.items = []
@@ -10661,11 +10665,14 @@ class _Compiler:
                 "choice_ids": {c.id[1:]: c.id for c in question.choices},
             }
         if (
-            raw.get("QuestionType") == "DB" and raw.get("Selector") in ("TB", "PTB")
-            and len(items) == 1 and items[0].question_type == "survey_message"
+            len(items) == 1 and items[0].question_type == "survey_message"
             and not items[0].question_text.strip()
+            and (raw.get("QuestionType") == "DB" and raw.get("Selector") in ("TB", "PTB")
+                 or choice_spacer(raw))
         ):
             return {"spacer": True}
+        if items and items[0].question_name in self.archived_video_urls:
+            return {"archived_video_url": self.archived_video_urls[items[0].question_name]}
         if items and items[0].question_name in self.passage_fields:
             return {"passage_fields": self.passage_fields[items[0].question_name]}
         if items and question.id in self.carried_sliders:
@@ -10798,6 +10805,7 @@ class _Compiler:
             if key == "Randomization" and (
                 subset is not None
                 or budget_shuffle
+                or (not q.choices and not q.scale and choice_spacer(raw))
                 or shuffle
                 or pinned_choices is not None
                 or sample_size
@@ -11149,9 +11157,12 @@ class _Compiler:
             content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
         if drawn_prompt is not None:
             raw = {**raw, "QuestionText": q.raw_text}
-        passage = None
+        name = make_name(q.export_tag, q.id, self.names)
+        passage = player = None
         if raw.get("QuestionType") == "MC" and not q.choices and not q.scale and not carry:
-            passage = bound_choice_passage(raw, q.raw_text, archived=archived)
+            if archived:
+                player = archived_player(raw)
+            passage = bound_choice_passage(raw, q.raw_text, name, archived=archived)
             if passage:
                 content = passage[0]
         # A currency sign can precede an EDSL expression inserted above.
@@ -11208,12 +11219,18 @@ class _Compiler:
                 "StimulusContext",
                 "a display step is retained; configure carry-forward for model prompts",
             )
-        name = make_name(q.export_tag, q.id, self.names)
         notes = []
         pictures = None
         try:
-            if passage:
-                body, underline, columns = passage
+            if player:
+                items = [SurveyMessage(question_name=name, question_text=player)]
+                self.message_prompts[name] = [dict(tag="a", href=player, children=[player])]
+                self.archived_video_urls[name] = player
+                notes.append("Archived video URL retained. Review playback before reuse.")
+            elif passage:
+                body, underline, columns, css = passage
+                if css:
+                    self.message_css[name] = css
                 items = [SurveyMessage(question_name=name, question_text=body)]
                 if columns:
                     self.passage_fields[name] = columns
