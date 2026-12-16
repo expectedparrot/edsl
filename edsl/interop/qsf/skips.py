@@ -358,6 +358,23 @@ def entry_presence(name, condition):
     return answer + (" in [None, '']" if condition == "Empty" else " not in [None, '']")
 
 
+def ordered_text_comparison(name, op, value):
+    # Only for ordered comparisons. Equality on a free-text field must
+    # preserve leading zeros. Render a boolean, never the input as code.
+    if not isinstance(value, str) or not re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", value):
+        return None
+    symbol = {"LessThan": "<", "LessThanOrEqual": "<=",
+              "GreaterThan": ">", "GreaterThanOrEqual": ">="}[op]
+    # The rule renderer supplies repr(text), including its outer quotes.
+    text = f"{name}.answer[1:-1].strip()"
+    digits = f'{text}.removeprefix("-").replace(".", "", 1)'
+    return (
+        "'{{ " + name + " is defined and " + name + ".answer is string and "
+        + digits + ".isascii() and " + digits + ".isdigit() and ("
+        + text + " | float) " + symbol + " " + value + " }}' == 'True'"
+    )
+
+
 def entry_comparison(item, test, *, numeric_text=False):
     """Use the same typed comparison for branches, displays and forward jumps."""
     op, value = test.get("Operator"), test.get("RightOperand")
@@ -373,20 +390,7 @@ def entry_comparison(item, test, *, numeric_text=False):
     if item.question_type != "free_text":
         return None
     if numeric_text and op in ("LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual"):
-        # Only for ordered comparisons. Equality on a free-text field must
-        # preserve leading zeros. Render a boolean, never the input as code.
-        if not isinstance(value, str) or not re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", value):
-            return None
-        symbol = {"LessThan": "<", "LessThanOrEqual": "<=",
-                  "GreaterThan": ">", "GreaterThanOrEqual": ">="}[op]
-        # The rule renderer supplies repr(text), including its outer quotes.
-        text = f"{name}.answer[1:-1].strip()"
-        digits = f'{text}.removeprefix("-").replace(".", "", 1)'
-        return (
-            "'{{ " + name + " is defined and " + name + ".answer is string and "
-            + digits + ".isascii() and " + digits + ".isdigit() and ("
-            + text + " | float) " + symbol + " " + value + " }}' == 'True'"
-        )
+        return ordered_text_comparison(name, op, value)
     answer = f"{{{{ {name}.answer if {name} and {name}.answer else 'None' }}}}"
     if op in ("Empty", "NotEmpty") and value in (None, ""):
         return entry_presence(name, op)

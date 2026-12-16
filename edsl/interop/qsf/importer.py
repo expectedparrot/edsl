@@ -160,6 +160,7 @@ from .skips import (
     after_jump_guards,
     matrix_cell,
     entry_comparison,
+    ordered_text_comparison,
     entry_presence,
     write_in_comparison,
     skip_predicate,
@@ -1440,6 +1441,7 @@ class _Compiler:
         self.submitted_numbers = {}
         self.guaranteed_field_domains = {}
         self.guarded_draw_answers = {}
+        self.guarded_choice_domains = {}
         self.incoming_draw_answers = {}
         self.subset_memberships = []
         self.assigned_rows = []
@@ -3169,6 +3171,8 @@ class _Compiler:
                 "LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual"
             ):
                 name, domain = self.fields[field]
+                if field in self.recipient_fields and self.writer_spellings[field.casefold()] == 1:
+                    return ordered_text_comparison(name, test["Operator"], test.get("RightOperand"))
                 if (
                     "" in domain and domain == self.guaranteed_field_domains.get(field)
                     and self.branch_domains.get(name) and "" not in self.branch_domains[name]
@@ -6332,7 +6336,7 @@ class _Compiler:
         )
         self.assignments.append(plan)
 
-    def bind_membership_fields(self, node, rows, plan):
+    def bind_membership_fields(self, node, rows, plan, *, guard=None):
         """Derive flags from the same reservation that selects the pages."""
         count = node.randomizer.present
         draw = plan["question"]
@@ -6351,7 +6355,10 @@ class _Compiler:
                 name = make_name(f"qsf_{field}", node.id, self.names)
                 (default,) = old_values
                 arm.append((field, name, default, value))
-                expression = f"{json.dumps(value, ensure_ascii=False)} if '|{index}|' in {draw}.answer else {fallback}"
+                condition = f"'|{index}|' in {draw}.answer"
+                if guard:
+                    condition = f"{draw} is defined and {draw}.answer is string and " + condition
+                expression = f"{json.dumps(value, ensure_ascii=False)} if {condition} else {fallback}"
                 self.items.append(
                     QuestionCompute(
                         question_name=name,
@@ -6364,7 +6371,10 @@ class _Compiler:
                 self.guaranteed_field_domains[field] = domain
                 fields[field] = name
             arms.append(arm)
-        self.subset_memberships.append((count, arms))
+        # A skipped parent selects zero arms. Only unconditional draws
+        # establish an exact count for later coverage proofs.
+        if not guard:
+            self.subset_memberships.append((count, arms))
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(fields)
         plan["fields"] = fields
@@ -8485,6 +8495,65 @@ class _Compiler:
             audit["eligibility"] = guard
         return audit
 
+    def sampled_treatment_groups(self, node, prepare):
+        """Validate independent flags, local condition draws and their pages."""
+        if not (
+            self.allocation_scope and node.randomizer.evenly is True
+            and 1 < (node.randomizer.present or 0) < len(node.children)
+            and self.plain_draw(node) and self.complete_group_visits(node)
+            and all(c.type == "group" and len(c.children) >= 3 for c in node.children)
+        ):
+            return None
+        rows, arms = [], []
+        outputs = {key.casefold() for key in writer_counts(node)}
+        seen = set()
+        for group in node.children:
+            flag, *steps = group.children
+            if (
+                group.raw.keys() - {"Type", "FlowID", "Description", "Flow"}
+                or flag.type != "embedded_data"
+                or steps[-1].type not in ("block", "standard")
+            ):
+                return None
+            values = initial_literals(flag)
+            if not values or len(values) != len(flag.raw["EmbeddedData"]) or not self.supports_positioned_literal(flag) or any(
+                key.startswith("Q_") or self.writer_spellings[key.casefold()] != 1
+                or "{" in value or "}" in value for key, value in values.items()
+            ):
+                return None
+            # Every computed value moves with its group. No sibling, earlier
+            # page or other writer can depend on the order of the sample.
+            available = {key.casefold() for key in values}
+            local_draws = 0
+            for step in steps:
+                if step.type in ("block", "standard"):
+                    if not block_arm_steps(step, self.blocks, self.allocation_scope, nested=True):
+                        return None
+                    reads = {key.casefold() for key in self.arm_field_references(step)}
+                    if reads & (outputs - available):
+                        return None
+                elif (
+                    step.type == "randomizer" and step.randomizer.present == 1
+                    and all(c.type == "embedded_data" for c in step.children)
+                    and prepare(step)
+                ):
+                    counts = writer_counts(step)
+                    if any(
+                        k.casefold() in available or self.writer_spellings[k.casefold()] != n
+                        for k, n in counts.items()
+                    ):
+                        return None
+                    available.update(k.casefold() for k in counts)
+                    local_draws += 1
+                else:
+                    return None
+            if not local_draws or seen & available:
+                return None
+            seen.update(available)
+            rows.append(values)
+            arms.append(steps)
+        return rows, arms
+
     def nested_treatments(self, root, guard, writers):
         """Validate the complete tree before installing a draw or binding a field."""
         if not self.literal_writes or not (
@@ -8531,6 +8600,10 @@ class _Compiler:
                     if any(k.casefold() in outputs for k in self.arm_field_references(node)):
                         return False
                     plans[node.id] = node, None, None  # Full shuffle of independent sections.
+                    return True
+                sample = self.sampled_treatment_groups(node, prepare)
+                if sample:
+                    plans[node.id] = node, *sample
                     return True
                 shuffle = page_writes(self, node)
                 if not shuffle:
@@ -8663,6 +8736,12 @@ class _Compiler:
             return
         if isinstance(rows, PageWrites):
             emit_page_writes(self, node, guard, rows)
+            return
+        if node.randomizer.present > 1:
+            self.shuffle_flow_blocks(
+                node, guard, sample_size=node.randomizer.present,
+                membership_rows=rows, treatment_plans=plans,
+            )
             return
         # An inactive sibling must forward every previously selected value,
         # including a field present in only the last arm of a sparse draw.
@@ -9161,13 +9240,13 @@ class _Compiler:
 
     def shuffle_flow_blocks(
         self, node, guard, *, sample_size=None, visit_round=None, uniform_sample=None,
-        arm_guard=None, positions=(), pool=None, membership_rows=None, named_order=None,
+        arm_guard=None, positions=(), pool=None, membership_rows=None, named_order=None, treatment_plans=None,
     ):
         allocation = uniform_sample
         if sample_size and node.randomizer.evenly:
             allocation = self.allocate_at_entry(node, guard, sample_size=sample_size, pool=pool)
             if membership_rows:
-                self.bind_membership_fields(node, membership_rows, allocation)
+                self.bind_membership_fields(node, membership_rows, allocation, guard=guard)
         blocks = {}
         if named_order:
             order, labels = named_order
@@ -9208,6 +9287,9 @@ class _Compiler:
                     child, child.children, child_guard, child_guard,
                     exit_fields=exits, position_tests=tests,
                 )
+            elif treatment_plans:
+                steps = treatment_plans[node.id][2][index]
+                self.visit_selected_steps(child, steps, child_guard, child_guard, treatment_plans)
             elif visit_round:
                 visit_round(index)
             else:
@@ -9504,6 +9586,8 @@ class _Compiler:
                 # A second draw under this exact condition sees the selected
                 # row. Other paths may see the prior value or an empty string.
                 self.guarded_draw_answers[name] = guard
+                if all(type(v) is str and v for v in values):
+                    self.guarded_choice_domains[name] = set(values)
             fields[key] = name
         if fields:
             self.field_windows.append((start, len(self.items) - 1))
@@ -11894,6 +11978,12 @@ class _Compiler:
             for field, (name, values) in self.fields.items()
             if not self.scripted and self.guaranteed_field_domains.get(field) == values
         }
+        # The exact same entry guard proves a condition was selected on
+        # this path. The fallback for a skipped draw cannot reach this page.
+        if guard and self.literal_writes:
+            for field, (name, _) in self.fields.items():
+                if name in self.guarded_choice_domains and self.guarded_draw_answers[name] == guard:
+                    domains[field] = self.guarded_choice_domains[name]
         # A contact input or the latest reached stratum's computed value
         # (possibly blank) is available before the page. Neither proves
         # that at least one prompt must be shown on every route.

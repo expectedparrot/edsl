@@ -880,8 +880,9 @@ def submitted_timer_pages(block, raw_questions, rows, submitted_followups, page_
                 and any(not _is_background_question(item) for item in items)
             )
 
-        if cuts and len(timed) == 1 and (
-            timed[0] == 0 or any(map(independent_prompt, page[timed[0] + 1:cuts[0]]))
+        if cuts and (
+            (len(timed) == 1 and timed[0] == 0)
+            or (timed[-1] < cuts[0] and any(map(independent_prompt, page[timed[-1] + 1:cuts[0]])))
         ):
             # A clock between a stimulus and its question measures the
             # same visit as a leading clock. Feedback based on the submitted
@@ -932,6 +933,38 @@ def submitted_timer_pages(block, raw_questions, rows, submitted_followups, page_
                 start = end + 1
         else:
             yield number, page, covered
+
+
+def _control_witnesses(guard, candidates, domains):
+    """Prove that every other assignment serves at least one named prompt."""
+    def equality(logic):
+        if not isinstance(logic, dict) or set(logic) - {"Type", "inPage"} != {"0"} or logic.get("inPage"):
+            return None
+        group = logic["0"]
+        if not isinstance(group, dict) or set(group) != {"Type", "0"} or group["Type"] != "If":
+            return None
+        test = group["0"]
+        if (isinstance(test, dict) and test.get("LogicType") == "EmbeddedField"
+                and test.get("Operator") == "EqualTo"
+                and isinstance(test.get("LeftOperand"), str) and isinstance(test.get("RightOperand"), str)):
+            return test["LeftOperand"], test["RightOperand"]
+        return None
+
+    target = equality(guard)
+    if not target:
+        return None
+    field, value = target
+    domain = domains.get(field)
+    if not domain or value not in domain or len(domain) < 2:
+        return None
+    names = {}
+    for name, condition in candidates:
+        pair = equality(condition)
+        if pair and pair[0] == field and pair[1] in domain and pair[1] != value:
+            names.setdefault(pair[1], name)
+    if names.keys() == domain - {value}:
+        return list(names.values())
+    return None
 
 
 def bind_timers(
@@ -1010,20 +1043,23 @@ def bind_timers(
                         if guard := raw.get("DisplayLogic"):
                             if not source_order or pages:
                                 raise ValueError("conditional timer on a reordered page")
-                            witness = next((
-                                items[0].question_name
+                            visible = [
+                                (items[0].question_name, raw_questions[member.question_id].get("DisplayLogic"))
                                 for member in members
                                 if (items := rows.get(member.question_id, (None, []))[1])
                                 and len(items) == 1 and not _is_background_question(items[0])
                                 and items[0].question_name not in in_page_conditions
                                 and not raw_questions[member.question_id].get("InPageDisplayLogic")
                                 and not raw_questions[member.question_id].get("SkipLogic")
-                                and _page_predicate(raw_questions[member.question_id].get("DisplayLogic"))
-                                == _page_predicate(guard)
-                            ), None)
-                            if not witness:
+                            ]
+                            witness = next((name for name, condition in visible
+                                            if _page_predicate(condition) == _page_predicate(guard)), None)
+                            if witness:
+                                witnesses[source.question_id] = {"when_served": witness}
+                            elif excluded := _control_witnesses(guard, visible, field_domains):
+                                witnesses[source.question_id] = {"when_none_served": excluded}
+                            else:
                                 raise ValueError("conditional timer has no matching member")
-                            witnesses[source.question_id] = witness
                         config = controls(raw, source)
                         candidates.append(PageTimer(**config, page={"group": "shared"}))
                     validate_page_bindings(candidates)
@@ -1073,7 +1109,7 @@ def bind_timers(
                     # the page is shown. Keep every item in the group binding.
                     anchors = page_anchors(members, rows, in_page_conditions)
                     if qid in witnesses:
-                        timer["when_served"] = witnesses[qid]
+                        timer.update(witnesses[qid])
                     may_skip = not standalone and check_page_visibility(
                         raw,
                         anchors,

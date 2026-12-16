@@ -331,7 +331,8 @@ def recipient_inputs(node, *, include_self_pipes=False):
     if (
         node.type != "embedded_data"
         or node.children
-        or node.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description"}
+        or node.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description", "Options"}
+        or node.raw.get("Options") not in (None, {}, {"VarTypes": "Yes"})
     ):
         return
     fields = node.raw.get("EmbeddedData")

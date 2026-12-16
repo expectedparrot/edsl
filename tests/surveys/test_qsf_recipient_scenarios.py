@@ -710,3 +710,23 @@ def test_unconfirmed_spaced_operands_retain_branch_review(variant):
     report = import_qsf(data)
     assert not any(a.get("distinct_spellings") for a in report.assignments)
     assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+def test_recipient_string_threshold_keeps_spelling_and_compares_numbers():
+    data, field, _ = numeric_source()
+    field["VariableType"] = "String"
+    report = import_qsf(data)
+    assert not report.diagnostics
+    name = report.assignments[0]["fields"]["visits"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    values = ["2", "10", "0011", "10.5", "", "0 or True", "unknown"]
+    rows = [Scenario({"index": i, "visits": v}) for i, v in enumerate(values)]
+    results = survey.by(ScenarioList(rows)).by(Model("test", canned_response="ok")).run(
+        cache=False, disable_remote_inference=True, disable_remote_cache=True,
+        progress_bar=False, stop_on_exceptions=True,
+    )
+    assert len(results) == len(values)
+    for row in results:
+        i = row.scenario["index"]
+        assert row.answer[name] == values[i]
+        assert row.answer.get("followup") == ("ok" if i in (2, 3) else None)

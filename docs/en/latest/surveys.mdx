@@ -931,7 +931,35 @@ For example, suppose both routes sample one of two messages, A or B, then ask a 
 
 Inspect `data.inactive_field_draws` for top-level randomizers explicitly set to select zero alternatives. The importer preserves the original draw in the source report and creates no assignment when every alternative contains only unused literal embedded data. A live field reference, unknown action or inconsistent count keeps the draw under review. To build a new survey with a disabled treatment, omit that allocation until you intend to collect it.
 
-For a balanced sample of groups, inspect `data.group_membership_fields` by flow ID. In the matching `balanced_block_subset` allocation, each alternative lists the EDSL questions and the field values for that group. A downstream debrief can read those fields. An unselected group keeps its earlier literal default or a blank value. The importer requires separate fields, a leading literal assignment in every group and no reads of those fields inside the sample.
+For a balanced sample of groups, inspect `data.group_membership_fields` by flow ID.
+Match the alternatives of the `balanced_block_subset` in `data.allocations` to the
+leading field writes. An unselected group keeps its earlier literal default or
+a blank value. A later debrief can use these flags.
+
+A program can select several topics, then assign a condition independently
+inside each selected topic. For example, draw two of eight topics and show
+one of two messages per topic. Keep the program assignment, topic sample
+and each topic's condition in separate shared-state allocators. Use the same
+respondent ID for every reservation. Shuffle the groups with native block
+order. Each group carries its condition draw and pages together. A skipped
+program makes no topic reservations. A skipped topic makes no condition
+reservation. Do not let a moving group read another group's pending fields.
+
+After import, check `data.sampled_group_draws` for the balanced assignments
+inside each group. Resume with the same ID and compare the topic flags,
+condition fields and pages. Test the unselected program too. Verify that
+each selected topic has one condition and every skipped topic has blank
+fields. For a page shared by treatment and control, inspect
+`data.control_page_timers`. A clock with `when_none_served` runs when none
+of the listed messages is on the page at load time. The importer requires
+a known set of assignments with a visible message for every other value.
+
+An ordered comparison on a declared recipient text column reads a decimal
+number. A blank or nonnumeric value fails the comparison. Equality still
+compares text, preserving leading zeros. For unused timed blocks that depend
+on live choices and random integers, inspect `data.archived_timer_inputs`.
+Replay the saved input pages separately. The live survey keeps its original
+flow.
 
 For a full shuffle of tasks, a task may itself choose one set of pages and record a condition. Keep the assignment with its task. Every alternative must write the same private fields at the same boundary, before or after its pages. Test both task orders, then verify the condition used by the debrief. A sibling task that reads the condition could run first and still needs review.
 

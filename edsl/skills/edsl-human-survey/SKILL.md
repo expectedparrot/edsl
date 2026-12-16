@@ -34,6 +34,13 @@ For an [unanswered slider](references/slider-starts.md), use `initial_position` 
 
 To measure a group visit only on a route that shows a hint, set `when_served="hint"` on the group timer. Use a skip rule based on an earlier page. Check the routes with and without the hint, including a blank answer. The question must be present when Coopr serves the page. A follow-up revealed by typing on that page cannot control a timer.
 
+To record a control visit on a page with treatment messages, set
+`when_none_served=["message_a", "message_b"]` on the control timer. Keep
+a question visible on every route. List only foreground members of the
+same fixed group whose visibility is settled before the page opens.
+Use one condition per timer. Check that the control visit is unrecorded
+when either message appears, including after going back.
+
 For a passive timer assigned to a random page slot, run `ep skills show edsl-surveys --reference references/shuffled-timer-slots.md`. Pair `slot_question` with its original group. Test each possible destination.
 
 To show several numerical inputs together with a running total, use group presentation with `format.type="numeric_row"`. Run `ep skills show edsl-surveys --reference references/numeric-rows.md` to shuffle the rows within a moving page. Check units and named answers in both row orders. The total is informational.

@@ -216,6 +216,8 @@ def import_qsf_command(
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
     Inspect data.shuffled_write_ins for text box labels on shuffled questions.
     For deleted empty Hot Spots and group rankings, inspect data.interaction_restoration.
+    Check data.control_page_timers for group clocks that run only when
+    none of the listed prompts is served. Check the control and each treatment.
     Check data.conditional_page_timers for clocks that run only when a
     specific group member is served. Rehearse both paths through the page.
     Review data.archived_timer_inputs before reusing an unused timed page.
@@ -273,6 +275,8 @@ def import_qsf_command(
     Match separate balanced samples in data.allocations by parent_flow_id.
     For sampled groups with field assignments, check data.group_membership_fields
     and the matching allocation's alternatives, question names and values.
+    For nested topic assignments, match data.sampled_group_draws by
+    flow ID to the shared-state allocation for each selected topic.
     Inspect data.excluded_question_placements for questions hidden by
     Advanced block randomization. Check always_hidden before assuming
     the same question cannot be shown elsewhere in the survey.
@@ -899,6 +903,12 @@ def import_qsf_command(
         }
         if conditional:
             summary[prefix + "conditional_page_timers"] = conditional
+        controls = {
+            row["timer"]["key"]: row["timer"]["when_none_served"]
+            for row in records if row.get("timer", {}).get("when_none_served")
+        }
+        if controls:
+            summary[prefix + "control_page_timers"] = controls
         defaults = {row["qid"]: row["visibility_default"] for row in records if "visibility_default" in row}
         if defaults:
             summary[prefix + "timer_visibility_defaults"] = defaults
@@ -1002,6 +1012,20 @@ def import_qsf_command(
     }
     if memberships:
         summary["group_membership_fields"] = memberships
+        by_question = {
+            p["question"]: p["flow_id"] for p in report.assignments
+            if p.get("question") and p.get("flow_id") and p.get("kind") == "balanced_allocation"
+        }
+        nested = {}
+        for allocation in summary["allocations"]:
+            if allocation.get("flow_id") not in memberships:
+                continue
+            for arm in allocation["alternatives"]:
+                local = [by_question[q] for q in arm["questions"] if q in by_question]
+                if local:
+                    nested.setdefault(allocation["flow_id"], {})[arm["flow_id"]] = local
+        if nested:
+            summary["sampled_group_draws"] = nested
     table_scales = []
     for bank, archived in ((report, False), (report.archived_questions, True)):
         if not bank or not bank.side_by_side:

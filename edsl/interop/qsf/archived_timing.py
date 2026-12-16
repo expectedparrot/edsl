@@ -5,7 +5,7 @@ from dataclasses import replace
 from ...surveys.qsf_parser import FlowNode
 from .logic import boolean_expression
 from .randomization import uses_source_order
-from .treatment import writer_counts
+from .treatment import random_integer_fields, writer_counts
 
 
 def _field_draw(root, controllers):
@@ -52,6 +52,75 @@ def _field_draw(root, controllers):
     return None
 
 
+def _active_context(compiler, standalone, needed, fields):
+    """Replay the referenced live inputs in a separate copy of the unused task."""
+    root = compiler.source.flow
+    parents = [b for b in compiler.source.blocks if any(e.question_id in needed for e in b.elements)]
+    if len(parents) != 1 or compiler.scripted or not compiler.literal_writes:
+        return None
+    parent, = parents
+    visits = [node for node in root.children if node.block_id == parent.id]
+    options = parent.raw.get("Options") or {}
+    if (len(visits) != 1 or not uses_source_order(parent) or options.get("Looping")
+            or options.get("LoopingOptions") or parent.raw.get("ReferencedBlockID")
+            or any(compiler.question_placements[k] != 1 for k in needed)):
+        return None
+    elements, ids, boundary = [], [], None
+    for element in parent.elements:
+        if element.kind == "page_break":
+            boundary = element
+        elif element.question_id in needed:
+            qid = element.question_id
+            raw = compiler.raw[qid]
+            if (
+                element.raw.keys() - {"Type", "QuestionID"} or raw.get("QuestionType") != "MC"
+                or compiler.questions[qid].type != "single_choice"
+                or any(raw.get(k) for k in ("SkipLogic", "InPageDisplayLogic", "DynamicChoices", "ChoiceDisplayLogic"))
+            ):
+                return None
+            if elements and boundary is not None:
+                elements.append(boundary)
+            boundary = None
+            elements.append(element)
+            ids.append(qid)
+    if len(ids) != len(needed):
+        return None
+    prior = replace(
+        parent, elements=elements,
+        raw={**parent.raw, "BlockElements": [e.raw for e in elements]},
+    )
+    draws, bindings = [], {}
+    for step in root.children:
+        if step is visits[0]:
+            break
+        if step.type != "embedded_data":
+            continue
+        selected = [item for item in step.raw.get("EmbeddedData", [])
+                    if isinstance(item, dict) and item.get("Field") in fields]
+        if not selected:
+            continue
+        projected = replace(
+            step, raw={**step.raw, "EmbeddedData": selected},
+            embedded_fields=[f for f in step.embedded_fields if f.name in fields],
+        )
+        parsed = random_integer_fields(projected, compiler.writers)
+        if not step.id or not parsed or parsed[1] or parsed[2] or any(
+            compiler.writer_spellings[key.casefold()] != 1 for key in parsed[0]
+        ):
+            return None
+        draws.append(projected)
+        bindings.update(dict.fromkeys(parsed[0], step.id))
+    if bindings.keys() != fields:
+        return None
+    source = replace(
+        standalone, blocks=[prior, *standalone.blocks],
+        questions=[*(compiler.questions[k] for k in ids), *standalone.questions],
+        flow=replace(standalone.flow, children=[*draws, visits[0], *standalone.flow.children]),
+    )
+    return source, dict(block_id=parent.id, question_ids=ids, live_flow_id=visits[0].id,
+                        integer_fields=bindings)
+
+
 def timer_context(compiler, standalone, locations, active):
     """Extract one required choice or one choice per arm, never an entire trash block."""
     block, = standalone.blocks
@@ -60,8 +129,13 @@ def timer_context(compiler, standalone, locations, active):
         return None
     local = {q.id for q in standalone.questions}
     needed = set()
+    fields = set()
 
     def reference(test):
+        if (test.get("LogicType") == "EmbeddedField" and test.get("Operator") == "EqualTo"
+                and isinstance(test.get("LeftOperand"), str)):
+            fields.add(test["LeftOperand"])
+            return "field"
         qid = test.get("QuestionID")
         if not isinstance(qid, str):
             return None
@@ -87,7 +161,11 @@ def timer_context(compiler, standalone, locations, active):
         logic = compiler.raw[qid].get("DisplayLogic")
         if logic and not boolean_expression(logic, reference):
             return None
-    if not needed or needed & (active | compiler.duplicate_qids):
+    if not needed or needed & compiler.duplicate_qids:
+        return None
+    if needed <= active and fields and not any(locations.get(k) for k in needed):
+        return _active_context(compiler, standalone, needed, fields)
+    if needed & active or fields:
         return None
     parents = set()
     for qid in needed:
