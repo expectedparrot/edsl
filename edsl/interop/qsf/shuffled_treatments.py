@@ -1,11 +1,82 @@
 """Independent balanced treatments inside a permutation of gated page groups."""
 
+from collections import Counter
 from dataclasses import dataclass, replace
 
 from .group_conditions import _has_jump
 from .randomization import block_arm_steps, distinct_draw_visits
-from .treatment import exclude_when, random_integer_fields, treatment_rows, writer_counts
+from .treatment import exclude_when, random_integer_fields, random_integer_service, treatment_rows, writer_counts
 from .treatment_prompts import treatment_prompts
+
+
+def grouped_integer_services(compiler, root):
+    """Recognize independent integer requests immediately before their own block.
+
+    Translate on execution copies only. A request stays inside its group,
+    so a respondent draws a value only when reaching that section.
+    """
+    if compiler.scripted:
+        return {}
+    ids, outputs = Counter(), Counter()
+    pending = [root]
+    while pending:
+        step = pending.pop()
+        pending.extend(step.children)
+        ids[step.id] += 1
+        if step.raw.get("Type") == "WebService":
+            mapping = step.raw.get("ResponseMap")
+            if not isinstance(mapping, list):
+                return {}
+            for item in mapping:
+                if isinstance(item, dict) and isinstance(item.get("value"), str):
+                    outputs[item["value"].casefold()] += 1
+    if not outputs:
+        return {}
+    for key, count in writer_counts(root).items():
+        outputs[key.casefold()] += count
+
+    def section(group):
+        if (group.type != "group" or len(group.children) != 2
+                or group.raw.keys() - {"Type", "FlowID", "Flow", "Description"}):
+            return None
+        service, page = group.children
+        fields = random_integer_service(service)
+        if (not fields or page.type not in ("block", "standard")
+                or any(not n.id or ids[n.id] != 1 for n in (group, service, page))
+                or compiler.block_placements[page.block_id] != 1
+                or not block_arm_steps(page, compiler.blocks, compiler.allocation_scope, nested=True)
+                or _has_jump(compiler, page)):
+            return None
+        key = fields["EmbeddedData"][0]["Field"]
+        if outputs[key.casefold()] != 1 or key.startswith("Q_"):
+            return None
+        return key, replace(group, children=[replace(service, type="embedded_data", raw=fields), page])
+
+    normalized = {}
+    for node in root.children:
+        shuffle = node.type == "randomizer"
+        if shuffle and (
+            not node.id or ids[node.id] != 1 or not compiler.plain_draw(node)
+            or node.randomizer.evenly is None or len(node.children) < 2
+            or node.randomizer.present != len(node.children)
+        ):
+            continue
+        groups = node.children if shuffle else [node]
+        plans = [section(g) for g in groups]
+        if not all(plans):
+            continue
+        keys = {key.casefold() for key, _ in plans}
+        if any(
+            (keys - {key.casefold()}) & {f.casefold() for f in compiler.arm_field_references(g)}
+            for key, g in plans
+        ):
+            continue
+        for group, (_, plan) in zip(groups, plans, strict=True):
+            service = group.children[0]
+            compiler.service_text[service.id] = service.raw.get("StringifyValues", True)
+            compiler.service_groups[service.id] = (group.id, node.id if shuffle else None)
+        normalized[id(node)] = replace(node, children=[g for _, g in plans]) if shuffle else plans[0][1]
+    return normalized
 
 
 @dataclass

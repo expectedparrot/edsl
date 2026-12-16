@@ -421,6 +421,23 @@ skips, and diagnostics. Without `--report`, it uses `OUTPUT.qsf-report.json`.
 Existing files are not replaced. With `--strict`, any review finding returns
 exit code 5 and saves only the report. Review the report before running a draft.
 
+### Random integer requests inside groups
+
+For an ordered group containing a Qualtrics `randomNumGen.php` request
+followed by its block, the importer uses a local `QuestionRandom` and
+`QuestionCompute`. These two questions travel with the block during a
+full shuffle. A standalone group retains its original position. No request
+is sent to the URL. Integer bounds are inclusive, and `StringifyValues`
+determines whether the stored value is a string or a number.
+
+Inspect `data.grouped_integers` and the report's `block_order` assignments.
+For each `group_flow_id`, the names in `draw` and `question` should begin
+the corresponding block under `shuffled_in`. A null `shuffled_in` denotes
+a stationary group. Test both endpoints and reload the same attempt.
+The importer leaves partial draws, repeated targets, jumps and groups
+that read a sibling's field for review. Other services need separate
+handling.
+
 ### First eligible displays and shuffled page timers
 
 A section shuffle can repeat the same optional resource under several

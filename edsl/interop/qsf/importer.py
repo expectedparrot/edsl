@@ -39,7 +39,7 @@ from .distinct_rounds import (
     compile_literal_rounds, compile_repeated_literals,
 )
 from .drill_down import deleted_drill_down_template, drill_down_question, drill_down_test
-from .shuffled_treatments import shuffled_treatments
+from .shuffled_treatments import grouped_integer_services, shuffled_treatments
 from .page_writes import PageWrites, emit_page_writes, page_writes
 from .first_display import first_display, prior_selection, shuffled_sources
 from .group_conditions import _has_jump, bind_positions, branch_draw_condition, group_condition, valid_sources
@@ -1207,6 +1207,10 @@ class _Compiler:
         self.scripted = bool(scripts)
         # Preserve the parsed document in the report, including the original URL.
         self.service_text = {}
+        self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
+        self.allocation_scope = allocation_scope
+        self.service_groups = {}
+        grouped_services = grouped_integer_services(self, parsed.flow)
         self.inactive_field_draws = []
         children = []
         for child in parsed.flow.children:
@@ -1224,7 +1228,7 @@ class _Compiler:
             if fields is not None:
                 self.service_text[child.id] = child.raw.get("StringifyValues", True)
                 child = replace(child, type="embedded_data", raw=fields)
-            children.append(child)
+            children.append(grouped_services.get(id(child), child))
         self.execution_flow = without_empty_draw_steps(
             replace(parsed.flow, children=children)
             if self.service_text or self.inactive_field_draws else parsed.flow
@@ -1253,11 +1257,9 @@ class _Compiler:
         self.carried_sliders = {}
         self.passage_fields = {}
         self.archived_video_urls = {}
-        self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
         self.layout_repairs = {}
         self.items = []
         self.attach_random_rows = attach_random_rows
-        self.allocation_scope = allocation_scope
         self.state_prefixes = {}
         self.page_allocators = {}
         self.allocation_gates = []
@@ -7327,6 +7329,9 @@ class _Compiler:
                     maximum=high,
                 )
             )
+            if node.id in self.service_groups:
+                group, order = self.service_groups[node.id]
+                self.assignments[-1].update(group_flow_id=group, shuffled_in=order)
             if guard:
                 self.rules.extend([(draw, guard), (name, guard)])
                 self.assignments[-1]["skip_if"] = guard
@@ -8624,6 +8629,11 @@ class _Compiler:
             if writes and not (guard and self.piped_text_fields.intersection(writer_counts(node))):
                 self.assignments.append(self.shuffled_writes(node, writes, guard))
                 return True
+            if (self.service_groups and self.literal_writes and not guard and node.children
+                    and all(child.type == "group" and child.children
+                            and self.service_groups.get(child.children[0].id) == (child.id, node.id)
+                            for child in node.children)):
+                return self.shuffle_flow_blocks(node, guard)
             if shuffled_treatments(self, node, guard):
                 return True
             if self.nested_treatments(node, guard, writers):

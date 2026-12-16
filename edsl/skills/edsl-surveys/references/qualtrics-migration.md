@@ -18,6 +18,14 @@ Check that only the intended messages require verification. Keep the
 survey and complete schema together. Test a missing token and a valid
 submission on the protected page before fielding.
 
+When each section needs its own random integer, put a `QuestionRandom`
+and the `QuestionCompute` that maps it to the desired range at the start
+of that section. Include both names in the same block order as its
+prompts. Test two different section orders and a resume. A later section
+must keep its own draw. For QSF imports, compare `data.grouped_integers`
+with the corresponding `block_order` assignment and check whether the
+source requested a text or numeric result.
+
 For display rules in shuffled blocks, inspect `data.rules` from
 `ep surveys show study.ep`. A name in `prior_answers` contributes its
 choice only if that block has already appeared. The importer supports
