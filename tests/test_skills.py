@@ -1329,11 +1329,15 @@ def test_card_sort_recipe_reopens_and_checks_both_routes(tmp_path):
     result = runner.invoke(app, command.split()[1:])
     assert result.exit_code == 0, result.output
     guide = json.loads(result.output)["data"]["files"][0]["content"]
-    build, rehearse, write_in = re.findall(r"```python\n(.*?)\n```", guide, re.S)
+    build, rehearse, write_in, matching = re.findall(r"```python\n(.*?)\n```", guide, re.S)
     with runner.isolated_filesystem(temp_dir=tmp_path):
-        for code in (build, rehearse, write_in):
+        for code in (build, rehearse, write_in, matching):
             Path("projects.py").write_text(code)
-            runpy.run_path("projects.py")
+            scope = runpy.run_path("projects.py")
+        model = scope["survey"]["colors"].create_response_model()
+        model(answer={"Cool": ["Blue"], "Warm": ["Red"]})
+        with pytest.raises(ValueError, match="Check each match"):
+            model(answer={"Cool": ["Red"], "Warm": ["Blue"]})
         result = runner.invoke(app, ["surveys", "show", "projects.ep"])
         assert result.exit_code == 0, result.output
         assert command in json.loads(result.output)["data"]["randomization_guides"]
