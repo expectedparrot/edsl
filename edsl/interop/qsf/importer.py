@@ -131,6 +131,7 @@ from .screening import screening_test
 from .inactive_quotas import inactive_quotas
 from .direct_quotas import DirectQuotaPlan, QuestionQuotaPlan, direct_quota_plan
 from .entry_quotas import EntryQuotaPlan, entry_quota_plan
+from .exit_draws import ExitDrawPlan
 from .rank_followups import preference_ranking
 from .rankings import RankColumns, shuffles_all_choices
 from .randomization import (
@@ -1552,7 +1553,10 @@ class _Compiler:
             self.inactive_quotas = inactive_quotas(self)
         self.quotas = direct_quota_plan(self, flow_quotas=flow_quotas, independent=independent)
         if self.quotas is None and not self.inactive_quotas:
-            self.quotas = QuotaPlan.prepare(self) if flow_quotas else entry_quota_plan(self)
+            if flow_quotas:
+                self.quotas = ExitDrawPlan.prepare(self) or QuotaPlan.prepare(self)
+            else:
+                self.quotas = entry_quota_plan(self)
         # A passive counter cannot end the interview itself. An explicit
         # no-count exit is still a stop even if its counter needs review.
         definitions = [
@@ -4629,7 +4633,7 @@ class _Compiler:
             review["response_summary"] = True
         if self.quotas and node is self.quotas.final:
             self.quotas.finish(self)
-        elif isinstance(self.quotas, EntryQuotaPlan):
+        elif isinstance(self.quotas, (EntryQuotaPlan, ExitDrawPlan)):
             self.quotas.at_exit(self, node, guard)
         if (
             not self.keep_terminal_marker and not summary and not flag and not marker_redirect and not marker_text and not review_redirect and not review_message
@@ -7032,6 +7036,9 @@ class _Compiler:
         while pending:
             node = selected_single_child(pending.pop())
             if node.type == "randomizer":
+                if isinstance(self.quotas, ExitDrawPlan) and id(node) in self.quotas.draws:
+                    pending.extend(node.children)
+                    continue
                 keys = self.complete_draw_fields(node, allow_field_pipes=True)
                 if not keys and self.plain_draw(node) and len(node.children) > 1:
                     # A complete literal shuffle can use the same field spelling
@@ -8639,6 +8646,8 @@ class _Compiler:
 
     def randomizer(self, node, guard, uncertain, writers, *, arm_guard=None):
         policy = node.randomizer
+        if not uncertain and isinstance(self.quotas, ExitDrawPlan) and id(node) in self.quotas.draws:
+            return self.quotas.emit(self, node, guard)
         if empty_flow_draw(node):
             return True
         if any(child.type == "end_survey" for child in node.children) and (

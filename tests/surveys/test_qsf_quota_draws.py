@@ -257,3 +257,124 @@ def test_terminal_overwrite_with_excluded_automatic_stops(fault):
         answers = run(survey, [(str(i), "", "")])[0].answer
         assert answers["finish"] == "ok"
         assert answers[plan["question"]] == "counted"
+
+
+def exit_draw(nested=False, limit=1):
+    data, arms = quota_draw(action="ForBranching", limits=(limit, limit))
+    root = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    draw = root["Flow"][1]
+    for branch in arms:
+        branch["Flow"].pop()
+    stops = [
+        dict(Type="EndSurvey", FlowID=f"FL_stop_{i}", EndingType="Default")
+        for i in range(4)
+    ]
+    if nested:
+        draw["Flow"] = [
+            randomizer([arms[i], *stops[i*2:i*2+2]], f"FL_inner_{i}", SubSet=1, EvenPresentation=True)
+            for i in range(2)
+        ]
+    else:
+        draw["Flow"] = [*arms, *stops[:2]]
+    return data, draw
+
+
+def test_duplicate_stops_keep_their_slots_and_quota_reads(tmp_path):
+    data, draw = exit_draw()
+    original = deepcopy(data)
+    report = import_qsf(data, allocation_scope=str(tmp_path))
+    assert data == original
+    assert not any(d.feature in ("Randomizer", "BranchLogic", "Quota") for d in report.diagnostics)
+    path = tmp_path / "stops.ep"
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    allocation, = [a for a in report.assignments if a.get("kind") == "balanced_allocation"]
+    assert [a["flow_id"] for a in allocation["alternatives"]] == [n["FlowID"] for n in draw["Flow"]]
+    available = {"0", "1", "2", "3"}
+    seen = set()
+    for i in range(5):
+        answers = run(survey, [(str(i), "", "")])[0].answer
+        assert set(answers[allocation["eligible_question"]]) == available
+        slot = answers[allocation["question"]]
+        assert slot in available
+        seen.add(slot)
+        ended = [e["flow_id"] for e in report.flow_endings if answers.get(e["question"]) == "end"]
+        if slot in ("0", "1"):
+            available.remove(slot)
+            assert not ended and answers["finish"] == "ok"
+        else:
+            assert ended == [draw["Flow"][int(slot)]["FlowID"]]
+            assert not answers.get("finish")
+        for j, plan in enumerate(report.quotas):
+            assert (answers.get(plan["question"]) == "counted") == (slot == str(j))
+    assert seen == {"0", "1", "2", "3"} and available == {"2", "3"}
+
+
+def test_nested_balanced_stops_reserve_only_reached_pool(tmp_path):
+    data, _ = exit_draw(nested=True, limit=0)
+    report = import_qsf(data, allocation_scope=str(tmp_path))
+    draws = {a["flow_id"]: a for a in report.assignments if a.get("kind") == "balanced_allocation"}
+    assert len(draws) == 3
+    survey = Survey.from_dict(report.survey.to_dict())
+    reached = set()
+    for i in range(4):
+        answers = run(survey, [(str(i), "", "")])[0].answer
+        slot = int(answers[draws["FL_order"]["question"]])
+        active = draws[f"FL_inner_{slot}"]
+        skipped = draws[f"FL_inner_{1-slot}"]
+        assert answers[active["eligible_question"]] == ["1", "2"]
+        assert not answers.get(skipped["question"])
+        assert not any(answers.get(q) for q in skipped["quota_reads"].values())
+        hit, = [e["flow_id"] for e in report.flow_endings if answers.get(e["question"]) == "end"]
+        assert hit == active["alternatives"][int(answers[active["question"]])]["flow_id"]
+        reached.add(hit)
+    assert len(reached) == 4
+
+
+def test_all_stops_excluded_still_use_the_eligible_draw(tmp_path):
+    data, draw = exit_draw(limit=0)
+    for stop in draw["Flow"][-2:]:
+        stop.update(EndingType="Advanced", Options={
+            "CountQuotas": "No", "SurveyTermination": "DefaultMessage",
+        })
+    report = import_qsf(data, allocation_scope=str(tmp_path))
+    allocation, = [a for a in report.assignments if a.get("kind") == "balanced_allocation"]
+    answers = run(report.survey, [("participant", "", "")])[0].answer
+    assert answers[allocation["eligible_question"]] == ["2", "3"]
+    assert not answers.get("finish")
+    assert len(report.quotas) == 2
+    for plan in report.quotas:
+        assert plan["excluded_endings"] == ["FL_stop_0", "FL_stop_1"]
+        assert not plan["exit_records"] and not answers.get(plan["question"])
+
+
+def test_countable_exit_before_a_write_uses_the_incoming_field(tmp_path):
+    data, draw = exit_draw(limit=0)
+    root = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    root["Flow"].insert(1, write("prior", store="0"))
+    draw["Flow"][-1].update(EndingType="Advanced", Options={
+        "CountQuotas": "No", "SurveyTermination": "DefaultMessage",
+    })
+    report = import_qsf(data, allocation_scope=str(tmp_path))
+    plan = report.quotas[0]
+    receipt, = plan["exit_records"]
+    assert receipt["flow_ids"] == ["FL_stop_0"]
+    for i in range(2):
+        answers = run(report.survey, [(str(i), "", "")])[0].answer
+        reached, = [e["flow_id"] for e in report.flow_endings if answers.get(e["question"]) == "end"]
+        assert (answers.get(receipt["question"]) == "counted") == (reached == "FL_stop_0")
+        assert not answers.get(plan["question"])
+
+
+@pytest.mark.parametrize("bad", ["duplicate", "no_scope", "unbound", "incomplete"])
+def test_exit_draw_rejects_uncertain_inventory(bad):
+    data, draw = exit_draw()
+    if bad == "duplicate":
+        draw["Flow"][-1]["FlowID"] = draw["Flow"][-2]["FlowID"]
+    elif bad == "unbound":
+        draw["Flow"][0]["BranchLogic"]["0"]["0"]["QuotaID"] = "QO_missing"
+    elif bad == "incomplete":
+        draw["Flow"][0]["Flow"][0]["EmbeddedData"][0]["Value"] = "${e://Field/unknown}"
+    report = import_qsf(data, allocation_scope=None if bad == "no_scope" else "study")
+    assert any(d.feature in ("Quota", "Randomizer", "BranchLogic") for d in report.diagnostics)
+    assert not report.survey._state_before_writes

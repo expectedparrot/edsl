@@ -245,6 +245,7 @@ class QuotaPlan:
     finished: bool = False
     action_type = "ForBranching"
     include_branch_counters = False
+    handles_early_exits = False
     terminal = None
 
     @classmethod
@@ -265,8 +266,8 @@ class QuotaPlan:
             )
         if not counters:
             return None
-        # Branch-only plans count at the final exit. Automatic exit plans
-        # also install writes before any reached, countable early ending.
+        # Plans without early writes must prove that each earlier exit
+        # either excludes counts or precedes any possible match.
         last = root.children[-1]
         final = last if last.type == "end_survey" else None
         excluded = set()
@@ -285,7 +286,7 @@ class QuotaPlan:
                 excluded.add(node.id)
             elif options.get("CountQuotas") not in (None, "", "Yes"):
                 return None
-            elif cls.action_type == "ForBranching":
+            elif cls.action_type == "ForBranching" and not cls.handles_early_exits:
                 nonmatching.add(node.id)
         if nonmatching and not _before_any_match(compiler, counters, nonmatching):
             return None

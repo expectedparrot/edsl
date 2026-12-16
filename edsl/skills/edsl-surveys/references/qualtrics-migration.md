@@ -604,6 +604,21 @@ alone. Also test a blank replacement, an unchanged code and a full group
 at each check. End the interview immediately on a full automatic quota
 and respect the exit's counting policy.
 
+A balanced pick-one draw can give several slots to the same outcome.
+For example, one eligible branch writes a group label and four separate
+slots end the survey. Keep all five slot IDs in the balanced allocator.
+Once the group quota fills, remove only its slot from the eligible list.
+When draws are nested, reserve an inner slot only on the selected path.
+
+After QSF import with `--allocation-scope`, inspect `data.allocations`.
+Compare `quota_reads`, the saved `eligible_question` answer and the chosen
+slot against each leaf draw’s `alternatives`. Match its `flow_id` to
+`data.completion_quotas[].exit_records[].flow_ids`. Those exits share one
+write per matching counter, using answers and fields available at the
+draw. An exit with `CountQuotas=No` keeps its slot but skips that write.
+Test an open group, a full group and an early exit. Check that an early
+exit skips the normal completion write even when both conditions match.
+
 For a cross quota used in a branch, inspect `data.completion_quotas`
 after `ep surveys import-qsf` with `--allocation-scope`. Each cell has
 its own shared counter. The `subquota_id` is the zero-based index in

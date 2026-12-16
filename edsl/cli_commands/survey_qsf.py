@@ -316,6 +316,10 @@ def import_qsf_command(
     Omitted fields retain their previous value or start blank.
     Inspect data.inactive_quotas for counters proven unreachable in a fresh study.
     Other members of the same group can appear in data.completion_quotas.
+    For balanced draws with repeated exits, check eligible_question and
+    quota_reads on each allocation. Match alternatives[].flow_id to
+    data.completion_quotas[].exit_records[].flow_ids. Those exits share
+    one counter write and retain separate slots in the draw.
     For cross quotas, match subquota_id (the exported index) to cell_id
     (the coordinate). Compare source_occurrences with the integer limit.
     For a block jump after a quota check, inspect data.deferred_jumps.
