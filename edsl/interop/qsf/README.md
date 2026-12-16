@@ -2264,6 +2264,20 @@ draws. Each child has a separate allocator, a `parent_flow_id` in
 fields. Run `ep skills show edsl-shared-state --reference references/independent-samples.md`
 to build and rehearse this design.
 
+A single Embedded Data element can assign the same routing field several
+times. For plain unconditional string assignments, one compute question
+per entry preserves the written order. Later branches read the last one.
+For example, setting `group` to `A` and then `B` inside the only child of
+a randomizer sends everyone to the B branch. To assign people to A or B
+at random, give the randomizer two children, each with one assignment.
+
+Inspect `data.sequential_writes` for the source flow ID, zero-based
+`entry_index`, `entry_count` and computed question names. Confirm the
+author intended successive writes, especially when this makes other
+allocations unreachable. The importer checks the other writers of that
+field as well. Scripts, ambiguous spellings and dynamic expressions
+prevent this inference.
+
 A full shuffle can also mix ordinary blocks and literal field writes
 when each field has a single writer and no sibling reads it. Each write
 moves with its own hidden block. If an enclosing branch skips the shuffle,

@@ -236,6 +236,8 @@ def import_qsf_command(
     data.response_quality_options for signals inferred from survey settings.
     For shuffled field assignments, check data.field_shuffles for the order
     question and the fields each child writes.
+    Check data.sequential_writes when one element assigns the same field
+    repeatedly. Each entry has its own compute question in source order.
     For a field moving alongside pages, inspect data.shuffled_literal_writes.
     Check data.shuffled_checks for conditional writes that move with a page.
     For conditional writes between pages of a pick-one group, inspect
@@ -673,6 +675,9 @@ def import_qsf_command(
         "arm_writes": [
             a for a in report.assignments
             if a.get("kind") == "conditional_literal_write" and "arm_flow_id" in a
+        ],
+        "sequential_writes": [
+            a for a in report.assignments if a.get("kind") == "literal_write" and "entry_count" in a
         ],
         "shuffled_literal_writes": [
             a for a in report.assignments if a.get("kind") == "shuffled_literal_write"
@@ -1315,6 +1320,7 @@ def import_qsf_command(
         "quotas": report.quotas,
         "choice_layouts": report.choice_layouts,
         "repeated_choice_ids": report.repeated_choice_ids,
+        "sequential_writes": summary["sequential_writes"],
         "renumbered_radios": summary["renumbered_radios"],
         "empty_branches": summary["empty_branches"],
         "browser_metadata": report.browser_metadata,

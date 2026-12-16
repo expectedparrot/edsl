@@ -51,7 +51,7 @@ def test_last_ordered_value_wins_after_reload(tmp_path):
     assert not rule.evaluate({**answers, "code.answer": "NEW"})
 
 
-@pytest.mark.parametrize("case", ["formula", "duplicate", "metadata", "draw", "opaque"])
+@pytest.mark.parametrize("case", ["formula", "mixed_types", "metadata", "draw", "opaque"])
 def test_cannot_assume_a_value_survives_an_unknown_write(case):
     data = source()
     flow = data["SurveyElements"][-1]["Payload"]["Flow"]
@@ -60,8 +60,8 @@ def test_cannot_assume_a_value_survives_an_unknown_write(case):
     field = later["EmbeddedData"][0]
     if case == "formula":
         field["Value"] = "$e{unknown}"
-    elif case == "duplicate":
-        later["EmbeddedData"].append(dict(field))
+    elif case == "mixed_types":
+        later["EmbeddedData"].append(dict(field, VariableType="Scale"))
     elif case == "metadata":
         field["Operation"] = "Increment"
     elif case == "opaque":

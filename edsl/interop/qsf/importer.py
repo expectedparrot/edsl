@@ -6655,8 +6655,43 @@ class _Compiler:
         self.assignments[-1].update(kind=kind, field_inputs=inputs)
         return True
 
+    def sequential_literals(self, node):
+        """Read repeated assignments to one routing field within a single element."""
+        entries = node.raw.get("EmbeddedData")
+        if (
+            node.type != "embedded_data" or not isinstance(entries, list) or len(entries) < 2
+            or not all(isinstance(entry, dict) for entry in entries)
+            or not self.supports_positioned_literal(node)
+        ):
+            return None
+        key = entries[0].get("Field")
+        if not isinstance(key, str) or key.casefold().startswith("q_"):
+            return None
+        rows = []
+        for entry in entries:
+            if entry.get("Field") != key or entry.get("Type") != "Custom":
+                return None
+            step = replace(node, raw=dict(node.raw, EmbeddedData=[entry]))
+            values = initial_literals(step)
+            if not values or not values[key]:
+                return None
+            rows.append((step, values))
+        return key, rows
+
     def bind_routing_literals(self, node):
         """Keep a declaration atomic, including copies of earlier free-text answers."""
+        sequence = self.sequential_literals(node)
+        if sequence and sequence[0] in self.ordered_literals:
+            key, rows = sequence
+            for index, (step, row) in enumerate(rows):
+                self.bind_positioned_literals(step, row)
+                self.assignments[-1].update(entry_index=index, entry_count=len(rows))
+            self.report(
+                node.id, "EmbeddedData",
+                f"{key!r} is assigned {len(rows)} times within one element. "
+                "Later rules read the last value. Confirm that the entries are sequential.",
+            )
+            return True
         values = initial_literals(node, branch=True)
         if (
             not values or not self.supports_positioned_literal(node)
@@ -6688,6 +6723,11 @@ class _Compiler:
         counts = Counter()
         siblings = set()
         for child in children:
+            sequence = self.sequential_literals(child)
+            if sequence:
+                key, rows = sequence
+                counts[key] += len(rows)
+                continue
             # A root declaration can initialize both a branch default and
             # a flag that is later overwritten unconditionally. Keep the
             # declaration atomic. Require every later flag write to be a

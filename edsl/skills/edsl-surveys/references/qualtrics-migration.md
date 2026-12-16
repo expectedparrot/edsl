@@ -101,6 +101,22 @@ choice questions, inspect `data.input_templates` and call
 `edsl.interop.qsf` with the supplied IDs and labels. Review required status
 and the restored prompt separately before adding it to a new survey.
 
+### Read successive values of one field
+
+Inspect `data.sequential_writes` after `ep surveys import-qsf`. Group by
+`flow_id` and read each `entry_index` starting at zero. A single flow
+element that writes the same field repeatedly leaves its last value for
+the next branch. A randomizer with only that one element still runs all
+its entries together. Verify the final text and the allocation counts
+after resuming an attempt. Check with the author if earlier entries look
+like intended treatment arms.
+
+When building from a brief, give each assignment its own
+`QuestionCompute` name, such as `initial_label` and `revised_label`.
+Read the latest available name at each decision. If the brief calls for
+a balanced choice among labels, use a balanced allocator and put the
+alternatives in separate arms.
+
 ### Read a field before and after a draw
 
 A respondent can arrive with a value for `arm` and later receive a random
