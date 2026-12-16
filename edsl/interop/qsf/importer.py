@@ -98,7 +98,7 @@ from .choices import (
 )
 from .quotas import QuotaPlan
 from .inactive_quotas import inactive_quotas
-from .direct_quotas import DirectQuotaPlan, direct_quota_plan
+from .direct_quotas import DirectQuotaPlan, QuestionQuotaPlan, direct_quota_plan
 from .entry_quotas import EntryQuotaPlan, entry_quota_plan
 from .rankings import RankColumns, shuffles_all_choices
 from .randomization import (
@@ -9007,6 +9007,10 @@ class _Compiler:
                     for e in block.elements)
         ):
             standalone = standalone_timer_pages(block, self.raw, per_page)
+        quota_pages = {}
+        if isinstance(self.quotas, QuestionQuotaPlan) and fixed_within_block and row_block is None:
+            quota_pages = self.quotas.page_targets(self, node, block, per_page)
+        quota_guards = {}
         for page_number, element in source_page_elements(block, self.raw, per_page):
             qid = element.question_id
             if page_number != current_page:
@@ -9019,6 +9023,9 @@ class _Compiler:
                 page_text_answers.clear()
                 local_prior_pipes.update(local_page_pipes)
                 local_page_pipes.clear()
+            if page_number in quota_pages:
+                quota_guards = self.quotas.visibility_reads(self, quota_pages.pop(page_number), guard)
+                page_start = len(self.items)
             if element.kind != "question":
                 source_reachable = False
                 track_arm = False
@@ -9094,6 +9101,8 @@ class _Compiler:
                             flow_id=node.id, display_qid=qid, qid=source, choice_id=cid,
                         ))
             current_guard = exclude_when(guard, f"not ({show})") if show else guard
+            if qid in quota_guards:
+                current_guard = exclude_when(current_guard, quota_guards[qid])
             # A submitted follow-up starts its own page. Keep its adjacent
             # reactive descendants there so edits are visible before Next.
             extends_followup = (

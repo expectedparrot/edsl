@@ -89,6 +89,22 @@ For a Qualtrics import, compare `checks[].flow_id` for explicit reads with
 `exit_records` on **each** counter when an early exit counts. The source
 dashboard flag never grants access to the new study.
 
+## Hide a question at a completion limit
+
+To stop showing an invitation after enough people agree, add a
+`completion_quota` read before the invitation page. Apply a skip rule to the
+invitation when the read returns `met`. Check the submitted acceptance choice
+and record once per respondent at qualifying exits. Include a normal follow-up
+on the same page and verify it remains visible after the invitation disappears.
+
+After QSF import, inspect `data.completion_quotas`. Match the page read
+(`before_qid`) to `hidden_qid` and the source predicate to `counted_qid`.
+If a different message supplies the count, hiding the invitation does not
+cancel that message's contribution. When a draw also uses this quota, balance
+only the eligible alternatives and test an empty pool. Keep the same study
+scope and state storage for the whole rehearsal. Try a decline, an acceptance
+and a third attempt with the limit set to one.
+
 ## Close admission and track several segments
 
 When a brief says to close after 100 completions and report East and West

@@ -22,6 +22,7 @@ def _definitions(elements, action_type, *, include_branch_counters=False):
         "EndCurrentSurvey": {"EndSurveyOptions", "OverQuotaAction"},
         "ForBranching": {"EndSurveyOptions", "OverQuotaAction"},
         "DontDisplaySurvey": {"EndSurveyOptions", "OverQuotaAction", "ActionElement"},
+        "DontDisplayQuestion": {"EndSurveyOptions", "OverQuotaAction", "ActionElement"},
     }.get(action_type, set())
     for element in elements:
         kind = element.get("Element")
@@ -74,6 +75,22 @@ def _definitions(elements, action_type, *, include_branch_counters=False):
         ):
             return None
         action = data.get("ActionInfo")
+        if action_name == "DontDisplayQuestion":
+            target = data.get("ActionElement")
+            if (
+                not isinstance(target, str) or not target
+                or data.get("OverQuotaAction") not in (None, "Record")
+                or not isinstance(data.get("EndSurveyOptions", {}), dict)
+                or not isinstance(action, dict) or not isinstance(action.get("0"), dict)
+            ):
+                return None
+            info = action["0"].get("0")
+            if not isinstance(info, dict) or info.get("HideQuestion") != target:
+                return None
+            info = {k: v for k, v in info.items() if k != "HideQuestion"}
+            action = {**action, "0": {**action["0"], "0": info}}
+        elif action_type == "DontDisplayQuestion" and "ActionElement" in data:
+            return None
         if action_name == "DontDisplaySurvey" and action:
             if not isinstance(action, dict) or not isinstance(action.get("0"), dict):
                 return None

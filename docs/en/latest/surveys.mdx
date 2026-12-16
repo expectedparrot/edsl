@@ -1119,6 +1119,17 @@ Numeric source rows sort by number. Named rows keep their authored order before 
 
 For a supported Qualtrics completion quota, supply `allocation_scope` on import and inspect `report.quotas` and the diagnostics. Reuse the saved survey, scope and storage across respondents. The counter starts at zero. An early branch checks the count, and an eligible completion increments it once per respondent. Two people can pass the last check before either finishes. If a study must reserve a place before the main questions, use [admission quotas](/en/latest/shared-state/survey-quotas). An abandoned reservation still occupies a place.
 
+For a `DontDisplayQuestion` quota, read the count immediately before the target page.
+If the limit has been reached, skip just that question. For example, stop showing
+a follow-up invitation after 100 people have accepted it and completed the survey.
+Declining the invitation leaves the count unchanged. Other questions on that page
+remain available. This check does not reserve a place.
+
+Check `hidden_qid` and `counted_qid` in `data.completion_quotas`. A message
+can drive the count for a different question. If the same counter filters a
+balanced draw, EDSL checks it again at the target page. Rehearse both an open
+and a full pool, including the case where the draw has no eligible alternatives.
+
 For an automatic `EndCurrentSurvey` quota, the QSF can define an exit
 without an explicit Survey Flow branch. For example, after the first page
 asks which store someone visited, check whether that store has enough

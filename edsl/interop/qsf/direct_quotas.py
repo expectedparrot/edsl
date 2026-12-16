@@ -6,11 +6,11 @@ from types import SimpleNamespace
 
 from ...questions import QuestionCompute
 from .inactive_quotas import unplaced_counters
-from .logic import boolean_expression
+from .logic import boolean_expression, question_exposure
 from .questions import make_name
 from .quotas import QuotaPlan, _endings
 from .randomization import uses_source_order
-from .skips import entry_comparison, skip_predicate, skip_statements
+from .skips import entry_comparison, skip_predicate, skip_statements, source_page_elements
 from .treatment import initial_literals, recipient_inputs
 
 
@@ -42,6 +42,15 @@ def direct_quota_plan(compiler, *, flow_quotas=False, independent=False):
     ]
     if compiler.inactive_quotas:
         return None
+    if any(
+        e.get("Element") == "QO" and isinstance(e.get("Payload"), dict)
+        and e["Payload"].get("QuotaAction") == "DontDisplayQuestion"
+        for e in compiler.source.metadata["qsf_misc_elements"]
+    ):
+        plan = QuestionQuotaPlan.prepare(compiler)
+        if not plan:
+            compiler.report(compiler.source.id, "Quota", "unresolved question visibility quota")
+        return plan
     if not actions:
         # A CountQuotas=No screen is also meaningful for passive counters.
         # They can record completions but must never stop an interview.
@@ -212,7 +221,7 @@ class DirectQuotaPlan(QuotaPlan):
         return points
 
     def _allocation_points(self, compiler, positions):
-        """A quota-filtered pick can establish a field before or after its pages.
+        """A standalone or quota-filtered pick can establish a field at its draw.
 
         Require all writes to come from one draw or from disjoint paths
         through an earlier pick. Never check a later copy of the field at
@@ -221,7 +230,13 @@ class DirectQuotaPlan(QuotaPlan):
         draws = {
             a["flow_id"]: a
             for a in compiler.assignments
-            if a.get("quota_reads") and a.get("fields")
+            if a.get("fields") and (
+                a.get("quota_reads") or (
+                    a.get("kind") == "balanced_allocation"
+                    and not a.get("eligibility") and a.get("alternatives")
+                    and len(a["fields"]) == 1
+                )
+            )
         }
         if not draws:
             return {}
@@ -855,7 +870,7 @@ class DirectQuotaPlan(QuotaPlan):
         automatic = {
             key: data
             for key, data in self.definitions.items()
-            if data["QuotaAction"] == self.action_type
+            if data["QuotaAction"] == "EndCurrentSurvey"
         }
         moving = {}
         self.choice_stages = {}
@@ -1037,3 +1052,89 @@ class DirectQuotaPlan(QuotaPlan):
                 self.audit[key]["exit_records"].append(
                     dict(flow_id=exit_id, question=name)
                 )
+
+
+class QuestionQuotaPlan(DirectQuotaPlan):
+    """Read visibility on page entry, then count matching completions normally."""
+
+    action_type = "DontDisplayQuestion"
+
+    @classmethod
+    def prepare(cls, compiler):
+        plan = super().prepare(compiler)
+        if not plan:
+            return None
+        plan.targets = {}
+        # Visibility reads must stay immediately before the target page.
+        # A moving block or a jump into a later page could bypass a read.
+        plan.fixed_visits = set()
+        pending = [compiler.execution_flow]
+        while pending:
+            node = pending.pop()
+            if node.type in ("root", "branch", "group"):
+                pending.extend(node.children)
+            elif node.type in ("block", "standard"):
+                plan.fixed_visits.add(node.id)
+        for key, data in plan.definitions.items():
+            if data["QuotaAction"] != cls.action_type:
+                continue
+            target = data["ActionElement"]
+            test = boolean_expression(data["Logic"], lambda t: t, lambda *_: None)
+            if (
+                target in plan.targets or target in compiler.duplicate_qids
+                or compiler.question_placements[target] != 1
+                or compiler.raw.get(target, {}).get("QuestionType") not in ("DB", "MC")
+                or not isinstance(test, dict) or not isinstance(test.get("QuestionID"), str)
+                or test.get("LogicType") != "Question"
+                or test.get("Operator") not in ("Displayed", "Selected")
+                or compiler.raw.get(target, {}).get("InPageDisplayLogic")
+            ):
+                return None
+            plan.targets[target] = key
+        return plan
+
+    def page_targets(self, compiler, node, block, per_page):
+        targets = defaultdict(list)
+        if (
+            node.id not in self.fixed_visits
+            or any(skip_statements(element) for element in block.elements)
+        ):
+            return targets
+        for page, element in source_page_elements(block, compiler.raw, per_page):
+            if element.question_id in self.targets:
+                targets[page].append(element.question_id)
+        return targets
+
+    def visibility_reads(self, compiler, targets, guard):
+        guards = {}
+        for qid in targets:
+            key = self.targets[qid]
+            name = make_name("qsf_quota_visibility", key, compiler.names)
+            self._gate(compiler, key, name, guard, record=False)
+            self.audit[key]["checks"].append(dict(question=name, before_qid=qid))
+            guards[qid] = "{{ " + name + ".answer if " + name + " else None }} != 'open'"
+        return guards
+
+    def _checkpoint(self, compiler, data, pages, field_points, submitted):
+        if data["QuotaAction"] != self.action_type:
+            return super()._checkpoint(compiler, data, pages, field_points, submitted)
+        target = data["ActionElement"]
+        plan = self.audit[data["ID"]]
+        if not any(c.get("before_qid") == target for c in plan["checks"]):
+            return None
+        test = boolean_expression(data["Logic"], lambda t: t, lambda *_: None)
+        if test.get("Operator") == "Displayed" and not question_exposure(test, compiler.questions):
+            return None
+        if target not in submitted:
+            return None
+        # A different stimulus may drive the count. Keep its original
+        # condition and checkpoint even when this target is hidden.
+        plan.update(hidden_qid=target, counted_qid=test["QuestionID"])
+        if test["QuestionID"] != target or target in pages:
+            return super()._checkpoint(compiler, data, pages, field_points, submitted)
+        # A selected answer in a conditional block is also conclusive at
+        # block exit. A bypassed block has no submitted selection.
+        if test["Operator"] == "Selected":
+            expr = compiler.condition_test(test, flow_branch=True)
+            if expr:
+                return submitted[target], expr

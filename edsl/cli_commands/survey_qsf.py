@@ -189,6 +189,8 @@ def import_qsf_command(
     Omitted fields retain their previous value or start blank.
     Inspect data.inactive_quotas for counters proven unreachable in a fresh study.
     Other members of the same group can appear in data.completion_quotas.
+    A question quota reads before_qid at page entry. Check hidden_qid
+    against counted_qid because a different question may drive the count.
     Confirm exits in data.completion_messages_to_review before publishing.
     For discarded attempts, a marker-specific message lasts only for the current browser visit.
     Check data.service_inputs for branch and prompt values from a trusted provider.
@@ -756,7 +758,7 @@ def import_qsf_command(
         summary["completion_quotas"] = [
             {key: plan[key] for key in (
                 "quota_id", "action", "machine", "limit", "initial_count", "checks",
-                "source_public_dashboard", "contact_inputs",
+                "source_public_dashboard", "contact_inputs", "hidden_qid", "counted_qid",
                 "nonmatching_endings", "record_only", "review_redirect",
                 "exit_records", "moving_check", "exit_question", "question", "excluded_endings",
             ) if key in plan}

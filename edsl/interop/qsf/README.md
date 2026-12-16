@@ -408,6 +408,22 @@ and an enabled quota exit records the response before stopping. Match
 `checks[].exit_question` with `exit_records[].exit_question` when multiple
 visits share one quota ID. Moving or ambiguous visits need review.
 
+For `DontDisplayQuestion`, match `ActionElement` to `ActionInfo.HideQuestion`.
+An independent counter in a `PlaceInAll` group can hide a fixed, unique message
+or multiple-choice item. The importer preserves any existing display condition.
+It reads the counter immediately before the page, evaluates a single supported
+`Displayed` or `Selected` test after submission, and records a match at each
+eligible exit. When the source question and target differ, keep both IDs.
+A quota branch, an eligible-arm filter and a page can read the same machine
+at different points in the interview. Check `checks[].before_qid` on the page
+read and `checks[].after` on the match. An explicit zero limit starts full.
+
+A group can also track a value from a single-field balanced assignment.
+Only use a field that has a unique write location and a literal value for
+each arm. A missing allocation scope, conflicting target IDs, multiple
+limits on the same question, dependent group membership or a moving target
+needs review before the group can record completions.
+
 For `EndCurrentSurvey` without a quota branch, a supported question condition
 triggers a check after its last required page. For example, if an East
 shopper selects delivery, read the East delivery counter before showing the
