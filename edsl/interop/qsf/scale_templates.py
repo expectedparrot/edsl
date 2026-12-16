@@ -130,7 +130,7 @@ def _restore_question(template, bindings, axis):
     return _import_restored(payload)
 
 
-def _import_restored(payload):
+def _import_restored(payload, *, graphics=None):
     """Build an independent one-question block without changing the live survey."""
     from .importer import import_qsf
 
@@ -148,7 +148,7 @@ def _import_restored(payload):
                 "Type": "Root", "Flow": [{"Type": "Block", "ID": block["ID"]}],
             }},
         ],
-    })
+    }, graphics=graphics)
 
 
 def _restore(template, bindings, *, columns):

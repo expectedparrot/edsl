@@ -155,6 +155,7 @@ def import_qsf_command(
     Verify data.recovered_form_references against the listed prompts and choices.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
     Inspect data.shuffled_write_ins for text box labels on shuffled questions.
+    For deleted empty Hot Spots and group rankings, inspect data.interaction_restoration.
     Review data.archived_timer_inputs before reusing an unused timed page.
     Check data.archived_editor_passages for deleted drafts with blank prompts.
     For deleted and added choices, compare retired_ids and remaining_pool_ids
@@ -1100,6 +1101,14 @@ def import_qsf_command(
     }
     if report.archived_questions is not None:
         archive = report.archived_questions
+        if archive.interaction_templates:
+            summary["interaction_restoration"] = {
+                qid: "restore_hot_spot" if template["QuestionType"] == "HotSpot" else "restore_group_rank"
+                for qid, template in archive.interaction_templates.items()
+            }
+            summary["interaction_restoration_guide"] = (
+                "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
+            )
         if archive.input_templates:
             summary["input_templates"] = sorted(archive.input_templates)
         if archive.drill_down_templates:
@@ -1127,6 +1136,7 @@ def import_qsf_command(
             "unplaced_timer_templates": archive.unplaced_timer_templates,
             "metadata_templates": archive.metadata_templates,
             "scale_templates": archive.scale_templates,
+            "interaction_templates": archive.interaction_templates,
             "input_templates": archive.input_templates,
             "drill_down_templates": archive.drill_down_templates,
             **{

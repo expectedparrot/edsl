@@ -3,6 +3,7 @@
 from .browser_metadata import bind_metadata_to_page
 from .drill_down import restore_drill_down
 from .importer import QSFDiagnostic, QSFImportResult, QSFImportWarning, import_qsf
+from .interaction_templates import restore_group_rank, restore_hot_spot
 from .input_templates import restore_input_rows
 from .scale_templates import restore_scale_columns, restore_scale_rows
 from .timing import bind_timer_to_group, restore_timer_page
@@ -11,6 +12,8 @@ __all__ = [
     "import_qsf",
     "bind_timer_to_group",
     "restore_timer_page",
+    "restore_group_rank",
+    "restore_hot_spot",
     "restore_input_rows",
     "restore_drill_down",
     "restore_scale_columns",

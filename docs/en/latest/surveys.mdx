@@ -156,6 +156,17 @@ earlier on that path even if the score stays blank on other paths.
 For map-based scores, check `data.inactive_regions` and run
 `ep skills show edsl-surveys --reference references/image-regions.md`.
 
+### Reuse deleted groups or rating regions
+
+A deleted group ranking may still contain its group names after the items
+are gone. A deleted Hot Spot can retain a rating scale without any polygons.
+For eligible empty definitions, the QSF report keeps the original template
+under `archived_questions.interaction_templates`. Use `restore_group_rank`
+with item IDs and labels, or `restore_hot_spot` with the graphic, its size
+and labeled polygons. Both return separate surveys. Check
+`data.interaction_restoration` for the helper name and run
+`ep skills show edsl-surveys --reference references/qualtrics-migration.md`.
+
 ### Reuse a deleted scale
 
 When a deleted slider or single-answer Likert grid has no rows left, look in

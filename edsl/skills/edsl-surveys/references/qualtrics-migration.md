@@ -16,6 +16,17 @@ final attempt. For image-only radio choices, supply original graphics,
 match `data.choice_keys` to the submitted key and check the following
 prompt shows only that attempt’s pictures, in order. Also test a blank.
 
+For a deleted Hot Spot or group ranking, inspect
+`data.interaction_restoration` after `--include-archived-questions`.
+Use the named helper from `edsl.interop.qsf` with a definition from
+`report.archived_questions.interaction_templates`. Pass an ordered item
+ID to label mapping to `restore_group_rank`. For `restore_hot_spot`, pass
+`graphic_id`, an image FileStore as `image`, coordinate `width` and `height`,
+and `regions` mapping each ID to a pair of label and pixel vertices.
+Keep the returned ScenarioList with the rating question. Rehearse both
+group orders or rate different regions independently. Reconstruct historical
+targets only from supplied records. Keep these examples out of the live survey.
+
 For a brief that reuses an old scale, run `ep surveys import-qsf` with
 `--include-archived-questions`. A deleted horizontal slider or Likert grid
 with no rows can appear in `archived_questions.scale_templates` in the JSON

@@ -3329,6 +3329,41 @@ field or one multiple-choice question. Inspect the original wording and
 styling before launch. Form fields repeat the stem in plain text. The
 original HTML remains available in the template.
 
+### Supply missing targets for a deleted interaction
+
+With `--include-archived-questions`, inspect `data.interaction_restoration`
+and the original definitions in `archived_questions.interaction_templates`.
+A deleted Like/Dislike Hot Spot can retain the rating scale but lack an
+image and regions. A deleted Pick, Group and Rank question can retain its
+groups but have no items. These templates require one unambiguous Trash
+placement, explicit empty choices and no active validation. Other placements,
+partial definitions, dynamic content and scripts require review.
+
+To reuse an eligible template, supply the inputs from the study records.
+For a new study the following examples use illustrative IDs, labels and
+coordinates. Match the raster dimensions to the coordinate system.
+
+```python
+from edsl import FileStore
+from edsl.interop.qsf import restore_group_rank, restore_hot_spot
+
+bank = report.archived_questions.interaction_templates
+ranking = restore_group_rank(bank["QID7"], {"8": "Train", "3": "Bus"})
+rating = restore_hot_spot(
+    bank["QID9"], graphic_id="IM_station", image=FileStore("station.png"),
+    width=200, height=100,
+    regions={
+        "9": ("Entry", [(10, 10), (60, 10), (60, 50), (10, 50)]),
+        "4": ("Exit", [(100, 10), (150, 10), (150, 50), (100, 50)]),
+    },
+)
+```
+
+Each helper returns a separate import result. Inspect `ranking.group_ranks`
+for group and rank export codes. Retain `rating.scenario_list` with the
+rating survey and its Humanize schema. Check the image and region positions
+in Coopr. The live import and archived source remain unchanged.
+
 ### Reuse the scale from a deleted question
 
 Qualtrics can leave a stem, scale and start positions in Trash after every

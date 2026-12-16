@@ -61,6 +61,7 @@ from .logic import (
 )
 from .archived_timing import timer_context
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template, user_agent_comparison
+from .interaction_templates import deleted_interaction_template
 from .input_templates import deleted_input_template
 from .scale_templates import deleted_scale_template
 from .timing import (
@@ -537,6 +538,7 @@ class QSFArchivedQuestions:
     unplaced_timer_templates: dict[str, dict] = field(default_factory=dict)
     metadata_templates: dict[str, dict] = field(default_factory=dict)
     scale_templates: dict[str, dict] = field(default_factory=dict)
+    interaction_templates: dict[str, dict] = field(default_factory=dict)
     input_templates: dict[str, dict] = field(default_factory=dict)
     drill_down_templates: dict[str, dict] = field(default_factory=dict)
     metadata_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
@@ -1977,6 +1979,7 @@ class _Compiler:
         carry_forward_blocks = {}
         metadata_templates = {}
         scale_templates = {}
+        interaction_templates = {}
         input_templates = {}
         drill_down_templates = {}
         for qid, question in self.questions.items():
@@ -2021,6 +2024,15 @@ class _Compiler:
             ):
                 drill_down_templates[qid] = template
                 self.report(qid, kind, "Deleted drill-down has no tree. Supply answer IDs and paths with restore_drill_down.")
+                items = []
+            elif (
+                kind in ("HotSpot", "PGR") and qid not in self.duplicate_qids
+                and qid in discarded and len(locations[qid]) == 1
+                and (template := deleted_interaction_template(raw, discarded[qid]))
+            ):
+                interaction_templates[qid] = template
+                helper = "restore_hot_spot" if kind == "HotSpot" else "restore_group_rank"
+                self.report(qid, kind, f"Deleted question has no targets. Supply the original inputs to {helper}.")
                 items = []
             elif (
                 kind in ("MC", "TE") and qid not in self.duplicate_qids
@@ -2184,6 +2196,7 @@ class _Compiler:
             unplaced_timer_templates=unplaced_templates,
             metadata_templates=metadata_templates,
             scale_templates=scale_templates,
+            interaction_templates=interaction_templates,
             input_templates=input_templates,
             drill_down_templates=drill_down_templates,
             metadata_blocks=metadata_blocks,
