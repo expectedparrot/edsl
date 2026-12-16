@@ -250,6 +250,64 @@ A response has the form `{"answer": {"Monday": ["Exercise", "Reading"],
 "Tuesday": [], "Wednesday": ["Cooking"]}}`. Rows are required and selections
 must be declared options unless `permissive=True`.
 
+### QuestionSideBySide
+
+Use a side by side table when each column asks something different about the same
+rows. When every column is an option on one shared scale, use `QuestionMatrix`.
+
+```python
+from edsl import QuestionSideBySide
+
+q = QuestionSideBySide(
+    question_name="activities",
+    question_text="Tell us about each activity.",
+    question_items=["Walking", "Cycling"],
+    question_columns=[
+        {
+            "key": "frequency",
+            "label": "How often?",
+            "kind": "radio",
+            "options": ["Daily", "Weekly"],
+            "required": True,
+        },
+        {
+            "key": "reasons",
+            "label": "Why?",
+            "kind": "checkbox",
+            "options": ["Health", "Fun"],
+        },
+        {
+            "key": "outing",
+            "label": "Typical outing",
+            "kind": "number",
+            "fields": [
+                {"key": "km", "label": "Kilometers"},
+                {"key": "minutes", "label": "Minutes"},
+            ],
+        },
+    ],
+)
+```
+
+`kind` is `radio`, `dropdown`, `checkbox`, `text` or `number`. The first three take
+`options`; text and number columns take `fields`. `required` applies to the column in
+every row. A response maps each row label to its cells, by column key:
+
+```python
+{
+    "Walking": {
+        "frequency": "Daily",
+        "reasons": ["Health", "Fun"],
+        "outing": {"km": 3, "minutes": 40},
+    },
+    "Cycling": {"frequency": "Weekly"},
+}
+```
+
+Text and number cells are keyed by field even with one field. Model answers can leave
+out optional cells. Answers from people in Humanize include every cell, with `[]` for a
+blank checkbox cell and `None` for any other blank.
+
 ### Date, datetime, and numerical range questions
 
 `QuestionDate` validates ISO calendar dates and optional inclusive date bounds.

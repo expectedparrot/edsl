@@ -1351,6 +1351,18 @@ class RankHumanizeSchema(QuestionHumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
+class SideBySideHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the side by side question type.
+
+    No ``optional``: each column says whether it is required.
+    """
+
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
 class TopKHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the top k question type."""
 
@@ -1425,6 +1437,7 @@ HumanizeQuestionSchema = Union[
     NumericalRangeHumanizeSchema,
     RandomHumanizeSchema,
     RankHumanizeSchema,
+    SideBySideHumanizeSchema,
     TopKHumanizeSchema,
     URLHumanizeSchema,
     YesNoHumanizeSchema,
@@ -1471,6 +1484,7 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "numerical_range": NumericalRangeHumanizeSchema,
     "random": RandomHumanizeSchema,
     "rank": RankHumanizeSchema,
+    "side_by_side": SideBySideHumanizeSchema,
     "top_k": TopKHumanizeSchema,
     "url": URLHumanizeSchema,
     "yes_no": YesNoHumanizeSchema,
