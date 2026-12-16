@@ -1307,6 +1307,7 @@ class _Compiler:
         self.submitted_messages = defaultdict(list)
         self.choice_path = {}
         self.choice_visits = defaultdict(list)
+        self.partition_visits = defaultdict(list)
         self.guarded_choices = {}
         self.retry_choices = defaultdict(dict)
         self.retry_chains = {}
@@ -2464,6 +2465,44 @@ class _Compiler:
 
         return boolean_expression(logic, choice, combine)
 
+    def field_partition(self, guard):
+        """One literal arm of a closed field, with no additional enclosing guard."""
+        branch = self.active_answer_branch
+        if not branch or not guard or not self.has_repeats:
+            return None
+
+        def arm(test):
+            key, value = test.get("LeftOperand"), test.get("RightOperand")
+            if (test.get("LogicType") != "EmbeddedField" or test.get("Operator") != "EqualTo"
+                    or not isinstance(key, str) or key not in self.fields or not isinstance(value, str)):
+                return None
+            name, domain = self.fields[key]
+            if not domain or self.guaranteed_field_domains.get(key) != domain or value not in domain:
+                return None
+            expr = field_predicate(test, self.fields, self.guaranteed_field_domains)
+            if expr and guard == f"not ({expr})":
+                return name, frozenset(domain), value, expr
+
+        return boolean_expression(branch.branch_logic, arm, combine=lambda *_: None)
+
+    def partition_selection(self, qid, test):
+        """A negative selection needs a guaranteed visit as well as mutual exclusion."""
+        visits = self.partition_visits.get(qid)
+        if not visits or len(visits) != self.question_placements[qid] or len(visits) < 2:
+            return None
+        (name, domain, _, _), _ = visits[0]
+        if len(visits) != len(domain) or {arm[2] for arm, _ in visits} != domain:
+            return None
+        parts = []
+        for (reader, codes, _, expr), answer in visits:
+            if reader != name or codes != domain:
+                return None
+            match = self.answer_test(test, answer, allow_missing=True)
+            if not match:
+                return None
+            parts.append(f"(({expr}) and ({match}))")
+        return "(" + " or ".join(parts) + ")"
+
     def exclusive_selection(self, qid, test):
         """A positive selection can come from at most one reachable visit."""
         visits = self.choice_visits.get(qid)
@@ -2979,6 +3018,10 @@ class _Compiler:
                 ):
                     match = self.answer_test(test, answer, allow_missing=True)
                     return f"(not ({skip}) and ({match}))" if match else None
+            if self.referenced[qid] > 1:
+                match = self.partition_selection(qid, test)
+                if match:
+                    return match
             # A submitted choice is sufficient even if the source was sampled
             # or guarded. A blank answer alone cannot establish NotSelected.
             page = self.prior_choice_pages.get(qid)
@@ -8986,6 +9029,13 @@ class _Compiler:
                     return None
                 match = items[0].region_condition(index)
                 return f"(not ({skip}) and ({match}))" if skip else match
+            if (draw and draw.dependent_pages and known_placement and not self.scripted
+                    and source and draw.dependent_pages.get("display_source") == source
+                    and qid in draw.dependent_pages["after"] and source in rows
+                    and source not in page_answers and source not in eligibility
+                    and source in local_visibility and not local_visibility[source]
+                    and test.get("QuestionIDFromLocator", source) == source):
+                return self.answer_test(test, rows[source], allow_missing=True)
             if source in rows and local_visibility.get(source) and (
                 row_block is not None or (
                     ordered_page and source not in page_answers
@@ -9808,6 +9858,8 @@ class _Compiler:
                     local_page_pipes.update(fields)
                 elif collect_permutation:
                     shuffled_answers.update(fields)
+                    if draw.dependent_pages and qid in draw.dependent_pages.get("answer_sources", ()):
+                        page_text_answers.update(fields)
                 else:
                     page_text_answers.update(fields)
                     if fields and self.block_placements[block.id] == 1:
@@ -10198,6 +10250,12 @@ class _Compiler:
                         q.question_name for q in self.items[block_start:]
                     ]
                 elif draw.fixed_page_slots:
+                    if draw.dependent_pages:
+                        plan["dependent_pages"] = draw.dependent_pages
+                        review = "Verify the submission boundary for the answer dependency"
+                        if draw.dependent_pages.get("appended_message"):
+                            review += " and the warning appended after the saved shuffle slots"
+                        self.report(block.id, "RecoveredPageBreak", review, category="question_content")
                     if draw.other_pool:
                         plan["other_pool"] = {
                             "name": make_name("qsf_subset", block.id, self.names),
@@ -10253,6 +10311,10 @@ class _Compiler:
             # Publish only after leaving the block. Unlike earlier_answers,
             # these bindings never imply that the question was reached. Keep
             # unresolved placement and display diagnostics on the source.
+            partition = (
+                self.field_partition(guard) if known_placement and full_order and not self.scripted
+                and not any(skip_statements(e) for e in block.elements) else None
+            )
             if (
                 not self.scripted
                 and options.get("Looping") in (None, False, "false", "None")
@@ -10277,6 +10339,11 @@ class _Compiler:
                         # bypass the source or a row draw can omit it.
                         visit = (block.id, node.id) if ordered_page else None
                         self.submitted_messages[qid].append((visit, items[0].question_name))
+                    if (partition and self.question_placements[qid] > 1 and qid not in eligibility
+                            and not self.raw[qid].get("DisplayLogic") and not self.raw[qid].get("InPageDisplayLogic")
+                            and len(items) == 1 and items[0].question_type == "multiple_choice"
+                            and not items[0].option_sample_size):
+                        self.partition_visits[qid].append((partition, answer))
                     if (
                         known_placement and self.choice_path
                         and self.question_placements[qid] > 1 and qid not in eligibility

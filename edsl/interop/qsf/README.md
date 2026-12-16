@@ -40,6 +40,24 @@ a substring test, include a longer code that contains the target.
 
 ## Check edits to a randomized block
 
+Check `data.dependent_shuffles` for a submission boundary added around a
+complete question shuffle. Compare `before` and `after` with the source IDs.
+[Qualtrics question randomization](https://www.qualtrics.com/support/survey-platform/survey-module/block-options/question-randomization/)
+overrides manual page breaks and skips. EDSL requires an earlier submission
+to render an answer pipe or evaluate a warning. It splits the page only when
+the export also has a break there and the pool stays on one side. Source
+skips remain inactive. Compare the result with the original preview.
+
+- For `answer_sources`, try a listed answer and a write-in. All shuffled
+  follow-ups must show the same submitted value.
+- For `display_source`, try both answers to the check. Verify any
+  `appended_message` with the author. It is a conditional message missing
+  from the saved slots that quotes the same question it tests.
+- For a repeated question in separate routes, test each value of the routing
+  field. A later negative test can use the current copy when the routes
+  cover every possible value exactly once. Leave a stale answer on the
+  previous route while testing an edit.
+
 Check `data.recovered_question_orders` even after a strict import. For each
 `block_id` and `flow_id`, use the original block elements and the report's
 `assignments[].recovered_slots` to verify the edit.

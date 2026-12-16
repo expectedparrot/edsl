@@ -136,6 +136,7 @@ def import_qsf_command(
     With --include-archived-questions, inspect data.timer_restoration_guide
     for deleted or unplaced timers. They remain outside the live survey.
     Check data.spacers and data.archived_spacers for blank display steps.
+    Review data.dependent_shuffles for submission boundaries and appended warnings.
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
     Verify data.recovered_form_references against the listed prompts and choices.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
@@ -364,6 +365,10 @@ def import_qsf_command(
         "block_question_reviews": [
             {"flow_id": a["flow_id"], "question_reviews": a["question_reviews"]}
             for a in report.assignments if a.get("kind") == "block_order" and a.get("question_reviews")
+        ],
+        "dependent_shuffles": [
+            {"block_id": a["source_id"], "flow_id": a["flow_id"], **a["dependent_pages"]}
+            for a in report.assignments if a.get("dependent_pages")
         ],
         "recovered_question_orders": [
             {"block_id": a["source_id"], "flow_id": a["flow_id"], **a["recovered_slots"]}
@@ -874,7 +879,7 @@ def import_qsf_command(
         guide = "ep skills show edsl-shared-state --reference references/independent-samples.md"
         if guide not in guides:
             guides.append(guide)
-    if summary["recovered_question_orders"]:
+    if summary["recovered_question_orders"] or summary["dependent_shuffles"]:
         guides.append("ep skills show edsl-surveys --reference references/qualtrics-migration.md")
     if guides:
         summary["randomization_guides"] = guides

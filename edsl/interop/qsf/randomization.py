@@ -17,6 +17,7 @@ class QuestionDraw:
     sample_page: int | None = None
     by_placement: bool = False
     timer_slot: str | None = None
+    dependent_pages: dict | None = None
 
 
 def selected_single_child(node):
@@ -341,6 +342,66 @@ def position_list(fixed):
     return fixed
 
 
+def dependent_shuffle_pages(block, layout, raw, order, members):
+    """Recover a submitted dependency at an explicit break outside a full shuffle."""
+    from .logic import boolean_expression
+
+    if (str(layout.get("QuestionsPerPage")) != "0" or not all(isinstance(k, str) for k in order)
+            or len(set(order)) != len(order)):
+        return None
+    breaks = [i for i, e in enumerate(block.elements) if e.kind == "page_break"]
+    if len(breaks) != 1 or any(
+        e.kind not in ("question", "page_break")
+        for e in block.elements
+    ):
+        return None
+    split = breaks[0]
+    ids = [e.question_id for e in block.elements if e.kind == "question"]
+    before, after = ids[:split], ids[split:]
+    if not before or not after or len(set(ids)) != len(ids) or any(
+        qid not in raw or not isinstance(raw[qid].get("QuestionText", ""), str)
+        or raw[qid].get("QuestionType") in ("Timing", "Meta")
+        or raw[qid].get("InPageDisplayLogic") or raw[qid].get("SkipLogic")
+        or raw[qid].get("QuestionJS") for qid in ids
+    ):
+        return None
+    pool = set(members)
+    if ids == order and pool <= set(after):
+        # Fixed controllers precede every candidate. A response pipe requires
+        # submission before the page can be rendered in any permutation.
+        import re
+
+        sources = {
+            source for qid in after
+            for source in re.findall(r"\$\{q://(QID\d+)/(?:ChoiceGroup/SelectedChoices(?:TextEntry)?|ChoiceTextEntryValue(?:/\d+)?)\}",
+                                     raw[qid].get("QuestionText") or "")
+            if source in before
+        }
+        if sources and not any(raw[qid].get("DisplayLogic") for qid in ids):
+            return {"before": before, "after": after, "answer_sources": sorted(sources)}
+    if not pool <= set(before) or len(after) != 1 or order not in (ids, before):
+        return None
+    # Some exports add a final warning after saving the slots. Require the
+    # warning to quote the same source question that gates its visibility.
+    alert = raw[after[0]]
+    if alert.get("QuestionType") != "DB" or alert.get("Selector") != "TB":
+        return None
+
+    def controller(test):
+        source = test.get("QuestionID")
+        if (isinstance(source, str) and source in pool and test.get("LogicType") == "Question"
+                and test.get("Operator") in ("Selected", "NotSelected")
+                and raw[source].get("QuestionType") == "MC"
+                and not raw[source].get("DisplayLogic")
+                and "${q://" + source + "/QuestionText}" in (alert.get("QuestionText") or "")):
+            return source
+
+    source = boolean_expression(alert.get("DisplayLogic"), controller, combine=lambda *_: None)
+    if source:
+        return {"before": before, "after": after, "display_source": source,
+                "appended_message": order == before}
+
+
 def single_page_draw(block, layout, raw_questions):
     """Only move authored pool members. The page boundary and timer stay fixed."""
     if not raw_questions or layout.get("Undisplayed"):
@@ -408,6 +469,19 @@ def single_page_draw(block, layout, raw_questions):
         and all(e.kind == "question" for e in block.elements)
     ):
         order.append(timers[0])
+    if not subset and not timers and not layout.get("Undisplayed"):
+        pages = dependent_shuffle_pages(block, layout, raw_questions, order, members)
+        if pages:
+            # The advanced layout still overrides source skips. Introduce
+            # only the boundary required by the submitted answer dependency.
+            resolved = materialize_slots(block, pages["before"] + pages["after"], 0)
+            if resolved:
+                split = len(pages["before"])
+                elements = list(resolved.elements)
+                elements.insert(split, BlockElement(kind="page_break", question_id=None, raw={"Type": "Page Break"}))
+                return replace(resolved, elements=elements), QuestionDraw(
+                    members, count, fixed_page_slots=True, dependent_pages=pages,
+                )
     resolved = materialize_slots(block, order, 0)
     if resolved is None:
         return None
