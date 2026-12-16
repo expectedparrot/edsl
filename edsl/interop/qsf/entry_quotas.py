@@ -79,6 +79,8 @@ class EntryQuotaPlan(QuotaPlan):
     action_type = "DontDisplaySurvey"
     include_branch_counters = True
 
+    question_exit = False
+
     def begin(self, compiler):
         key, data = next(
             (k, d) for k, d in self.definitions.items() if d["QuotaAction"] == self.action_type
@@ -133,19 +135,68 @@ class EntryQuotaPlan(QuotaPlan):
                 "unresolved excluded exit before entry quota count",
             )
             return
-        if any(
+        self.question_exit = any(
             isinstance(rule, dict) and rule.get("SkipToDestination") == "ENDOFSURVEY"
             for block, *_ in compiler.occurrences
             for element in block.elements
             for rule in skip_statements(element)
-        ):
-            compiler.report(
-                compiler.source.id,
-                "Quota",
-                "question skip may bypass the entry quota count",
-            )
-            return
+        )
+        # Only an immutable input captured before the first question is
+        # guaranteed to have the same value on every shortcut and at the end.
+        contacts = {
+            field: name
+            for plan in compiler.assignments if plan.get("kind") == "contact_scenario_input"
+            for field, name in plan["fields"].items()
+            if field in compiler.recipient_fields
+            and not compiler.writer_spellings[field.casefold()]
+            and compiler.fields.get(field, (None,))[0] == name
+            and not any(target == name for target, _ in compiler.rules)
+        }
+        for key, data in self.definitions.items():
+            inputs = {}
+
+            def contact_test(term):
+                field = term.get("LeftOperand")
+                if (
+                    term.get("LogicType") == "EmbeddedField"
+                    and isinstance(field, str) and field in contacts
+                    and term.get("Operator") == "EqualTo"
+                    and isinstance(term.get("RightOperand"), str) and term["RightOperand"]
+                ):
+                    inputs[field] = contacts[field]
+                    return "True"
+                return None
+
+            immutable = boolean_expression(data["Logic"], contact_test)
+            if inputs:
+                self.audit[key]["contact_inputs"] = inputs
+            if self.question_exit and not immutable:
+                compiler.report(
+                    compiler.source.id, "Quota", "question skip may bypass the entry quota count"
+                )
+                return
+        if self.question_exit and self.final:
+            compiler.keep_terminal_marker = True
         self._record(compiler, self.final, None, final=True)
+
+    def install_question_exit(self, compiler):
+        """A question jump inherits survey defaults, bypassing the Flow ending."""
+        if not self.question_exit or not all("question" in p for p in self.audit.values()):
+            return
+        if self.final:
+            if not any(
+                e["flow_id"] == self.final.id and not e["skip_if"] for e in compiler.flow_endings
+            ):
+                compiler.report(compiler.source.id, "Quota", "missing stop before question exit")
+                return
+            for key, plan in self.audit.items():
+                name = make_name("qsf_quota_skip_record", key, compiler.names)
+                self._gate(compiler, key, name, f"not ({plan['condition']})", record=True)
+                plan["question_exit_record"] = name
+        else:
+            for plan in self.audit.values():
+                plan["question_exit_record"] = plan["question"]
+        self.terminal = next(iter(self.audit.values()))["question_exit_record"]
 
     def _record(self, compiler, node, guard, *, final=False):
         root = compiler.execution_flow

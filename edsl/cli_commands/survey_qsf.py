@@ -223,6 +223,8 @@ def import_qsf_command(
     Check data.contact_inputs for undeclared fields that need scenario columns.
     Keep data.distinct_spellings separate when display tests use different capitalization.
     Check data.completion_quotas[].contact_inputs for counters that depend on them.
+    For an entry quota, question_exit_record identifies the count reached
+    by an end-of-survey question skip. Verify both exit paths with a matching row.
     Review data.location_maps for US region and metro selections. Supply Boolean
     membership in each field for simulations. Humanize requires a trusted provider.
     Inspect data.location_inputs for text the study must supply per respondent.
@@ -854,7 +856,7 @@ def import_qsf_command(
             {key: plan[key] for key in (
                 "quota_id", "action", "machine", "limit", "initial_count", "checks",
                 "source_public_dashboard", "contact_inputs", "hidden_qid", "counted_qid",
-                "nonmatching_endings", "record_only", "review_redirect",
+                "nonmatching_endings", "record_only", "review_redirect", "question_exit_record",
                 "exit_records", "moving_check", "exit_question", "question", "excluded_endings",
             ) if key in plan}
             for plan in report.quotas

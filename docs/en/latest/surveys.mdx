@@ -1381,6 +1381,13 @@ QSF imports use this design for a supported `DontDisplaySurvey` quota with
 `--allocation-scope`. Check the report for missing inactive text, unsupported
 quota groups and unresolved early exits.
 
+A question can end the survey before the last Survey Flow step. For an
+entry limit based on an incoming contact column such as `eligible = "1"`,
+inspect `data.completion_quotas[].question_exit_record` in the import report.
+Supply the exact column name in your scenario list. Test both endings with
+a matching row and a blank row. Only the matching row should count. A
+question shortcut bypasses the redirect configured on the final Flow step.
+
 For example, suppose two sections appear in random order. Each contains
 an attention check. If the respondent fails either one, record the reason
 and stop. Keep each check, its field computation and its stop rule in the

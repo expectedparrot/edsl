@@ -818,6 +818,17 @@ use a separate country code input.
 
 [Qualtrics supports contact fields](https://www.qualtrics.com/support/survey-platform/survey-module/survey-flow/standard-elements/embedded-data/) in prompts, display logic and branches even if Survey Flow omits their declaration. EDSL reads supported text columns at entry. Check `data.contact_inputs` from `ep surveys import-qsf` or find `contact_scenario_input` in the report. A missing value becomes empty text. The report retains a review warning because a field name may be a typo or require external data. The importer does not fetch a contact list or infer an alias.
 
+For a `DontDisplaySurvey` limit, read the counter before showing any
+questions. When every counter tests only immutable contact columns for
+equality to nonempty values, an end-of-survey question skip can still
+count. Inspect `data.completion_quotas[].contact_inputs` and supply exact
+scenario keys. Trace the skip to `question_exit_record` and the ordinary
+finish to `question`. They can share a step when there is no explicit
+final stop. If you build this design in EDSL, place a separate guarded
+record after an explicit stop and target it from the skip. Test a
+matching row, a blank row and a fresh visit after closure on both paths.
+Only ordinary completion should reach the final Flow redirect.
+
 An automatic quota can refer to a field with no assignment in Survey Flow. Inspect `data.completion_quotas[].contact_inputs` for each affected counter. For example, a check for `region == 'East'` can read the exact `region` column from a ScenarioList. A missing column reads as empty text and cannot satisfy that equality. An old quota may refer to a deleted field. Confirm the source of each column before supplying values. Rehearse a matching row, a missing value and a second matching row after the quota fills. If the condition also requires a submitted answer, the check waits for that answer.
 
 Use the exact field names in a ScenarioList. Test matching, nonmatching and missing rows, including timed pages where every question may be hidden. A page with no visible members records no timer. Check a later draw that pipes a field selected under the same branch condition on both the taken and skipped paths. Run `ep skills show edsl-surveys --reference references/contact-inputs.md` for a construction example.

@@ -242,3 +242,84 @@ def test_early_stop_requires_a_mandatory_late_input(join):
             assert not plan["exit_records"]
     else:
         assert all(not p.get("nonmatching_endings") for p in report.quotas)
+
+
+def contact_exit(explicit=True):
+    data = source(2)
+    blocks = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "BL")
+    blocks[0]["BlockElements"][0]["SkipLogic"] = [dict(
+        SkipLogicID=1, Condition="Selected", SkipToDestination="ENDOFSURVEY",
+        ChoiceLocator="q://QIDgender/SelectableChoice/1",
+    )]
+    if explicit:
+        flow = next(e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL")
+        flow.append(dict(
+            Type="EndSurvey", FlowID="final", EndingType="Advanced",
+            Options=dict(SurveyTermination="Redirect", EOSRedirectURL="https://example.org/done"),
+        ))
+    data["SurveyElements"][-1]["Payload"]["Logic"]["0"]["0"] = dict(
+        Type="Expression", LogicType="EmbeddedField", LeftOperand="eligible",
+        Operator="EqualTo", RightOperand="0",
+    )
+    return data
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_contact_quota_counts_once_on_both_paths(tmp_path, explicit):
+    from edsl import Agent, Model, Scenario
+    from tests.surveys.test_qsf_stratified_allocation import answer
+
+    report = import_qsf(contact_exit(explicit), allocation_scope="contacts")
+    assert [d.feature for d in report.diagnostics] == ["EmbeddedData"]
+    plan, = report.quotas
+    assert plan["contact_inputs"] == {"eligible": "qsf_eligible"}
+    jump = plan["question_exit_record"]
+    assert report.skips[0]["destination"] == jump
+    assert (jump != plan["question"]) == explicit
+    path = tmp_path / "entry.ep"
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    validate_humanize_schema(survey, report.humanize_schema)
+
+    def visit(rid, gender, **columns):
+        person = Agent(traits=dict(respondent_id=rid, scripted_gender=gender, scripted_age=""))
+        person.add_direct_question_answering_method(answer)
+        return survey.by(Scenario(columns)).by(person).by(Model("test")).run(
+            cache=False, disable_remote_inference=True, disable_remote_cache=True,
+            progress_bar=False, stop_on_exceptions=True,
+        )[0].answer
+
+    for omitted in [visit("a", "Woman"), visit("b", "Man", eligible="1")]:
+        assert not omitted.get(jump) and not omitted.get(plan["question"])
+    first = visit("c", "Woman", eligible="0")
+    assert first[jump] == "counted" and not first.get("end")
+    second = visit("d", "Man", eligible="0")
+    assert second[plan["question"]] == "counted" and second["end"] == "ok"
+    if explicit:
+        marker = report.flow_endings[0]["question"]
+        assert not first.get(marker) and not first.get(plan["question"])
+        assert second[marker] == "end" and not second.get(jump)
+    closed = visit("e", "Man")
+    assert closed[plan["checks"][0]["question"]] == "met" and not closed.get("gender")
+
+
+@pytest.mark.parametrize("fault", ["blank", "reserved", "negative", "later_write", "answer"])
+def test_skip_requires_immutable_positive_contact_match(fault):
+    data = contact_exit()
+    term = data["SurveyElements"][-1]["Payload"]["Logic"]["0"]["0"]
+    if fault == "blank":
+        term["RightOperand"] = ""
+    elif fault == "reserved":
+        term["LeftOperand"] = "Q_Reserved"
+    elif fault == "negative":
+        term["Operator"] = "NotEqualTo"
+    elif fault == "later_write":
+        flow = next(e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL")
+        flow.insert(1, dict(Type="EmbeddedData", FlowID="FL_write", EmbeddedData=[
+            dict(Type="Custom", Field="eligible", Value="0", VariableType="String")
+        ]))
+    else:
+        data["SurveyElements"][-1]["Payload"]["Logic"] = source()["SurveyElements"][-1]["Payload"]["Logic"]
+    report = import_qsf(data, allocation_scope="unsafe")
+    assert any(d.feature == "Quota" for d in report.diagnostics)
+    assert not report.survey._state_before_writes

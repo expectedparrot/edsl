@@ -478,6 +478,15 @@ existing attempts. Restore the inactive message via `completion_messages`
 using `InactiveMessageLibrary` and `InactiveMessage` from the action.
 The action counts matching completions, including enabled early exits.
 
+A question skip to `ENDOFSURVEY` can count when every counter depends
+only on positive equality tests against immutable contact columns.
+The entry check runs before those columns are read. Missing columns
+default to blank. Check `contact_inputs` against your contact list.
+The skip targets `question_exit_record` and bypasses the final Flow
+redirect or message. A survey with no explicit final stop shares its
+ordinary record step with the skip. Conditions that depend on later
+answers or writes still require review.
+
 An entry limit can share a `PlaceInAll` group with `ForBranching`
 counters. When there are no explicit quota branches, the entry limit
 alone determines admission. The other counters have `record_only=true`

@@ -1454,6 +1454,8 @@ class _Compiler:
                 self.quotas.finish(self)
         else:
             self.visit(root)
+        if isinstance(self.quotas, EntryQuotaPlan):
+            self.quotas.install_question_exit(self)
         if self.quotas and not self.quotas.finished:
             self.report(root.id, "Quota", "unresolved final counting exit")
         if not self.items:
@@ -6856,7 +6858,7 @@ class _Compiler:
         """Find live branch, display and quota dependencies."""
         quality_reads = {}
         fields = set()
-        # Quota definitions can survive a deleted field. For automatic plans,
+        # Quota definitions can survive a deleted field. For automatic and entry plans,
         # allow an optional contact column only for positive literal matches.
         # A blank input must leave an obsolete condition unsatisfied.
         if self.quotas:
@@ -6867,7 +6869,7 @@ class _Compiler:
                 if isinstance(term, dict) and term.get("LogicType") == "EmbeddedField"
                 and isinstance(k := term.get("LeftOperand"), str)
                 and (k in self.writers or (
-                    isinstance(self.quotas, DirectQuotaPlan)
+                    isinstance(self.quotas, (DirectQuotaPlan, EntryQuotaPlan))
                     and term.get("Operator") == "EqualTo"
                     and isinstance(term.get("RightOperand"), str) and term["RightOperand"]
                 ))
