@@ -8,7 +8,7 @@ from ...questions import QuestionCompute
 from .inactive_quotas import unplaced_counters
 from .logic import boolean_expression, question_exposure
 from .questions import make_name
-from .quotas import QuotaPlan, _endings
+from .quotas import QuotaPlan, _definitions, _endings
 from .randomization import uses_source_order
 from .skips import entry_comparison, skip_predicate, skip_statements, source_page_elements
 from .treatment import field_predicate, initial_literals, recipient_inputs
@@ -52,6 +52,19 @@ def direct_quota_plan(compiler, *, flow_quotas=False, independent=False):
             compiler.report(compiler.source.id, "Quota", "unresolved question visibility quota")
         return plan
     if not actions:
+        elements = compiler.source.metadata["qsf_misc_elements"]
+        if flow_quotas and any(
+            e.get("Element") == "QO" and isinstance(e.get("Payload"), dict)
+            and e["Payload"].get("LogicType") == "Cross" for e in elements
+        ):
+            from .cross_quotas import cross_counters
+
+            definitions = _definitions(elements, "ForBranching", allow_cross=True)
+            counters = definitions and cross_counters(compiler, definitions)
+            plan = counters and DirectQuotaPlan.prepare(compiler, counters=counters)
+            if not plan:
+                compiler.report(compiler.source.id, "Quota", "unresolved cross quota grid or scope")
+            return plan or None
         # A CountQuotas=No screen is also meaningful for passive counters.
         # They can record completions but must never stop an interview.
         if not independent or not compiler.closed_inventory or not any(

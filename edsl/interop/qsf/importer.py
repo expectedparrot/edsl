@@ -4865,7 +4865,7 @@ class _Compiler:
             if not exit_fields:
                 exit_fields = self.shuffled_exit_checks.get(id(node))
             root_screen = (
-                not self.quotas and len(node.children) == 2
+                len(node.children) == 2
                 and node.children[-1].type == "end_survey"
                 and any(node is step for step in self.execution_flow.children)
             )
@@ -6270,9 +6270,8 @@ class _Compiler:
         if (
             branch.type != "branch" or not branch.branch_logic
             or not self.literal_writes or len(branch.children) != 2
-            # EntryQuotaPlan reads the immediately preceding literals at
-            # each exit. Other quota plans schedule counts separately.
-            or (self.quotas and not isinstance(self.quotas, EntryQuotaPlan))
+            # exit_row verifies the quota exclusion or a countable
+            # entry-plan write before binding the terminal field.
             or branch.children[1].type != "end_survey"
             or not (
                 _end_settings(self.source, branch.children[1], quotas=bool(self.quotas or self.inactive_quotas))
@@ -10099,7 +10098,7 @@ class _Compiler:
 
         def display_test(test):
             if test.get("LogicType") == "Quota":
-                if isinstance(test.get("QuotaID"), str) and test["QuotaID"] in page_reads:
+                if self.quotas and self.quotas.quota_key(test) in page_reads:
                     return self.quotas.quota_test(self, test, page_reads)
                 return None
             source = test.get("QuestionID")

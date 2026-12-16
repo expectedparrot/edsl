@@ -148,3 +148,28 @@ other attempt. Confirm the fresh visitor saw the closed message and left
 no response. For a QSF import, inspect `data.entry_quota` and
 `data.completion_quotas`. Restore a missing inactive message with the same
 library mapping used for completion text.
+
+## Count combinations of answers
+
+For a brief with two stores and two age bands, create four
+`completion_quota` machines in one `SharedStateMap`. Use a separate name
+for each pair, such as `east_younger`. Read the counter specified by each
+branch. At each counting exit, guard the record step with both answers
+so only the matching cell increments. Leave out the record step on a
+no-count screen. Verify all four cells, an uncovered answer, a repeated
+respondent ID and a full cell next to an open one.
+
+For a cross quota used in a branch, inspect `data.completion_quotas`
+after `ep surveys import-qsf` with `--allocation-scope`. Each cell has
+its own shared counter. The `subquota_id` is the zero-based index in
+`CrossLogicDef`. The `cell_id` gives the coordinates, such as `1X0`.
+A branch can read a different cell from the one the respondent matches.
+Check the authored index even when the respondent's answers suggest a
+different cell.
+
+EDSL compares completed interviews with the exported `source_occurrences`.
+For 1.25 the first whole count at or above the threshold is 2, shown as
+`limit`. Check fractional thresholds against the original study before
+launch. The importer checks the complete grid against its percentage
+axes. It supports submitted single-choice answers, independent counts
+and branch actions. Automatic cross-quota exits need separate review.

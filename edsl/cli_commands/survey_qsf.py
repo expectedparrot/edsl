@@ -316,6 +316,8 @@ def import_qsf_command(
     Omitted fields retain their previous value or start blank.
     Inspect data.inactive_quotas for counters proven unreachable in a fresh study.
     Other members of the same group can appear in data.completion_quotas.
+    For cross quotas, match subquota_id (the exported index) to cell_id
+    (the coordinate). Compare source_occurrences with the integer limit.
     For a block jump after a quota check, inspect data.deferred_jumps.
     Compare after_check with each matching page's exit_question before fielding.
     A question quota reads before_qid at page entry. Check hidden_qid
@@ -1254,7 +1256,8 @@ def import_qsf_command(
             }
         summary["completion_quotas"] = [
             {key: plan[key] for key in (
-                "quota_id", "action", "machine", "limit", "initial_count", "checks",
+                "quota_id", "subquota_id", "cell_id", "source_occurrences",
+                "action", "machine", "limit", "initial_count", "checks",
                 "source_public_dashboard", "contact_inputs", "recipient_versions", "hidden_qid", "counted_qid",
                 "segment_versions", "terminal_matches",
                 "nonmatching_endings", "record_only", "review_redirect", "question_exit_record",

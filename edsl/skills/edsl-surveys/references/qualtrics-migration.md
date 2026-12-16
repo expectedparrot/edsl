@@ -604,6 +604,21 @@ alone. Also test a blank replacement, an unchanged code and a full group
 at each check. End the interview immediately on a full automatic quota
 and respect the exit's counting policy.
 
+For a cross quota used in a branch, inspect `data.completion_quotas`
+after `ep surveys import-qsf` with `--allocation-scope`. Each cell has
+its own shared counter. The `subquota_id` is the zero-based index in
+`CrossLogicDef`. The `cell_id` gives the coordinates, such as `1X0`.
+A branch can read a different cell from the one the respondent matches.
+Check the authored index even when the respondent's answers suggest a
+different cell.
+
+EDSL compares completed interviews with the exported `source_occurrences`.
+For 1.25 the first whole count at or above the threshold is 2, shown as
+`limit`. Check fractional thresholds against the original study before
+launch. The importer checks the complete grid against its percentage
+axes. It supports submitted single-choice answers, independent counts
+and branch actions. Automatic cross-quota exits need separate review.
+
 After import, inspect `data.completion_quotas` in the CLI result. In
 `checks`, `display_page` identifies a visibility read within the named
 flow visit. A check with `after` tests for a match and can trigger its own

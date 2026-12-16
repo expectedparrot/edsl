@@ -15,7 +15,7 @@ from .treatment import (
 )
 
 
-def _definitions(elements, action_type, *, include_branch_counters=False):
+def _definitions(elements, action_type, *, include_branch_counters=False, allow_cross=False):
     """Accept independent counters only. A group's multiple-match rule matters."""
     counters, groups = {}, []
     extras = {
@@ -39,6 +39,7 @@ def _definitions(elements, action_type, *, include_branch_counters=False):
         key = data.get("ID")
         action_name = data.get("QuotaAction")
         branch_only = include_branch_counters and action_name == "ForBranching"
+        cross = allow_cross and data.get("LogicType") == "Cross" and action_name == "ForBranching"
         if (
             not isinstance(key, str)
             or not key
@@ -46,6 +47,7 @@ def _definitions(elements, action_type, *, include_branch_counters=False):
             or element.get("PrimaryAttribute") != key
             or data.keys()
             - extras
+            - ({"CrossLogicDef"} if cross else set())
             - {
                 "ID",
                 "Name",
@@ -58,13 +60,14 @@ def _definitions(elements, action_type, *, include_branch_counters=False):
                 "QuotaRealm",
                 "QuotaSchedule",
             }
-            or data.get("LogicType") != "Simple"
+            or (not cross and data.get("LogicType") != "Simple")
             or (action_name != action_type and not branch_only)
             or data.get("QuotaRealm", "Survey") != "Survey"
             or data.get("QuotaSchedule") is not None
             or type(data.get("Occurrences")) is not int
             or data["Occurrences"] < 0
-            or not isinstance(data.get("Logic"), dict)
+            or not isinstance(data.get("Logic"), list if cross else dict)
+            or (cross and not isinstance(data.get("CrossLogicDef"), list))
         ):
             return None
         # A branch counter has no automatic ending. The editor may still
@@ -245,7 +248,7 @@ class QuotaPlan:
     terminal = None
 
     @classmethod
-    def prepare(cls, compiler):
+    def prepare(cls, compiler, *, counters=None):
         root = compiler.execution_flow
         if (
             not compiler.allocation_scope
@@ -254,11 +257,12 @@ class QuotaPlan:
             or not root.children
         ):
             return None
-        counters = _definitions(
-            compiler.source.metadata["qsf_misc_elements"],
-            cls.action_type,
-            include_branch_counters=cls.include_branch_counters,
-        )
+        if counters is None:
+            counters = _definitions(
+                compiler.source.metadata["qsf_misc_elements"],
+                cls.action_type,
+                include_branch_counters=cls.include_branch_counters,
+            )
         if not counters:
             return None
         # Branch-only plans count at the final exit. Automatic exit plans
@@ -310,6 +314,8 @@ class QuotaPlan:
                 excluded_endings=sorted(excluded),
                 **({"nonmatching_endings": sorted(nonmatching)} if nonmatching else {}),
             )
+            if "cross" in data:
+                audit[key].update(data["cross"])
         return cls(counters, final, excluded, handles, audit)
 
     def branch(self, compiler, node, guard):
@@ -331,22 +337,37 @@ class QuotaPlan:
 
         return boolean_expression(node.branch_logic, translate)
 
+    def quota_key(self, test):
+        key = test.get("QuotaID")
+        if not isinstance(key, str):
+            return None
+        if test.get("QuotaType") == "Cross":
+            sub = test.get("SubQuotaID")
+            if isinstance(sub, str) and ":" not in key:
+                name = f"{key}:{sub}"
+                if self.definitions.get(name, {}).get("cross"):
+                    return name
+        elif (test.get("QuotaType", "Simple") == "Simple" and "SubQuotaID" not in test
+              and not self.definitions.get(key, {}).get("cross")):
+            return key
+        return None
+
     def quota_test(self, compiler, test, reads):
         """Compile a validated quota predicate against a shared snapshot."""
-        key, op = test.get("QuotaID"), test.get("Operator")
+        key, op = self.quota_key(test), test.get("Operator")
         if (
             test.get("Type") != "Expression"
             or not isinstance(key, str)
             or key not in self.handles
             or op not in ("QuotaMet", "QuotaNotMet")
-            or test.get("QuotaType", "Simple") != "Simple"
-            or test.get("LeftOperand") != f"qo://{key}/{op}"
+            or test.get("LeftOperand") != f"qo://{test['QuotaID']}/{op}"
             or test.keys()
             - {
                 "Type",
                 "LogicType",
                 "QuotaID",
                 "QuotaType",
+                "SubQuotaID",
                 "Operator",
                 "LeftOperand",
                 "QuotaName",
