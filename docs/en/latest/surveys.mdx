@@ -1476,6 +1476,14 @@ input by flow ID, block ID and row ID. Enter different names and test
 both orders. Run `ep skills show edsl-surveys --reference references/visit-pipes.md`
 for a runnable example. Piping submitted text requires a page break.
 
+When copying a block for a second treatment, give each entry a distinct
+name and refer to that treatment's entry in its follow-up. For a QSF
+import, inspect `data.recovered_entry_pipes` from `ep surveys import-qsf`.
+These are inferred local references in mutually exclusive blocks. Compare
+each translated prompt with its saved draft and the corresponding prompt
+in the other treatment. Try a distinct response in each treatment and
+check that the follow-up shows only that treatment's answer.
+
 For **Entered Choices Text Entry** (`EnteredChoicesTextEntry`), each
 filled field on a submitted form creates a visit. If a participant lists
 French, leaves the second field blank and enters French again, expect

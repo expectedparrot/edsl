@@ -84,6 +84,7 @@ from .piping import (
     SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, SelectedPictures, RankedChoices, choice_field_values,
     static_choice, write_in_sources, checkbox_sources, matrix_sources, rank_sources,
     table_entry_sources, recover_form_reference,
+    copied_entry_pipe,
     pipe_answer_math, pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
     text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
 )
@@ -1134,6 +1135,7 @@ class _Compiler:
         )
         self.questions = {q.id: q for q in parsed.questions}
         self.copied_banks = {}
+        self.recovered_entry_pipes = {}
         self.filtered_matrix_rules = {}
         # Resolve from the original definitions only. A chain of dynamic
         # copies cannot turn into a static source by processing order.
@@ -11156,6 +11158,8 @@ class _Compiler:
                 "min_non_neutral": item.min_non_neutral,
                 "max_non_neutral": item.max_non_neutral,
             }}
+        if items and question.id in self.recovered_entry_pipes:
+            mapping["recovered_entry_pipe"] = self.recovered_entry_pipes[question.id]
         if items and question.id in self.copied_banks:
             mapping["copied_choices"] = {
                 "source_id": self.copied_banks[question.id],
@@ -11514,6 +11518,17 @@ class _Compiler:
                     replace(choice, text="column_" + choice.id) for choice in q.scale
                 ])
             text = pipe_answer_math(q.raw_text, text_answers) if "$e{" in q.raw_text else q.raw_text
+            if not archived and q.type == "single_choice" and q.id not in self.loop_positions:
+                repair = copied_entry_pipe(self, q.id, text, text_answers)
+                if repair:
+                    text, proof = repair
+                    self.recovered_entry_pipes[q.id] = proof
+                    self.report(
+                        q.id, "EntryReference",
+                        f"Inferred {proof['local_id']} in place of {proof['referenced_id']} "
+                        f"from matching alternative {proof['witness_id']}. Verify before launch.",
+                        category="question_content",
+                    )
             q = replace(q, raw_text=pipe_text(text, text_answers, prompt=True))
             # Field names remain stable when a slider or form expands into
             # separate questions. MC answers and matrix rows are keyed by label.

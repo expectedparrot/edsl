@@ -705,6 +705,109 @@ def pipe_text(text, answers, *, prompt=False, expanded=False, keyed_label=False)
     return _TEXT.sub(substitute, text)
 
 
+def _single_entry(text):
+    """One literal text-entry reference in visible text, never an HTML attribute."""
+    if not isinstance(text, str) or text.count("${") != 1:
+        return
+    matches = [m for m in _TEXT.finditer(text) if m[1]]
+    if len(matches) == 1:
+        m, = matches
+        if m[2] == "ChoiceTextEntryValue" and not m[3] and re.fullmatch(r"QID[0-9]+", m[1]):
+            return m
+
+
+def copied_entry_pipe(compiler, qid, text, answers):
+    """Infer a local text answer only when a parallel alternative confirms both drafts."""
+    from .randomization import uses_source_order
+
+    def plain(value):
+        return " ".join(display(value).split()) if isinstance(value, str) else ""
+
+    raw = compiler.raw.get(qid, {})
+    live = _single_entry(text)
+    draft = _single_entry(raw.get("QuestionText_Unsafe"))
+    if (not live or not draft or live[1] == draft[1] or text != raw.get("QuestionText")
+            or not compiler.closed_inventory or compiler.duplicate_qids
+            or (live[1], live[2], None) in answers
+            or not isinstance(answers.get((draft[1], draft[2], None)), str)):
+        return
+
+    def slots(block):
+        if (not block or compiler.block_placements[block.id] != 1 or not uses_source_order(block)
+                or (block.raw.get("Options") or {}).get("Looping")):
+            return []
+        if any(e.kind == "question" and e.question_id not in compiler.raw for e in block.elements):
+            return []
+        return [e.question_id for e in block.elements]
+
+    pending = [compiler.source.flow]
+    while pending:
+        node = pending.pop()
+        pending.extend(node.children)
+        if (node.type != "randomizer" or not node.id or node.randomizer.present != 1
+                or node.randomizer.evenly is None or not compiler.plain_draw(node)
+                or any(not c.id for c in node.children) or len({c.id for c in node.children}) != 2
+                or len(node.children) != 2
+                or any(c.type not in ("block", "standard") or c.children for c in node.children)):
+            continue
+        left, right = [slots(compiler.blocks.get(c.block_id)) for c in node.children]
+        if qid in right:
+            left, right = right, left
+        if qid not in left or draft[1] not in left or len(left) != len(right):
+            continue
+        start, end = left.index(draft[1]), left.index(qid)
+        other, witness = right[start], right[end]
+        if (start >= end or None not in left[start:end]
+                or any(compiler.question_placements[k] != 1 or k not in compiler.raw
+                       for k in (draft[1], qid, other, witness))
+                or live[1] != other and (live[1] in compiler.raw or compiler.question_placements[live[1]])):
+            return
+
+        def shape(keys):
+            return [(compiler.raw[k].get("QuestionType"), compiler.raw[k].get("Selector"))
+                    if k is not None else None for k in keys]
+
+        if shape(left) != shape(right):
+            return
+        entry, twin, example = (compiler.raw[k] for k in (draft[1], other, witness))
+        if (entry.get("QuestionType") != "TE" or entry.get("Selector") not in ("SL", "ML", "ESTB")
+                or any(r.get("DisplayLogic") or r.get("QuestionText_Safe")
+                       or r.get("DataVisibility") not in (None, {"Hidden": False, "Private": False})
+                       for r in (entry, twin, raw, example))):
+            return
+        # The translated introductions can differ after the editor's
+        # abbreviated description. Require the same original question.
+        original = entry.get("QuestionText_Unsafe")
+        if (not isinstance(original, str) or not plain(original)
+                or plain(original) != plain(twin.get("QuestionText_Unsafe") or "")):
+            return
+        a, b = (plain(r.get("QuestionText") or "") for r in (entry, twin))
+        if not a or not b:
+            return
+        if a != b:
+            prefix = plain(entry.get("QuestionDescription") or "").removesuffix("...")
+            # Also require a matching final instruction after the shared prefix.
+            _, sep, ending = a.rpartition(". ")
+            if (not prefix or not entry["QuestionDescription"].endswith("...")
+                    or not sep or not ending or not b.endswith(sep + ending)
+                    or not a.startswith(prefix) or not b.startswith(prefix)
+                    or entry.get("QuestionDescription") != twin.get("QuestionDescription")):
+                return
+
+        def parts(match):
+            return (plain(match.string[:match.start()]).rstrip("."), plain(match.string[match.end():]))
+
+        for field, match in (("QuestionText", live), ("QuestionText_Unsafe", draft)):
+            proof = _single_entry(example.get(field))
+            if not proof or proof[1] != other or not any(parts(match)) or parts(match) != parts(proof):
+                return
+        token = "${q://" + draft[1] + "/ChoiceTextEntryValue}"
+        return (text[:live.start()] + token + text[live.end():], dict(
+            referenced_id=live[1], local_id=draft[1], witness_id=witness,
+            witness_entry=other, draw_id=node.id,
+        ))
+
+
 def distinct_labels(left, right):
     """Prove the labels stay distinct for all values of the referenced answers."""
     # Different fixed lengths remain different if the same substitutions occur.

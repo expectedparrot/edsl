@@ -3278,6 +3278,23 @@ and `data.recovered_form_references` before deploying. The original,
 replacement, submitted question name and matching question IDs allow
 a reviewer to check this inference against the QSF.
 
+### Text answers in copied alternatives
+
+A translated radio question can still refer to a missing text question or
+one in the other arm of a two-block pick-one draw. EDSL infers an earlier
+local entry only when the two page layouts agree, each saved draft names
+its own entry, and both versions of the corresponding question in the other
+arm confirm the same relationship. It compares visible wording around
+the reference, original entry wording and translated instructions. It
+reads the reference from `QuestionText_Unsafe` as evidence and keeps
+the live translation. No draft HTML is inserted.
+
+Inspect `data.recovered_entry_pipes` and the `EntryReference` diagnostic.
+Compare `referenced_id` with `local_id`, then check `witness_id` and
+`witness_entry` in the other block under `draw_id`. This is an inference
+about the intended survey. Confirm it before fielding. Same-page entries,
+missing corroboration and draws that can show both blocks stay unresolved.
+
 ### Score fields, visibility and exit destinations
 
 A prompt can display one or more integer category totals from submitted
