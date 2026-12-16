@@ -8,6 +8,14 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
+For display rules in shuffled blocks, inspect `data.rules` from
+`ep surveys show study.ep`. A name in `prior_answers` contributes its
+choice only if that block has already appeared. The importer supports
+positive selections on an earlier written radio question in a complete
+shuffle of fixed blocks. Check both orders, including any alternatives
+in the current block. Keep the original question IDs even when two
+prompts have the same label.
+
 Check `data.repeated_choice_ids` by question ID. A fixed radio order can
 repeat a single response ID in adjacent positions. Compare `source_order`
 with `choice_ids`, match `recode_values` to the codebook, and submit each

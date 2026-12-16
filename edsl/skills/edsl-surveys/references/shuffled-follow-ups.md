@@ -52,6 +52,20 @@ If importing a QSF that reuses a group across arms, match the source
 question to the answer name in each visit. Confirm that switching arms
 cannot make a follow-up read the other arm's answer.
 
+## Read a choice only if its block has already appeared
+
+Suppose the rail section asks about transfers if the rider used the
+train today or previously reported taking a bus. For this variation,
+replace the `train_detail` skip command above with
+`ep surveys add-skip-rule travel.ep --question train_detail --prior-answer bus --expression "{{ train.answer }} != 'Yes' and {{ bus.answer if bus else None }} != 'Yes'"`.
+Use a separate transfer prompt for the variation. Declare the bus
+section first in the saved survey. Keep each source in its own block.
+
+With bus Yes and train No, rail first hides the prompt and road first
+shows it. Train Yes shows it in both orders. Check both orders again
+after saving. If a bus answer must always be available, put the bus
+question before the shuffle.
+
 ## Give a second attempt inside a randomly assigned block
 
 Each visitor gets one fare quiz. If they miss the first question, let them

@@ -3788,7 +3788,8 @@ class Survey(Base):
         return s
 
     def add_skip_rule(
-        self, question: Union["QuestionBase", str], expression: str
+        self, question: Union["QuestionBase", str], expression: str,
+        *, prior_answers: tuple[str, ...] = (),
     ) -> Survey:
         """Add a rule to skip a question based on a conditional expression.
 
@@ -3803,6 +3804,9 @@ class Survey(Base):
             expression: A string expression that will be evaluated to determine if the
                 question should be skipped. Can reference previous questions' answers
                 using the template syntax, e.g., "{{ q0.answer }} == 'yes'".
+            prior_answers: Names of earlier questions whose answers are available
+                only if their blocks have already appeared in the respondent's order.
+                Guard each read with "{{ q0.answer if q0 else None }}".
 
         Returns:
             Survey: The modified survey instance (allows for method chaining).
@@ -3832,7 +3836,7 @@ class Survey(Base):
         if isinstance(question_index, int):
             next_index = question_index + 1
             return RuleManager(self).add_rule(
-                question, expression, next_index, before_rule=True
+                question, expression, next_index, before_rule=True, prior_answers=prior_answers
             )
         else:
             raise SurveyCreationError("Cannot add skip rule to EndOfSurvey")

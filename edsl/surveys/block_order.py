@@ -325,7 +325,8 @@ def validate_order_rules(plan, sequence, rule_collection, names):
     """Check that each skip, stop and jump rule means the same in every order.
 
     A rule's condition must read only questions asked before the rule's own
-    question in every permitted order. A jump must pass over the same questions
+    question in every permitted order, except explicitly guarded prior_answers
+    that resolve as absent in other orders. A jump must pass over the same questions
     in every permitted order. A stop needs nothing more.
     """
     from .base import EndOfSurvey
@@ -342,6 +343,8 @@ def validate_order_rules(plan, sequence, rule_collection, names):
         for index in rule.named_questions_by_index:
             read = names[index]
             if read == question or (rule.block_exit and read in exit_members) or layout.always_before(read, question):
+                continue
+            if skips_only_itself(rule) and read in rule.prior_answers and _guarded_answer(rule, read):
                 continue
             if (
                 skips_only_itself(rule) and layout.sampled_blocks

@@ -307,6 +307,27 @@ The fare quiz example builds a survey and includes four paths to check
 with `ep surveys check-paths`. For a Qualtrics import, match each repeated
 source question to the answer key from its own visit before testing.
 
+## Read a choice from a section only when it came first
+
+A rail section asks about transfers if a respondent has already
+reported using the bus. Write the bus section first. Give the skip
+rule an explicit missing value and name the optional source.
+
+```python
+survey.add_skip_rule(
+    "transfer", "{{ bus.answer if bus else None }} != 'Yes'",
+    prior_answers=("bus",),
+)
+survey.randomize_block_order("services", {"road": ["bus"], "rail": ["train", "transfer"]})
+```
+
+If rail comes first, the transfer prompt stays hidden even on a replay
+with a saved bus answer. If road comes first, only Yes reveals it.
+This option applies to a rule that skips its own question. Each read of
+the optional source needs a literal fallback. Ordinary dependencies,
+including references in question text, still require the source first.
+For CLI examples, run `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md`.
+
 ## Skip to the start of a shuffled section
 
 First-time riders can skip the questions about their previous trip. Put

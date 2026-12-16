@@ -187,6 +187,9 @@ def execution_dependencies(
         for rule in survey.rule_collection.non_default_rules:
             if include_skip_rules and rule.before_rule:
                 reads = set(rule.named_questions_by_index) - {rule.current_q}
+                # Ordered interviews already serialize each respondent's tasks.
+                # An optional read must not force a future block to run first.
+                reads.difference_update(rule.question_name_to_index[n] for n in rule.prior_answers)
                 if reads:
                     rule_dag.setdefault(rule.current_q, set()).update(reads)
     elif hasattr(survey, "rendering_dag"):

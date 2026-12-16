@@ -41,7 +41,7 @@ from .distinct_rounds import (
 from .drill_down import deleted_drill_down_template, drill_down_question, drill_down_test
 from .shuffled_treatments import shuffled_treatments
 from .page_writes import PageWrites, emit_page_writes, page_writes
-from .first_display import first_display
+from .first_display import first_display, prior_selection, shuffled_sources
 from .group_conditions import _has_jump, bind_positions, branch_draw_condition, group_condition, valid_sources
 from .budget_math import BudgetMath, calculated_content
 from .group_rank import GroupRankColumns, group_rank_question
@@ -1339,6 +1339,8 @@ class _Compiler:
         self.pages = []
         self.layout_blocks = set()
         self.first_display_rules = {}
+        self.shuffled_sources = {}
+        self.prior_answers = {}
         self.rejected_display_orders = set()
         self.excluded_placements = set()
         # A display test can refer to another arm before it is visited.
@@ -1614,7 +1616,7 @@ class _Compiler:
         for name, condition, result in self.counter_jumps:
             survey.add_rule(name, condition, result)
         for name, guard in self.rules:
-            survey.add_skip_rule(name, guard)
+            survey.add_skip_rule(name, guard, prior_answers=self.prior_answers.get((name, guard), ()))
         for name, invalid in self.allocation_gates:
             survey.add_stop_rule(name, invalid)
         for ending in self.flow_endings:
@@ -8910,6 +8912,8 @@ class _Compiler:
             exposure = first_display(self, node, guard)
             if exposure:
                 order, labels = exposure
+        if not (guard or sample_size or visit_round or allocation or arm_guard or pool):
+            self.shuffled_sources.update(shuffled_sources(self, node))
         pending_exposures = {}
         first_occurrence = len(self.occurrences)
         before = len(self.diagnostics)
@@ -10155,6 +10159,11 @@ class _Compiler:
                 filled = self.filled_entry(test, text_answers, page_text_answers)
                 if filled:
                     return filled
+            prior = prior_selection(self, qid, test) if not reactive else None
+            if prior:
+                name, match = prior
+                prior_reads.add(name)
+                return match
             return self.condition_test(
                 test, prior_entry=prior_entry,
                 preceding=self.preceding_blocks.get((block.id, node.id), ()),
@@ -10364,6 +10373,7 @@ class _Compiler:
                 and display.get("inPage") in (True, "true", "True")
             ):
                 reactive = display
+            prior_reads = set()
             recovered = []
             page_test = None
             if reactive:
@@ -10998,6 +11008,8 @@ class _Compiler:
                     item_guard = exclude_when(item_guard, "'{{ " + condition + " }}' != 'True'")
                 if item_guard:
                     self.rules.append((item.question_name, item_guard))
+                    if show and prior_reads and item_guard == exclude_when(guard, f"not ({show})"):
+                        self.prior_answers[item.question_name, item_guard] = tuple(sorted(prior_reads))
             rows[qid] = q, rendered_items if draw and draw.timer_slot == qid else items
             if (
                 placements > 1 and unique_for_visit and ordered_page and row_block is None

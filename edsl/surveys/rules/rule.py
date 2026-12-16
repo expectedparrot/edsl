@@ -71,6 +71,7 @@ class Rule:
         priority: int,
         before_rule: bool = False,
         block_exit: bool = False,
+        prior_answers: tuple[str, ...] = (),
     ):
         """Represent a rule for determining the next question presented to an agent.
 
@@ -89,6 +90,9 @@ class Rule:
         self.priority = priority
         self.before_rule = before_rule
         self.block_exit = block_exit
+        if not isinstance(prior_answers, (list, tuple)) or not all(isinstance(n, str) for n in prior_answers):
+            raise SurveyError("prior_answers must be a sequence of question names.")
+        self.prior_answers = tuple(dict.fromkeys(prior_answers))
 
         if not self.next_q == EndOfSurvey:
             if self.next_q <= self.current_q:
@@ -160,6 +164,21 @@ class Rule:
             if q in question_name_to_index
         ]
 
+        if self.prior_answers:
+            from ..block_order import _guarded_answer, skips_only_itself
+
+            if not skips_only_itself(self) or self.block_exit:
+                raise SurveyError("prior_answers applies only to skipping the current question.")
+            for name in self.prior_answers:
+                if (
+                    name not in question_name_to_index or question_name_to_index[name] >= current_q
+                    or not _guarded_answer(self, name)
+                ):
+                    raise SurveyError(
+                        f"prior_answers needs a guarded read of an earlier question {name!r}. "
+                        "Use {{ name.answer if name else None }} for every read."
+                    )
+
         # A rule should only refer to questions that have already been asked.
         # so the named questions in the expression should not be higher than the current question
         if self.named_questions_by_index:
@@ -204,6 +223,8 @@ class Rule:
         result["before_rule"] = self.before_rule
         if self.block_exit:
             result["block_exit"] = True
+        if self.prior_answers:
+            result["prior_answers"] = list(self.prior_answers)
         return result
 
     @classmethod
@@ -229,6 +250,7 @@ class Rule:
             question_name_to_index=rule_dict["question_name_to_index"],
             before_rule=rule_dict["before_rule"],
             block_exit=rule_dict.get("block_exit", False),
+            prior_answers=rule_dict.get("prior_answers", ()),
         )
 
     def __repr__(self):

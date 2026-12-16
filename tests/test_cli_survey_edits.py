@@ -721,3 +721,15 @@ def test_survey_rename_applies_cycle_once():
     survey = Survey.example()
     assert survey.rename({"q0":"q1", "q1":"q2", "q2":"q0"}).question_names == ["q1", "q2", "q0"]
     assert survey.rename({"q0":"q0"}).to_dict() == survey.to_dict()
+
+
+def test_prior_answer_survives_package_and_show(tmp_path):
+    package = tmp_path / "prior.ep"
+    Survey.example().git.save(package)
+    args = ("surveys", "add-skip-rule", package, "--question", "q1", "--prior-answer", "q0")
+    before = package.read_bytes()
+    invoke(*args, "--expression", "{{ q0.answer }} == 'yes'", success=False)
+    assert package.read_bytes() == before
+    invoke(*args, "--expression", "{{ q0.answer if q0 else None }} != 'yes'")
+    data = invoke("surveys", "show", package)["data"]
+    assert [r["prior_answers"] for r in data["rules"] if "prior_answers" in r] == [["q0"]]

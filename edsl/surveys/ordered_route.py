@@ -85,6 +85,13 @@ class OrderedRoute:
 
     def _fires(self, rule, env) -> bool:
         """Whether a rule's condition holds. A missing answer means it doesn't."""
+        if rule.prior_answers:
+            # Replays and Back can supply a complete response, including answers
+            # which did not exist when the respondent first reached this rule.
+            current = self.position[self.names[rule.current_q]]
+            hidden = {n for n in rule.prior_answers if self.position.get(n, current) >= current}
+            if hidden:
+                env = {k: v for k, v in env.items() if k.partition(".")[0] not in hidden}
         try:
             return bool(rule.evaluate(env))
         except SurveyRuleCannotEvaluateError as exc:

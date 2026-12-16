@@ -1,11 +1,67 @@
-"""Resolve NotDisplayed across shuffled blocks using their realized positions."""
+"""Resolve exposure and selection tests across shuffled blocks."""
 
 from ...questions import QuestionCompute
 from .group_conditions import _has_jump
 from .logic import boolean_expression
 from .questions import make_name
-from .randomization import question_layout
+from .randomization import question_layout, uses_source_order
 from .treatment import exclude_when
+
+
+def shuffled_sources(compiler, draw):
+    """Index unique questions in a full permutation of plain sibling blocks."""
+    if (
+        not compiler.closed_inventory or compiler.scripted
+        or draw.randomizer.present != len(draw.children) or _has_jump(compiler, draw)
+    ):
+        return {}
+    owners = {}
+    for arm in draw.children:
+        block = compiler.blocks.get(arm.block_id)
+        if arm.type not in ("block", "standard") or not block or compiler.block_placements[block.id] != 1:
+            return {}
+        options = block.raw.get("Options") or {}
+        if (
+            not uses_source_order(block) or options.get("LoopingOptions") or options.get("BlockRandomization")
+            or options.get("Looping") not in (None, False, "false", "None")
+        ):
+            return {}
+        for element in block.elements:
+            qid = element.question_id
+            if element.kind == "question" and compiler.question_placements[qid] == 1:
+                owners[qid] = (id(draw), block.id)
+    return owners
+
+
+def prior_selection(compiler, qid, test):
+    """A positive test on a sibling choice is false until that block has run."""
+    source = test.get("QuestionID")
+    if not isinstance(source, str):
+        return None
+    here = compiler.shuffled_sources.get(qid)
+    there = compiler.shuffled_sources.get(source)
+    if (
+        not here or not there or here[0] != there[0] or here[1] == there[1]
+        or test.get("Type") != "Expression" or test.get("LogicType") != "Question"
+        or test.get("Operator") != "Selected" or test.get("QuestionIDFromLocator", source) != source
+        or test.get("RightOperand") not in (None, "")
+        or compiler.raw.get(source, {}).get("QuestionType") != "MC"
+    ):
+        return None
+    answer = compiler.earlier_answers.get(source)
+    if not answer or len(answer[1]) != 1 or answer[1][0].question_type != "multiple_choice":
+        return None
+    # A mixed Selected / NotSelected predicate on the same source must
+    # remain under review. An unseen choice is not an explicit rejection.
+    if not boolean_expression(
+        compiler.raw[qid].get("DisplayLogic"),
+        lambda term: "True" if term.get("QuestionID") != source or term.get("Operator") == "Selected" else None,
+    ):
+        return None
+    match = compiler.answer_test(test, answer, allow_missing=True)
+    if match:
+        return answer[1][0].question_name, match
+    return None
 
 
 def _references(logic):

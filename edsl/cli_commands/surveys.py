@@ -1230,7 +1230,10 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--expression", required=True, help="Expression that triggers the rule.")
     @click.option("--next", "next_question", default=None, help="Destination question name or index. Defaults to the next question.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
-    def add_skip_rule(survey_path: str, question_name: str, expression: str, next_question: str | None, output_path: str | None):
+    @click.option("--prior-answer", "prior_answers", multiple=True,
+                  help="Treat a guarded answer as missing if its block comes later. Repeat for each name.")
+    def add_skip_rule(survey_path: str, question_name: str, expression: str, next_question: str | None,
+                      output_path: str | None, prior_answers: tuple[str, ...]):
         """Add a pre-question skip rule.
 
         Example:
@@ -1244,7 +1247,9 @@ def register(surveys_group: click.Group) -> None:
         try:
             survey = _load_survey(survey_path, preview=True)
             if next_question is None:
-                survey = survey.add_skip_rule(question_name, expression)
+                survey = survey.add_skip_rule(question_name, expression, prior_answers=prior_answers)
+            elif prior_answers:
+                raise ValueError("--prior-answer applies only to a skip without --next.")
             else:
                 survey = survey.add_rule(
                     question_name,
@@ -2364,6 +2369,8 @@ def _rule_summary(rule, question_names) -> dict:
     }
     if rule.block_exit:
         summary["block_exit"] = True
+    if rule.prior_answers:
+        summary["prior_answers"] = list(rule.prior_answers)
     if rule.before_rule and question is not None:
         fallback = f"Present {question}."
         if rule.current_q + 1 < len(question_names):
