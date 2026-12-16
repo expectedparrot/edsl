@@ -824,6 +824,43 @@ def matching_sample_tail(block, raw, peers, slots, subset):
     return witness
 
 
+def copied_fixed_slot(block, peers, raw, slots, pool, old, new):
+    """Match a copied block against its original layout and saved draft prompts."""
+    ids = [e.question_id for e in block.elements]
+    marker = "{~Randomized~}"
+    if (len(pool) < 2 or len(slots) != len(ids) or slots.count(marker) != len(ids) - 1
+            or old not in slots or old not in raw or set(pool) != set(ids) - {new}):
+        return
+    for peer in peers:
+        if peer.id == block.id or len(peer.elements) != len(ids):
+            continue
+        ref = [e.question_id for e in peer.elements]
+        if (ref[ids.index(new)] != old or len(set(ref)) != len(ids) or set(ids).intersection(ref)
+                or any(e.kind != "question" or e.raw.get("SkipLogic") for e in peer.elements)):
+            continue
+        options = peer.raw.get("Options") or {}
+        config = options.get("Randomization") if isinstance(options, dict) else None
+        layout = config.get("Advanced") if isinstance(config, dict) else None
+        if (not isinstance(layout, dict) or options.get("RandomizeQuestions") != "Advanced"
+                or str(layout.get("QuestionsPerPage")) != "1" or layout.get("Undisplayed")
+                or layout.get("RandomSubSet") or str(layout.get("TotalRandSubset") or 0) != "0"
+                or position_list(layout.get("FixedOrder")) != slots
+                or position_list(layout.get("RandomizeAll")) != [ref[ids.index(k)] for k in pool]):
+            continue
+        # Only the order is inferred. Keep the copy's live wording, choice
+        # keys, validation, recodes and answer references.
+        if all(
+            raw.get(a, {}).get("QuestionType") == raw[b].get("QuestionType") == "MC"
+            and raw[a].get("QuestionText")
+            and raw[a]["QuestionText"] == raw[b].get("QuestionText_Unsafe")
+            and all(raw[a].get(k) == raw[b].get(k) for k in (
+                "Selector", "SubSelector", "ChoiceOrder", "Validation", "RecodeValues",
+            ))
+            for a, b in zip(ref, ids)
+        ) and len({raw[a]["QuestionText"] for a in ref}) == len(ids):
+            return peer.id
+
+
 def edited_question_layout(block, layout, raw, reserved, peers):
     """Recover stale fixed slots without reallocating a subset.
 
@@ -891,6 +928,17 @@ def edited_question_layout(block, layout, raw, reserved, peers):
 
     missing = set(ids) - set(listed)
     stale = set(listed) - set(ids)
+    if (
+        len(stale) == len(missing) == 1 and stale <= reserved and not subset
+        and str(layout.get("QuestionsPerPage")) == "1"
+    ):
+        old, = stale
+        new, = missing
+        witness = copied_fixed_slot(block, peers, raw, slots, pool, old, new)
+        if witness:
+            return {**layout, "FixedOrder": [new if s == old else s for s in slots]}, {
+                "copied_fixed_id": old, "replacement_id": new, "witness_block": witness,
+            }
     if stale & reserved or len(stale) > 1 or len(missing) > 1:
         return layout, None
     if stale:

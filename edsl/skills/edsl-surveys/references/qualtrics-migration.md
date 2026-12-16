@@ -759,6 +759,25 @@ standard choice and a write-in on every route. For imported recaps, compare
 each `data.redundant_choice_pipes[].sources` key with the original gate
 options and confirm that the missing ID contributes no text.
 
+### Names and rating scales in alternative groups
+
+Keep one text question per group. Put it before the shuffled blocks.
+Use stable answer keys and `option_labels` for personalized radio choices.
+An empty label between two anchors is still a selectable response.
+Test the labels with a name, a skipped answer and literal template characters.
+
+After `ep surveys import-qsf`, check `data.excluded_entry_pipes`. If the
+prompt reads a text box confined to another arm of a pick-one draw, its
+value is blank. Check the two zero-based arm indices and confirm the author's
+intent before launch. The importer leaves the option labels tied to their
+own sources.
+
+Check `data.recovered_question_orders` for `copied_fixed_id`. The exporter
+can leave a fixed position pointing to the original block. Recovery requires
+matching saved draft prompts in every position, the original pool and slot
+pattern, and compatible response definitions. Only the position transfers.
+Confirm the replacement ID, local wording and recodes against the copy.
+
 ### Instructions and breaks in shuffled groups
 
 Inspect `data.ordinal_groups` after `ep surveys import-qsf`. When every

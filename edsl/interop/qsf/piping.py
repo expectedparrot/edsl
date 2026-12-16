@@ -909,6 +909,28 @@ def _single_entry(text):
             return m
 
 
+def excluded_entry_pipe(compiler, qid, text, answers):
+    """A respondent cannot submit a text box in a different pick-one arm."""
+    match = _single_entry(text)
+    if (not match or not compiler.closed_inventory or compiler.duplicate_qids or compiler.scripted
+            or match.groups() in answers or _ACTIVE.search(unescape(text))
+            or any(t in text for t in ("$e{", "{{", "{%", "{#"))
+            or qid in compiler.loop_positions or match[1] in compiler.loop_positions):
+        return
+    source = compiler.raw.get(match[1], {})
+    if (source.get("QuestionType") != "TE" or source.get("Selector") not in ("SL", "ML", "ESTB")
+            or source.get("DefaultChoices") or source.get("DefaultChoicesData")
+            or source.get("DefaultValue") or source.get("QuestionJS")):
+        return
+    for draw, (allowed, _) in compiler.choice_path.items():
+        positions = compiler.pick_one_sources.get(draw, {})
+        arm, other = positions.get(qid), positions.get(match[1])
+        if arm in allowed and other is not None and other not in allowed:
+            result = text[:match.start()] + text[match.end():]
+            if display(result):
+                return result, dict(source_id=match[1], draw=draw, source_arm=other, target_arm=arm)
+
+
 def copied_entry_pipe(compiler, qid, text, answers):
     """Infer a local text answer only when a parallel alternative confirms both drafts."""
     from .randomization import uses_source_order
@@ -1104,7 +1126,16 @@ def stable_choice_labels(q, raw, answers, fields, eligible_fields, *, budget_inp
             return None
         resolved = pipe_text(text, answers or {}, keyed_label=single_choice)
         value = display(_FIELD.sub(substitute, resolved))
-        if "${" in value or not value or value.count("{{") != len(tokens):
+        # On horizontal radio scales only the anchors may carry captions.
+        # Preserve every intermediate response by ID, including a literal
+        # nonbreaking space. Never interpret a failed substitution as blank.
+        blank_tick = (
+            single_choice and raw["Selector"] == "SAHR"
+            and choice.id not in (q.choices[0].id, q.choices[-1].id)
+            and not unescape(text).strip() and not tokens
+            and not any(c.get("TextEntry") for c in definitions.values())
+        )
+        if "${" in value or (not value and not blank_tick) or value.count("{{") != len(tokens):
             return None
         labels["choice_" + choice.id] = value
     return labels

@@ -746,6 +746,25 @@ multiples of ten from 10 through 90. The importer recognizes literal integer
 bounds and simple integer scaling in prompt text. Review other formulas,
 randomized option labels and draws inside HTML attributes separately.
 
+### Names and rating scales in alternative groups
+
+Keep one text question per group. Put it before the shuffled blocks.
+Use stable answer keys and `option_labels` for personalized radio choices.
+An empty label between two anchors is still a selectable response.
+Test the labels with a name, a skipped answer and literal template characters.
+
+After `ep surveys import-qsf`, check `data.excluded_entry_pipes`. If the
+prompt reads a text box confined to another arm of a pick-one draw, its
+value is blank. Check the two zero-based arm indices and confirm the author's
+intent before launch. The importer leaves the option labels tied to their
+own sources.
+
+Check `data.recovered_question_orders` for `copied_fixed_id`. The exporter
+can leave a fixed position pointing to the original block. Recovery requires
+matching saved draft prompts in every position, the original pool and slot
+pattern, and compatible response definitions. Only the position transfers.
+Confirm the replacement ID, local wording and recodes against the copy.
+
 ### Contact fields without a declaration
 
 When the survey asks for a missing contact value, test a supplied code such as

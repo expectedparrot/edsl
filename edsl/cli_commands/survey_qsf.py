@@ -206,6 +206,8 @@ def import_qsf_command(
     Inspect data.matrix_carousels for one-row-at-a-time rating controls.
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
     Verify data.recovered_form_references against the listed prompts and choices.
+    Inspect data.excluded_entry_pipes for absent answers in other pick-one groups.
+    Check data.recovered_question_orders for fixed positions copied from another block.
     Inspect data.recovered_entry_pipes for inferred text answers in alternative blocks.
     Verify each data.redundant_choice_pipes gate and all its write-in alternatives.
     Inspect data.timed_jumps for the timer ID and the message that starts its page.
@@ -539,6 +541,10 @@ def import_qsf_command(
         "blank_entry_pipes": [
             {"flow_id": row["flow_id"], "qid": row["qid"], "sources": row["blank_entry_pipes"]}
             for row in report.questions if row.get("blank_entry_pipes")
+        ],
+        "excluded_entry_pipes": [
+            {"flow_id": row["flow_id"], "qid": row["qid"], **row["excluded_entry_pipe"]}
+            for row in report.questions if row.get("excluded_entry_pipe")
         ],
         "recovered_entry_pipes": [
             {"flow_id": row["flow_id"], "qid": row["qid"], **row["recovered_entry_pipe"]}
