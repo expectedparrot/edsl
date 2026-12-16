@@ -149,6 +149,8 @@ def import_qsf_command(
     Verify data.recovered_form_references against the listed prompts and choices.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
     Inspect data.shuffled_write_ins for text box labels on shuffled questions.
+    Review data.archived_timer_inputs before reusing an unused timed page.
+    Check data.archived_editor_passages for deleted drafts with blank prompts.
     For deleted and added choices, compare retired_ids and remaining_pool_ids
     with the source. A single surviving choice cannot change position.
     For formatted matrix anchors, compare the raw allocation values with
@@ -595,6 +597,19 @@ def import_qsf_command(
         if bank is None:
             continue
         if prefix:
+            inputs = [
+                {key: row[key] for key in ("qid", "block_id", "prior_answers")}
+                for package in bank.timed_blocks.values() for row in package.page_timers
+                if row.get("prior_answers")
+            ]
+            if inputs:
+                summary["archived_timer_inputs"] = inputs
+            drafts = [
+                {key: row[key] for key in ("qid", "edsl_names", "editor_passage")}
+                for row in bank.questions if row.get("editor_passage")
+            ]
+            if drafts:
+                summary["archived_editor_passages"] = drafts
             summary["archived_video_urls"] = {
                 name: row["archived_video_url"] for row in bank.questions
                 if row.get("archived_video_url") for name in row["edsl_names"]
@@ -1026,7 +1041,7 @@ def import_qsf_command(
             summary["scale_restoration_guide"] = (
                 "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
             )
-        if archive.timer_templates or archive.unplaced_timer_templates:
+        if archive.timer_templates or archive.unplaced_timer_templates or summary.get("archived_timer_inputs"):
             summary["timer_restoration_guide"] = (
                 "ep skills show edsl-human-survey --reference references/archived-timers.md"
             )

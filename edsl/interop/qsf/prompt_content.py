@@ -319,6 +319,8 @@ class _PassageParser(_CardPromptParser):
                 parts = self.parents[-1][1]["children"] if self.parents else self.content
                 parts[-1]["style_id"] = self.styles.setdefault(f"float: {side};", len(self.styles) + 1)
                 return
+        if tag == "font":
+            attrs = _CaptionParser.presentation(tag, attrs)
         if tag in ("span", "em", "b", "strong"):
             # Inline classes left by Gmail and the editor carry no behavior.
             attrs = [(k, v) for k, v in attrs if (k, v) not in {

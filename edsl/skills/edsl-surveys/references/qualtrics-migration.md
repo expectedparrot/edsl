@@ -202,6 +202,19 @@ check that a leading zero survives. The source must be a single field
 and the target must be an unambiguous forward destination. Confirm the
 destination after reopening the saved survey with `next_question`.
 
+When building a timed follow-up from a brief, ask the required choice on
+an earlier page. Apply the skip rule to the follow-up and bind the timer
+only to its page. If a balanced assignment selects which choice to show,
+use the same scenario field in both rules. Try changing the answer and
+check that a hidden alternative cannot trigger the follow-up.
+
+Run `ep surveys import-qsf study.qsf --include-archived-questions --output study.ep`
+and inspect `data.archived_timer_inputs`. Each entry identifies the prior
+questions and any original draw used by the separate archived survey.
+Review `data.archived_editor_passages` before reusing a deleted display.
+These entries preserve the blank original prompt alongside a reference
+to the alternate editor copy. Supply its original images with `--graphic`.
+
 For a full shuffle with a write-in choice, include its label in the
 option list and add the question to `questions_to_randomize`. Use
 `options_to_pin` only if the label should stay in one position. After

@@ -48,7 +48,7 @@ from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order,
 from .matrix_entries import (
     bind_entries, budget_entry_choices, carried_matrix_rows, entered_form_rows, grid_source, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
-from .display_graphics import attach_picture_form, graphic_message, graphic_prompt, picture_form, reading_passage
+from .display_graphics import attach_picture_form, bound_passage, editor_passage, graphic_message, graphic_prompt, picture_form, reading_passage
 from .treatment_prompts import label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
 from .hot_spots import hot_spot
@@ -57,6 +57,7 @@ from .logic import (
     absent_selection, boolean_expression, constant_display_condition, contradictory_selection,
     inactive_question_test, legacy_page_selection, question_exposure,
 )
+from .archived_timing import timer_context
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template, user_agent_comparison
 from .input_templates import deleted_input_template
 from .scale_templates import deleted_scale_template
@@ -1909,6 +1910,32 @@ class _Compiler:
                 result = _Compiler(standalone, {q: self.raw[q] for q in qids}, graphics=self.graphics).build(
                     survey_class
                 )
+                if timers and not metadata and any(
+                    row.get("reason") == "Untranslated question display predicate"
+                    for row in result.page_timers
+                ):
+                    context = timer_context(self, standalone, locations, active_questions)
+                    if context:
+                        prior, receipt = context
+                        candidate = _Compiler(
+                            prior, {q.id: self.raw[q.id] for q in prior.questions}, graphics=self.graphics
+                        ).build(survey_class)
+                        if (
+                            candidate.humanize_schema is not None
+                            and all("timer" in row for row in candidate.page_timers)
+                            and not any(d.feature in {
+                                "Randomizer", "DisplayLogic", "InPageDisplayLogic", "PipedText",
+                                "DynamicChoices", "SkipLogic", "RandomizeQuestions",
+                            } or (d.feature == "Randomization" and d.source_id in receipt["question_ids"])
+                                for d in candidate.diagnostics)
+                            and ("draw_flow_id" not in receipt or any(
+                                a.get("kind") == "scenario_list" and a.get("flow_id") == receipt["draw_flow_id"]
+                                for a in candidate.assignments
+                            ))
+                        ):
+                            result = candidate
+                            for row in result.page_timers:
+                                row["prior_answers"] = receipt
             except (ValueError, TypeError, QuestionErrors, SurveyError) as exc:
                 for qid in controls:
                     timer_notes[qid] = (
@@ -1954,6 +1981,11 @@ class _Compiler:
             companions = {}
             source = selected_choice_source(raw) or matrix_rank_source(raw) or grid_source(raw)
             inactive = discarded.get(qid) or unused.get(qid)
+            draft = (
+                editor_passage(raw) if qid in discarded and len(locations[qid]) == 1
+                and qid not in self.duplicate_qids and not discarded[qid].raw.keys() - {"Type", "QuestionID"}
+                else None
+            )
             if (
                 source and inactive and len(locations[qid]) == 1
                 and (qid in discarded or not self.question_placements[source])
@@ -1964,7 +1996,15 @@ class _Compiler:
                     restored = None
                 if restored is not None:
                     carry_forward_blocks[qid] = restored
-            if qid in carry_forward_blocks:
+            if draft:
+                try:
+                    items = [bound_passage(self, draft, make_name(question.export_tag, qid, self.names))]
+                except (ValueError, QuestionErrors) as exc:
+                    self.report(qid, "EditorPassage", f"Deleted draft needs review: {exc}")
+                    items = []
+                else:
+                    self.report(qid, "EditorPassage", "The deleted prompt is blank. Review the alternate editor text before reuse.")
+            elif qid in carry_forward_blocks:
                 self.report(qid, kind, f"Archived follow-up retained with source {source} in a separate survey")
                 items = []
             elif (
@@ -2057,6 +2097,10 @@ class _Compiler:
                     **self.item_mapping(question, items),
                 }
             )
+            if items and draft:
+                self.crosswalk[-1]["editor_passage"] = {
+                    "source": "QuestionText_Unsafe", "original_prompt": raw["QuestionText"]
+                }
             if items and kind == "DB" and raw.get("Selector") == "GRB":
                 # Keep editor-only file references and display flags separate
                 # from the reusable message. They have no live page here.
@@ -11288,6 +11332,22 @@ class _Compiler:
             and isinstance(q.raw_text, str) and raw.get("QuestionText") == q.raw_text
             and re.search(r"""<(?:img|a)\b|class=["'](?:cursor-hover|il)["']""", q.raw_text, re.I)
         )
+        if (
+            q.type == "single_choice" and raw.get("QuestionType") == "MC"
+            and raw.get("Selector") == "SAVR" and q.choices and not q.scale
+            and not carry and not choice_labels and not option_content and not drawn_prompt
+            and q.id not in self.loop_positions and q.raw_text == raw.get("QuestionText")
+            and self.graphics and has_graphic(self.graphics, q.raw_text)
+            and not any(c.get("TextEntry") for c in choice_definitions(raw).values() if isinstance(c, dict))
+        ):
+            try:
+                caption = bound_passage(self, q.raw_text, name)
+            except ValueError as exc:
+                self.report(q.id, "Media", str(exc))
+            else:
+                q = replace(q, raw_text=caption.question_text)
+                raw = {**raw, "QuestionText": q.raw_text}
+                content = " ".join([q.raw_text] + [str(c.text) for c in q.choices])
         # A single numeric row can carry the full prompt above its control.
         # Preserve the source row label and units separately from the stimulus.
         numeric_prompt = (

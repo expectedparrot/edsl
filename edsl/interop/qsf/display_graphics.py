@@ -68,6 +68,27 @@ def reading_passage(compiler, raw, name):
     if raw.get("Choices") not in ([], {}) or not is_static_choice_message(metadata):
         raise ValueError("Expected an optional reading passage without response slots")
 
+    return bound_passage(compiler, text, name)
+
+
+def editor_passage(raw):
+    """A deleted display may retain one recoverable draft behind a blank prompt."""
+    from .questions import _static_message_settings, empty_formatting
+
+    draft = raw.get("QuestionText_Unsafe")
+    text = raw.get("QuestionText")
+    if (
+        raw.get("QuestionType") == "DB" and raw.get("Selector") in ("TB", "PTB")
+        and isinstance(text, str) and text and empty_formatting(text)
+        and isinstance(draft, str) and display(draft)
+        and not raw.get("QuestionText_Safe") and not raw.get("DisplayLogic")
+        and not raw.get("Choices") and not raw.get("SubSelector")
+        and _static_message_settings(raw)
+    ):
+        return draft
+
+
+def bound_passage(compiler, text, name):
     # Commit file bindings only after the whole fragment has been validated.
     fields = compiler.graphic_fields.copy()
     used = compiler.scenario_field_names | compiler.names

@@ -143,3 +143,48 @@ def test_cli_separates_live_and_deleted_spacers(tmp_path):
     deleted, = summary["archived_spacers"]
     assert live["qid"] == "QID2" and live["flow_id"] == "FL_2"
     assert deleted["qid"] == "QID4" and deleted["locations"][0]["scope"] == "trash"
+
+
+def test_deleted_editor_copy_retains_the_original_and_supplied_picture():
+    from edsl import QuestionImageClick
+
+    image = QuestionImageClick.example().stimulus_file()
+    draft = ('<font size="5">Read this first</font>'
+             '<img src="https://example.qualtrics.com/CP/Graphic.php?IM=IM_chart" width="129">')
+    data = archived(LAYOUT, QuestionText_Unsafe=draft)
+    missing = import_qsf(data, include_archived_questions=True).archived_questions
+    assert not missing.questions[0]["edsl_names"]
+    report = import_qsf(data, graphics={"IM_chart": image}, include_archived_questions=True)
+    bank = report.archived_questions
+    row, = bank.questions
+    assert row["editor_passage"] == {"source": "QuestionText_Unsafe", "original_prompt": LAYOUT}
+    name, = row["edsl_names"]
+    assert name not in report.survey.question_names
+    assert "Read this first" in bank.survey[name].question_text
+    assert any(d.feature == "EditorPassage" for d in bank.diagnostics)
+    picture = bank.humanize_schema["questions"][name]["prompt_content"][-1]
+    assert picture["width"] == 129
+    assert bank.scenario_list[0][picture["field"]].base64_string == image.base64_string
+
+
+@pytest.mark.parametrize("draft", [
+    '<script>alert(1)</script>Read', '<a href="javascript:alert(1)">Read</a>',
+    '<div onclick="go()">Read</div>', 'Read {{ user }}', 'Read ${e://Field/name}',
+])
+def test_deleted_editor_copy_rejects_active_or_dynamic_content(draft):
+    data = archived(LAYOUT, QuestionText_Unsafe=draft)
+    bank = import_qsf(data, include_archived_questions=True).archived_questions
+    assert not bank.questions[0]["edsl_names"]
+
+
+def test_cli_identifies_alternate_editor_text_only_in_trash(tmp_path):
+    data = archived(LAYOUT, QuestionText_Unsafe="<b>Old instructions</b>")
+    path = tmp_path / "draft.qsf"
+    path.write_text(json.dumps(data))
+    result = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(path), "--include-archived-questions",
+        "--output", str(tmp_path / "draft.ep"),
+    ])
+    assert result.exit_code == 0, result.output
+    row, = json.loads(result.output)["data"]["archived_editor_passages"]
+    assert row["qid"] == "QID4" and row["editor_passage"]["original_prompt"] == LAYOUT

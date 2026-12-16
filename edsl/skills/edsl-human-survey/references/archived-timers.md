@@ -69,3 +69,19 @@ multiple-choice question. Pass that question as `controller=` to
 `restore_timer_page`. It becomes the first page. Check each option against
 the stored choice ID and the Selected or NotSelected operator. Stop if the
 locator, response labels or placement are ambiguous.
+
+## Check a timed page that reads an earlier answer
+
+Inspect `data.archived_timer_inputs` in the CLI output. Match the timer
+QID and block ID to the entry under `archived_questions.timed_blocks`.
+The `prior_answers` record identifies the inactive source block and its
+required choices. The importer inserts a separate input page for reuse
+and leaves the live flow alone. This page is a reconstruction. The export
+does not specify where the unused blocks once appeared.
+
+When `draw_flow_id` is present, keep the accompanying ScenarioList and
+allocation method. Try every assignment and each choice, then change the
+answer and revisit the timed page. Only the visible choice should affect
+the follow-up. Verify that the timer starts after the input page.
+Ambiguous placements, optional inputs and draws that do not match the
+choice conditions still need review.
