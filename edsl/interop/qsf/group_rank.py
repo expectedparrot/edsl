@@ -15,6 +15,7 @@ class GroupRankColumns:
     variable_names: dict[str, str] = field(default_factory=dict)
     alternate_prompt: str | None = None
     write_in_options: dict[str, str] = field(default_factory=dict)
+    validation_message: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if not self.choices or len(set(self.choices.values())) != len(self.choices):
@@ -175,6 +176,57 @@ def _starting_groups(defaults, mapping):
             raise ValueError("Expected a group and rank for a preassigned card")
         groups[cid], ranks[cid] = position["Group"], position["Rank"]
     return mapping.decode(groups, ranks)
+
+
+def _required_matches(raw, settings, choices, groups):
+    """Translate a conjunction of placements using source IDs and zero-based groups."""
+    import re
+
+    from .logic import boolean_expression
+
+    custom = settings.get("CustomValidation")
+    qid = raw.get("QuestionID")
+    if (
+        not isinstance(custom, dict) or custom.keys() - {"Logic", "Message"}
+        or not isinstance(custom.get("Message", {}), dict)
+        or not isinstance(qid, str) or not qid
+        or settings.get("ForceResponse") != "ON"
+        or any(str(settings.get(k)) != "1" for k in ("MinChoices", "MaxChoices"))
+        or raw.get("DefaultChoices") or len(choices) != len(groups)
+    ):
+        raise ValueError("Expected a required one-to-one group/rank check")
+    matches = {}
+
+    def placement(test):
+        locator = test.get("LeftOperand")
+        if (
+            test.keys() - {"Type", "LogicType", "Operator", "LeftOperand", "ChoiceLocator",
+                           "QuestionID", "QuestionIDFromLocator", "QuestionIsInLoop",
+                           "Description", "Conjunction", "Conjuction"}
+            or test.get("Type") != "Expression" or test.get("LogicType") != "Question"
+            or test.get("Operator") != "Selected" or test.get("QuestionID") != qid
+            or test.get("QuestionIDFromLocator", qid) != qid
+            or test.get("QuestionIsInLoop", "no") != "no"
+            or not isinstance(locator, str) or test.get("ChoiceLocator", locator) != locator
+        ):
+            return None
+        found = re.fullmatch(
+            rf"q://{re.escape(qid)}/SelectableChoice/Group/([0-9]+)/(0|[1-9][0-9]*)", locator
+        )
+        if not found:
+            return None
+        cid, index = found.groups()
+        if cid not in choices or int(index) >= len(groups) or groups[int(index)] in matches:
+            return None
+        matches[groups[int(index)]] = choices[cid]
+        return True
+
+    valid = boolean_expression(
+        custom.get("Logic"), placement, lambda op, parts: op == "and" and all(parts)
+    )
+    if not valid or len(matches) != len(groups) or set(matches.values()) != set(choices.values()):
+        raise ValueError("Expected exactly one required placement per card and group")
+    return matches
 
 
 def group_rank_question(raw, name, css, *, compiler=None):
@@ -350,11 +402,16 @@ def group_rank_question(raw, name, css, *, compiler=None):
     if (
         force not in ("ON", "OFF")
         or settings.keys() - {"Type", "ForceResponse", "MinChoices", "MaxChoices"}
-        or kind not in ("None", "ChoiceRange", "GroupChoiceRange")
+        - ({"CustomValidation"} if kind == "CustomValidation" else set())
+        or kind not in ("None", "ChoiceRange", "GroupChoiceRange", "CustomValidation")
     ):
         raise ValueError("Group/rank validation requires review")
     limits = {}
-    if kind == "None":
+    message = {}
+    if kind == "CustomValidation":
+        limits["required_matches"] = _required_matches(raw, settings, choices, groups)
+        message = settings["CustomValidation"].get("Message", {}).copy()
+    elif kind == "None":
         if force == "ON" or any(settings.get(k) for k in ("MinChoices", "MaxChoices")):
             raise ValueError("Group/rank required placement needs an explicit range")
     else:
@@ -410,7 +467,7 @@ def group_rank_question(raw, name, css, *, compiler=None):
     modes = {choices[cid]: mode for cid, mode in entries.items()}
     mapping = GroupRankColumns(
         choices, groups, raw.get("RecodeValues") or {}, raw.get("VariableNaming") or {},
-        alternate_prompt=alternate, write_in_options=modes,
+        alternate_prompt=alternate, write_in_options=modes, validation_message=message,
     )
     question = QuestionGroupRank(
         name, prompt, list(choices.values()), groups, choice_images=cards or None,

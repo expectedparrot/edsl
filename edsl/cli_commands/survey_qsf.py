@@ -165,6 +165,8 @@ def import_qsf_command(
     Match library_documents and archived_library_documents to their own scenario lists.
     For inline pictures in display text, pass --graphic ID FILE for each
     original and compare data.reading_passages with the source image counts.
+    For device branches and question visibility, data.device_types_field
+    names the scenario field for replaying mobile, desktop and unknown devices.
     For skip_if_empty in data.browser_metadata or data.page_timers, replay
     a route with no visible prompts and verify that its export cells stay blank.
     With --include-archived-questions, inspect data.timer_restoration_guide
@@ -516,6 +518,7 @@ def import_qsf_command(
         },
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,
+        "device_types_field": report.device_types_field,
         "location_maps": report.location_maps,
         "start_date": report.start_date,
         "country_branch_fields": report.country_branch_fields,
@@ -814,7 +817,11 @@ def import_qsf_command(
             }
         if shuffled_write_ins:
             summary[prefix + "shuffled_write_ins"] = shuffled_write_ins
-        for key, attr in (("ranked_write_ins", "write_in_options"), ("initial_groups", "initial_groups")):
+        for key, attr in (
+            ("ranked_write_ins", "write_in_options"),
+            ("initial_groups", "initial_groups"),
+            ("required_matches", "required_matches"),
+        ):
             values = {
                 name: getattr(bank.survey[name], attr) for name in bank.group_ranks
                 if getattr(bank.survey[name], attr)
@@ -1259,6 +1266,7 @@ def import_qsf_command(
         "carried_matrix_rows": summary["carried_matrix_rows"],
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,
+        "device_types_field": report.device_types_field,
         "location_maps": report.location_maps,
         "start_date": report.start_date,
         "country_branch_fields": report.country_branch_fields,

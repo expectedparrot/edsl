@@ -62,7 +62,7 @@ from .hot_spots import hot_spot
 from .loops import LOOP_PROMPTS, compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
 from .logic import (
     absent_selection, boolean_expression, constant_display_condition, contradictory_selection,
-    inactive_question_test, legacy_page_selection, question_exposure,
+    device_category, inactive_question_test, legacy_page_selection, question_exposure,
 )
 from .archived_timing import timer_context
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template, user_agent_comparison
@@ -2916,30 +2916,21 @@ class _Compiler:
             if self.country_code_field is None:
                 self.country_code_field = make_name("qsf_country_code", "country", self.scenario_field_names)
             return country_condition(self.country_code_field, test["Operator"], code)
-        if flow_branch and test.get("LogicType") == "DeviceType":
-            device = test.get("LeftOperand")
-            operator = test.get("Operator")
-            if (
-                not isinstance(device, str)
-                or device.lower() not in {
-                    "mobile", "android", "blackberry", "ipad", "iphone", "ipod",
-                    "opera", "palm", "windows", "generic",
-                }
-                or operator not in ("Is", "IsNot")
-                or test.keys() - {"Type", "LogicType", "LeftOperand", "Operator", "Description", "Conjunction", "Conjuction"}
-            ):
+        if test.get("LogicType") == "DeviceType":
+            device = device_category(test)
+            if device is None:
                 return None
             if self.device_types_field is None:
                 self.device_types_field = make_name("qsf_device_types", "device", self.scenario_field_names)
             field = "scenario." + self.device_types_field
-            op = "in" if operator == "Is" else "not in"
+            op = "in" if test["Operator"] == "Is" else "not in"
             # Render a fixed Boolean before the rule evaluator compares it.
             # The caller's scenario values never become part of the expression.
             known = (
                 f"scenario is defined and {field} is defined and {field} is sequence "
                 f"and {field} is not string and {field} is not mapping"
             )
-            return f"'{{{{ {known} and \"{device.lower()}\" {op} {field} }}}}' == 'True'"
+            return f"'{{{{ {known} and \"{device}\" {op} {field} }}}}' == 'True'"
         if test.get("LogicType") == "EmbeddedField":
             field = test.get("LeftOperand")
             quality = quality_key(field)

@@ -80,6 +80,23 @@ def boolean_expression(logic, compile_test, combine=_format_rule):
     return _join(parts, outer, combine)
 
 
+def device_category(test):
+    """An attempt-opening observation can control both branches and question displays."""
+    device = test.get("LeftOperand")
+    if (
+        test.get("Type") != "Expression" or test.get("LogicType") != "DeviceType"
+        or not isinstance(device, str)
+        or device.lower() not in {
+            "mobile", "android", "blackberry", "ipad", "iphone", "ipod",
+            "opera", "palm", "windows", "generic",
+        }
+        or test.get("Operator") not in ("Is", "IsNot")
+        or test.keys() - {"Type", "LogicType", "LeftOperand", "Operator", "Description", "Conjunction", "Conjuction"}
+    ):
+        return None
+    return device.lower()
+
+
 def question_exposure(test, questions):
     qid = test.get("QuestionID")
     operator = test.get("Operator")

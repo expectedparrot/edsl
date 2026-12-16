@@ -85,3 +85,24 @@ first. The text is required only while the card is assigned. Use
 `{{ projects.answer | ranked_selection(["New suggestion"], true, true) | verbatim }}`
 to display the details in rank order. Set the last flag to `false` for
 labels only. For multiple groups as above, test placements separately.
+
+## Check comprehension with one card per group
+
+For “match each color to the correct category before continuing”, use
+
+```python
+from edsl import QuestionGroupRank, Survey
+
+colors = QuestionGroupRank(
+    "colors", "Match each color", ["Blue", "Red"], ["Warm", "Cool"],
+    required_matches={"Warm": "Red", "Cool": "Blue"},
+)
+survey = Survey([colors], questions_to_randomize=["colors"])
+```
+
+Require the answer `{"Warm": ["Red"], "Cool": ["Blue"]}`. Try swapping the two
+cards after a shuffle. Both the browser and server should reject the swap.
+Start with an empty board and fixed labels. The key is visible to the browser,
+so avoid this design for confidential grading. After QSF import, inspect
+`data.required_matches` and any `data.archived_required_matches`. A library
+message ID is retained for review and Coopr supplies generic retry wording.

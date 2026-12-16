@@ -3066,6 +3066,11 @@ columns such as `browser_metadata.MetaInfo_Resolution`. An unvisited or
 unsubmitted page has empty cells. Questions answered by a model produce no
 browser sample.
 
+Device rules on individual questions and flow branches share the
+attempt-opening observation named by `report.device_types_field`. Coopr can
+use this observation to skip a page before collecting any page metadata.
+A missing observation satisfies neither a positive nor a negative test.
+
 When every prompt can be hidden, look for `skip_if_empty` on the capture
 record. Coopr records a sample only on submission of the visible group.
 Test the skipped route and check for empty export cells, including the
@@ -3419,6 +3424,13 @@ A submitted placement can gate a later block at any rank. In one group,
 `ChoiceGroup/SelectedChoices` lists the original labels in rank order.
 `SelectedChoicesTextEntry` substitutes entered details where available.
 Across groups, these pipes require a maximum of one placement overall.
+
+For required one-to-one matching, the importer accepts a conjunction of
+`Selected` checks on the same question covering every choice and group once
+with a one-card limit per group. It resolves source IDs and zero-based groups
+before shuffling. Inspect `data.required_matches` in the CLI. A reference to a
+library retry message stays in `report.group_ranks[name].validation_message`.
+Coopr uses a generic retry prompt and exposes the matching key in browser data.
 
 Check `data.ranked_write_ins` and `data.initial_groups` in CLI output
 and the corresponding `archived_` fields for unused questions. Starting

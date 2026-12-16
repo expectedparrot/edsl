@@ -592,6 +592,12 @@ Include the pictures in the feedback. Compare `data.reading_passages` with
 the number of pictures in each message and check their order and sizes.
 A `Media` warning can mean the message still has a URL in place of an image.
 
+For device-dependent question visibility or branching, inspect
+`data.device_types_field`. Replay the same scenario with that field set
+to `["mobile", "iphone"]`, set to `[]` for desktop, and omitted for unknown.
+With no observation both positive and negative device tests fail. A skipped
+page must leave browser measurements blank.
+
 Look for `skip_if_empty` in `data.browser_metadata` and `data.page_timers`.
 Try one assignment that reveals a prompt and one that hides the whole page.
 Only the visible route should have a visit and values in the export.

@@ -13,7 +13,7 @@ from ...coop.coop_humanize_schema import (
     validate_humanize_schema,
 )
 from ...coop.exceptions import HumanizeSchemaValidationError
-from .logic import boolean_expression, inactive_question_test
+from .logic import boolean_expression, device_category, inactive_question_test
 from .treatment import field_values_for_logic, matching_field_values
 from .questions import labels, source_number
 from .randomization import uses_source_order
@@ -706,6 +706,10 @@ def _can_skip_empty_page(guards, field_domains):
 
     def known(test):
         # The caller has checked translation and rejected same-page reads.
+        if device_category(test) is not None:
+            # Coopr supplies the attempt's opening device before group navigation.
+            # Unknown devices match neither side and may leave the page empty.
+            return True
         if test.get("LogicType") == "Question":
             return True
         if test.get("LogicType") != "EmbeddedField":

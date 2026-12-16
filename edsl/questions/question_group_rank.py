@@ -41,6 +41,7 @@ class QuestionGroupRank(QuestionBase):
         choice_images: Optional[dict[str, dict]] = None,
         write_in_options: Optional[dict[str, str]] = None,
         initial_groups: Optional[dict[str, list[str]]] = None,
+        required_matches: Optional[dict[str, str]] = None,
     ):
         self.question_name = question_name
         self.question_text = question_text
@@ -69,6 +70,21 @@ class QuestionGroupRank(QuestionBase):
                 raise QuestionCreationValidationError(
                     "Bounds must be whole numbers between zero and the number of choices."
                 )
+        if required_matches is not None:
+            if (
+                not isinstance(required_matches, dict)
+                or required_matches.keys() != set(group_labels)
+                or group_count != size
+                or any(not isinstance(v, str) for v in required_matches.values())
+                or set(required_matches.values()) != set(question_options)
+                or not min_per_group <= 1 <= max_per_group
+                or write_in_options or initial_groups is not None
+            ):
+                raise QuestionCreationValidationError(
+                    "Matching requires one distinct fixed card per group and an empty starting board."
+                )
+            min_per_group = max_per_group = 1
+            self._required_matches = required_matches.copy()
         if max(min_items, group_count * min_per_group) > min(
             max_items, group_count * max_per_group
         ):
@@ -115,6 +131,11 @@ class QuestionGroupRank(QuestionBase):
                 self._initial_groups = self.create_response_model()(answer=initial_groups).answer
             except ValueError as exc:
                 raise QuestionCreationValidationError("Invalid initial card placement.") from exc
+
+    @property
+    def required_matches(self):
+        """Expected card label per group for a one-to-one comprehension check."""
+        return getattr(self, "_required_matches", None)
 
     @property
     def initial_groups(self):
@@ -205,11 +226,17 @@ class QuestionGroupRank(QuestionBase):
                     raise ValueError(
                         "Total number of selected choices is outside its bounds."
                     )
+                if self.required_matches and any(
+                    answer[group] != [card] for group, card in self.required_matches.items()
+                ):
+                    raise ValueError("Check each match and try again.")
                 return answer
 
         return GroupRankResponse
 
     def _simulate_answer(self, human_readable=False):
+        if self.required_matches:
+            return {"answer": {g: [self.required_matches[g]] for g in self.group_labels}}
         # Fill the required minimum in every group before distributing extras.
         choices = iter(
             label + ": Example" if self.write_in_options.get(label) == "required" else label

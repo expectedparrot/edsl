@@ -434,3 +434,78 @@ def test_single_group_pipe_obeys_rank_and_requested_value(suffix, display):
     assert not report.diagnostics
     values = {"sort": {"answer": {"A": ["Blue", "Green: green: apple", "Red"]}}}
     assert report.survey["later"].render(values).question_text == f"Recall Blue, {display}, Red"
+
+
+def matching_source():
+    data, raw = survey_source()
+    del raw["Choices"]["7"]
+    raw["ChoiceOrder"] = [9, 2]
+    clause = {"Type": "If"}
+    for i, cid in enumerate([2, 9]):
+        locator = f"q://QID1/SelectableChoice/Group/{cid}/{i}"
+        clause[str(i)] = dict(
+            LogicType="Question", Type="Expression", QuestionID="QID1", Operator="Selected",
+            LeftOperand=locator, ChoiceLocator=locator, **({"Conjuction": "And"} if i else {}),
+        )
+    raw["Validation"]["Settings"].update(
+        Type="CustomValidation",
+        CustomValidation={"Logic": {"Type": "BooleanExpression", "0": clause},
+                          "Message": {"messageID": "MS_retry"}},
+    )
+    return data, clause
+
+
+def test_matching_preserves_source_ids_through_shuffle_roundtrip_and_cli(tmp_path):
+    import json
+    from edsl import Survey
+    from tests.test_cli_qsf import invoke
+
+    data, _ = matching_source()
+    report = import_qsf(data)
+    cards = Survey.from_dict(report.survey.to_dict())["consent"]
+    assert report.group_ranks["consent"].validation_message == {"messageID": "MS_retry"}
+    assert cards.required_matches == {"A": "Blue", "B": "Green"}
+    for order in [["Green", "Blue"], ["Blue", "Green"]]:
+        cards.question_options = order
+        model = cards.create_response_model()
+        assert model(**cards._simulate_answer()).answer == {"A": ["Blue"], "B": ["Green"]}
+        with pytest.raises(ValueError, match="Check each match"):
+            model(answer={"B": ["Blue"], "A": ["Green"]})
+    source = tmp_path / "cards.qsf"
+    source.write_text(json.dumps(data))
+    result, payload = invoke(source, tmp_path / "cards.ep")
+    assert result.exit_code == 0, result.output
+    assert payload["data"]["required_matches"] == {"consent": cards.required_matches}
+
+
+@pytest.mark.parametrize("change", [
+    {"Operator": "NotSelected"}, {"Conjuction": "Or"}, {"QuestionID": "QID3"},
+    {"QuestionIsInLoop": "yes"}, {"ChoiceLocator": "other"},
+    *[{"LeftOperand": loc, "ChoiceLocator": loc}
+      for loc in ("q://QID1/SelectableChoice/Group/9/0", "q://QID1/SelectableChoice/Group/2/1",
+                  "q://QID1/SelectableChoice/Group/9/2", "q://QID1/SelectableChoice/Group/7/1")],
+    None,
+])
+def test_matching_rejects_ambiguous_custom_checks(change):
+    data, clause = matching_source()
+    if change is None:
+        del clause["1"]
+    else:
+        clause["1"].update(change)
+    assert "consent" not in import_qsf(data).survey.question_names
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"required_matches": {"A": "Blue", "B": "Blue"}},
+    {"required_matches": {"A": "Blue", "B": []}},
+    {"max_items": 1}, {"min_per_group": 2},
+    {"initial_groups": {"A": ["Blue"], "B": ["Green"]}},
+    {"write_in_options": {"Blue": "optional"}},
+])
+def test_invalid_matching_constraints(kwargs):
+    from edsl import QuestionGroupRank
+    from edsl.questions.exceptions import QuestionCreationValidationError
+
+    kwargs.setdefault("required_matches", {"A": "Blue", "B": "Green"})
+    with pytest.raises(QuestionCreationValidationError):
+        QuestionGroupRank("cards", "Match", ["Blue", "Green"], ["A", "B"], **kwargs)

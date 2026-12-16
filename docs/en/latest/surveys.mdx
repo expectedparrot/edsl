@@ -55,6 +55,13 @@ keeps braces typed by a respondent literal.
 
 ### Shuffle cards and route by group
 
+For a matching comprehension check, use
+`QuestionGroupRank("colors", "Match each color", ["Red", "Blue"], ["Cool", "Warm"], required_matches={"Cool": "Blue", "Warm": "Red"})`.
+Each group must receive its specified card. The answer still maps group names
+to lists, and shuffling the pool keeps the same key. Coopr validates on both
+the client and server. The key travels to the browser, so use this only when
+respondents may inspect it.
+
 For a Pick, Group, & Rank question, use `QuestionGroupRank` with unique card
 and group labels. Include the question in `Survey(..., questions_to_randomize=...)`
 to shuffle the initial deck. A response such as `{"Now": ["Signs", "Shelters"], "Later": ["Lighting"]}`
@@ -503,7 +510,7 @@ A branch can search embedded text for a prior free-text answer or a declared rec
 
 For a field set several times in the main flow, inspect `report.assignments`. Each unconditional literal assignment has its own compute question. A branch reads the most recent value at that point. A declaration can also copy an earlier free-text answer alongside a literal. An unsupported formula keeps the entire declaration under review. When a named arm is absent from the current export, EDSL can compare its label against a known set of unambiguous text values. Check case-only differences and numeric codes in the diagnostics.
 
-For a survey-flow branch that tests device type, import the Humanize schema along with the survey. Coopr captures the browser's device categories when the respondent starts the attempt and reuses them if the respondent returns on another device. For a synthetic run, supply the field named by `report.device_types_field` in your scenario. For example, `Scenario({report.device_types_field: ["mobile", "iphone"]})` represents an iPhone and an empty list represents a desktop. Omitting the field leaves device type unknown, so neither an `Is` nor an `IsNot` condition matches.
+For a flow branch or question display rule that tests device type, import the Humanize schema along with the survey. Coopr captures the browser's device categories when the respondent starts the attempt and reuses them if the respondent returns on another device. For a synthetic run, supply the field named by `report.device_types_field` in your scenario. For example, `Scenario({report.device_types_field: ["mobile", "iphone"]})` represents an iPhone and an empty list represents a desktop. Omitting the field leaves device type unknown, so neither an `Is` nor an `IsNot` condition matches.
 
 
 For a contact code that may be missing, supply the declared text field in

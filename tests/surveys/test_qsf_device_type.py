@@ -53,3 +53,63 @@ def test_unknown_device_operand_stays_in_review():
     report = import_qsf(device_survey("other-appliance"))
     assert report.device_types_field is None
     assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+def display_condition(device="mobile", operator="Is"):
+    return device_survey(device, operator)["SurveyElements"][-1]["Payload"]["Flow"][0]["BranchLogic"]
+
+
+@pytest.mark.parametrize("capture", ["metadata", "timing"])
+@pytest.mark.parametrize("operator", ["Is", "IsNot"])
+def test_device_visibility_precedes_page_measurements(capture, operator):
+    from tests.surveys.test_qsf_browser_metadata import instrument as browser
+    from tests.surveys.test_qsf_page_timers import source as timed
+
+    data, _, _ = browser() if capture == "metadata" else timed()
+    data["SurveyElements"][0]["Payload"]["DisplayLogic"] = display_condition("Mobile", operator)
+    report = import_qsf(data)
+    receipt, = report.browser_metadata if capture == "metadata" else report.page_timers
+    assert receipt["skip_if_empty"] and "reason" not in receipt
+    survey = Survey.from_dict(report.survey.to_dict())
+    validate_humanize_schema(survey, report.humanize_schema)
+    field = report.humanize_schema["survey"]["device_types_field"]
+    rule, = survey.rule_collection.non_default_rules
+    assert rule.before_rule and survey.question_names[rule.current_q] == "feedback"
+    for categories in (["mobile", "android"], [], None, "mobile", {}):
+        visible = isinstance(categories, list) and ("mobile" in categories) == (operator == "Is")
+        assert rule.evaluate({"scenario." + field: categories}) == (not visible)
+    assert rule.evaluate({})
+
+
+@pytest.mark.parametrize("change", [
+    {"LeftOperand": "unsupported"}, {"RightOperand": "other"}, {"Operator": "Contains"},
+])
+def test_malformed_device_display_cannot_authorize_capture(change):
+    from tests.surveys.test_qsf_browser_metadata import instrument as browser
+
+    data, _, _ = browser()
+    logic = display_condition()
+    logic["0"]["0"].update(change)
+    data["SurveyElements"][0]["Payload"]["DisplayLogic"] = logic
+    report = import_qsf(data)
+    assert not report.device_types_field
+    assert "reason" in report.browser_metadata[0]
+    assert any(d.feature == "DisplayLogic" for d in report.diagnostics)
+
+
+def test_cli_exposes_shared_device_field(tmp_path):
+    import json
+    from tests.test_cli_qsf import invoke
+
+    data = device_survey()
+    data["SurveyElements"][0]["Payload"]["DisplayLogic"] = display_condition("ipad", "IsNot")
+    source = tmp_path / "example.qsf"
+    source.write_text(json.dumps(data))
+    output = tmp_path / "report.json"
+    result, payload = invoke(source, tmp_path / "device.ep", "--report", str(output))
+    assert result.exit_code == 0, result.output
+    field = payload["data"]["device_types_field"]
+    assert field == "qsf_device_types" == json.loads(output.read_text())["device_types_field"]
+    report = import_qsf(data)
+    rules = report.survey.rule_collection.non_default_rules
+    assert len(rules) == 2 and all(f"scenario.{field}" in rule.expression for rule in rules)
