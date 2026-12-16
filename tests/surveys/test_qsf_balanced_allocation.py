@@ -927,9 +927,23 @@ def test_balanced_questions_require_scope_and_stable_page_boundaries():
     assert any(d.feature == "RandomizeQuestions" for d in import_qsf(data).diagnostics)
     layout = data["SurveyElements"][-2]["Payload"][0]["Options"]["Randomization"]["Advanced"]
     layout["QuestionsPerPage"] = 2
+    assert any(d.feature == "RandomizeQuestions" for d in import_qsf(data).diagnostics)
     report = import_qsf(data, allocation_scope="reviews")
-    assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
-    assert not report.assignments
+    assert not report.diagnostics
+    sample, = [p for p in report.assignments if p["kind"] == "balanced_slot_sample"]
+    first, second = sample["runs"]
+    survey = report.survey
+    groups = list(survey.question_groups)
+    gate = sample["question"]
+    group = next(k for k in groups if survey.question_groups[k] == (0, 0))
+    for seed in range(4):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        answers = {gate: "|QIDab|QIDa|"}
+        page = survey.next_group(group, answers, order=order)
+        assert page["question_names"] == ["intro", first["members"]["QIDab"]]
+        answers.update(dict.fromkeys(page["question_names"], "ok"))
+        page = survey.next_group(page["group_name"], answers, order=order)
+        assert page["question_names"] == [second["members"]["QIDa"], "outro"]
 
 
 def sampled_visits():
