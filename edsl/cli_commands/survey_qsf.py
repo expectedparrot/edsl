@@ -194,6 +194,8 @@ def import_qsf_command(
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
     Verify data.recovered_form_references against the listed prompts and choices.
     Inspect data.recovered_entry_pipes for inferred text answers in alternative blocks.
+    Verify each data.redundant_choice_pipes gate and all its write-in alternatives.
+    Inspect data.timed_jumps for the timer ID and the message that starts its page.
     Review data.blank_entry_pipes for messages and forms that share the entry page.
     Confirm the local_id and witness_entry against the two original prompts.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
@@ -470,6 +472,10 @@ def import_qsf_command(
             for row in report.questions for name in row["edsl_names"]
             if report.matrix_settings.get(name, {}).get("format", {}).get("type") == "carousel"
         ],
+        "redundant_choice_pipes": [
+            {"flow_id": row["flow_id"], "qid": row["qid"], **row["redundant_choice_pipe"]}
+            for row in report.questions if row.get("redundant_choice_pipe")
+        ],
         "blank_entry_pipes": [
             {"flow_id": row["flow_id"], "qid": row["qid"], "sources": row["blank_entry_pipes"]}
             for row in report.questions if row.get("blank_entry_pipes")
@@ -580,6 +586,7 @@ def import_qsf_command(
             s for s in report.skips
             if s.get("source_item") and report.survey[s["source_item"]].question_type in ("matrix", "checkbox_matrix")
         ],
+        "timed_jumps": [s for s in report.skips if s.get("timer_companion")],
         "deferred_jumps": [s for s in report.skips if s.get("after_check")],
         "recipient_copies": [a for a in report.assignments if a.get("kind") == "recipient_copy"],
         "recipient_differences": [

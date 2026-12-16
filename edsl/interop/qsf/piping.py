@@ -706,6 +706,91 @@ def pipe_text(text, answers, *, prompt=False, expanded=False, keyed_label=False)
     return _TEXT.sub(substitute, text)
 
 
+def redundant_choice_pipe(compiler, raw, rows, submitted, eligibility):
+    """Recognize one dangling reference inside an exhaustive set of conditional answers."""
+    from .logic import boolean_expression
+
+    text = raw.get("QuestionText")
+    field = "ChoiceGroup/SelectedChoicesTextEntry"
+    if not isinstance(text, str) or field not in text or _ACTIVE.search(unescape(text)):
+        return None
+    # Work only on consecutive visible tokens. Never edit an attribute,
+    # a stand-alone missing source or wording between two substitutions.
+    def groups(value):
+        runs = []
+        for match in _TEXT.finditer(value):
+            if match[2] != field or match[3] is not None:
+                continue
+            gap = value[runs[-1][-1].end():match.start()] if runs else ""
+            if not runs or not re.fullmatch(r"(?:</?(?:span|b|strong|i|em)\b[^>]*>)*", gap, re.I):
+                runs.append([])
+            runs[-1].append(match)
+        return runs
+
+    runs = groups(text)
+    absent = [m for run in runs for m in run if m[1] not in compiler.raw]
+    if len(absent) != 1:
+        return None
+    missing, = absent
+    if not re.fullmatch(r"QID[0-9]+", missing[1]) or compiler.referenced[missing[1]]:
+        return None
+    run = next(r for r in runs if missing in r)
+    if any(text.rfind("<", 0, m.start()) > text.rfind(">", 0, m.start()) for m in run):
+        return None
+    if missing in (run[0], run[-1]):
+        return None
+    for version in ("QuestionText_Safe", "QuestionText_Unsafe"):
+        draft = raw.get(version, text)
+        if draft != text and (
+            not isinstance(draft, str)
+            or not any([m[1] for m in group] == [m[1] for m in run] for group in groups(draft))
+        ):
+            return None
+
+    gate = None
+    alternatives = {}
+    for match in run:
+        if match is missing:
+            continue
+        qid = match[1]
+        source = compiler.raw[qid]
+        if (
+            qid not in rows or qid in eligibility or compiler.question_placements[qid] != 1
+            or not isinstance(submitted.get(match.groups()), SelectedWriteIn)
+            or source.get("InPageDisplayLogic")
+        ):
+            return None
+        test = boolean_expression(source.get("DisplayLogic"), lambda t: t, combine=lambda *_: None)
+        if not isinstance(test, dict) or test.get("Operator") != "Selected" or test.get("LogicType") != "Question":
+            return None
+        locator = test.get("ChoiceLocator")
+        link = re.fullmatch(r"q://(QID[0-9]+)/SelectableChoice/([0-9]+)", str(locator))
+        if (
+            not link or test.get("QuestionID") != link[1] or test.get("LeftOperand", locator) != locator
+            or test.get("QuestionIDFromLocator", link[1]) != link[1]
+            or gate not in (None, link[1]) or link[2] in alternatives
+        ):
+            return None
+        gate = link[1]
+        alternatives[link[2]] = qid
+    if gate not in rows or gate in eligibility or compiler.question_placements[gate] != 1:
+        return None
+    question, items = rows[gate]
+    if (
+        len(items) != 1 or items[0].question_type != "multiple_choice"
+        or not question.validation or question.validation.force_response is not True
+        or {str(c.id) for c in question.choices} != set(alternatives)
+        or len(items[0].question_options) != len(alternatives)
+        or any(compiler.raw[gate].get(key) for key in (
+            "DisplayLogic", "InPageDisplayLogic", "DynamicChoices", "ChoiceDisplayLogic",
+        ))
+    ):
+        return None
+    return text[:missing.start()] + text[missing.end():], dict(
+        missing_qid=missing[1], gate_qid=gate, sources=alternatives
+    )
+
+
 def unsubmitted_entry_text(text, pending, submitted, raw_questions):
     """Preserve empty same-page substitutions in visible message text."""
     if (

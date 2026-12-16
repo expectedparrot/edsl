@@ -91,7 +91,7 @@ from .piping import (
     static_choice, write_in_sources, checkbox_sources, matrix_sources, rank_sources,
     table_entry_sources, recover_form_reference,
     copied_entry_pipe,
-    unsubmitted_entry_text,
+    unsubmitted_entry_text, redundant_choice_pipe,
     pipe_answer_math, pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
     text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
 )
@@ -1601,6 +1601,7 @@ class _Compiler:
                 ),
                 terminal=self.quotas.terminal if self.quotas else None,
                 deferred=self.deferred_jumps,
+                page_size=automatic_page_size(self.source.options.raw),
             )
             skips.extend(dict(flow_id=flow_id, **skip) for skip in skip_audit)
 
@@ -10484,6 +10485,23 @@ class _Compiler:
                 complement = self.adjacent_slider_sample(node, q, raw)
             # In-page visibility can change without submitting an entry.
             # Preserve the original page, including any automatic page limit.
+            redundant = None
+            if (
+                not (uncertain or display_unknown or self.scripted)
+                and raw.get("QuestionType") == "DB" and raw.get("Selector") == "TB"
+                and q.raw_text == raw.get("QuestionText")
+            ):
+                result = redundant_choice_pipe(self, raw, rows, submitted_answers, eligibility)
+                if result:
+                    text, redundant = result
+                    q = replace(q, raw_text=text)
+                    raw = {**raw, "QuestionText": text}
+                    self.report(
+                        qid, "RedundantChoicePipe",
+                        "A missing choice reference contributes a blank. All alternatives "
+                        "already have a submitted source. Review redundant_choice_pipes.",
+                        category="question_content",
+                    )
             blank_entries = []
             if (
                 fixed_pages and ordered_page and page_text_answers and not followup_page
@@ -10972,6 +10990,7 @@ class _Compiler:
                     **({"form_choices": form_choices} if form_choices and items else {}),
                     **({"recovered_form_reference": recovered_form} if recovered_form and items else {}),
                     **({"blank_entry_pipes": blank_entries} if blank_entries else {}),
+                    **({"redundant_choice_pipe": redundant} if redundant else {}),
                     **({"recovered_page_tests": recovered} if recovered and page_test else {}),
                     **({"row_text_questions": {cid: entry.question_name for cid, entry in companions.items()}}
                        if companions else {}),

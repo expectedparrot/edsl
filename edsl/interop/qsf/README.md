@@ -1047,6 +1047,22 @@ checks prior block exits and the source question's own eligibility, so an
 old answer to a skipped question cannot reveal a follow-up. Ambiguous field
 IDs and unresolved presentation order still require review.
 
+For a one-field form, a jump must identify the actual field ID. For an
+age screen using `LessThan` with a value of 18, 17.9 takes the exit.
+18, blank and malformed text continue. A text entry can also jump when
+displayed. The post-answer rule runs even on a blank submission. Hiding
+the entry bypasses that rule.
+
+A forward jump can name the clock at the start of a fixed two-item page.
+Check `data.timed_jumps` in the CLI output. The original `target` is the
+timer ID, `timer_companion` identifies the message and `destination` names
+the EDSL question. The clock remains bound to its page group. A checkbox
+count can supply its threshold in `Value`. Two single-row horizontal
+sliders in the same ordered block can compare numeric answers when
+the earlier row precedes all jumps and has no display condition. Missing
+answers do not satisfy the comparison. A reference to a different row
+or an unknown total stays under review.
+
 ## Loop & Merge
 
 A loop expands into one native block per source row. Each row keeps its
@@ -2189,6 +2205,14 @@ use a balanced ScenarioList. After a respondent page, supply an allocation
 scope and inspect the shared-state allocation. It lists the original group
 IDs and the complete field tuple for each arm. Field spellings such as
 `time` and `TIME` can refer to different values. Test them together.
+
+A recap may list adjacent selected answers from mutually exclusive questions
+with write-ins. If one missing reference occurs inside the list and every
+option of a required single choice already has a distinct submitted source,
+the importer leaves that reference blank and reports `RedundantChoicePipe`.
+Check `data.redundant_choice_pipes` for the missing ID and the option-to-source
+mapping. An incomplete set, ambiguous gate or missing reference on its own
+still needs review.
 
 For a message or form that shares a fixed page with its source text entry,
 inspect `data.blank_entry_pipes`. Each source is a question ID for a single

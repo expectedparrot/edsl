@@ -443,8 +443,53 @@ def matrix_cell(test, question, item, raw, *, stable_rows=False):
     )
 
 
-def skip_predicate(rule, question, items, *, raw, allow_missing=False):
+def _slider_comparison(rule, question, items, raw, previous):
+    """Compare one submitted slider row to an earlier row from this visit."""
+    symbols = {"GreaterThan": ">", "GreaterThanOrEqual": ">=", "LessThan": "<", "LessThanOrEqual": "<="}
+    symbol = symbols.get(rule.get("Condition"))
+    value = rule.get("Value")
+    locator = rule.get("ChoiceLocator")
+    if (
+        not symbol or not isinstance(value, str) or value not in previous
+        or rule.get("QuestionID", question.id) != question.id
+        or rule.get("Locator", locator) != locator
+        or rule.keys() - {
+            "QuestionID", "ChoiceLocator", "Condition", "Locator", "SkipLogicID",
+            "Description", "SkipToDescription", "SkipToDestination", "Value",
+        }
+        or len(items) != 1 or len(question.choices) != 1
+        or locator != f"q://{question.id}/ChoiceNumericEntryValue/{question.choices[0].id}"
+        or items[0].question_type != "numerical" or items[0].not_applicable_label
+        or raw.get("Selector") != "HSLIDER" or raw.get("ChoiceDisplayLogic")
+    ):
+        raise ValueError("unresolved slider comparison")
+    left, right = items[0].question_name, previous[value]
+    checks = " and ".join(
+        f"{name} is defined and {name}.answer is number" for name in (left, right)
+    )
+    return "'{{ " + f"{checks} and {left}.answer {symbol} {right}.answer" + " }}' == 'True'", None
+
+
+def skip_predicate(rule, question, items, *, raw, allow_missing=False, previous_sliders=None):
     """Translate a post-answer jump without broadening display or branch logic."""
+    if (
+        raw and raw.get("QuestionType") == "Slider"
+        and str(rule.get("Value")).startswith("${q://")
+    ):
+        return _slider_comparison(rule, question, items, raw, previous_sliders or {})
+    if rule.get("ChoiceLocator") == f"q://{question.id}/SelectedChoicesCount" and "Value" in rule:
+        if rule.keys() - {
+            "QuestionID", "ChoiceLocator", "Condition", "Locator", "SkipLogicID", "RightOperand",
+            "Description", "SkipToDescription", "SkipToDestination", "Value",
+        }:
+            raise ValueError("unsupported selection count jump")
+        if (
+            rule.get("QuestionID", question.id) != question.id
+            or rule.get("Locator", rule["ChoiceLocator"]) != rule["ChoiceLocator"]
+            or rule.get("RightOperand", rule["Value"]) != rule["Value"]
+        ):
+            raise ValueError("ambiguous selection count jump")
+        rule = {**rule, "RightOperand": rule["Value"]}
     if raw and raw.get("QuestionType") == "Matrix" and len(items) == 1:
         locator = rule.get("ChoiceLocator")
         if (
@@ -467,17 +512,23 @@ def skip_predicate(rule, question, items, *, raw, allow_missing=False):
     if (
         rule.get("Condition") in (
             "Empty", "NotEmpty", "Contains", "DoesNotContain", "EqualTo", "NotEqualTo",
-            "LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual",
+            "LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual", "Displayed",
         )
         and raw and raw.get("QuestionType") == "TE"
-        and raw.get("Selector") in ("SL", "ML", "ESTB")
+        and raw.get("Selector") in ("SL", "ML", "ESTB", "FORM")
         and len(items) == 1 and items[0].question_type in ("free_text", "numerical")
     ):
         locator = f"q://{question.id}/ChoiceTextEntryValue"
+        displayed = rule["Condition"] == "Displayed"
+        if raw["Selector"] == "FORM":
+            if len(question.choices) != 1 or displayed:
+                raise ValueError("unresolved form field jump")
+            locator += f"/{question.choices[0].id}"
+        expected = f"q://{question.id}/ChoiceDisplayed" if displayed else locator
         if (
             rule.get("QuestionID", question.id) != question.id
             or rule.get("ChoiceLocator") != locator
-            or rule.get("Locator", locator) != locator
+            or rule.get("Locator", None if displayed else locator) != expected
             or ("Value" in rule and "RightOperand" in rule and rule["Value"] != rule["RightOperand"])
             or rule.keys() - {
                 "QuestionID", "Condition", "ChoiceLocator", "Locator", "RightOperand", "Value",
@@ -485,10 +536,16 @@ def skip_predicate(rule, question, items, *, raw, allow_missing=False):
             }
         ):
             raise ValueError("unsupported text entry skip")
+        if displayed:
+            # The post-answer rule only runs when this entry was reached.
+            # A blank response is still a display. A tail guard cannot tell.
+            if allow_missing or rule.get("Value", rule.get("RightOperand")) not in (None, ""):
+                raise ValueError("entry display requires a reached question")
+            return "True", None
         expression = entry_comparison(items[0], {
             "Operator": rule["Condition"],
             "RightOperand": rule.get("Value", rule.get("RightOperand")),
-        }, numeric_text="Value" in rule and raw["Selector"] == "SL")
+        }, numeric_text="Value" in rule and raw["Selector"] in ("SL", "FORM"))
         if expression is None:
             raise ValueError("unsupported entry comparison")
         return expression, None
@@ -695,14 +752,51 @@ def install_block_skips(
     variable_successor=False,
     terminal=None,
     deferred=None,
+    page_size=0,
 ):
     """Install unambiguous jumps. Keep the entire source decision for review on ambiguity."""
     names = survey.question_names
+    if not any(skip_statements(e) for e in block.elements):
+        return
+    ordered = uses_source_order(block) and page_size is not None
+    timer_targets = {}
+    if ordered:
+        for _, page, _ in paginated_pages(block, raw_questions, page_size):
+            if len(page) != 2:
+                continue
+            timer, companion = (e.question_id for e in page)
+            raw = raw_questions.get(timer, {})
+            if (
+                raw.get("QuestionType") == "Timing" and not raw.get("DisplayLogic")
+                and not raw.get("InPageDisplayLogic") and not skip_statements(page[0])
+                and timer not in repeated and timer not in eligibility_notes
+                and raw_questions.get(companion, {}).get("QuestionType") == "DB"
+                and not raw_questions[companion].get("DisplayLogic")
+                and not raw_questions[companion].get("InPageDisplayLogic")
+            ):
+                timer_targets[timer] = companion
+    previous_sliders = {}
+    before_first_jump = True
     for element in block.elements:
         rules = skip_statements(element)
-        if not rules:
-            continue
         owner = element.question_id
+        if not rules:
+            raw = raw_questions.get(owner, {})
+            if (
+                ordered and before_first_jump and raw.get("QuestionType") == "Slider"
+                and raw.get("Selector") == "HSLIDER" and not raw.get("ChoiceDisplayLogic")
+                and owner in rows_by_qid and owner not in eligibility_notes and owner not in repeated
+                and not raw.get("DisplayLogic") and not raw.get("InPageDisplayLogic")
+            ):
+                source, controls = rows_by_qid[owner]
+                if (
+                    len(controls) == len(source.choices) == 1
+                    and controls[0].question_type == "numerical" and not controls[0].not_applicable_label
+                ):
+                    ref = "${q://" + owner + "/ChoiceNumericEntryValue/" + str(source.choices[0].id) + "}"
+                    previous_sliders[ref] = controls[0].question_name
+            continue
+        before_first_jump = False
         question, items = rows_by_qid.get(owner, (None, []))
         compiled = []
         local_exit = variable_successor and all(
@@ -739,8 +833,10 @@ def install_block_skips(
                     items,
                     raw=raw_questions.get(owner),
                     allow_missing=local_exit,
+                    previous_sliders=previous_sliders,
                 )
                 target = rule.get("SkipToDestination")
+                target = timer_targets.get(target, target)
                 if target == "ENDOFSURVEY":
                     destination = terminal or EndOfSurvey
                 elif target == "ENDOFBLOCK":
@@ -806,5 +902,7 @@ def install_block_skips(
                         else None
                     ),
                     choice=compiled[i][1] if status == "compiled" else None,
+                    **({"timer_companion": timer_targets[rule["SkipToDestination"]]}
+                       if status == "compiled" and rule.get("SkipToDestination") in timer_targets else {}),
                 )
             )
