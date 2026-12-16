@@ -3233,6 +3233,10 @@ class _Compiler:
             if branch_answer:
                 return self.numeric_row_condition(test, branch_answer)
             if self.question_placements[qid] == self.referenced[qid] == 1:
+                # A previously submitted, unconditional box can also precede
+                # a screen-out that prevents tracking the whole source block.
+                if previous and raw.get("QuestionType") == "CS" and qid not in self.flow_exposures:
+                    return self.numeric_row_condition(test, previous)
                 exposure = self.flow_exposures.get(qid)
                 if exposure and qid in self.exposure_blocks:
                     skipped, answer = exposure
@@ -3383,6 +3387,49 @@ class _Compiler:
             return {}
 
         return custom, choices
+
+    def required_numeric_rows(self, q, raw):
+        """Require exactly the independent CS boxes named by a local AND of NotEmpty tests."""
+        if (
+            raw.get("QuestionType") != "CS" or raw.get("Selector") not in ("VR", "HR", "VRTL")
+            or raw.get("SubSelector") != "TX"
+        ):
+            return set()
+        validation = raw.get("Validation")
+        settings = validation.get("Settings") if isinstance(validation, dict) else None
+        if not isinstance(settings, dict) or settings.get("Type") != "CustomValidation":
+            return set()
+        custom = settings.get("CustomValidation")
+        if (
+            not isinstance(custom, dict) or custom.keys() - {"Logic", "Message"}
+            or settings.keys() - {"Type", "CustomValidation", "EnforceRange", "ForceResponse", "ForceResponseType"}
+            or settings.get("ForceResponse", "OFF") != "OFF"
+            or settings.get("ForceResponseType", "ON") not in ("OFF", "ON")
+        ):
+            return set()
+        message = custom.get("Message") or {}
+        if (not isinstance(message, dict) or message.get("messageID") or message.get("libraryID")
+                or message.get("subMessageID") not in (None, "VE_FORCE_RESPONSE")
+                or message.keys() - {"messageID", "libraryID", "subMessageID", "description"}):
+            return set()
+        ids = {choice.id for choice in q.choices}
+
+        def required(test):
+            locator = test.get("ChoiceLocator")
+            key = locator.rsplit("/", 1)[-1] if isinstance(locator, str) else None
+            if (
+                key in ids and test.get("Type") == "Expression" and test.get("LogicType") == "Question"
+                and test.get("QuestionID") == q.id and test.get("Operator") == "NotEmpty"
+                and test.get("RightOperand") in (None, "")
+                and self.valid_entry_locator(test, q.id, f"q://{q.id}/ChoiceNumericEntryValue/{key}")
+            ):
+                return {key}
+            return None
+
+        def conjunction(op, parts):
+            return set().union(*parts) if op == "and" else None
+
+        return boolean_expression(custom.get("Logic"), required, combine=conjunction) or set()
 
     def form_requirements(self, q, raw):
         """Only a complete conjunction can require individual text fields."""
@@ -3644,7 +3691,11 @@ class _Compiler:
             or any(not isinstance(c, dict) or c.get("DisplayLogic") for c in raw["Choices"].values())
         ):
             return None
-        settings = self.numeric_row_settings if independent_numbers(raw) else self.slider_settings
+        settings = (
+            self.numeric_row_settings
+            if raw.get("QuestionType") == "CS" and raw.get("Selector") in ("VR", "HR", "VRTL")
+            else self.slider_settings
+        )
         matches = [item for choice, item in zip(question.choices, items) if choice.id == row]
         if len(matches) != 1:
             return None
@@ -11534,6 +11585,13 @@ class _Compiler:
             row_pool = row_sample.ids
         number_formats = None
         required_numbers = False
+        required_rows = self.required_numeric_rows(q, raw)
+        if required_rows:
+            # The formatter handles bounds and row ordering. Keep the per-ID
+            # requirements separate until the question names are finalized.
+            settings = dict(raw["Validation"]["Settings"], Type="None")
+            del settings["CustomValidation"]
+            raw = dict(raw, Validation=dict(raw["Validation"], Settings=settings))
         if independent_numbers(raw) and simple_order(raw.get("Randomization"), "All"):
             row_pool = [choice.id for choice in q.choices]
         shuffle, sample_size = simple_choice_draw(q, raw)
@@ -11617,7 +11675,7 @@ class _Compiler:
                     "Validation",
                     "Additional source rank validation settings require review",
                 )
-        elif not (bounds or required or max_diff) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot", "HL") and q.validation and (
+        elif not (bounds or required or required_rows or max_diff) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot", "HL") and q.validation and (
             q.validation.force_response
             or (
                 q.validation.type not in (None, "None")
@@ -12580,6 +12638,9 @@ class _Compiler:
                 item.question_name: {"optional": optional, "format": fmt}
                 for item, fmt in zip(items, number_formats, strict=True)
             })
+            if required_rows:
+                for choice, item in zip(q.choices, items, strict=True):
+                    self.numeric_row_settings[item.question_name]["optional"] = choice.id not in required_rows
             if numeric_prompt:
                 self.numeric_row_settings[name]["prompt_content"] = self.message_prompts[name]
         if raw.get("QuestionType") == "Slider" or separate_scales:

@@ -84,3 +84,17 @@ For a QSF import, `data.numeric_rows` maps source choice IDs to answer
 names for each occurrence. Always read the named answer, regardless of
 position. A required sum across rows needs additional validation. Do not
 substitute this display-only total for that constraint.
+
+## Require only some boxes
+
+For a duration with separate years and months, give the two numerical
+questions the same group and heading. Set `optional: true` on years and
+`optional: false` on months in the Humanize question settings. Turn off
+`show_total` because the units differ. Check that blank months block
+submission and zero months pass. If screening for zero years and fewer
+than four months, test both zero and blank years. Only an explicit zero
+satisfies that comparison.
+
+On QSF import, match `data.numeric_rows[].required_choice_ids` to the
+source keys in `numeric_rows`. Review an OR across rows separately.
+Requiring both entries would change who can continue.

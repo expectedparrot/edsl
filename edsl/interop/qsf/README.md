@@ -952,6 +952,12 @@ total. Only active per-input bounds constrain the answers. A stored
 `ChoiceTotal` can remain when validation is disabled. Required sums,
 advanced row draws and dynamic row labels still need review.
 
+For independent boxes, a custom rule can require specific answers with
+`NotEmpty`. Every test must reference a row of this question, joined
+by AND. The CLI lists their source IDs under `required_choice_ids`
+within each `data.numeric_rows` record. Zero is a submitted number.
+OR conditions and rules that compare amounts across rows still need review.
+
 Inspect `data.numeric_rows` in the CLI response for the choice ID to
 answer name mapping by question and flow. A full row shuffle uses fixed
 page slots inside any surrounding block order. Run

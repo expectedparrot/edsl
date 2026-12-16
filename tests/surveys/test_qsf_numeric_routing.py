@@ -289,3 +289,70 @@ def test_cli_identifies_payout_operand_and_guide(tmp_path):
     assert update["answer_inputs"] == {"q://QID1/ChoiceNumericEntryValue/2": "trips_2"}
     guide = runner.invoke(app, data["conditional_slider_guide"].split()[1:])
     assert guide.exit_code == 0 and "conditional_slider_updates" in guide.output
+
+
+def required_boxes():
+    data, test = source(kind="CS")
+    question = data["SurveyElements"][0]["Payload"]
+    required = dict(test, Operator="NotEmpty")
+    del required["RightOperand"]
+    group = {"Type": "If", "0": required}
+    question["Validation"]["Settings"] = {
+        "Type": "CustomValidation", "EnforceRange": "ON",
+        "CustomValidation": {
+            "Logic": {"Type": "BooleanExpression", "0": group},
+            "Message": {"subMessageID": "VE_FORCE_RESPONSE"},
+        },
+    }
+    return data, group
+
+
+@pytest.mark.parametrize("both", [True, False])
+def test_required_numeric_boxes_keep_source_ids_and_zero_after_shuffle(both):
+    data, group = required_boxes()
+    if both:
+        locator = "q://QIDtrips/ChoiceNumericEntryValue/7"
+        group["1"] = dict(group["0"], Conjuction="And", LeftOperand=locator, ChoiceLocator=locator)
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert data == original and not report.diagnostics
+    survey = Survey.from_dict(report.as_survey(strict=True).to_dict())
+    settings = report.humanize_schema["questions"]
+    assert settings["trips_7"]["optional"] is (not both)
+    assert settings["trips_2"]["optional"] is False
+    assert survey["trips_2"].max_value == 90
+    assert report.questions[0]["numeric_rows"] == {"2": "trips_2", "7": "trips_7"}
+    rule, = survey.rule_collection.applicable_rules(2, before_rule=True)
+    for value, skip in [(0, False), (None, True), (1, True)]:
+        assert bool(rule.evaluate({"trips_2.answer": value, "trips_7.answer": 0})) == skip
+
+
+@pytest.mark.parametrize("problem", ["or", "stale", "foreign", "operator", "message"])
+def test_decline_unsupported_numeric_box_requirements(problem):
+    data, group = required_boxes()
+    if problem == "or":
+        locator = "q://QIDtrips/ChoiceNumericEntryValue/7"
+        group["1"] = dict(group["0"], Conjuction="Or", LeftOperand=locator, ChoiceLocator=locator)
+    elif problem == "stale":
+        group["0"]["LeftOperand"] = "q://QIDtrips/ChoiceNumericEntryValue/7"
+    elif problem == "foreign":
+        group["0"]["QuestionID"] = "QIDother"
+    elif problem == "operator":
+        group["0"]["Operator"] = "Empty"
+    else:
+        settings = data["SurveyElements"][0]["Payload"]["Validation"]["Settings"]
+        settings["CustomValidation"]["Message"]["messageID"] = "custom"
+    report = import_qsf(data)
+    assert not report.numeric_row_settings
+    assert any(d.feature == "CS" for d in report.diagnostics)
+
+
+def test_cli_identifies_required_rows_by_choice_id(tmp_path):
+    import json
+    from tests.test_cli_qsf import invoke
+
+    path = tmp_path / "required.qsf"
+    path.write_text(json.dumps(required_boxes()[0]))
+    result, receipt = invoke(path, tmp_path / "required.ep", "--strict")
+    assert result.exit_code == 0, result.output
+    assert receipt["data"]["numeric_rows"][0]["required_choice_ids"] == ["2"]

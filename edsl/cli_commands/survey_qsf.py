@@ -127,7 +127,8 @@ def import_qsf_command(
     Omit unresolved questions from the --choice-layouts file.
     Check data.discard_on_exit for server stops that remove the human response.
     For independent numeric boxes, data.numeric_rows maps original choice IDs
-    to numerical answers. The optional running total is display-only.
+    to numerical answers. Check required_choice_ids for boxes that cannot
+    be left blank. The optional running total is display-only.
     Check data.form_bounds for inclusive limits on individual text form rows.
     Inspect data.form_images and data.archived_form_images for picture fields.
     Review default_recodes in data.field_calculations against the source codes.
@@ -1098,6 +1099,11 @@ def import_qsf_command(
         for record in report.questions if record.get("numeric_rows")
     ]
     if numeric_rows:
+        for row in numeric_rows:
+            row["required_choice_ids"] = [
+                key for key, name in row["numeric_rows"].items()
+                if not report.numeric_row_settings[name]["optional"]
+            ]
         summary["numeric_rows"] = numeric_rows
     sliders = [
         {key: record[key] for key in ("qid", "flow_id", "edsl_names", "budget_sliders")}
