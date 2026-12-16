@@ -2178,10 +2178,12 @@ scope and inspect the shared-state allocation. It lists the original group
 IDs and the complete field tuple for each arm. Field spellings such as
 `time` and `TIME` can refer to different values. Test them together.
 
-For a fixed-page message with a plain text entry on that page, inspect
-`data.blank_entry_pipes`. [Qualtrics page breaks](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/add-page-break/)
+For a message or form that shares a fixed page with its source text entry,
+inspect `data.blank_entry_pipes`. Each source is a question ID for a single
+entry or a question ID and field ID such as `QID7/3` for a form. [Qualtrics page breaks](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/add-page-break/)
 determine when the entry is available. The importer preserves a blank in
-the message and records an `UnsubmittedEntry` finding. Move the message to
+the prompt and records an `UnsubmittedEntry` finding. Showing a form through
+in-page display logic does not submit the earlier entry. Move the prompt to
 a later page in the source to show the submitted value.
 
 A balanced draw can mix a group that sets fields with a control block that
@@ -3165,8 +3167,9 @@ A later prompt can display `${q://QID1/SelectedChoicesRecode}` from an
 earlier submitted single-choice question. The importer joins each label to
 its original choice ID and looks up the explicit decimal or integer in `RecodeValues`.
 Leading zeroes and negative signs survive option shuffles. A blank source
-label uses its stable `[id]` answer key. Missing or incomplete code tables,
-duplicate nonempty labels, dynamic choices, write-ins and references across
+label uses its stable `[id]` answer key. Repeated labels use keys such as
+`5 [2]` and `5 [12]`, which can map to opposite scores. Missing or incomplete
+code tables, key collisions, dynamic choices, write-ins and references across
 unordered siblings stay under review. A skipped source renders as empty.
 In a visible prompt, check literal formulas separately from direct pipes.
 

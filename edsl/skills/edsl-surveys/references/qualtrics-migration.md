@@ -577,10 +577,16 @@ copy of the answers. Use `ep skills show edsl-human-survey --reference reference
 to rehearse the early and normal paths. Flag any pre-submission confirmation
 or mixed ending policies for review.
 
-Inspect `data.blank_entry_pipes` after import. A message sharing the text
-entry's page shows a blank where the answer would go. When building a
-survey that repeats an answer, put the message in the next question group.
-Test both the visible wording and the answer stored on submission.
+Inspect `data.blank_entry_pipes` after import. A message or form sharing
+the entry page shows a blank, even when an in-page condition reveals it.
+`QID7/3` means field 3 of form QID7. To repeat a submitted answer in a new
+design, put the recap in the next question group. Test the draft and the
+submitted value separately.
+
+For a scale with repeated labels, use distinct answer keys and map each
+key to its score before showing a recap. For example, `5 [2]` and `5 [12]`
+can mean −5 and +5. Check both answers after shuffling the scale and check
+that a skipped question contributes a blank.
 
 For a balanced sample of groups, inspect `data.group_membership_fields` by flow ID. In the matching `balanced_block_subset` allocation, each alternative lists the EDSL questions and the field values for that group. A downstream debrief can read those fields. An unselected group keeps its earlier literal default or a blank value. The importer requires separate fields, a leading literal assignment in every group and no reads of those fields inside the sample.
 

@@ -194,7 +194,7 @@ def import_qsf_command(
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
     Verify data.recovered_form_references against the listed prompts and choices.
     Inspect data.recovered_entry_pipes for inferred text answers in alternative blocks.
-    Review data.blank_entry_pipes for messages that share the entry page.
+    Review data.blank_entry_pipes for messages and forms that share the entry page.
     Confirm the local_id and witness_entry against the two original prompts.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
     Inspect data.shuffled_write_ins for text box labels on shuffled questions.

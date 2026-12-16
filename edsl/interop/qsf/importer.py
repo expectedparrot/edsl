@@ -10427,27 +10427,28 @@ class _Compiler:
             complement = None
             if ordered_page and row_block is None and not (display or reactive or display_unknown or uncertain or matrix_carry):
                 complement = self.adjacent_slider_sample(node, q, raw)
-            # A message on the entry page cannot see the pending answer.
+            # In-page visibility can change without submitting an entry.
             # Preserve the original page, including any automatic page limit.
             blank_entries = []
             if (
                 fixed_pages and ordered_page and page_text_answers and not followup_page
-                and not (display or submitted or reactive or display_unknown or prior_exit)
+                and not (submitted or display_unknown or prior_exit)
+                and (page_test or not (display or reactive))
                 and qid not in self.loop_positions and self.question_placements[qid] == 1
-                and raw.get("QuestionType") == "DB" and raw.get("Selector") == "TB"
+                and (raw.get("QuestionType"), raw.get("Selector")) in {("DB", "TB"), ("TE", "FORM")}
                 and automatic_page_size(self.source.options.raw) is not None
                 and q.raw_text == raw.get("QuestionText")
                 and all(raw.get(k, q.raw_text) == q.raw_text
                         for k in ("QuestionText_Safe", "QuestionText_Unsafe"))
             ):
                 text, blank_entries = unsubmitted_entry_text(
-                    q.raw_text, page_text_answers, text_answers
+                    q.raw_text, page_text_answers, text_answers, self.raw
                 )
                 if blank_entries:
                     self.report(
                         qid, "UnsubmittedEntry",
                         "Text entry on the same page appears blank. Insert a page break "
-                        "before this message to show the submitted answer.",
+                        "before this prompt to show the submitted answer.",
                         category="question_content",
                     )
                     q = replace(q, raw_text=text)

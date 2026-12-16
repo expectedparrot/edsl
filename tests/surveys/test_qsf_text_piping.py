@@ -471,6 +471,21 @@ def test_unproven_choice_code_remains_visible_for_review(problem):
     assert any(d.feature == "PipedText" and d.source_id == "QID2" for d in report.diagnostics)
 
 
+def test_recode_distinguishes_repeated_labels_after_shuffle():
+    data = recoded_choice()
+    for choice in data["SurveyElements"][1]["Payload"]["Choices"].values():
+        choice["Display"] = "Same"
+    report = import_qsf(data)
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert survey.questions_to_randomize == ["consent"]
+    assert survey["consent"].question_options == ["Same [7]", "Same [3]"]
+    for option, code in [("Same [7]", "007"), ("Same [3]", "-12"), ("Same", "")]:
+        rendered = survey["feedback"].render({"consent": {"answer": option}})
+        assert rendered.question_text == f"Rating: [{code}]"
+    assert survey["feedback"].render({}).question_text == "Rating: []"
+
+
 def test_recode_uses_native_choice_id_when_source_labels_are_blank():
     data = recoded_choice()
     for choice in data["SurveyElements"][1]["Payload"]["Choices"].values():
@@ -1128,6 +1143,53 @@ def message_on_entry_page():
     block["BlockElements"].pop(1)
     follow.update(QuestionType="DB", Selector="TB", QuestionText=f"Now <b>{PIPE}</b> [{PIPE}].")
     return data, block, follow
+
+
+def form_recap():
+    data, block, follow = source()
+    data["SurveyElements"][1]["Payload"].update(
+        Selector="FORM", ChoiceOrder=["7", "3"],
+        Choices={"7": {"Display": "Start"}, "3": {"Display": "End"}},
+    )
+    follow.update(
+        QuestionType="TE", Selector="FORM", ChoiceOrder=["9", "2"],
+        Choices={"9": {"Display": "Low"}, "2": {"Display": "High"}},
+        QuestionText="From [${q://QID1/ChoiceTextEntryValue/7}] to [${q://QID1/ChoiceTextEntryValue/3}].",
+    )
+    block["BlockElements"].pop(1)
+    return data, block, follow
+
+
+@pytest.mark.parametrize("submitted", [False, True])
+def test_form_recap_respects_submission_boundary(submitted):
+    data, block, _ = form_recap()
+    if submitted:
+        block["BlockElements"].insert(1, {"Type": "Page Break"})
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    start, end, low, high = survey.question_names
+    assert (survey.get_question_group(start) == survey.get_question_group(low)) == (not submitted)
+    assert report.questions[-1].get("blank_entry_pipes", []) == (
+        [] if submitted else ["QID1/7", "QID1/3"]
+    )
+    context = {start: {"answer": "one"}, end: {"answer": "two"}}
+    expected = "From [one] to [two]." if submitted else "From [] to []."
+    for name, label in [(low, "Low"), (high, "High")]:
+        assert survey[name].render(context).question_text == f"{expected}\n{label}"
+
+
+@pytest.mark.parametrize("problem", ["unknown", "attribute", "future"])
+def test_form_recap_does_not_erase_unresolved_fields(problem):
+    data, block, follow = form_recap()
+    if problem == "unknown":
+        follow["QuestionText"] = follow["QuestionText"].replace("/7}", "/5}")
+    elif problem == "attribute":
+        follow["QuestionText"] = f'<span title="{follow["QuestionText"]}">Range</span>'
+    else:
+        block["BlockElements"].reverse()
+    report = import_qsf(data)
+    assert not any(r.get("blank_entry_pipes") for r in report.questions)
+    assert any(d.feature == "PipedText" and d.source_id == "QID2" for d in report.diagnostics)
 
 
 def test_same_page_entry_message_is_blank_and_reported(tmp_path):

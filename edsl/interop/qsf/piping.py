@@ -236,13 +236,9 @@ def text_answer_expression(name):
 
 def choice_field_values(question, item, raw, *, recode, decimal_codes=False):
     """Resolve a saved choice label to its source value regardless of presentation order."""
-    # Blank source labels have stable [choice-id] keys. These keys identify
-    # a code but are not a substitute for the original text in a label pipe.
-    texts = [display(c.text) for c in question.choices]
-    nonempty = [text for text in texts if text]
-    if len(set(nonempty)) != len(nonempty):
-        return None
-    options = labels(question.choices) if recode and "" in texts else texts
+    # An ID suffix disambiguates repeated or blank captions for lookup.
+    # A pipe requesting the original wording must never show that suffix.
+    options = labels(question.choices) if recode else [display(c.text) for c in question.choices]
     if (
         item.question_type != "multiple_choice"
         or item.question_options != options or not options
@@ -705,7 +701,7 @@ def pipe_text(text, answers, *, prompt=False, expanded=False, keyed_label=False)
     return _TEXT.sub(substitute, text)
 
 
-def unsubmitted_entry_text(text, pending, submitted):
+def unsubmitted_entry_text(text, pending, submitted, raw_questions):
     """Preserve empty same-page substitutions in visible message text."""
     if (
         not isinstance(text, str) or "${q://" not in text or _ACTIVE.search(text)
@@ -717,10 +713,15 @@ def unsubmitted_entry_text(text, pending, submitted):
     def blank(match):
         key = match.groups()
         if (
-            match[2] == "ChoiceTextEntryValue" and match[3] is None
+            match[2] == "ChoiceTextEntryValue"
             and isinstance(pending.get(key), str) and key not in submitted
         ):
-            sources.append(match[1])
+            source = raw_questions.get(match[1], {})
+            if match[3] is not None and (
+                source.get("QuestionType") != "TE" or source.get("Selector") != "FORM"
+            ):
+                return match[0]
+            sources.append(match[1] if match[3] is None else f"{match[1]}/{match[3]}")
             return ""
         return match[0]
 
