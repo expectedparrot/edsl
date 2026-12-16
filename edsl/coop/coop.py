@@ -6193,8 +6193,16 @@ class Coop(CoopFunctionsMixin):
         filename: Optional[str] = None,
         *,
         phone_upload: bool = False,
+        packets: int = 0,
+        transcribe_handwriting: bool = False,
     ) -> dict:
-        """Register a printable form with Coop. Returns the PDF, form UUID and warnings."""
+        """Register a paper form and return its PDF, UUID and layout summary.
+
+        Pass packets=N for N unique sets. By default one-page sheets can be
+        photocopied and longer forms generate a single unique set. Opting into
+        transcription sends handwriting crops to the configured vision service
+        and requires the owner to confirm the draft.
+        """
         import base64
         import warnings
 
@@ -6203,7 +6211,11 @@ class Coop(CoopFunctionsMixin):
         response = self._send_server_request(
             uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms",
             method="POST",
-            payload={"phone_upload": phone_upload},
+            payload={
+                "phone_upload": phone_upload,
+                "packets": packets,
+                "transcribe_handwriting": transcribe_handwriting,
+            },
             timeout=60,
         )
         self._resolve_server_response(response)

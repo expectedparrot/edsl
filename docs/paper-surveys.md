@@ -21,7 +21,7 @@ Read any warnings and check the printed instructions. Simple skip, jump and stop
 
 ## Collect paper and web responses together
 
-Use a running Coop server with paper collection enabled. Creating a live form stores a fixed layout for an existing Humanize survey. Use the returned PDF for every photocopy.
+Use a running Coop server with paper collection enabled. Creating a live form stores a fixed layout for an existing Humanize survey. Use the registered PDF when collecting responses.
 
 ```python
 coop = Coop()
@@ -30,7 +30,7 @@ uid = live["uuid"]
 form = coop.create_paper_form(uid, "handout.pdf", phone_upload=True)
 ```
 
-Enable phone upload only if participants should submit their own sheets. Otherwise leave it off and scan the stack yourself. The printed identifier tells Coop which template to read. A second photo of the same copy can be counted again.
+Enable phone upload only if participants should submit their own sheets. Otherwise leave it off and scan the stack yourself. The printed identifier tells Coop which template to read. A second photo of a reusable single page can be counted again.
 
 ```python
 from uuid import uuid4
@@ -40,11 +40,26 @@ batch = coop.upload_paper_scan(uid, form["uuid"], "stack.pdf", upload_id=upload_
 batches = coop.get_paper_batches(uid, form["uuid"])
 ```
 
-Check **Responses → Paper surveys** to resolve unclear marks and transcribe handwriting. Only accepted pages become responses. Retrieve them with the same call as web responses.
+Check **Responses → Paper surveys** to resolve unclear marks and transcribe handwriting. Each accepted sheet or complete packet becomes one response. Retrieve them with the same call as web responses.
 
 ```python
 results = coop.get_human_survey_responses(uid)
 results.select("agent.collection_interface", "answer.rating", "answer.discussion")
 ```
 
-Live forms support one anonymous page with fixed options, multiple choice, yes/no, Likert, linear scales, checkboxes and free text. Review warnings before printing. Preserve the four corner marks. Upload a JPEG, PNG, WebP or PDF with one complete sheet per page, up to 50 pages and 32 MB per file. The phone link accepts one image up to 10 MB.
+Live forms support anonymous surveys with fixed options, multiple choice, yes/no, Likert, linear scales, checkboxes and free text. Review warnings before printing. Preserve the four corner marks. Upload a JPEG, PNG, WebP or PDF with one complete sheet per page, up to 50 pages and 32 MB per file. The phone link accepts one image up to 10 MB.
+
+## Multi-page packets and handwriting
+
+```python
+run = coop.create_paper_form(
+    uid, "class.pdf", packets=20, phone_upload=True, transcribe_handwriting=True
+)
+print(run["packets"], run["page_count"])  # Number of sets, sheets per set
+```
+
+Print the PDF once. Give one numbered set to each participant. Sheets can arrive out of order and in separate uploads. The scanner checks each page identifier, rejects repeats and waits for every sheet before applying skip rules. Each question must fit on one sheet. Request up to 100 sets, with at most 50 sheets per set and 500 total.
+
+With the default `packets=0`, a single-page form is reusable and a longer form gets one unique set. Generate a new run for additional sets. Keep sheets from different runs in separate upload batches.
+
+Handwriting transcription is off by default. Enabling it requires a configured server and sends detected write-in areas to OpenAI. The organizer must check the proposed wording against the scan before acceptance. If the service fails, the organizer can enter text manually.

@@ -4,6 +4,7 @@ import ast
 import base64
 import io
 import re
+import secrets
 from pathlib import Path
 
 from .base import EndOfSurvey
@@ -79,7 +80,41 @@ def directions(survey):
     return hints, warnings
 
 
-def render_paper(survey, title="Survey", *, code=None, phone_upload=False):
+def render_paper(
+    survey,
+    title="Survey",
+    *,
+    code=None,
+    phone_upload=False,
+    packets=0,
+    transcription_notice=None,
+):
+    """Generate a proof, reusable single sheet, or a series of uniquely coded packets.
+
+    With packets=0 a multi-page survey gets one unique packet automatically.
+    The URL fragment identifies each sheet to the scanner without changing the
+    phone upload endpoint. A printed packet must only be handed to one person.
+    """
+    if not 0 <= packets <= 100:
+        raise ValueError("Choose up to 100 packets.")
+    pdf, layout = _render(survey, title, code, phone_upload, transcription_notice)
+    count = layout["page_count"]
+    if not code or (count == 1 and not packets):
+        return pdf, layout
+    packets = packets or 1
+    if count > 50 or count * packets > 500:
+        raise ValueError(
+            "Use at most 50 pages per packet and 500 printed pages per run."
+        )
+    tokens = [secrets.token_urlsafe(12) for _ in range(packets)]
+    return _render(
+        survey, title, code, phone_upload, transcription_notice, tokens, count
+    )
+
+
+def _render(
+    survey, title, code, phone_upload, transcription_notice, tokens=None, count=None
+):
     """Return PDF bytes and a JSON layout. Only Coopr supplies a live form code."""
     try:
         from reportlab.graphics import renderPDF
@@ -98,6 +133,8 @@ def render_paper(survey, title="Survey", *, code=None, phone_upload=False):
     pdf.setTitle(title)
     ink, accent = "#162A38", "#006B63"
     layout = dict(version=1, markers=CENTERS, fields=[], warnings=warnings)
+    if tokens:
+        layout.update(version=2, packet_tokens=tokens)
     page = 0
 
     def label(x, y, text, size=11, font="Helvetica", color=ink):
@@ -107,7 +144,7 @@ def render_paper(survey, title="Survey", *, code=None, phone_upload=False):
 
     def start_page():
         nonlocal page
-        if page:
+        if page or packet_index:
             pdf.showPage()
         page += 1
         label(
@@ -123,7 +160,7 @@ def render_paper(survey, title="Survey", *, code=None, phone_upload=False):
             accent,
         )
         lines = split(title, "Times-Bold", 23, 402)
-        if len(lines) > 2 and page == 1:
+        if len(lines) > 2 and page == 1 and not packet_index:
             warnings.append("The title was shortened to two lines.")
         for n, line in enumerate(lines[:2]):
             label(56, 71 + 25 * n, line, 23, "Times-Bold")
@@ -149,7 +186,8 @@ def render_paper(survey, title="Survey", *, code=None, phone_upload=False):
                             fill=1,
                             stroke=0,
                         )
-            qr = QrCodeWidget(code)
+            value = f"{code}#{tokens[packet_index]}.{page}" if tokens else code
+            qr = QrCodeWidget(value)
             _, _, w, h = qr.getBounds()
             drawing = Drawing(84, 84, transform=[84 / w, 0, 0, 84 / h, 0, 0])
             drawing.add(qr)
@@ -162,17 +200,32 @@ def render_paper(survey, title="Survey", *, code=None, phone_upload=False):
                 "Helvetica-Bold",
                 accent,
             )
+        if transcription_notice:
+            label(57, 750, transcription_notice, 8, "Helvetica-Bold", accent)
         label(
             57,
             763,
             (
-                "Please return your completed form."
+                (
+                    "Upload each sheet once. Include all four corners."
+                    if phone_upload
+                    else "Please return your completed form."
+                )
                 if code
                 else "Preview only • Scan collection is off."
             ),
             9,
         )
-        label(512, 763, f"Page {page}", 9)
+        if tokens:
+            label(
+                348,
+                763,
+                f"Packet {packet_index+1:03}    /    {tokens[packet_index][:5]}",
+                9,
+                "Helvetica-Bold",
+                accent,
+            )
+        label(495, 763, f"Page {page} of {count}" if count else f"Page {page}", 9)
         return max(133, y + 24)
 
     def split(text, font, size, width):
@@ -188,97 +241,112 @@ def render_paper(survey, title="Survey", *, code=None, phone_upload=False):
             tokens.append(word)
         return simpleSplit(" ".join(tokens), font, size, width)
 
-    y = start_page()
-    previous_instructions = set()
-    for i, q in enumerate(survey.questions):
-        name, kind = q.question_name, q.question_type
-        options = getattr(q, "question_options", None)
-        choices = kind in CHOICES and isinstance(options, (list, tuple))
-        if choices and kind != "linear_scale":
-            options = [str(option) for option in options]
-        if choices and (not options or any(not str(o).strip() for o in options)):
-            raise ValueError(f"Use non-empty option labels for {name}.")
-        if not choices and kind != "free_text":
-            if code:
-                raise ValueError(f"{name} ({kind}) supports preview only.")
-            warnings.append(f"{name} ({kind}) uses a write-in area in this preview.")
-        rows = []
+    for packet_index in range(len(tokens) if tokens else 1):
+        page = 0
+        fields = []
+        y = start_page()
+        previous_instructions = set()
+        for i, q in enumerate(survey.questions):
+            name, kind = q.question_name, q.question_type
+            options = getattr(q, "question_options", None)
+            choices = kind in CHOICES and isinstance(options, (list, tuple))
+            if choices and kind != "linear_scale":
+                options = [str(option) for option in options]
+            if choices and (not options or any(not str(o).strip() for o in options)):
+                raise ValueError(f"Use non-empty option labels for {name}.")
+            if not choices and kind != "free_text":
+                if code:
+                    raise ValueError(f"{name} ({kind}) supports preview only.")
+                warnings.append(
+                    f"{name} ({kind}) uses a write-in area in this preview."
+                )
+            rows = []
 
-        def add(text, style, width=460, font="Helvetica", size=11):
-            for line in split(str(text), font, size, width):
-                rows.append((style, line))
+            def add(text, style, width=460, font="Helvetica", size=11):
+                for line in split(str(text), font, size, width):
+                    rows.append((style, line))
 
-        instructions = survey._relevant_instructions(q)
-        for instruction in instructions:
-            if instruction.name not in previous_instructions:
-                add(instruction.text, "hint")
-        previous_instructions = {instruction.name for instruction in instructions}
-        add(q.question_text, "prompt", 460, "Helvetica-Bold", 12)
-        if not choices and kind != "free_text":
-            add(f"Preview only ({kind})", "hint")
-        for before, hint in hints[i]:
-            if before:
-                add(hint, "hint")
-        if choices:
-            if kind == "checkbox":
-                lo, hi = getattr(q, "min_selections", None), getattr(
-                    q, "max_selections", None
-                )
-                add(
-                    (
-                        f"Select {lo or 0} to {hi or len(options)}."
-                        if lo or hi
-                        else "Select all that apply."
-                    ),
-                    "hint",
-                )
-            labels = getattr(q, "option_labels", {}) or {}
-            for j, option in enumerate(options):
-                description = labels.get(option, labels.get(str(option), ""))
-                lines = split(f"{option}  {description}".strip(), "Helvetica", 11, 429)
-                rows.extend(
-                    (j if k == 0 else "continuation", line)
-                    for k, line in enumerate(lines)
-                )
-        else:
-            rows.extend([("write", "")] * 3)
-        for before, hint in hints[i]:
-            if not before:
-                add(hint, "hint")
-        if y + len(rows) * 21 + 26 > 735 and y > 145:
-            y = start_page()
-        field = dict(
-            name=name, kind=kind, options=list(options) if choices else None, bubbles=[]
-        )
-        layout["fields"].append(field)
-        pdf.setStrokeColor("#BCD2CE")
-        pdf.line(56, 792 - y, 556, 792 - y)
-        y += 22
-        label(57, y, f"{i+1:02}", 11, "Helvetica-Bold", accent)
-        for style, line in rows:
-            if y > 735:
-                y = start_page() + 16
-                label(57, y, f"{i+1:02}", 11, "Helvetica-Bold", accent)
-            if isinstance(style, int):
-                field["bubbles"].append((99, y - 4))
-                pdf.setStrokeColor(ink)
-                pdf.circle(99, 796 - y, 6, fill=0)
-                label(115, y, line)
-            elif style == "write":
-                field.setdefault("box", [88, y - 14, 553, y + 5])[3] = y + 5
-                pdf.setStrokeColor("#ADBEBE")
-                pdf.line(88, 790 - y, 553, 790 - y)
-            elif style == "hint":
-                label(88, y, line, 10, "Helvetica-Bold", accent)
-            elif style == "prompt":
-                label(88, y, line, 12, "Helvetica-Bold")
+            instructions = survey._relevant_instructions(q)
+            for instruction in instructions:
+                if instruction.name not in previous_instructions:
+                    add(instruction.text, "hint")
+            previous_instructions = {instruction.name for instruction in instructions}
+            add(q.question_text, "prompt", 460, "Helvetica-Bold", 12)
+            if not choices and kind != "free_text":
+                add(f"Preview only ({kind})", "hint")
+            for before, hint in hints[i]:
+                if before:
+                    add(hint, "hint")
+            if choices:
+                if kind == "checkbox":
+                    lo, hi = getattr(q, "min_selections", None), getattr(
+                        q, "max_selections", None
+                    )
+                    add(
+                        (
+                            f"Select {lo or 0} to {hi or len(options)}."
+                            if lo or hi
+                            else "Select all that apply."
+                        ),
+                        "hint",
+                    )
+                labels = getattr(q, "option_labels", {}) or {}
+                for j, option in enumerate(options):
+                    description = labels.get(option, labels.get(str(option), ""))
+                    lines = split(
+                        f"{option}  {description}".strip(), "Helvetica", 11, 429
+                    )
+                    rows.extend(
+                        (j if k == 0 else "continuation", line)
+                        for k, line in enumerate(lines)
+                    )
             else:
-                label(115, y, line)
-            y += 21
-        y += 5
-    if code and page != 1:
-        raise ValueError(
-            "Scan collection requires a single page. Shorten the survey or export a preview."
-        )
+                rows.extend([("write", "")] * 3)
+            for before, hint in hints[i]:
+                if not before:
+                    add(hint, "hint")
+            if y + len(rows) * 21 + 26 > 735 and fields:
+                y = start_page()
+            field = dict(
+                name=name,
+                page=page,
+                kind=kind,
+                options=list(options) if choices else None,
+                bubbles=[],
+            )
+            fields.append(field)
+            pdf.setStrokeColor("#BCD2CE")
+            pdf.line(56, 792 - y, 556, 792 - y)
+            y += 22
+            label(57, y, f"{i+1:02}", 11, "Helvetica-Bold", accent)
+            for style, line in rows:
+                if y > 735:
+                    if code:
+                        raise ValueError(
+                            f"Question {name} must fit on one page. Shorten it before printing."
+                        )
+                    y = start_page() + 16
+                    label(57, y, f"{i+1:02}", 11, "Helvetica-Bold", accent)
+                if isinstance(style, int):
+                    field["bubbles"].append((99, y - 4))
+                    pdf.setStrokeColor(ink)
+                    pdf.circle(99, 796 - y, 6, fill=0)
+                    label(115, y, line)
+                elif style == "write":
+                    field.setdefault("box", [88, y - 14, 553, y + 5])[3] = y + 5
+                    pdf.setStrokeColor("#ADBEBE")
+                    pdf.line(88, 790 - y, 553, 790 - y)
+                elif style == "hint":
+                    label(88, y, line, 10, "Helvetica-Bold", accent)
+                elif style == "prompt":
+                    label(88, y, line, 12, "Helvetica-Bold")
+                else:
+                    label(115, y, line)
+                y += 21
+            y += 5
+        if not packet_index:
+            layout.update(fields=fields, page_count=page)
+        if count and (page != count or fields != layout["fields"]):
+            raise ValueError("The packet layout changed while printing.")
     pdf.save()
     return out.getvalue(), layout

@@ -62,8 +62,20 @@ def test_preview_only_and_page_limit():
         ]
     )
     assert long.to_pdf().suffix == "pdf"
-    with pytest.raises(ValueError, match="single page"):
-        render_paper(long, code="mock")
+    _, layout = render_paper(long, code="mock")
+    assert layout["version"] == 2 and len(layout["packet_tokens"]) == 1
+    assert layout["page_count"] >= 2
+    assert len({field["page"] for field in layout["fields"]}) == layout["page_count"]
+    _, multiple = render_paper(long, code="mock", packets=3)
+    assert len(set(multiple["packet_tokens"])) == 3
+    assert layout["fields"] == multiple["fields"]
+    with pytest.raises(ValueError, match="100 packets"):
+        render_paper(long, code="mock", packets=101)
+    with pytest.raises(ValueError, match="must fit"):
+        render_paper(
+            Survey([QuestionYesNo(question_name="big", question_text="Huge " * 2000)]),
+            code="mock",
+        )
 
 
 def test_coop_paper_methods(monkeypatch, tmp_path):
@@ -79,8 +91,15 @@ def test_coop_paper_methods(monkeypatch, tmp_path):
     monkeypatch.setattr(client, "_send_server_request", send)
     monkeypatch.setattr(client, "_resolve_server_response", Mock())
     target = tmp_path / "live.pdf"
-    result = client.create_paper_form("survey", target, phone_upload=True)
+    result = client.create_paper_form(
+        "survey", target, phone_upload=True, packets=5, transcribe_handwriting=True
+    )
     assert result["uuid"] == "form" and target.read_bytes() == pdf
+    assert send.call_args.kwargs["payload"] == {
+        "phone_upload": True,
+        "packets": 5,
+        "transcribe_handwriting": True,
+    }
     assert send.call_args.kwargs["uri"] == "api/v0/human-surveys/survey/paper-forms"
 
     def post(url, files, data, **kwargs):
