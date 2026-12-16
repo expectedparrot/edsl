@@ -83,6 +83,11 @@ def _scenario_attachment(package):
     ),
 )
 @click.option(
+    "--quota-exit-priority", multiple=True, metavar="QUOTA_ID",
+    help="Repeat in confirmed order, highest first, for every ID at a conflicting page. "
+         "See data.quota_exit_conflicts. Requires --allocation-scope.",
+)
+@click.option(
     "--include-archived-questions",
     is_flag=True,
     help="Include a separate native bank for source questions outside the live flow in the JSON report.",
@@ -113,6 +118,7 @@ def import_qsf_command(
     encoding,
     strict,
     allocation_scope,
+    quota_exit_priority,
     time_zone,
     include_archived_questions,
     graphic_paths,
@@ -465,6 +471,7 @@ def import_qsf_command(
             choice_layouts=_read_choice_layouts(choice_layouts) if choice_layouts else None,
             completion_messages=json.loads(completion_messages.read_text(encoding="utf-8")) if completion_messages else None,
             allocation_scope=allocation_scope,
+            quota_exit_priority=quota_exit_priority or None,
             time_zone=time_zone,
             include_archived_questions=include_archived_questions,
         )
@@ -594,6 +601,7 @@ def import_qsf_command(
         "inactive_field_draws": report.inactive_field_draws,
         "inactive_display_sources": report.inactive_display_sources,
         "inactive_quotas": report.inactive_quotas,
+        "quota_exit_conflicts": report.quota_exit_conflicts,
         "excluded_question_placements": report.excluded_question_placements,
         "inactive_choices": report.inactive_choices,
         "inactive_regions": report.inactive_regions,
@@ -1477,6 +1485,7 @@ def import_qsf_command(
         "inactive_field_draws": report.inactive_field_draws,
         "inactive_display_sources": report.inactive_display_sources,
         "inactive_quotas": report.inactive_quotas,
+        "quota_exit_conflicts": report.quota_exit_conflicts,
         "excluded_question_placements": report.excluded_question_placements,
         "inactive_choices": report.inactive_choices,
         "inactive_regions": report.inactive_regions,

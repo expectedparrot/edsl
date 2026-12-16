@@ -842,6 +842,34 @@ Save and reuse the imported survey, backend and scope across respondents.
 Provide a stable `agent.respondent_id` for local runs. Coopr supplies one
 and keeps deployments and previews separate.
 
+#### Simultaneous quota exits
+
+A single page can fill more than one automatic quota. For example, a
+respondent may qualify for both the age and region counters. A
+`PlaceInAll` group allows both counters to match. It does not by itself
+specify which ending to apply if one counts the response and one excludes it.
+The draft lists unresolved pages in `data.quota_exit_conflicts`. The
+`after` field identifies the page boundary and `count_on_exit` maps each
+automatic quota ID there to its recording policy.
+
+Confirm the order with the survey owner. If the region exit takes priority,
+use `import_qsf(source, allocation_scope="wave1", quota_exit_priority=["QO_region", "QO_age"])`
+or run the following with the actual IDs.
+
+```sh
+ep surveys import-qsf study.qsf --allocation-scope wave1 --output study.ep \
+  --quota-exit-priority QO_region --quota-exit-priority QO_age
+```
+
+Supply every automatic ID on a conflicting page once. A missing ID leaves
+the conflict open. Each page is still checked when submitted. The first
+matching **full** counter in priority order determines the exit. A counted
+exit records all matching counters reached so far. An excluded exit writes
+none. Check `data.completion_quotas[].checks[].exit_priority` starting at
+one. Test the two limits separately and together. Mutually exclusive choices
+can share one ending when their redirect settings are identical, with
+separate reads and limits for each choice.
+
 An automatic quota can use a declared recipient column, even when no
 other branch reads it. Supply the exact column name on each scenario.
 Inspect `recipient_inputs` and `completion_quotas[].checks[].after` in the

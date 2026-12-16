@@ -739,6 +739,7 @@ class QSFImportResult:
     inactive_regions: list[dict] = field(default_factory=list)
     quotas: list[dict] = field(default_factory=list)
     inactive_quotas: list[dict] = field(default_factory=list)
+    quota_exit_conflicts: list[dict] = field(default_factory=list)
     default_completion_text: str | None = None
 
     group_ranks: dict[str, GroupRankColumns] = field(default_factory=dict)
@@ -1024,6 +1025,7 @@ def import_qsf(
     graphics=None,
     completion_messages=None,
     choice_layouts=None,
+    quota_exit_priority=None,
     time_zone="UTC",
 ) -> QSFImportResult:
     """Read a path, URL, FileStore or QSF dict and return a reviewable translation.
@@ -1049,6 +1051,9 @@ def import_qsf(
     For an absent advanced choice or row layout, fill the randomization
     policy in the returned choice_layouts entry and pass the confirmed
     mapping as choice_layouts. The original source stays unchanged.
+    When simultaneous automatic exits disagree, pass quota_exit_priority
+    as a confirmed list of quota IDs, highest priority first. Check
+    quota_exit_conflicts on the draft for the IDs at each unresolved page.
     """
     if allocation_scope is not None and (
         not isinstance(allocation_scope, str) or not allocation_scope.strip()
@@ -1056,6 +1061,21 @@ def import_qsf(
         raise ValueError("allocation_scope must be a nonempty study identifier")
     data = _load(source, encoding)
     original = QSFParser(data).parse()
+    if quota_exit_priority is not None:
+        if not allocation_scope:
+            raise ValueError("quota_exit_priority requires allocation_scope")
+        eligible = {
+            e.get("PrimaryAttribute") for e in data["SurveyElements"]
+            if e.get("Element") == "QO" and isinstance(e.get("Payload"), dict)
+            and e["Payload"].get("QuotaAction") == "EndCurrentSurvey"
+            and e.get("PrimaryAttribute") == e["Payload"].get("ID")
+        }
+        if (
+            not isinstance(quota_exit_priority, (list, tuple)) or not quota_exit_priority
+            or not all(isinstance(k, str) and k and k in eligible for k in quota_exit_priority)
+            or len(set(quota_exit_priority)) != len(quota_exit_priority)
+        ):
+            raise ValueError("quota_exit_priority needs distinct EndCurrentSurvey quota IDs")
     data, layouts = restore_choice_layouts(data, choice_layouts)
     data, repeats = collapse_adjacent_choice_ids(data)
     parsed, after_end = _reachable_root(
@@ -1076,6 +1096,7 @@ def import_qsf(
         attach_random_rows=attach_random_rows,
         graphics=graphics,
         completion_messages=completion_messages,
+        quota_exit_priority=quota_exit_priority,
         time_zone=time_zone,
         source_data=data,
         ignore_editor_fields=(
@@ -1126,6 +1147,7 @@ class _Compiler:
     def __init__(
         self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True, graphics=None, completion_messages=None,
         ignore_editor_fields=False, duplicate_qids=frozenset(), time_zone="UTC", source_data=None,
+        quota_exit_priority=None,
     ):
         self.duplicate_qids = duplicate_qids
         self.completion_messages = validate_completion_library(completion_messages)
@@ -1311,6 +1333,8 @@ class _Compiler:
         self.deferred_jumps = {}
         self.inactive_display_sources = []
         self.inactive_quotas = []
+        self.quota_exit_conflicts = []
+        self.quota_exit_priority = {key: i for i, key in enumerate(quota_exit_priority or (), 1)}
         self.pick_one_sources = {}
         self.inactive_branch_sources = []
         self.inactive_choices = []
@@ -1909,6 +1933,7 @@ class _Compiler:
             inactive_regions=self.inactive_regions,
             quotas=list(self.quotas.audit.values()) if self.quotas else [],
             inactive_quotas=self.inactive_quotas,
+            quota_exit_conflicts=self.quota_exit_conflicts,
             default_completion_text=self.default_completion_text,
             browser_metadata=metadata,
             device_types_field=self.device_types_field,

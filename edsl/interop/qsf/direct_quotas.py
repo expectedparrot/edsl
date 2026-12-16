@@ -1185,6 +1185,7 @@ class DirectQuotaPlan(QuotaPlan):
         # Determine every exit before emitting any state writes. Independent
         # checkpoints need not share a message or counting policy.
         routes = defaultdict(list)
+        priorities = {}
         for end, stage in checkpoints.items():
             keys = [key for key in stage if key in automatic]
             if not keys:
@@ -1193,14 +1194,39 @@ class DirectQuotaPlan(QuotaPlan):
             if all(option == options[0] for option in options):
                 routes[end].append((keys, options[0]))
             elif self._exclusive_choices(compiler, keys):
-                routes[end].extend(([key], option) for key, option in zip(keys, options))
+                # Each counted exit writes all observed counters. Mutually
+                # exclusive regions with identical redirects can share these
+                # writes, even if their definitions are scattered in the file.
+                share = self.multiple_checks.isdisjoint(keys)
+                for key, option in zip(keys, options):
+                    if share and option.get("SurveyTermination") == "Redirect":
+                        matching = next((ids for ids, opts in routes[end] if opts == option), None)
+                        if matching:
+                            matching.append(key)
+                            continue
+                    routes[end].append(([key], option))
             elif self._deployment_redirects(options):
                 for key, option in zip(keys, options):
                     self.audit[key]["review_redirect"] = True
                     routes[end].append(([key], option))
+            elif all(key in compiler.quota_exit_priority for key in keys):
+                # PlaceInAll controls membership, not which ending wins.
+                # Preserve page order, observe every match, then take the
+                # highest-priority full exit with its own counting policy.
+                for key in sorted(keys, key=compiler.quota_exit_priority.__getitem__):
+                    priorities[end, key] = compiler.quota_exit_priority[key]
+                    routes[end].append(([key], automatic[key].get("EndSurveyOptions", {})))
             else:
-                compiler.report(keys[0], "Quota", "overlapping automatic quota exit settings")
-                return
+                compiler.quota_exit_conflicts.append(dict(
+                    after=compiler.items[end - 1].question_name,
+                    count_on_exit={key: opt.get("CountQuotas") != "No" for key, opt in zip(keys, options)},
+                ))
+                compiler.report(
+                    keys[0], "Quota",
+                    "overlapping automatic quota exit settings require a confirmed quota_exit_priority",
+                )
+        if compiler.quota_exit_conflicts:
+            return
 
         exits = {e["flow_id"]: e for e in compiler.flow_endings}
         if any(
@@ -1266,9 +1292,10 @@ class DirectQuotaPlan(QuotaPlan):
                     if key not in automatic and not self.audit[key]["checks"]:
                         self.audit[key]["record_only"] = True
                     self.audit[key].setdefault("exit_records", [])
-                    self.audit[key]["checks"].append(
-                        dict(question=name, after=original[index - 1].question_name)
-                    )
+                    check = dict(question=name, after=original[index - 1].question_name)
+                    if (index, key) in priorities:
+                        check["exit_priority"] = priorities[index, key]
+                    self.audit[key]["checks"].append(check)
                 # Freeze all matching counters, including passive counters.
                 # Only an automatic action is allowed to terminate a response.
                 for stops, options in routes[index]:

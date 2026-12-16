@@ -188,3 +188,16 @@ For 1.25 the first whole count at or above the threshold is 2, shown as
 launch. The importer checks the complete grid against its percentage
 axes. It supports submitted single-choice answers, independent counts
 and branch actions. Automatic cross-quota exits need separate review.
+
+## Resolve competing exit rules
+
+Inspect `data.quota_exit_conflicts` after `ep surveys import-qsf`. Compare
+`count_on_exit` for all IDs on each affected page. Confirm the winning
+order with the author. Never infer priority from the file order or from
+`PlaceInAll`. Repeat `--quota-exit-priority QO_region --quota-exit-priority QO_age`
+with the actual IDs, highest first, and use `--allocation-scope wave1`.
+Verify the reported `checks[].exit_priority` and replay both limits
+together and separately. Only full matching quotas compete. The winning
+exit counts every reached match or excludes the whole response from
+quota counts. When building from scratch, read all counters on the page
+before any writes and test exit conditions in the confirmed order.
