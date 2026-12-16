@@ -204,6 +204,25 @@ empty axes. When a picture page retains a shuffle from the following
 rating grid, verify the reported `following_grid`, the original picture
 and the timer. This mapping infers that the picture has no answer control.
 
+### Allocate a fixed total with sliders
+
+For a `QuestionBudget` with a positive whole total, the Humanize setting
+`budget_slider_positions` gives each option a slider from zero to that
+total in steps of one. Use the option keys even when separate labels
+are shown. For example, to start three sliders near one third, run
+
+```sh
+ep surveys create --question-type budget --question-name split --question-text "Allocate 100 points" --option A --option B --option C --budget-sum 100 --output split.ep
+ep humanize schema create --survey split.ep --budget-sliders 'split={"A":33,"B":33,"C":33}' --output split.json
+ep humanize schema validate --survey split.ep --schema split.json
+```
+
+The initial total is 99. Moving one slider to 34 records all three amounts
+and satisfies the total. If the starting amounts already sum to 100,
+respondents can select **Use these amounts**. Resetting restores the
+starting positions and clears the response. An untouched optional budget
+can be skipped. The slider positions apply only to the human survey.
+
 ### Divide a fixed total between earlier answers
 
 To split 100 points between two projects named on earlier pages, use a

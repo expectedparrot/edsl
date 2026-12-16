@@ -158,6 +158,7 @@ def import_qsf_command(
     Check data.rank_grids for one-based radio ranks and optional unanswered rows.
     Inspect data.best_worst for MaxDiff row keys, column labels and export tags.
     For repeated budgets, trace each field version in data.budget_calculations.
+    For whole-number slider allocations, data.budget_sliders maps choice IDs to options and starting positions.
     For independently validated numeric matrices, data.numeric_cells maps each field to row and column IDs.
     For fixed-total matrices, data.budget_cells maps budget options to row and column IDs.
     Supply standalone documents with --graphic F_id notes.docx or --graphic F_id notes.pdf.
@@ -1083,6 +1084,13 @@ def import_qsf_command(
     ]
     if numeric_rows:
         summary["numeric_rows"] = numeric_rows
+    sliders = [
+        {key: record[key] for key in ("qid", "flow_id", "edsl_names", "budget_sliders")}
+        for record in report.questions if record.get("budget_sliders")
+    ]
+    if sliders:
+        summary["budget_sliders"] = sliders
+        summary["budget_guide"] = "ep skills show edsl-surveys --reference references/matrix-budgets.md"
     numeric_cells = [
         {key: record[key] for key in ("qid", "flow_id", "numeric_cells")}
         for record in report.questions if record.get("numeric_cells")

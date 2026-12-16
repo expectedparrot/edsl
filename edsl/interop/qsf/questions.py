@@ -492,6 +492,40 @@ def text_box_config(raw):
     return {k: v for k, v in config.items() if k != "SliderStartPositions"}
 
 
+def budget_slider_positions(raw, total):
+    """Map authored thumb fractions to displayed whole units without balancing them."""
+    from decimal import Decimal, ROUND_HALF_UP
+
+    config = raw.get("Configuration")
+    entries = raw.get("Choices")
+    if (
+        raw.get("QuestionType") != "CS" or raw.get("Selector") != "HSLIDER"
+        or raw.get("SubSelector") is not None or not isinstance(config, dict)
+        or config.keys() - {"QuestionDescriptionOption", "CSSliderMin", "CSSliderMax",
+                            "GridLines", "NumDecimals", "ShowValue", "CustomStart", "SliderStartPositions"}
+        or type(config.get("CustomStart")) is not bool or config.get("ShowValue") is not True
+        or str(config.get("NumDecimals")) != "0" or config.get("CSSliderMin") != 0
+        or config.get("CSSliderMax") != total or not 0 < total <= 2**53 - 1
+        or not isinstance(entries, dict) or not entries or not isinstance(raw.get("ChoiceOrder"), list)
+        or sorted(map(str, raw["ChoiceOrder"])) != sorted(entries)
+        or any(raw.get(k) for k in ("DefaultChoices", "Randomization", "ChoiceDisplayLogic",
+                                      "DynamicChoices", "ChoiceRandomization", "Labels"))
+    ):
+        return None
+    starts = config.get("SliderStartPositions")
+    if not config["CustomStart"]:
+        return dict.fromkeys(entries, 0) if starts is None else None
+    if not isinstance(starts, dict) or starts.keys() != entries.keys():
+        return None
+    positions = {}
+    for key, fraction in starts.items():
+        if type(fraction) not in (int, float) or not 0 <= fraction <= 1:
+            return None
+        amount = Decimal(str(fraction)) * total
+        positions[key] = int(amount.to_integral_value(rounding=ROUND_HALF_UP))
+    return positions
+
+
 def bounded_budget_prompt(raw, validation, total, prompt, *, row_inputs=False):
     """A nonnegative fixed-total vector already bounds each entry by its total."""
     config = text_box_config(raw)
@@ -783,6 +817,10 @@ def convert_item(
     if qtype == "CS" and validation.get("Type") == "ChoicesTotal" and opts:
         total = str(validation.get("ChoiceTotal", ""))
         enforce_range = validation.get("EnforceRange", "OFF")
+        # Legacy horizontal sliders may serialize a disabled range switch as null.
+        if (enforce_range is None and total.isdecimal() and len(total) <= 16
+                and budget_slider_positions(raw, int(total)) is not None):
+            enforce_range = "OFF"
         if total.isdecimal() and int(total) > 0 and enforce_range in ("OFF", "ON"):
             if not prompt:
                 if (enforce_range != "ON" or not _blank_slider_text(q.raw_text)

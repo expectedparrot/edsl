@@ -823,6 +823,9 @@ class EmailHumanizeSchema(OptionalQuestionHumanizeSchema):
 class BudgetHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the budget question type."""
 
+    # Starting thumb values, in whole allocation units, keyed by option.
+    # They are display state until the respondent makes an allocation.
+    budget_slider_positions: Optional[dict[str, Annotated[int, Field(strict=True, ge=0)]]] = None
     row_text_questions: Optional[dict[str, str]] = None
 
     time_limit: Optional[TimeLimit] = None
@@ -2097,6 +2100,32 @@ def resolve_review_answer(sources, answers, options):
     return None
 
 
+def validate_budget_sliders(questions, configs):
+    """Every handle names one option, even if the served options shuffle."""
+    for question in questions:
+        if not isinstance(question, dict) or question.get("question_type") != "budget":
+            continue
+        name = question.get("question_name")
+        entry = configs.get(name)
+        if not isinstance(entry, dict) or entry.get("budget_slider_positions") is None:
+            continue
+        positions = entry["budget_slider_positions"]
+        options = question.get("question_options")
+        total = question.get("budget_sum")
+        if (
+            not isinstance(options, list) or not options
+            or not all(isinstance(o, str) for o in options)
+            or len(set(options)) != len(options) or not isinstance(positions, dict)
+            or set(positions) != set(options)
+        ):
+            raise ValueError(f"Budget sliders for {name!r} need one position per option.")
+        if (
+            type(total) not in (int, float) or not 0 < total <= 2**53 - 1 or int(total) != total
+            or any(type(v) is not int or not 0 <= v <= total for v in positions.values())
+        ):
+            raise ValueError(f"Budget sliders for {name!r} need whole values from zero to a positive whole total.")
+
+
 def validate_numeric_rows(questions, groups, configs, presentation):
     """Numerical inputs sharing a heading must be contiguous on one page."""
     rows = defaultdict(list)
@@ -2824,6 +2853,7 @@ def validate_humanize_schema(
                 warnings.extend(_slider_answer_warnings(q, validated_entry.format))
 
     try:
+        validate_budget_sliders((q.to_dict() for q in survey.questions), raw_questions)
         validate_numeric_rows(
             (q.to_dict() for q in survey.questions), survey.question_groups, raw_questions,
             settings.presentation if settings else None,

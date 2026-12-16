@@ -2878,6 +2878,17 @@ draw. The selected tuple stays together, including numeric-looking text. When
 the branch is skipped, the fields have blank values for subsequent piping,
 equality and emptiness tests. Each field must have a single source of values.
 
+### Constant-sum sliders
+
+For a horizontal fixed-total slider with whole units and a zero-to-total
+range, `questions[].budget_sliders` maps each source choice ID to a
+budget option and starting amount. Multiply each custom thumb fraction
+by the total and round half up to the nearest whole unit. The Humanize
+`budget_slider_positions` setting leaves the allocation unanswered
+until the respondent commits it. A null range switch is supported for
+these sliders when the declared bounds agree with the total. Review
+other slider formats and translated prompt variants before deployment.
+
 ### Constant-sum matrices
 
 With a positive whole `ChoicesTotal`, static `Matrix/CS` grids become

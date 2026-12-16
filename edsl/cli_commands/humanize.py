@@ -917,7 +917,10 @@ def register(humanize: click.Group) -> None:
     @click.option("--logo-position", "logo_position", default=None, type=click.Choice(["left", "center", "right"]), help="Where the logo sits in the banner. Omit to use the default.")
     @click.option("--back-button", is_flag=True, default=False, help="Enable Back navigation for respondents.")
     @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question name where Back to earlier questions becomes unavailable. Later questions can still return here.")
+    @click.option("--budget-sliders", "budget_slider_specs", multiple=True,
+                  help="QUESTION=JSON map of whole starting amounts by budget option. Repeat per question.")
     def humanize_schema_create(
+        budget_slider_specs,
         survey_path,
         base_path,
         output_path,
@@ -1010,6 +1013,11 @@ def register(humanize: click.Group) -> None:
                 back_button=back_button,
                 no_back_past_questions=no_back_past_questions,
             )
+            for name, text in _parse_key_value_specs(budget_slider_specs, "--budget-sliders"):
+                starts = json.loads(text)
+                if not isinstance(starts, dict):
+                    raise ValueError("--budget-sliders needs a JSON object keyed by budget option.")
+                _schema_section(schema, "questions", name)["budget_slider_positions"] = starts
             if presentation is not None:
                 _schema_section(schema, "survey")["presentation"] = presentation
             warnings = []

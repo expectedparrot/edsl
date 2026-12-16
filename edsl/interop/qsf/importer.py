@@ -78,7 +78,7 @@ from .prompt_content import styled_prompt
 from .text_prefills import text_prefills
 from .video import youtube_message
 from .questions import (
-    archived_player, bound_choice_passage, choice_spacer, convert_item, display, profile_checkboxes,
+    archived_player, bound_choice_passage, budget_slider_positions, choice_spacer, convert_item, display, profile_checkboxes,
     has_numeric_validation, labels, make_name, source_number,
 )
 from .capabilities import QSFDiagnostic
@@ -11356,6 +11356,14 @@ class _Compiler:
             if starts:
                 mapping["midpoint_keyboard_starts"] = starts
             return mapping
+        if len(items) == 1 and items[0].question_type == "budget":
+            item = items[0]
+            starts = self.matrix_settings.get(item.question_name, {}).get("budget_slider_positions")
+            if starts is not None:
+                return {"budget_sliders": {
+                    c.id: {"option": key, "position": starts[key]}
+                    for c, key in zip(question.choices, item.question_options, strict=True)
+                }}
         if raw.get("Selector") == "CS" and items and items[0].question_type == "budget":
             return {"budget_cells": budget_cells(
                 question, items, vertical=raw.get("SubSelector") == "WVTB"
@@ -12419,6 +12427,15 @@ class _Compiler:
                         q.validation and q.validation.force_response is True
                     ),
                 }
+            if item.question_type == "budget" and raw.get("Selector") == "HSLIDER":
+                starts = budget_slider_positions(raw, item.budget_sum)
+                if starts is not None:
+                    self.matrix_settings[item.question_name] = {
+                        "budget_slider_positions": {
+                            option: starts[c.id] for option, c in zip(item.question_options, q.choices, strict=True)
+                        },
+                        "optional": not (q.validation and q.validation.force_response),
+                    }
             if item.question_type == "budget" and not (
                 q.validation and q.validation.force_response
             ):

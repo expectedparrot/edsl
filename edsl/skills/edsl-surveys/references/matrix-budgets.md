@@ -44,3 +44,19 @@ zero is accepted, a blank first week blocks submission and a blank
 second week stays empty. For a shuffled single-column allocation,
 look up each `data.budget_cells` option key in `option_labels` before
 interpreting the amount. Never infer row identity from display order.
+
+## Split a total with sliders
+
+For a human survey with whole units, add the following option to the
+schema creation command above. Use each original option key once.
+
+```sh
+--budget-sliders 'current={"Office":2,"Home":2}'
+```
+
+Both handles start at two days. Moving either to three records the
+full five-day allocation. Reset and check that the field is unanswered.
+On import, compare `data.budget_sliders` to `budget_slider_positions`
+in the saved Humanize schema. The initial values may sum to less than
+the required total. Preserve the starting amounts without redistributing
+the difference.
