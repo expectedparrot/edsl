@@ -942,8 +942,8 @@ Concurrent respondents past the last check can both finish. For a hard cap
 at entry, see the EDSL shared-state `survey_quota` example. An abandoned
 reservation in that example still occupies a place.
 
-Inspect `report.quotas` and the import diagnostics. A check without a
-corresponding record question is incomplete.
+Inspect `report.quotas` and the import diagnostics. Each independent counter needs a
+record question. A derived admission check reuses those counters.
 
 For a single `DontDisplaySurvey` quota, the survey checks the threshold
 before the first question. In Humanize, `survey.entry_quota.question` names
@@ -951,6 +951,24 @@ that read. Coopr closes new sessions before creating a response and preserves
 existing attempts. Restore the inactive message via `completion_messages`
 using `InactiveMessageLibrary` and `InactiveMessage` from the action.
 The action counts matching completions, including enabled early exits.
+
+A balanced pick-one draw can hide full blocks with `DontDisplayBlock`.
+Each block needs its own counter, a question always displayed in that
+block and optionally a later, unconditional text field tested for
+`NotEmpty`. The importer requires a single `PlaceInAll` group and a
+`DontDisplaySurvey` action with threshold one on the conjunction of
+all the block quota flags. It treats these flags as monotone and closes
+admission as soon as every block is full. Check this interpretation
+against your study's intended timing.
+
+The first compute question returns open arm indices in draw order.
+`survey.entry_quota.all_of` names the counters in that same order.
+Coopr saves the pool at entry. The balanced allocator tracks assignments
+among eligible blocks and each quota counts only qualifying finishes.
+An admitted respondent can finish after the block fills, so a limit can
+be exceeded. Test with two open sessions and a fresh link. Review
+`block_id`, `alternative`, `displayed_qid` and `entry_qid` in the CLI
+report. Other closure expressions and conditional exposures need review.
 
 A question skip to `ENDOFSURVEY` can count when every counter depends
 only on positive equality tests against immutable contact columns.

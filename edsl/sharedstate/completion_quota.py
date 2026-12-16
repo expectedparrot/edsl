@@ -63,3 +63,22 @@ def quota_answer_template(target: str, *, record: bool = False) -> str:
         if record else "'met' if " + view + ".met else 'open'"
     )
     return "{{ (" + value + ") if " + view + " is defined else 'error' }}"
+
+
+def quota_pool_template(targets):
+    """Return open arm indices as JSON, or an empty pool on a missing read.
+
+    Attach one completion counter read per arm in the same order. Pass the
+    resulting question's answer to a balanced allocator with eligibility.
+    """
+    if (
+        not isinstance(targets, (list, tuple)) or len(targets) < 2
+        or not all(isinstance(t, str) and t.isidentifier() for t in targets)
+        or len(set(targets)) != len(targets)
+    ):
+        raise ValueError("Provide at least two distinct quota targets in arm order")
+    # Bracket access also works when a machine name is a dict method.
+    refs = [f"shared_state[{name!r}]" for name in targets]
+    valid = " and ".join(f"{ref} is defined and {ref}.met is boolean" for ref in refs)
+    arms = " + ".join(f"([] if {ref}.met else ['{i}'])" for i, ref in enumerate(refs))
+    return "{{ ((" + arms + ") if shared_state is defined and " + valid + " else []) | tojson }}"

@@ -345,6 +345,9 @@ def import_qsf_command(
     quota_reads on each allocation. Match alternatives[].flow_id to
     data.completion_quotas[].exit_records[].flow_ids. Those exits share
     one counter write and retain separate slots in the draw.
+    For a draw that hides full blocks, match data.entry_quota.all_of in
+    order to the machines in data.completion_quotas. Check block_id,
+    alternative, displayed_qid and optional entry_qid for each arm.
     For cross quotas, match subquota_id (the exported index) to cell_id
     (the coordinate). Compare source_occurrences with the integer limit.
     For a block jump after a quota check, inspect data.deferred_jumps.
@@ -1358,6 +1361,7 @@ def import_qsf_command(
             summary["entry_quota"] = {
                 "question": policy["question"],
                 "has_closed_text": bool(policy.get("closed_text")),
+                **({"all_of": policy["all_of"]} if policy.get("all_of") else {}),
             }
         summary["completion_quotas"] = [
             {key: plan[key] for key in (
@@ -1366,7 +1370,7 @@ def import_qsf_command(
                 "source_public_dashboard", "contact_inputs", "recipient_versions", "hidden_qid", "counted_qid",
                 "segment_versions", "terminal_matches",
                 "nonmatching_endings", "record_only", "review_redirect", "question_exit_record",
-                "display_only_selections",
+                "display_only_selections", "all_of", "block_id", "alternative", "displayed_qid", "entry_qid",
                 "exit_records", "moving_check", "exit_question", "question", "excluded_endings",
             ) if key in plan}
             for plan in report.quotas

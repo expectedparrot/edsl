@@ -2770,7 +2770,7 @@ def validate_humanize_schema(
             raise HumanizeSchemaValidationError(str(exc)) from exc
     if settings and settings.entry_quota:
         try:
-            settings.entry_quota.read_step(survey)
+            settings.entry_quota.read_steps(survey)
         except ValueError as exc:
             raise HumanizeSchemaValidationError(str(exc)) from exc
     if settings and settings.in_page_conditions:

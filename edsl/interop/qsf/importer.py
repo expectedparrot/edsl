@@ -819,10 +819,11 @@ class QSFImportResult:
         if self.source.options.raw.get("AnonymizeResponse") == "Yes":
             schema.setdefault("survey", {})["anonymous_link_only"] = True
         for quota in self.quotas:
-            if quota.get("action") == "DontDisplaySurvey" and quota.get("question"):
+            if quota.get("action") == "DontDisplaySurvey" and (quota.get("question") or quota.get("all_of")):
                 schema.setdefault("survey", {})["entry_quota"] = {
                     "question": quota["checks"][0]["question"],
                     "closed_text": quota.get("closed_text"),
+                    **({"all_of": quota["all_of"]} if quota.get("all_of") else {}),
                 }
         messages = {
             step["question"]: step["completion_text"] for step in self.flow_endings if "completion_text" in step
@@ -9850,7 +9851,14 @@ class _Compiler:
     def balanced_randomizer(
         self, node, arms, guard=None, rows=None, conditions=None, *, quota_reads=None, lookups=None
     ):
-        pool, guard = self.eligible_pool(node, conditions, guard, quota_reads=quota_reads)
+        from .block_quotas import BlockQuotaPlan
+
+        if isinstance(self.quotas, BlockQuotaPlan) and node is self.quotas.draw:
+            # Use the same pool that admitted the respondent. A later
+            # change in counts must not invalidate an open interview.
+            pool = self.quotas.pool
+        else:
+            pool, guard = self.eligible_pool(node, conditions, guard, quota_reads=quota_reads)
         audit = self.allocate_at_entry(node, guard, pool=pool)
         if quota_reads:
             audit["quota_reads"] = quota_reads

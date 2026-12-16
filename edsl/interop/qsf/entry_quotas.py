@@ -18,7 +18,16 @@ def entry_quota_plan(compiler):
     ]
     if not actions:
         return None
-    plan = EntryQuotaPlan.prepare(compiler)
+    if any(
+        e.get("Element") == "QO" and isinstance(e.get("Payload"), dict)
+        and e["Payload"].get("QuotaAction") == "DontDisplayBlock"
+        for e in compiler.source.metadata["qsf_misc_elements"]
+    ):
+        from .block_quotas import BlockQuotaPlan
+
+        plan = BlockQuotaPlan.prepare(compiler)
+    else:
+        plan = EntryQuotaPlan.prepare(compiler)
     if (
         not plan
         or len(actions) != 1
@@ -97,6 +106,10 @@ class EntryQuotaPlan(QuotaPlan):
         plan.update(
             action=self.action_type, checks=[dict(question=name)], exit_records=[]
         )
+        self._closed_message(compiler, key, data)
+
+    def _closed_message(self, compiler, key, data):
+        plan = self.audit[key]
         info = (data.get("ActionInfo") or {}).get("0", {}).get("0", {})
         if info.get("ShowInactiveMessage"):
             library, message = (

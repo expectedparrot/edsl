@@ -149,6 +149,25 @@ no response. For a QSF import, inspect `data.entry_quota` and
 `data.completion_quotas`. Restore a missing inactive message with the same
 library mapping used for completion text.
 
+## Balance assignments among blocks with capacity
+
+For “show one available treatment and close when both are full”, create
+one fixed-scope `completion_quota` per treatment. Put their reads on the
+first `QuestionCompute` in treatment order. Use
+`quota_pool_template(["east", "west"])` from
+`edsl.sharedstate.completion_quota` as its text and set `result_type="json"`.
+Pass its answer to the balanced allocator as eligible indices and stop
+on an empty pool. Set `survey.entry_quota` to
+`{"question": "pool", "all_of": ["east", "west"]}` if the first question
+is named `pool`. Use the same names and order everywhere.
+
+Guard each record step by the chosen index and any completion criterion.
+Check that abandoning an interview affects assignment balance only.
+Fill East, verify a new visitor sees West, fill West and check admission
+closes. Coopr retains the pool from entry for open attempts, so leave
+room for late completions. QSF imports expose these bindings in
+`data.entry_quota.all_of` and `data.completion_quotas`.
+
 ## Count combinations of answers
 
 For a brief with two stores and two age bands, create four

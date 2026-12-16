@@ -15,7 +15,9 @@ from .treatment import (
 )
 
 
-def _definitions(elements, action_type, *, include_branch_counters=False, allow_cross=False):
+def _definitions(
+    elements, action_type, *, include_branch_counters=False, allow_cross=False, include_block_counters=False,
+):
     """Accept independent counters only. A group's multiple-match rule matters."""
     counters, groups = {}, []
     extras = {
@@ -39,6 +41,7 @@ def _definitions(elements, action_type, *, include_branch_counters=False, allow_
         key = data.get("ID")
         action_name = data.get("QuotaAction")
         branch_only = include_branch_counters and action_name == "ForBranching"
+        hide_block = include_block_counters and action_name == "DontDisplayBlock"
         cross = allow_cross and data.get("LogicType") == "Cross" and action_name == "ForBranching"
         if (
             not isinstance(key, str)
@@ -61,7 +64,7 @@ def _definitions(elements, action_type, *, include_branch_counters=False, allow_
                 "QuotaSchedule",
             }
             or (not cross and data.get("LogicType") != "Simple")
-            or (action_name != action_type and not branch_only)
+            or (action_name != action_type and not branch_only and not hide_block)
             or data.get("QuotaRealm", "Survey") != "Survey"
             or data.get("QuotaSchedule") is not None
             or type(data.get("Occurrences")) is not int
@@ -78,8 +81,9 @@ def _definitions(elements, action_type, *, include_branch_counters=False, allow_
         ):
             return None
         action = data.get("ActionInfo")
-        if action_name == "DontDisplayQuestion":
+        if action_name == "DontDisplayQuestion" or hide_block:
             target = data.get("ActionElement")
+            field = "HideBlock" if hide_block else "HideQuestion"
             if (
                 not isinstance(target, str) or not target
                 or data.get("OverQuotaAction") not in (None, "Record")
@@ -88,9 +92,9 @@ def _definitions(elements, action_type, *, include_branch_counters=False, allow_
             ):
                 return None
             info = action["0"].get("0")
-            if not isinstance(info, dict) or info.get("HideQuestion") != target:
+            if not isinstance(info, dict) or info.get(field) != target:
                 return None
-            info = {k: v for k, v in info.items() if k != "HideQuestion"}
+            info = {k: v for k, v in info.items() if k != field}
             action = {**action, "0": {**action["0"], "0": info}}
         elif action_type == "DontDisplayQuestion" and "ActionElement" in data:
             return None
