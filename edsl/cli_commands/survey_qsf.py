@@ -24,6 +24,19 @@ from edsl.cli_shared import (
 )
 
 
+def _read_choice_layouts(path):
+    def unique_pairs(pairs):
+        record = dict(pairs)
+        if len(record) != len(pairs):
+            raise ValueError("Duplicate key in choice layouts")
+        return record
+
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_pairs)
+    if not isinstance(data, dict):
+        raise ValueError("Expected a JSON object mapping QIDs to choice layouts")
+    return data
+
+
 def _scenario_attachment(package):
     if package.scenario_list is None:
         return {}
@@ -80,6 +93,10 @@ def _scenario_attachment(package):
     help="Map a library image ID, exact image URL or standalone F_ document ID (DOCX or PDF) to a local file. No URLs are fetched. For loop prompts ending in ?IM=${lm://Field/1}, supply each row's image ID and file. For picture cards inspect choice_images by answer key. Standalone graphics accept PNG, JPEG, GIF, WebP and BMP. Repeat for caption pictures, the trailing graphic and every arm of a balanced draw. Check archived graphic_source for file references and visibility. Inspect allocations[].prompt_fields for selected stimuli and field_inputs for earlier draws. Supply every fixed and assigned image in a single-row table.",
 )
 @click.option(
+    "--choice-layouts", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="JSON mapping QIDs to confirmed choice_ids and randomization for missing advanced layouts. Start with data.choice_layouts.",
+)
+@click.option(
     "--completion-messages", type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="UTF-8 JSON mapping each library ID to its message IDs and literal completion texts.",
 )
@@ -99,11 +116,15 @@ def import_qsf_command(
     include_archived_questions,
     graphic_paths,
     completion_messages,
+    choice_layouts,
 ):
     """Convert a local QSF or HTTP(S) QSF URL into a reviewable Survey draft.
 
     No model calls or Expected Parrot uploads are made. Review the companion
     report before running the survey; unsupported questions may be omitted.
+    Review data.choice_layouts for missing choice or row orders. Keep
+    choice_ids intact and fill randomization only from confirmed settings.
+    Omit unresolved questions from the --choice-layouts file.
     Check data.discard_on_exit for server stops that remove the human response.
     For independent numeric boxes, data.numeric_rows maps original choice IDs
     to numerical answers. The optional running total is display-only.
@@ -359,6 +380,7 @@ def import_qsf_command(
             source,
             encoding=encoding,
             graphics=graphics,
+            choice_layouts=_read_choice_layouts(choice_layouts) if choice_layouts else None,
             completion_messages=json.loads(completion_messages.read_text(encoding="utf-8")) if completion_messages else None,
             allocation_scope=allocation_scope,
             time_zone=time_zone,
@@ -437,6 +459,7 @@ def import_qsf_command(
         "diagnostic_count": diagnostic_count,
         "requires_review": review_required,
         "inactive_branch_sources": report.inactive_branch_sources,
+        "choice_layouts": report.choice_layouts,
         "renumbered_radios": [a for a in report.assignments if a.get("kind") == "renumbered_radio"],
         "empty_branches": [a["flow_id"] for a in report.assignments if a.get("kind") == "empty_branch"],
         "inactive_field_draws": report.inactive_field_draws,
@@ -1147,6 +1170,7 @@ def import_qsf_command(
         "flow_endings": report.flow_endings,
         "inactive_branch_sources": report.inactive_branch_sources,
         "quotas": report.quotas,
+        "choice_layouts": report.choice_layouts,
         "renumbered_radios": summary["renumbered_radios"],
         "empty_branches": summary["empty_branches"],
         "browser_metadata": report.browser_metadata,

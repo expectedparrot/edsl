@@ -2,6 +2,44 @@
 
 The importer follows block references in the survey flow, retains original choice IDs and recodes in the normalized source, and records a question mapping per visit to a block. Inspect the import report before executing a draft. A survey with unresolved flow, media or input validation can still contain useful individual questions. The migration checklist tracks the outstanding cases. [EDSL #2842](https://github.com/expectedparrot/edsl/issues/2842)
 
+## Author-confirmed choice layouts
+
+When a QSF declares advanced randomization but omits the layout, inspect
+`import_qsf(data).choice_layouts`. The map covers complete static choice
+banks with at least two IDs. It can include unused definitions. Each entry
+has the original `choice_ids` in order and a null `randomization` value.
+Supply confirmed entries through `import_qsf(data, choice_layouts=orders)`,
+`Survey.from_qsf(data, choice_layouts=orders)` or `--choice-layouts` on
+`ep surveys import-qsf`.
+
+For example, to pin the last option and shuffle the other two, use this
+JSON only if those positions are confirmed for QID8.
+
+```json
+{
+  "QID8": {
+    "choice_ids": ["3", "5", "9"],
+    "randomization": {
+      "Type": "Advanced",
+      "Advanced": {
+        "FixedOrder": ["{~Randomized~}", "{~Randomized~}", "9"],
+        "RandomizeAll": ["3", "5"]
+      }
+    }
+  }
+}
+```
+
+Keep the exact choice IDs. Use `{"Type": "All"}` for a full shuffle or
+`{"Type": "None"}` for a fixed bank. Each advanced policy must account
+for every ID once, including hidden options. Preserve enabled balancing
+and consistent reversal settings. The importer rejects duplicate question
+IDs, stale lists and attempts to replace existing policies. It runs the
+normal native compiler on the supplied settings. Check diagnostics and
+the saved order before deployment. The original parsed QSF stays in
+`report.source`. The layout file records author input and does not prove
+what an earlier respondent saw.
+
 ## Screening references
 
 Use the complete block inventory to distinguish an impossible screening

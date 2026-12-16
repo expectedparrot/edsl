@@ -1186,6 +1186,28 @@ Check `report.inactive_display_sources` for follow-ups that depend on a differen
 
 A deliberately empty local block can be a control group. A balanced draw still reserves that alternative and the respondent moves on to the next shared page. In the allocation report, check for an empty `questions` list and compare reservation counts across all alternatives. A reference to an unavailable library block still needs its source content.
 
+**Recover a missing choice or row order.** Some QSFs say “Advanced” but omit
+the layout that would distinguish a full shuffle from a fixed order, a
+subset or a reversal. Run `ep surveys import-qsf study.qsf -o draft.ep`
+and inspect `data.choice_layouts`. A null `randomization` needs confirmation
+from the original survey settings. Keep the exported `choice_ids` in order.
+If the author confirms a full shuffle for QID8, save this as `orders.json`.
+
+```json
+{"QID8": {"choice_ids": ["1", "4", "7"], "randomization": {"Type": "All"}}}
+```
+
+```sh
+ep surveys import-qsf study.qsf -o restored.ep --choice-layouts orders.json
+```
+
+Use `{"Type": "None"}` for confirmed fixed order or supply the complete
+Qualtrics `Advanced` policy for pinned positions and pools. Omit questions
+you cannot confirm. The saved report preserves the original source and
+records the supplied settings separately. Inspect diagnostics for unsupported
+combinations. Preview several fresh sessions and refresh each page to check
+that the order persists. For matrix rows, also verify the answer scale.
+
 **Review screening questions before opening a study.** A stale reference can
 exclude eligible respondents or keep a quota from filling. Check the output
 of `ep surveys import-qsf` for three cases.

@@ -1820,11 +1820,13 @@ class Survey(Base):
         strict: bool = False,
         allocation_scope: Optional[str] = None,
         graphics: Optional[dict] = None,
+        choice_layouts: Optional[dict] = None,
     ) -> Survey:
         """Import a Qualtrics instrument in survey-flow order.
 
         Accepts a path, HTTP(S) URL, FileStore or decoded QSF dictionary.
         Supply Heat Map images as a graphics mapping from GraphicID to FileStore.
+        Use choice_layouts for author-confirmed orders missing from the QSF.
         Partial translations emit a QSFImportWarning with source locations.
         Set strict=True to raise on reported limitations. For the question
         crosswalk and the complete list of findings use edsl.interop.qsf.import_qsf.
@@ -1841,6 +1843,7 @@ class Survey(Base):
             allocation_scope=allocation_scope,
             attach_random_rows=False,
             graphics=graphics,
+            choice_layouts=choice_layouts,
         ).as_survey(strict=strict)
 
     @classmethod

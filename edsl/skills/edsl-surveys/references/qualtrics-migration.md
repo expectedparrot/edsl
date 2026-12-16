@@ -8,6 +8,17 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
+If `data.choice_layouts` has a null randomization, request the original
+choice or row policy. A neighboring question with the same labels can
+have a different order. Copy only confirmed entries, keeping the ordered
+choice IDs, into a JSON file such as
+`{"QID8":{"choice_ids":["3","5","9"],"randomization":{"Type":"All"}}}`.
+Run `ep surveys import-qsf study.qsf -o restored.ep --choice-layouts orders.json`.
+Use `None` for a confirmed fixed order or the full advanced policy for
+pinned, hidden or sampled options. Check multiple sessions, repeat visits,
+answer codes and any enclosing block draw. Use the native option or row
+shuffle for new designs. Never treat a test layout as recovered evidence.
+
 Before using a screening rule, inspect `data.inactive_branch_sources`
 for `deleted_radio` and `missing_entry`. Confirm the absent question was
 intentionally removed. Rehearse each remaining OR condition. For

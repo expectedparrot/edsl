@@ -112,6 +112,7 @@ from .choices import (
     simple_order,
 )
 from .quotas import QuotaPlan
+from .choice_layouts import restore_choice_layouts
 from .screening import screening_test
 from .inactive_quotas import inactive_quotas
 from .direct_quotas import DirectQuotaPlan, QuestionQuotaPlan, direct_quota_plan
@@ -649,6 +650,7 @@ class QSFImportResult:
     group_rank_settings: dict[str, dict] = field(default_factory=dict)
     drill_down_settings: dict[str, dict] = field(default_factory=dict)
     hot_spot_settings: dict[str, dict] = field(default_factory=dict)
+    choice_layouts: dict[str, dict] = field(default_factory=dict)
 
     @property
     def slider_alternatives(self):
@@ -903,6 +905,7 @@ def import_qsf(
     attach_random_rows=True,
     graphics=None,
     completion_messages=None,
+    choice_layouts=None,
     time_zone="UTC",
 ) -> QSFImportResult:
     """Read a path, URL, FileStore or QSF dict and return a reviewable translation.
@@ -923,6 +926,9 @@ def import_qsf(
     files in the returned live or archived ScenarioList. Supply original literal
     completion text as {library_id: {message_id: text}}. The Humanize companion
     shows the selected message after submission.
+    For an absent advanced choice or row layout, fill the randomization
+    policy in the returned choice_layouts entry and pass the confirmed
+    mapping as choice_layouts. The original source stays unchanged.
     """
     if allocation_scope is not None and (
         not isinstance(allocation_scope, str) or not allocation_scope.strip()
@@ -930,7 +936,10 @@ def import_qsf(
         raise ValueError("allocation_scope must be a nonempty study identifier")
     data = _load(source, encoding)
     original = QSFParser(data).parse()
-    parsed, after_end = _reachable_root(original)
+    data, layouts = restore_choice_layouts(data, choice_layouts)
+    parsed, after_end = _reachable_root(
+        QSFParser(data).parse() if choice_layouts else original
+    )
     raw_questions = {}
     duplicate_qids = set()
     for element in data["SurveyElements"]:
@@ -974,6 +983,7 @@ def import_qsf(
             break
         rejected.update(failed)
     result.source = original
+    result.choice_layouts = layouts
     result.after_end_flow_ids = after_end
     if include_archived_questions:
         result.archived_questions = _Compiler(
