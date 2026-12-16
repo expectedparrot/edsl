@@ -10,7 +10,7 @@ For an optional side-by-side table, [request missing cells once](references/tabl
 
 For a printable copy of answers after submission, set
 `survey.show_response_summary` with `ep humanize schema create --survey survey.ep --show-response-summary`.
-Check the [response summary](references/response-summary.md) on normal and early exits.
+Check [pre-submit reviews and receipts](references/response-summary.md) on normal and early exits.
 
 For [anonymous public links](references/anonymous-links.md), use `survey.anonymous_link_only`. Check both saved responses and exported metadata before fielding.
 

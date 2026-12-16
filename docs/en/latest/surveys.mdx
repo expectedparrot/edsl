@@ -518,6 +518,15 @@ standard browser completion page. The respondent must save a copy before
 refreshing or leaving. Preview the intended paths with test responses
 before using this setting on shared devices.
 
+To let respondents check answers before submission, place a standalone
+`SurveyMessage` named `review` before the stop. Set
+`survey.response_reviews` to `{"review": false}` for a read-only page or
+`{"review": true}` for corrections to independent text, numerical and
+single-choice answers. Use the same skip condition on the review and stop.
+Respondent-based balanced draws stay fixed. Answer-dependent routing and
+state updates preclude editing. For a receipt only after a particular stop,
+list its literal `end` compute name in `survey.response_summary_on_exit`.
+
 A text entry must be submitted before a message can repeat it. Check
 `data.blank_entry_pipes` for same-page messages that reproduce the blank
 shown by Qualtrics. To display the answer, place the message on a later page.

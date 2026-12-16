@@ -470,6 +470,29 @@ def completion_text(options, library):
     return None
 
 
+def exit_summary_mode(node):
+    """An explicit redirect can ask for review before submit or a receipt after."""
+    options = node.raw.get("Options")
+    if (
+        node.raw.get("EndingType") != "Advanced" or not isinstance(options, dict)
+        or options.get("SurveyTermination") != "Redirect"
+        or options.get("ResponseSummary") != "Yes"
+        or options.get("IgnoreResponse") == "Yes" or options.get("ResponseFlag")
+    ):
+        return None
+    confirm = options.get("ConfirmResponseSummary")
+    if confirm == "Yes":
+        keys = ("ConfirmMessageLibrary", "ConfirmMessage")
+        if not any(k in options for k in keys) or all(
+            isinstance(options.get(k), str) and options[k].strip() for k in keys
+        ):
+            return "review"
+    # An automatic external redirect would bypass the internal receipt.
+    elif confirm in (None, "", "No") and not completion_url(options):
+        return "receipt"
+    return None
+
+
 def post_submission_summary(source):
     """Only ordinary inherited exits share the survey-wide summary policy."""
     defaults = source.options.raw
@@ -745,6 +768,13 @@ class QSFImportResult:
 
         if post_submission_summary(self.source):
             schema.setdefault("survey", {})["show_response_summary"] = True
+        reviews = {step["review_question"]: step["review_edits"]
+                   for step in self.flow_endings if "review_question" in step}
+        receipts = [step["question"] for step in self.flow_endings if step.get("response_summary")]
+        if reviews:
+            schema.setdefault("survey", {})["response_reviews"] = reviews
+        if receipts:
+            schema.setdefault("survey", {})["response_summary_on_exit"] = receipts
         if self.source.options.raw.get("AnonymizeResponse") == "Yes":
             schema.setdefault("survey", {})["anonymous_link_only"] = True
         for quota in self.quotas:
@@ -858,6 +888,13 @@ def _end_settings(source, node, *, quotas=False):
     flag = None
     if node.raw.get("EndingType") == "Advanced" and isinstance(options, dict):
         options, flag = _ending_options(source, options, quotas=quotas)
+        summary = exit_summary_mode(node)
+        if summary:
+            options.pop("ResponseSummary")
+            options.pop("ConfirmResponseSummary", None)
+            if summary == "review":
+                options.pop("ConfirmMessageLibrary", None)
+                options.pop("ConfirmMessage", None)
     plain = not options and node.raw.get("EndingType") in (None, "Default")
     # The editor retains text and URL fields when the selected mode changes.
     # An unchecked override inherits the survey setting, including on early exits.
@@ -4402,7 +4439,15 @@ class _Compiler:
             return (node.type == "end_survey" and node.raw.get("EndingType") == "Advanced"
                     and isinstance(options, dict) and bool(options.get("SurveyTermination")))
 
-        if not root.children or not overrides(selected_single_child(root.children[-1])):
+        def guaranteed_override(node):
+            if (node.type == "randomizer" and node.randomizer.present == 1 and node.children
+                    and node.randomizer.evenly is not None and self.plain_draw(node)):
+                return all(guaranteed_override(child) for child in node.children)
+            if node.type == "group" and node.children and not node.branch_logic:
+                return guaranteed_override(node.children[-1])
+            return overrides(node)
+
+        if not root.children or not guaranteed_override(root.children[-1]):
             return True
         pending = [root]
         while pending:
@@ -4488,12 +4533,35 @@ class _Compiler:
         # An explicit end mode suppresses any inherited text. A reached message
         # needs a marker even at the natural end so Coopr can pin it on submit.
         marker_text = text is not None or (advanced and self.default_completion_text is not None)
+        summary = exit_summary_mode(node)
+        review = {}
+        if summary == "review":
+            raw = node.raw["Options"]
+            body = None
+            if "ConfirmMessage" in raw:
+                body = self.completion_messages.get(raw["ConfirmMessageLibrary"], {}).get(raw["ConfirmMessage"])
+                if body is None:
+                    review["confirmation_missing"] = True
+                    self.report(node.id, "ConfirmationMessage",
+                                "Restore the response review message from the Qualtrics library.",
+                                category="question_content")
+            name = make_name("qsf_review", node.id, self.names)
+            review["review_question"] = name
+            review["review_edits"] = self.source.options.raw.get("BackButton") in (True, "true")
+            self.field_windows.append((len(self.items), len(self.items)))
+            self.items.append(SurveyMessage(
+                question_name=name, question_text=body or "Review your responses before submitting."
+            ))
+            if guard:
+                self.rules.append((name, guard))
+        elif summary == "receipt":
+            review["response_summary"] = True
         if self.quotas and node is self.quotas.final:
             self.quotas.finish(self)
         elif isinstance(self.quotas, EntryQuotaPlan):
             self.quotas.at_exit(self, node, guard)
         if (
-            not self.keep_terminal_marker and not flag and not marker_redirect and not marker_text and not review_redirect and not review_message
+            not self.keep_terminal_marker and not summary and not flag and not marker_redirect and not marker_text and not review_redirect and not review_message
             and self.execution_flow.children
             and node is selected_single_child(self.execution_flow.children[-1])
         ):
@@ -4505,6 +4573,7 @@ class _Compiler:
         if guard:
             self.rules.append((name, guard))
         ending = {"flow_id": node.id, "question": name, "skip_if": guard}
+        ending.update(review)
         if flag:
             ending["response_flag"] = flag
         if (node.raw.get("Options") or {}).get("IgnoreResponse") == "Yes":

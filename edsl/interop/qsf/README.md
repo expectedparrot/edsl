@@ -2283,8 +2283,16 @@ consumed no reservation.
 A survey-wide `ResponseSummary` with ordinary inherited exits enables
 `survey.show_response_summary`. The [Qualtrics completion settings](https://www.qualtrics.com/support/survey-platform/survey-module/survey-options/survey-termination/)
 distinguish this printable post-submission copy from a confirmation before
-submission. The latter and mixed per-exit overrides require review. Inspect
-`data.show_response_summary` and test both completion and early termination.
+submission. Inspect `data.show_response_summary` and test both completion and early termination.
+
+An advanced redirect exit with `ResponseSummary=Yes` and `ConfirmResponseSummary=Yes`
+gets a separate review message under the same guard as the stop. Supply
+`completion_messages={library_id: {message_id: "Check your answers."}}` using
+`ConfirmMessageLibrary` and `ConfirmMessage`. Missing text remains a finding.
+The browser submits before following a static HTTPS redirect. When confirmation
+is off, a deployment-specific redirect can instead use a receipt on the
+internal completion page. Combining a post-submit receipt with an automatic
+external redirect still requires review.
 
 For a checkbox matrix, a cell test checks membership within the addressed
 row. Column counts on filtered matrices use the current visibility rules

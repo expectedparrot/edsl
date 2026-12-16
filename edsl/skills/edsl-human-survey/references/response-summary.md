@@ -21,4 +21,21 @@ the summary. The browser print dialog provides the PDF option.
 Rehearse a short route and a long route, including any screen-out. Verify
 each page shows only the submitted answers on that path. A discarded
 attempt, an external redirect or a separate completion message takes
-precedence. A confirmation step before submission requires a separate design.
+precedence. To restrict receipts to one exit, leave the global flag off
+and set `survey.response_summary_on_exit` to a list of standalone text
+compute names. Each must return the literal `end` and stop the survey.
+
+## Let people review before submitting
+
+Place a standalone `SurveyMessage` called `review` immediately before the
+stop. Give both the same skip condition. Include this in the base schema.
+
+```json
+{"survey": {"response_reviews": {"review": true}}}
+```
+
+Use `false` for a read-only review. Use `true` only for independent text,
+number and single-choice questions. Edit a response, check the preview,
+then submit. Test that assigned blocks stay fixed and skipped prompts remain
+hidden. Answer-dependent routing, piped responses, timers and answer-triggered
+state writes prevent edits. A refresh reloads the original submitted answers.

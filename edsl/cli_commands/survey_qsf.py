@@ -308,6 +308,9 @@ def import_qsf_command(
     A question quota reads before_qid at page entry. Check hidden_qid
     against counted_qid because a different question may drive the count.
     Check data.show_response_summary for a printable summary after submission.
+    Check data.response_summary_on_exit for receipts on selected exits only.
+    Check data.response_reviews for pre-submit pages and whether edits are enabled.
+    Restore data.missing_confirmation_messages with the completion message library.
     Confirm exits in data.completion_messages_to_review before publishing.
     For discarded attempts, a marker-specific message lasts only for the current browser visit.
     Check data.service_inputs for branch and prompt values from a trusted provider.
@@ -901,6 +904,12 @@ def import_qsf_command(
     summary.update(_answer_piping_guidance(report.survey))
     if (report.humanize_schema or {}).get("survey", {}).get("show_response_summary"):
         summary["show_response_summary"] = True
+    for key in ("response_reviews", "response_summary_on_exit"):
+        if value := (report.humanize_schema or {}).get("survey", {}).get(key):
+            summary[key] = value
+    missing = [step["flow_id"] for step in report.flow_endings if step.get("confirmation_missing")]
+    if missing:
+        summary["missing_confirmation_messages"] = missing
     if report.source.options.raw.get("AnonymizeResponse") == "Yes":
         summary["anonymous_link_only"] = True
         summary["anonymous_link_guide"] = "ep skills show edsl-human-survey --reference references/anonymous-links.md"
@@ -1444,6 +1453,11 @@ def import_qsf_command(
     except Exception as exc:
         error("QSF_WRITE_ERROR", str(exc), details=[summary], exit_code=EXIT_ERROR)
     warnings = []
+    if summary.get("response_reviews"):
+        warnings.append({
+            "code": "QSF_RESPONSE_REVIEW",
+            "message": "Check pre-submit review pages and restore any missing confirmation text.",
+        })
     if summary.get("show_response_summary"):
         warnings.append({
             "code": "QSF_RESPONSE_SUMMARY",

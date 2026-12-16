@@ -550,6 +550,8 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     completion_redirects: Optional[CompletionRedirects] = None
     completion_messages: Optional[CompletionMessages] = None
     show_response_summary: StrictBool = False
+    response_summary_on_exit: list[str] = Field(default_factory=list)
+    response_reviews: dict[str, StrictBool] = Field(default_factory=dict)
     entry_quota: Optional[EntryQuota] = None
     device_types_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     response_quality_fields: list[ResponseQualityField] = Field(default_factory=list)
@@ -2748,6 +2750,13 @@ def validate_humanize_schema(
                 message += f" Did you mean {matches[0]!r}?"
             warnings.append(message)
     settings = validated_schema.survey
+    if settings and (settings.response_reviews or settings.response_summary_on_exit):
+        from .response_reviews import validate_response_reviews
+
+        try:
+            validate_response_reviews(survey, settings)
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(str(exc)) from exc
     if settings and settings.discard_on_exit:
         from .discard_on_exit import discard_markers
 

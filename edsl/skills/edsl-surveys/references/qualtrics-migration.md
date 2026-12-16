@@ -574,8 +574,10 @@ entry, check the attached balanced ScenarioList instead.
 
 Inspect `data.show_response_summary` for surveys ending with a printable
 copy of the answers. Use `ep skills show edsl-human-survey --reference references/response-summary.md`
-to rehearse the early and normal paths. Flag any pre-submission confirmation
-or mixed ending policies for review.
+to rehearse the early and normal paths. Check `data.response_reviews` for pages before
+submission and `data.response_summary_on_exit` for receipts on selected paths.
+Restore `data.missing_confirmation_messages` using the confirmation library IDs.
+Test edits on the exact set of questions drawn for each respondent.
 
 When screening before a balanced draw, give the refusal code its own
 computed answer and end that path before reserving an alternative. Set
