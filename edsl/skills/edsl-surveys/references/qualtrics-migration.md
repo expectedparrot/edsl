@@ -847,6 +847,14 @@ group code belongs to the same allocation's `fields`. Keep the ScenarioList
 from the import report for the files. A single scenario row can hold both
 pictures. The saved allocation selects which one appears.
 
+For a progress row with a randomized prize, put the fixed icons and all
+possible prize pictures in the same ScenarioList. Use one saved allocation
+for the last image, the formatted offer and the decision branch. Read any
+earlier item draw from its saved answer when composing the disclosure.
+Check `field_inputs` for that dependency. Rehearse each prize with each
+item. Verify the icon order and the decision page, then check whether a
+recipient declaration preserves incoming text when the arm omits an offer.
+
 For a randomized rating scale, use the saved assignment to select both
 anchors and the matching row wording. Keep original formatted field values
 for branch comparisons. Compare the rendered plain labels against the

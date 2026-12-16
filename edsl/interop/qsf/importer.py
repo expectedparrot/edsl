@@ -8126,7 +8126,7 @@ class _Compiler:
                         )
                     ):
                         try:
-                            rows, bank = treatment_prompts(self, node, writers)
+                            rows, bank = treatment_prompts(self, node, writers, allow_sparse=True)
                         except ValueError:
                             pass
                         else:

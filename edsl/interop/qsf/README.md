@@ -2223,6 +2223,19 @@ To build this design from a brief, run
 `ep skills show edsl-shared-state --reference references/treatment-scales.md`.
 The example uses one reservation for the passage and the scale.
 
+An unconditional, balanced pick-one draw can set a formatted passage
+in only some arms. A recipient declaration keeps the incoming scenario
+value. An unset field with no incoming value displays as blank. A separate
+plain-text field can include an earlier draw through `${e://Field/item}`.
+Check `field_inputs` and `prompt_fields` on the allocation.
+
+For a display message with one row of fixed pictures followed by the
+assigned picture, provide every file. The importer requires explicit pixel
+widths, a borderless table with zero cell padding and spacing, and one
+image per cell. The Humanize grid keeps the original order and relative
+widths. Check the text before and after the row on both branches. A
+missing picture or a cell with extra content still needs review.
+
 Consecutive branches can balance image or formatted text assignments
 separately within groups. The branches must partition all known values
 of one previously assigned field. Each must contain one balanced pick-one

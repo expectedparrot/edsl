@@ -459,3 +459,84 @@ def test_common_highlight_uses_question_css_and_preserves_bold_text():
         assert q.question_text == "Try _a **" + label + "**_"
     entry["Value"] = entry["Value"].replace("#ffff00", "#abcdef")
     assert any(d.feature == "Randomizer" for d in import_qsf(data, allocation_scope="study").diagnostics)
+
+
+def strip_source():
+    data, draw = treatment_source()
+    data["SurveyElements"][1]["Payload"].update(
+        QuestionType="DB", Selector="TB",
+        QuestionText=(
+            '<b>Offer</b><table border="0" cellpadding="0" cellspacing="0" style="width:400px;">'
+            '<tbody><tr><td>' + picture("A").replace("140px", "70px") + '</td>'
+            '<td>${e://Field/art}</td></tr></tbody></table>${e://Field/description}'
+        ),
+    )
+    first, second = draw["Flow"]
+    first["EmbeddedData"][1] = {
+        "Field": "description", "Type": "Recipient",
+        "Description": "description", "VariableType": "String",
+    }
+    second["EmbeddedData"][1]["Value"] = '<div>Choose <b>coffee</b></div><div><u>Today<br></u>'
+    return data, draw
+
+
+def test_literal_and_recipient_passages_share_one_balanced_picture_strip():
+    data, _ = strip_source()
+    result = import_qsf(data, graphics=library(), allocation_scope="offers")
+    assert {d.feature for d in result.diagnostics} == {"StimulusContext"}
+    plan, = result.assignments
+    survey = Survey.from_dict(result.survey.to_dict())
+    css = result.message_css["later"]
+    assert "70fr" in css and "140fr" in css and "underline" in css
+    field = plan["fields"]["description"]
+    for index, extra, picture_code, passage in [
+        ("0", {}, "QQ==", ""),
+        ("0", {"description": "{{ 1 + 2 }}"}, "QQ==", "{{ 1 + 2 }}"),
+        ("1", {"description": "unused"}, "Qg==", "Choose **coffee** *Today*"),
+    ]:
+        scenario = {k: v.base64_string for k, v in result.scenario_list[0].items()}
+        context = {"scenario": {**scenario, **extra}, plan["question"]: {"answer": index}}
+        context[field] = survey[field].answer_question_directly(context)
+        text = survey["later"].render(context).question_text
+        expected = f"**Offer** ![](QQ==) ![]({picture_code}) {passage}"
+        assert " ".join(text.split()) == expected.strip()
+
+
+@pytest.mark.parametrize("problem", ["active", "ragged", "sparse_picture", "mixed_emphasis"])
+def test_unresolved_strip_or_ambiguous_copy_stays_under_review(problem):
+    data, draw = strip_source()
+    source = data["SurveyElements"][1]["Payload"]
+    if problem == "active":
+        source["QuestionText"] = source["QuestionText"].replace("<td>", '<td onclick="run()">')
+    elif problem == "ragged":
+        source["QuestionText"] = source["QuestionText"].replace("<tr>", "<tr><td>caption</td>")
+    elif problem == "sparse_picture":
+        draw["Flow"][0]["EmbeddedData"].pop(0)
+    else:
+        draw["Flow"][1]["EmbeddedData"][1]["Value"] += "<em>Other</em>"
+    result = import_qsf(data, graphics=library(), allocation_scope="offers")
+    assert {"Media", "Randomizer"}.intersection(d.feature for d in result.diagnostics)
+    assert "grid-template-columns" not in result.message_css.get("later", "")
+
+
+def test_only_selected_arm_discloses_a_prior_draw_alongside_an_image():
+    data, draw = treatment_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow.insert(0, randomizer(
+        [write(3, prize="Tea"), write(4, prize="Coffee")], "FL_prize", SubSet=1,
+    ))
+    draw["Flow"][1]["EmbeddedData"].extend(
+        write(5, disclosure="You won ${e://Field/prize}.")["EmbeddedData"]
+    )
+    result = import_qsf(data, graphics=library(), allocation_scope="offers")
+    prior, plan = result.assignments
+    assert plan["field_inputs"] == prior["fields"]
+    field = result.survey[plan["fields"]["disclosure"]]
+    for row in result.scenario_list:
+        context = {"scenario": row}
+        name = prior["fields"]["prize"]
+        context[name] = result.survey[name].answer_question_directly(context)
+        for arm in ("0", "1"):
+            context[plan["question"]] = {"answer": arm}
+            expected = "" if arm == "0" else f"You won {row['prize']}."
+            assert field.answer_question_directly(context)["answer"] == expected

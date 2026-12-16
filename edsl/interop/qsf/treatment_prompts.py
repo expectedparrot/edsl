@@ -15,6 +15,7 @@ from .treatment import treatment_rows
 class TreatmentPrompt:
     text: str
     css: tuple[str, ...] = ()
+    single_image_width: int | None = None
 
 
 def _image_rows(value, graphics):
@@ -133,6 +134,18 @@ def _emphasis(value):
             + highlight[1] + "; }"
         )
         value = highlight[2]
+    # Qualtrics also exports paragraphs as bare divs (sometimes with
+    # an implicit final close) and wraps terminal breaks in the emphasis.
+    value = re.sub(r"</div>\s*<div>", "<br>", value)
+    value = re.sub(r"</?div>", "<br>", value)
+    value = value.replace('<u style="">', "<u>")
+    value = re.sub(r"<u>(<br\s*/?>)</u>", r"\1", value)
+    value = re.sub(r"(<br\s*/?>)</(u|b|strong)>", r"</\2>\1", value)
+    if "<u>" in value:
+        if re.search(r"<(?:em|i)\b", value, re.I):
+            raise ValueError("ambiguous treatment underline")
+        value = value.replace("<u>", "<em>").replace("</u>", "</em>")
+        rules.add(".edsl-question-text em { text-decoration: underline; font-style: normal; }")
     if len(rules) > 1:
         raise ValueError("different emphasis styles in a treatment")
     result = _numbered_passage(value) if "<ol>" in value.lower() else markdown_passage(value)
@@ -161,7 +174,7 @@ def label_only(compiler, key, values):
     return found
 
 
-def treatment_prompts(compiler, node, writers):
+def treatment_prompts(compiler, node, writers, *, allow_sparse=False):
     """Validate the entire bank before attaching files or reserving an arm."""
     if (
         not compiler.literal_writes
@@ -174,13 +187,20 @@ def treatment_prompts(compiler, node, writers):
         )
     ):
         raise ValueError("unsupported treatment metadata")
-    rows = treatment_rows(_copy_passages(compiler, node), writers, target="balanced", allow_markup=True)
+    rows = treatment_rows(
+        _copy_passages(compiler, node), writers, target="balanced", allow_markup=True,
+        allow_sparse=allow_sparse,
+        sources=compiler.draw_sources(node, None) if allow_sparse else None,
+    )
     bank = {}
     has_labels = False
-    for key in rows[0]:
-        values = [row[key] for row in rows]
-        if not any("<" in value for value in values):
+    for key in dict.fromkeys(key for row in rows for key in row):
+        values = [row.get(key) for row in rows]
+        present = [v for v in values if v is not None]
+        if not any(isinstance(v, str) and "<" in v for v in present):
             continue
+        if not all(isinstance(v, str) for v in present):
+            raise ValueError("dynamic treatment content")
         if any(
             count
             for field, count in compiler.writers.items()
@@ -188,7 +208,7 @@ def treatment_prompts(compiler, node, writers):
         ):
             raise ValueError("ambiguous treatment field spelling")
         needle = "${e://Field/" + key + "}"
-        if label_only(compiler, key, values):
+        if None not in values and label_only(compiler, key, values):
             has_labels = True
             continue
         used = False
@@ -208,9 +228,11 @@ def treatment_prompts(compiler, node, writers):
                 used = True
         if not used:
             raise ValueError("unresolved formatted field destination")
-        if any(re.search(r"[{}]", unescape(v)) for v in values):
+        if any(re.search(r"[{}]", unescape(v)) for v in present):
             raise ValueError("dynamic treatment content")
-        if any("<img" in v.lower() for v in values):
+        if any("<img" in v.lower() for v in present):
+            if None in values:
+                raise ValueError("missing treatment image slot")
             images = [_image_rows(v, compiler.graphics) for v in values]
             if len({layout for layout, _ in images}) != 1:
                 raise ValueError("different treatment image layouts")
@@ -218,7 +240,9 @@ def treatment_prompts(compiler, node, writers):
                 raise ValueError("multi-column images require a display message")
             bank[key] = images[0][0], [cells for _, cells in images], ()
         else:
-            text, styles = zip(*(_emphasis(v) for v in values))
+            passages = {v: _emphasis(v) for v in dict.fromkeys(present)}
+            styles = [style for _, style in passages.values()]
+            text = [passages[v][0] if v is not None else None for v in values]
             if len(set(styles)) != 1:
                 raise ValueError("different text styles in different arms")
             if styles[0] and "background-color" in styles[0][0]:
@@ -244,6 +268,8 @@ def bind_treatment_prompts(compiler, bank, draw):
                 json.dumps(v, ensure_ascii=False)
                 .replace("&", r"\u0026")
                 .replace("<", r"\u003c")
+                if v is not None
+                else "(" + compiler.positioned_fields[key] + ".answer | verbatim)"
                 for v in values
             ]
             yield key, TreatmentPrompt(_choose(quoted, draw), styles)
@@ -256,7 +282,8 @@ def bind_treatment_prompts(compiler, bank, draw):
             ]
             slots.append("![](" + _choose(expressions, draw) + ")")
         yield key, TreatmentPrompt(
-            "\n".join(slots), _sheet_css(columns, width, centered)
+            "\n".join(slots), _sheet_css(columns, width, centered),
+            width if len(slots) == 1 and not centered else None,
         )
 
 
@@ -280,11 +307,64 @@ def _sheet_css(columns, width, centered):
     return tuple(rules)
 
 
+def _treatment_strip(compiler, text):
+    """A single image row with one allocated picture in the last cell."""
+    tables = re.split(
+        r'<table ((?:\s*(?:style="width:\s*[1-9]\d{0,3}px;"|(?:cellspacing|cellpadding|border)="0")){4})>'
+        r'\s*<tbody>\s*<tr>(.*?)</tr>\s*</tbody>\s*</table>', text, flags=re.S,
+    )
+    if len(tables) != 4:
+        return None
+    before, attrs, row, after = tables
+    if len(set(re.findall(r"(\w+)=", attrs))) != 4:
+        return None
+    width = re.search(r"width:\s*(\d+)px", attrs)[1]
+    captions = before + after
+    if re.search(r"<(?!/?(?:div|b)>|br\s*/?>)", captions):
+        return None
+    cells = re.split(r"<td>(.*?)</td>", row, flags=re.S)
+    if len(cells) < 5 or any(part.strip() for part in cells[::2]):
+        return None
+    cells = [s.strip(" \t\r\n\u200b") for s in cells[1::2]]
+    field = re.fullmatch(r"\$\{e://Field/([^{}]+)\}", cells.pop())
+    if not field or any(
+        prompt.text.startswith("![](") and "${e://Field/" + key + "}" in captions
+        for key, prompt in compiler.stimulus_fields.items()
+    ):
+        return None
+    prompt = compiler.stimulus_fields.get(field[1])
+    if not prompt or not prompt.single_image_width:
+        return None
+    widths = []
+    for cell in cells:
+        try:
+            (_, count, size, centered), _ = _image_rows(cell, compiler.graphics)
+        except ValueError:
+            return None
+        if count != 1 or not size or centered:
+            return None
+        widths.append(size)
+    widths.append(prompt.single_image_width)
+    columns = " ".join(f"minmax(0, {size}fr)" for size in widths)
+    css = (
+        ".edsl-survey-message-question > div { display: grid; align-items: center; "
+        f"grid-template-columns: {columns}; width: 100%; max-width: {width}px; }}",
+        ".edsl-survey-message-question > div > div:has(.edsl-question-text) { grid-column: 1 / -1; }",
+        ".edsl-question-image { width: 100%; min-width: 0; height: auto; }",
+    )
+    # Only bind files once the entire row has been validated.
+    slots = [prompt_graphic(compiler, cell).strip() for cell in cells]
+    body = "\n\n".join([before, *slots, prompt.text, after])
+    return TreatmentPrompt(re.sub(r"<b>([^<>]+)</b>", r"**\1**", body), css)
+
+
 def fixed_sheet(compiler, text):
     """Bind a supplied image sheet in a display message with a literal caption."""
     matches = prompt_images(text)
     if not matches or not has_graphic(compiler.graphics, text):
         return None
+    if "<table" in text and "${e://Field/" in text:
+        return _treatment_strip(compiler, text)
     sheet = text[matches[0].start() : matches[-1].end()]
     # An editor can wrap the second row in one or more new paragraphs.
     sheet = re.sub(r"(?:\s*<div>\s*)+", "<br>", sheet, flags=re.I)
