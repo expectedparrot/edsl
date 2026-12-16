@@ -2139,6 +2139,17 @@ allocator. In a two-of-four Humanize survey, each completed respondent's export
 contained the eight page times for their assigned blocks. Leaving at consent
 consumed no reservation.
 
+A survey-wide `ResponseSummary` with ordinary inherited exits enables
+`survey.show_response_summary`. The [Qualtrics completion settings](https://www.qualtrics.com/support/survey-platform/survey-module/survey-options/survey-termination/)
+distinguish this printable post-submission copy from a confirmation before
+submission. The latter and mixed per-exit overrides require review. Inspect
+`data.show_response_summary` and test both completion and early termination.
+
+For a checkbox matrix, a cell test checks membership within the addressed
+row. Column counts on filtered matrices use the current visibility rules
+and stable row keys. An old answer for a hidden row cannot affect the count.
+An unvisited matrix fails a comparison with zero as well.
+
 A pick-one draw can wrap a single embedded-data write in each group. The
 same group can assign several related values. A balanced draw at entry can
 use a balanced ScenarioList. After a respondent page, supply an allocation

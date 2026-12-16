@@ -629,3 +629,48 @@ def test_passive_message_order_requires_an_empty_inventory(policy):
     assert not inactive_choice_order(dict(passage, Choices={"1": {"Display": "Active"}}))
     assert not inactive_choice_order(dict(passage, DynamicChoices={"QID": "QID2"}))
     assert not inactive_choice_order(dict(passage, QuestionType="MC", Selector="SAVR"))
+
+
+def test_checkbox_matrix_branch_matches_membership_in_the_specified_row():
+    from tests.surveys.test_qsf_stratified_allocation import exposure_route
+
+    data = cell_branch_source()
+    data["SurveyElements"][0]["Payload"]["SubSelector"] = "MultipleAnswer"
+    report = import_qsf(data)
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    for answer, path in [
+        ({"Bob's {item}": ["High", "Low"]}, ["yes"]),
+        ({"Bob's {item}": ["High"], "A": ["Low"]}, ["no"]),
+        ({"A": ["Low"]}, []), (None, []),
+    ]:
+        assert exposure_route(survey, {"rating": answer}) == ["rating", *path, "finish"]
+
+
+@pytest.mark.parametrize("carry", [False, True])
+def test_column_counts_exclude_stale_rows_after_edit(carry):
+    from tests.surveys.test_qsf_conditional_rows import form
+    from tests.surveys.test_qsf_entered_form_rows import roster
+    from tests.surveys.test_qsf_stratified_allocation import branch
+    from tests.surveys.test_qsf_native_randomization import instrument
+
+    data = roster() if carry else form()
+    extra = instrument([["high"]])["SurveyElements"]
+    data["SurveyElements"].insert(2, extra[0])
+    bank, root = [e["Payload"] for e in data["SurveyElements"][-2:]]
+    block = extra[1]["Payload"][0]
+    block["ID"] = "BL_high"
+    bank.append(block)
+    gate = branch("QIDrate", "1", [{"Type": "Block", "ID": "BL_high", "FlowID": "FL_high"}], "FL_gate")
+    loc = "q://QIDrate/SelectedAnswerCount/2"
+    gate["BranchLogic"]["0"]["0"].update(ChoiceLocator=loc, LeftOperand=loc, Operator="EqualTo", RightOperand="1")
+    root["Flow"].append(gate)
+    report = import_qsf(data)
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    rule, = [r for r in survey.rule_collection.non_default_rules if r.current_q == survey.question_names.index("high")]
+    first, second = survey.question_names[:2]
+    key = "row_3" if carry else "row_8"
+    for text, skip in [("A", False), ("", True), (None, True)]:
+        answers = {first: text, second: "B", "rate": {key: "High"}}
+        assert bool(rule.evaluate({k + ".answer": v for k, v in answers.items()})) == skip

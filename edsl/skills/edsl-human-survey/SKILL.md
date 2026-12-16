@@ -8,6 +8,10 @@ tags: [edsl, reference]
 
 For an optional side-by-side table, [request missing cells once](references/table-reminder.md). Test a blank table, a partly filled row and a complete table containing a zero.
 
+For a printable copy of answers after submission, set
+`survey.show_response_summary` with `ep humanize schema create --survey survey.ep --show-response-summary`.
+Check the [response summary](references/response-summary.md) on normal and early exits.
+
 For [anonymous public links](references/anonymous-links.md), use `survey.anonymous_link_only`. Check both saved responses and exported metadata before fielding.
 
 For [US state and metro screening](references/location-maps.md), use `survey.location_maps` and verify the inside and outside routes on resume.

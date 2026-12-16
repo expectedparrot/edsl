@@ -108,6 +108,12 @@ When analyzing order effects, keep `randomization.matrix_row_orders` alongside t
 
 ## Check a matrix column condition
 
+For a filtered grid, supply `row_rules` keyed by stable item ID. For example,
+`row_rules={"row_2": "{{ include.answer }} == 'Yes'"}` counts that row only
+when the respondent chose Yes. Use the same visibility condition in the
+grid. After changing the controller, verify that a stale selection no longer
+counts. An entirely hidden grid must fail even a test for zero.
+
 Use `matrix_column_condition` after submission for either kind of grid.
 Pass the saved column label. An omitted row contributes zero and a skipped
 matrix matches no comparison. For QSF `SelectableAnswer`, test whether at

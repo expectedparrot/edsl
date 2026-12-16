@@ -510,6 +510,14 @@ declaration for each alternative. At entry, check the balanced ScenarioList.
 After a consent page, supply an allocation scope so the draw runs only
 when reached. Inspect `report.assignments` for the group IDs and values.
 
+To let respondents print their answers after submission, set
+`survey.show_response_summary` in the Humanize schema or use
+`ep humanize schema create --survey survey.ep --show-response-summary`.
+Coopr shows text, numerical, radio, checkbox and matrix answers on the
+standard browser completion page. The respondent must save a copy before
+refreshing or leaving. Preview the intended paths with test responses
+before using this setting on shared devices.
+
 A text entry must be submitted before a message can repeat it. Check
 `data.blank_entry_pipes` for same-page messages that reproduce the blank
 shown by Qualtrics. To display the answer, place the message on a later page.
@@ -599,6 +607,11 @@ For a matrix shown conditionally, test both a skipped matrix and an omitted
 row. Neither should satisfy a comparison with a specific cell, including
 `NotSelected`. For a prior slider tested with `Displayed`, check that leaving
 it blank still counts as seeing the slider.
+
+A checkbox matrix can trigger a branch when the answer list for one row
+contains an option. For a filtered matrix, pass `row_rules` keyed by the
+stable row identifiers to `matrix_column_condition`. Recheck both the
+selected count and a comparison with zero after hiding a row.
 
 To route on a column across rows, use `matrix_column_condition` after
 submission. For example, show a follow-up if someone walked on two or more

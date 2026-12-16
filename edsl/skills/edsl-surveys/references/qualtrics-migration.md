@@ -572,6 +572,11 @@ values against the same source row, including keys differing only in case.
 Rehearse a refusal and verify that it takes no allocation. For a draw at
 entry, check the attached balanced ScenarioList instead.
 
+Inspect `data.show_response_summary` for surveys ending with a printable
+copy of the answers. Use `ep skills show edsl-human-survey --reference references/response-summary.md`
+to rehearse the early and normal paths. Flag any pre-submission confirmation
+or mixed ending policies for review.
+
 Inspect `data.blank_entry_pipes` after import. A message sharing the text
 entry's page shows a blank where the answer would go. When building a
 survey that repeats an answer, put the message in the next question group.

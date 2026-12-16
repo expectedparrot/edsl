@@ -549,6 +549,7 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     discard_on_exit: list[str] = Field(default_factory=list)
     completion_redirects: Optional[CompletionRedirects] = None
     completion_messages: Optional[CompletionMessages] = None
+    show_response_summary: StrictBool = False
     entry_quota: Optional[EntryQuota] = None
     device_types_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     response_quality_fields: list[ResponseQualityField] = Field(default_factory=list)

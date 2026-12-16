@@ -259,3 +259,45 @@ def test_absent_mode_preserves_stop_and_suppresses_ambiguous_redirect(default):
         from edsl.surveys.base import EndOfSurvey
         survey = Survey.from_dict(report.survey.to_dict())
         assert survey.next_question(name, {name + ".answer": "end"}) == EndOfSurvey
+
+
+@pytest.mark.parametrize("confirm, enabled", [(None, True), ("No", True), ("Yes", False)])
+def test_printable_response_summary_only_after_submission(confirm, enabled):
+    from tests.surveys.test_qsf_native_randomization import instrument
+
+    data = instrument([["choice"]])
+    options = {"SurveyTermination": "ResponseSummary", "ResponseSummary": "Yes"}
+    if confirm:
+        options["ConfirmResponseSummary"] = confirm
+    data["SurveyElements"].append({"Element": "SO", "Payload": options})
+    result = import_qsf(data)
+    assert result.humanize_schema.get("survey", {}).get("show_response_summary", False) is enabled
+    assert any(d.feature == "SurveyCompletion" for d in result.diagnostics) != enabled
+    validate_humanize_schema(result.survey, result.humanize_schema)
+
+
+def test_response_summary_cli_and_import_report(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+    from tests.test_cli_qsf import invoke
+    from tests.surveys.test_qsf_native_randomization import instrument
+
+    data = instrument([["choice"]])
+    options = {"SurveyTermination": "ResponseSummary", "ResponseSummary": "Yes"}
+    data["SurveyElements"].append({"Element": "SO", "Payload": options})
+    path = tmp_path / "receipt.qsf"
+    path.write_text(json.dumps(data))
+    destination = tmp_path / "study.ep"
+    result, payload = invoke(path, destination)
+    assert result.exit_code == 0, result.output
+    assert payload["data"]["show_response_summary"] is True
+    config = tmp_path / "receipt.json"
+    base = ["humanize", "schema", "create", "--survey", str(destination)]
+    runner = CliRunner()
+    enabled = runner.invoke(app, base + ["--show-response-summary", "--output", str(config)])
+    assert enabled.exit_code == 0, enabled.output
+    assert json.loads(config.read_text())["survey"]["show_response_summary"] is True
+    off = runner.invoke(app, base + ["--no-response-summary", "--base-schema", str(config)])
+    assert off.exit_code == 0, off.output
+    assert json.loads(off.output)["data"]["schema"]["survey"]["show_response_summary"] is False

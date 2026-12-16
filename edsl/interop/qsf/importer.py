@@ -468,6 +468,26 @@ def completion_text(options, library):
     return None
 
 
+def post_submission_summary(source):
+    """Only ordinary inherited exits share the survey-wide summary policy."""
+    defaults = source.options.raw
+    if (
+        defaults.get("SurveyTermination") != "ResponseSummary"
+        or defaults.get("ResponseSummary") != "Yes"
+        or defaults.get("ConfirmResponseSummary") not in (None, "", "No")
+    ):
+        return False
+    pending = [source.flow]
+    while pending:
+        node = pending.pop()
+        if node.type == "end_survey" and (
+            node.raw.get("Options") or node.raw.get("EndingType") not in (None, "Default")
+        ):
+            return False
+        pending.extend(node.children)
+    return True
+
+
 def completion_url(options):
     if not isinstance(options, dict) or options.get("SurveyTermination") != "Redirect":
         return None
@@ -721,6 +741,8 @@ class QSFImportResult:
         if any(r.get("unbound_routing_field") for r in self.browser_metadata):
             return None
 
+        if post_submission_summary(self.source):
+            schema.setdefault("survey", {})["show_response_summary"] = True
         if self.source.options.raw.get("AnonymizeResponse") == "Yes":
             schema.setdefault("survey", {})["anonymous_link_only"] = True
         for quota in self.quotas:
@@ -1486,7 +1508,8 @@ class _Compiler:
             )
         defaults = self.source.options.raw
         action = defaults.get("SurveyTermination")
-        if action not in (None, "", "DefaultMessage") and not completion_url(defaults):
+        if (action not in (None, "", "DefaultMessage") and not completion_url(defaults)
+                and not post_submission_summary(self.source)):
             if self.inherits_survey_ending(root):
                 self.default_completion_text = completion_text(defaults, self.completion_messages)
                 if self.default_completion_text is None:
@@ -3173,7 +3196,7 @@ class _Compiler:
             and qid in self.exposure_blocks
         ):
             skip, answer = self.flow_exposures[qid]
-            if skip and len(answer[1]) == 1 and answer[1][0].question_type == "matrix":
+            if skip and len(answer[1]) == 1 and answer[1][0].question_type in ("matrix", "checkbox_matrix"):
                 cell = self.answer_test(test, answer, allow_missing=True)
                 return f"(not ({skip}) and ({cell}))" if cell else None
         # An earlier direct block of this branch ran whenever the nested
@@ -3988,6 +4011,7 @@ class _Compiler:
         raw = self.raw[qid]
         locator = test.get("ChoiceLocator")
         multiple = item.question_type == "checkbox_matrix"
+        filtered = self.filtered_matrix_rules.get(item.question_name)
         if (
             item.question_type not in ("matrix", "checkbox_matrix")
             or test.get("QuestionID") != qid or not isinstance(locator, str)
@@ -3997,9 +4021,10 @@ class _Compiler:
                 ("MultipleAnswer",) if multiple else ("SingleAnswer", "DL", "DND")
             )
             or any(raw.get(k) for k in (
-                "ChoiceDisplayLogic", "AnswerDisplayLogic", "DynamicChoices", "DynamicAnswers",
+                "ChoiceDisplayLogic", "AnswerDisplayLogic", "DynamicAnswers",
                 "DynamicChoicesData", "DynamicAnswersData", "QuestionJS", "CarryForwardChoices",
             ))
+            or (raw.get("DynamicChoices") and not filtered)
         ):
             return None
         match = re.fullmatch(r"q://([^/]+)/(SelectedAnswerCount|SelectableAnswer)/([0-9]+)", locator)
@@ -4009,7 +4034,10 @@ class _Compiler:
         if (
             match[3] not in options or len(options) != len(question.scale)
             or list(options.values()) != item.question_options
-            or sorted(labels(question.choices)) != sorted(item.question_items)
+            or (not filtered and (
+                not isinstance(item.question_items, list)
+                or sorted(labels(question.choices)) != sorted(item.question_items)
+            ))
         ):
             return None
         operator = test.get("Operator")
@@ -4026,6 +4054,11 @@ class _Compiler:
             if not op or not re.fullmatch(r"[0-9]{1,12}", str(operand)):
                 return None
             threshold = int(operand)
+        if filtered:
+            skip, rules = filtered
+            visible = {"row_" + cid: rule for cid, rule in rules.items()}
+            expr = matrix_column_condition(item, options[match[3]], op, threshold, row_rules=visible)
+            return f"(not ({skip}) and ({expr}))" if skip else expr
         return matrix_column_condition(item, options[match[3]], op, threshold)
 
     def matrix_cell(self, test, question, item):
@@ -4105,7 +4138,7 @@ class _Compiler:
             column = self.matrix_column_test(test, answer)
             if column:
                 return column
-        if len(items) == 1 and items[0].question_type == "matrix":
+        if len(items) == 1 and items[0].question_type in ("matrix", "checkbox_matrix"):
             filtered = self.filtered_matrix_rules.get(items[0].question_name)
             if filtered:
                 if (
@@ -4124,7 +4157,10 @@ class _Compiler:
                     result = f"({visible}) and ({result})"
                 return f"(not ({skip}) and ({result}))" if skip else result
             cell = self.matrix_cell(test, question, items[0])
-            return cell.expression(selected=test["Operator"] == "Selected") if cell else None
+            return cell.expression(
+                selected=test["Operator"] == "Selected",
+                multiple=items[0].question_type == "checkbox_matrix",
+            ) if cell else None
         rule = {
             "Condition": test.get("Operator"),
             "ChoiceLocator": test.get("ChoiceLocator"),
@@ -10216,6 +10252,11 @@ class _Compiler:
                 entered = entered_form_rows(self, q, raw, rows, fixed_guards, current_guard, text_answers)
                 if entered:
                     q, raw, row_conditions, empty, form_rows = entered
+                    row_rules = {
+                        key: entry_presence(field, "NotEmpty")
+                        for key, field in form_rows["fields"].items()
+                    }
+                    row_display = ""
                 elif binding := form_choice_options(
                     self, q, raw, rows, fixed_guards, current_guard, text_answers
                 ):

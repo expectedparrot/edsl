@@ -293,6 +293,7 @@ def import_qsf_command(
     Compare after_check with each matching page's exit_question before fielding.
     A question quota reads before_qid at page entry. Check hidden_qid
     against counted_qid because a different question may drive the count.
+    Check data.show_response_summary for a printable summary after submission.
     Confirm exits in data.completion_messages_to_review before publishing.
     For discarded attempts, a marker-specific message lasts only for the current browser visit.
     Check data.service_inputs for branch and prompt values from a trusted provider.
@@ -870,6 +871,8 @@ def import_qsf_command(
     if memberships:
         summary["group_membership_fields"] = memberships
     summary.update(_answer_piping_guidance(report.survey))
+    if (report.humanize_schema or {}).get("survey", {}).get("show_response_summary"):
+        summary["show_response_summary"] = True
     if report.source.options.raw.get("AnonymizeResponse") == "Yes":
         summary["anonymous_link_only"] = True
         summary["anonymous_link_guide"] = "ep skills show edsl-human-survey --reference references/anonymous-links.md"
@@ -1392,6 +1395,11 @@ def import_qsf_command(
     except Exception as exc:
         error("QSF_WRITE_ERROR", str(exc), details=[summary], exit_code=EXIT_ERROR)
     warnings = []
+    if summary.get("show_response_summary"):
+        warnings.append({
+            "code": "QSF_RESPONSE_SUMMARY",
+            "message": "The completing browser can print the submitted answers. Check both early and normal exits.",
+        })
     if summary.get("anonymous_link_only"):
         warnings.append({
             "code": "QSF_ANONYMOUS_LINK_ONLY",
