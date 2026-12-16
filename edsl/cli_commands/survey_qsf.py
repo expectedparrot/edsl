@@ -168,6 +168,8 @@ def import_qsf_command(
     With --include-archived-questions, inspect data.timer_restoration_guide
     for deleted or unplaced timers. They remain outside the live survey.
     Check data.spacers and data.archived_spacers for blank display steps.
+    Check data.text_prefills for editable text starts. Attach the indicated
+    scenario columns, then test both unchanged and corrected answers.
     Inspect data.youtube_videos and preview live players with representative
     answers. Check third-party playback, autoplay and privacy before launch.
     Review data.archived_video_urls before restoring an archived player.
@@ -462,6 +464,10 @@ def import_qsf_command(
         "requires_review": review_required,
         "inactive_branch_sources": report.inactive_branch_sources,
         "choice_layouts": report.choice_layouts,
+        "text_prefills": {
+            name: entry["initial_text"] for name, entry in report.preselected_choices.items()
+            if "initial_text" in entry
+        },
         "youtube_videos": {
             name: entry["youtube_video"] for name, entry in report.video_settings.items()
         },

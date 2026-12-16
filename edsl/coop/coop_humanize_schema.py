@@ -734,9 +734,17 @@ class QuestionJavaScript(HumanizeSchemaBase):
         return hooks
 
 
+class TextPrefill(HumanizeSchemaBase):
+    """An editable start, read literally or looked up by exact key."""
+
+    source: Literal["literal", "answer", "scenario"]
+    value: Annotated[str, StringConstraints(min_length=1)]
+
+
 class FreeTextHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the free text question type."""
 
+    initial_text: Optional[TextPrefill] = None
     prompt_content: Optional[list[Union[str, PromptElement]]] = None
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
@@ -1823,12 +1831,25 @@ NumericalFormatSchema = Union[
 class NumericalHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the numerical question type."""
 
+    initial_text: Optional[TextPrefill] = None
     prompt_content: Optional[list[Union[str, PromptElement]]] = None
     time_limit: Optional[TimeLimit] = None
     format: NumericalFormatSchema = Field(default_factory=NumericalFormatInputSchema)
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
+
+    @model_validator(mode="after")
+    def validate_initial_text(self):
+        if self.initial_text is not None:
+            import re
+
+            if (
+                self.format.type != "input" or self.initial_text.source != "literal"
+                or not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", self.initial_text.value)
+            ):
+                raise ValueError("Numerical initial_text requires a literal decimal in an input field")
+        return self
 
 
 # Input only for now. A union with a two-thumb slider can join later, as
@@ -2146,6 +2167,21 @@ def validate_matrix_row_text_questions(questions, groups, configs, presentation)
             if any(settings.get(k) for k in ("comment", "javascript", "time_limit", "submitting_indicator")):
                 raise ValueError(f"Row text question {target!r} has standalone-only settings.")
             paired.add(target)
+
+
+def validate_text_prefill(name, prefill, questions):
+    """Only earlier free text or computed scalar values can supply an editable start."""
+    if prefill.source != "answer":
+        return
+    for item in questions:
+        if item.get("question_name") == name:
+            break
+        if item.get("question_name") == prefill.value and (
+            item.get("question_type") == "free_text"
+            or (item.get("question_type") == "compute" and item.get("result_type") in ("text", "auto"))
+        ):
+            return
+    raise ValueError(f"{name}: initial_text requires an earlier free-text answer or scalar compute")
 
 
 def validate_preselection_sources(name, sources, questions):
@@ -2745,6 +2781,14 @@ def validate_humanize_schema(
             raise HumanizeSchemaValidationError(
                 f"Table {question_name!r} has required columns and cannot be optional."
             )
+        if isinstance(validated_entry, FreeTextHumanizeSchema) and validated_entry.initial_text:
+            try:
+                validate_text_prefill(
+                    question_name, validated_entry.initial_text,
+                    (item.to_dict() for item in survey.questions),
+                )
+            except ValueError as exc:
+                raise HumanizeSchemaValidationError(str(exc)) from exc
         if isinstance(validated_entry, MultipleChoiceHumanizeSchema) and validated_entry.preselect_from:
             try:
                 validate_preselection_sources(

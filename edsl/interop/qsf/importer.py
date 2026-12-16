@@ -72,6 +72,7 @@ from .timing import (
 from .static_messages import visible_message_html
 from .matrix_displays import display_matrix
 from .prompt_content import styled_prompt
+from .text_prefills import text_prefills
 from .video import youtube_message
 from .questions import (
     archived_player, bound_choice_passage, choice_spacer, convert_item, display, profile_checkboxes,
@@ -12185,6 +12186,12 @@ class _Compiler:
                 str(item.question_presentation)
                 + "\nThe initially selected option in every row is: " + default_column + "."
             )
+        elif defaults and raw.get("QuestionType") == "TE":
+            starts = text_prefills(self, q, raw, items, text_answers or {}, flow_id)
+            if starts:
+                self.preselected_choices.update(starts)
+            else:
+                self.report(q.id, "DefaultChoices", "source question setting requires review")
         elif defaults and raw.get("QuestionType") not in ("Slider", "HotSpot", "PGR"):
             selected = None
             if (

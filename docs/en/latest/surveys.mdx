@@ -1051,6 +1051,39 @@ Use scoped Humanize CSS for typography. For a picture next to a passage,
 attach the file to the scenario and check its dimensions, float direction
 and link target in the preview.
 
+### Editable text defaults
+
+To start a free-text answer with a value the respondent can correct, use
+`initial_text` in that question's Humanize settings. Choose one source.
+A `literal` holds fixed text, a `scenario` looks up the exact column in the
+respondent's assigned scenario, and an `answer` reads an earlier submitted
+text answer or scalar computation. For example, use the following settings
+to ask for a participant code and then offer it for correction on a later page.
+
+```json
+{
+  "questions": {
+    "code": {"initial_text": {"source": "scenario", "value": "participant_id"}},
+    "confirm_code": {"initial_text": {"source": "answer", "value": "code"}}
+  }
+}
+```
+
+Attach a ScenarioList with a string column named `participant_id` to preserve
+leading zeros. Only use values the respondent is supposed to see. Initial
+text is plain data. Missing values leave the input blank. Previously saved
+edits, including a cleared field, take precedence. Numerical input boxes
+also accept a literal decimal string such as `"0.50"`. Ordinary validation
+applies on submission. The setting belongs to the human survey.
+
+After `ep surveys import-qsf`, inspect `data.text_prefills`. A form's
+original choice ID identifies the field even after reordering. Check a
+route where the earlier page was skipped, edit a value and reopen the page.
+Mixed expressions, unsupported sources and inconsistent row IDs retain a
+`DefaultChoices` review. Recheck archived defaults before restoring a block.
+
+### Standalone video messages
+
 For a standalone YouTube clip, use a `SurveyMessage` whose entire
 `question_text` is `https://www.youtube-nocookie.com/embed/A1-b2_c3D4e`.
 Replace the example ID with a real 11-character video ID. Put
