@@ -1241,6 +1241,11 @@ when exporting. Check that each timed display appears on its intended
 page. This mapping covers standalone displays. Other question types and
 individual model providers can have narrower format support.
 
+A graphic with `TextPosition` set to `inline` keeps its caption before the
+library image. If a block shuffle fails to import, inspect the diagnostics
+for individual items inside the draw. A missing captioned image or an
+unmapped slider can prevent an entire block order from being created.
+
 A graphic caption can itself contain images. Supply every inline picture by
 Qualtrics library ID or exact source URL. For example, use
 `--graphic IM_detail detail.png --graphic IM_map@2 map.png` when a detail
@@ -1675,8 +1680,9 @@ live survey. Use the archive's Humanize settings when reopening that bank.
 
 A full slider row shuffle can likewise retain surplus slots. EDSL checks
 the live rows against both the authored order and the shuffle pool. A lone
-remaining row stays in place. When its stem and row label contain only
-spacing, the numerical question uses its range as an accessible label.
+remaining row stays in place. For a single horizontal slider or bar with
+only spacing in its stem and row label, including a plain `<br>` after a
+font-size span, the numerical question uses its range as an accessible label.
 Humanize sets `format.show_prompt` to `false` to keep the visible prompt
 blank while preserving the slider captions. Check the preceding stimulus
 and supply relevant context to model respondents.

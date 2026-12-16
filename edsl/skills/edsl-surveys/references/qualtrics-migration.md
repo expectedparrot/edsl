@@ -171,6 +171,13 @@ omitted row and a visible row left blank. Only the second was displayed.
 Reopen the page and confirm the same row keys and order. Keep any fixed
 row in its original slot. A uniform draw needs no shared allocation scope.
 
+For an unresolved block shuffle, check diagnostics for each question
+inside the draw before changing the order. On a shuffled page with a
+captioned image, verify that the original file follows its caption. On a
+single slider with only spaces or line breaks for text, check that the
+range label is available to the model, `format.show_prompt` is false
+and respondents still see the scale captions.
+
 For a uniform slider sample, inspect `data.slider_row_pools`. Compare
 `uniform_slider_subset.pool` and `sample_size` with the source. Follow
 `question` to the saved membership result. If `not_displayed` is present,

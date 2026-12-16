@@ -125,6 +125,31 @@ def test_single_unlabelled_row_survives_deleted_slider_slots(blank):
     assert "default_value" not in fmt
 
 
+@pytest.mark.parametrize("selector", ["HBAR", "HSLIDER"])
+@pytest.mark.parametrize("line_break", ["<br>", "<BR />", "<br/>"])
+def test_single_scale_with_spacing_keeps_its_captions(selector, line_break):
+    data = slider_source({"Type": "None"})
+    source = data["SurveyElements"][1]["Payload"]
+    source.update(
+        Selector=selector,
+        QuestionText='<span style="font-size: 22px;">&nbsp;</span>' + line_break,
+        Choices={"1": {"Display": "&nbsp;"}}, ChoiceOrder=[1],
+        Labels={"1": {"Display": "Cold"}, "2": {"Display": "Hot"}},
+    )
+    source["Configuration"]["SliderStartPositions"] = {"1": 0.25}
+    report = import_qsf(data)
+    assert report.survey["rating"].question_text == "Select a value from 0 to 100."
+    fmt = report.humanize_schema["questions"]["rating"]["format"]
+    assert fmt["show_prompt"] is False
+    assert fmt["labels"] == ["Cold", "Hot"]
+    assert fmt["initial_position"] == 25
+
+    source["QuestionText"] = line_break + "Temperature"
+    visible = import_qsf(data)
+    assert visible.survey["rating"].question_text == "Temperature"
+    assert visible.slider_settings["rating"]["format"].get("show_prompt", True)
+
+
 def test_surplus_slider_slots_cannot_discard_a_live_row():
     data = slider_source({"Type": "Advanced", "Advanced": {
         "FixedOrder": ["{~Randomized~}"] * 4,

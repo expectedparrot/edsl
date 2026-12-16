@@ -668,7 +668,7 @@ def _blank_slider_text(value):
     # The editor commonly wraps an intentional nonbreaking space in a
     # paragraph or font-size span. Do not infer a label for missing content.
     return isinstance(value, str) and bool(value) and bool(re.fullmatch(
-        r'(?:\s|</?p>|</?span>|<span style="font-size: ?[0-9]+px;?">)+',
+        r'(?:\s|<br\s*/?>|</?p>|</?span>|<span style="font-size: ?[0-9]+px;?">)+',
         unescape(value), re.I,
     ))
 

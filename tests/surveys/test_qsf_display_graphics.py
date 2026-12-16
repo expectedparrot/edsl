@@ -40,6 +40,19 @@ def test_versioned_display_graphic_round_trip(tmp_path, suffix):
         assert rows[0]["qsf_graphic_IM_abc_2"].suffix == suffix
 
 
+def test_inline_caption_keeps_the_versioned_image_after_the_text(rasters):
+    data = graphic_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Configuration"] = {"TextPosition": "inline"}
+    report = import_qsf(data, graphics=rasters)
+    assert report.survey["feedback"].question_text == (
+        "Look below.\n\n" + r"![Map \[A\]]({{ scenario.qsf_graphic_IM_abc_2 }})"
+    )
+    assert report.scenario_list[0]["qsf_graphic_IM_abc_2"] == rasters["IM_abc", "2"]
+    raw["Configuration"]["TextPosition"] = "unknown"
+    assert not import_qsf(data, graphics=rasters).questions[-1]["edsl_names"]
+
+
 def test_missing_or_wrong_version_keeps_question_in_review():
     data = graphic_source()
     report = import_qsf(data, graphics={("IM_abc", "1"): None})

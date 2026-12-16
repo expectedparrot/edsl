@@ -232,7 +232,8 @@ def graphic_message(
         selector not in ("WTXB", "WOTXB")
         or not isinstance(config, dict)
         or not isinstance(visibility, dict)
-        or config.keys() - {"QuestionDescriptionOption", "IncludeDescription", "NumColumns"}
+        or config.keys() - {"QuestionDescriptionOption", "IncludeDescription", "NumColumns", "TextPosition"}
+        or config.get("TextPosition", "inline") != "inline"
         # A single display image has no choice grid to lay out in columns.
         or ("NumColumns" in config and (
             not raw.get("Graphics") or raw.get("Choices") or raw.get("ChoiceOrder")
