@@ -137,6 +137,8 @@ def import_qsf_command(
     for deleted or unplaced timers. They remain outside the live survey.
     Check data.spacers and data.archived_spacers for blank display steps.
     Review data.dependent_shuffles for submission boundaries and appended warnings.
+    Inspect data.score_draw_steps for scores saved alongside independent draws.
+    Test ties and missing answers when comparing two submitted numbers.
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
     Verify data.recovered_form_references against the listed prompts and choices.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
@@ -394,6 +396,14 @@ def import_qsf_command(
         "redirects_to_review": [
             {"flow_id": e["flow_id"], "question": e["question"]}
             for e in report.flow_endings if e.get("review_redirect")
+        ],
+        "score_draw_steps": [
+            {"flow_id": step["flow_id"], "scores": step["fields"], "draws": draws}
+            for step in report.assignments if step.get("kind") == "score_field_write"
+            if (draws := {
+                a["field"]: a["question"] for a in report.assignments
+                if a.get("kind") == "random_integer" and a["flow_id"] == step["flow_id"]
+            })
         ],
         "score_fields": [
             {"flow_id": a["flow_id"], "fields": a["fields"]}

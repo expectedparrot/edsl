@@ -1261,6 +1261,7 @@ class _Compiler:
         self.piped_text_fields = set()
         self.numeric_pipe_names = set()
         self.numeric_pipe_sources = {}
+        self.submitted_numbers = {}
         self.guaranteed_field_domains = {}
         self.guarded_draw_answers = {}
         self.incoming_draw_answers = {}
@@ -2745,6 +2746,8 @@ class _Compiler:
             return row_condition(self, test, preceding)
         qid = test.get("QuestionID")
         raw = self.raw.get(qid, {})
+        if flow_branch and (pair := self.numeric_entry_pair(test, preceding)):
+            return pair
         if flow_branch and raw.get("QuestionType") == "Meta":
             comparison = user_agent_comparison(test, self, preceding)
             if (
@@ -3371,6 +3374,65 @@ class _Compiler:
         if ref and (cutoff := self.numeric_field_source(ref[1])):
             return ordered_operands(item.question_name, test.get("Operator"), cutoff)
         return entry_comparison(item, test)
+
+    @staticmethod
+    def numeric_rhs(test):
+        right = test.get("RightOperand")
+        if isinstance(right, str):
+            return re.fullmatch(
+                r"\$\{q://(QID[0-9]+)/(ChoiceTextEntryValue|ChoiceNumericEntryValue/[0-9]+)\}", right
+            )
+
+    def numeric_entry_pair(self, test, preceding, *, local=None, excluded=()):
+        """Compare two submitted numerical answers, checking both paths after edits."""
+        other = self.numeric_rhs(test)
+        if not other or not isinstance(test.get("Operator"), str):
+            return None
+        symbol = {
+            "EqualTo": "==", "NotEqualTo": "!=", "LessThan": "<", "GreaterThan": ">",
+            "LessThanOrEqual": "<=", "GreaterThanOrEqual": ">=",
+        }.get(test.get("Operator"))
+        left = test.get("QuestionID")
+        locator = test.get("ChoiceLocator")
+        if (
+            not symbol or not isinstance(left, str) or not isinstance(locator, str)
+            or self.scripted or test.get("Type") != "Expression" or test.get("LogicType") != "Question"
+            or not self.valid_entry_locator(test, left, locator)
+        ):
+            return None
+        required, names = [], []
+        for qid, path in ((left, locator), (other[1], other[0][2:-1])):
+            if qid in self.duplicate_qids or self.question_placements[qid] != 1:
+                return None
+            if local and qid in local and qid not in excluded:
+                skipped, answer = local[qid]
+            elif qid in self.submitted_numbers and self.submitted_numbers[qid][0] in preceding:
+                _, skipped, answer = self.submitted_numbers[qid]
+            else:
+                return None
+            raw = self.raw[qid]
+            if raw.get("QuestionType") == "TE" and raw.get("Selector") == "SL":
+                if path != f"q://{qid}/ChoiceTextEntryValue" or len(answer[1]) != 1:
+                    return None
+                item = answer[1][0]
+            elif raw.get("QuestionType") in ("Slider", "CS"):
+                row = {"QuestionID": qid, "ChoiceLocator": path}
+                item = self.numeric_row_item(row, answer)
+            else:
+                return None
+            if not item or item.question_type != "numerical" or item.not_applicable_label:
+                return None
+            if skipped and skipped not in required:
+                required.append(skipped)
+            names.append(item.question_name)
+        a, b = names
+        # Missing operands fail even inequality. Keep the comparison inside
+        # the template so no respondent-supplied text becomes executable.
+        valid = " and ".join(
+            f"{n} is defined and {n}.answer is number and {n}.answer is not boolean" for n in names
+        )
+        compare = "'{{ " + f"{valid} and {a}.answer {symbol} {b}.answer" + " }}' == 'True'"
+        return " and ".join([f"not ({skip})" for skip in required] + [compare])
 
     def entry_condition(self, test, previous, *, flow_branch=False):
         """Resolve scalar text or a static form field by its authored ID."""
@@ -4953,6 +5015,8 @@ class _Compiler:
                 self.literal_writes and child.type == "embedded_data"
                 and not random_integer_fields(child, self.writers)
             ):
+                if self.bind_scores_and_draws(child):
+                    continue
                 split = independent_integer_fields(child, self.writers, spellings)
                 if split:
                     values, declarations = split
@@ -6570,6 +6634,34 @@ class _Compiler:
         self.numeric_fields[key] = self.positioned_fields[key] = name
         self.quiz_scores[token] = (key, name)
         self.assignments.append(dict(kind="score_field_write", flow_id=node.id, fields={key: name}, **extra))
+        return True
+
+    def bind_scores_and_draws(self, node):
+        """Handle direct score reads alongside independent integer draws at the same step."""
+        rows = node.raw.get("EmbeddedData")
+        if not isinstance(rows, list) or not all(
+            isinstance(row, dict) and isinstance(row.get("Field"), str)
+            and self.writer_spellings[row["Field"].casefold()] == 1 for row in rows
+        ):
+            return False
+        scores, others = [], []
+        for row in rows:
+            value = row.get("Value")
+            target = scores if isinstance(value, str) and value.startswith("${gr://") else others
+            target.append(row)
+        if not scores or not others:
+            return False
+        scored = replace(node, raw={**node.raw, "EmbeddedData": scores})
+        remaining = replace(node, raw={**node.raw, "EmbeddedData": others})
+        draws = random_integer_fields(remaining, self.writers)
+        # Neither half can read the other. Reject partial formulas, duplicate
+        # writers and unknown scores before emitting any of this declaration.
+        if (
+            not draws or draws[1] or not category_defaults(scored, self.writers)
+            or not self.bind_computed_fields(scored)
+        ):
+            return False
+        self.bind_random_integer_fields(remaining, draws)
         return True
 
     def bind_computed_fields(self, node, *, guard=None, local_draws=None, overwrite=None):
@@ -9104,6 +9196,12 @@ class _Compiler:
                     )
                 )
             ):
+                pair = self.numeric_entry_pair(
+                    test, self.preceding_blocks.get((block.id, node.id), ()),
+                    local=entry_visits if ordered_page else None, excluded=eligibility,
+                )
+                if pair:
+                    return pair
                 # A scalar entry can control the next page even when the
                 # source omits an explicit page break. Recheck its visibility
                 # so a stale answer cannot activate a now hidden route.
@@ -9497,6 +9595,10 @@ class _Compiler:
             submitted = bool(carry and source_id in page_answers)
             if fixed_display_pages and show and not reactive:
                 submitted = any(
+                    (
+                        (rhs := self.numeric_rhs(test)) and rhs[1] in page_answers
+                        and rhs[1] in entry_visits and test.get("LogicType") == "Question"
+                    ) or
                     test.get("LogicType") == "Question"
                     and test.get("QuestionID") in page_answers
                     and (
@@ -10322,6 +10424,10 @@ class _Compiler:
             ):
                 for qid, answer in rows.items():
                     items = answer[1]
+                    if (known_placement and qid in entry_visits and qid not in eligibility
+                            and self.question_placements[qid] == self.referenced[qid] == 1
+                            and any(item.question_type == "numerical" for item in items)):
+                        self.submitted_numbers[qid] = (block.id, *entry_visits[qid])
                     if (
                         known_placement and qid not in eligibility
                         and self.question_placements[qid] == self.referenced[qid] == 1

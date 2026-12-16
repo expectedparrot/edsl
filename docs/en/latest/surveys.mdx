@@ -837,6 +837,21 @@ to a numeric cutoff, use the same ordered comparison as a flow branch.
 Check the boundary and both neighbors. Blank or nonnumeric responses fail
 the comparison. Equality still compares text, so \`001\` differs from \`1\`.
 
+To show feedback on three estimates, ask three `QuestionNumerical`
+questions and place the feedback on the next page. Test both adjacent
+pairs for a strict increase. Try a tie, zero, missing answers and a
+return visit after changing the route. For imported comparisons between
+two answers, EDSL checks the visibility and numerical value of each
+operand. A missing operand makes even an inequality false. Use validated
+single-line numbers or static numeric rows. Keep both sources before
+the rule in every possible order.
+
+A single Embedded Data step can save direct score totals, generate an
+independent integer and declare a recipient input. Run `ep surveys import-qsf`
+and inspect `data.score_draw_steps` for the saved question names. Test the
+score cutoff twice with different draws. Changing a ticket number should
+leave eligibility unchanged. Supply recipient values through the scenario.
+
 For a shuffled quiz with retries, use a full shuffle of the same blocks on
 every attempt. Put the score write immediately after each shuffle. Keep
 the graded questions required and use one category and one field for all

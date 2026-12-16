@@ -38,6 +38,23 @@ A declared panel value may control a branch before a later, unconditional
 literal overwrites it. Match each assignment to its own answer name. For
 a substring test, include a longer code that contains the target.
 
+## Compare submitted numbers and save scores
+
+To show feedback on three estimates, ask three `QuestionNumerical`
+questions and place the feedback on the next page. Test both adjacent
+pairs for a strict increase. Try a tie, zero, missing answers and a
+return visit after changing the route. For imported comparisons between
+two answers, EDSL checks the visibility and numerical value of each
+operand. A missing operand makes even an inequality false. Use validated
+single-line numbers or static numeric rows. Keep both sources before
+the rule in every possible order.
+
+A single Embedded Data step can save direct score totals, generate an
+independent integer and declare a recipient input. Run `ep surveys import-qsf`
+and inspect `data.score_draw_steps` for the saved question names. Test the
+score cutoff twice with different draws. Changing a ticket number should
+leave eligibility unchanged. Supply recipient values through the scenario.
+
 ## Check edits to a randomized block
 
 Check `data.dependent_shuffles` for a submission boundary added around a
