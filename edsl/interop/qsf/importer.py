@@ -10703,7 +10703,9 @@ class _Compiler:
                                 items[0].question_name, {a: b, b: a}
                             )
                     if raw.get("RecodeValues"):
-                        codes = choice_field_values(q, items[0], raw, recode=True, decimal_codes=True)
+                        codes = choice_field_values(
+                            q, items[0], raw, recode=True, decimal_codes=True, prompt=True
+                        )
                         if codes:
                             fields[qid, "SelectedChoicesRecode", None] = ChoiceRecode(
                                 items[0].question_name, codes

@@ -234,11 +234,16 @@ def text_answer_expression(name):
     return f"({name}.answer if {name} is defined and {name}.answer is string else '')"
 
 
-def choice_field_values(question, item, raw, *, recode, decimal_codes=False):
+def choice_field_values(question, item, raw, *, recode, decimal_codes=False, prompt=False):
     """Resolve a saved choice label to its source value regardless of presentation order."""
     # An ID suffix disambiguates repeated or blank captions for lookup.
     # A pipe requesting the original wording must never show that suffix.
-    options = labels(question.choices) if recode else [display(c.text) for c in question.choices]
+    texts = [display(c.text) for c in question.choices]
+    # Keep the existing uniqueness requirement for flow fields and arithmetic.
+    nonempty = [text for text in texts if text]
+    if not prompt and len(set(nonempty)) != len(nonempty):
+        return None
+    options = labels(question.choices) if recode else texts
     if (
         item.question_type != "multiple_choice"
         or item.question_options != options or not options
