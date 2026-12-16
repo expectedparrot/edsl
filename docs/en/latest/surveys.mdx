@@ -1313,6 +1313,8 @@ Check `report.inactive_display_sources` for follow-ups that depend on a differen
 
 A deliberately empty local block can be a control group. A balanced draw still reserves that alternative and the respondent moves on to the next shared page. In the allocation report, check for an empty `questions` list and compare reservation counts across all alternatives. A reference to an unavailable library block still needs its source content.
 
+Check `data.allocations[].alternatives[].implicit_empty_blocks` when a local Standard block omits its question list. The importer checks that every question is accounted for. Confirm the block was intended as a control. When the arm sets a condition, use that saved value for follow-up pages. Test what happens when all quotas fill. A draw with no eligible arm skips assignment and continues unless the survey has an explicit stop.
+
 **Recover a missing choice or row order.** Some QSFs say “Advanced” but omit
 the layout that would distinguish a full shuffle from a fixed order, a
 subset or a reversal. Run `ep surveys import-qsf study.qsf -o draft.ep`

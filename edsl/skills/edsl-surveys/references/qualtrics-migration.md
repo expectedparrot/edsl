@@ -564,6 +564,8 @@ Inspect `data.inactive_display_sources` for positive display tests across exclus
 
 When a balanced pick-one has an empty control, verify that the control still gets a reservation with an empty `questions` list. Check that everyone rejoins at the next shared page. Do not treat an unavailable library block as a control.
 
+Inspect `data.allocations[].alternatives[].implicit_empty_blocks` for local Standard blocks whose export omits the question list. Check each ID against the author’s design. Run a control and a treatment through the follow-up draw. Confirm the same field value selects the follow-up even when the control displays no pages. Repeat after all arms fill and check the source’s no-match route.
+
 Check `data.inactive_branch_sources` for `before_first_placement`. A positive test before its source cannot trigger on a fresh response. Keep the later question in place, try both answers to any earlier OR term and check that the saved survey takes the correct path. If building from a brief, put the controller before the branch on every route. Check `data.empty_branches` for top-level branches without actions. An empty predicate above an actual stop needs review.
 
 For an `InactiveAdmission` finding, match `data.inactive_branch_sources[].flow_id`

@@ -9462,14 +9462,27 @@ class _Compiler:
         return True
 
     def empty_local_block(self, step):
-        """An explicitly empty local block still consumes a pick-one reservation."""
+        """A local empty control still consumes a pick-one reservation."""
         if step.type not in ("standard", "block") or step.children:
             return False
         block = self.blocks.get(step.block_id)
-        if not block or block.elements or block.raw.get("BlockElements") != []:
+        if not block or block.elements:
             return False
         raw = block.raw
-        options = raw.get("Options") or {}
+        # Some exports omit the array for an empty Standard block. Require
+        # the local block type and account for every question, including trash.
+        if "BlockElements" in raw:
+            if raw["BlockElements"] != []:
+                return False
+        elif (
+            raw.get("Type") != "Standard" or not self.closed_inventory
+            or self.duplicate_qids or not self.raw
+            or self.raw.keys() != self.question_placements.keys()
+        ):
+            return False
+        options = raw.get("Options", {})
+        if not isinstance(options, dict):
+            return False
         return (
             not raw.keys() - {"Type", "SubType", "Description", "ID", "BlockElements", "Options"}
             and raw.get("SubType") in (None, "")
@@ -9538,6 +9551,12 @@ class _Compiler:
                     ),
                 )
             )
+            implicit = [
+                step.block_id for step in steps
+                if self.empty_local_block(step) and "BlockElements" not in self.blocks[step.block_id].raw
+            ]
+            if implicit:
+                mapping[-1]["implicit_empty_blocks"] = implicit
             writes = [
                 step.id for step in steps if step.type == "branch" and step.children
                 and all(c.type == "embedded_data" for c in step.children)

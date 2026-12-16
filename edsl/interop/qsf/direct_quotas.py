@@ -183,11 +183,25 @@ class DirectQuotaPlan(QuotaPlan):
                 name, _ = compiler.fields[key]
                 if name in positions and name not in guarded:
                     points[key] = boundaries.get(positions[name], positions[name] + 1), tuple(prior_exits[key])
-        # Passive counters observe the final value on completion. A code
-        # written at the root after every page supersedes earlier flags
-        # only when no other countable exit or automatic stop can intervene.
+        return points
+
+    def _completion_points(self, compiler, positions, points):
+        # A final root write supersedes earlier flags for passive counters
+        # only if no other exit counts. Automatic checks can fire earlier.
+        points = points.copy()
+        guarded = {name for name, _ in compiler.rules}
+        final_fields = {
+            i for a, b in compiler.field_windows if b + 1 == len(compiler.items)
+            for i in range(a, b + 1)
+        }
         if (
-            all(d["QuotaAction"] == "ForBranching" for d in self.definitions.values())
+            all(
+                d["QuotaAction"] == "ForBranching" or (
+                    isinstance(d.get("EndSurveyOptions"), dict)
+                    and d["EndSurveyOptions"].get("CountQuotas") == "No"
+                )
+                for d in self.definitions.values()
+            )
             and all(end is self.final or end.id in self.excluded for end in _endings(compiler.execution_flow))
         ):
             tail = compiler.execution_flow.children
@@ -200,7 +214,7 @@ class DirectQuotaPlan(QuotaPlan):
                     name, domain = compiler.fields.get(key, (None, None))
                     if (
                         domain == {value} and name in positions and name not in guarded
-                        and boundaries.get(positions[name]) == len(compiler.items)
+                        and positions[name] in final_fields
                         and any(a.get("kind") == "literal_write" and a["flow_id"] == tail[-1].id
                                 and a["fields"].get(key) == name for a in compiler.assignments)
                     ):
@@ -1083,6 +1097,7 @@ class DirectQuotaPlan(QuotaPlan):
         field_points = self._field_points(compiler, positions)
         field_points.update(self._conditional_points(compiler, positions))
         field_points.update(self._allocation_points(compiler, positions))
+        completion_points = self._completion_points(compiler, positions, field_points)
         submitted = {
             qid: end
             for _, _, end, rows, _, _ in compiler.occurrences
@@ -1100,7 +1115,8 @@ class DirectQuotaPlan(QuotaPlan):
         terminal_matches = set()
         self.multiple_checks = set()
         for key, data in self.definitions.items():
-            point = self._checkpoint(compiler, data, pages, field_points, submitted)
+            points = field_points if key in automatic else completion_points
+            point = self._checkpoint(compiler, data, pages, points, submitted)
             if not point and key in automatic:
                 entry = self._moving_entry(compiler, data)
                 if entry:

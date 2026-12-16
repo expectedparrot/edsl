@@ -8,6 +8,19 @@ An assignment advances the allocator. Only a completed review advances the
 clinic counter. If two people enter before either finishes, both may see
 an open clinic. This design does not guarantee a hard cap under concurrency.
 
+## Check an imported control group
+
+Keep the control in the allocator even when it displays no questions. Inspect
+the allocation report for omitted question lists.
+Read the saved treatment field to select later pages. Test consent refusal,
+each newly filled arm and an empty pool. The example below explicitly stops
+on an empty pool. A QSF without that stop can continue to shared pages.
+
+For a passive total keyed to a final completion code, verify that all earlier
+exits exclude counting, including automatic quota stops. A completion can
+then increment both the selected arm and the total. A respondent who reaches
+the same completion code without an assignment increments only the total.
+
 ## Build and save
 
 ```python

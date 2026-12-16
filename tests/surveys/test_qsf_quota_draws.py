@@ -171,3 +171,89 @@ def test_last_question_block_exit_still_tests_the_submitted_answer():
         answers = run(report.survey, [(rid, gender, "")])[0].answer
         assert answers["end"] == "ok"
         assert bool(answers.get(plan["question"])) == (gender == "Woman")
+
+
+def control_draw():
+    data, _ = quota_draw(trailing=True)
+    elements = data["SurveyElements"]
+    blocks = next(e["Payload"] for e in elements if e["Element"] == "BL")
+    blank = blocks[1]
+    del blank["BlockElements"]
+    blank.update(Type="Standard", SubType="", Options={"RandomizeQuestions": "false"})
+    elements.pop(1)
+    return data, blank
+
+
+def test_control_with_omitted_array_keeps_its_assignment_and_completion():
+    data, _ = control_draw()
+    original = deepcopy(data)
+    result = import_qsf(data, allocation_scope="control")
+    assert data == original and not result.diagnostics
+    draw, = result.assignments
+    control, treatment = draw["alternatives"]
+    assert control["implicit_empty_blocks"] == ["BL_1"]
+    assert control["questions"] == [] and treatment["questions"] == ["west"]
+    survey = Survey.from_dict(result.survey.to_dict())
+    available = {"0", "1"}
+    for i in range(3):
+        answers = run(survey, [(str(i), "", "")])[0].answer
+        assert answers["finish"] == "ok"
+        assert set(answers[draw["eligible_question"]]) == available
+        chosen = answers.get(draw["question"])
+        if available:
+            available.remove(chosen)
+        else:
+            assert chosen is None
+        assert answers[draw["fields"]["store"]] == (chosen or "")
+        assert bool(answers.get("west")) == (chosen == "1")
+        for j, plan in enumerate(result.quotas):
+            assert (answers.get(plan["question"]) == "counted") == (str(j) == chosen)
+
+
+@pytest.mark.parametrize("fault", ["unplaced", "null", "reference", "advanced", "duplicate"])
+def test_control_needs_a_complete_local_question_bank(fault):
+    data, blank = control_draw()
+    if fault == "unplaced":
+        data["SurveyElements"].insert(0, instrument([["lost"]])["SurveyElements"][0])
+    elif fault == "duplicate":
+        data["SurveyElements"].insert(0, deepcopy(data["SurveyElements"][0]))
+    elif fault == "null":
+        blank["BlockElements"] = None
+    elif fault == "reference":
+        blank["SubType"] = "Reference"
+    else:
+        blank["Options"]["RandomizeQuestions"] = "Advanced"
+    result = import_qsf(data, allocation_scope="control")
+    assert any(d.feature == "Randomizer" for d in result.diagnostics)
+    assert not any(a.get("quota_reads") for a in result.assignments)
+
+
+@pytest.mark.parametrize("fault", [None, "counted stop", "automatic"])
+def test_terminal_overwrite_with_excluded_automatic_stops(fault):
+    data, _ = quota_draw(trailing=True)
+    elements = data["SurveyElements"]
+    flow = next(e["Payload"]["Flow"] for e in elements if e["Element"] == "FL")
+    flow.insert(0, write("early", status="pending"))
+    flow.append(write("late", status="complete"))
+    for element in elements[-2:]:
+        element["Payload"]["EndSurveyOptions"] = {"CountQuotas": "No"}
+    if fault == "counted stop":
+        elements[-1]["Payload"]["EndSurveyOptions"]["CountQuotas"] = "Yes"
+    counter = deepcopy(elements[-1])
+    counter["PrimaryAttribute"] = counter["Payload"]["ID"] = "QO_total"
+    if fault != "automatic":
+        counter["Payload"]["QuotaAction"] = "ForBranching"
+    counter["Payload"]["Logic"]["0"]["0"].update(LeftOperand="status", RightOperand="complete")
+    elements.append(counter)
+    result = import_qsf(data, allocation_scope="mixed")
+    if fault:
+        assert any(d.feature == "Quota" for d in result.diagnostics)
+        return
+    assert not result.diagnostics
+    plan = result.quotas[-1]
+    assert plan["checks"][0]["after"] == result.assignments[-1]["fields"]["status"]
+    survey = Survey.from_dict(result.survey.to_dict())
+    for i in range(2):
+        answers = run(survey, [(str(i), "", "")])[0].answer
+        assert answers["finish"] == "ok"
+        assert answers[plan["question"]] == "counted"

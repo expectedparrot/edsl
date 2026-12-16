@@ -77,6 +77,7 @@ def _scenario_attachment(package):
         'Supply stable agent.respondent_id values and a persistent backend. '
         'Reservations count on entry. Inspect data.allocations. The same scope '
         'enables completion quotas starting at zero. Inspect data.completion_quotas. '
+        'Check alternatives[].implicit_empty_blocks against the original control groups. '
         'For grouped arms, match alternatives[].write_branches to '
         'branch_flow_id in the report to audit conditional field values.'
     ),

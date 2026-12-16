@@ -56,6 +56,15 @@ menu now has IDs N+1 through 2N with matching recodes. The old ID from
 description. Verify the prompt, both locators and the respondent paths.
 Never use a label alone to rewrite an exclusion.
 
+For a balanced control, `implicit_empty_blocks` on an alternative lists the
+local Standard blocks that omitted `BlockElements`. This inference requires a
+closed flow and a matching inventory of question definitions and placements,
+including archived blocks. Null lists, referenced blocks, custom settings
+and missing questions require review. The control still reserves a place
+and can set fields for later routing. A passive completion counter may use
+a final unconditional overwrite when every earlier exit, including automatic
+quota stops, excludes counting.
+
 For entry quotas, inspect `display_only_selections` alongside the saved
 `condition`. The obsolete selection is false. The gate, other tests and
 counting rules remain in force. Check the fresh limit before launch.
