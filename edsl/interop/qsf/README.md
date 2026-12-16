@@ -165,6 +165,16 @@ Check `data.recovered_question_orders` even after a strict import. For each
 - A `trashed_pool_id` was replaced by `replacement_id` in a full shuffle. The pair shares one export tag and question type. Compare their wording before combining historical responses.
 - An `appended_fixed_id` was placed last using a parallel page in `witness_block`. Check its prompt, options and position. This placement is inferred.
 
+When a screener gates each shuffled section, keep the section's integer
+draws, balanced assignment and pages together. Match `shuffled_in` and
+`section_flow_id` on the allocation to the outer order and source branch.
+An alternative's `integer_fields` map points to computed answers. Match
+each to the `random_integer` record for its range and skip rule. Verify that
+a skipped section shows no pictures and makes no reservation. For each
+eligible section compare both the selected wording and the picture to
+the saved answers, then reopen the page. Review any field that another
+section reads or overwrites.
+
 For independently assigned sections, check `data.shuffled_treatments`.
 Each `treatment_sections` entry maps an inner flow ID to the section
 that moves with it. Match it to `data.allocations` for balanced draws.

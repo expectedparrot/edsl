@@ -17,6 +17,16 @@ class TreatmentPrompt:
     css: tuple[str, ...] = ()
     single_image_width: int | None = None
 
+    @property
+    def foreground(self):
+        return _foreground(self.css)
+
+
+def _foreground(style):
+    return bool(style and re.fullmatch(
+        r"\.edsl-question-text em \{ color: #[a-fA-F0-9]{6}; font-style: normal; \}", style[0]
+    ))
+
 
 def _image_rows(value, graphics):
     """Accept rectangular sheets of supplied raster files with a common width."""
@@ -101,6 +111,16 @@ def _emphasis(value):
     """Convert passive authored emphasis to Markdown, keeping punctuation literal."""
     # Some exports close the two emphasis tags in the same order they opened.
     rules = set()
+
+    def foreground(match):
+        rules.add(".edsl-question-text em { color: " + match[1] + "; font-style: normal; }")
+        return "<em>" + match[2] + "</em>"
+
+    span = r'<span style="color:\s*(#[a-fA-F0-9]{6});">([^<>]+)</span>'
+    if re.search(span, value):
+        if re.search(r"<(?:em|i)\b", value, re.I):
+            raise ValueError("ambiguous treatment color")
+        value = re.sub(span, foreground, value)
 
     def underline(match):
         rules.add(
@@ -243,6 +263,21 @@ def treatment_prompts(compiler, node, writers, *, allow_sparse=False):
             passages = {v: _emphasis(v) for v in dict.fromkeys(present)}
             styles = [style for _, style in passages.values()]
             text = [passages[v][0] if v is not None else None for v in values]
+            foreground = [s for s in styles if _foreground(s)]
+            if foreground:
+                if None in values:
+                    raise ValueError("ambiguous inherited treatment color")
+                # The CSS selector also applies in plain alternatives. Prove
+                # there is no unrelated emphasis in any consuming passage.
+                if any(not style and re.search(r"[*_]", body) for body, style in passages.values()):
+                    raise ValueError("ambiguous treatment emphasis")
+                for raw in compiler.raw.values():
+                    prompt = raw.get("QuestionText") or ""
+                    if needle in prompt and re.search(
+                        r"<(?:em|i|u)\b|\$\{|[*_]", prompt.replace(needle, ""), re.I
+                    ):
+                        raise ValueError("ambiguous treatment color")
+                styles = [s or foreground[0] for s in styles]
             if len(set(styles)) != 1:
                 raise ValueError("different text styles in different arms")
             if styles[0] and "background-color" in styles[0][0]:
@@ -258,6 +293,16 @@ def treatment_prompts(compiler, node, writers, *, allow_sparse=False):
     if not bank and not has_labels:
         raise ValueError("no formatted treatment fields")
     return rows, bank
+
+
+def formatted_message(text, needle):
+    """Parse the outer bold text before inserting a generated treatment expression."""
+    token = "QsfInlineTreatmentSlot"
+    if text.count(needle) == 1 and token not in text and re.search(r"<(?:b|strong)>", text):
+        body = markdown_passage(text.replace(needle, token))
+        if body and body.count(token) == 1:
+            return body.replace(token, needle)
+    return text
 
 
 def bind_treatment_prompts(compiler, bank, draw):

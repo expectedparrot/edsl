@@ -186,6 +186,8 @@ def import_qsf_command(
     For a shuffled group that records a field and ends the interview,
     match data.exit_writes[].exit_flow_id to the stop in the report.
     Match data.shuffled_treatments[].treatment_sections to the draw flow IDs.
+    For gated sections, inspect allocations[].section_flow_id and verify
+    alternatives[].integer_fields against the saved random_integer draws.
     For uniform matrix samples, check data.matrix_row_pools and the saved draw IDs.
     For balanced slider and matrix samples, check data.allocations[].rows
     against source row IDs. Run data.row_sample_guide to check the draw.

@@ -21,6 +21,15 @@ then a choice of two balanced items within the assigned category. Expect
 eight category reservations and four reservations in each child allocator.
 Reopening a page for the same visitor must keep those counts unchanged.
 
+For screened sections, put each eligibility question before the shuffle.
+Use the same skip condition on the section's random numbers, allocation
+and pages. An independent integer draw inside an alternative needs a
+`QuestionRandom` and a `QuestionCompute` with an additional skip condition
+for the unselected alternative. Keep these questions in the moving block.
+A draw listed in `alternatives[].integer_fields` uses no shared counter.
+Try a visitor eligible for no sections and another eligible for only one.
+Check that only the latter reserves a treatment, exactly once on resume.
+
 When the selected page records a code on completion, check
 `fields_after_blocks` and compare the saved field to the page actually
 served. A skipped sibling must forward the earlier value. Keep fields that

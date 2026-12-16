@@ -39,6 +39,7 @@ from .distinct_rounds import (
     compile_literal_rounds, compile_repeated_literals,
 )
 from .drill_down import deleted_drill_down_template, drill_down_question, drill_down_test
+from .shuffled_treatments import shuffled_treatments
 from .page_writes import PageWrites, emit_page_writes, page_writes
 from .first_display import first_display
 from .group_conditions import _has_jump, bind_positions, branch_draw_condition, group_condition, valid_sources
@@ -50,7 +51,7 @@ from .matrix_entries import (
     bind_entries, budget_entry_choices, carried_matrix_rows, entered_form_rows, grid_source, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
 from .display_graphics import attach_picture_form, bound_passage, fixed_graphic_text, editor_passage, graphic_message, graphic_prompt, picture_form, reading_passage
-from .treatment_prompts import label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
+from .treatment_prompts import formatted_message, label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
 from .highlights import highlight
 from .hot_spots import hot_spot
@@ -8074,6 +8075,8 @@ class _Compiler:
             if writes and not (guard and self.piped_text_fields.intersection(writer_counts(node))):
                 self.assignments.append(self.shuffled_writes(node, writes, guard))
                 return True
+            if shuffled_treatments(self, node, guard):
+                return True
             if self.nested_treatments(node, guard, writers):
                 return True
             if self.shuffle_blocks_and_literals(node, guard, arm_guard):
@@ -8772,7 +8775,7 @@ class _Compiler:
         if guard is None:
             self.record_assigned_rows(rows, fields)
 
-    def arm_field_references(self, draw):
+    def arm_field_references(self, draw, *, live_text=False):
         """Embedded fields referenced by the flow, blocks, or questions in this draw."""
         pending = [draw]
         payloads = [draw.raw]
@@ -8782,11 +8785,14 @@ class _Compiler:
             if node.block_id in self.blocks and node.type in ("block", "standard"):
                 block = self.blocks[node.block_id]
                 payloads.append(block.raw)
-                payloads.extend(
-                    self.raw.get(item.question_id)
-                    for item in block.elements
-                    if item.kind == "question"
-                )
+                for item in block.elements:
+                    if item.kind != "question":
+                        continue
+                    raw = self.raw.get(item.question_id)
+                    if live_text and isinstance(raw, dict) and "QuestionText" in raw:
+                        # An editor backup can still reference a copied sibling.
+                        raw = {k: v for k, v in raw.items() if k != "QuestionText_Unsafe"}
+                    payloads.append(raw)
         fields = set()
         while payloads:
             value = payloads.pop()
@@ -11656,7 +11662,12 @@ class _Compiler:
                     return "{{ scenario[" + repr(field) + "] }}"
                 return match[0]
 
-            text = PROMPT_FIELD.sub(render_field, q.raw_text)
+            template = q.raw_text
+            if raw.get("QuestionType") == "DB" and raw.get("Selector") == "TB":
+                for key, prompt in self.stimulus_fields.items():
+                    if prompt.foreground:
+                        template = formatted_message(template, "${e://Field/" + key + "}")
+            text = PROMPT_FIELD.sub(render_field, template)
             q = replace(q, raw_text=text)
             rendered = choice_labels.values() if choice_labels else (str(c.text) for c in q.choices + q.scale)
             content = " ".join([text, *rendered])

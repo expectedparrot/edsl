@@ -2114,6 +2114,19 @@ the section's block and page group. Give only the other questions to
 [worked example](/en/latest/guides/survey_randomization#keep-a-comment-last-on-each-shuffled-page)
 checks both the page order and the positions within each page.
 
+To shuffle sections that depend on earlier screening answers, put the
+screeners first. Give each section its own shared-state allocator if
+treatments must balance across respondents. Include the reservation,
+any independent `QuestionRandom` and `QuestionCompute` steps, and all
+dependent pages in the same block passed to `randomize_block_order()`.
+Apply the section's skip rule to the reservation as well as the pages.
+For a picture chosen only in one treatment, also skip its random draw in
+the other treatments. Guard comparisons against an unanswered draw.
+
+For a QSF import, inspect `data.shuffled_treatments` and the matching
+`data.allocations`. Check that skipped sections leave the counts unchanged
+and that reopening a page retains the assigned wording and picture.
+
 Use `randomize_block_order()` when everyone should answer every section and the order of the sections should vary. For example, a survey can open with consent, present three concepts in any of six orders, and close with a debrief. A concept's rating and follow-up travel together.
 
 ```python
