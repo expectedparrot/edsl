@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from html import unescape
 from itertools import combinations
 
-from .choices import shuffles_budget
+from .choices import sampled_matrix_keys, shuffles_budget
 from .questions import display, labels
 
 
@@ -515,10 +515,11 @@ def matrix_sources(question, items, raw):
         return {}
     if any(not isinstance(c.text, str) for c in (*question.choices, *question.scale)):
         return {}
+    sampled = sampled_matrix_keys(question, raw, item)
     rows = tuple(display(c.text) for c in question.choices)
     cols = [display(c.text) for c in question.scale]
     if (
-        sorted(rows) != sorted(item.question_items) or cols != item.question_options
+        (not sampled and sorted(rows) != sorted(item.question_items)) or cols != item.question_options
         or len(set(rows)) != len(rows) or len(set(cols)) != len(cols)
         or any(not v or re.search(r"[{}]|[<>](?!\s*[0-9])", v) for v in (*rows, *cols))
         or any(
@@ -530,7 +531,9 @@ def matrix_sources(question, items, raw):
         )
     ):
         return {}
-    sources = {
+    # Column lists require display labels. A sampled matrix submits stable
+    # row keys, so only bind the per-row answers and recodes below.
+    sources = {} if sampled else {
         (question.id, "ChoiceGroup/SelectedChoicesForAnswer", col.id):
             MatrixSelection(item.question_name, rows, label)
         for col, label in zip(question.scale, cols)
@@ -548,7 +551,7 @@ def matrix_sources(question, items, raw):
             values["SelectedAnswerRecode"] = {
                 label: str(codes[c.id]) for label, c in zip(cols, question.scale)
             }
-        for row, key in zip(question.choices, rows):
+        for row, key in zip(question.choices, sampled.values() if sampled else rows):
             for locator, mapping in values.items():
                 sources[question.id, locator, row.id] = MatrixAnswer(item.question_name, key, mapping)
     return sources

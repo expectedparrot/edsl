@@ -1414,6 +1414,20 @@ the gate with its bank. Inspect `sample_size` and `companion_order` in
 `balanced_page_sample`. Splitting a partial sample across multi-question
 pages needs a separate layout check because filtering could move a boundary.
 
+For a single-answer Likert grid with `EvenPresentation=false`, EDSL can
+sample rows without replacement. For example, a respondent can rate ten
+statements from a pool of thirty. The importer saves the random fractions
+and selected IDs in background questions before the page. Fixed rows keep
+their slots and never enter the pool. This draw uses no shared state.
+
+Inspect `data.matrix_row_pools` in the CLI output. The `question` field
+names the saved membership result and `rows` maps source IDs to answer
+keys. If row 12 is selected, its answer uses `row_12` at any position.
+An optional row can be displayed and left blank. Use membership for
+Displayed and NotDisplayed, and the submitted answer for scoring, piping
+and tests of a specific cell. Reopen the page and check both the selected
+set and the order. A missing advanced layout still requires review.
+
 For an explicitly uniform horizontal slider subset, the importer saves
 one random number per selected row and a computed list of source IDs.
 Each draw removes its row from the pool. The page shuffles the controls

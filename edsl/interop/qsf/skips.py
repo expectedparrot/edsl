@@ -404,6 +404,9 @@ def entry_comparison(item, test, *, numeric_text=False):
 
 def matrix_cell(test, question, item, raw, *, stable_rows=False):
     """Resolve source IDs to the label pair in a submitted matrix answer."""
+    from .choices import sampled_matrix_keys
+
+    stable_rows = stable_rows or bool(sampled_matrix_keys(question, raw, item))
     locator = test.get("ChoiceLocator")
     cell = re.fullmatch(r"q://([^/]+)/SelectableChoice/([^/]+)/([^/]+)", locator) if isinstance(locator, str) else None
     if (

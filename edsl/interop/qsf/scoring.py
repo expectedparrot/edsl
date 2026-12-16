@@ -3,6 +3,7 @@
 import json
 import re
 
+from .choices import sampled_matrix_keys
 from .questions import labels
 
 
@@ -45,9 +46,11 @@ def _terms(raw, mapped, grades, *, domains=None):
             or raw.get("SubSelector") not in ("SingleAnswer", "DL", "DND")
         ):
             return None
-        rows = _label_map(question.choices)
-        if sorted(rows.values()) != sorted(item.question_items):
-            return None
+        rows = sampled_matrix_keys(question, raw, item)
+        if rows is None:
+            rows = _label_map(question.choices)
+            if sorted(rows.values()) != sorted(item.question_items):
+                return None
         options = _label_map(question.scale)
     elif item.question_type == "multiple_choice" and raw.get("QuestionType") == "MC":
         keys = {c.id: "choice_" + c.id for c in question.choices}

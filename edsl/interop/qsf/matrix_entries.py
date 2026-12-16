@@ -5,7 +5,7 @@ import re
 from dataclasses import replace
 
 from ...questions import QuestionFreeText
-from .choices import flagged
+from .choices import flagged, sampled_matrix_keys
 from .logic import boolean_expression
 from .questions import display, labels, make_name
 
@@ -19,7 +19,7 @@ def submitted_cell_test(test, question, item, raw, *, rule):
 
     if (
         item.question_type not in ("matrix", "checkbox_matrix")
-        or not isinstance(item.question_items, list)
+        or (not isinstance(item.question_items, list) and not sampled_matrix_keys(question, raw, item))
         or any(raw.get(k) for k in (
             "DefaultChoices", "DisplayLogic", "InPageDisplayLogic", "SkipLogic",
             "AnswerDisplayLogic", "CarryForwardChoices",

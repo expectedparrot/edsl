@@ -245,7 +245,7 @@ def _compiler_payload(raw):
         ):
             # Distinguish an explicit uniform row sample from an export
             # missing the presentation flag.
-            if (raw.get("QuestionType") == "Slider" and key == "Randomization"
+            if (raw.get("QuestionType") in ("Slider", "Matrix") and key == "Randomization"
                     and isinstance(policy.get("Advanced"), dict) and policy["Advanced"].get("RandomSubSet")):
                 continue
             raw = {
@@ -2989,7 +2989,11 @@ class _Compiler:
             # A later reuse cannot affect a decision made after the first
             # placement. Once two placements have run the locator is ambiguous.
             if (
-                source and (flow_branch or source[0] is not None)
+                source and (
+                    flow_branch or source[0] is not None
+                    or (self.exposure_blocks.get(qid) in preceding
+                        and str(test.get("ChoiceLocator")).startswith(f"q://{qid}/SelectedAnswerRecode/"))
+                )
                 and self.referenced[qid] == 1
                 and (
                     self.question_placements[qid] == 1
@@ -3663,6 +3667,32 @@ class _Compiler:
         guard, (question, items) = source
         raw = self.raw[qid]
         prefix = f"q://{qid}/SelectableChoice/"
+        if locator.startswith(f"q://{qid}/SelectedAnswerRecode/"):
+            row = locator.rsplit("/", 1)[-1]
+            if (
+                locator != f"q://{qid}/SelectedAnswerRecode/{row}"
+                or test.get("LeftOperand") != f"q://{qid}/ChoiceDisplayed/{row}"
+                or test.get("RightOperand") not in (None, "")
+                or len(items) != 1 or items[0].question_type != "matrix"
+            ):
+                return None
+            # Membership is saved even if a displayed row was left blank.
+            for plan in self.assignments:
+                if (plan.get("kind") not in ("uniform_matrix_subset", "balanced_matrix_subset")
+                        or plan["target"] != items[0].question_name or row not in plan["rows"]):
+                    continue
+                gate = plan["question"]
+                answer = "{{ " + gate + ".answer if " + gate + " else None }}"
+                if plan["rows"][row] in items[0].items_to_pin:
+                    visible = "True"
+                elif plan["kind"] == "balanced_matrix_subset" and plan["sample_size"] == 1:
+                    visible = f"{answer} == {row!r}"
+                else:
+                    visible = f"{'|' + row + '|'!r} in ({answer} or '')"
+                if guard:
+                    visible = f"not ({guard}) and ({visible})"
+                return visible if test["Operator"] == "Displayed" else f"not ({visible})"
+            return None
         if locator.startswith(f"q://{qid}/ChoiceTextEntryValue/"):
             # FORM expands into separate inputs. All fields in a static form
             # share the question's visibility, even when the answer is blank.
@@ -10115,10 +10145,11 @@ class _Compiler:
                 rendered_items = [SurveyMessage(question_name=name, question_text="")]
             if row_sample:
                 if q.type == "matrix_single" and len(items) == 1 and items[0].question_type == "matrix":
-                    items = rendered_items = [self.sample_matrix_rows(
+                    matrix, inserted = self.sample_matrix_rows(
                         node, q, items[0], row_sample, page_start, guard
-                    )]
-                    page_start += 1
+                    )
+                    items = rendered_items = [matrix]
+                    page_start += inserted
                 elif q.type == "slider" and len(items) == len(q.choices) and all(
                     item.question_name in self.slider_settings for item in items
                 ):
@@ -10877,13 +10908,37 @@ class _Compiler:
             (block, node.id, len(self.items), rows, eligibility, domains)
         )
 
+    def uniform_row_draw(self, node, q, sample, page_start, guard, kind):
+        """Save a draw without replacement in a background group before the page."""
+        draws = [make_name(f"qsf_row_draw_{i+1}", q.id, self.names) for i in range(sample.count)]
+        steps = draw_steps(json.dumps(sample.ids), draws)
+        steps.append("{{ '|' ~ (ordered | join('|')) ~ '|' }}")
+        gate = make_name("qsf_selected_rows", q.id, self.names)
+        prefix = [QuestionRandom(question_name=name) for name in draws]
+        prefix.append(QuestionCompute(question_name=gate, result_type="text", question_text="".join(steps)))
+        self.items[page_start:page_start] = prefix
+        inserted = len(prefix)
+        self.field_windows.append((page_start, page_start + inserted - 1))
+        if guard:
+            self.rules.extend((item.question_name, guard) for item in prefix)
+        plan = dict(kind=kind, flow_id=node.id, question=gate,
+                    draws=draws, pool=list(sample.ids))
+        return plan, inserted
+
     def sample_matrix_rows(self, node, q, item, sample, page_start, guard):
-        """Fill sampled slots from the reservation, then shuffle only those slots."""
-        plan = self.allocate_at_entry(
-            node, guard, list(sample.ids), position=page_start, sample_size=sample.count
-        )
+        """Bind fixed rows and sampled IDs from a reservation or a local draw."""
+        if sample.balanced:
+            plan = self.allocate_at_entry(
+                node, guard, list(sample.ids), position=page_start, sample_size=sample.count
+            )
+            plan.update(kind="balanced_matrix_subset", count_basis="allocation_at_page_entry")
+            inserted = 1
+        else:
+            plan, inserted = self.uniform_row_draw(
+                node, q, sample, page_start, guard, "uniform_matrix_subset"
+            )
         answer = plan["question"] + ".answer"
-        keys = iter([answer] if sample.count == 1 else [
+        keys = iter([answer] if sample.balanced and sample.count == 1 else [
             f'{answer}.split("|")[{i + 1}]' for i in range(sample.count)
         ])
         rows = {c.id: f"row_{c.id}" for c in q.choices}
@@ -10893,8 +10948,7 @@ class _Compiler:
             for cid in sample.slots
         ]
         plan.update(
-            kind="balanced_matrix_subset", source_id=q.id, target=item.question_name,
-            rows=rows, sample_size=sample.count, count_basis="allocation_at_page_entry",
+            source_id=q.id, target=item.question_name, rows=rows, sample_size=sample.count,
         )
         if sample.fixed_export_ids:
             plan["fixed_export_ids"] = dict(sample.fixed_export_ids)
@@ -10907,7 +10961,7 @@ class _Compiler:
             **item.data, "question_items": "{{ [" + ", ".join(entries) + "] }}",
             "item_labels": {rows[c.id]: display(c.text) for c in q.choices},
             "randomize_items": sample.count > 1, "items_to_pin": pins,
-        })
+        }), inserted
 
     def adjacent_slider_sample(self, node, q, raw):
         """Only reuse a sample on the immediately following, equally guarded page."""
@@ -10951,19 +11005,9 @@ class _Compiler:
             inserted = 1
             plan.update(kind="balanced_slider_subset", count_basis="allocation_at_page_entry")
         else:
-            draws = [make_name(f"qsf_row_draw_{i+1}", q.id, self.names) for i in range(sample.count)]
-            steps = draw_steps(json.dumps(sample.ids), draws)
-            steps.append("{{ '|' ~ (ordered | join('|')) ~ '|' }}")
-            gate = make_name("qsf_selected_rows", q.id, self.names)
-            prefix = [QuestionRandom(question_name=name) for name in draws]
-            prefix.append(QuestionCompute(question_name=gate, result_type="text", question_text="".join(steps)))
-            self.items[page_start:page_start] = prefix
-            inserted = len(prefix)
-            self.field_windows.append((page_start, page_start + inserted - 1))
-            if guard:
-                self.rules.extend((item.question_name, guard) for item in prefix)
-            plan = dict(kind="uniform_slider_subset", flow_id=node.id, question=gate,
-                        draws=draws, pool=list(sample.ids))
+            plan, inserted = self.uniform_row_draw(
+                node, q, sample, page_start, guard, "uniform_slider_subset"
+            )
         gate = plan["question"]
         answer = "{{ " + gate + ".answer if " + gate + " else None }}"
         for cid, name in rows.items():

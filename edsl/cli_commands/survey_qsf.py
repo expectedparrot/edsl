@@ -184,6 +184,7 @@ def import_qsf_command(
     For a shuffled group that records a field and ends the interview,
     match data.exit_writes[].exit_flow_id to the stop in the report.
     Match data.shuffled_treatments[].treatment_sections to the draw flow IDs.
+    For uniform matrix samples, check data.matrix_row_pools and the saved draw IDs.
     For balanced slider and matrix samples, check data.allocations[].rows
     against source row IDs. Run data.row_sample_guide to check the draw.
     Review fixed_export_ids in data.allocations for recovered fixed matrix slots.
@@ -562,6 +563,9 @@ def import_qsf_command(
             {key: a[key] for key in ("flow_id", "name", "treatment_sections")}
             for a in report.assignments if "treatment_sections" in a
         ],
+        "matrix_row_pools": [
+            a for a in report.assignments if a.get("kind") == "uniform_matrix_subset"
+        ],
         "slider_row_pools": [
             a for a in report.assignments if a.get("kind") in ("uniform_slider_subset", "hidden_slider_rows")
         ],
@@ -577,7 +581,7 @@ def import_qsf_command(
 
     if summary["service_inputs"]:
         summary["service_input_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
-    if summary["slider_row_pools"] or any(
+    if summary["matrix_row_pools"] or summary["slider_row_pools"] or any(
         a.get("kind") in ("balanced_slider_subset", "balanced_matrix_subset") for a in summary["allocations"]
     ):
         summary["row_sample_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"

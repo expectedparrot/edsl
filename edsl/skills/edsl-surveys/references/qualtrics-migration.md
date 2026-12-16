@@ -125,6 +125,16 @@ precision, compare `data.slider_ticks` with every position. Test two
 neighboring stops that round to the same answer and a number that falls
 between selectable answers. Use `data.slider_tick_guide` to build one.
 
+For a uniform Likert row sample, inspect `data.matrix_row_pools`. Match
+`uniform_matrix_subset.pool`, `sample_size` and `rows` to the source.
+Use one saved `QuestionRandom` fraction per draw. Remove each selected ID
+before drawing again. Read the resulting `QuestionCompute` membership
+when testing whether a row was displayed. Check the submitted `row_ID`
+key for scoring, answer piping or tests of a specific response. Try an
+omitted row and a visible row left blank. Only the second was displayed.
+Reopen the page and confirm the same row keys and order. Keep any fixed
+row in its original slot. A uniform draw needs no shared allocation scope.
+
 For a uniform slider sample, inspect `data.slider_row_pools`. Compare
 `uniform_slider_subset.pool` and `sample_size` with the source. Follow
 `question` to the saved membership result. If `not_displayed` is present,

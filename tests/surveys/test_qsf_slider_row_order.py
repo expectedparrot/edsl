@@ -461,3 +461,116 @@ def test_partial_or_inconsistent_tags_cannot_resolve_retired_rows(change):
     report = import_qsf(data, allocation_scope="ratings")
     assert not any(a["kind"] == "balanced_matrix_subset" for a in report.assignments)
     assert any(d.feature == "Randomization" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("size", [1, 2])
+def test_uniform_grid_uses_persisted_draws_and_stable_ids(tmp_path, size):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+    from jinja2.nativetypes import NativeEnvironment
+
+    data = row_sample(size, fixed=True)
+    source = data["SurveyElements"][1]["Payload"]
+    source["Randomization"]["EvenPresentation"] = False
+    path = tmp_path / "grid.qsf"
+    path.write_text(json.dumps(data))
+    dest = tmp_path / "grid.ep"
+    result = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(path), "--output", str(dest),
+    ])
+    assert result.exit_code == 0, result.output
+    summary = json.loads(result.output)["data"]
+    assert not summary["allocations"] and summary["row_sample_guide"]
+    plan, = summary["matrix_row_pools"]
+    assert plan["kind"] == "uniform_matrix_subset"
+    survey = Survey.load(str(dest))
+    grid = survey[plan["target"]]
+    assert grid.randomize_items == (size == 2)
+    assert grid.items_to_pin == ["row_4"]
+    gate = survey[plan["question"]]
+    template = NativeEnvironment().from_string(grid.question_items)
+    for fraction in (0, 0.5, 0.9999):
+        answers = {name: {"answer": fraction} for name in plan["draws"]}
+        pool = ["3", "1", "2"]
+        ids = [pool.pop(int(fraction * len(pool))) for _ in range(size)]
+        selection = gate.answer_question_directly(answers)
+        assert selection["answer"] == "|" + "|".join(ids) + "|"
+        ids.insert(1, "4")
+        assert template.render({plan["question"]: selection}) == ["row_" + i for i in ids]
+
+
+def sampled_followup(operator, row="1"):
+    data = row_sample(2, fixed=True)
+    first, grid, followup, blocks, flow = data["SurveyElements"]
+    grid["Payload"]["Randomization"]["EvenPresentation"] = False
+    grid["Payload"]["RecodeValues"] = {"1": "10", "2": "20"}
+    grid["Payload"]["GradingData"] = [
+        {"ChoiceID": 1, "AnswerID": "2", "Grades": {"SC_demo": "5"}},
+    ]
+    question = grid["PrimaryAttribute"]
+    display = operator in ("Displayed", "NotDisplayed")
+    locator = f"q://{question}/SelectedAnswerRecode/{row}" if display else f"q://{question}/SelectableChoice/{row}/2"
+    test = dict(
+        Type="Expression", LogicType="Question", QuestionID=question, Operator=operator,
+        ChoiceLocator=locator, QuestionIDFromLocator=question,
+        LeftOperand=f"q://{question}/ChoiceDisplayed/{row}" if display else locator,
+    )
+    followup["Payload"].update(
+        QuestionText="Rating ${q://QIDrating/SelectedAnswerRecode/1}",
+        DisplayLogic={"0": {"0": test, "Type": "If"}, "Type": "BooleanExpression", "inPage": False},
+    )
+    last = blocks["Payload"][0]["BlockElements"].pop()
+    blocks["Payload"].append(dict(ID="BL_tail", Description="Tail", BlockElements=[last]))
+    flow["Payload"]["Flow"].extend([
+        dict(Type="EmbeddedData", FlowID="FL_score", EmbeddedData=[
+            dict(Field="points", Type="Custom", Value="${gr://SC_demo/Score}"),
+        ]),
+        dict(Type="Block", FlowID="FL_tail", ID="BL_tail"),
+    ])
+    return data
+
+
+@pytest.mark.parametrize("operator", ["Displayed", "NotDisplayed", "Selected", "NotSelected"])
+def test_sampled_followup_distinguishes_omission_nonresponse_and_score(operator):
+    report = import_qsf(sampled_followup(operator))
+    survey = Survey.from_dict(report.survey.to_dict())
+    draw, points = report.assignments
+    gate = draw["question"]
+    score = survey[points["fields"]["points"]]
+    index = survey.question_names.index("after")
+    rule, = survey.rule_collection.applicable_rules(index, before_rule=True)
+    assert "matrix_answer" in survey["after"].question_text
+    for member, value in [(False, None), (True, None), (True, "No"), (True, "Yes")]:
+        answer = {"row_1": value} if value else {}
+        assert score.answer_question_directly({"rating": {"answer": answer}})["answer"] == (
+            5 if value == "Yes" else 0
+        )
+        visible = {
+            "Displayed": member, "NotDisplayed": not member,
+            "Selected": value == "Yes", "NotSelected": value == "No",
+        }[operator]
+        assert rule.evaluate({
+            gate + ".answer": "|1|2|" if member else "|3|2|", "rating.answer": answer,
+        }) == (not visible)
+
+
+@pytest.mark.parametrize("fault", ["flag", "missing", "repeated", "unknown", "overlap"])
+def test_uniform_grid_requires_complete_unambiguous_slots(fault):
+    data = row_sample(2, fixed=True)
+    policy = data["SurveyElements"][1]["Payload"]["Randomization"]
+    policy["EvenPresentation"] = False
+    layout = policy["Advanced"]
+    if fault == "flag":
+        del policy["EvenPresentation"]
+    elif fault == "missing":
+        layout["FixedOrder"].pop()
+    elif fault == "repeated":
+        layout["RandomSubSet"][0] = "2"
+    elif fault == "unknown":
+        layout["FixedOrder"][1] = "99"
+    else:
+        layout["FixedOrder"][1] = "1"
+    report = import_qsf(data)
+    assert not report.assignments
+    assert any(d.feature == "Randomization" for d in report.diagnostics)

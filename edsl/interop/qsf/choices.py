@@ -749,7 +749,7 @@ def choice_subset(q, raw):
 
 
 def row_subset(q, raw):
-    """Sample whole slider rows or balance Likert rows with fixed slots."""
+    """Sample whole slider rows or Likert rows with optional fixed slots."""
     matrix = (
         q.type == "matrix_single" and raw.get("Selector") == "Likert"
         and raw.get("SubSelector") == "SingleAnswer"
@@ -760,7 +760,7 @@ def row_subset(q, raw):
     policy = _row_policy(raw.get("Randomization"))
     if not isinstance(policy, dict):
         return None
-    if slider and raw["Randomization"].get("EvenPresentation") in (False, "false"):
+    if raw["Randomization"].get("EvenPresentation") in (False, "false"):
         policy["EvenPresentation"] = False
     elif policy.get("EvenPresentation") not in (True, "true"):
         return None
@@ -770,6 +770,18 @@ def row_subset(q, raw):
         and all(c.id.isascii() and c.id.isdecimal() for c in q.choices)
     ):
         return sample
+    return None
+
+
+def sampled_matrix_keys(question, raw, item):
+    """Recognize the saved response keys of an imported sampled grid."""
+    if (
+        item.question_type == "matrix" and isinstance(item.question_items, str)
+        and item.item_labels and row_subset(question, raw)
+    ):
+        keys = {c.id: "row_" + c.id for c in question.choices}
+        if set(keys.values()) == set(item.item_labels):
+            return keys
     return None
 
 
