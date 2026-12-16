@@ -91,7 +91,7 @@ def _scenario_attachment(package):
     "--graphic", "graphic_paths", multiple=True,
     type=(str, click.Path(exists=True, dir_okay=False, path_type=Path)),
     metavar="IMAGE_ID[@VERSION]|DOCUMENT_ID|URL FILE",
-    help="Map a library image ID, exact image URL or standalone F_ document ID (DOCX or PDF) to a local file. No URLs are fetched. For loop prompts ending in ?IM=${lm://Field/1}, supply each row's image ID and file. For picture cards inspect choice_images by answer key. Standalone graphics accept PNG, JPEG, GIF, WebP and BMP. Repeat for caption pictures, the trailing graphic and every arm of a balanced draw. Check archived graphic_source for file references and visibility. Inspect allocations[].prompt_fields for selected stimuli and field_inputs for earlier draws. Supply every fixed and assigned image in a single-row table.",
+    help="Map a library image ID, exact image URL or standalone F_ document ID (DOCX or PDF) to a local file. No URLs are fetched. Use IM_id@version for each Heat Map revision and inspect data.field_calculations for coordinate operands. For loop prompts ending in ?IM=${lm://Field/1}, supply each row's image ID and file. For picture cards inspect choice_images by answer key. Standalone graphics accept PNG, JPEG, GIF, WebP and BMP. Repeat for caption pictures, the trailing graphic and every arm of a balanced draw. Check archived graphic_source for file references and visibility. Inspect allocations[].prompt_fields for selected stimuli and field_inputs for earlier draws. Supply every fixed and assigned image in a single-row table.",
 )
 @click.option(
     "--choice-layouts", type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -719,9 +719,13 @@ def import_qsf_command(
         summary["discard_guide"] = "ep skills show edsl-human-survey --reference references/discard-on-exit.md"
     if summary["score_fields"] or summary["redirects_to_review"]:
         summary["score_exit_guide"] = "ep skills show edsl-surveys --reference references/score-based-exits.md"
-    calculations = [a for a in report.assignments if a.get("kind") == "arithmetic_write"]
+    calculations = [
+        a for a in report.assignments if a.get("kind") in ("arithmetic_write", "image_calculation")
+    ]
     if calculations:
         summary["field_calculations"] = calculations
+        if any(a["kind"] == "image_calculation" for a in calculations):
+            summary["image_calculation_guide"] = "ep skills show edsl-surveys --reference references/image-regions.md"
         summary["field_calculation_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
     slider_scores = [a for a in report.assignments if a.get("row_inputs")]
     if slider_scores:

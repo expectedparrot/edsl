@@ -12,6 +12,13 @@ _TOKEN = re.compile(
 )
 
 
+_COORDINATE = re.compile(r"q://(QID[0-9]+)/ChoiceNumericEntryValue/([1-9][0-9]?)/([XY])")
+_POINT_TOKEN = re.compile(
+    r"\s*(\$\{" + _COORDINATE.pattern + r"\}"
+    r"|(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,8})?|sqrt|\^\(2\)|[-+*/()])"
+)
+
+
 def default_recodes(raw):
     """Infer default integers only where source IDs and display positions agree."""
     choices = raw.get("Choices")
@@ -55,7 +62,7 @@ def _choice_operand(compiler, qid):
     return name, f"({table}[{name}.answer])", guard
 
 
-def calculation(compiler, value, targets):
+def calculation(compiler, value, targets, *, points=False):
     """Resolve prior numeric inputs only. Never evaluate source code."""
     if len(value) > 4096 or not (value.startswith("$e{") and value.endswith("}")):
         return None
@@ -71,7 +78,7 @@ def calculation(compiler, value, targets):
     tokens = []
     pos = 0
     while pos < len(body):
-        match = _TOKEN.match(body, pos)
+        match = (_POINT_TOKEN if points else _TOKEN).match(body, pos)
         if not match or len(tokens) >= (384 if recoded else 128):
             return None
         tokens.append(match[1])
@@ -81,13 +88,33 @@ def calculation(compiler, value, targets):
         return None
     lookups = {}
     inputs = {}
-    divisors = []
+    constraints = []
+    lengths = {}
     index = 0
 
     def operand(token):
         if token[0].isdigit():
             return token
         ref = token[2:-1] if token.startswith("${") else token
+        if points:
+            match = _COORDINATE.fullmatch(ref)
+            if not match:
+                return None
+            qid, number, axis = match.groups()
+            local = compiler.branch_answers.get(qid)
+            if compiler.active_answer_branch:
+                answer = local[1] if local and local[0] == compiler.referenced[qid] else None
+            else:
+                answer = compiler.earlier_answers.get(qid)
+            if not answer or len(answer[1]) != 1 or qid in compiler.duplicate_qids:
+                return None
+            item = answer[1][0]
+            if item.question_type != "image_click" or int(number) > item.min_clicks:
+                return None
+            name = item.question_name
+            inputs[ref] = name
+            lengths[name] = max(lengths.get(name, 0), int(number))
+            return f"({name}.answer[{int(number) - 1}].{axis.lower()} | float)"
         if recoded:
             if not ref.startswith("q://") or not ref.endswith("/SelectedChoicesRecode"):
                 return None
@@ -127,16 +154,29 @@ def calculation(compiler, value, targets):
             return None
         token = tokens[index]
         index += 1
-        if token == "(":
+        if token in ("(", "sqrt"):
+            if token == "sqrt":
+                if index >= len(tokens) or tokens[index] != "(":
+                    return None
+                index += 1
             left = expression(0, depth + 1)
-            if index >= len(tokens) or tokens[index] != ")":
+            if not left or index >= len(tokens) or tokens[index] != ")":
                 return None
             index += 1
+            if token == "sqrt":
+                constraints.append(f"{left} >= 0")
+                left = f"({left} ** 0.5)"
         elif token == "-":
             term = expression(3, depth + 1)
             left = f"(-{term})" if term else None
         else:
             left = operand(token)
+        if left and index < len(tokens) and tokens[index] == "^(2)":
+            # Only a literal square is accepted, never arbitrary powers.
+            if "**" in left:
+                return None
+            left = f"(({left} | float) ** 2)"
+            index += 1
         chain = 0
         while left and index < len(tokens):
             op = tokens[index]
@@ -151,22 +191,30 @@ def calculation(compiler, value, targets):
             if not right:
                 return None
             if op == "/":
-                divisors.append(f"{right} != 0")
+                constraints.append(f"{right} != 0")
             left = f"({left} {op} {right})"
         return left
 
     result = expression()
     if not result or index != len(tokens) or not inputs:
         return None
-    guards = [entry[2] for entry in lookups.values()] if recoded else [
-        f"{name} is defined and ({name}.answer | float(none)) is not none"
-        for name in dict.fromkeys(inputs.values())
-    ]
+    if recoded:
+        guards = [entry[2] for entry in lookups.values()]
+    elif points:
+        guards = [
+            f"{name} is defined and {name}.answer is sequence and ({name}.answer | length) >= {count}"
+            for name, count in lengths.items()
+        ]
+    else:
+        guards = [
+            f"{name} is defined and ({name}.answer | float(none)) is not none"
+            for name in dict.fromkeys(inputs.values())
+        ]
     if rounded:
         # Match the score percentage convention for positive and negative ties.
         result = f"((({result} | abs) + 0.5) | int) * (-1 if {result} < 0 else 1)"
-    # Divisors were collected inside out, so even nested quotients short circuit.
-    guard = " and ".join(guards + divisors)
-    if recoded and len(result) + len(guard) > 16000:
+    # Check inner expressions before using them as divisors or square root inputs.
+    guard = " and ".join(guards + constraints)
+    if (recoded or points) and len(result) + len(guard) > 16000:
         return None
     return "{{ " + result + " if " + guard + " else '' }}", inputs, recoded

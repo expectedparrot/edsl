@@ -1274,6 +1274,11 @@ still return half the original width and height. Review both IDs for any
 `deleted_choice_locator` in `data.inactive_branch_sources`. A deleted consent
 choice cannot terminate an attempt. Confirm the consent flow before launch.
 
+For distances or ratios, filter `data.field_calculations` to
+`image_calculation`. Match each coordinate to its visit and check the
+`skip_if` guard. Test a zero denominator, both thresholds and a retry that
+changes the answer. See [image measurements](image-regions.md).
+
 A Heat Map can require all configured clicks or a hit in any or every
 listed region. The importer maps a single `ClickedIn` clause with a
 consistent And or Or join. A reference to a missing region or a mixed

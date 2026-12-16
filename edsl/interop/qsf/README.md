@@ -2592,6 +2592,18 @@ question for source IDs. Text offsets must match the original UTF-16
 positions. Automatic stop words, excluded words, partial word lists,
 custom sizing and dynamic passages still require review.
 
+Inspect `image_calculation` records in `data.field_calculations` for distance
+and ratio formulas. Each one-based `ChoiceNumericEntryValue/i/X` or `/Y`
+operand identifies an ordered click on a required image. The importer
+translates arithmetic, literal squares and square roots to `QuestionCompute`.
+A missing point, negative square root input or zero divisor produces a blank
+which fails ordered comparisons. Optional click slots need review.
+
+For a direct retry branch the operand names refer to that visit. Match
+`branch_flow_id` and `skip_if` to the saved routing rules. When two branches
+write the same measurement, the last reached branch controls the next test.
+An unanswered confirmation on that visit cannot reuse an earlier selection.
+
 On an image Heat Map the repeated `X,Y` slots hold successive clicks.
 A simple All or None order on identical slots leaves the picture, regions
 and click sequence unchanged. The importer keeps subset instructions,

@@ -92,3 +92,34 @@ In a QSF report, `inactive_regions` lists extra branch tests beyond the
 last available polygon in a complete zero-based sequence. They award no
 points. Check the source image and region definitions with the author.
 A missing region in required click validation still needs review.
+
+## Compute a distance from two clicks
+
+Use original image coordinates for both points. The first QSF click maps to
+index zero in the EDSL answer. This example checks a 3-4-5 triangle.
+
+```python
+from edsl import QuestionCompute, QuestionImageClick, Survey
+
+points = QuestionImageClick(
+    question_name="points",
+    question_text="Mark the two endpoints in order.",
+    image=QuestionImageClick.example().stimulus_file(),
+    image_width=100, image_height=100, min_clicks=2, max_clicks=2,
+)
+distance = QuestionCompute(
+    question_name="distance",
+    question_text="""{{ ((points.answer[1].x - points.answer[0].x) ** 2
+                      + (points.answer[1].y - points.answer[0].y) ** 2) ** 0.5
+                      if points and points.answer and points.answer | length == 2 else '' }}""",
+)
+survey = Survey([points, distance])
+answer = [{"x": 1, "y": 2}, {"x": 4, "y": 6}]
+assert survey["distance"].answer_question_directly({"points": {"answer": answer}})["answer"] == 5
+```
+
+For a QSF import, find `image_calculation` in `data.field_calculations`.
+Compare each operand with the visit that supplies the points. Try a retry and
+a skipped retry. If two retry branches both run, use the last reached answer.
+A missing point, a negative square root input or a zero denominator leaves a
+blank result. Check that this matches the intended route before launch.

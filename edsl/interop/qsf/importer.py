@@ -144,6 +144,7 @@ from .randomization import (
     uses_source_order,
 )
 from .field_math import calculation, default_recodes
+from .image_calculations import ImageCalculations
 from .conditional_math import (
     compile_calculations, formula, grouped_row_count, integer_totals, score_percentages,
 )
@@ -165,7 +166,7 @@ from .skips import (
 )
 from .treatment import (
     _SYSTEM_FIELDS,
-    EDITOR_FIELD,
+    EDITOR_FIELDS,
     unused_zero_draw_fields,
     unused_editor_fields,
     without_editor_fields,
@@ -1031,7 +1032,7 @@ def import_qsf(
         time_zone=time_zone,
         source_data=data,
         ignore_editor_fields=(
-            any(f.name == EDITOR_FIELD for f in parsed.embedded_data)
+            any(f.name in EDITOR_FIELDS for f in parsed.embedded_data)
             and unused_editor_fields(data)
         ),
     )
@@ -1273,6 +1274,7 @@ class _Compiler:
         self.positioned_fields = {}
         self.budget_math = None
         self.numeric_fields = {}
+        self.image_calculations = ImageCalculations()
         self.optional_numeric_fields = set()
         self.integer_scores = set()
         # Numeric answers are not text codes. Keep their possible arithmetic
@@ -3020,6 +3022,8 @@ class _Compiler:
             return f"'{{{{ {known} and \"{device}\" {op} {field} }}}}' == 'True'"
         if test.get("LogicType") == "EmbeddedField":
             field = test.get("LeftOperand")
+            if flow_branch and isinstance(field, str) and field in self.image_calculations.writes:
+                return self.image_calculations.field_test(self, field, test)
             quality = quality_key(field)
             if quality in self.quality_bindings:
                 return quality_predicate(test, self.quality_bindings[quality])
@@ -3394,7 +3398,7 @@ class _Compiler:
             page = self.prior_choice_pages.get(qid)
             if operator == "Selected":
                 if self.referenced[qid] > 1:
-                    return self.exclusive_selection(qid, test)
+                    return self.exclusive_selection(qid, test) or self.image_calculations.choice_test(self, qid, test)
                 return self.answer_test(test, page[3] if page else submitted, allow_missing=True)
             if self.question_placements[qid] == 1:
                 exposure = self.flow_exposures.get(qid)
@@ -4841,6 +4845,8 @@ class _Compiler:
                 )
                 uncertain = uncertain or "Untranslated branch predicate"
             for child in node.children:
+                if guard and not uncertain and self.image_calculations.bind(self, child, guard):
+                    continue
                 if (
                     child.type == "embedded_data"
                     and guard and not uncertain and self.literal_writes
@@ -4848,6 +4854,7 @@ class _Compiler:
                 ):
                     continue
                 self.visit(child, guard, uncertain)
+            self.image_calculations.remember(self, node, guard)
         finally:
             # A skipped branch supplies no draw. A later sibling must not
             # assume the integer exists, even if this visit populated it.
@@ -5460,6 +5467,8 @@ class _Compiler:
         ordered = iter(enumerate(children))
         for index, child in ordered:
             if self.budget_math.visit(child):
+                continue
+            if self.image_calculations.bind(self, child):
                 continue
             if (child.type == "embedded_data" and index + 1 < len(children)
                     and children[index + 1].type == "randomizer" and index not in locations

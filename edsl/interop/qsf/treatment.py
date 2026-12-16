@@ -201,7 +201,10 @@ def supported_field_metadata(field):
     }
 
 
-EDITOR_FIELD = "Create New Field or Choose From Dropdown..."
+EDITOR_FIELDS = {
+    "Create New Field or Choose From Dropdown...": "String",
+    "Enter Embedded Data Field Name Here...": "Nominal",
+}
 
 
 def unused_zero_draw_fields(node, source, trash):
@@ -254,7 +257,8 @@ def unused_editor_fields(source):
     """Ignore the QSF editor's untouched recipient rows only if never referenced."""
     def references(value):
         if isinstance(value, str):
-            return EDITOR_FIELD.casefold() in unquote_plus(value).casefold()
+            decoded = unquote_plus(value).casefold()
+            return any(label.casefold() in decoded for label in EDITOR_FIELDS)
         if isinstance(value, list):
             return any(references(item) for item in value)
         if isinstance(value, dict):
@@ -269,9 +273,10 @@ def unused_editor_fields(source):
 def is_editor_field(field):
     return (
         isinstance(field, dict)
-        and field.get("Field") == field.get("Description") == EDITOR_FIELD
+        and isinstance(field.get("Field"), str)
+        and field["Field"] == field.get("Description") in EDITOR_FIELDS
         and field.get("Type") == "Recipient"
-        and field.get("VariableType") == "String"
+        and field.get("VariableType") == EDITOR_FIELDS[field["Field"]]
         and "Value" not in field
         and not field.get("DataVisibility")
         and field.get("AnalyzeText") in (None, False)
