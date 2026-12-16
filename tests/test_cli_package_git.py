@@ -276,3 +276,172 @@ def test_delete_a_pushed_package_deletes_its_coop_object(tmp_path, coop, git_hos
 
     assert code == 0, out
     assert coop["deleted"] == [object_uuid]
+
+
+def _editor_saves(tmp_path, repo, coop, monkeypatch, name, updated):
+    """What the collaborative editor does when someone saves in it: a commit on
+    the object's repo that leaves ``coop_info.json`` alone, and a new update
+    time on Coop."""
+    editor_copy = tmp_path / f"editor-{name}.ep"
+    _ep("clone", f"file://{repo}", "--path", editor_copy)
+    survey = Survey.git.load(editor_copy, sync_coop=False)
+    survey.name = name
+    survey.git.save(message=f"editor: {name}", sync_coop=False)
+    survey.git.push(remote=gitpkg.REMOTE_NAME)
+    coop["last_updated_ts"] = updated
+    monkeypatch.setattr(
+        Survey, "pull", classmethod(lambda cls, url_or_uuid, expected_parrot_url=None: survey)
+    )
+
+
+def test_pull_keeps_working_after_each_editor_save(tmp_path, coop, git_host, monkeypatch):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+
+    for number, name in enumerate(["first", "second", "third"]):
+        _editor_saves(
+            tmp_path, repo, coop, monkeypatch, name, f"2026-12-15T0{number}:00:00+00:00"
+        )
+
+        code, out = _ep("pull", package_path)
+
+        assert code == 0, out
+        assert out["data"]["operation"] == "updated"
+        assert Survey.git.load(package_path, sync_coop=False).name == name
+
+
+def _worktree(package_path: Path) -> Path:
+    return gitpkg.unpack_package_archive(package_path, package_suffix=".ep")
+
+
+def _messages(package_path: Path) -> list[str]:
+    """Full commit messages, newest first."""
+    log = gitpkg.git(_worktree(package_path), "log", "--format=%B%x00", capture=True)
+    return [message.strip() for message in log.split("\x00") if message.strip()]
+
+
+def test_a_coop_sync_commit_is_marked_and_ep_log_shows_only_its_subject(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert _messages(package_path)[0] == (
+        f"Pull survey.ep from Expected Parrot\n\n{gitpkg.COOP_SYNC_TRAILER}"
+    )
+    assert out["data"]["result"]["message"] == "Pull survey.ep from Expected Parrot"
+    worktree = _worktree(package_path)
+    assert gitpkg.is_coop_sync_commit(worktree, "HEAD")
+    assert not gitpkg.is_coop_sync_commit(worktree, "HEAD~1")
+    _, log = _ep("log", package_path)
+    assert log["data"]["commits"][0]["message"] == "Pull survey.ep from Expected Parrot"
+
+
+def test_pull_leaves_the_coop_sync_commits_reachable(tmp_path, coop, git_host, monkeypatch):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+    _ep("pull", package_path)
+    sync_commit = gitpkg.head_commit(_worktree(package_path))
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "second", "2026-12-15T01:00:00+00:00")
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    worktree = _worktree(package_path)
+    assert out["data"]["git"]["commit"] == _head(repo)
+    backup = f"{gitpkg.COOP_SYNC_BACKUP_REF_PREFIX}{sync_commit}"
+    assert gitpkg.git(worktree, "rev-parse", backup, capture=True).strip() == sync_commit
+    ancestors = gitpkg.git(worktree, "rev-list", "HEAD", capture=True).split()
+    assert sync_commit not in ancestors and _head(repo) in ancestors
+
+
+def test_pull_steps_past_a_sync_commit_made_before_the_trailer(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+    _ep("pull", package_path)
+    # As an earlier edsl left it: the same commit, without the trailer.
+    survey = Survey.git.load(package_path, sync_coop=False)
+    gitpkg.git(
+        survey.git.worktree_path, "-c", "user.name=EDSL", "-c", "user.email=edsl@example.invalid",
+        "commit", "--amend", "-m", "Pull survey.ep from Expected Parrot",
+    )
+    survey.git._pack_archive()
+    assert gitpkg.COOP_SYNC_TRAILER not in _messages(package_path)[0]
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "second", "2026-12-15T01:00:00+00:00")
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert Survey.git.load(package_path, sync_coop=False).name == "second"
+
+
+@pytest.mark.parametrize("own_commit_first", [True, False])
+def test_pull_refuses_when_the_package_has_commits_of_its_own(
+    tmp_path, coop, git_host, monkeypatch, own_commit_first
+):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+
+    def own_commit():
+        survey = Survey.git.load(package_path, sync_coop=False)
+        survey.name = "mine"
+        survey.git.save(message="my own change", sync_coop=False)
+
+    def sync_commit():
+        _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+        _ep("pull", package_path)
+
+    if own_commit_first:
+        own_commit()
+        _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+    else:
+        sync_commit()
+        own_commit()
+        _editor_saves(tmp_path, repo, coop, monkeypatch, "second", "2026-12-15T01:00:00+00:00")
+    before = gitpkg.head_commit(_worktree(package_path))
+
+    code, out = _ep("pull", package_path)
+
+    assert code != 0
+    assert "have each changed" in out["error"]["message"]
+    assert "1 commit(s) of its own" in out["error"]["message"]
+    assert gitpkg.head_commit(_worktree(package_path)) == before
+    assert Survey.git.load(package_path, sync_coop=False).name == "mine"
+
+
+def test_pull_reports_an_unreadable_remote_as_before(tmp_path, coop, git_host, monkeypatch):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+    _ep("pull", package_path)
+    before = gitpkg.head_commit(_worktree(package_path))
+    shutil.rmtree(repo)
+
+    code, out = _ep("pull", package_path)
+
+    assert code != 0
+    assert "git pull --ff-only" in out["error"]["message"]
+    assert gitpkg.head_commit(_worktree(package_path)) == before
+
+
+def test_pull_when_coop_was_ahead_of_the_repo(tmp_path, coop, git_host, monkeypatch):
+    """The editor saves to Coop at once and to the repo a little later: a pull in
+    between copies the new version from Coop, and the repo's commit follows."""
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    edited = Survey.example()
+    edited.name = "first"
+    _coop_has_a_newer_version(monkeypatch, coop, edited)
+    code, out = _ep("pull", package_path)
+    assert code == 0, out
+    assert Survey.git.load(package_path, sync_coop=False).name == "first"
+
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", coop["last_updated_ts"])
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert Survey.git.load(package_path, sync_coop=False).name == "first"
+    assert _head(repo) in gitpkg.git(
+        _worktree(package_path), "rev-list", "HEAD", capture=True
+    ).split()
