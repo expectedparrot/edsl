@@ -155,7 +155,7 @@ from .conditional_math import (
 )
 from .scoring import arithmetic_field, integer_score_condition, score_expression, score_prompt, scored_visits, shuffled_quizzes, visit_scores
 from .scoring import rotation_expression, rotation_prompt, rotation_scores
-from .side_by_side import side_by_side_question, table_visibility
+from .side_by_side import archived_row_translations, side_by_side_question, table_visibility, table_write_ins
 from .skips import (
     after_jump_guards,
     matrix_cell,
@@ -2162,6 +2162,7 @@ class _Compiler:
             grid = None
             rating_source = None
             companions = {}
+            translations = None
             source = selected_choice_source(raw) or matrix_rank_source(raw) or grid_source(raw) or form_choice_source(raw)
             inactive = discarded.get(qid) or unused.get(qid)
             draft = (
@@ -2277,6 +2278,13 @@ class _Compiler:
                     grid = cell_followup(live, question, raw, None, archived=archived_grids)
                 question, pins = choice_slot_order(question, raw)
                 entries = budget_entry_choices(question, raw) if kind == "CS" else {}
+                if kind == "SBS":
+                    raw, entries = table_write_ins(question, raw)
+                    translations = archived_row_translations(raw, self.source.language)
+                    if translations:
+                        raw = dict(raw, Language=None)
+                        self.report(qid, "Language", "Alternate row captions retained in archived_row_translations. "
+                                    "Review the primary language before reuse.", category="question_content")
                 if kind == "Matrix" and raw.get("Selector") == "CS":
                     entries = entry_choices(question, raw)
                 if kind == "SS" and qid in discarded and qid not in self.duplicate_qids and len(locations[qid]) == 1:
@@ -2301,6 +2309,7 @@ class _Compiler:
                     "qid": qid,
                     "export_tag": question.export_tag,
                     "source_type": kind,
+                    **({"archived_row_translations": translations} if translations and items else {}),
                     "locations": locations.get(
                         qid, [{"scope": "unplaced", "block_id": None}]
                     ),
@@ -3306,7 +3315,7 @@ class _Compiler:
                     + " 'continued'"
                 )
         if (
-            previous is None and raw.get("QuestionType") == "Matrix"
+            previous is None and raw.get("QuestionType") in ("Matrix", "SBS")
             and (flow_branch or self.exposure_blocks.get(qid) in preceding)
             and qid in self.exposure_blocks and self.question_placements[qid] == 1
         ):
@@ -4229,6 +4238,26 @@ class _Compiler:
         locator = test.get("ChoiceLocator")
         multiple = item.question_type == "checkbox_matrix"
         filtered = self.filtered_matrix_rules.get(item.question_name)
+        if raw.get("QuestionType") == "SBS":
+            # Qualtrics keeps the parent ID on the test but names a nested
+            # matrix in the locator. Only the single-scale projection has
+            # the same response shape as a native matrix.
+            mapped = self.side_by_side.get(item.question_name, {})
+            child = mapped.get("qid")
+            if (not child or item.question_type != "matrix" or filtered
+                    or test.get("QuestionID") != qid or not isinstance(locator, str)
+                    or not self.valid_entry_locator(test, child, locator)
+                    or child in self.raw or child.replace("#", "%23") in self.raw
+                    or not isinstance(item.question_items, list)
+                    or list(mapped["rows"].values()) != item.question_items
+                    or any(raw.get(k) for k in ("QuestionJS", "DynamicChoices", "CarryForwardChoices"))):
+                return None
+            match = re.fullmatch(r"q://([^/]+)/(SelectedAnswerCount|SelectableAnswer)/([0-9]+)", locator)
+            options = mapped["choices"]
+            if (not match or match[1] not in (child, child.replace("#", "%23"))
+                    or match[3] not in options or list(options.values()) != item.question_options):
+                return None
+            return self.column_comparison(test, item, match[2], options[match[3]], None)
         if (
             item.question_type not in ("matrix", "checkbox_matrix")
             or test.get("QuestionID") != qid or not isinstance(locator, str)
@@ -4257,9 +4286,13 @@ class _Compiler:
             ))
         ):
             return None
+        return self.column_comparison(test, item, match[2], options[match[3]], filtered)
+
+    @staticmethod
+    def column_comparison(test, item, kind, option, filtered):
         operator = test.get("Operator")
         operand = test.get("RightOperand")
-        if match[2] == "SelectableAnswer":
+        if kind == "SelectableAnswer":
             if operator not in ("Selected", "NotSelected") or operand is not None:
                 return None
             op, threshold = (">" if operator == "Selected" else "=="), 0
@@ -4274,9 +4307,9 @@ class _Compiler:
         if filtered:
             skip, rules = filtered
             visible = {"row_" + cid: rule for cid, rule in rules.items()}
-            expr = matrix_column_condition(item, options[match[3]], op, threshold, row_rules=visible)
+            expr = matrix_column_condition(item, option, op, threshold, row_rules=visible)
             return f"(not ({skip}) and ({expr}))" if skip else expr
-        return matrix_column_condition(item, options[match[3]], op, threshold)
+        return matrix_column_condition(item, option, op, threshold)
 
     def matrix_cell(self, test, question, item):
         return matrix_cell(test, question, item, self.raw[question.id])
@@ -4351,7 +4384,7 @@ class _Compiler:
             choices = raw.get("Choices")
             if isinstance(choices, dict) and cid not in choices and cid not in map(str, choices):
                 return None
-        if raw.get("QuestionType") == "Matrix":
+        if raw.get("QuestionType") in ("Matrix", "SBS"):
             column = self.matrix_column_test(test, answer)
             if column:
                 return column
@@ -8102,6 +8135,11 @@ class _Compiler:
             terminal=terminal, allow_retake=node.raw["Options"].get("allowRetake", False),
             fields=fields, scenario_fields=columns, previous_fields=previous,
         )
+        if node.raw["Options"].get("loadExistingSession") is True:
+            plan["load_existing_session"] = True
+            self.report(node.id, "PanelSession",
+                        "The panel provider must resume the respondent's existing attempt before "
+                        "starting a new one. A verification flag alone cannot restore answers.")
         self.assignments.append(plan)
         self.report(node.id, "Authenticator",
                     "Supply a trusted panel outcome and matching contact values. The external provider handles retries and retakes.")
@@ -10312,10 +10350,13 @@ class _Compiler:
                 test.get("Type") == "Expression" and test.get("LogicType") == "Question"
                 and local_reactions and source in rows
                 and self.question_placements[source] == self.block_placements[block.id]
-                and self.raw[source].get("QuestionType") == "Matrix"
+                and self.raw[source].get("QuestionType") in ("Matrix", "SBS")
                 and (
                     (ordered_page and source in exposure_skips and source not in eligibility)
                     or (source not in page_answers and unconditional_source(test, source))
+                    or (source not in page_answers and self.raw[source].get("QuestionType") == "SBS"
+                        and not self.raw[source].get("DisplayLogic")
+                        and not self.raw[source].get("InPageDisplayLogic"))
                 )
             ):
                 # Only the order inside this visit matters for a fixed,
@@ -10891,6 +10932,8 @@ class _Compiler:
             budget_inputs = raw.get("QuestionType") == "CS"
             if budget_inputs:
                 entry_rows = budget_entry_choices(q, raw) if draw is None and not subset else {}
+            elif q.type == "side_by_side" and draw is None and not subset and not row_conditions:
+                raw, entry_rows = table_write_ins(q, raw)
             else:
                 entry_rows = entry_choices(q, raw)
             visibility = {}
@@ -12427,6 +12470,17 @@ class _Compiler:
                     "DynamicChoicesData", "ChoiceRandomization",
                 ))
             )
+            columns = raw.get("AdditionalQuestions")
+            if (q.type == "side_by_side" and not archived and not row_conditions
+                    and isinstance(columns, dict) and len(columns) == 1
+                    and all(isinstance(c, dict) and c.get("Selector") == "Likert"
+                            and c.get("SubSelector") in ("SingleAnswer", "DL") for c in columns.values())
+                    and not any("{{" in str(c.text) for c in q.choices)):
+                # Only bind plain text answers. The table renderer keeps the
+                # original row ID even if two displayed statements coincide.
+                entries = {key: value for key, value in text_answers.items()
+                           if key[1:] == ("ChoiceTextEntryValue", None) and isinstance(value, str)}
+                q = replace(q, choices=pipe_choices(q.choices, entries, used_as_keys=False))
             if expanded or keyed:
                 choices = pipe_choices(
                     q.choices, text_answers, used_as_keys=keyed and not row_conditions, expanded=expanded

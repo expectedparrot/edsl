@@ -490,7 +490,7 @@ def recipient_label(key):
     )
 
 
-def _panel_settings(node, *, external_retake=False):
+def _panel_settings(node, *, external_retake=False, external_resume=False):
     if node.type != "authenticator" or not node.id:
         return False
     raw = node.raw
@@ -505,7 +505,8 @@ def _panel_settings(node, *, external_retake=False):
                              "loadExistingSession", "reauthenticateSession"}
         or type(options.get("allowRetake", False)) is not bool
         or (not external_retake and options.get("allowRetake", False))
-        or options.get("loadExistingSession", False) is not False
+        or type(options.get("loadExistingSession", False)) is not bool
+        or (options.get("loadExistingSession", False) and not external_resume)
         or options.get("reauthenticateSession", False) is not False
     ):
         return False
@@ -524,7 +525,10 @@ def panel_section(root, spellings):
     index, node = positions[0]
     raw = node.raw
     if (
-        not _panel_settings(node, external_retake=True)
+        # Only a panel around the entire survey can resolve an existing
+        # attempt before the first question or field write.
+        not _panel_settings(node, external_retake=True,
+                            external_resume=len(root.children) == 1 and bool(node.children))
         or not isinstance(raw.get("FieldData"), dict)
         or raw["FieldData"].get("Type") != "BooleanExpression"
         or not isinstance(raw["FieldData"].get("0"), dict)

@@ -485,8 +485,12 @@ def bind_entries(compiler, q, raw, rows, items, visibility, *, drawn):
         or len(items) != 1
         or not (budget or (
             items[0].question_type in ("matrix", "checkbox_matrix")
-            and raw.get("Selector") == "Likert"
-            and raw.get("SubSelector") in ("SingleAnswer", "MultipleAnswer", "DL")
+            and (
+                (raw.get("Selector") == "Likert"
+                 and raw.get("SubSelector") in ("SingleAnswer", "MultipleAnswer", "DL"))
+                or (raw.get("QuestionType") == "SBS" and raw.get("Selector") == "SBSMatrix"
+                    and items[0].question_name in compiler.side_by_side)
+            )
         ))
         or any(
             raw.get(k)

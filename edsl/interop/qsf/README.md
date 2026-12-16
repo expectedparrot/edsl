@@ -3469,6 +3469,34 @@ effect before the block and trailing assignments take effect after its pages.
 The report identifies the computed eligible list in `eligible_question`
 when eligibility differs by arm. Unsupported predicates remain review findings.
 
+### Follow-ups from side-by-side ratings
+
+For one radio scale, use a `QuestionMatrix`. Give personalized statements
+stable row keys and put the rendered text in `item_labels`. Keep optional
+descriptions in separate `QuestionFreeText` answers on the same page.
+In Humanize, map each row to its input through `row_text_questions`.
+For a table with an additional essay column, use a `QuestionSideBySide`
+text column. Check long responses in the survey preview.
+
+After submission, `matrix_column_condition(grid, "No", ">", 0)` from
+`edsl.surveys.rules` tests whether any row answered No. To require five
+Yes answers, use `matrix_column_condition(grid, "Yes", "==", 5)`.
+A skipped table cannot satisfy either test. Exercise partial answers and
+both paths after shuffling the rows.
+
+In `ep surveys import-qsf`, inspect `data.table_scales` for each projected
+matrix. Match the parent ID and nested column ID before interpreting a
+selection or count. Answer IDs refer to response options, independent of
+export recodes. The archive retains alternate captions in
+`archived_row_translations` alongside the primary language. Verify them
+before reusing a translated table.
+
+If a whole-survey panel requests `load_existing_session` in
+`data.panel_sections`, the trusted host must look up and resume the
+respondent's existing attempt before creating a new attempt. The Boolean
+`verified_field` controls admission. It cannot restore prior answers.
+Keep this handoff outside the participant's control.
+
 ### Names and rating scales in alternative groups
 
 Keep one text question per group. Put it before the shuffled blocks.
