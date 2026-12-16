@@ -6149,6 +6149,9 @@ class TestHumanizeCli:
         data = json.loads(result.output)["data"]
         assert data["email_allowed"] is allowed
         assert ("next_step" in data) is not allowed
+        if not allowed:
+            assert "info@expectedparrot.com" in data["next_step"]
+            assert "owner's verified account email" in data["next_step"]
 
     @pytest.mark.parametrize("command", ["custom-js-access", "email-access"])
     @pytest.mark.parametrize(

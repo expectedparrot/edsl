@@ -4,18 +4,24 @@ To email respondents, deploy the survey via `.humanize()` with an `AgentList` at
 
 `HumanSurveyNotificationHandler` manages the full email notification lifecycle for a human survey: triggered sends, scheduled campaigns, completion callbacks, and delivery monitoring.
 
-## Check access first
+## Check the recipient first
 
-Survey email, including owner alerts, is available on approved accounts only. Check
-before setting up a send, schedule, or email callback:
+Automatic response callbacks can send alerts, transcripts, and separately requested
+AI summaries to the survey owner's current verified account email without email
+features enabled. Use the owner route. Never substitute another address.
+Webhooks also need no email approval.
+
+Before promising or configuring participant emails (including respondent transcripts),
+manual sends, or scheduled emails, check whether the survey owner has email features
+enabled. This command reports the signed-in account's access.
 
 ```bash
 ep humanize email-access
 ```
 
-If `email_allowed` is `false`, tell the researcher to email info@expectedparrot.com to
-request access, and don't plan the survey around email until it is approved. Callbacks
-that only call webhooks don't need approval.
+If the owner's `email_allowed` is `false`, pause those sends and ask the owner to
+email info@expectedparrot.com to request access. Configure any requested owner
+response callback separately.
 
 ## CLI workflows
 
@@ -222,6 +228,11 @@ For a conditional owner alert, run `ep humanize callbacks create SURVEY_UUID --n
 
 - `"respondent"` (default) — emails each respondent a copy of their own answers.
 - `"owner"` — emails the survey owner a copy of the answers. Fires for all submissions, including anonymous ones.
+
+Confirm whether the owner wants an AI summary in addition to the transcript.
+Only pass `include_summary=True` with `recipient="owner"` after explicit consent.
+Summaries use the owner's normal EDSL key and billing settings. A transcript
+alone leaves `include_summary=False`.
 
 ```python
 # Email the respondent their own transcript

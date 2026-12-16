@@ -6,7 +6,7 @@ tags: [edsl, reference]
 
 # Invitation readiness and delivery
 
-Survey email is available on approved accounts only. Run `ep humanize email-access` before planning any send.
+Automatic response alerts, transcripts, and opt-in AI summaries can go to the survey owner's current verified account email even when `email_allowed` is false. Run `ep humanize email-access` before promising or configuring participant emails, manual sends, or scheduled emails.
 
 ```bash
 ep humanize check-contacts jobs.ep --delivery-map delivery.json --unique-email --output issues.csv
