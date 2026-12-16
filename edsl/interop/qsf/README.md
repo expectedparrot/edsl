@@ -618,6 +618,22 @@ message where applicable. Missing library entries remain review findings.
 This input accepts literal text and preserves line breaks. Rich HTML and
 piped message templates require separate handling.
 
+For an advanced `DisplayMessage` exit with both library IDs absent, check
+`data.unkeyed_exit_messages` in the CLI report. Match its `scope` and
+`flow_id` to the source survey and exit. Supply the original plain text
+through `--completion-messages` or the Python `completion_messages` argument.
+
+```json
+{"@flow:SV_example": {"FL_24": "Thank you for participating."}}
+```
+
+Reimport and check `supplied` and the message on the selected exit marker.
+A partial library reference or duplicate flow ID still needs review. A
+default exit with its override switched off inherits the survey ending.
+An explicit custom message with Show Response Summary switched off can
+retain old confirmation settings. Verify that the message appears after
+submission and that the respondent sees no extra review page.
+
 ### Recorded screening outcomes
 
 For a message repeated across randomized arms, a later branch or display rule with

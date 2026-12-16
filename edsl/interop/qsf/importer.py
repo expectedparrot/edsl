@@ -410,6 +410,16 @@ def _ending_options(source, options, *, quotas=False):
     options = options.copy()
     # Qualtrics retains the generated screen-out label when the checkbox
     # is cleared. An explicit empty switch is distinct from a missing one.
+    if (
+        options.get("ResponseSummary") == ""
+        and options.get("ConfirmResponseSummary") in (None, "", "No", "Yes")
+        and options.get("Advanced") == "true"
+        and options.get("SurveyTermination") == "DisplayMessage"
+    ):
+        # Confirming answers is a child setting of Show Response Summary.
+        # The editor can retain the confirmation text after it is unchecked.
+        for key in ("ConfirmResponseSummary", "ConfirmMessageLibrary", "ConfirmMessage"):
+            options.pop(key, None)
     if options.get("Screenout") == "":
         options.pop("ScreenOutName", None)
     for key in ("AnonymizeResponse", "IgnoreResponse", "EmailThankYou",
@@ -475,6 +485,26 @@ def completion_text(options, library):
     lib_id, msg_id = options.get("EOSMessageLibrary"), options.get("EOSMessage")
     if isinstance(lib_id, str) and isinstance(msg_id, str):
         return library.get(lib_id, {}).get(msg_id)
+    return None
+
+
+def unkeyed_message_scope(source, node, options):
+    """A library-free message can only be restored at one identified exit."""
+    if (
+        "EOSMessageLibrary" in options or "EOSMessage" in options
+        or not isinstance(source.id, str) or not re.fullmatch(r"SV_[a-zA-Z0-9_]+", source.id)
+        or not isinstance(node.id, str) or not re.fullmatch(r"FL_[a-zA-Z0-9_]+", node.id)
+        or node.raw.get("FlowID") != node.id
+    ):
+        return None
+    pending = [source.flow]
+    matches = 0
+    while pending:
+        current = pending.pop()
+        matches += current.id == node.id
+        pending.extend(current.children)
+    if matches == 1:
+        return "@flow:" + source.id
     return None
 
 
@@ -904,6 +934,12 @@ def _end_settings(source, node, *, quotas=False):
             if summary == "review":
                 options.pop("ConfirmMessageLibrary", None)
                 options.pop("ConfirmMessage", None)
+    elif (
+        node.raw.get("EndingType") == "Default" and isinstance(options, dict)
+        and options.get("Advanced") == "" and options.get("ResponseSummary") == ""
+    ):
+        # The override and the local response summary are explicitly off.
+        options = {k: v for k, v in options.items() if k != "ResponseSummary"}
     plain = not options and node.raw.get("EndingType") in (None, "Default")
     # The editor retains text and URL fields when the selected mode changes.
     # An unchecked override inherits the survey setting, including on early exits.
@@ -1006,7 +1042,9 @@ def import_qsf(
     Heat Maps embed their image in the question. Graphic displays reference
     files in the returned live or archived ScenarioList. Supply original literal
     completion text as {library_id: {message_id: text}}. The Humanize companion
-    shows the selected message after submission.
+    shows the selected message after submission. For a DisplayMessage exit
+    missing both library IDs, use {"@flow:SV_example": {"FL_3": text}} with
+    the source survey ID and unique flow ID from the import report.
     For an absent advanced choice or row layout, fill the randomization
     policy in the returned choice_layouts entry and pass the confirmed
     mapping as choice_layouts. The original source stays unchanged.
@@ -4637,11 +4675,15 @@ class _Compiler:
                 category="deployment_redirect",
             )
         text = completion_text(options, self.completion_messages) if message else None
+        scope = unkeyed_message_scope(self.source, node, options) if message else None
+        if scope:
+            text = self.completion_messages.get(scope, {}).get(node.id)
         if message and text is None:
             self.report(
                 node.id,
                 "EndSurvey",
-                "Survey ends here; restore the Qualtrics library message separately",
+                (f"Supply literal completion text under {scope} and {node.id}."
+                 if scope else "Survey ends here; restore the Qualtrics library message separately"),
             )
         # An explicit default screen overrides a survey-wide redirect. A plain
         # inherited ending uses the survey setting and needs no override.
@@ -4695,6 +4737,8 @@ class _Compiler:
             self.rules.append((name, guard))
         ending = {"flow_id": node.id, "question": name, "skip_if": guard}
         ending.update(review)
+        if scope:
+            ending["completion_scope"] = scope
         if flag:
             ending["response_flag"] = flag
         if (node.raw.get("Options") or {}).get("IgnoreResponse") == "Yes":

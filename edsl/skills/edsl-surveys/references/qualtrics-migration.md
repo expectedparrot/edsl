@@ -682,6 +682,22 @@ in `survey.completion_messages.by_question` and `survey.discard_on_exit`.
 The Coopr browser shows the notice once, without saving a response or
 issuing a message token. Refreshing the page shows a generic notice.
 
+For an advanced `DisplayMessage` exit with both library IDs absent, check
+`data.unkeyed_exit_messages` in the CLI report. Match its `scope` and
+`flow_id` to the source survey and exit. Supply the original plain text
+through `--completion-messages` or the Python `completion_messages` argument.
+
+```json
+{"@flow:SV_example": {"FL_24": "Thank you for participating."}}
+```
+
+Reimport and check `supplied` and the message on the selected exit marker.
+A partial library reference or duplicate flow ID still needs review. A
+default exit with its override switched off inherits the survey ending.
+An explicit custom message with Show Response Summary switched off can
+retain old confirmation settings. Verify that the message appears after
+submission and that the respondent sees no extra review page.
+
 Check `data.discard_on_exit` before fielding. Follow `data.discard_guide` and rehearse every listed route in Coopr. A quota exclusion and a decision to discard a submission are separate settings.
 
 For [constant sums labelled by earlier answers](budget-labels.md), check `data.labelled_budgets` and `data.choice_keys` on import. Follow `data.budget_label_guide` to check allocations after saving. Check the source IDs even when the labels match.

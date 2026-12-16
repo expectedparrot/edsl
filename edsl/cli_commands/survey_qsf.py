@@ -99,7 +99,7 @@ def _scenario_attachment(package):
 )
 @click.option(
     "--completion-messages", type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    help="UTF-8 JSON mapping each library ID to its message IDs and literal completion texts.",
+    help="UTF-8 JSON with literal text by library and message ID or by @flow:SV_id and exit ID.",
 )
 @click.option(
     "--strict",
@@ -337,6 +337,8 @@ def import_qsf_command(
     Check data.response_reviews for pre-submit pages and whether edits are enabled.
     Restore data.missing_confirmation_messages with the completion message library.
     Confirm exits in data.completion_messages_to_review before publishing.
+    For data.unkeyed_exit_messages, supply literal text by scope and flow_id
+    in --completion-messages. A missing library entry keeps its original IDs.
     For discarded attempts, a marker-specific message lasts only for the current browser visit.
     Check data.service_inputs for branch and prompt values from a trusted provider.
     For a selected service, match allocation_question and alternative to data.allocations.
@@ -611,6 +613,11 @@ def import_qsf_command(
         "location_maps": report.location_maps,
         "start_date": report.start_date,
         "country_branch_fields": report.country_branch_fields,
+        "unkeyed_exit_messages": [
+            {"scope": e["completion_scope"], "flow_id": e["flow_id"],
+             "supplied": e.get("completion_text") is not None}
+            for e in report.flow_endings if e.get("completion_scope")
+        ],
         "completion_messages_to_review": [
             {"flow_id": e["flow_id"], "question": e["question"]}
             for e in report.flow_endings if e.get("review_message")

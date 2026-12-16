@@ -96,3 +96,68 @@ def test_missing_exit_mode_preserves_screen_and_withholds_survey_library_text(fl
                 "by_question": {step["question"]: None},
             }
             validate_humanize_schema(Survey.from_dict(report.survey.to_dict()), report.humanize_schema)
+
+def test_disabled_summary_ignores_confirmation_but_keeps_selected_exit():
+    data = source()
+    early = data["SurveyElements"][-2]["Payload"]["Flow"][1]["Flow"][0]
+    early["Options"].update(ResponseSummary="", ConfirmResponseSummary="Yes",
+                            ConfirmMessageLibrary="GR_study", ConfirmMessage=MESSAGE_ID)
+    original = deepcopy(data)
+    report = import_qsf(data, allocation_scope="study", completion_messages=LIBRARY)
+    step, = report.flow_endings
+    assert step["completion_text"] == LIBRARY["UR_out"][MESSAGE_ID]
+    assert "review_question" not in step and not step.get("response_summary")
+    assert data == original
+    for state in ("Yes", None):
+        early["Options"]["ResponseSummary"] = state
+        other = import_qsf(data, allocation_scope="study", completion_messages=LIBRARY)
+        assert any(d.feature == "EndSurvey" for d in other.diagnostics)
+
+
+def test_inherited_exit_ignores_disabled_custom_message():
+    data = source()
+    early = data["SurveyElements"][-2]["Payload"]["Flow"][1]["Flow"][0]
+    early["EndingType"] = "Default"
+    early["Options"].update(Advanced="", ResponseSummary="")
+    result = import_qsf(data, allocation_scope="study", completion_messages=LIBRARY)
+    step, = result.flow_endings
+    assert step["skip_if"] and "completion_text" not in step
+    assert not any(d.feature == "EndSurvey" for d in result.diagnostics)
+    assert result.humanize_schema["survey"]["completion_messages"]["default_text"] == LIBRARY["GR_study"][MESSAGE_ID]
+    early["Options"]["EmailThankYou"] = "true"
+    assert any(d.feature == "EndSurvey" for d in import_qsf(data).diagnostics)
+
+
+def test_restore_exit_without_library_ids_only_at_exact_source():
+    data = source()
+    data["SurveyEntry"]["SurveyID"] = "SV_study"
+    flow = data["SurveyElements"][-2]["Payload"]["Flow"]
+    early = flow[1]["Flow"][0]
+    early["Options"] = {"Advanced": "true", "SurveyTermination": "DisplayMessage"}
+    scope = "@flow:SV_study"
+    library = {**LIBRARY, scope: {"FL_out": "Screened out."}}
+    complete = import_qsf(data, allocation_scope="study", completion_messages=library)
+    step, = complete.flow_endings
+    assert step["completion_scope"] == scope
+    assert complete.humanize_schema["survey"]["completion_messages"] == {
+        "default_text": LIBRARY["GR_study"][MESSAGE_ID],
+        "by_question": {step["question"]: "Screened out."},
+    }
+    validate_humanize_schema(complete.survey, complete.humanize_schema)
+    for change in ("survey", "flow", "partial", "both", "duplicate"):
+        altered = deepcopy(data)
+        path = altered["SurveyElements"][-2]["Payload"]["Flow"]
+        node = path[1]["Flow"][0]
+        if change == "survey":
+            altered["SurveyEntry"]["SurveyID"] = "SV_other"
+        elif change == "flow":
+            node["FlowID"] = "FL_other"
+        elif change == "duplicate":
+            path[-1]["FlowID"] = node["FlowID"]
+        else:
+            node["Options"]["EOSMessageLibrary"] = "UR_missing"
+            if change == "both":
+                node["Options"]["EOSMessage"] = "MS_missing"
+        report = import_qsf(altered, allocation_scope="study", completion_messages=library)
+        assert any(d.feature == "EndSurvey" for d in report.diagnostics), change
+        assert "Screened out." not in str(report.humanize_schema)
