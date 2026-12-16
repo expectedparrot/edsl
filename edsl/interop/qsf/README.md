@@ -57,6 +57,14 @@ branch makes no reservation. A trailing field with `fields_after_blocks`
 must be computed after its page. Check the final value on both routes,
 including when a later sibling is skipped.
 
+Separate branches may each balance a sequence of choices, such as topic,
+version and stimulus. Each level draws one alternative. A selected group
+can show its pages and then set a different combination of literal fields
+from its siblings. The importer checks field names across every group and
+rejects references inside the draw to fields it would set after the pages.
+An omitted field keeps its previous value, or blank if no earlier write ran.
+Test an unselected branch and a selected group with an omitted field separately.
+
 When a declaration combines a literal default with unrelated recipient
 columns, the literal still takes effect at that location. A balanced group
 can replace it later. A group that is skipped keeps the earlier value.

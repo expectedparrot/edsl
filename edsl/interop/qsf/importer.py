@@ -5485,6 +5485,15 @@ class _Compiler:
         ):
             return None
         counts = Counter()
+        # A balanced tree under one branch is one ordered writer. Its
+        # nested allocators still execute independently on the reached path.
+        if all(arm.type == "randomizer" for arm in node.children):
+            for arm in node.children:
+                child_counts = self.grouped_draw_writers(arm)
+                if not child_counts:
+                    return None
+                counts.update(child_counts)
+            return counts
         for arm in node.children:
             if arm.type in ("standard", "block"):
                 continue
@@ -7127,10 +7136,13 @@ class _Compiler:
                 rows = treatment_rows(
                     draw, writer_counts(draw),
                     target="balanced" if node.randomizer.evenly else "uniform",
+                    allow_sparse=trailing,
                 )
             except ValueError:
                 return False
-            if trailing and self.arm_field_references(node) & set(rows[0]):
+            if trailing and self.arm_field_references(node).intersection(
+                key for row in rows for key in row
+            ):
                 return False
             if node.id in plans or any(
                 key.startswith("Q_") or "{" in value or "}" in value
@@ -7142,13 +7154,16 @@ class _Compiler:
 
         if not prepare(root) or (len(plans) < 2 and not isinstance(plans[root.id][1], PageWrites)):
             return False
-        # Sibling draws may write the same field. A declaration outside the
-        # tree, including one with a different spelling, needs a separate merge.
+        # External writes need a complete, ordered inventory. Stratified
+        # fields have one and forward the previous value on skipped paths.
         counts = writer_counts(root)
         folded = Counter()
         for key, count in writers.items():
             folded[key.casefold()] += count
-        if any(folded[key.casefold()] != count for key, count in counts.items()):
+        if any(
+            key not in self.stratified_fields and folded[key.casefold()] != count
+            for key, count in counts.items()
+        ):
             return False
         self.emit_treatment_draw(root, guard, plans)
         return True

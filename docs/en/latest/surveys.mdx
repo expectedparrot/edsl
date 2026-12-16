@@ -575,6 +575,13 @@ For a declared numeric recipient field (`VariableType=Scale`) used in routing, c
 
 A uniform pick-one group can write fields before or after its question blocks. The block and its fields share one saved draw. A question in a group with a trailing write reads the incoming value. A later question reads the selected value. A skipped group preserves the previous value. Rehearse the threshold and both sides of the draw with `ep skills show edsl-surveys --reference references/assigned-block-fields.md`.
 
+For a balanced draw inside another balanced draw, inspect each level in `data.allocations`.
+For example, balance topics within a language branch, then balance examples within the chosen topic.
+Only the reached topic should reserve an example. If groups set labels after their pages,
+check `fields_after_blocks` and the `fields` map on the inner draw.
+An omitted label keeps the preceding value or starts blank.
+Test each language and one path that skips both branches.
+
 ### Display conditions that read embedded fields
 
 If a participant's site controls a question directly, look for a

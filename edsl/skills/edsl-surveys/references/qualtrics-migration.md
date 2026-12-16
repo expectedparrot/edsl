@@ -182,6 +182,14 @@ For a balanced draw inside each group with eligibility based on earlier answers,
 
 Keep nested pick-one assignments as separate draws. With an equal choice between one site and a second draw over two sites, expect shares of one half, one quarter and one quarter. Check `report.assignments` for each level. Replay the direct path and both nested paths, verify the skipped allocator has no side effects, and check downstream branches after reloading. A sparse child that never ran must leave its sibling’s field values intact.
 
+When branches share output fields, write down the value expected after each branch.
+For example, route by language, balance two topics, then balance two examples per topic.
+Use one allocator per draw. For four participants per language, verify one exposure
+to each example and no reservations for the other language. Include a participant
+who bypasses both branches. For literal writes after the example page, inspect
+`data.allocations[].fields_after_blocks` and pipe the final field question into
+a follow-up. Check that an omitted label retains the incoming value or starts blank.
+
 Check `data.appended_choices` after importing an advanced shuffle. For each
 entry, compare `fixed_ids` with the trailing choices in `ChoiceOrder`, or
 with the choices immediately before `before_fixed_id` if supplied. The

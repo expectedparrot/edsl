@@ -1480,3 +1480,76 @@ def test_visible_static_choice_alongside_a_write_in_can_admit_a_draw(selector):
     q["Choices"]["1"]["DisplayLogic"] = {"Type": "BooleanExpression"}
     result = import_qsf(data, allocation_scope="study")
     assert any(d.feature == "Randomizer" for d in result.diagnostics)
+
+
+def stratified_tree_source():
+    data, _ = field_and_block_source(False)
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    for element in data["SurveyElements"]:
+        if element.get("PrimaryAttribute") in ("QIDcontrol", "QIDtreatment"):
+            element["Payload"]["QuestionText"] = "Stimulus"
+        if element.get("PrimaryAttribute") == "QIDend":
+            element["Payload"]["QuestionText"] = "Final ${e://Field/code} / ${e://Field/extra}"
+
+    def tree(prefix):
+        tiers = []
+        for tier in range(2):
+            draw = deepcopy(flow[1]["Flow"][0])
+            draw["FlowID"] = f"FL_{prefix}_{tier}"
+            for index, group in enumerate(draw["Flow"]):
+                label = f"{prefix}{tier}{index}"
+                group["FlowID"] = "FL_group_" + label
+                group["Flow"].reverse()
+                page, write = group["Flow"]
+                page["FlowID"] = "FL_page_" + label
+                write["FlowID"] = "FL_write_" + label
+                write["EmbeddedData"] = [{"Field": "code", "Value": label}]
+                if index:
+                    write["EmbeddedData"].append({"Field": "extra", "Value": label})
+            tiers.append(draw)
+        return randomizer(tiers, f"FL_{prefix}", SubSet=1, EvenPresentation=True)
+
+    flow[1:2] = [
+        branch("QIDgender", 1, [tree("A")], "FL_first"),
+        branch("QIDgender", 2, [tree("B")], "FL_second"),
+    ]
+    return data
+
+
+def test_stratified_tree_keeps_sparse_values_and_skips_inactive_allocators(tmp_path):
+    data = stratified_tree_source()
+    report = import_qsf(data, allocation_scope="tiers")
+    assert not report.diagnostics
+    plans = {a["flow_id"]: a for a in report.assignments if a.get("kind") == "balanced_allocation"}
+    assert len(plans) == 6
+    path = str(tmp_path / "trees.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    profiles = [(str(i), gender, None) for i, gender in enumerate(
+        ["Woman", "Man"] * 4 + ["Nonbinary"]
+    )]
+    final = plans["FL_B_1"]["fields"]
+    observed = Counter()
+    for row in run(survey, profiles):
+        prefix = {"Woman": "A", "Man": "B"}.get(row.answer["gender"])
+        active = {key: row.answer[plan["question"]] for key, plan in plans.items()
+                  if row.answer.get(plan["question"]) is not None}
+        expected = ""
+        if prefix:
+            tier = active[f"FL_{prefix}"]
+            index = active[f"FL_{prefix}_{tier}"]
+            expected = prefix + tier + index
+        assert len(active) == (2 if prefix else 0)
+        assert row.answer[final["code"]] == expected
+        assert row.answer[final["extra"]] == (expected if expected.endswith("1") else "")
+        observed[expected] += 1
+    assert observed == Counter([""] + [f"{p}{t}{i}" for p in "AB" for t in range(2) for i in range(2)])
+
+
+def test_stratified_tree_checks_sparse_references_outside_first_arm():
+    data = stratified_tree_source()
+    page = next(e["Payload"] for e in data["SurveyElements"] if e.get("PrimaryAttribute") == "QIDcontrol")
+    page["QuestionText"] = "Before the write ${e://Field/extra}"
+    report = import_qsf(data, allocation_scope="tiers")
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)
+    assert not any(plan.get("fields_after_blocks") for plan in report.assignments)

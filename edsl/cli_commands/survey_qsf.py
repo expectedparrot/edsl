@@ -185,6 +185,8 @@ def import_qsf_command(
     The companion shuffle permutes the full bank before skip rules apply.
     For shared-state draws, check data.allocations. Later steps after an
     unconditional root stop appear in data.after_end_flow_ids.
+    For nested allocations, check fields_after_blocks on the inner draw.
+    Omitted fields retain their previous value or start blank.
     Inspect data.inactive_quotas for counters proven unreachable in a fresh study.
     Other members of the same group can appear in data.completion_quotas.
     Confirm exits in data.completion_messages_to_review before publishing.
