@@ -6,6 +6,8 @@ tags: [edsl, reference]
 
 # Create a respondent link
 
+Before deployment, confirm which response emails the researcher wants, if any, and who should receive them. When email comes up, follow `ep skills show edsl-human-survey-notifications --reference SKILL.md` before promising delivery. Participant invitations do not imply owner alerts. A transcript request alone does not authorize an AI summary.
+
 ```bash
 ep auth status
 ep check

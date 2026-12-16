@@ -20,6 +20,7 @@ Run `ep skills show NAME --reference SKILL.md` for the matching task.
 | Ask a model or run a saved job | `edsl-run` |
 | Import a respondent CSV | `edsl-agent-lists` |
 | Create a human survey link | `edsl-human-survey` |
+| Email participants or receive response alerts, transcripts, or AI summaries | `edsl-human-survey-notifications` |
 | Rake respondent weights to population margins | `ep skills show edsl-results --reference SKILL.md` |
 | Audit assignments, exposure or response denominators | `edsl-results-validation` |
 | Summarize or export saved responses | `edsl-results` |

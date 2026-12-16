@@ -635,7 +635,10 @@ Output:
 
 ### `edsl humanize email-access`
 
-Report whether human surveys owned by the authenticated account may send email.
+Report whether the signed-in account can email participants or send manual or
+scheduled emails from surveys it owns. An automatic response callback can send
+alerts, transcripts, and opt-in AI summaries to the owner's current verified
+account email even when `email_allowed` is `false`.
 
 Backs onto:
 
@@ -650,7 +653,7 @@ Output:
   "status": "ok",
   "data": {
     "email_allowed": false,
-    "next_step": "Survey email is available on approved accounts only. Email info@expectedparrot.com to request access."
+    "next_step": "Participant emails and manual or scheduled sends require email features. Email info@expectedparrot.com to request access. Automatic response alerts, transcripts, and opt-in AI summaries can still go to the survey owner's verified account email."
   },
   "warnings": []
 }
@@ -906,6 +909,28 @@ The envelope is `{"edits", "next_cursor", "has_more"}`, or with `--output`, `sav
 `format`, `edit_count`, `next_cursor` and `has_more`. `--all` requires `--output`, as
 edits hold the answers the assistant wrote.
 
+### `ep humanize callbacks`
+
+Inspect existing callbacks first. To create an automatic owner transcript and
+explicitly request an AI summary, run
+
+```bash
+ep humanize callbacks list SURVEY_UUID
+ep humanize callbacks create SURVEY_UUID --name "Response transcript and summary" \
+  --type human_survey.response_submitted --owner-email-template owner_transcript --include-summary
+ep humanize callbacks get SURVEY_UUID CALLBACK_UUID
+```
+
+For a transcript alone, omit `--include-summary`. For a summary alone, replace
+the template and summary options with `--owner-summary-only`. Both options
+also work with `callbacks route-add SURVEY_UUID CALLBACK_UUID`. A custom route
+file uses `include_summary: true` and a template containing `{{ transcript_summary }}`.
+Summary options apply only to owner callbacks. Check the saved owner route's
+`config.include_summary` in the `get` result.
+
+Use `ep humanize callbacks activate`, `deactivate`, or `delete` with the survey
+and callback UUIDs to manage an existing callback.
+
 ## Deferred Command Groups
 
 These should not be part of the first implementation unless explicitly prioritized.
@@ -938,21 +963,6 @@ edsl humanize schedules delete ...
 ```
 
 Requires careful datetime/timezone UX.
-
-### `edsl humanize callbacks`
-
-Potential commands:
-
-```text
-edsl humanize callbacks list <human_survey_uuid>
-edsl humanize callbacks get <human_survey_uuid> <callback_uuid>
-edsl humanize callbacks create ...
-edsl humanize callbacks activate ...
-edsl humanize callbacks deactivate ...
-edsl humanize callbacks delete ...
-```
-
-Requires route schema UX.
 
 ### `edsl prolific`
 
