@@ -568,7 +568,13 @@ class GitPackage:
         # in the way, a signature it was told to require) it checks here too.
         # --keep, not --hard, for the same reason.
         git(self.path, "reset", "--keep", base, error_cls=self.error_cls)
-        git(self.path, "merge", "--ff-only", target, error_cls=self.error_cls)
+        try:
+            git(self.path, "merge", "--ff-only", target, error_cls=self.error_cls)
+        except self.error_cls:
+            # Refused: put the branch back, so that the package (and an accessor
+            # still holding this worktree) is as it was before the pull.
+            git(self.path, "reset", "--keep", head, error_cls=self.error_cls)
+            raise
         return True
 
     def ignore_in_parent(self) -> dict:

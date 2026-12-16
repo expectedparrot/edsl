@@ -306,6 +306,7 @@ def test_pull_keeps_working_after_each_editor_save(tmp_path, coop, git_host, mon
 
         assert code == 0, out
         assert out["data"]["operation"] == "updated"
+        assert out["data"]["git"]["commit"] == _head(repo)
         assert Survey.git.load(package_path, sync_coop=False).name == name
 
 
@@ -660,4 +661,27 @@ def test_the_recovery_fast_forwards_under_the_same_checks_as_a_pull(
     assert "signature" in out["error"]["message"].lower()
     worktree = _worktree(package_path)
     assert gitpkg.head_commit(worktree) == before
+    assert Survey.git.load(package_path, sync_coop=False).name == "first"
+
+
+def test_a_refused_recovery_leaves_a_live_object_as_it_was(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+    _ep("pull", package_path)
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "second", "2026-12-15T01:00:00+00:00")
+    survey = Survey.git.load(package_path, sync_coop=False)
+    before = survey.git.commit
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "merge.verifySignatures")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
+
+    with pytest.raises(Exception, match="(?i)signature"):
+        survey.git.pull(remote=gitpkg.REMOTE_NAME)
+
+    assert gitpkg.head_commit(survey.git.worktree_path) == before
+    monkeypatch.delenv("GIT_CONFIG_COUNT")
+    survey.git.fetch(remote=gitpkg.REMOTE_NAME)  # repacks the archive
+    assert gitpkg.head_commit(_worktree(package_path)) == before
     assert Survey.git.load(package_path, sync_coop=False).name == "first"
