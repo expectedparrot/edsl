@@ -159,7 +159,7 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
 
   A time limit applies only while the question is alone on its page. When `survey.presentation` is `"group"`, every question's `time_limit` is ignored, including a question that is the only one in its group. The countdown runs in the respondent's browser, so reloading the page starts it again.
 
-  **Supported question types:** `free_text`, `budget`, `checkbox`, `checkbox_matrix`, `checkbox_with_other`, `date`, `date_time`, `demand`, `dict`, `dropdown`, `edit`, `email`, `file_upload`, `likert_five`, `linear_scale`, `list`, `matrix`, `multiple_choice`, `multiple_choice_with_other`, `numerical`, `numerical_range`, `rank`, `top_k`, `url`, `yes_no`.
+  **Supported question types:** `free_text`, `budget`, `checkbox`, `checkbox_matrix`, `checkbox_with_other`, `date`, `date_time`, `demand`, `dict`, `dropdown`, `edit`, `email`, `file_upload`, `likert_five`, `linear_scale`, `list`, `matrix`, `multiple_choice`, `multiple_choice_with_other`, `numerical`, `numerical_range`, `rank`, `side_by_side`, `top_k`, `url`, `yes_no`.
 
   <Expandable title="properties">
     <ParamField path="duration" type="dict" required={true}>
@@ -412,7 +412,7 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
   Optional comment input shown with the question.
   Submitted comment text appears in survey results under `comment.{question_name}_comment`.
 
-  **Supported question types:** `free_text`, `budget`, `checkbox`, `checkbox_matrix`, `checkbox_with_other`, `date`, `date_time`, `demand`, `dict`, `dropdown`, `edit`, `email`, `likert_five`, `linear_scale`, `list`, `matrix`, `multiple_choice`, `multiple_choice_with_other`, `numerical`, `numerical_range`, `rank`, `top_k`, `url`, `yes_no`.
+  **Supported question types:** `free_text`, `budget`, `checkbox`, `checkbox_matrix`, `checkbox_with_other`, `date`, `date_time`, `demand`, `dict`, `dropdown`, `edit`, `email`, `likert_five`, `linear_scale`, `list`, `matrix`, `multiple_choice`, `multiple_choice_with_other`, `numerical`, `numerical_range`, `rank`, `side_by_side`, `top_k`, `url`, `yes_no`.
 
   <Expandable title="properties">
     <ParamField path="label" type="string" required={true}>
@@ -424,7 +424,7 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
 <ParamField path="submitting_indicator" type="dict" required={false}>
   Optional indicator shown after the respondent clicks **Next**, while the following question runs. Omit or set to `null` for no indicator.
 
-  **Supported question types:** `free_text`, `budget`, `checkbox`, `checkbox_matrix`, `checkbox_with_other`, `date`, `date_time`, `demand`, `dict`, `dropdown`, `edit`, `email`, `file_upload`, `likert_five`, `linear_scale`, `list`, `matrix`, `multiple_choice`, `multiple_choice_with_other`, `numerical`, `numerical_range`, `rank`, `top_k`, `url`, `yes_no`.
+  **Supported question types:** `free_text`, `budget`, `checkbox`, `checkbox_matrix`, `checkbox_with_other`, `date`, `date_time`, `demand`, `dict`, `dropdown`, `edit`, `email`, `file_upload`, `likert_five`, `linear_scale`, `list`, `matrix`, `multiple_choice`, `multiple_choice_with_other`, `numerical`, `numerical_range`, `rank`, `side_by_side`, `top_k`, `url`, `yes_no`.
 
   Note: not supported for `compute`, `detect_ai`, `image_generation` or `random` (all run in the background and auto-advance, so none is ever the question a respondent submits), or for `interview`.
 
@@ -441,7 +441,7 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
 <ParamField path="javascript" type="dict" required={false}>
   Optional JavaScript that runs on the respondent's page for this question. Omit or set to `null` to run no script. See [Custom JavaScript](/en/latest/custom_javascript) for how to write a hook, what a script may do, and how to retrieve the events it logs.
 
-  **Supported question types:** `free_text`, `budget`, `checkbox`, `checkbox_matrix`, `checkbox_with_other`, `date`, `date_time`, `demand`, `dict`, `distribution`, `dropdown`, `edit`, `email`, `file_upload`, `interview`, `likert_five`, `linear_scale`, `list`, `matrix`, `multiple_choice`, `multiple_choice_with_other`, `numerical`, `numerical_range`, `rank`, `top_k`, `url`, `yes_no`, `survey_message`.
+  **Supported question types:** `free_text`, `budget`, `checkbox`, `checkbox_matrix`, `checkbox_with_other`, `date`, `date_time`, `demand`, `dict`, `distribution`, `dropdown`, `edit`, `email`, `file_upload`, `interview`, `likert_five`, `linear_scale`, `list`, `matrix`, `multiple_choice`, `multiple_choice_with_other`, `numerical`, `numerical_range`, `rank`, `side_by_side`, `top_k`, `url`, `yes_no`, `survey_message`.
 
   Note: not supported for `compute`, `detect_ai`, `image_generation` or `random`. All four run in the background and are dropped from the page, so there is no rendered question for a script to attach to.
 
@@ -467,6 +467,8 @@ These question types look or behave in Humanize in ways their EDSL definition do
 **`QuestionDropdown`** is a searchable combo box: respondents enter terms, choose from up to `top_k` ranked matches (5 by default), and the choice fills the input. Respondents must choose a listed option, and the answer is that option's text.
 
 **`QuestionCheckboxMatrix`** is a table with a row for each of `question_items` and a column for each of `question_options`, where respondents can check any number of boxes in each row. Each row must have between `min_selections` and `max_selections` boxes checked. The answer has every row, each with a list of the options checked in it, such as `{"Monday": ["Exercise", "Cooking"], "Tuesday": []}`. If the question is `optional`, rows can be left blank, but a row with any boxes checked must still be within the bounds; if every row is left blank, the question has no answer.
+
+**`QuestionSideBySide`** is a table with a row for each of `question_items`, where each column in `question_columns` has its own kind of input. Respondents must fill in every row of a column marked `required`, and can leave the others blank. The answer has every row and every cell, including blank ones: a blank checkbox cell is an empty list, and a blank radio or dropdown cell, or a blank field in a text or number cell, is `None`. For example, `{"Cycling": {"frequency": "Weekly", "reasons": [], "outing": {"km": None, "minutes": None}}}`. Answers from AI models can leave blank cells out instead, so allow for both when you combine them. Use `required` instead of `optional`, which this type doesn't take.
 
 **`QuestionURL`** is a one-line text box. Respondents can leave off the scheme: `example.com` is accepted and recorded as `https://example.com`, so the answer is always an absolute URL, as EDSL requires.
 
