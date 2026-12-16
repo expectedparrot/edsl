@@ -552,3 +552,70 @@ def test_ambiguous_boundary_choices_stay_in_review(case):
     report = import_qsf(data)
     assert any(d.feature == "Randomization" for d in report.diagnostics)
     assert not report.survey.options_to_pin
+
+
+@pytest.mark.parametrize("selector", ["SAVR", "MAVR"])
+@pytest.mark.parametrize("several", [False, True])
+def test_full_shuffle_moves_write_ins_with_their_options(selector, several):
+    data = authored(selector, write_in=True)
+    shuffle(data)
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Randomization"] = {"Type": "All", "Advanced": None, "TotalRandSubset": ""}
+    if several:
+        raw["Choices"]["2"].update(TextEntry="true", TextEntryForceResponse="true")
+    report = import_qsf(data)
+    assert not any(d.feature in ("Randomization", "Randomizer") for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert survey.questions_to_randomize == ["answer"]
+    assert not survey.options_to_pin
+    q = survey["answer"]
+    orders = set()
+    for i in range(30):
+        drawn = q.draw(random_seed=i)
+        assert sorted(drawn.question_options) == sorted(q.question_options)
+        assert drawn.other_option_text == q.other_option_text
+        if several:
+            assert drawn.write_in_options == {"Other": "optional", "Green": "required"}
+        elif selector == "MAVR":
+            assert drawn.inline_other == "optional"
+        orders.add(drawn.question_options.index("Other"))
+    assert len(orders) == len(q.question_options)
+    assert len({tuple(survey.draw_question_plan(order_seed=i)["order"]) for i in range(16)}) == 2
+
+
+@pytest.mark.parametrize("case", ["incomplete", "conditional", "numeric", "subset", "group"])
+def test_incomplete_write_in_shuffle_stays_under_review(case):
+    data = authored(write_in=True)
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Randomization"] = {"Type": "All"}
+    if case == "incomplete":
+        raw["ChoiceOrder"].pop()
+    elif case == "conditional":
+        raw["Choices"]["4"]["DisplayLogic"] = {"Type": "Unknown"}
+    elif case == "numeric":
+        raw["Choices"]["4"]["TextEntryValidation"] = "ValidNumber"
+    elif case == "subset":
+        raw["Randomization"]["TotalRandSubset"] = 2
+    else:
+        raw["ChoiceGroups"] = {"cg_1": ["3", "4"]}
+    report = import_qsf(data)
+    assert any(d.feature == "Randomization" for d in report.diagnostics)
+    assert not report.survey.questions_to_randomize
+
+
+@pytest.mark.parametrize("full", [True, False])
+def test_cli_identifies_movable_and_pinned_write_ins(tmp_path, full):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    data = authored(write_in=True)
+    if full:
+        data["SurveyElements"][0]["Payload"]["Randomization"] = {"Type": "All"}
+    path = tmp_path / "write.qsf"
+    path.write_text(json.dumps(data))
+    run = CliRunner().invoke(app, ["surveys", "import-qsf", str(path), "--output", str(tmp_path / "write.ep")])
+    assert run.exit_code == 0, run.output
+    assert json.loads(run.output)["data"]["shuffled_write_ins"] == {
+        "answer": {"fields": {"Other": "optional"}, "pinned": [] if full else ["Other"]}
+    }

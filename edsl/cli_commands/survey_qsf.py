@@ -148,6 +148,7 @@ def import_qsf_command(
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
     Verify data.recovered_form_references against the listed prompts and choices.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
+    Inspect data.shuffled_write_ins for text box labels on shuffled questions.
     For deleted and added choices, compare retired_ids and remaining_pool_ids
     with the source. A single surviving choice cannot change position.
     For formatted matrix anchors, compare the raw allocation values with
@@ -604,6 +605,20 @@ def import_qsf_command(
         ]
         if spacers:
             summary[prefix + "spacers"] = spacers
+        shuffled_write_ins = {}
+        for name in bank.survey.questions_to_randomize or ():
+            item = bank.survey[name]
+            if item.question_type not in ("multiple_choice_with_other", "checkbox_with_other"):
+                continue
+            modes = item.write_in_options or {
+                item.other_option_text: getattr(item, "inline_other", None) or "optional"
+            }
+            shuffled_write_ins[name] = {
+                "fields": modes,
+                "pinned": [label for label in (bank.survey.options_to_pin or {}).get(name, []) if label in modes],
+            }
+        if shuffled_write_ins:
+            summary[prefix + "shuffled_write_ins"] = shuffled_write_ins
         for key, attr in (("ranked_write_ins", "write_in_options"), ("initial_groups", "initial_groups")):
             values = {
                 name: getattr(bank.survey[name], attr) for name in bank.group_ranks

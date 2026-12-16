@@ -696,7 +696,7 @@ def choice_slot_order(q, raw):
         or raw.get("Selector") == "NPS"
         or q.type not in ("single_choice", "multi_choice")
         or not isinstance(policy, dict)
-        or policy.get("Type") != "Advanced"
+        or policy.get("Type") not in ("Advanced", "All")
         or any("{{" in str(c.text) for c in q.choices)
         or (q.type != "single_choice" and any("${" in str(c.text) for c in q.choices))
     ):
@@ -705,6 +705,18 @@ def choice_slot_order(q, raw):
     if not isinstance(variants, dict) or not all(isinstance(v, dict) for v in variants.values()):
         return q, None
     entries = [v for v in variants.values() if flagged(v.get("TextEntry"))]
+    if policy.get("Type") == "All":
+        # Plain static options already go through simple_choice_draw.
+        # A write-in must travel with its own stable, visible option.
+        ids = [c.id for c in q.choices]
+        if (
+            not entries or not simple_order(policy, "All")
+            or raw.get("ChoiceGroups") or raw.get("ChoiceRandomization")
+            or not isinstance(raw.get("ChoiceOrder"), list)
+            or ids != list(map(str, raw["ChoiceOrder"])) or set(ids) != set(variants)
+            or any("${" in str(c.text) for c in q.choices)
+        ):
+            return q, None
     if any(e.get("TextEntryValidation") not in (None, "", "None") for e in entries):
         return q, None
     layout = static_row_layout(q, raw, allow_write_in=True)

@@ -322,3 +322,31 @@ def test_multiple_click_slots_keep_required_count_and_ignore_inactive_regions(
         else:
             with pytest.raises(ValidationError):
                 question.response_model(answer=points)
+
+
+@pytest.mark.parametrize("policy", ["All", "None"])
+def test_uniform_coordinate_slots_preserve_click_order(policy):
+    data, raw = instrument()
+    raw.update(Clicks=2, Randomization={"Type": policy, "Advanced": None, "TotalRandSubset": ""})
+    raw["Choices"]["2"] = {"Display": "X,Y"}
+    report = import_qsf(data, graphics={"IM_map": QuestionImageClick.example().stimulus_file()})
+    assert not any(d.feature == "Randomization" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    name, = next(r["edsl_names"] for r in report.questions if r["qid"] == "QID4")
+    assert name not in (survey.questions_to_randomize or [])
+    assert survey[name].max_clicks == 2
+    assert survey[name].region_hits([{"x": 35, "y": 41}, {"x": 1, "y": 2}]) == [True]
+
+
+@pytest.mark.parametrize("case", ["subset", "order", "named"])
+def test_unknown_coordinate_slot_order_stays_under_review(case):
+    data, raw = instrument()
+    raw["Randomization"] = {"Type": "All"}
+    if case == "subset":
+        raw["Randomization"]["TotalRandSubset"] = 1
+    elif case == "order":
+        raw["ChoiceOrder"] = ["1"]
+    else:
+        raw["Choices"]["1"]["Display"] = "First"
+    report = import_qsf(data, graphics={"IM_map": QuestionImageClick.example().stimulus_file()})
+    assert any(d.feature == "Randomization" for d in report.diagnostics)

@@ -202,6 +202,15 @@ check that a leading zero survives. The source must be a single field
 and the target must be an unambiguous forward destination. Confirm the
 destination after reopening the saved survey with `next_question`.
 
+For a full shuffle with a write-in choice, include its label in the
+option list and add the question to `questions_to_randomize`. Use
+`options_to_pin` only if the label should stay in one position. After
+`ep surveys import-qsf`, inspect `data.shuffled_write_ins` for the
+labels, text requirements and pins. Check `data.archived_shuffled_write_ins`
+separately for archived questions. Reopen the survey and try several
+seeds. Confirm the text box follows its label and the submitted text
+still belongs to the original choice.
+
 For a shuffled multiple-choice question, compare the saved pool and fixed positions with the live IDs in `Choices` and `ChoiceOrder`. Check `NextChoiceId` before treating an extra number as retired. A missing live ID, duplicate or ambiguous gap still needs review. Draw several seeds with the saved `options_to_pin` and verify that each live option occurs once. Test a required write-in by submitting another choice, its bare label, whitespace and a filled answer. Only the bare label and whitespace should fail. For example, `write_in_options={"Other": "required"}` accepts `Other: Bicycle`.
 
 For [a field shuffled alongside pages](shuffled-page-fields.md), inspect `data.shuffled_literal_writes` and check the blank value if an outer branch skips the shuffle. For several balanced samples under one `parent_flow_id` in `data.allocations`, run `ep skills show edsl-shared-state --reference references/independent-samples.md`. Confirm every allocator runs once, each state ID is distinct and each flag controls the right questions.

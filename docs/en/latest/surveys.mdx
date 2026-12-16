@@ -348,6 +348,15 @@ with fixed answer keys `["A", "B"]` on a multiple-choice or checkbox question.
 Attach both images as scenario files. Branch on the key and keep each
 caption with its picture. See [sampling picture options](/en/latest/guides/survey_randomization#sample-picture-options).
 
+For a full shuffle with a write-in choice, include its label in the
+option list and add the question to `questions_to_randomize`. Use
+`options_to_pin` only if the label should stay in one position. After
+`ep surveys import-qsf`, inspect `data.shuffled_write_ins` for the
+labels, text requirements and pins. Check `data.archived_shuffled_write_ins`
+separately for archived questions. Reopen the survey and try several
+seeds. Confirm the text box follows its label and the submitted text
+still belongs to the original choice.
+
 A full option shuffle preserves which choices appear. A later choice
 visibility test follows the question's display rule even if the respondent
 left it blank. An option sample requires separate evidence of which

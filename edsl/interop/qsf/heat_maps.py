@@ -134,6 +134,17 @@ def _region_groups(validation, qid, count):
     return [[i] for i in indices] if join == "And" else [indices]
 
 
+def uniform_click_slots(raw):
+    """Identical coordinate placeholders have no respondent-visible order."""
+    clicks = raw.get("Clicks")
+    slots = raw.get("Choices")
+    return (
+        type(clicks) is int and clicks > 0 and isinstance(slots, dict)
+        and len(slots) == clicks
+        and all(slots.get(str(i)) == {"Display": "X,Y"} for i in range(1, clicks + 1))
+    )
+
+
 def heat_map(q, raw, name, graphics, css, prompts):
     if raw.get("Selector") != "Image" or raw.get("QuestionJS"):
         raise ValueError("Custom Heat Map interaction requires review")
@@ -167,14 +178,7 @@ def heat_map(q, raw, name, graphics, css, prompts):
     if not graphic_id or image is None:
         raise ValueError(f"Provide the raster for GraphicID {graphic_id!r} in graphics")
     clicks = raw["Clicks"]
-    if (
-        type(clicks) is not int
-        or clicks < 1
-        or len(raw["Choices"]) != clicks
-        or not isinstance(raw["Choices"], dict)
-        or any(c != {"Display": "X,Y"} for c in raw["Choices"].values())
-        or set(raw["Choices"]) != {str(i) for i in range(1, clicks + 1)}
-    ):
+    if not uniform_click_slots(raw):
         raise ValueError("Heat Map click slots disagree with the source choices")
     forced = validation.get("ForceResponse", "OFF")
     if forced not in ("ON", "OFF"):

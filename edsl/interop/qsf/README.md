@@ -664,6 +664,15 @@ For a static form selected by a draw, a field's visibility follows the
 selected form. Leaving the field blank does not change whether it appeared.
 The importer checks the original field ID against the expanded inputs.
 
+For a full shuffle with a write-in choice, include its label in the
+option list and add the question to `questions_to_randomize`. Use
+`options_to_pin` only if the label should stay in one position. After
+`ep surveys import-qsf`, inspect `data.shuffled_write_ins` for the
+labels, text requirements and pins. Check `data.archived_shuffled_write_ins`
+separately for archived questions. Reopen the survey and try several
+seeds. Confirm the text box follows its label and the submitted text
+still belongs to the original choice.
+
 When a single-choice or checkbox question has several text boxes, `write_in_options`
 maps each fixed option label to `"optional"` or `"required"`. For example,
 choosing “City” and typing “Lima” yields `"City: Lima"`. An optional text
@@ -1978,6 +1987,11 @@ A fire-and-forget service with an explicit empty response map has no field
 outputs. Importing its surrounding survey never calls the service.
 
 Suppose only eligible participants draw a version from 1 through 2.
+On an image Heat Map the repeated `X,Y` slots hold successive clicks.
+A simple All or None order on identical slots leaves the picture, regions
+and click sequence unchanged. The importer keeps subset instructions,
+named slots and custom orders under review.
+
 A Heat Map can require all configured clicks or a hit in any or every
 listed region. The importer maps a single `ClickedIn` clause with a
 consistent And or Or join. In validation, a reference to a missing region

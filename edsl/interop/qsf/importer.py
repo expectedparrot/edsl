@@ -50,7 +50,7 @@ from .matrix_entries import (
 )
 from .display_graphics import attach_picture_form, graphic_message, graphic_prompt, picture_form, reading_passage
 from .treatment_prompts import label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
-from .heat_maps import heat_map, region_index, surplus_region_tests
+from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
 from .hot_spots import hot_spot
 from .loops import LOOP_PROMPTS, compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
 from .logic import (
@@ -10891,6 +10891,15 @@ class _Compiler:
                 or pinned_choices is not None
                 or sample_size
                 or shuffles_all_choices(raw)
+                or (
+                    raw.get("QuestionType") == "HeatMap" and raw.get("Selector") == "Image"
+                    and uniform_click_slots(raw)
+                    and not any(raw.get(k) for k in (
+                        "ChoiceOrder", "ChoiceRandomization", "AnswerRandomization", "DynamicChoices",
+                        "ChoiceDataExportTags", "RecodeValues",
+                    ))
+                    and any(simple_order(raw.get(key), kind) for kind in ("All", "None"))
+                )
                 or (raw.get("QuestionType") == "PGR" and any(
                     simple_order(raw.get(key), k) for k in ("All", "None")
                 ))
