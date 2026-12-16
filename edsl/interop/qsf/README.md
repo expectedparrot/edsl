@@ -272,10 +272,13 @@ the automatic action can never match and no branch or question observes
 its status. Recheck the source before restoring any block or importing
 prior counts. Inspect `data.completion_quotas` for the remaining counters.
 
-A numeric end-of-block jump at the end of a submitted page can follow
-the quota checks for that page. Look for `after_check` on the skip.
-For example, an age screen can skip later demographics while the region
-submitted alongside age still counts. Test a full region and an open one.
+A single choice or numeric jump from the last question on a submitted
+page to the end of the block can run after that page's quota checks.
+Look for `after_check` in `data.deferred_jumps`. For example, a region
+answer can skip the next page while a demographic answer submitted
+alongside it still triggers a quota. A full counter ends the survey
+before the jump. An open counter lets the jump proceed. The importer
+checks that no skipped page could have an applicable quota.
 
 When an advanced exit enables the override without naming a termination
 mode, EDSL withholds the survey-wide library text at that exit. Confirm
@@ -434,7 +437,14 @@ Inspect `checks[].after`, `exit_question`, `exit_records` and the normal
 completion `question`. Restore library messages through `completion_messages`.
 A submitted page can also trigger a supported `Displayed` condition.
 Different settings require separate checkpoints or mutually exclusive
-options on a single-choice question. Keep disjunctions on a single page.
+options on a single-choice question.
+
+For an uncounted automatic stop, an OR of selections and numerical
+entry comparisons can span fixed pages. Each page checks the same
+counter only if it supplies the first match. A numeric comparison
+requires a submitted answer, including when zero is allowed. Skipping
+a later page cannot satisfy a required comparison on that page.
+Inspect each entry in `checks` for its own `after` and `exit_question`.
 
 A lone `NotEmpty` test on a scalar text field in a full block shuffle can
 move with its page. Inspect `moving_check.order`, `block` and `steps`.

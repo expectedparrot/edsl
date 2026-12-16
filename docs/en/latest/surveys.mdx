@@ -1266,10 +1266,12 @@ duration check before counting it. Rehearse both sides of the time limit
 and a blank region with
 `ep skills show edsl-shared-state --reference references/recipient-quotas.md`.
 
-When either of two submitted choices qualifies a visitor, check at the
-first match and record once on completion. A full quota stops the visitor
-on the matching page. A later question skipped by a jump cannot supply
-a selection. Run
+A visitor may qualify by choosing an option on one page or entering
+a number below a threshold on another. Check the quota on the first
+matching page and count the visitor once on completion. If the same
+answer triggers a block exit, check the quota before following the
+jump. A full quota can end the interview there. When both conditions
+are required, a skipped numeric field cannot supply the second match. Run
 `ep skills show edsl-shared-state --reference references/multi-page-quotas.md`
 to rehearse both matches, either match alone and neither match.
 

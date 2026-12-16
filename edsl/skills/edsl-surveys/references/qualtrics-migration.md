@@ -1213,6 +1213,14 @@ speed screen at exactly the limit counts. The import receipt gives the
 attempt clock in `data.elapsed_seconds_field`. Inspect `review_redirect`
 on quota plans before configuring panel destinations.
 
+For a quota and a jump on the same submitted page, compare
+`data.deferred_jumps[].after_check` with the order of the hidden
+checks and stops. A full automatic quota must stop the respondent
+before the jump. Rehearse a choice on page one and a numerical
+threshold on page two with the first page matched, unmatched and
+skipping the second page. Run
+`ep skills show edsl-shared-state --reference references/multi-page-quotas.md`.
+
 For automatic quota exits, check `EndCurrentSurvey` even when Survey Flow has no explicit branch. Supply `--allocation-scope`, inspect `data.completion_quotas` and run `ep skills show edsl-shared-state --reference references/completion-quotas.md`. Verify the correct last submitted page, the full-counter stop and whether over-quota completions should increment the count.
 
 - When a prompt reuses a [name from the same visit](visit-pipes.md), check for a page break and test each order with distinct names. For a required two-option question whose selected and unselected labels appear in later choices, try both answers and verify the labels swap while their price suffixes stay put.

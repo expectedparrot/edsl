@@ -63,8 +63,15 @@ assert neither["detail"] == "Fine" and not neither.get("receipt")
 Run `ep surveys show travel.ep` to inspect the saved survey. When importing
 a QSF, inspect `data.completion_quotas[].checks` and use the exit marker
 for the page that matched. A jump in `data.deferred_jumps` runs after
-the quota check for another question on that page. Rehearse the case
-where both the quota and the jump would end the page.
+the applicable quota checks on that page, even when the same choice
+triggers both. Test with the counter open and full.
+
+For a design where an early choice or a later numerical answer qualifies,
+use the same state handle for both checks. Guard the later check with
+a submitted value and no earlier match. Test zero, a value at the
+threshold and an unanswered page. Put any block jump after the stopping
+rule and count each respondent at most once. When the design requires
+both answers, wait for both before checking the counter.
 
 If the same scalar question appears on separate branches, use one
 counter and a distinct check per visit. Guard each check with the route

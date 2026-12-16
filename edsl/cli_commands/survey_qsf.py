@@ -200,6 +200,8 @@ def import_qsf_command(
     Omitted fields retain their previous value or start blank.
     Inspect data.inactive_quotas for counters proven unreachable in a fresh study.
     Other members of the same group can appear in data.completion_quotas.
+    For a block jump after a quota check, inspect data.deferred_jumps.
+    Compare after_check with each matching page's exit_question before fielding.
     A question quota reads before_qid at page entry. Check hidden_qid
     against counted_qid because a different question may drive the count.
     Confirm exits in data.completion_messages_to_review before publishing.

@@ -411,7 +411,7 @@ class DirectQuotaPlan(QuotaPlan):
             return point[1], point[2]
 
     def _choice_points(self, compiler, data, pages):
-        """Split an OR of stationary choice tests at the actual submit boundaries.
+        """Split an OR of stationary choice and number tests at the actual submit boundaries.
 
         A new page can establish the first match. Retain an earlier match
         even if the later page is skipped. Never distribute an AND.
@@ -423,14 +423,22 @@ class DirectQuotaPlan(QuotaPlan):
             if (
                 term.get("LogicType") != "Question"
                 or not isinstance(qid, str) or qid not in pages
-                or term.get("Operator") not in ("Selected", "NotSelected")
                 or qid not in compiler.earlier_answers
             ):
                 return None
             answer = compiler.earlier_answers[qid]
-            if term["Operator"] == "NotSelected" and answer[1][0].question_type != "matrix":
+            op = term.get("Operator")
+            if len(answer[1]) != 1:
                 return None
-            expr = compiler.answer_test(term, answer, allow_missing=True)
+            item = answer[1][0]
+            if op in ("GreaterThan", "GreaterThanOrEqual", "LessThan", "LessThanOrEqual", "EqualTo"):
+                if item.question_type != "numerical":
+                    return None
+                expr = compiler.entry_condition(term, answer, flow_branch=True)
+            elif op == "Selected" or (op == "NotSelected" and item.question_type == "matrix"):
+                expr = compiler.answer_test(term, answer, allow_missing=True)
+            else:
+                return None
             if not expr:
                 return None
             groups[pages[qid]].append((term, expr))
@@ -695,40 +703,57 @@ class DirectQuotaPlan(QuotaPlan):
         )
 
     def _skipped_selections(self, stage, rows, positions, start, end):
-        """A positive selection on a later, bypassed page cannot match."""
+        """Positive selections and numeric comparisons need a submitted value."""
 
         def skipped(term):
             qid = term.get("QuestionID")
             if (
                 term.get("LogicType") == "Question"
-                and term.get("Operator") == "Selected"
                 and qid in rows
                 and len(rows[qid][1]) == 1
+                and (
+                    term.get("Operator") == "Selected"
+                    or (
+                        rows[qid][1][0].question_type == "numerical"
+                        and term.get("ChoiceLocator") == f"q://{qid}/ChoiceTextEntryValue"
+                        and term.get("Operator") in (
+                            "GreaterThan", "GreaterThanOrEqual", "LessThan", "LessThanOrEqual", "EqualTo"
+                        )
+                    )
+                )
                 and start <= positions[rows[qid][1][0].question_name] < end
             ):
                 return True
-            return None
+            return False
 
         for key in stage:
             if (key, end) in self.choice_stages:
                 if not all(skipped(term) for term in self.choice_stages[key, end]):
                     return False
             elif not boolean_expression(
-                self.definitions[key]["Logic"], skipped, lambda op, terms: all(terms)
+                self.definitions[key]["Logic"], skipped,
+                lambda op, terms: any(terms) if op == "and" else all(terms),
             ):
                 return False
         return True
 
-    def _defer_numeric_jump(self, compiler, element, rule, pair, stage):
-        """An applicable check on this page must run before a numeric block exit."""
+    def _defer_page_jump(self, compiler, element, rule, pair, stage):
+        """Run applicable checks before leaving this page for the next block."""
         qid = element.question_id
-        if (
-            len(pair[1]) != 1 or pair[1][0].question_type != "numerical"
-            or rule.get("Condition") not in (
+        if len(pair[1]) != 1:
+            return False
+        item = pair[1][0]
+        if item.question_type == "numerical":
+            if rule.get("Condition") not in (
                 "LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual"
-            )
-            or self._disjoint_numeric_skip(stage, qid, rule)
-        ):
+            ) or self._disjoint_numeric_skip(stage, qid, rule):
+                return False
+        elif item.question_type == "multiple_choice":
+            if rule.get("Condition") not in ("Selected", "NotSelected") or self._disjoint_skip(
+                stage, element, rule, item
+            ):
+                return False
+        else:
             return False
         try:
             skip_predicate(rule, *pair, raw=compiler.raw[qid], allow_missing=True)
@@ -808,7 +833,7 @@ class DirectQuotaPlan(QuotaPlan):
                                             for t in self.choice_stages[key, page_end])
                                     for key in checkpoints[page_end]
                                 )
-                                or self._defer_numeric_jump(
+                                or self._defer_page_jump(
                                     compiler, element, rule, pair, checkpoints[page_end]
                                 )
                             )

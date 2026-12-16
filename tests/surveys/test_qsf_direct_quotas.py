@@ -725,3 +725,73 @@ def test_numeric_block_exit_runs_other_qualifying_answers_first():
         assert bool(answers.get("end")) == (rid != "c")
         assert bool(answers.get(plan["exit_question"])) == (rid == "c")
         assert bool(answers.get(plan["question"])) == (rid == "b")
+
+
+def page_exit_survey(join="Or", *, condition="Selected", choice=1):
+    data = automatic(1, CountQuotas="No")
+    elements = data["SurveyElements"]
+    blocks = next(e["Payload"] for e in elements if e["Element"] == "BL")
+    age = elements[1]["Payload"]
+    age.update(DataExportTag="age", Validation={"Settings": {
+        "Type": "ContentType", "ContentType": "ValidNumber", "ForceResponse": "ON",
+        "ValidNumber": {"Min": "0", "Max": "110"},
+    }})
+    screen = blocks[0]["BlockElements"]
+    screen[0]["SkipLogic"] = [dict(
+        SkipLogicID=1, Condition=condition, SkipToDestination="ENDOFBLOCK",
+        ChoiceLocator=f"q://QIDgender/SelectableChoice/{choice}",
+    )]
+    screen.extend([dict(Type="Page Break"), dict(Type="Question", QuestionID="QIDcontrol")])
+    elements[-1]["Payload"]["Logic"]["0"]["1"] = dict(
+        Type="Expression", LogicType="Question", QuestionID="QIDcontrol",
+        ChoiceLocator="q://QIDcontrol/ChoiceTextEntryValue", Operator="LessThanOrEqual",
+        RightOperand="17", Conjuction=join,
+    )
+    return data
+
+
+@pytest.mark.parametrize("condition, choice", [("Selected", 1), ("NotSelected", 2)])
+def test_check_first_matching_page_before_skipping_unanswered_age(condition, choice):
+    data = page_exit_survey(condition=condition, choice=choice)
+    report = import_qsf(data, allocation_scope="two_screens")
+    plan, = report.quotas
+    first, second = plan["checks"]
+    assert (first["after"], second["after"]) == ("gender", "age")
+    jump, = report.skips
+    assert jump["status"] == "compiled" and jump["after_check"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    first_stop = first["exit_question"]
+    second_stop = second["exit_question"]
+    index = survey.question_names.index
+    assert index(first_stop) < index(jump["after_check"]) < index("age") < index(second_stop)
+    for rid, gender, age, expected in [
+        ("open", "Woman", 25, "counted"), ("full", "Woman", 25, first_stop),
+        ("later", "Man", 17, second_stop), ("other", "Man", 18, None),
+    ]:
+        answer = run(survey, [(rid, gender, age)])[0].answer
+        assert (answer.get("age") is not None) == (gender == "Man")
+        assert (answer.get(plan["question"]) == "counted") == (expected == "counted")
+        for stop in (first_stop, second_stop):
+            assert (answer.get(stop) == "QuotaMet") == (expected == stop)
+        assert (answer.get("end") == "ok") == (expected in ("counted", None))
+
+
+def test_two_page_and_never_stops_on_the_first_term():
+    report = import_qsf(page_exit_survey("And"), allocation_scope="two_required")
+    plan, = report.quotas
+    check, = plan["checks"]
+    assert check["after"] == "age"
+    answer = run(report.survey, [("skipped", "Woman", 16)])[0].answer
+    assert answer["end"] == "ok" and not answer.get("age") and not answer.get(plan["question"])
+
+
+@pytest.mark.parametrize("change", [
+    {"RightOperand": "${e://Field/limit}"}, {"QuestionIDFromLocator": "QIDgender"},
+    {"Operator": "NotEmpty"}, {"ChoiceLocator": "q://QIDgender/ChoiceTextEntryValue"},
+])
+def test_unresolved_numeric_alternative_does_not_install_partial_state(change):
+    data = page_exit_survey()
+    data["SurveyElements"][-1]["Payload"]["Logic"]["0"]["1"].update(change)
+    report = import_qsf(data, allocation_scope="bad_age")
+    assert any(d.feature == "Quota" for d in report.diagnostics)
+    assert not report.survey._state_before_writes
