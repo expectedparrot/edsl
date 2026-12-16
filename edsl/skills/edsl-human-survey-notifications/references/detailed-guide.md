@@ -4,18 +4,69 @@ To email respondents, deploy the survey via `.humanize()` with an `AgentList` at
 
 `HumanSurveyNotificationHandler` manages the full email notification lifecycle for a human survey: triggered sends, scheduled campaigns, completion callbacks, and delivery monitoring.
 
-## Check access first
+## Check the recipient first
 
-Survey email, including owner alerts, is available on approved accounts only. Check
-before setting up a send, schedule, or email callback:
+Automatic response callbacks can send alerts, transcripts, and separately requested
+AI summaries to the survey owner's current verified account email without email
+features enabled. Use the owner route. Never substitute another address.
+Webhooks also need no email approval.
+
+Before promising or configuring participant emails (including respondent transcripts),
+manual sends, or scheduled emails, check whether the survey owner has email features
+enabled. This command reports the signed-in account's access.
 
 ```bash
 ep humanize email-access
 ```
 
-If `email_allowed` is `false`, tell the researcher to email info@expectedparrot.com to
-request access, and don't plan the survey around email until it is approved. Callbacks
-that only call webhooks don't need approval.
+If the owner's `email_allowed` is `false`, pause those sends and ask the owner to
+email info@expectedparrot.com to request access. Configure any requested owner
+response callback separately.
+
+## Owner response emails
+
+Use `ep humanize callbacks list SURVEY_UUID` and inspect matching callbacks with
+`ep humanize callbacks get SURVEY_UUID CALLBACK_UUID`. Avoid duplicate alerts or
+billable summaries. A transcript or summary already serves as a response alert.
+
+Check `ep humanize callbacks create --help` and confirm the service supports
+`include_summary` before configuring AI summaries. If support is uncertain,
+explain the limitation and get agreement before substituting a transcript or
+alert. For a transcript with an explicitly requested AI summary, run
+
+```bash
+ep humanize callbacks create SURVEY_UUID --name "Response transcript and summary" \
+  --type human_survey.response_submitted --owner-email-template owner_transcript --include-summary
+```
+
+Omit `--include-summary` for a transcript alone. For a summary alone, replace
+both template and summary options with `--owner-summary-only`. Use the same
+options with `ep humanize callbacks route-add SURVEY_UUID CALLBACK_UUID` to add
+a destination to an existing callback. Only one summary route is allowed per callback.
+
+For a custom summary-only email, use `--routes routes.json` on create, or
+`--route route.json` on route-add, with this object. Use a client that preserves
+the boolean. A template placeholder alone cannot opt anyone in.
+
+```json
+{
+  "channel": "email",
+  "subtype": "owner",
+  "include_summary": true,
+  "delivery_template": {"source": "inline", "html": "<p>{{ transcript_summary }}</p>"}
+}
+```
+
+Save the callback UUID and run `callbacks get` again. Check `data.is_active`,
+the matching owner route in `data.routes`, its template and `config.include_summary`.
+Older clients or servers may drop the field. If it is absent or false, do not
+report AI summaries as enabled. Never use summary options for respondent emails.
+
+EP checks every 30 seconds for up to five minutes. If the summary is pending,
+the first email contains the requested transcript and a processing notice, or
+just the notice for a summary-only request. A separate email follows when the
+same job finishes. Failed or cancelled jobs produce an unavailable notice.
+Do not start a second job or promise a completion time.
 
 ## CLI workflows
 
@@ -222,6 +273,11 @@ For a conditional owner alert, run `ep humanize callbacks create SURVEY_UUID --n
 
 - `"respondent"` (default) — emails each respondent a copy of their own answers.
 - `"owner"` — emails the survey owner a copy of the answers. Fires for all submissions, including anonymous ones.
+
+Confirm whether the owner wants an AI summary in addition to the transcript.
+Only pass `include_summary=True` with `recipient="owner"` after explicit consent.
+Summaries use the owner's normal EDSL key and billing settings. A transcript
+alone leaves `include_summary=False`.
 
 ```python
 # Email the respondent their own transcript

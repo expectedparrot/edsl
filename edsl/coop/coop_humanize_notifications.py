@@ -14,7 +14,7 @@ CallbackType = Literal[
     "human_survey.answer_matched",
 ]
 
-from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, TypeAdapter, model_validator
 
 if TYPE_CHECKING:
     from ..dataset import Dataset
@@ -177,6 +177,13 @@ class RespondentEmailRouteConfig(BaseModel):
     respondent_filter: Optional[HumanizeRespondentFilter] = None
     subject: Optional[str] = Field(default=None, min_length=1, max_length=200)
 
+    @model_validator(mode="before")
+    @classmethod
+    def reject_summary(cls, data):
+        if isinstance(data, dict) and "include_summary" in data:
+            raise ValueError("AI summaries are only supported for owner emails")
+        return data
+
 
 class OwnerEmailRouteConfig(BaseModel):
     """Email sent to the survey owner."""
@@ -185,6 +192,15 @@ class OwnerEmailRouteConfig(BaseModel):
     subtype: Literal["owner"] = "owner"
     delivery_template: DeliveryTemplateInput
     subject: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    include_summary: bool = Field(
+        default=False,
+        strict=True,
+        description=(
+            "Opt into an AI summary on an owner callback route using the survey "
+            "owner's normal EDSL key settings. Requires a summary-capable server "
+            "and a template containing transcript_summary."
+        ),
+    )
 
 
 def _route_discriminator(v: "dict | object") -> str:
@@ -751,6 +767,7 @@ class HumanSurveyNotificationHandler:
         max_fires: Optional[int] = None,
         *,
         recipient: Literal["respondent", "owner"] = "respondent",
+        include_summary: bool = False,
     ) -> dict:
         """Create a callback that emails a transcript after each response submission.
 
@@ -760,13 +777,22 @@ class HumanSurveyNotificationHandler:
         submission (including anonymous); fires on
         ``human_survey.response_submitted``.
 
+        ``include_summary=True`` separately opts into AI generation for owner
+        emails using the owner's normal EDSL key settings. It defaults to False,
+        requires a summary-capable server, and cannot be used for respondent emails.
+
         Returns:
             dict: ``{"callback_uuid", "name", "callback_type", "event_config",
             "is_active", "fired_count", "max_fires", "routes": [...]}``
         """
+        if not isinstance(include_summary, bool):
+            raise ValueError("include_summary must be a boolean")
+        if include_summary and recipient != "owner":
+            raise ValueError("AI summaries are only supported for owner emails")
         if recipient == "owner":
             route: RouteConfig = OwnerEmailRouteConfig(
                 delivery_template=ExpectedParrotTemplate(name="owner_transcript"),
+                include_summary=include_summary,
             )
             callback_type: CallbackType = "human_survey.response_submitted"
         elif recipient == "respondent":

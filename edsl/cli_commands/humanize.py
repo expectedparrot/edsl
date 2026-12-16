@@ -1885,7 +1885,11 @@ def register(humanize: click.Group) -> None:
 
     @humanize.command("email-access")
     def humanize_email_access():
-        """Check whether your account may send email from human surveys."""
+        """Check access to participant emails and manual or scheduled survey emails.
+
+        Automatic response alerts, transcripts, and opt-in AI summaries can
+        still go to the survey owner's verified account email if access is off.
+        """
         try:
             from edsl.coop import Coop
             from edsl.coop.coop import noninteractive_requests
@@ -1896,8 +1900,10 @@ def register(humanize: click.Group) -> None:
             data = {"email_allowed": allowed}
             if not allowed:
                 data["next_step"] = (
-                    "Survey email is available on approved accounts only. "
-                    "Email info@expectedparrot.com to request access."
+                    "Participant emails and manual or scheduled sends require email "
+                    "features. Email info@expectedparrot.com to request access. "
+                    "Automatic response alerts, transcripts, and opt-in AI summaries "
+                    "can still go to the survey owner's verified account email."
                 )
             output(data)
         except SystemExit:
@@ -2888,7 +2894,50 @@ def register(humanize: click.Group) -> None:
             error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
 
 
+    def _callback_summary_options(command):
+        command = click.option(
+            "--include-summary", is_flag=True,
+            help="Add an AI summary to --owner-email-template owner_transcript. "
+                 "Uses the owner's EDSL billing settings.",
+        )(command)
+        return click.option(
+            "--owner-summary-only", is_flag=True,
+            help="Email the verified owner an AI summary without a transcript. "
+                 "Uses the owner's EDSL billing settings.",
+        )(command)
+
+    def _callback_routes(
+        path, owner_template, respondent_template, template_file, respondent_filter,
+        subject, include_summary, owner_summary_only, *, single=False,
+    ):
+        if owner_summary_only:
+            if any((path, owner_template, respondent_template, template_file,
+                    respondent_filter, include_summary)):
+                _humanize_usage_error(
+                    "Use --owner-summary-only without other email templates, "
+                    "route files, filters, or --include-summary."
+                )
+            return [{
+                "channel": "email",
+                "subtype": "owner",
+                "subject": subject or "New survey response summary",
+                "include_summary": True,
+                "delivery_template": {
+                    "source": "inline",
+                    "html": "<p>New response to {{ survey_name }}.</p><p>{{ transcript_summary }}</p>",
+                },
+            }]
+        if include_summary and owner_template != "owner_transcript":
+            _humanize_usage_error("--include-summary requires --owner-email-template owner_transcript.")
+
+        args = (path, owner_template, respondent_template, template_file, respondent_filter, subject)
+        routes = [_build_route_input(*args)] if single else _build_routes_input(*args)
+        if include_summary:
+            routes[0]["include_summary"] = True
+        return routes
+
     @humanize_callbacks.command("create")
+    @_callback_summary_options
     @click.argument("human_survey_uuid")
     @click.option("--name", required=True, help="Callback name.")
     @click.option("--type", "callback_type", help="Callback event type. Defaults to human_survey.answer_matched with --question; use human_survey.response_submitted to check the final answer.")
@@ -2916,6 +2965,8 @@ def register(humanize: click.Group) -> None:
         template_file,
         respondent_filter_path,
         subject,
+        include_summary,
+        owner_summary_only,
     ):
         """Create a human survey callback."""
         try:
@@ -2944,18 +2995,20 @@ def register(humanize: click.Group) -> None:
                 except ValueError as exc:
                     _humanize_usage_error(str(exc))
                 condition_options["answer_condition"] = condition.model_dump()
-                if not callback_url and not routes_path and not owner_email_template:
+                if not callback_url and not routes_path and not owner_email_template and not owner_summary_only:
                     owner_email_template = "owner_answer_matched"
             elif not callback_type:
                 _humanize_usage_error("Supply --type or an answer condition.")
 
-            routes = _build_routes_input(
+            routes = _callback_routes(
                 routes_path,
                 owner_email_template,
                 respondent_email_template,
                 template_file,
                 respondent_filter_path,
                 subject,
+                include_summary,
+                owner_summary_only,
             )
             if callback_url:
                 routes = list(routes or [])
@@ -3042,6 +3095,7 @@ def register(humanize: click.Group) -> None:
 
 
     @humanize_callbacks.command("route-add")
+    @_callback_summary_options
     @click.argument("human_survey_uuid")
     @click.argument("callback_uuid")
     @click.option("--callback-url", "--webhook-url", help="Add a webhook destination for this callback.")
@@ -3061,18 +3115,29 @@ def register(humanize: click.Group) -> None:
         template_file,
         respondent_filter_path,
         subject,
+        include_summary,
+        owner_summary_only,
     ):
         """Add a route to a human survey callback."""
         try:
             from edsl.coop import Coop
 
             if callback_url is not None:
-                if any((route_path, owner_email_template, respondent_email_template, template_file, respondent_filter_path, subject)):
+                if any((route_path, owner_email_template, respondent_email_template, template_file,
+                        respondent_filter_path, subject, include_summary, owner_summary_only)):
                     _humanize_usage_error("Add one destination at a time with route-add.")
                 route = {"channel": "webhook", "subtype": "endpoint", "url": callback_url}
             else:
-                route = _build_route_input(route_path, owner_email_template, respondent_email_template,
-                                           template_file, respondent_filter_path, subject)
+                (route,) = _callback_routes(
+                    route_path, owner_email_template, respondent_email_template,
+                    template_file, respondent_filter_path, subject,
+                    include_summary, owner_summary_only, single=True,
+                )
+                if route_path and "include_summary" in route:
+                    # Unlike create, route-add otherwise forwards raw JSON unchanged.
+                    from edsl.coop.coop_humanize_notifications import serialize_routes
+
+                    (route,) = serialize_routes([route], callback=True)
 
             output(jsonable(Coop().add_human_survey_callback_route(human_survey_uuid, callback_uuid, route)))
         except SystemExit:

@@ -145,6 +145,19 @@ class CoopResponseError(CoopErrors):
     relevant_doc = "https://docs.expectedparrot.com/en/latest/coop"
 
 
+class CoopJobSubmissionError(CoopResponseError):
+    """Job creation/upload failed before execution was requested.
+
+    ``job_uuid`` identifies the created row, if known. That row is not a
+    submitted job: no request to start execution was made. Errors after a
+    start request retain their original type because its outcome is ambiguous.
+    """
+
+    def __init__(self, message, *, job_uuid=None, **kwargs):
+        super().__init__(message, **kwargs)
+        self.job_uuid = job_uuid
+
+
 class CoopObjectTypeError(CoopErrors):
     """
     Exception raised when an object has an unexpected type.
