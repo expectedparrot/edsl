@@ -172,8 +172,25 @@ Use scoped Humanize CSS for typography. For a picture next to a passage,
 attach the file to the scenario and check its dimensions, float direction
 and link target in the preview.
 
+For a standalone YouTube clip, use a `SurveyMessage` whose entire
+`question_text` is `https://www.youtube-nocookie.com/embed/A1-b2_c3D4e`.
+Replace the example ID with a real 11-character video ID. Put
+`{"questions": {"clip": {"youtube_video": {}}}}` in the Humanize schema
+for a message named `clip`. The optional Boolean settings `autoplay`,
+`controls` and `rel` default to false, true and true. Browsers can block
+autoplay. Humanize renders the player. Model runs receive the URL as text.
+
+On QSF import, inspect `data.youtube_videos` in the CLI output. A standalone
+display item can use a fixed ID or pipe a submitted text answer into the
+ID slot of a supported embed. Coopr checks the resolved ID before loading
+the player. A missing or invalid ID shows a message. Preview both routes
+and confirm playback and third-party data sharing before fielding.
+For legacy Flash players, the two video references must agree. The importer
+discards the plugin markup. Mixed captions and unsupported parameters need
+manual review.
+
 `data.archived_video_urls` lists standalone YouTube references in unused
-choice items. The archive retains each URL as a link with a media warning.
+choice and display items. The archive retains a link with a media warning.
 It never executes the iframe. Verify playback and supply an appropriate
 player before restoring the item to a live study.
 

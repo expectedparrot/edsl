@@ -1906,6 +1906,14 @@ class YesNoHumanizeSchema(OptionalQuestionHumanizeSchema):
     javascript: Optional[QuestionJavaScript] = None
 
 
+class YouTubePlayer(HumanizeSchemaBase):
+    """Render a single YouTube embed URL from the resolved message text."""
+
+    autoplay: StrictBool = False
+    controls: StrictBool = True
+    rel: StrictBool = True
+
+
 class SurveyMessageHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize marker for a display-only SurveyMessage.
 
@@ -1919,6 +1927,7 @@ class SurveyMessageHumanizeSchema(QuestionHumanizeSchemaBase):
 
     prompt_content: Optional[list[Union[str, PromptElement]]] = None
     show_prompt_image: Optional[bool] = None
+    youtube_video: Optional[YouTubePlayer] = None
     human_verification: Optional[Literal["turnstile"]] = None
     javascript: Optional[QuestionJavaScript] = None
 

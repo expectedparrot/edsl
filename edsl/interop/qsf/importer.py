@@ -72,6 +72,7 @@ from .timing import (
 from .static_messages import visible_message_html
 from .matrix_displays import display_matrix
 from .prompt_content import styled_prompt
+from .video import youtube_message
 from .questions import (
     archived_player, bound_choice_passage, choice_spacer, convert_item, display, profile_checkboxes,
     has_numeric_validation, labels, make_name, source_number,
@@ -538,6 +539,7 @@ class QSFArchivedQuestions:
     preselected_choices: dict[str, dict] = field(default_factory=dict)
     slider_settings: dict[str, dict] = field(default_factory=dict)
     drawing_settings: dict[str, dict] = field(default_factory=dict)
+    video_settings: dict[str, dict] = field(default_factory=dict)
     numeric_row_settings: dict[str, dict] = field(default_factory=dict)
     matrix_settings: dict[str, dict] = field(default_factory=dict)
     response_reminders: dict[str, bool] = field(default_factory=dict)
@@ -582,7 +584,7 @@ class QSFArchivedQuestions:
             self.graphic_captions,
             self.group_rank_settings | self.drill_down_settings | self.slider_settings
             | self.matrix_settings | self.hot_spot_settings | self.numeric_row_settings
-            | self.drawing_settings,
+            | self.drawing_settings | self.video_settings,
             self.response_reminders,
         )
         if schema is not None and self.survey.question_groups:
@@ -616,6 +618,7 @@ class QSFImportResult:
     preselected_choices: dict[str, dict] = field(default_factory=dict)
     slider_settings: dict[str, dict] = field(default_factory=dict)
     drawing_settings: dict[str, dict] = field(default_factory=dict)
+    video_settings: dict[str, dict] = field(default_factory=dict)
     numeric_row_settings: dict[str, dict] = field(default_factory=dict)
     matrix_settings: dict[str, dict] = field(default_factory=dict)
     in_page_conditions: dict[str, ChoiceCondition] = field(default_factory=dict)
@@ -701,7 +704,7 @@ class QSFImportResult:
             self.graphic_captions,
             self.group_rank_settings | self.drill_down_settings | self.slider_settings
             | self.matrix_settings | self.hot_spot_settings | self.numeric_row_settings
-            | self.drawing_settings,
+            | self.drawing_settings | self.video_settings,
             self.response_reminders,
         )
         if schema is None or any("reason" in record for record in self.page_timers):
@@ -1223,6 +1226,7 @@ class _Compiler:
         self.preselected_choices = {}
         self.slider_settings = {}
         self.drawing_settings = {}
+        self.video_settings = {}
         self.numeric_row_settings = {}
         self.matrix_settings = {}
         self.matrix_displays = {}
@@ -1759,6 +1763,7 @@ class _Compiler:
             preselected_choices=self.preselected_choices,
             slider_settings=self.slider_settings,
             drawing_settings=self.drawing_settings,
+            video_settings=self.video_settings,
             numeric_row_settings=self.numeric_row_settings,
             matrix_settings=self.matrix_settings,
             response_reminders=self.response_reminders,
@@ -2245,6 +2250,7 @@ class _Compiler:
             preselected_choices=self.preselected_choices,
             slider_settings=self.slider_settings,
             drawing_settings=self.drawing_settings,
+            video_settings=self.video_settings,
             numeric_row_settings=self.numeric_row_settings,
             matrix_settings=self.matrix_settings,
             response_reminders=self.response_reminders,
@@ -11782,6 +11788,18 @@ class _Compiler:
             raw = {**raw, "QuestionText": q.raw_text}
         name = make_name(q.export_tag, q.id, self.names)
         passage = player = None
+        video = None
+        if (
+            q.type == "descriptive" and raw.get("QuestionType") == "DB"
+            and raw.get("Selector") == "TB" and not q.choices and not q.scale
+            and not self.scripted and not raw.get("QuestionJS") and drawn_prompt is None
+            and q.id not in self.loop_positions and q.raw_text == raw.get("QuestionText")
+            and not any(raw.get(key, q.raw_text) != q.raw_text
+                        for key in ("QuestionText_Safe", "QuestionText_Unsafe"))
+        ):
+            video = youtube_message(q.raw_text, {} if archived else text_answers or {})
+            if video:
+                content = ""
         if raw.get("QuestionType") == "MC" and not q.choices and not q.scale and not carry:
             if archived:
                 player = archived_player(raw)
@@ -11902,7 +11920,18 @@ class _Compiler:
         notes = []
         pictures = None
         try:
-            if player:
+            if video:
+                url, settings = video
+                items = [SurveyMessage(question_name=name, question_text=url)]
+                if archived:
+                    self.report(q.id, "Media", "Archived video link requires review before reuse")
+                    self.archived_video_urls[name] = url
+                    self.message_prompts[name] = [dict(tag="a", href=url, children=[url])]
+                    notes.append("Archived video URL retained. Review playback before reuse.")
+                else:
+                    self.video_settings[name] = {"youtube_video": settings}
+                    notes.append("Humanize embeds YouTube. Verify external playback and browser autoplay rules.")
+            elif player:
                 items = [SurveyMessage(question_name=name, question_text=player)]
                 self.message_prompts[name] = [dict(tag="a", href=player, children=[player])]
                 self.archived_video_urls[name] = player
