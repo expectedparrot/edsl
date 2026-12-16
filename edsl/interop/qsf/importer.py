@@ -1648,7 +1648,7 @@ class _Compiler:
             standalone_pages=self.standalone_timer_pages,
             sample_pages={
                 (a["flow_id"], a["source_id"]): a["slot_pages"]
-                for a in self.assignments if a["kind"] == "balanced_slot_sample"
+                for a in self.assignments if a.get("kind") == "balanced_slot_sample"
             },
         )
         cutoffs = {

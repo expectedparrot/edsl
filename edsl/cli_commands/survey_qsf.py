@@ -1082,7 +1082,7 @@ def import_qsf_command(
         if command not in guides:
             guides.append(command)
     slots = "ep skills show edsl-surveys --reference references/page-slots.md"
-    split_sample = any(a["kind"] == "balanced_slot_sample" for a in summary["allocations"])
+    split_sample = any(a.get("kind") == "balanced_slot_sample" for a in summary["allocations"])
     if (summary["placement_shuffles"] or split_sample) and slots not in guides:
         guides.append(slots)
     if report.start_date:
