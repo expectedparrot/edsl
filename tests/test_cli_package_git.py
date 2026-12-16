@@ -479,3 +479,52 @@ def test_the_recovery_fetch_gets_auth_of_its_own(tmp_path, coop, git_host, monke
     assert code == 0, out
     assert used == ["pull", "fetch"]
     assert not any(Path(config).exists() for config in made)
+
+
+def test_which_commits_count_as_coop_sync_commits(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    gitpkg.git(repo, "init", "-q", "-b", "main")
+    made = []
+
+    def commit(message, *extra):
+        (repo / "file.txt").write_text(f"{len(made)}\n")
+        gitpkg.git(repo, "add", "-A")
+        gitpkg.git(
+            repo, "-c", "user.name=EDSL", "-c", "user.email=edsl@example.invalid",
+            "commit", "-q", "--cleanup=verbatim", "-m", message, *extra,
+        )
+        made.append(gitpkg.head_commit(repo))
+        return made[-1]
+
+    trailer = gitpkg.COOP_SYNC_TRAILER
+    root = commit(gitpkg.coop_sync_commit_message("Coop sync Survey"))
+    marked = commit(gitpkg.coop_sync_commit_message("any subject at all"))
+    crlf = commit(f"subject\r\n\r\n{trailer}  \r\n")
+    not_last = commit(f"subject\n\n{trailer}\n\nand then more")
+    legacy = [
+        commit("Pull my survey.ep from Expected Parrot"),
+        commit("Coop sync Survey"),
+        commit("Coop pull AgentList"),
+    ]
+    own = [
+        commit("Coop sync fix for the survey"),
+        commit("Pull from Expected Parrot"),
+        commit("rename\n\nPull survey.ep from Expected Parrot"),
+        commit(f"quote the trailer: {trailer}"),
+    ]
+    gitpkg.git(repo, "checkout", "-q", "-b", "side", root)
+    commit("side")
+    gitpkg.git(repo, "checkout", "-q", "main")
+    gitpkg.git(
+        repo, "-c", "user.name=EDSL", "-c", "user.email=edsl@example.invalid",
+        "merge", "-q", "--no-ff", "-X", "ours", "side",
+        "-m", gitpkg.coop_sync_commit_message("Coop sync Survey"),
+    )
+    merge = gitpkg.head_commit(repo)
+
+    assert all(gitpkg.is_coop_sync_commit(repo, c) for c in [marked, crlf, *legacy])
+    # A root commit and a merge are never copies of Coop made on top of a pull.
+    assert not any(
+        gitpkg.is_coop_sync_commit(repo, c) for c in [root, not_last, *own, merge]
+    )

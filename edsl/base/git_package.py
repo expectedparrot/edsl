@@ -521,9 +521,10 @@ class GitPackage:
                 f"Cannot pull: this package and {remote} have each changed since "
                 f"they were last in step. The package has {len(own)} commit(s) of "
                 f"its own that {remote} does not have (newest: {own[0][:12]}), and "
-                f"{remote} has commits the package does not have. Merge "
-                f"{target[:12]} into the package (<object>.git.merge), or clone the "
-                "object again and redo your changes there."
+                f"{remote} has commits the package does not have. To keep the "
+                "package's commits, load it in Python and run <object>.git.fetch() "
+                f"and then <object>.git.merge('{target}'); or clone the object "
+                "again and redo your changes there."
             ) from None
         head = local_only[0]
         git(
