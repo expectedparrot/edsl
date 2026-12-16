@@ -1511,3 +1511,72 @@ def test_service_request_fields_have_a_guide_and_no_request_payload(tmp_path):
     guide = CliRunner().invoke(app, command[1:])
     assert guide.exit_code == 0, guide.output
     assert "expected_fields" in guide.output and "allow_empty" in guide.output
+
+
+def test_v1_captcha_replaces_only_the_transcription_request(source, tmp_path):
+    from edsl import Survey
+    from edsl.interop.qsf import import_qsf
+
+    data = json.loads(source.read_text())
+    html = ("<strong>Welcome.</strong> Please type the letters and digits shown in the image. "
+            "(Reload if unreadable.) Your answers are anonymous.")
+    data["SurveyElements"][0]["Payload"].update(
+        QuestionType="Captcha", Selector="V1", QuestionText=html,
+    )
+    source.write_text(json.dumps(data))
+    result, envelope = invoke(source, tmp_path / "study.ep")
+    assert result.exit_code == 5
+    assert envelope["error"]["code"] == "QSF_HUMAN_VERIFICATION_REQUIRED"
+    assert not (tmp_path / "study.ep").exists()
+    saved = json.loads((tmp_path / "study.ep.qsf-report.json").read_text())
+    assert saved["humanize_schema"]["questions"]["feedback"] == {"human_verification": "turnstile"}
+    survey = Survey.from_dict(saved["survey"])
+    prompt = survey["feedback"].question_text
+    assert prompt == "Welcome. Please complete the verification. Your answers are anonymous."
+    assert saved["questions"][1]["verification_prompt"] == {
+        "selector": "V1", "original": html, "replacement": prompt,
+    }
+    with pytest.raises(ValueError, match="CAPTCHA"):
+        import_qsf(data).as_survey()
+
+
+@pytest.mark.parametrize("change", [
+    {"QuestionJS": "custom"}, {"Validation": {"Settings": {"Type": "Custom"}}},
+    {"Language": {"DE": {"QuestionText": "Test"}}}, {"Configuration": {"custom": 1}},
+    {"Choices": {"1": {"Display": "other"}}}, {"QuestionText_Unsafe": "different"},
+    {"QuestionText": "Enter the number from your receipt."},
+    {"QuestionText": "Enter the number."},
+    {"QuestionText": "Enter the text below. <img src='extra'>"},
+    {"QuestionText": "Enter the text below. ${e://Field/details}"},
+    {"QuestionText": "Enter the characters shown. Refresh to restart."},
+    {"QuestionText": "Enter the words you see. Type the digits in the picture."},
+])
+def test_unsupported_v1_still_blocks_humanize(change):
+    from edsl.interop.qsf import import_qsf
+
+    data = instrument()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.update(QuestionType="Captcha", Selector="V1", QuestionText="Enter the characters below.")
+    raw.update(change)
+    report = import_qsf(data)
+    assert report.captcha_ids == ["QID2"]
+    assert report.humanize_schema is None
+    assert not report.questions[1]["edsl_names"]
+
+
+def test_v1_archive_keeps_verification_separate():
+    from edsl.interop.qsf import import_qsf
+
+    data = instrument()
+    data["SurveyElements"][0]["Payload"].update(
+        QuestionType="Captcha", Selector="V1",
+        QuestionText="Before continuing, enter the words or numbers you see in the box below.",
+    )
+    blocks = data["SurveyElements"][2]["Payload"]
+    blocks.append(dict(ID="BL_old", Type="Trash", BlockElements=[blocks[0]["BlockElements"].pop()]))
+    report = import_qsf(data, include_archived_questions=True)
+    assert not report.captcha_ids
+    assert "feedback" not in report.survey.question_names
+    bank = report.archived_questions
+    assert bank.survey["feedback"].question_text == "Before continuing, complete the verification."
+    assert bank.humanize_schema["questions"]["feedback"] == {"human_verification": "turnstile"}

@@ -339,6 +339,8 @@ def import_qsf_command(
     flag, declaration_placement and recipient columns for each lookup.
     For data.panel_sections, supply a trusted Boolean verified_field.
     False skips protected pages. Missing outcomes stop the interview.
+    For a V1 CAPTCHA, compare verification_prompt.original and replacement
+    in the saved report's questions before publishing with Turnstile.
     Inspect data.rotation_scores for the allocation question and the answer
     keys used to grade each complete order of a counterbalanced quiz.
     Check data.score_visits for quiz attempts and their source questions.
@@ -1453,7 +1455,7 @@ def import_qsf_command(
         error(
             "QSF_HUMAN_VERIFICATION_REQUIRED",
             f"CAPTCHA requires human verification at {', '.join(report.captcha_ids)}.",
-            suggestion="Inspect the source settings and question locations in the saved report.",
+            suggestion="Inspect the saved report's question locations, verification_prompt and Turnstile settings.",
             details=[summary],
             exit_code=EXIT_VALIDATION,
         )

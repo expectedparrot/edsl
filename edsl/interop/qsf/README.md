@@ -2131,8 +2131,18 @@ if report.humanize_schema is None:
 report.survey.humanize(humanize_schema=report.humanize_schema)
 ```
 
-Legacy selectors, custom validation, and scripted challenges require manual translation.
-The import report keeps these source IDs and settings for review.
+A legacy V1 image challenge may ask a respondent to type characters from
+a picture. For recognized static English prompts the importer replaces
+the transcription request with a verification instruction and removes
+obsolete image refresh hints. It retains the surrounding text. Check
+`verification_prompt.original` and `verification_prompt.replacement` in
+the corresponding row of `report.questions` or the saved CLI report.
+Turnstile replaces the old challenge. It cannot reproduce the old image
+or collect a transcription. Confirm the wording before publication.
+
+Unrecognized V1 wording, other legacy selectors, custom validation and
+scripted challenges require manual translation. The import report keeps
+these source IDs and settings for review.
 
 ### Balanced one-of-N blocks through shared state
 

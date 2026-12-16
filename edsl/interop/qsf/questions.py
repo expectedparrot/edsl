@@ -75,6 +75,50 @@ def display(value):
     )
 
 
+def transcription_prompt(raw):
+    """Retire V1 image-entry instructions, keeping surrounding survey text for review."""
+    html = raw.get("QuestionText")
+    config = raw.get("Configuration") or {}
+    if (
+        not isinstance(html, str) or not isinstance(config, dict)
+        or config.keys() - {"QuestionDescriptionOption"}
+        or any(raw.get(k) for k in (
+            "QuestionJS", "Choices", "Answers", "DefaultChoices", "DynamicChoices",
+            "Graphics", "GradingData", "Language", "InPageDisplayLogic", "SkipLogic",
+        ))
+        or any(raw.get(k, html) != html for k in ("QuestionText_Safe", "QuestionText_Unsafe"))
+        or re.search(r"<(?!/?(?:span|p|div|br|strong|b|i|em|u)\b)|\bon\w+\s*=", html, re.I)
+    ):
+        return None
+    text = display(html)
+    if re.search(r"<|\$\{|\{\{|\{%", text):
+        return None
+    # A V1 prompt may include unrelated study instructions. Replace only
+    # the transcription request and its optional parenthesized help.
+    token = r"(?:letters?|digits?|characters?|numbers?|words?|text|code)"
+    instruction = re.compile(
+        rf"\b(?:enter|type|transcribe)\s+(?:in\s+)?(?:the\s+)?{token}"
+        rf"(?:\s*(?:/|and|or)\s*{token})*"
+        r"(?=[^.!?\n]{0,80}\b(?:see|shown|displayed|image|picture|box|above|below)\b)"
+        r"(?:\s+(?:that\s+)?(?:you see|shown|displayed))?"
+        r"(?:\s+(?:in|on|from)\s+(?:the\s+)?(?:image|picture|box))?"
+        r"(?:\s+(?:above|below))?(?=[.!?\n]|$)", re.I,
+    )
+    # A retry hint from the old widget would be misleading for Turnstile.
+    help_text = re.compile(
+        r"\((?:note:\s*)?(?:[^().!?]{1,80}\bseparated by (?:a )?spaces?\.\s*)?"
+        r"(?:please )?(?:refresh|reload)\b[^().!?]{0,80}\b"
+        r"(?:illegible|unreadable|read|see)\b[^().!?]{0,40}[.!]?\)\.?", re.I,
+    )
+    text, count = instruction.subn(
+        lambda m: ("Complete" if m[0][0].isupper() else "complete") + " the verification",
+        help_text.sub("", text).strip(),
+    )
+    if count != 1 or re.search(r"\b(?:refresh|reload|illegible|unreadable)\b", text, re.I):
+        return None
+    return text
+
+
 def make_name(tag, qid, used):
     base = re.sub(r"\W+", "_", str(tag or qid)).strip("_")
     if (

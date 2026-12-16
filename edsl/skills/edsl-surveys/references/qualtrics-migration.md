@@ -8,6 +8,16 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
+For a human verification step, attach
+`{"human_verification": "turnstile"}` to the message in the Humanize
+schema's `questions` mapping and use a configured Coopr deployment.
+A QSF with a live CAPTCHA stops CLI export with
+`QSF_HUMAN_VERIFICATION_REQUIRED`. Read the saved JSON report. For V1,
+compare the original and replacement text in `verification_prompt`.
+Check that only the intended messages require verification. Keep the
+survey and complete schema together. Test a missing token and a valid
+submission on the protected page before fielding.
+
 For display rules in shuffled blocks, inspect `data.rules` from
 `ep surveys show study.ep`. A name in `prior_answers` contributes its
 choice only if that block has already appeared. The importer supports

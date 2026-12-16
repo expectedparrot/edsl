@@ -81,7 +81,7 @@ from .text_prefills import text_prefills
 from .video import archived_embed, choice_video, responsive_frame, youtube_message
 from .questions import (
     archived_player, bound_choice_passage, budget_slider_positions, choice_spacer, convert_item, display, profile_checkboxes,
-    has_numeric_validation, labels, make_name, source_number,
+    has_numeric_validation, labels, make_name, source_number, transcription_prompt,
 )
 from .capabilities import QSFDiagnostic
 from .sliders import (
@@ -11815,6 +11815,10 @@ class _Compiler:
     def item_mapping(self, question, items):
         raw = self.raw.get(question.id, {})
         mapping = {}
+        if items and raw.get("QuestionType") == "Captcha" and raw.get("Selector") == "V1":
+            mapping["verification_prompt"] = {
+                "selector": "V1", "original": raw["QuestionText"], "replacement": items[0].question_text,
+            }
         if (raw.get("QuestionType") == "TE" and raw.get("Selector") == "FORM"
                 and len(items) == 1 and items[0].question_type == "survey_message"):
             return {"form_without_fields": True}
@@ -11970,8 +11974,9 @@ class _Compiler:
                 category="question_content",
             )
         if raw.get("QuestionType") == "Captcha":
+            legacy = transcription_prompt(raw) if raw.get("Selector") == "V1" else None
             supported = (
-                raw.get("Selector") in {"V2", "Captcha"}
+                (raw.get("Selector") in {"V2", "Captcha"} or legacy is not None)
                 and not raw.get("QuestionJS")
                 and raw.get("Validation") in (None, "None", {})
             )
@@ -11980,6 +11985,9 @@ class _Compiler:
                 if supported
                 else "This CAPTCHA variant requires manual translation."
             )
+            if supported and legacy:
+                q = replace(q, raw_text=legacy)
+                outcome += " Review the original and replacement wording in verification_prompt."
             self.diagnostics.append(
                 QSFDiagnostic(
                     q.id,
