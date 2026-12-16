@@ -176,13 +176,19 @@ and labeled polygons. Both return separate surveys. Check
 
 ### Reuse a deleted scale
 
-When a deleted slider or single-answer Likert grid has no rows left, look in
+When a deleted slider, single-answer Likert grid or bipolar grid has no rows left, look in
 `archived_questions.scale_templates` in the QSF report. To build a new
 question with the same scale, supply ordered row IDs and plain labels to
 `restore_scale_rows` from `edsl.interop.qsf`. For example,
 `restore_scale_rows(template, {"7": "Clarity", "2": "Accuracy"})` returns a
 separate survey and its Humanize settings. Slider starts follow the row IDs.
 The importer leaves the original survey unchanged and never guesses missing labels.
+
+For a deleted bipolar grid, check `data.bipolar_row_templates` in the CLI
+output. Supply both endpoints for each row in their original left-to-right
+order. For example, `restore_scale_rows(template, {"7": "Cold:Hot"})` keeps
+the pair together as one matrix row. Verify the column order and whether
+partial answers are allowed. The saved scale cannot recover missing endpoints.
 
 Use `restore_scale_columns` for the inverse case, a grid with rows and
 no scale. Restored scale titles and endpoint captions appear with the prompt.

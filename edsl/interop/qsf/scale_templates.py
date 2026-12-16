@@ -67,8 +67,10 @@ def _supported(raw, *, columns=False):
         if not isinstance(config, dict) or not {"CSSliderMin", "CSSliderMax"} <= config.keys():
             return False
     elif (
-        kind != "Matrix" or raw.get("Selector") != "Likert"
-        or raw.get("SubSelector") != "SingleAnswer"
+        kind != "Matrix"
+        or (raw.get("Selector"), raw.get("SubSelector")) not in (
+            ("Likert", "SingleAnswer"), ("Bipolar", None), ("Bipolar", "SingleAnswer"),
+        )
         or not isinstance(raw.get("Answers"), dict) or not raw["Answers"]
         or not isinstance(raw.get("AnswerOrder"), list)
         or not all(isinstance(k, str) for k in raw["Answers"])
@@ -83,6 +85,23 @@ def _supported(raw, *, columns=False):
         "DataExportTag", "DataVisibility", "Configuration", "Validation",
         "NextChoiceId", "NextAnswerId", "Answers", "AnswerOrder", "ColumnLabels", "Labels",
     }
+    if raw.get("Selector") == "Bipolar":
+        # The scale labels belong to columns. Both poles of each missing
+        # statement must come from the caller, never from those labels.
+        size = len(raw["AnswerOrder"])
+        config = raw.get("Configuration") or {}
+        if (
+            not isinstance(config, dict) or config.keys() - {
+                "QuestionDescriptionOption", "TextPosition", "ChoiceColumnWidth", "MobileFirst",
+            }
+            or raw.get("Labels") or not all(raw["Answers"])
+            or size < 2 or _captions(raw) != [] or len(set(map(str, raw["AnswerOrder"]))) != size
+            or str(raw.get("AnswerColumns", size)) != str(size)
+            or any(not isinstance(v["Display"], str) or not v["Display"].strip()
+                   for v in raw["Answers"].values())
+        ):
+            return False
+        allowed.add("AnswerColumns")
     if columns:
         allowed.discard("Labels")
         allowed.update(("Choices", "ChoiceOrder", "Randomization"))
@@ -166,11 +185,17 @@ def deleted_scale_template(raw, element):
 def restore_scale_rows(template, rows):
     """Bind ordered source IDs to plain row labels and return a separate QSFImportResult.
 
+    For bipolar scales, supply each pair in left:right order, e.g. Cold:Hot.
     A start position belongs only to the ID that originally carried it. Supplying
     labels never restores the question to the live survey or submits a response.
     """
     if not _supported(template):
-        raise ValueError("Expected an empty archived slider or Likert scale")
+        raise ValueError("Expected an empty archived slider, Likert or bipolar scale")
+    if template.get("Selector") == "Bipolar" and isinstance(rows, dict):
+        for label in rows.values():
+            if (not isinstance(label, str) or label.count(":") != 1
+                    or not all(part.strip() for part in label.split(":"))):
+                raise ValueError("Provide both endpoints as a left:right label for each bipolar row")
     return _restore(template, rows, columns=False)
 
 

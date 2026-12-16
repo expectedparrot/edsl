@@ -192,3 +192,31 @@ def test_deleted_profile_requires_explicit_bijection(tmp_path):
     assert template == original and not report.archived_questions.survey.questions
     del data["SurveyElements"][1]["Payload"]["Answers"]["2"]["1"]
     assert not import_qsf(data, include_archived_questions=True).archived_questions.scale_templates
+
+def test_deleted_bipolar_preserves_polarity_and_optional_scale():
+    data = example(matrix=True, Selector="Bipolar", SubSelector=None, AnswerColumns="2",
+                   ColumnLabels=[{"IsLabelDefault": True, "Display": "Placeholder"}],
+                   Validation={"Settings": {"ForceResponse": "OFF", "Type": "None"}})
+    report = import_qsf(data, include_archived_questions=True)
+    original = data["SurveyElements"][1]["Payload"]
+    saved = json.loads(json.dumps(report.archived_questions.scale_templates))["QIDold"]
+    assert not report.archived_questions.survey.questions
+    result = restore_scale_rows(saved, {"8": "Cold:Hot", "3": "High:Low"})
+    matrix, = result.survey.questions
+    assert matrix.question_items == ["Cold:Hot", "High:Low"]
+    assert matrix.question_options == ["Often", "Never"] and matrix.allow_partial
+    assert saved == original and not saved["Choices"]
+    for label in ("Cold", ":Hot", "Cold: ", "Cold:Warm:Hot", "{{ x }}:Hot"):
+        with pytest.raises(ValueError):
+            restore_scale_rows(saved, {"7": label})
+
+
+@pytest.mark.parametrize("changes", [
+    {"AnswerColumns": 3}, {"AnswerOrder": ["9", "9"]}, {"SubSelector": "MultipleAnswer"},
+    {"DynamicChoices": {"Locator": "q://QIDintro"}}, {"AnswerRandomization": {"Type": "All"}},
+    {"ColumnLabels": [{"Display": "Important", "IsLabelDefault": False}]},
+])
+def test_incomplete_or_dynamic_bipolar_is_not_restorable(changes):
+    data = example(matrix=True, Selector="Bipolar", **changes)
+    report = import_qsf(data, include_archived_questions=True)
+    assert not report.archived_questions.scale_templates

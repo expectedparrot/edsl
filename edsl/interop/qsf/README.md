@@ -4229,7 +4229,7 @@ Qualtrics can leave a stem, scale and start positions in Trash after every
 row has been deleted. With `include_archived_questions=True`, inspect
 `report.archived_questions.scale_templates`. A row template needs exactly one
 Trash placement, an explicitly empty choice list and order, and a static
-horizontal slider or single-answer Likert scale. Dynamic choices, custom
+horizontal slider, single-answer Likert scale or bipolar scale. Dynamic choices, custom
 validation and display conditions require review. Live and unused-block
 questions never become scale templates.
 
@@ -4247,6 +4247,12 @@ position alone supplies no answer. Check the new survey and its companion
 settings together. The original survey and the archive retain zero rows
 for that definition. Verify any historical row labels against study records
 before trying to reproduce the old instrument.
+
+For a deleted bipolar grid, check `data.bipolar_row_templates` in the CLI
+output. Supply both endpoints for each row in their original left-to-right
+order. For example, `restore_scale_rows(template, {"7": "Cold:Hot"})` keeps
+the pair together as one matrix row. Verify the column order and whether
+partial answers are allowed. The saved scale cannot recover missing endpoints.
 
 A deleted Likert grid can instead retain its rows and have empty
 `Answers` and `AnswerOrder`. Check `data.scale_restoration` in the CLI

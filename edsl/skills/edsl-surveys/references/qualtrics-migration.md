@@ -117,7 +117,7 @@ group orders or rate different regions independently. Reconstruct historical
 targets only from supplied records. Keep these examples out of the live survey.
 
 For a brief that reuses an old scale, run `ep surveys import-qsf` with
-`--include-archived-questions`. A deleted horizontal slider or Likert grid
+`--include-archived-questions`. A deleted horizontal slider, Likert grid or bipolar grid
 with no rows can appear in `archived_questions.scale_templates` in the JSON
 report. Read the requested question ID and supply distinct plain row labels
 in order. For example, import `restore_scale_rows` from `edsl.interop.qsf`
@@ -125,6 +125,12 @@ and call `restore_scale_rows(template, {"7": "Clarity", "2": "Accuracy"})`.
 Check the returned survey and Humanize settings separately. Match the
 slider thumb position to each ID, including after swapping rows. Historical
 labels require source evidence. Never add the test rows to the live import.
+
+For a deleted bipolar grid, check `data.bipolar_row_templates` in the CLI
+output. Supply both endpoints for each row in their original left-to-right
+order. For example, `restore_scale_rows(template, {"7": "Cold:Hot"})` keeps
+the pair together as one matrix row. Verify the column order and whether
+partial answers are allowed. The saved scale cannot recover missing endpoints.
 
 If the deleted grid has rows but no answer columns, `data.scale_restoration`
 points to `restore_scale_columns` in the same module. Supply ordered answer IDs

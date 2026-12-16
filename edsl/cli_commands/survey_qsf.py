@@ -1472,6 +1472,10 @@ def import_qsf_command(
                       else "restore_scale_columns" if template.get("Choices") else "restore_scale_rows")
                 for qid, template in archive.scale_templates.items()
             }
+            bipolar = sorted(qid for qid, template in archive.scale_templates.items()
+                             if template.get("Selector") == "Bipolar")
+            if bipolar:
+                summary["bipolar_row_templates"] = bipolar
             summary["scale_restoration_guide"] = (
                 "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
             )
