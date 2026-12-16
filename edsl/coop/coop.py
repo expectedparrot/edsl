@@ -2040,6 +2040,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
         fresh: Optional[bool] = False,
         alert_on_completion_config: Optional[Any] = None,
         task_timeout: Optional[int] = None,
+        *,
+        raise_submission_error: bool = False,
     ) -> RemoteInferenceCreationInfo:
         """
         Create a remote inference job for execution in the Expected Parrot cloud.
@@ -2077,8 +2079,9 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
                 - version: EDSL version used to create the job
 
         Raises:
-            CoopJobSubmissionError: If creation or upload fails before execution
-                is requested. Its job_uuid is set if a job row was created.
+            CoopJobSubmissionError: With raise_submission_error=True, wraps errors
+                before execution is requested. Its job_uuid is set if known.
+                By default the original exception propagates unchanged.
             CoopServerResponseError: If there's an error communicating with the server
 
         Notes:
@@ -2142,6 +2145,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
             )
             self._resolve_gcs_response(response)
         except Exception as exc:
+            if not raise_submission_error:
+                raise
             from .exceptions import CoopJobSubmissionError
 
             # No execution request has been made. A created job row alone does

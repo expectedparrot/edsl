@@ -6,7 +6,7 @@ import pytest
 import requests
 
 from edsl.coop import Coop
-from edsl.coop.exceptions import CoopJobSubmissionError
+from edsl.coop.exceptions import CoopJobSubmissionError, CoopServerResponseError
 
 
 @pytest.fixture
@@ -59,7 +59,7 @@ def test_failure_before_start_is_explicit_and_never_starts_job(submission, failu
         upload.return_value.status_code = 503
         upload.return_value.text = "Storage temporarily unavailable"
     with pytest.raises(CoopJobSubmissionError) as error:
-        coop.remote_inference_create(job=job)
+        coop.remote_inference_create(job=job, raise_submission_error=True)
     assert error.value.job_uuid == (None if failure == "creation" else "job-id")
     assert send.call_count == 1
 
@@ -69,7 +69,25 @@ def test_lost_start_acknowledgement_is_not_reported_as_unsubmitted(submission):
     timeout = requests.Timeout("lost start response")
     send.side_effect = [created, timeout]
     with pytest.raises(requests.Timeout) as error:
-        coop.remote_inference_create(job=job)
+        coop.remote_inference_create(job=job, raise_submission_error=True)
     assert error.value is timeout
     upload.assert_called_once()
     assert send.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        CoopServerResponseError("Forbidden", status_code=403),
+        requests.Timeout("timeout"),
+        ValueError("serialization failed"),
+    ],
+)
+def test_submission_preserves_original_errors_by_default(submission, failure):
+    coop, job, send, _, _ = submission
+    send.side_effect = failure
+    with pytest.raises(type(failure)) as error:
+        coop.remote_inference_create(job=job)
+    assert error.value is failure
+    if isinstance(failure, CoopServerResponseError):
+        assert error.value.status_code == 403

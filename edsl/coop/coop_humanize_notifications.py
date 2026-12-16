@@ -14,7 +14,7 @@ CallbackType = Literal[
     "human_survey.answer_matched",
 ]
 
-from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, TypeAdapter, model_validator
 
 if TYPE_CHECKING:
     from ..dataset import Dataset
@@ -176,6 +176,13 @@ class RespondentEmailRouteConfig(BaseModel):
     )
     respondent_filter: Optional[HumanizeRespondentFilter] = None
     subject: Optional[str] = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_summary(cls, data):
+        if isinstance(data, dict) and "include_summary" in data:
+            raise ValueError("AI summaries are only supported for owner emails")
+        return data
 
 
 class OwnerEmailRouteConfig(BaseModel):
