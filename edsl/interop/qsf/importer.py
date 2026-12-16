@@ -11087,6 +11087,16 @@ class _Compiler:
                     after = ids.index(appended[-1]) + 1
                     if after < len(ids):
                         inferred["before_fixed_id"] = ids[after]
+                layout = raw["Randomization"]["Advanced"]
+                pool = list(map(str, position_list(layout.get("RandomizeAll", []))))
+                if pool:
+                    fixed = [str(x) for x in position_list(layout["FixedOrder"]) if x != "{~Randomized~}"]
+                    live = set(choice_definitions(raw))
+                    retired = sorted(set(pool + fixed) - live)
+                    if retired:
+                        inferred.update(
+                            retired_ids=retired, remaining_pool_ids=[cid for cid in pool if cid in live]
+                        )
                 self.assignments.append(inferred)
         for item in items:
             if item.question_type == "drawing":

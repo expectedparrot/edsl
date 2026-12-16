@@ -132,6 +132,8 @@ def import_qsf_command(
     Check data.spacers and data.archived_spacers for blank display steps.
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
+    For deleted and added choices, compare retired_ids and remaining_pool_ids
+    with the source. A single surviving choice cannot change position.
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For branches based on relative group order, check data.block_precedence.
     For assignments at the end of shuffled pages, check data.shuffled_page_writes.

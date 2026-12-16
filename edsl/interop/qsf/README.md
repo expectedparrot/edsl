@@ -539,6 +539,21 @@ or `Is Not Selected` only if both source IDs, the original question wording
 and a unique choice label agree. It never overrides an explicit operator.
 Inspect `data.recovered_page_tests` and try both answers before launch.
 
+A saved shuffle can still mention choices or matrix rows the author
+deleted. When one uninterrupted random pool has fixed neighbors, the
+importer checks the live definitions, `ChoiceOrder` and `NextChoiceId`.
+It removes retired IDs, preserves surviving fixed boundaries and keeps
+a strictly newer suffix fixed. Each suffix ID must exceed every ID in the
+old layout. If one multiple-choice option survives in the random pool, it
+has only one possible position. A split pool with deletions and additions
+or a new choice inserted among survivors still needs review.
+
+For a mixed deletion and addition, compare `data.appended_choices`
+fields `retired_ids`, `remaining_pool_ids` and `fixed_ids` with the source.
+A new ID never inherits the position of an old ID by matching its label.
+This reconstruction describes the saved settings. Check any available
+respondent display-order columns before relying on historical positions.
+
 When a Likert grid has an old fixed layout numbered from one with no
 random pool, the importer can preserve an edited `ChoiceOrder`. The
 definitions and order must agree, every ID must be below `NextChoiceId`

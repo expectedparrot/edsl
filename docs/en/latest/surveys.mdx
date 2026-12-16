@@ -32,6 +32,13 @@ consecutive branches that repeat the same block and selection test.
 For image-only radio choices, a later selected-choice prompt displays
 the files for that attempt. Verify the picture after changing the answer.
 
+After editing a randomized list, check `data.appended_choices` in the
+import report. When the old layout mentions retired IDs, compare
+`remaining_pool_ids` with the choices that should still move. New choices
+after the original run stay fixed. A single surviving option has only
+one position. Check the imported question and any matrix rows across
+several draws before fielding.
+
 A static choice description uses its source ID regardless of shuffled order.
 For a required question with two visible choices, a follow-up can display
 the unselected alternative after submission. For a choice with inline text,

@@ -442,6 +442,49 @@ def single_response_matrix(q, raw):
     )
 
 
+def _edited_pool(raw, ids, slots, pool, pinned):
+    """Reconcile one saved shuffle with removed IDs and a newer fixed tail."""
+    marker = "{~Randomized~}"
+    original = pool + pinned
+    live = set(ids)
+    retired = set(original) - live
+    if (
+        not retired or not pinned or len(pool) < 2
+        or raw.get("QuestionType") not in ("Matrix", "MC")
+        or len(original) != len(set(original))
+        or slots.count(marker) != len(pool)
+    ):
+        return None
+    start = slots.index(marker)
+    if slots[start:start + len(pool)] != [marker] * len(pool):
+        return None
+    limit = str(raw.get("NextChoiceId", ""))
+    if (
+        not re.fullmatch(r"[1-9][0-9]{0,11}", limit)
+        or any(not re.fullmatch(r"[1-9][0-9]{0,11}", cid) or int(cid) >= int(limit)
+               for cid in original + ids)
+    ):
+        return None
+    extra = [cid for cid in ids if cid not in original]
+    if extra and min(map(int, extra)) <= max(map(int, original)):
+        return None
+    before = [cid for cid in pinned[:start] if cid in live]
+    after = [cid for cid in pinned[start:] if cid in live]
+    remaining = [cid for cid in pool if cid in live]
+    if not remaining or (len(remaining) == 1 and raw["QuestionType"] != "MC"):
+        return None
+    # Positions inside the pool can differ from ChoiceOrder. Surviving
+    # fixed choices must still delimit exactly the same run. Never assign
+    # a new ID to an old slot by its label or its ordinal position.
+    end = len(before) + len(remaining)
+    if (
+        ids[:len(before)] != before or ids[end:] != after + extra
+        or set(ids[len(before):end]) != set(remaining)
+    ):
+        return None
+    return before + remaining + after + extra, set(before + after + extra)
+
+
 def static_row_layout(q, raw, *, allow_write_in=False):
     """Decode source positions, the permuted pool, and fixed choice IDs."""
     policy = _row_policy(raw.get("Randomization"))
@@ -526,6 +569,10 @@ def static_row_layout(q, raw, *, allow_write_in=False):
                     for cid in ids + pinned)
         ):
             return ids, set(ids)
+    if complete and (raw.get("QuestionType") == "Matrix" or set(ids) - set(pool + pinned)):
+        edited = _edited_pool(raw, ids, slots, pool, pinned)
+        if edited is not None:
+            return edited
     # Choices added after saving a shuffle can be absent from its slots.
     # Require an intact prefix of ChoiceOrder and a strictly newer suffix.
     # Removed entries within a single matrix pool consume no positions.

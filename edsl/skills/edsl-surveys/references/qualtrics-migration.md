@@ -205,6 +205,13 @@ second case requires a complete leading pool followed by an intact fixed
 ending. Check inferred positions against exported display-order columns
 when available. An insertion inside the shuffled pool remains ambiguous.
 
+When `retired_ids` is present, compare `remaining_pool_ids` to the brief.
+For one surviving choice, expect a stable list. Otherwise rehearse several
+draws with the same pinned choices or matrix rows. Check that a write-in
+stays attached to its row. Never substitute a new ID by its position in a
+deleted pool. Use exported display orders when available to test the
+inferred fixed suffix.
+
 If `data.block_question_reviews` is populated, inspect the settings listed
 for each flow ID. Rehearse the saved block draw with `ep surveys check-paths`
 and repair each question before fielding. For example, a missing answer pipe
