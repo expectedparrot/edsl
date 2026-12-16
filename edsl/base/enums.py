@@ -24,6 +24,7 @@ class QuestionType(EnumWithChecks):
     BUDGET = "budget"
     CHECKBOX = "checkbox"
     EXTRACT = "extract"
+    DRAWING = "drawing"
     FUNCTIONAL = "functional"
     LIST = "list"
     NUMERICAL = "numerical"
