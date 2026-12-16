@@ -206,3 +206,86 @@ def test_cli_returns_count_inputs_and_construction_guide(tmp_path):
     assert [c["question"] for c in count["checks"]] == ["trips_2", "trips_7"]
     assert receipt["numeric_row_count_guide"] == receipt["randomization_guides"][0]
     assert receipt["numeric_row_count_guide"].endswith("/numeric-row-counts.md")
+
+
+def payout_survey():
+    data, test = source(value="5", op="LessThanOrEqual")
+    elements = data["SurveyElements"]
+    slider = elements[0]["Payload"]
+    slider.pop("Randomization")
+    slider["Configuration"]["NumDecimals"] = "0"
+    slider["Validation"] = {"Settings": {"ForceResponse": "ON", "Type": "None"}}
+    slider["QuestionID"] = elements[0]["PrimaryAttribute"] = test["QuestionID"] = "QID1"
+    test["QuestionIDFromLocator"] = "QID1"
+    test["LeftOperand"] = test["ChoiceLocator"] = "q://QID1/ChoiceNumericEntryValue/2"
+    elements[-2]["Payload"][0]["BlockElements"][0]["QuestionID"] = "QID1"
+    elements[1]["Payload"]["QuestionText"] = "Bonus ${e://Field/bonus}"
+    flow = elements[-1]["Payload"]["Flow"]
+    first, branch = flow
+    last, = branch["Flow"]
+
+    def fields(name, **values):
+        return {"Type": "EmbeddedData", "FlowID": name, "EmbeddedData": [
+            {"Type": "Custom", "Field": k, "Value": v} for k, v in values.items()
+        ]}
+
+    branch["Flow"] = [fields("award", bonus="$e{50 - 25 + ${q://QID1/ChoiceNumericEntryValue/2}}")]
+    flow[:] = [first, fields("start", bonus="50", play="0"), branch, last]
+    return data
+
+
+def test_conditional_payment_reads_the_selected_row_and_preserves_the_default():
+    result = import_qsf(payout_survey())
+    start, step = result.assignments
+    assert step["kind"] == "conditional_calculated_write"
+    assert step["answer_inputs"] == {"q://QID1/ChoiceNumericEntryValue/2": "trips_2"}
+    assert [(d.source_id, d.feature) for d in result.diagnostics] == [("QID1", "Validation")]
+    survey = Survey.from_dict(result.survey.to_dict())
+    compute = survey[step["fields"]["bonus"]]
+    for value in (0, 1, 5, 6, 100):
+        ctx = {start["fields"]["bonus"]: {"answer": "50"},
+               "trips_2": {"answer": value}, "trips_7": {"answer": 80}}
+        marker = step["condition_question"]
+        rule, = survey.rule_collection.applicable_rules(survey.question_names.index(marker), before_rule=True)
+        if not rule.evaluate({"trips_2.answer": value}):
+            ctx[marker] = {"answer": "taken"}
+        actual = compute.answer_question_directly(ctx)["answer"]
+        assert actual == str(25 + value if value <= 5 else 50)
+
+
+@pytest.mark.parametrize("problem", ["missing", "fractional", "optional", "too_wide", "future"])
+def test_unsupported_payout_does_not_report_a_constant_bonus(problem):
+    data = payout_survey()
+    elements = data["SurveyElements"]
+    slider = elements[0]["Payload"]
+    flow = elements[-1]["Payload"]["Flow"]
+    if problem == "missing":
+        flow[2]["Flow"][0]["EmbeddedData"][0]["Value"] = "$e{50 - ${q://QID1/ChoiceNumericEntryValue/3}}"
+    elif problem == "fractional":
+        slider["Configuration"]["NumDecimals"] = "1"
+    elif problem == "optional":
+        slider.pop("Validation")
+    elif problem == "too_wide":
+        slider["Configuration"]["CSSliderMax"] = 500
+    else:
+        flow.insert(2, flow.pop(0))
+    report = import_qsf(data)
+    assert "${e://Field/bonus}" in report.survey["other"].question_text
+    assert not any(a.get("kind") == "conditional_calculated_write" for a in report.assignments)
+
+
+def test_cli_identifies_payout_operand_and_guide(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    path = tmp_path / "payout.qsf"
+    path.write_text(json.dumps(payout_survey()))
+    runner = CliRunner()
+    result = runner.invoke(app, ["surveys", "import-qsf", str(path), "--output", str(tmp_path / "offer.ep")])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    update, = data["conditional_slider_updates"]
+    assert update["answer_inputs"] == {"q://QID1/ChoiceNumericEntryValue/2": "trips_2"}
+    guide = runner.invoke(app, data["conditional_slider_guide"].split()[1:])
+    assert guide.exit_code == 0 and "conditional_slider_updates" in guide.output

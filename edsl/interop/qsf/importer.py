@@ -6636,7 +6636,10 @@ class _Compiler:
             return key
 
     def branch_values(self, child, values):
-        compiled = compile_calculations(self, values, writer_counts(child))
+        row_inputs = {}
+        compiled = compile_calculations(
+            self, values, writer_counts(child), answer_inputs=row_inputs
+        )
         if compiled is None:
             return None
         calculations, inputs = compiled
@@ -6646,7 +6649,7 @@ class _Compiler:
         if pipes is None:
             return None
         expressions, fields, answers = pipes
-        return (expressions, fields | inputs, answers), calculations
+        return (expressions, fields | inputs, answers | row_inputs), calculations
 
     def branch_pipes(self, child, values):
         """Compile quoted fragments and prior answers, never source expressions."""
@@ -9901,6 +9904,8 @@ class _Compiler:
                 subset = row_sample = None
             carry = None
             source_id = selected_choice_source(raw)
+            source_answer = None
+            source_skip = None
             if (
                 source_id and ordered_page and source_id in rows
                 and (source_id not in page_answers or (
@@ -9916,7 +9921,21 @@ class _Compiler:
                 and not display_unknown and not reactive
                 and source_id not in eligibility
             ):
-                previous = rows[source_id][1][0]
+                source_answer = rows[source_id]
+                if local_visibility[source_id] and not show:
+                    source_skip = f"not ({local_visibility[source_id]})"
+            elif (
+                source_id and ordered_page and source_id not in rows
+                and q.type == "single_choice" and not (uncertain or display_unknown or reactive)
+                and self.question_placements[source_id] == self.referenced[source_id] == 1
+                and self.question_placements[qid] == 1
+                and self.exposure_blocks.get(source_id) in self.preceding_blocks.get((block.id, node.id), ())
+            ):
+                # An earlier block may be conditional. Carry its original skip
+                # rule too, so a stale answer cannot revive a skipped source.
+                source_skip, source_answer = self.flow_exposures.get(source_id, (None, None))
+            if source_answer and len(source_answer[1]) == 1:
+                previous = source_answer[1][0]
                 parent_options = getattr(previous, "question_options", None)
                 # rows is local to this visit. A repeated block can safely
                 # reuse a single answer when the source occurs once per visit.
@@ -9924,13 +9943,16 @@ class _Compiler:
                     previous.question_type in ("multiple_choice", "multiple_choice_with_other")
                     and q.type == "single_choice"
                     and not previous.use_code and not getattr(previous, "option_content", None)
-                    and self.question_placements[source_id] == self.block_placements[block.id]
+                    and (
+                        source_id not in rows
+                        or self.question_placements[source_id] == self.block_placements[block.id]
+                    )
                     and not self.raw[source_id].get("DynamicChoices")
                 )
                 if (
                     isinstance(parent_options, list)
                     and (scalar or (
-                        previous.question_type in ("checkbox", "checkbox_with_other")
+                        source_id in rows and previous.question_type in ("checkbox", "checkbox_with_other")
                         and previous.question_name in self.checkboxes
                         and self.question_placements[source_id] == 1
                     ))
@@ -9945,9 +9967,9 @@ class _Compiler:
                     ))
                 ):
                     carry = previous.question_name
-                    if local_visibility[source_id] and not show:
-                        current_guard = exclude_when(current_guard, f"not ({local_visibility[source_id]})")
-                    if not (rows[source_id][0].validation and rows[source_id][0].validation.force_response):
+                    if source_skip and source_skip != current_guard:
+                        current_guard = exclude_when(current_guard, source_skip)
+                    if not (source_answer[0].validation and source_answer[0].validation.force_response):
                         self.response_reminders.setdefault(carry, False)
                     # Rule.evaluate passes strings through repr(), so the
                     # empty string has two quotes. Lists keep their real length.

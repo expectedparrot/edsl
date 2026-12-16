@@ -602,6 +602,16 @@ def import_qsf_command(
     if percentages:
         summary["score_percentages"] = percentages
         summary["score_percentage_guide"] = "ep skills show edsl-surveys --reference references/score-percentages.md"
+    slider_updates = [
+        plan for plan in report.assignments
+        if plan.get("kind") == "conditional_calculated_write"
+        and any("/ChoiceNumericEntryValue/" in ref for ref in plan.get("answer_inputs", {}))
+    ]
+    if slider_updates:
+        summary["conditional_slider_updates"] = slider_updates
+        summary["conditional_slider_guide"] = (
+            "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
+        )
     versioned = {
         field for a in report.assignments
         if a.get("kind") == "score_field_write" and a.get("result_type") == "text"

@@ -1009,6 +1009,12 @@ follow-up. A blank prompt leaves the option visible with a visually hidden
 in each question mapping when the block repeats. The source must have
 fixed, distinct text labels and occur once per visit. Same-page radio sources and coded answers need review.
 
+A single-choice follow-up can also read a radio or dropdown from a
+different block when both placements are unique and their order is fixed.
+It retains the earlier question's skip rule alongside any extra branch
+condition on the follow-up. After changing a route, a retained answer
+from a skipped question cannot make the follow-up visible.
+
 For `ChoiceGroup/SelectedChoices`, put a fixed-label checkbox on an earlier
 page in the same ordered block. A single-choice or checkbox follow-up
 uses `question_options="{{ traits.answer }}"` with the source question's
@@ -2013,6 +2019,15 @@ decimal constant or another known field, as in
 `$e{${e://Field/total}+${e://Field/bonus}}`. A skipped step keeps the previous
 value. An unassigned operand leaves the sum blank. Dotted field labels stay
 in the assignment record and use generated names in saved rules.
+
+An update such as `$e{50 - 25 + ${q://QID3/ChoiceNumericEntryValue/1}}`
+uses the submitted value of slider row `1`. Check
+`data.conditional_slider_updates` in `ep surveys import-qsf`. Each
+`answer_inputs` entry maps the source locator to the earlier numerical
+question. The importer requires a uniquely placed, required, whole-number
+slider with fixed rows and a bounded range. It checks each intermediate
+sum and keeps up to 256 possible results. The skipped branch retains the
+last payment. Test below, exactly at and above the decision threshold.
 
 The importer enumerates decimal sums as text, with at most four fractional
 digits per operand, 1,024 input pairs and 256 possible outputs per sum.

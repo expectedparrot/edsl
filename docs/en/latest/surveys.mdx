@@ -892,6 +892,8 @@ To rate only people named earlier, give each input a permanent key in a matrix. 
 
 The QSF importer recognizes single-answer Likert rows shown when a previously submitted text entry is nonempty. Check for `DisplayLogic` findings when the source can be skipped, the test depends on a live edit or the row is used in another rule. Run `ep skills show edsl-surveys --reference references/conditional-matrix-rows.md` to build and rehearse a grid with zero, one and two visible rows.
 
+A conditional payment can use a submitted whole-number slider row. For example, a study starts each participant with 50 credits. If a participant plays and loses, the survey subtracts 25 credits and adds the requested payment from the slider. A request for 4 credits then leaves 29. Someone who skips the game keeps 50. Check `data.conditional_slider_updates` for the source row and the name of the computed balance. Test the exact cutoff in both directions.
+
 For a running total in a branch, inspect `conditional_calculated_write` in the import report. EDSL can multiply a score from earlier graded choices by a positive integer and add a known decimal amount or a prior numeric field. For example, an update of `0.1` by `0.2` gives `0.3`. Skipping the update keeps `0.1`. Test both routes and verify the next question at the exact threshold.
 
 Suppose half the respondents should skip an optional module. A pick-one
@@ -1488,6 +1490,8 @@ For “Did the participant choose Yes in **any** tasting?”, a later branch che
 For a prompt showing several images, supply each image as a raster `FileStore` in the `graphics` argument to `import_qsf`. Key each file by its source URL or Qualtrics library ID. The importer reuses scenario fields for repeated images. A multiple-choice question can also use a distinct image for each option. Keep the attached scenario list with the survey and verify the image shown for each submitted value after a shuffle and refresh.
 
 A follow-up can ask respondents to narrow a list they just selected. For example, ask which traits apply on one page and which matter most on the next. The imported checkbox uses the first answer as its option list. In a loop, each follow-up reads only its own row. With no selections, the respondent skips the follow-up. The importer supports optional checkboxes that shuffle all carried choices and add no extra options.
+
+A later block can offer a respondent the one radio or dropdown choice they submitted earlier. For example, a comprehension check can ask respondents to reconsider their selected answer only after an incorrect response. Check `selected_choice_source` in the report and verify that skipping the earlier question also hides the follow-up.
 
 Deleted follow-ups stay out of the live flow. With `include_archived_questions=True`, look up the deleted question ID in `report.archived_questions.carry_forward_blocks`. The archive also retains pairs from unused standard blocks in their original order. Each entry has its own scenario list and Humanize settings. When a radio response controls the source, try both paths on the restored first page.
 

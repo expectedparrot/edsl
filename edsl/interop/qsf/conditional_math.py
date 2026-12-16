@@ -39,10 +39,17 @@ def formula(value):
         for sign, token in zip(["+"] + parts[1::2], parts[::2]):
             token = token.strip()
             field = arithmetic_field(token)
-            if not field and not re.fullmatch(r"0|[1-9][0-9]{0,11}", token):
+            slider = re.fullmatch(r"\$\{q://(QID[0-9]+)/ChoiceNumericEntryValue/([0-9]+)\}", token)
+            if slider:
+                operand = slider.groups()
+            elif field:
+                operand = field[1]
+            elif re.fullmatch(r"0|[1-9][0-9]{0,11}", token):
+                operand = int(token)
+            else:
                 return None
-            terms.append((-1 if sign == "-" else 1, field[1] if field else int(token)))
-        if any(isinstance(key, str) for _, key in terms):
+            terms.append((-1 if sign == "-" else 1, operand))
+        if any(not isinstance(key, int) for _, key in terms):
             return "linear", terms, None
     return None
 
@@ -178,7 +185,7 @@ def _addition(left, right):
     return f"{json.dumps(lookup)}.get({operand}, '')", domain
 
 
-def compile_calculations(compiler, values, outputs, *, integers_only=False):
+def compile_calculations(compiler, values, outputs, *, integers_only=False, answer_inputs=None):
     """Resolve operands at the write. Keep unrelated text pipes on their own path."""
     calculated, inputs = {}, {}
     # Reading the old value before or at its own write is unambiguous.
@@ -186,6 +193,26 @@ def compile_calculations(compiler, values, outputs, *, integers_only=False):
     written = set(outputs) - values.keys()
 
     def source(key):
+        if isinstance(key, tuple):
+            if answer_inputs is None:
+                return None
+            qid, row = key
+            item = compiler.score_slider_row(qid, row)
+            if item is None:
+                return None
+            question, _ = compiler.earlier_answers[qid]
+            low, high = item.min_value, item.max_value
+            if (
+                not question.validation or question.validation.force_response is not True
+                or question.validation.raw.get("ForceResponseType") not in (None, "ON")
+                or compiler.referenced[qid] != 1 or qid in compiler.duplicate_qids
+                or compiler.raw[qid].get("Randomization")
+                or low is None or high is None or not low <= high < low + _LIMIT
+                or max(abs(low), abs(high)) >= 10**12 or int(low) != low or int(high) != high
+            ):
+                return None
+            answer_inputs[f"q://{qid}/ChoiceNumericEntryValue/{row}"] = item.question_name
+            return item.question_name, {str(i) for i in range(int(low), int(high) + 1)}
         if key in written or key not in compiler.fields:
             return None
         name, domain = compiler.fields[key]

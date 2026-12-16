@@ -504,3 +504,57 @@ def test_deleted_gauge_keeps_original_link_and_labels_without_adding_live_answer
     name, = row["edsl_names"]
     assert archive.slider_settings[name]["format"]["appearance"] == "gauge"
     assert not report.survey.question_names
+
+
+def across_blocks():
+    data = plain_pair()
+    follow, first, blocks, flow = [e["Payload"] for e in data["SurveyElements"]]
+    first["Selector"] = "SAVR"
+    elements = blocks[0]["BlockElements"]
+    blocks.append({"ID": "BL_2", "Type": "Standard", "BlockElements": [elements.pop()]})
+    elements.pop()
+    flow["Flow"].append({"Type": "Standard", "ID": "BL_2", "FlowID": "FL_3"})
+    return data
+
+
+def test_cross_block_selection_requires_one_submitted_source():
+    data = across_blocks()
+    result = import_qsf(data)
+    assert result.questions[-1]["selected_choice_source"] == "consent"
+    survey = Survey.from_dict(result.survey.to_dict())
+    assert survey["feedback"].render({"consent": {"answer": "Monday"}}).question_options == ["Monday"]
+    rule, = survey.rule_collection.non_default_rules
+    assert rule.evaluate({"consent.answer": None})
+    assert not rule.evaluate({"consent.answer": "Monday"})
+
+
+@pytest.mark.parametrize("problem", ["repeated", "future"])
+def test_cross_block_selection_rejects_ambiguous_order(problem):
+    data = across_blocks()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if problem == "future":
+        flow.reverse()
+    else:
+        flow.insert(0, dict(flow[0], FlowID="FL_4"))
+    result = import_qsf(data)
+    assert all("selected_choice_source" not in r for r in result.questions)
+    assert any(d.feature == "DynamicChoices" for d in result.diagnostics)
+
+
+def test_cross_block_selection_rechecks_a_skipped_parent_after_edits():
+    data = across_blocks()
+    follow, first, blocks, flow = [e["Payload"] for e in data["SurveyElements"]]
+    gate = dict(first, QuestionID="QID3", DataExportTag="gate")
+    data["SurveyElements"].insert(0, {"Element": "SQ", "PrimaryAttribute": "QID3", "Payload": gate})
+    blocks[0]["BlockElements"][:0] = [{"Type": "Question", "QuestionID": "QID3"}, {"Type": "Page Break"}]
+    first["DisplayLogic"] = {"Type": "BooleanExpression", "inPage": False, "0": {
+        "Type": "If", "0": {"Type": "Expression", "LogicType": "Question", "QuestionID": "QID3",
+                           "ChoiceLocator": "q://QID3/SelectableChoice/7", "Operator": "Selected"},
+    }}
+    result = import_qsf(data)
+    assert result.questions[-1]["selected_choice_source"] == "consent"
+    survey = Survey.from_dict(result.survey.to_dict())
+    rule, = survey.rule_collection.applicable_rules(2, before_rule=True)
+    assert rule.evaluate({"gate.answer": "Tuesday", "consent.answer": "Wednesday"})
+    assert rule.evaluate({"gate.answer": "Monday", "consent.answer": None})
+    assert not rule.evaluate({"gate.answer": "Monday", "consent.answer": "Wednesday"})

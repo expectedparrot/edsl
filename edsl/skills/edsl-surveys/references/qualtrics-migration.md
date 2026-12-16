@@ -563,6 +563,20 @@ in order. Compare the [original and updated scores](score-snapshots.md) with
 the branch taken and skipped. A skipped question adds zero. A skipped write
 keeps the preceding value.
 
+For a conditional payout, read `data.conditional_slider_updates` from
+`ep surveys import-qsf`. Confirm the slider row in `answer_inputs` and
+the prior values in `field_inputs`. To build one from a brief, ask for a
+whole-number bid, draw the price once with `QuestionRandom` and save the
+price with `QuestionCompute`. Use the saved comparison to gate the lottery.
+Keep duplicate alternatives if three slots win and two lose. Compute the
+final balance on every route, preserving the initial balance for a skipped
+lottery. Check equality, one unit on either side, every slot and both signs.
+
+For a retry in a later block, point `question_options` at `{{ [pick.answer] }}`
+for the earlier single choice named `pick`. Skip the retry when the first
+answer is correct, blank or no longer on the active route. Change an earlier
+gate after answering to test for a stale selection.
+
 For running totals, find `conditional_calculated_write` in the report and use its `fields` mapping to inspect the saved answers. Replay the first award, an increment, a skipped update and an exact threshold. Check the total again after refresh. For a repeated graded block, check `data.score_visits` in `ep surveys import-qsf`. Each entry identifies a block visit (`visit_flow_id`), the questions graded on that visit (`score_inputs`), and the stored totals (`fields`). Replay a first-pass success, a correction, and a final failure. Confirm that only submitted choices from the current attempt contribute to its total. Humanize uses `preselect_from` to carry an editable answer into a retry. The saved survey retains separate answer columns for each attempt. Review unbound scores, unknown operands and categories that mix different block pools. Verify any score shown in a prompt separately from the branch decision.
 
 For a shuffled quiz with retries, use a full shuffle of the same blocks on
