@@ -1190,6 +1190,10 @@ it. Confirm the old answer cannot trigger the next display condition.
 
 ## Verify nested shuffles and standalone sliders
 
+When a shuffled branch starts with a screener and then shuffles its follow-ups, read the answer from that visit. For a new survey, give each treatment its own checkbox name. Keep its screener before the whole inner shuffle, group each follow-up with its timed display and response page, and use a skip rule on each dependent question. Selecting five traits out of fifteen should open exactly five follow-up blocks. Try two disjoint selections and check the order and the skipped timers. A reused screener in an unselected treatment must have no effect. Use the allocation ledger only for the outer balanced sample.
+
+For picture captions, check the scenario files, displayed text and response keys independently. Only a unique fixed assignment can become static caption text. Test the actual page after import, including the response prompt following a timed image.
+
 For an advanced shuffle inside a shuffled block, replay several order seeds
 after reloading the survey. Check that fixed questions keep their positions
 within the page and each live candidate appears once. Deleted placeholders

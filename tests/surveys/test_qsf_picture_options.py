@@ -125,3 +125,82 @@ def test_shuffled_write_in_follows_the_picture_key(tmp_path, selector, required)
             assert report.checkboxes["consent"].encode(value) == {"selected": ["3"], "write_ins": {"3": "extra"}}
         assert drawn._validate_answer({"answer": value})["answer"] == value
     assert positions == {0, 1}
+
+
+def test_picture_caption_accepts_combined_editor_styles_but_rejects_behavior(tmp_path):
+    data, files = pictures(tmp_path)
+    choices = data["SurveyElements"][1]["Payload"]["Choices"]
+    for item in choices.values():
+        item["Display"] += (
+            '<span style="font-size: 16px; color: rgb(0, 0, 0); '
+            'font-family: Arial, Helvetica, sans-serif;">Caption</span>'
+        )
+    report = import_qsf(data, graphics=files)
+    css = report.humanize_schema["survey"]["custom_css"]
+    assert "font-size:16px" in css and "color:#000000" in css
+    assert "font-family:arial,helvetica,sans-serif" in css
+    choices["3"]["Display"] += '<span style="font-size: 16px; display:none;">Hidden</span>'
+    assert any(d.feature == "Media" for d in import_qsf(data, graphics=files).diagnostics)
+
+
+def pictured_prompt(tmp_path, kind):
+    data, files = pictures(tmp_path)
+    elements = data["SurveyElements"]
+    elements[2]["Payload"][0]["BlockElements"][0].pop("SkipLogic")
+    raw = elements[1]["Payload"]
+    for key in ("ChoiceOrder", "Choices", "Randomization"):
+        raw.pop(key)
+    raw.update(
+        QuestionType=kind, Selector="TB" if kind == "DB" else "ML",
+        QuestionText=(
+            '<div><img src="https://school.qualtrics.com/CP/Graphic.php?IM=IM_a" '
+            'style="width: 120px; height: 70px;"/><br>'
+            '<span style="display: none;">&nbsp;</span><strong>${e://Field/trait}</strong></div>'
+        ),
+    )
+    entry = {"Type": "Custom", "Field": "trait", "Value": "Similar to you"}
+    # Assign after an earlier block. A field in the root prefix can be
+    # changed by replacing its scenario and must stay dynamic.
+    elements[2]["Payload"].append({
+        "ID": "BL_intro", "BlockElements": [elements[2]["Payload"][0]["BlockElements"].pop()],
+    })
+    elements[2]["Payload"][0]["BlockElements"].pop()
+    elements[3]["Payload"]["Flow"][:0] = [
+        dict(Type="Block", FlowID="FL_first", ID="BL_intro"),
+        dict(Type="EmbeddedData", FlowID="FL_intro", EmbeddedData=[entry]),
+    ]
+    return data, files, entry
+
+
+@pytest.mark.parametrize("kind", ["TE", "DB"])
+def test_fixed_field_and_picture_survive_together_in_both_presentations(tmp_path, kind):
+    data, files, _ = pictured_prompt(tmp_path, kind)
+    report = import_qsf(data, graphics=files)
+    assert not any(d.feature in ("Media", "PipedText") for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    item = survey["consent"]
+    assert item.question_type == ("free_text" if kind == "TE" else "survey_message")
+    nodes = report.humanize_schema["questions"]["consent"]["prompt_content"][0]["children"]
+    picture, br, caption = nodes
+    assert picture["width"] == 120 and picture["height"] == 70 and br["tag"] == "br"
+    assert caption == {"tag": "strong", "children": ["Similar to you"]}
+    assert report.scenario_list[0][picture["field"]].base64_string == files["IM_a"].base64_string
+    assert "scenario." + picture["field"] in item.question_text and "Similar to you" in item.question_text
+
+
+@pytest.mark.parametrize("bad", ["recipient", "markup", "late", "scenario", "missing"])
+def test_a_variable_or_unbound_caption_is_never_frozen(tmp_path, bad):
+    data, files, entry = pictured_prompt(tmp_path, "TE")
+    if bad == "recipient":
+        entry.update(Type="Recipient", Value=None)
+    elif bad == "markup":
+        entry["Value"] = "<strong>Different</strong>"
+    elif bad == "late":
+        data["SurveyElements"][3]["Payload"]["Flow"].reverse()
+    elif bad == "scenario":
+        data["SurveyElements"][3]["Payload"]["Flow"].pop(0)
+    else:
+        files.pop("IM_a")
+    report = import_qsf(data, graphics=files)
+    assert any(d.feature == "Media" for d in report.diagnostics)
+    assert "consent" not in report.message_prompts

@@ -2935,6 +2935,22 @@ checks the choice after the earlier block in that group. A branch that
 checks another group's answer requires a separate proof because that
 group may come later.
 
+A branch in a full shuffle can also ask a multiple-choice or checkbox
+screener before an inner full shuffle of conditional follow-ups. A reused
+block gets a separate answer name in each treatment. For example, if a
+participant chooses five of fifteen traits, all fifteen follow-ups have
+a position in the inner shuffle. Only the five selected traits open their
+pages. The outer draw still uses its own allocation rule. A controller
+that can move after its readers, recur in the same branch or be skipped
+cannot provide this guarantee.
+
+For pictured follow-ups, supply each original raster through `graphics`.
+A display or text-entry prompt can include the value of an earlier,
+unconditional `literal_write` alongside an inline image. The importer
+checks the single writer and the exact text before building scoped CSS
+and Humanize `prompt_content`. A mutable scenario column cannot supply
+a fixed caption. Check remaining `Media` diagnostics before fielding.
+
 For an `Empty` or `NotEmpty` test on a required single slider, the
 importer can compare the saved positions of two groups in a full
 shuffle. Every path through the source group must visit the slider

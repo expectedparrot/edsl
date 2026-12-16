@@ -130,3 +130,73 @@ def test_earlier_screener_moves_with_its_follow_up(operator):
     (skip,) = survey.rule_collection.applicable_rules(survey.question_names.index("follow"), before_rule=True)
     for answer in ("Yes", "No"):
         assert bool(skip.evaluate({"intro.answer": answer})) == ((answer == "Yes") != (operator == "Selected"))
+
+
+def nested_screeners():
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = instrument([["consent"], ["traits"], ["left"], ["right"], ["other"], ["finish"]])
+    elements = data["SurveyElements"]
+    for i in range(2):
+        elements[i]["Payload"].update(
+            QuestionType="MC", Selector="SAVR" if i == 0 else "MAVR",
+            ChoiceOrder=["1", "2"], Choices={"1": {"Display": "Yes"}, "2": {"Display": "No"}},
+        )
+    flow = elements[-1]["Payload"]["Flow"]
+    consent, traits, left, right, other, finish = flow
+
+    def treatment(key):
+        def copy(block):
+            return dict(block, FlowID=block["FlowID"] + key)
+
+        followups = randomizer([
+            branch("QIDtraits", 1, [copy(left)], "FL_positive" + key),
+            branch("QIDtraits", 2, [copy(right)], "FL_negative" + key),
+        ], "FL_follow" + key, EvenPresentation=True)
+        inner = branch("QIDconsent", 1, [copy(traits), followups], "FL_inner" + key)
+        draw = randomizer([inner, copy(other)], "FL_order" + key, EvenPresentation=True)
+        return branch("QIDconsent", 1, [draw], "FL_arm" + key)
+
+    flow[:] = [consent, randomizer([treatment("A"), treatment("B")], "FL_pick",
+                                 SubSet=1, EvenPresentation=True), finish]
+    return data, flow[1]["Flow"][0]["Flow"][0]["Flow"][0]["Flow"]
+
+
+def test_nested_permutations_use_each_treatments_own_screener(tmp_path):
+    data, _ = nested_screeners()
+    report = import_qsf(data, allocation_scope="study")
+    assert not [d for d in report.diagnostics if d.feature in ("BranchLogic", "Randomizer")]
+    path = tmp_path / "nested"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    assert sum(a.get("kind") == "block_order" for a in report.assignments) == 4
+    draw, = [a for a in report.assignments if a.get("kind") == "balanced_allocation"]
+    for i, suffix in enumerate(("", "_2")):
+        for value in ([], ["Yes"], ["No"], ["Yes", "No"]):
+            answers = {
+                "consent.answer": "Yes", draw["question"] + ".answer": str(i),
+                "traits.answer": ["No"], "traits_2.answer": ["Yes"],
+                "traits" + suffix + ".answer": value,
+            }
+            for j, visit in enumerate(("", "_2")):
+                for name, option in (("left", "Yes"), ("right", "No")):
+                    assert survey.rule_collection.skip_question_before_running(
+                        survey.question_names.index(name + visit), answers
+                    ) == (j != i or option not in value)
+
+
+@pytest.mark.parametrize("case", ["late", "duplicate", "hidden", "sample", "bad_locator"])
+def test_nested_draw_needs_a_guaranteed_earlier_screener(case):
+    data, steps = nested_screeners()
+    if case == "late":
+        steps.reverse()
+    elif case == "duplicate":
+        steps.insert(0, dict(steps[0], FlowID="FL_duplicate"))
+    elif case == "hidden":
+        data["SurveyElements"][1]["Payload"]["DisplayLogic"] = steps[1]["Flow"][0]["BranchLogic"]
+    elif case == "sample":
+        steps[0] = randomizer([steps[0], dict(steps[0], ID="BL_4", FlowID="FL_else")], SubSet=1)
+    else:
+        steps[1]["Flow"][0]["BranchLogic"]["0"]["0"]["ChoiceLocator"] = "q://QIDtraits/SelectableChoice/9"
+    report = import_qsf(data, allocation_scope="study")
+    assert any(d.feature in ("Randomizer", "BranchLogic") for d in report.diagnostics)

@@ -88,6 +88,54 @@ def _required_slider(compiler, test):
     return compiler.valid_entry_locator(test, qid, locator)
 
 
+def branch_draw_condition(compiler, branch, draw, arm):
+    """Prove a direct screener precedes this inner permutation on every visit.
+
+    The same block can occur in another treatment. The branch visitor will
+    resolve the actual answer and locator against its own placement. Never
+    carry this permission across a movable sibling or into a sampled draw.
+    """
+    if not compiler.closed_inventory:
+        return False
+    local = set()
+    for step in branch.children:
+        if step is draw:
+            break
+        if _has_jump(compiler, step):
+            return False
+        local.update(_fixed_sources(compiler, step, allow_permutation=True))
+    else:
+        return False
+    if not local:
+        return False
+    # Any additional visit in this branch could change the last submitted
+    # answer. In particular, a shuffled sibling has no fixed position.
+    pending = list(branch.children)
+    seen = set()
+    while pending:
+        step = pending.pop()
+        pending.extend(step.children)
+        block = compiler.blocks.get(step.block_id)
+        if block:
+            for item in block.elements:
+                if item.question_id in seen:
+                    local.discard(item.question_id)
+                seen.add(item.question_id)
+
+    def earlier_choice(test):
+        qid = test.get("QuestionID")
+        if (
+            test.get("Type") == "Expression" and test.get("LogicType") == "Question"
+            and isinstance(qid, str) and qid in local and qid not in compiler.duplicate_qids
+            and compiler.raw.get(qid, {}).get("QuestionType") == "MC"
+            and test.get("Operator") in ("Selected", "NotSelected")
+        ):
+            return True
+        return None
+
+    return boolean_expression(arm.branch_logic, earlier_choice, lambda _, parts: all(parts))
+
+
 def group_condition(compiler, shuffle, group, branch, positions):
     """Defer local answers until their visit, or prove a sibling presence check."""
     if not compiler.closed_inventory:

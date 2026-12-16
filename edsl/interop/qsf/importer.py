@@ -41,7 +41,7 @@ from .distinct_rounds import (
 from .drill_down import deleted_drill_down_template, drill_down_question, drill_down_test
 from .page_writes import PageWrites, emit_page_writes, page_writes
 from .first_display import first_display
-from .group_conditions import _has_jump, bind_positions, group_condition, valid_sources
+from .group_conditions import _has_jump, bind_positions, branch_draw_condition, group_condition, valid_sources
 from .budget_math import BudgetMath, calculated_content
 from .group_rank import GroupRankColumns, group_rank_question
 from .picture_options import picture_options
@@ -49,7 +49,7 @@ from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order,
 from .matrix_entries import (
     bind_entries, budget_entry_choices, carried_matrix_rows, entered_form_rows, grid_source, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
-from .display_graphics import attach_picture_form, bound_passage, editor_passage, graphic_message, graphic_prompt, picture_form, reading_passage
+from .display_graphics import attach_picture_form, bound_passage, fixed_graphic_text, editor_passage, graphic_message, graphic_prompt, picture_form, reading_passage
 from .treatment_prompts import label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
 from .hot_spots import hot_spot
@@ -5859,7 +5859,7 @@ class _Compiler:
             & {key.casefold() for key in self.arm_field_references(shuffle)}
         )
 
-    def full_draw_with_conditional_arms(self, node, positions=None):
+    def full_draw_with_conditional_arms(self, node, positions=None, *, enclosing_branch=None):
         """A permutation visits every eligible child; each child keeps its own draws."""
         if (
             not self.plain_draw(node)
@@ -5870,7 +5870,7 @@ class _Compiler:
         ):
             return False
 
-        def movable(step, group=None, *, top_level=False):
+        def movable(step, group=None, *, top_level=False, branch=None):
             if step.type == "end_survey":
                 return bool(_end_settings(self.source, step, quotas=bool(self.quotas or self.inactive_quotas)))
             # Resolve at entry unless the controller precedes the branch
@@ -5881,6 +5881,9 @@ class _Compiler:
                     allowed.add("BranchLogic")
                     if not self.branch_condition(step.branch_logic) and not (
                         group and group_condition(self, node, group, step, positions)
+                    ) and not (
+                        top_level and enclosing_branch
+                        and branch_draw_condition(self, enclosing_branch, node, step)
                     ):
                         return False
                 if step.raw.keys() - allowed or not step.children:
@@ -5890,10 +5893,11 @@ class _Compiler:
                 if group and self.exit_literals(step):
                     return True
                 parent = step if top_level and step.type == "group" else None
-                return all(movable(child, parent) for child in step.children)
+                scope = step if top_level and step.type == "branch" else None
+                return all(movable(child, parent, branch=scope) for child in step.children)
             if step.type == "randomizer" and len(step.children) > 1:
                 if step.randomizer.present == len(step.children):
-                    return self.full_draw_with_conditional_arms(step)
+                    return self.full_draw_with_conditional_arms(step, enclosing_branch=branch)
                 if self.exhausts_eligible_branches(step):
                     return True
                 if (group or top_level) and self.independent_group_draw(node, step):
@@ -11555,6 +11559,29 @@ class _Compiler:
         # A display-only item can contain several inline library pictures,
         # including a stimulus or feedback following a submitted answer.
         # Bind the complete fragment or keep the original media diagnostic.
+        # Humanize prompt nodes are static. Only inline a field whose
+        # unique, earlier assignment proves the same literal for every visit.
+        if (
+            not archived and not drawn_prompt and q.id not in self.loop_positions
+            and self.graphics and not q.choices and not q.scale
+            and (q.type, raw.get("QuestionType"), raw.get("Selector")) in (
+                ("text", "TE", "SL"), ("text", "TE", "ML"), ("text", "TE", "ESTB"),
+                ("descriptive", "DB", "TB"), ("descriptive", "DB", "PTB"),
+            )
+            and "<img" in q.raw_text.lower()
+            and (fragment := fixed_graphic_text(self, raw.get("QuestionText"), q.raw_text))
+        ):
+            if q.type == "descriptive":
+                raw = {**raw, "QuestionText": fragment}
+                q = replace(q, raw_text=fragment)
+            else:
+                try:
+                    caption = bound_passage(self, fragment, name)
+                except ValueError as exc:
+                    self.report(q.id, "Media", str(exc))
+                else:
+                    q = replace(q, raw_text=caption.question_text)
+                content = ""
         picture_message = None
         if (
             q.type == "descriptive" and raw.get("QuestionType") == "DB"

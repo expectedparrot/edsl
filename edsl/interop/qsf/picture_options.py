@@ -31,10 +31,13 @@ class _Label(HTMLParser):
             return
         if tag in ("span", "div") and len(attrs) == 1 and attrs[0][0] == "style":
             style = re.sub(r"\s+", "", attrs[0][1] or "").lower().rstrip(";")
-            if style in ("text-align:center", "color:#000000", "font-family:arial,helvetica,sans-serif") or re.fullmatch(
-                r"font-size:[1-9][0-9]?px", style
+            rules = style.replace("color:rgb(0,0,0)", "color:#000000").split(";")
+            if len({r.partition(":")[0] for r in rules}) == len(rules) and all(
+                r in ("text-align:center", "color:#000000", "font-family:arial,helvetica,sans-serif")
+                or re.fullmatch(r"font-size:[1-9][0-9]?px", r)
+                for r in rules
             ):
-                self.styles.add(style)
+                self.styles.update(rules)
                 return
         if tag == "font" and dict(attrs) == {"color": "#000000", "face": "Arial, Helvetica, sans-serif"}:
             self.styles.update(("color:#000000", "font-family:arial,helvetica,sans-serif"))

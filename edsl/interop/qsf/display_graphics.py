@@ -88,6 +88,42 @@ def editor_passage(raw):
         return draft
 
 
+def fixed_graphic_text(compiler, source, compiled):
+    """Resolve only literal text slots, never attributes or other templates."""
+    from .piping import PROMPT_FIELD
+    from .loops import has_graphic
+
+    if not isinstance(source, str) or not has_graphic(compiler.graphics, source):
+        return None
+    if source != compiled:
+        replacements = {}
+        for match in PROMPT_FIELD.finditer(source):
+            key = match[1]
+            if not key:
+                continue
+            name, domain = compiler.fields.get(key, (None, set()))
+            if (
+                len(domain) != 1 or compiler.guaranteed_field_domains.get(key) != domain
+                or compiler.writers[key] != 1
+                or not any(step.get("kind") == "literal_write" and step["fields"].get(key) == name
+                           for step in compiler.assignments)
+            ):
+                return None
+            value, = domain
+            if not isinstance(value, str) or re.search(r"[<>&{}]", value):
+                return None
+            replacements[key] = ("{{ " + name + ".answer }}", value)
+        def resolve(index):
+            return PROMPT_FIELD.sub(
+                lambda m: replacements[m[1]][index] if m[1] else m[0], source
+            )
+        if resolve(0) != compiled:
+            return None
+        source = resolve(1)
+    # The editor sometimes leaves a hidden nonbreaking space between spans.
+    return source.replace('<span style="display: none;">&nbsp;</span>', '')
+
+
 def bound_passage(compiler, text, name):
     # Commit file bindings only after the whole fragment has been validated.
     fields = compiler.graphic_fields.copy()
