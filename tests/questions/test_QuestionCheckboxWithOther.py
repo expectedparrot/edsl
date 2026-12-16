@@ -17,6 +17,19 @@ def question():
     )
 
 
+@pytest.mark.parametrize("as_dict", [False, True])
+def test_dynamic_inline_other_must_be_present_after_render(as_dict):
+    question = QuestionCheckBoxWithOther(
+        question_name="pick", question_text="Which?", question_options="{{ available }}",
+        inline_other="required", other_option_text="Write here",
+    )
+    choices = ["A", "B", "Write here"]
+    rendered = question.render({"available": choices}, return_dict=as_dict)
+    assert (rendered["question_options"] if as_dict else rendered.question_options) == choices
+    with pytest.raises(ValueError, match="inline write-in"):
+        question.render({"available": choices[:-1]}, return_dict=as_dict)
+
+
 def test_construction(question):
     assert question.question_type == "checkbox_with_other"
     assert question.question_options == ["Pizza", "Pasta", "Salad"]

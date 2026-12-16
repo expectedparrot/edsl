@@ -318,6 +318,21 @@ may replace. Test the incoming value, a missing column, and two successive
 matches. Each later prompt should see the last assignment on its path.
 Keep the source row keys when a matrix uses these values in row labels.
 
+For a confirmation step, inspect `data.branch_answer_copies`. Make the
+original trigger the screen and the correction pass, then reverse them.
+Test a path without the confirmation page. Check required text and any
+additional format constraints separately. For a new design, use a
+`QuestionCompute` with `result_type="text"` after submission, extract
+the selected correction with `write_in_text` and mark respondent text
+`verbatim` when rendering.
+
+For `data.conditional_choice_slots`, try a scenario that hides the fixed
+option and one that shows it. Resolve the option list before calling
+`replay_option_draw`. In a new checkbox design, include the fixed labels
+in `options_to_pin` and keep the `inline_other` label in every possible
+list. Confirm a refresh preserves the order and a hidden answer fails
+validation.
+
 For a full shuffle with a write-in choice, include its label in the
 option list and add the question to `questions_to_randomize`. Use
 `options_to_pin` only if the label should stay in one position. After

@@ -177,7 +177,7 @@ class QuestionCheckBoxWithOther(QuestionCheckBox):
         self,
         question_name: str,
         question_text: str,
-        question_options: list[str],
+        question_options: list[str] | str,
         min_selections: Optional[int] = None,
         max_selections: Optional[int] = None,
         include_comment: bool = True,
@@ -218,8 +218,10 @@ class QuestionCheckBoxWithOther(QuestionCheckBox):
         if inline_other is not None:
             if (
                 inline_other not in ("optional", "required")
-                or not isinstance(question_options, list)
-                or other_option_text not in question_options
+                # Rendering constructs a fresh question with the resolved
+                # list. Validate the write-in position at that point.
+                or not isinstance(question_options, (list, str))
+                or (isinstance(question_options, list) and other_option_text not in question_options)
             ):
                 raise ValueError(
                     "inline_other requires an optional or required write-in at a named option"

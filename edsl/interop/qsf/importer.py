@@ -98,6 +98,7 @@ from .choices import (
     choice_definitions,
     copied_choices,
     choice_slot_order,
+    conditional_checkbox_slots,
     choice_subset,
     carousel_matrix_settings,
     drag_drop_matrix_settings,
@@ -183,6 +184,7 @@ from .treatment import (
     field_predicate,
     field_template,
     field_values_expression,
+    BRANCH_COPY_PIPE,
     BRANCH_PIPE,
     initial_literals,
     known_field_writers,
@@ -1238,6 +1240,7 @@ class _Compiler:
         self.file_uploads = {}
         self.message_css = {}
         self.pinned_options = {}
+        self.conditional_options = {}
         self.shuffled_questions = []
         self.reversed_scales = []
         self.shared_reversals = sum(
@@ -1501,6 +1504,10 @@ class _Compiler:
         sequence = []
         for item in self.items:
             sequence.extend(self.state_prefixes.get(item.question_name, []))
+            # Carry-forward and choice tests need the complete ID-to-label
+            # mapping until all follow-ups have been compiled.
+            if item.question_name in self.conditional_options:
+                item.question_options = self.conditional_options[item.question_name]
             sequence.append(item)
         survey = survey_class(
             sequence,
@@ -2970,7 +2977,7 @@ class _Compiler:
                 if isinstance(value, str) and "${" in value:
                     return self.piped_contains(test)
                 if isinstance(field, str) and field in self.fields and (
-                    field in self.recipient_fields or field == self.start_date_key
+                    field in self.recipient_fields or field in self.piped_text_fields or field == self.start_date_key
                 ):
                     return text_contains(test, self.fields[field][0], calendar=field == self.start_date_key)
             if isinstance(field, str) and field in self.fields and test.get("Operator") in (
@@ -6517,7 +6524,7 @@ class _Compiler:
 
     def branch_literals(self, child):
         return initial_literals(
-            child, branch=True, calculations=True,
+            child, branch=True, calculations=True, written_choices=True,
             allow_label=lambda key, value: label_only(self, key, [value]),
         )
 
@@ -6699,7 +6706,7 @@ class _Compiler:
                 if id(child) in self.branch_recipients:
                     self.bind_recipient_fields(child, values, marker=marker, branch_id=branch.id)
                     continue
-                compiled = self.branch_values(child, values)
+                compiled = self.branch_values(branch, child, values)
                 if compiled is not None:
                     pipes, calculations = compiled
                     self.bind_positioned_literals(
@@ -6738,7 +6745,7 @@ class _Compiler:
         except UnicodeDecodeError:
             return key
 
-    def branch_values(self, child, values):
+    def branch_values(self, branch, child, values):
         row_inputs = {}
         compiled = compile_calculations(
             self, values, writer_counts(child), answer_inputs=row_inputs
@@ -6747,25 +6754,66 @@ class _Compiler:
             return None
         calculations, inputs = compiled
         pipes = self.branch_pipes(
-            child, {k: v for k, v in values.items() if k not in calculations}
+            child, {k: v for k, v in values.items() if k not in calculations}, branch=branch,
         )
         if pipes is None:
             return None
         expressions, fields, answers = pipes
         return (expressions, fields | inputs, answers | row_inputs), calculations
 
-    def branch_pipes(self, child, values):
+    def selected_pipe_source(self, branch, qid):
+        """A selected answer proves a co-displayed entry was served in this block."""
+        if not branch or qid not in self.exposure_blocks or self.question_placements[qid] != 1:
+            return None
+
+        def selected(test):
+            source = test.get("QuestionID")
+            if (
+                test.get("LogicType") != "Question" or test.get("Operator") != "Selected"
+                or not isinstance(source, str) or source not in self.submitted_answers
+                or self.exposure_blocks.get(source) != self.exposure_blocks[qid]
+                or self.flow_exposures[source][0] != self.flow_exposures[qid][0]
+            ):
+                return None
+            return source
+
+        # A single positive selection suffices. A disjunction could pass
+        # without the entry ever appearing.
+        source = boolean_expression(branch.branch_logic, selected, combine=lambda *_: None)
+        if source:
+            return self.flow_exposures[qid][1]
+        return None
+
+    def branch_pipes(self, child, values, *, branch=None):
         """Compile quoted fragments and prior answers, never source expressions."""
         expressions, fields, answers = {}, {}, {}
         outputs = writer_counts(child)
         for field, value in values.items():
             parts = []
             start = 0
-            for match in BRANCH_PIPE.finditer(value):
+            for match in BRANCH_COPY_PIPE.finditer(value):
                 parts.append(json.dumps(value[start:match.start()], ensure_ascii=False))
-                qid, key = match.groups()
-                if qid:
+                qid, key, written, cid = match.groups()
+                if written:
+                    previous = self.earlier_answers.get(written) or self.selected_pipe_source(branch, written)
+                    if not previous or len(previous[1]) != 1 or self.question_placements[written] != 1:
+                        return None
+                    question, (item,) = previous
+                    if item.question_type != "multiple_choice_with_other":
+                        return None
+                    source = write_in_sources(question, item, self.raw[written]).get(
+                        (written, "ChoiceTextEntryValue", cid)
+                    )
+                    if not source:
+                        return None
+                    answers[written] = source.name
+                    parts.append(source.expression())
+                elif qid:
                     previous = self.earlier_answers.get(qid)
+                    if not previous and (q := self.questions.get(qid)) and q.validation and (
+                        q.validation.force_response is True
+                    ):
+                        previous = self.selected_pipe_source(branch, qid)
                     if self.recipient_prompt_copies.get(id(child)) == qid:
                         # The preceding page and this exact write both test
                         # the same missing input. Keep other reads guarded.
@@ -9921,7 +9969,11 @@ class _Compiler:
                 )
                 continue
             raw = self.raw[qid]
-            q, pins = choice_slot_order(self.questions[qid], raw)
+            conditional_slots = conditional_checkbox_slots(self, self.questions[qid], raw)
+            if conditional_slots:
+                q, pins, slot_conditions = conditional_slots
+            else:
+                q, pins = choice_slot_order(self.questions[qid], raw)
             display = raw.get("DisplayLogic")
             reactive = raw.get("InPageDisplayLogic")
             if (
@@ -10238,6 +10290,19 @@ class _Compiler:
                     complement=complement, budget_inputs=budget_inputs and bool(entry_rows)
                 )
             )
+            if conditional_slots and items:
+                item, = items
+                parts = [
+                    f"({label!r} if {slot_conditions[c.id]} else none)" if c.id in slot_conditions else repr(label)
+                    for c, label in zip(q.choices, item.question_options, strict=True)
+                ]
+                self.conditional_options[item.question_name] = (
+                    "{{ [" + ", ".join(parts) + "] | reject('none') | list }}"
+                )
+                self.assignments.append(dict(
+                    kind="conditional_choice_slots", source_id=q.id, target=item.question_name,
+                    conditions=slot_conditions,
+                ))
             if recovered_form and items:
                 self.report(
                     qid, "RecoveredFormReference",

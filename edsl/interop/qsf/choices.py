@@ -642,9 +642,9 @@ def static_row_layout(q, raw, *, allow_write_in=False):
             slots = [*slots, *extra]
             pinned.extend(extra)
     # Surplus placeholders in a single run cannot affect which side
-    # of a fixed matrix row any live member of the pool appears on.
+    # of a fixed choice or matrix row any live member appears on.
     if (
-        complete and raw.get("QuestionType") == "Matrix" and pinned
+        complete and raw.get("QuestionType") in ("MC", "Matrix") and pinned
         and slots.count(marker) > len(pool) >= 2 and sorted(pinned + pool) == sorted(ids)
     ):
         start = slots.index(marker)
@@ -714,6 +714,65 @@ def appended_choice_ids(q, raw, pinned_choices):
         ordered, fixed = layout
     slots = set(map(str, position_list(policy["Advanced"]["FixedOrder"])))
     return [cid for cid in ordered if cid in fixed and cid not in slots]
+
+
+def conditional_checkbox_slots(compiler, q, raw):
+    """Filter fixed choices by submitted field values before shuffling the pool."""
+    from .logic import boolean_expression
+    from .treatment import field_predicate
+
+    policy = raw.get("Randomization")
+    if (
+        q.type != "multi_choice" or raw.get("Selector") not in ("MAVR", "MAHR")
+        or not isinstance(policy, dict) or policy.get("Type") != "Advanced"
+        or not isinstance(raw.get("Choices"), dict)
+        or any(raw.get(k) for k in ("ChoiceGroups", "ChoiceRandomization", "ChoiceDisplayLogic"))
+        or any(not isinstance(c.text, str) or re.search(r"[{}<>]", c.text) for c in q.choices)
+        or compiler.scripted
+    ):
+        return None
+
+    def field_check(test):
+        field = test.get("LeftOperand")
+        if (
+            test.get("Type") != "Expression" or test.get("LogicType") != "EmbeddedField"
+            or test.get("Operator") not in ("EqualTo", "NotEqualTo")
+            or not isinstance(field, str) or field not in compiler.fields
+            or test.keys() - {"Type", "LogicType", "Operator", "LeftOperand", "RightOperand",
+                              "Description", "Conjunction", "Conjuction"}
+        ):
+            return None
+        rule = field_predicate(test, compiler.fields, compiler.guaranteed_field_domains,
+                               recipient_fields=compiler.recipient_fields)
+        name = compiler.fields[field][0]
+        token = "{{ " + name + ".answer }}"
+        if not rule or not rule.startswith(token) or any(c in rule[len(token):] for c in "{}"):
+            return None
+        return f"({name} is defined and {name}.answer{rule[len(token):]})"
+
+    choices = {}
+    conditions = {}
+    for cid, choice in raw["Choices"].items():
+        if not isinstance(choice, dict):
+            return None
+        choices[cid] = dict(choice)
+        if "DisplayLogic" in choice:
+            logic = choices[cid].pop("DisplayLogic")
+            expression = boolean_expression(logic, field_check)
+            if not expression or flagged(choice.get("TextEntry")):
+                return None
+            conditions[cid] = expression
+    if not conditions:
+        return None
+    ordered, pins = choice_slot_order(q, dict(raw, Choices=choices))
+    if (
+        not pins or not conditions.keys() <= pins or len(q.choices) != len(ordered.choices)
+        or sum(flagged(c.get("TextEntry")) for c in choices.values()) > 1
+        or any(flagged(c.get("ExclusiveAnswer")) for c in choices.values())
+        or len(ordered.choices) - len(pins) < 2
+    ):
+        return None
+    return ordered, pins, conditions
 
 
 def choice_slot_order(q, raw):

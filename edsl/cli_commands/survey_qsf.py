@@ -168,6 +168,10 @@ def import_qsf_command(
     With --include-archived-questions, inspect data.timer_restoration_guide
     for deleted or unplaced timers. They remain outside the live survey.
     Check data.spacers and data.archived_spacers for blank display steps.
+    Check data.branch_answer_copies for answers written to fields inside
+    branches and data.conditional_choice_slots for fixed checkbox choices
+    filtered by field values before the shuffle.
+
     Check data.form_choices for radios, checkboxes and rankings supplied
     by earlier form fields. Use the stable field keys for answers.
     Check data.text_prefills for editable text starts. Attach the indicated
@@ -720,6 +724,19 @@ def import_qsf_command(
         if plan.get("kind") in ("conditional_literal_write", "conditional_piped_write")
         for field, name in plan.get("fields", {}).items() if field in incoming
     ]
+    copies = [
+        {key: plan[key] for key in ("flow_id", "branch_flow_id", "fields", "answer_inputs")}
+        for plan in report.assignments if plan.get("kind") == "conditional_piped_write"
+        and plan.get("answer_inputs")
+    ]
+    if copies:
+        summary["branch_answer_copies"] = copies
+    slots = {
+        plan["target"]: {"qid": plan["source_id"], "choice_ids": list(plan["conditions"])}
+        for plan in report.assignments if plan.get("kind") == "conditional_choice_slots"
+    }
+    if slots:
+        summary["conditional_choice_slots"] = slots
     if replacements:
         summary["replaced_recipient_inputs"] = replacements
     for prefix, bank in (("", report), ("archived_", report.archived_questions)):

@@ -332,6 +332,10 @@ class WriteInText:
     name: str
     label: str
 
+    def expression(self):
+        label = json.dumps(self.label).replace("&", r"\u0026").replace("'", r"\u0027")
+        return f"(({self.name}.answer if {self.name} is defined else none) | write_in_text({label}))"
+
 
 @dataclass(frozen=True)
 class RankedChoices:
@@ -659,11 +663,7 @@ def pipe_text(text, answers, *, prompt=False, expanded=False, keyed_label=False)
         if isinstance(name, WriteInText):
             if not prompt:
                 return match[0]
-            label = json.dumps(name.label).replace("&", r"\u0026").replace("'", r"\u0027")
-            return (
-                "{{ (" + name.name + ".answer if " + name.name + " is defined else none)"
-                " | write_in_text(" + label + ") | verbatim }}"
-            )
+            return "{{ " + name.expression() + " | verbatim }}"
         # The importer only binds a complement for a mandatory binary
         # source. The same fixed lookup can be used in a choice label.
         if match[2] == "ChoiceGroup/UnselectedChoices" and not isinstance(name, ChoiceRecode):

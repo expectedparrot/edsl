@@ -503,6 +503,12 @@ class QuestionBaseGenMixin:
             except Exception:
                 pass
 
+        if self.question_type == "checkbox_with_other" and self.inline_other and isinstance(original_question_options, str):
+            # A raw serving dictionary bypasses constructor validation too.
+            resolved = rendered_dict.get("question_options")
+            if not isinstance(resolved, list) or self.other_option_text not in resolved:
+                raise ValueError("Resolved checkbox choices must include the inline write-in.")
+
         if self.question_type in ("multiple_choice", "checkbox", "rank") and rendered_dict.get("option_labels"):
             # A piped list can select a subset of the authored keys. A
             # respondent must never receive labels belonging to hidden keys.

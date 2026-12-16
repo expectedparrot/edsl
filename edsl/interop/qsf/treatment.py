@@ -358,6 +358,12 @@ BRANCH_PIPE = re.compile(
 )
 
 
+# Only an ordered branch write can read a submitted option's own text.
+BRANCH_COPY_PIPE = re.compile(
+    BRANCH_PIPE.pattern + r"|\$\{q://(QID\d+)/ChoiceTextEntryValue/([0-9]+)\}"
+)
+
+
 def _computed_key(key):
     # Computed fields keep the original key in the crosswalk. The name
     # used in expressions has a qsf_ prefix, so years can lead the key.
@@ -366,10 +372,12 @@ def _computed_key(key):
 
 def initial_literals(
     node, writers=None, *, branch=False, calculations=False, field_pipes=False, panel=False,
-    allow_label=None,
+    allow_label=None, written_choices=False,
 ):
     """Check declaration syntax. Resolve pipes only at the actual write."""
     allowed_pipe = BRANCH_PIPE if branch else _FIELD_PIPE if field_pipes else None
+    if branch and written_choices:
+        allowed_pipe = BRANCH_COPY_PIPE
     if node.type != "embedded_data" or node.children or node.raw.get("BranchLogic"):
         return None
     fields = node.raw.get("EmbeddedData")

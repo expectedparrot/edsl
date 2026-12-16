@@ -923,6 +923,16 @@ even when their text is identical. Use `report.checkboxes[name].encode(answer)`
 to recover the selected Qualtrics choice IDs and a mapping from IDs to text.
 Selecting an exclusive option still clears all other choices.
 
+For an advanced checkbox shuffle, a fixed choice may depend on an earlier
+embedded field. Inspect `data.conditional_choice_slots` in the CLI output.
+EDSL resolves those conditions before the ordinary deferred shuffle. The
+other fixed choices keep their places in the visible list, including a
+required write-in. An uninterrupted run of surplus random placeholders
+can shrink when the pins and pool account for every choice exactly once.
+A gap between runs, a missing ID, or a condition on a shuffled option still
+requires review. Try both values of the field, refresh the page and check
+that only selected labels reach a carry-forward question.
+
 For fixed checkbox labels, a later prompt can use
 `ChoiceGroup/SelectedChoices` for the labels or `SelectedChoicesTextEntry`
 to substitute details. The importer uses a comma and space between values
@@ -1376,6 +1386,16 @@ literal braces in an answer. The importer keeps comparisons that require a
 known list of possible values under review. References to future questions,
 fields written in the same declaration and authored template code also need
 review.
+
+For a confirmation page, a positive choice can copy a required text
+answer shown under the same condition. A correction can instead copy
+`${q://QID2/ChoiceTextEntryValue/5}` from the selected radio option.
+The built-in `write_in_text` filter extracts just its text. Inspect
+`data.branch_answer_copies` for the source answer and destination of each
+write. A later branch may use `Contains` or `DoesNotContain` on the
+saved string. Test an unchanged answer, a replacement, and a path that
+skips both questions. Check validation separately, including any email
+format required on the correction.
 
 An unresolved write, active question script or opaque flow action can leave
 later field references under review.
