@@ -2886,8 +2886,18 @@ one budget per row for `WTB` or one per column for `WVTB`. Each
 their original `choice_id` and `answer_id`. Browser respondents see
 the budgets together. A single-column `WVTB` with validation type
 `None` gets independent numeric inputs with a running total, even if
-a stale `ChoiceTotal` remains. Additional range constraints, custom
-validation, write-ins and active draws require review.
+a stale `ChoiceTotal` remains. In a single column, a trailing optional
+write-in follows the numerical fields. A fixed total can use budget
+write-ins or shuffle all options by stable choice ID.
+
+For static `WTB` and `WOTB` grids with custom validation, inspect
+`questions[].numeric_cells`. Each numerical answer retains the original
+row and column IDs. Conjunctive presence checks and inclusive bounds on
+every cell become required fields with the intersection of the enabled
+range and cell limits. A repeated presence check on an earlier required
+cell on the same fixed page does not require the current cell. Blank
+defaults stay blank. Partial coverage, disjunctions, unknown references
+and nonblank defaults need review.
 
 ### Calculations between fixed-total pages
 

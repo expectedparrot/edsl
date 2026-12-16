@@ -461,6 +461,23 @@ def bind_entries(compiler, q, raw, rows, items, visibility, *, drawn):
     """Return source ID -> native text question. Leave ambiguous bindings visible for review."""
     if not rows:
         return {}
+    if (
+        raw.get("Selector") == "CS" and raw.get("SubSelector") == "WVTB"
+        and items and len(items) == len(q.choices)
+        and all(item.question_name in compiler.numeric_row_settings for item in items)
+        and set(rows) == {q.choices[-1].id} and simple_write_in(rows[q.choices[-1].id])
+        and not visibility
+    ):
+        # The numerical group has no option slots. Follow its final field
+        # immediately with the optional description on the same page.
+        cid = q.choices[-1].id
+        owner = items[-1].question_name
+        name = make_name(f"{owner}_text", q.id, compiler.names)
+        label = compiler.numeric_row_settings[owner]["format"]["label"]
+        inputs = {cid: QuestionFreeText(question_name=name, question_text=f"Text entry for {label}")}
+        compiler.matrix_settings[name] = {"optional": True}
+        compiler.matrix_inputs[owner] = inputs
+        return inputs
     budget = len(items) == 1 and items[0].question_type == "budget"
     feature = "BudgetTextEntry" if budget else "MatrixTextEntry"
     if (

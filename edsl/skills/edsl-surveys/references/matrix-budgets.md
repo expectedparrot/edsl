@@ -28,3 +28,19 @@ source IDs even if you rename options later.
 
 If the brief asks only to display a running total, use independent
 [numeric rows](numeric-rows.md). A budget enforces the sum.
+
+## Enter each amount independently
+
+For a brief that asks how many days someone worked in each location,
+allowing any total, create one numerical field per cell. Group each
+week's fields under one heading. Set the range on each field and use
+`show_total` only when the respondent should see the running sum.
+A description of the last row can be a separate optional free-text
+field immediately after the numbers.
+
+After a QSF import, inspect `data.numeric_cells` and the Humanize
+`optional` flags. If only the first week is required, check that
+zero is accepted, a blank first week blocks submission and a blank
+second week stays empty. For a shuffled single-column allocation,
+look up each `data.budget_cells` option key in `option_labels` before
+interpreting the amount. Never infer row identity from display order.

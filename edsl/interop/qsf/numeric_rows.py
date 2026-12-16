@@ -4,7 +4,8 @@ from dataclasses import replace
 import re
 
 from ...questions import QuestionBudget, QuestionNumerical
-from .choices import choice_definitions, simple_order
+from .choices import choice_definitions, simple_order, static_row_layout
+from .logic import boolean_expression
 from .questions import display, labels, source_number, text_box_config
 
 
@@ -121,7 +122,7 @@ def numeric_rows(q, raw, name, *, prompt=None):
     return items, formats
 
 
-def _matrix_axis(raw, axis, choices):
+def _matrix_axis(raw, axis, choices, *, single_column=False):
     entries = raw.get(axis + "s")
     order = raw.get(axis + "Order")
     ids = [c.id for c in choices]
@@ -130,30 +131,133 @@ def _matrix_axis(raw, axis, choices):
         or not isinstance(order, list) or list(map(str, order)) != ids
         or not isinstance(entries, dict) or set(entries) != set(ids)
         or any(not re.fullmatch(r"[0-9]+", key) for key in ids)
-        or any(not isinstance(entry, dict) or set(entry) != {"Display"}
-               or not isinstance(entry["Display"], str) for entry in entries.values())
+        or any(not isinstance(entry, dict) or not isinstance(entry.get("Display"), str)
+               or entry.keys() - ({"Display", "InputWidth", "TextEntry"} if single_column else {"Display"})
+               or entry.get("TextEntry") not in (None, "false", False, "true", True)
+               for entry in entries.values())
     ):
         raise ValueError(f"Constant-sum matrix requires static ordered {axis} IDs")
+
+
+def shuffled_matrix_budget(q, raw):
+    """Only an entire single-column allocation can use a single option draw."""
+    return (
+        raw.get("SubSelector") == "WVTB" and len(q.scale) == 1 and len(q.choices) > 1
+        and q.validation and q.validation.type == "ChoicesTotal"
+        and isinstance(raw.get("Choices"), dict)
+        and isinstance(raw.get("Randomization"), dict)
+        and raw["Randomization"].get("Type") in ("All", "Advanced")
+        and static_row_layout(q, raw) == ([c.id for c in q.choices], set())
+    )
 
 
 def fixed_matrix_order(q, raw):
     policy = raw.get("Randomization")
     return (
-        not policy or simple_order(policy, "None")
+        not policy or policy == {"TotalRandSubset": ""} or simple_order(policy, "None")
         or (len(q.choices) == 1 and simple_order(policy, "All"))
     )
 
 
-def constant_sum_matrix(q, raw, name):
+def _cell_bounds(q, raw, check, config, required_cells):
+    """Compile a conjunction of required cell tests, preserving both source axes."""
+    custom = check.get("CustomValidation")
+    if not isinstance(custom, dict) or custom.keys() - {"Logic", "Message"}:
+        raise ValueError("Missing or customized matrix validation")
+    message = custom.get("Message")
+    if message and (not isinstance(message, dict) or message.get("subMessageID") != "VE_FORCE_RESPONSE"):
+        raise ValueError("Customized matrix error message requires review")
+    defaults = raw.get("DefaultChoices")
+    if defaults and (
+        not isinstance(defaults, dict)
+        or any(not isinstance(row, dict)
+               or any(not isinstance(cell, dict) or set(cell) != {"Value"}
+                      or not isinstance(cell["Value"], str) or cell["Value"].strip()
+                      for cell in row.values()) for row in defaults.values())
+    ):
+        raise ValueError("Nonblank matrix defaults require review")
+    low = high = None
+    if check.get("EnforceRange") == "ON":
+        low, high = (source_number(config.get(k)) for k in ("CSSliderMin", "CSSliderMax"))
+    cells = {f"q://{q.id}/ChoiceNumericEntryValue/{c.id}/{a.id}" for c in q.choices for a in q.scale}
+    bounds = {}
+
+    def term(test):
+        locator = test.get("ChoiceLocator")
+        source = test.get("QuestionID")
+        if (
+            test.keys() - {"Type", "LogicType", "QuestionID", "QuestionIDFromLocator",
+                           "QuestionIsInLoop", "ChoiceLocator", "LeftOperand", "Operator",
+                           "RightOperand", "Description", "Conjuction", "Conjunction"}
+            or test.get("Type") != "Expression" or test.get("LogicType") != "Question"
+            or not isinstance(source, str) or test.get("QuestionIDFromLocator", source) != source
+            or test.get("QuestionIsInLoop") not in (None, "no")
+            or not isinstance(locator, str) or not locator.startswith(f"q://{source}/")
+            or test.get("LeftOperand", locator) != locator
+        ):
+            return None
+        if source != q.id:
+            # Copied questions can repeat a check on a required earlier answer.
+            # Its presence is guaranteed, but this cell may still be blank.
+            return (locator in required_cells and test.get("Operator") == "NotEmpty"
+                    and "RightOperand" not in test)
+        if locator not in cells:
+            return None
+        lo, hi = bounds.get(locator, (low, high))
+        op = test.get("Operator")
+        if op == "GreaterThanOrEqual":
+            value = source_number(test.get("RightOperand"))
+            lo = max(lo, value) if lo is not None else value
+        elif op == "LessThanOrEqual":
+            value = source_number(test.get("RightOperand"))
+            hi = min(hi, value) if hi is not None else value
+        elif op != "NotEmpty" or "RightOperand" in test:
+            return None
+        if lo is not None and hi is not None and lo > hi:
+            return None
+        bounds[locator] = (lo, hi)
+        return True
+
+    valid = boolean_expression(custom.get("Logic"), term, lambda op, parts: op == "and" and all(parts))
+    if not valid or (bounds and bounds.keys() != cells):
+        raise ValueError("Expected independent constraints on every numeric cell")
+    if low is not None and low > high:
+        raise ValueError("Reversed numeric cell bounds")
+    return bounds or dict.fromkeys(cells, (low, high)), bool(bounds)
+
+
+def _numeric_cells(q, raw, name, check, config, heading, required_cells):
+    bounds, required = _cell_bounds(q, raw, check, config, required_cells)
+    items, formats = [], []
+    for choice in q.choices:
+        prompt = "\n".join(filter(None, (heading, display(choice.text))))
+        for answer in q.scale:
+            lo, hi = bounds[f"q://{q.id}/ChoiceNumericEntryValue/{choice.id}/{answer.id}"]
+            label = display(answer.text)
+            items.append(QuestionNumerical(
+                question_name=name if len(bounds) == 1 else f"{name}_{choice.id}_{answer.id}",
+                question_text=f"{prompt}\n{label}", min_value=lo, max_value=hi,
+            ))
+            formats.append(dict(
+                type="numeric_row", group=choice.id, heading=prompt, label=label,
+                prefix="", suffix="", layout="vertical" if config.get("Transpose") else "horizontal",
+                show_total=raw["SubSelector"] == "WTB",
+            ))
+    return items, formats, required
+
+
+def constant_sum_matrix(q, raw, name, required_cells):
     """WTB totals run across a row. WVTB totals run down a column."""
     config = raw.get("Configuration") or {}
     validation = raw.get("Validation") or {}
     check = validation.get("Settings") if isinstance(validation, dict) else None
+    custom = isinstance(check, dict) and check.get("Type") == "CustomValidation"
     vertical = raw.get("SubSelector") == "WVTB"
     if (
-        raw.get("SubSelector") not in ("WTB", "WVTB")
+        raw.get("SubSelector") not in (("WTB", "WOTB") if custom else ("WTB", "WVTB"))
         or not isinstance(check, dict) or set(validation) != {"Settings"}
-        or set(check) - {"Type", "ChoiceTotal", "EnforceRange", "ForceResponse", "ForceResponseType"}
+        or (set(check) - {"Type", "ChoiceTotal", "EnforceRange", "ForceResponse", "ForceResponseType"}
+            - ({"CustomValidation"} if custom else set()))
         or check.get("ForceResponse", "OFF") not in ("ON", "OFF")
         or check.get("ForceResponseType", "ON") not in ("ON", "OFF")
         or check.get("EnforceRange", "OFF") not in ("ON", "OFF")
@@ -165,35 +269,41 @@ def constant_sum_matrix(q, raw, name):
         }
         or config.get("Transpose") not in (None, "transposeTable")
         or raw.get("ClarifyingSymbolType") not in (None, "None")
-        or not fixed_matrix_order(q, raw)
+        or (not custom and raw.get("DefaultChoices"))
+        or not (fixed_matrix_order(q, raw) or shuffled_matrix_budget(q, raw))
         or any(raw.get(k) for k in (
-            "AnswerRandomization", "ChoiceRandomization", "DefaultChoices", "QuestionJS",
+            "AnswerRandomization", "ChoiceRandomization", "QuestionJS",
             "ChoiceDisplayLogic", "AnswerDisplayLogic", "CarryForwardChoices",
             "DynamicChoices", "DynamicChoicesData", "DynamicAnswers", "DynamicAnswersData",
             "Labels", "Language", "GradingData",
         ))
     ):
         raise ValueError("Customized constant-sum matrix requires review")
-    _matrix_axis(raw, "Choice", q.choices)
+    _matrix_axis(raw, "Choice", q.choices, single_column=vertical and len(q.scale) == 1)
     _matrix_axis(raw, "Answer", q.scale)
     groups, options = (q.scale, q.choices) if vertical else (q.choices, q.scale)
     heading = display(q.raw_text)
     text = [q.raw_text, *(c.text for c in [*groups, *options])]
     if (
-        any(re.search(r"\$\{|\{[{%#]|<(?:img|video|audio|iframe|script|object)\b", t, re.I) for t in text)
+        any(re.search(r"\$e?\{|\{[{%#]|<(?:img|video|audio|iframe|script|object)\b", t, re.I) for t in text)
         or any(not display(c.text) for c in options)
         or (len(groups) > 1 and any(not display(c.text) for c in groups))
         or (not heading and not display(groups[0].text))
     ):
         raise ValueError("Missing or dynamic constant-sum matrix labels")
+    if custom:
+        return _numeric_cells(q, raw, name, check, config, heading, required_cells)
     # A visible column total need not be an enforced answer constraint.
     if check.get("Type") == "None" and vertical and len(groups) == 1:
+        if any(raw["Choices"][c.id].get("TextEntry") in ("true", True) for c in q.choices[:-1]):
+            raise ValueError("Expected a trailing numeric write-in")
         column = display(groups[0].text)
         prompt = "\n".join(filter(None, [heading, column]))
-        return numeric_rows(replace(q, raw_text=prompt), {
+        items, formats = numeric_rows(replace(q, raw_text=prompt), {
             **raw, "Selector": "VRTL", "Randomization": None,
             "Configuration": {k: v for k, v in config.items() if k in ("CSSliderMin", "CSSliderMax")},
         }, name)
+        return items, formats, False
     if check.get("Type") != "ChoicesTotal":
         raise ValueError("Unsupported constant-sum matrix validation")
     total = source_number(check.get("ChoiceTotal"))
@@ -205,15 +315,18 @@ def constant_sum_matrix(q, raw, name):
     ):
         raise ValueError("Additional matrix entry bounds require review")
     captions = labels(groups) if len(groups) > 1 else [display(groups[0].text)]
+    option_labels = labels(options)
+    keys = [f"choice_{c.id}" for c in options] if shuffled_matrix_budget(q, raw) else None
     return [
         QuestionBudget(
             question_name=name if len(groups) == 1 else f"{name}_{group.id}",
             question_text="\n".join(filter(None, [heading, caption])),
-            question_options=labels(options),
+            question_options=keys or option_labels,
+            option_labels=dict(zip(keys, option_labels, strict=True)) if keys else None,
             budget_sum=total,
         )
         for group, caption in zip(groups, captions, strict=True)
-    ], None
+    ], None, False
 
 
 def budget_cells(question, items, *, vertical):

@@ -46,7 +46,10 @@ from .group_conditions import _has_jump, bind_positions, branch_draw_condition, 
 from .budget_math import BudgetMath, calculated_content
 from .group_rank import GroupRankColumns, group_rank_question
 from .picture_options import picture_options
-from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, independent_scales, numeric_rows
+from .numeric_rows import (
+    budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers,
+    independent_scales, numeric_rows, shuffled_matrix_budget,
+)
 from .matrix_entries import (
     bind_entries, budget_entry_choices, carried_matrix_rows, entered_form_rows, form_choice_options, form_option_params, form_option_keys, grid_source, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
@@ -2149,6 +2152,8 @@ class _Compiler:
             else:
                 question, pins = choice_slot_order(question, raw)
                 entries = budget_entry_choices(question, raw) if kind == "CS" else {}
+                if kind == "Matrix" and raw.get("Selector") == "CS":
+                    entries = entry_choices(question, raw)
                 if kind == "SS" and qid in discarded and qid not in self.duplicate_qids and len(locations[qid]) == 1:
                     rating_source = deleted_graphic_source(
                         question, raw, self.questions, self.raw, discarded, self.duplicate_qids
@@ -9376,6 +9381,7 @@ class _Compiler:
         current_page = 1
         page_answers = set()
         page_text_answers = {}
+        required_page_cells = set()
         # An unknown enclosing branch or draw can still contain an intact
         # sequence of pages. These answers belong only to this block visit.
         local_page_pipes = {}
@@ -9937,6 +9943,7 @@ class _Compiler:
                 current_page = page_number
                 page_answers.clear()
                 page_reads = {}
+                required_page_cells.clear()
                 followup_page.clear()
                 text_answers.update(page_text_answers)
                 page_text_answers.clear()
@@ -10287,6 +10294,11 @@ class _Compiler:
                         if key in rows and key not in page_answers
                     } if fixed_within_block and not draw and "${gr://" in q.raw_text else None,
                     pinned_choices=pins, subset=subset, carry=carry, row_sample=row_sample, form_choices=form_choices,
+                    required_cells=(
+                        required_page_cells
+                        if raw.get("Selector") == "CS" and fixed_pages and source_reachable
+                        and not (prior_exit or current_guard or page_test or display_unknown) else ()
+                    ),
                     complement=complement, budget_inputs=budget_inputs and bool(entry_rows)
                 )
             )
@@ -10720,6 +10732,12 @@ class _Compiler:
                        if companions else {}),
                 )
             )
+            if qid in self.earlier_answers and self.question_placements[qid] == 1:
+                for name, cell in self.crosswalk[-1].get("numeric_cells", {}).items():
+                    if not self.numeric_row_settings[name]["optional"]:
+                        required_page_cells.add(
+                            f"q://{qid}/ChoiceNumericEntryValue/{cell['choice_id']}/{cell['answer_id']}"
+                        )
         windows.append((page_start, len(self.items)))
         full_order = draw is None
         if draw is not None and draw.sample_runs:
@@ -11367,11 +11385,17 @@ class _Compiler:
                 mapping["form_bounds"] = rows
         if not items or items[0].question_name not in self.numeric_row_settings:
             return mapping
+        if raw.get("Selector") == "CS" and question.validation.type == "CustomValidation":
+            cells = ((c.id, a.id) for c in question.choices for a in question.scale)
+            return {"numeric_cells": {
+                item.question_name: {"choice_id": cid, "answer_id": aid}
+                for item, (cid, aid) in zip(items, cells, strict=True)
+            }}
         return {**mapping, "numeric_rows": {
             c.id: item.question_name for c, item in zip(question.choices, items, strict=True)
         }}
 
-    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None, row_sample=None, complement=None, budget_inputs=False, deleted_rating=None, form_choices=None):
+    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None, row_sample=None, complement=None, budget_inputs=False, deleted_rating=None, form_choices=None, required_cells=()):
         if (not archived and q.type == "matrix_single" and raw.get("Selector") == "Likert"
                 and not q.scale and not drawn_prompt and q.id not in self.loop_positions):
             messages = display_matrix(self, q, raw, flow_id)
@@ -11441,6 +11465,7 @@ class _Compiler:
         if row_sample and q.type == "slider":
             row_pool = row_sample.ids
         number_formats = None
+        required_numbers = False
         if independent_numbers(raw) and simple_order(raw.get("Randomization"), "All"):
             row_pool = [choice.id for choice in q.choices]
         shuffle, sample_size = simple_choice_draw(q, raw)
@@ -11485,7 +11510,7 @@ class _Compiler:
                 or row_pool is not None
                 or row_sample is not None
                 or (raw.get("QuestionType") == "CS" and simple_order(raw.get(key), "None"))
-                or (sum_matrix and fixed_matrix_order(q, raw))
+                or (sum_matrix and (fixed_matrix_order(q, raw) or shuffled_matrix_budget(q, raw)))
                 or flip_options or (not row_conditions and matrix_reversal(q, raw) is not None)
                 or matrix_row_layout(q, raw) is not None
                 or (
@@ -12095,7 +12120,10 @@ class _Compiler:
             elif q.type == "matrix_multi" and raw.get("Selector") == "Profile":
                 items = [profile_checkboxes(self, q, raw, name)]
             elif sum_matrix:
-                items, number_formats = constant_sum_matrix(q, raw, name)
+                items, number_formats, required_numbers = constant_sum_matrix(q, raw, name, required_cells)
+                shuffle = bool(items and items[0].question_type == "budget" and items[0].option_labels)
+                if shuffle:
+                    choice_labels = items[0].option_labels
             elif numeric_prompt:
                 fields = dict(self.graphic_fields)
                 used = self.scenario_field_names | self.names
@@ -12466,8 +12494,13 @@ class _Compiler:
         elif required:
             self.report(q.id, "Validation", "Could not bind required fields to plain text entries")
         if number_formats is not None:
+            optional = not (required_numbers or q.validation.force_response)
+            if sum_matrix and q.validation.type == "CustomValidation":
+                # Use the first final name in each row, after collision handling.
+                for i, fmt in enumerate(number_formats):
+                    fmt["group"] = items[i - i % len(q.scale)].question_name
             self.numeric_row_settings.update({
-                item.question_name: {"optional": not q.validation.force_response, "format": fmt}
+                item.question_name: {"optional": optional, "format": fmt}
                 for item, fmt in zip(items, number_formats, strict=True)
             })
             if numeric_prompt:

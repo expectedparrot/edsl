@@ -224,6 +224,12 @@ For sliders, inspect `data.midpoint_keyboard_starts` and run
 thumb at the minimum while the keyboard starts at the midpoint. Reopen
 the survey and match source row IDs to the saved names after shuffling.
 
+For numeric matrices, inspect `data.numeric_cells` to match each field
+to the source row and column. Check which question the validation rule
+actually names. A copied rule may require only an earlier answer on the
+same page. Try leaving later cells blank and check both range endpoints.
+See [matrix budgets and independent entries](matrix-budgets.md).
+
 For matrix budgets, match the row and column IDs in `data.budget_cells`
 to the source. Run `data.budget_guide` to build and validate two budgets
 on one page. In the report, see `questions[].budget_cells` for each
