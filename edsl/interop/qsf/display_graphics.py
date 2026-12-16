@@ -234,3 +234,85 @@ def bind_graphic(key, image, fields, used):
         fields[key] = field, image
     field, _ = fields[key]
     return field
+
+
+def picture_form(compiler, question, raw):
+    """Bind static library pictures to the original fields of a text-entry form."""
+    from dataclasses import replace
+
+    if raw.get("QuestionType") != "TE" or raw.get("Selector") != "FORM":
+        return None
+    choices = raw.get("Choices")
+    if not isinstance(choices, dict) or not any(
+        isinstance(c, dict) and c.get("Image") for c in choices.values()
+    ):
+        return None
+    if not any(isinstance(c, dict) and isinstance(c.get("Image"), dict)
+               and c["Image"].get("ImageLocation") for c in choices.values()):
+        return None
+    ids = [c.id for c in question.choices]
+    if (
+        len(ids) != len(choices) or set(ids) != set(choices)
+        or not isinstance(raw.get("ChoiceOrder"), list) or list(map(str, raw["ChoiceOrder"])) != ids
+        or any(raw.get(k) for k in ("DynamicChoices", "DynamicChoicesData", "CarryForwardChoices", "ChoiceDisplayLogic"))
+        or any(not isinstance(entry, dict) for entry in choices.values())
+        or any(token in question.raw_text for token in ("${", "{{", "{%", "{#"))
+        or re.search(r"<(?:img|audio|iframe|object|video)\b", question.raw_text, re.I)
+    ):
+        raise ValueError("Picture forms require a static prompt and a complete list of fields")
+    fields = compiler.graphic_fields.copy()
+    used = compiler.scenario_field_names | compiler.names
+    rows, labels = [], []
+    for choice in question.choices:
+        entry = choices[choice.id]
+        image = entry.get("Image") or {}
+        if (
+            not isinstance(image, dict) or image.keys() - {"ImageLocation", "GraphicVersion", "Display"}
+            or entry.get("DisplayLogic") or not isinstance(image.get("Display", ""), str)
+            or re.search(r"<(?:img|audio|iframe|object|video)\b", str(choice.text), re.I)
+            or any(token in str(choice.text) + image.get("Display", "") for token in ("${", "{{", "{%", "{#"))
+        ):
+            raise ValueError("Unsupported picture form field")
+        label = display(choice.text)
+        gid = image.get("ImageLocation")
+        alt = display(image.get("Display", ""))
+        if not gid:
+            if alt or image.get("GraphicVersion"):
+                raise ValueError("Missing picture form graphic ID")
+            # An empty editor slot still has an answer key.
+            label = label or f"[{choice.id}]"
+            labels.append(replace(choice, text=label))
+            rows.append([label])
+            continue
+        version = str(image.get("GraphicVersion", ""))
+        if not isinstance(gid, str) or not re.fullmatch(r"IM_[a-zA-Z0-9]+", gid) or (
+            version and not version.isdecimal()
+        ):
+            raise ValueError("Invalid picture form graphic ID or version")
+        key = gid, version
+        raster = compiler.graphics.get(key, compiler.graphics.get(gid))
+        field = bind_graphic(key, _raster(key, raster), fields, used)
+        description = alt or label or f"Field {choice.id}"
+        node = dict(tag="img", field=field, alt=description)
+        rows.append([label, node] if label else [node])
+        labels.append(replace(choice, text="\n".join(filter(None, (label, _reference(field, description))))))
+    return replace(question, choices=labels), rows, fields, used
+
+
+def attach_picture_form(compiler, question, items, pictures):
+    """Render the heading once on the grouped human page and retain it in each model prompt."""
+    _, rows, fields, used = pictures
+    compiler.graphic_fields.update(fields)
+    compiler.scenario_field_names.update(used)
+    compiler.names.update(field for field, _ in fields.values())
+    first = items[0].question_name
+    if display(question.raw_text):
+        try:
+            heading, css = styled_prompt(question.raw_text, first)
+        except ValueError:
+            heading = [display(question.raw_text)]
+        else:
+            compiler.message_css[first] = css
+        rows[0] = [*heading, {"tag": "br"}, *rows[0]]
+    for item, nodes in zip(items, rows, strict=True):
+        compiler.message_prompts[item.question_name] = nodes

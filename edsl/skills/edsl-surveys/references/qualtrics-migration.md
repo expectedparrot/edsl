@@ -84,6 +84,9 @@ For `SelectedChoicesRecode` products, compare explicit integer codes by option I
 even after a shuffle. Test a zero, a missing answer and an edited choice. Read
 `unresolved_fields` before relying on sibling scores. Check that each operand
 points to the intended question, especially in long repeated products.
+For `default_recodes`, verify every inferred code against the study codebook.
+The importer only infers consecutive codes when choice order matches IDs
+1 through N and the source has no recode map or option randomization.
 Check zero, blank, negative and boundary values. The arithmetic importer
 leaves a missing input or a division by zero blank. A blank fails ordered tests.
 Confirm that behavior with the survey author.
@@ -557,6 +560,16 @@ element once per respondent.
 A subsequent shuffle of branches can use their field predicates when exactly
 the requested number are eligible for every respondent. Check the import
 report for unresolved predicates and other subset shapes.
+
+## Check a form with picture labels
+
+Use grouped `QuestionFreeText` inputs for an item list with one text answer per
+picture. Bind each file to a scenario field, then use its name in the Humanize
+`prompt_content` image node and in the model prompt. Show the shared heading
+only above the first human input. Supply missing files with `--graphic`.
+Compare `data.form_images` and `data.archived_form_images` with the source
+choice IDs and file versions. Enter different values in reverse order to test
+the answer keys. Check a blank submission and any response reminder.
 
 ## Check limits in a mixed form
 

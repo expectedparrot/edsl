@@ -12,6 +12,23 @@ _TOKEN = re.compile(
 )
 
 
+def default_recodes(raw):
+    """Infer default integers only where source IDs and display positions agree."""
+    choices = raw.get("Choices")
+    order = raw.get("ChoiceOrder")
+    if (
+        raw.get("QuestionType") != "MC" or raw.get("Selector") not in ("SAVR", "SAHR", "SACOL", "DL")
+        or "RecodeValues" in raw or not isinstance(choices, dict) or not isinstance(order, list)
+        or not choices or raw.get("Randomization") or raw.get("ChoiceRandomization")
+        or any(not isinstance(c, dict) or set(c) != {"Display"} for c in choices.values())
+    ):
+        return None
+    ids = [str(i) for i in range(1, len(choices) + 1)]
+    if set(choices) != set(ids) or list(map(str, order)) != ids:
+        return None
+    return {cid: int(cid) for cid in ids}
+
+
 def _choice_operand(compiler, qid):
     """Use submitted option keys, including [id] keys for picture choices."""
     source = compiler.earlier_answers.get(qid)
@@ -26,6 +43,9 @@ def _choice_operand(compiler, qid):
         or any(not isinstance(row, dict) or row.get("TextEntry") for row in raw["Choices"].values())
     ):
         return None
+    defaults = default_recodes(raw)
+    if defaults:
+        raw = dict(raw, RecodeValues=defaults)
     codes = choice_field_values(question, items[0], raw, recode=True)
     if not codes or any(len(v) > 12 for v in codes.values()):
         return None

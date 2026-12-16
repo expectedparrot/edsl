@@ -2493,10 +2493,15 @@ survey before launch. Other formulas remain visible for review.
 For an embedded score, `$e{ 1 - (1 - q://QID1/SelectedChoicesRecode) *
 (1 - q://QID2/SelectedChoicesRecode) }` can feed later numeric branches.
 Each required single-choice question must appear once before the calculation
-and have an explicit integer code for every option. A missing or unknown
+and have a known integer code for every option. A missing or unknown
 answer yields a blank. Parentheses, integer constants, addition, subtraction
 and multiplication are supported together. Division, mixed input types and
-implicit codes need review. Check `data.field_calculations` in the CLI receipt.
+ambiguous codes need review. Check `data.field_calculations` in the CLI receipt.
+If `RecodeValues` is absent, arithmetic may use [default recode values](https://www.qualtrics.com/support/survey-platform/survey-module/question-options/recode-values/)
+only for static, unshuffled single choices with plain display entries and IDs
+in exact order 1 through N. Compare `default_recodes` with the codebook before
+launch, especially after edits to a survey that collected responses. A partial
+or null recode map still needs review.
 An independent score can succeed while another in the same flow step appears
 under `unresolved_fields`. Review those fields and dependent branches.
 
@@ -2751,6 +2756,15 @@ message's visibility on the same page when that visibility is already
 known from earlier submissions.
 
 ### Inclusive limits on individual form fields
+
+A picture on a text entry form labels one answer. Supply each library file
+with `--graphic IM_fruit apple.png` or a version such as `IM_fruit@2`.
+Inspect `data.form_images` and `data.archived_form_images` by source choice
+ID. Each row names the question and the scenario field holding its FileStore.
+The grouped human page shows the heading once, then each label and image
+in source order. Model prompts repeat the heading with each response field.
+An empty editor slot keeps its answer under a bracketed field ID. If a
+referenced file is missing, the entire form needs review.
 
 For a text entry form with active custom validation, the importer can
 translate a conjunction of literal `GreaterThanOrEqual` and

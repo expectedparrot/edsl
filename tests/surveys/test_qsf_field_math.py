@@ -166,3 +166,24 @@ def test_unresolved_recode_does_not_mask_independent_sibling(change):
     assert set(plan["fields"]) == {"other"} and plan["unresolved_fields"] == ["difference"]
     assert any(d.feature == "BranchLogic" for d in report.diagnostics)
     assert any(d.feature == "EmbeddedData" and "difference" in d.message for d in report.diagnostics)
+
+
+def test_default_codes_require_agreement_of_choice_ids_and_order():
+    data, _ = recode_source()
+    source = data["SurveyElements"][0]["Payload"]
+    source.pop("RecodeValues")
+    source.update(Choices={"2": {"Display": "B"}, "1": {"Display": "A"}}, ChoiceOrder=[1, 2])
+    report = import_qsf(data)
+    plan, = report.assignments
+    assert "RecodeValues" not in source
+    assert plan["default_recodes"] == {"QID1": {"1": 1, "2": 2}}
+    assert any(d.feature == "RecodeValues" for d in report.diagnostics)
+    item = Survey.from_dict(report.survey.to_dict())[plan["fields"]["difference"]]
+    assert item.answer_question_directly({"a": {"answer": "B"}, "b": {"answer": "Low"}})["answer"] == 4
+    for change in ({"ChoiceOrder": [2, 1]}, {"RecodeValues": {}},
+                   {"RecodeValues": None}, {"Randomization": {"Type": "All"}}):
+        original = dict(source)
+        source.update(change)
+        assert not any(p.get("default_recodes") for p in import_qsf(data).assignments)
+        source.clear()
+        source.update(original)

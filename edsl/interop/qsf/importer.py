@@ -48,7 +48,7 @@ from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order,
 from .matrix_entries import (
     bind_entries, budget_entry_choices, carried_matrix_rows, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
-from .display_graphics import graphic_message, graphic_prompt, reading_passage
+from .display_graphics import attach_picture_form, graphic_message, graphic_prompt, picture_form, reading_passage
 from .treatment_prompts import label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .heat_maps import heat_map, region_index, surplus_region_tests
 from .hot_spots import hot_spot
@@ -118,7 +118,7 @@ from .randomization import (
     preceding_flow_blocks,
     uses_source_order,
 )
-from .field_math import calculation
+from .field_math import calculation, default_recodes
 from .conditional_math import (
     compile_calculations, formula, grouped_row_count, integer_totals, score_percentages,
 )
@@ -489,7 +489,7 @@ def _question_schema(
             settings["request_response"] = True
         entries[name] = settings
     schema = {"questions": entries}
-    if any(len(row.get("budget_cells", {})) > 1 or row.get("independent_scales") for row in questions) or any(
+    if any(len(row.get("budget_cells", {})) > 1 or row.get("independent_scales") or row.get("form_images") for row in questions) or any(
         isinstance(entry.get("format"), dict) and entry["format"].get("type") == "numeric_row"
         for entry in choice_settings.values()
     ):
@@ -2050,7 +2050,7 @@ class _Compiler:
             bank.randomize_scale_direction(*self.reversed_scales, consistent=bool(self.shared_reversals))
         slider_pages = {p["source_id"] for p in self.question_plans if p["kind"] == "slider_row_order"}
         slider_pages.update(self.carried_sliders)
-        slider_pages.update(row["qid"] for row in self.crosswalk if row.get("independent_scales"))
+        slider_pages.update(row["qid"] for row in self.crosswalk if row.get("independent_scales") or row.get("form_images"))
         if slider_pages or self.numeric_row_settings or self.matrix_inputs or any(
             len(r.get("budget_cells", {})) > 1 for r in self.crosswalk
         ):
@@ -6456,6 +6456,16 @@ class _Compiler:
             fields[key], inputs[key] = name, sources
         self.positioned_fields.update(fields)
         self.field_windows.append((start, len(self.items) - 1))
+        defaults = {}
+        for operands in inputs.values():
+            for ref in operands:
+                if ref.endswith("/SelectedChoicesRecode"):
+                    qid = ref.split("/")[2]
+                    if codes := default_recodes(self.raw[qid]):
+                        defaults[qid] = codes
+        if defaults:
+            extra["default_recodes"] = defaults
+            self.report(node.id, "RecodeValues", "Verify inferred default codes for " + ", ".join(sorted(defaults)))
         self.assignments.append(dict(
             kind="arithmetic_write", flow_id=node.id, fields=fields, operands=inputs, **extra,
         ))
@@ -10510,6 +10520,14 @@ class _Compiler:
                 question, items, vertical=raw.get("SubSelector") == "WVTB"
             )}
         if raw.get("QuestionType") == "TE" and raw.get("Selector") == "FORM" and items:
+            pictures = {
+                c.id: {"name": item.question_name, "field": node["field"]}
+                for c, item in zip(question.choices, items)
+                for node in self.message_prompts.get(item.question_name, ())
+                if isinstance(node, dict) and node.get("tag") == "img"
+            }
+            if pictures:
+                mapping["form_images"] = pictures
             rows = {
                 c.id: {"name": item.question_name, "min_value": item.min_value, "max_value": item.max_value}
                 for c, item in zip(question.choices, items) if item.question_type == "numerical"
@@ -11019,6 +11037,7 @@ class _Compiler:
             )
         name = make_name(q.export_tag, q.id, self.names)
         notes = []
+        pictures = None
         try:
             if passage:
                 body, underline, columns = passage
@@ -11129,6 +11148,9 @@ class _Compiler:
             else:
                 if raw.get("QuestionType") == "Slider" and raw.get("Selector") == "STAR":
                     raw = star_slider(raw)
+                pictures = picture_form(self, q, raw)
+                if pictures:
+                    q = pictures[0]
                 items = convert_item(
                     q,
                     raw,
@@ -11195,7 +11217,7 @@ class _Compiler:
             else:
                 self.report(q.id, "AnswerRandomization", "matrix column order requires review")
         reminder = response_reminder(q.validation.raw) if q.validation else None
-        if (carry or bounds) and reminder is None and not (q.validation and q.validation.force_response):
+        if (carry or bounds or pictures) and reminder is None and not (q.validation and q.validation.force_response):
             reminder = False
         if raw.get("QuestionType") == "SBS" and items and raw.get("AdditionalQuestions"):
             # One reminder for the entire table is faithful only when all
@@ -11210,7 +11232,7 @@ class _Compiler:
             else:
                 reminder = None
                 self.report(q.id, "RequestResponse", "Table columns have different response reminders")
-        if reminder is not None:
+        if reminder is not None and not pictures:
             from ...coop.coop_humanize_schema import OptionalQuestionHumanizeSchema, QUESTION_TYPE_TO_HUMANIZE_CLASS
 
             for item in items:
@@ -11407,6 +11429,10 @@ class _Compiler:
                     self.shuffled_questions.append(name)
             if item.question_name != name:
                 item.question_name = make_name(item.question_name, q.id, self.names)
+        if pictures:
+            attach_picture_form(self, q, items, pictures)
+            if reminder is not None:
+                self.response_reminders.update({item.question_name: reminder for item in items})
         if number_formats is not None:
             self.numeric_row_settings.update({
                 item.question_name: {"optional": not q.validation.force_response, "format": fmt}

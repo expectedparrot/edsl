@@ -747,6 +747,15 @@ To build a form with an ID and a percentage, use `QuestionFreeText` for the ID a
 `QuestionNumerical(question_name="share", question_text="Share (%)", min_value=0, max_value=100)`
 for the percentage. Repeat the numeric question with a distinct name for each
 independent field. If the shares must add to a fixed total, use `QuestionBudget`.
+When an imported score lists `default_recodes` in `data.field_calculations`,
+check those inferred option codes against the study codebook before using the
+score for routing.
+
+For a form with picture labels, supply the original files with `--graphic`.
+Check `data.form_images` and `data.archived_form_images` by source field ID.
+Each picture labels a separate input. The grouped human page shows the
+instructions once. Each model prompt includes them with its own image.
+
 For an imported form, check `data.form_bounds` against the original choice IDs.
 The importer only applies independent bounds that the active validation rule specifies.
 

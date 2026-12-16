@@ -736,6 +736,7 @@ class QuestionJavaScript(HumanizeSchemaBase):
 class FreeTextHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the free text question type."""
 
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
