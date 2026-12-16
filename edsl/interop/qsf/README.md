@@ -278,7 +278,10 @@ Look for `after_check` in `data.deferred_jumps`. For example, a region
 answer can skip the next page while a demographic answer submitted
 alongside it still triggers a quota. A full counter ends the survey
 before the jump. An open counter lets the jump proceed. The importer
-checks that no skipped page could have an applicable quota.
+checks that no skipped page could have an applicable quota. A later flow
+branch on a multiple-choice answer also checks whether an earlier jump
+bypassed the question. A skipped choice satisfies neither `Selected` nor
+`NotSelected`, even if an earlier response is still present.
 
 When an advanced exit enables the override without naming a termination
 mode, EDSL withholds the survey-wide library text at that exit. Confirm

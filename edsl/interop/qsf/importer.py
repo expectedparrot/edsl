@@ -2952,6 +2952,17 @@ class _Compiler:
                 return None
             return write_in_comparison(test, source[0], source[1][0], self.raw[qid])
         if (
+            flow_branch and previous and operator in ("Selected", "NotSelected")
+            and qid in self.exposure_blocks and raw.get("QuestionType") == "MC"
+            and self.question_placements[qid] == 1
+        ):
+            # A fixed block can jump over a required choice. A later branch
+            # must ignore both a missing answer and a stale pre-edit answer.
+            skip, _ = self.flow_exposures[qid]
+            if skip:
+                match = self.answer_test(test, previous, allow_missing=True)
+                return f"(not ({skip}) and ({match}))" if match else None
+        if (
             flow_branch and previous is None
             and operator in ("Selected", "NotSelected")
             and test.get("QuestionIDFromLocator", qid) == qid

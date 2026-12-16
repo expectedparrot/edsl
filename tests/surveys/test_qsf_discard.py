@@ -131,17 +131,17 @@ def test_jump_to_block_boundary_cannot_bypass_required_quota_check(crosses_check
         items.extend([{"Type": "Page Break"}, *blocks[1]["BlockElements"]])
         blocks[1]["BlockElements"] = []
     result = import_qsf(data, allocation_scope="boundary")
+    assert not result.diagnostics
+    quota, = result.quotas
     if crosses_check:
-        assert any(d.feature == "Quota" for d in result.diagnostics)
-        assert not result.survey._state_before_writes
+        assert result.skips[0]["after_check"]
     else:
-        assert not result.diagnostics
-        quota, = result.quotas
         assert result.skips[0]["destination"] == quota["checks"][0]["question"]
-        first, full = [run(result.survey, [(i, "Woman", "")])[0].answer for i in ("1", "2")]
-        assert first[quota["question"]] == "counted"
-        assert full[quota["exit_question"]] == "QuotaMet"
-        assert not full.get(quota["question"])
+    first, full = [run(result.survey, [(i, "Woman", "")])[0].answer for i in ("1", "2")]
+    assert first[quota["question"]] == "counted" and not first.get("control")
+    assert full[quota["exit_question"]] == "QuotaMet"
+    assert quota["exit_question"] in result.humanize_schema["survey"]["discard_on_exit"]
+    assert not full.get(quota["question"]) and not full.get("end")
 
 
 def test_discard_can_show_static_marker_text_without_recording_a_completion():

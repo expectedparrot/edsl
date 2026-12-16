@@ -43,6 +43,25 @@ def test_opposite_matrix_jumps_use_submitted_cells(multiple):
     assert all(s["status"] == "review" for s in import_qsf(data).skips)
 
 
+@pytest.mark.parametrize("operator,match", [("Selected", "Younger"), ("NotSelected", "Older")])
+def test_flow_branch_ignores_bypassed_choice_after_edit(operator, match):
+    data = instrument([["gender", "age"], ["feedback"], ["finish"]])
+    elements = data["SurveyElements"]
+    elements[:2] = source(nested=True)["SurveyElements"][:2]
+    rows = elements[-2]["Payload"][0]["BlockElements"]
+    rows[0]["SkipLogic"] = [jump("QIDgender", "1", "ENDOFBLOCK")]
+    flow = elements[-1]["Payload"]["Flow"]
+    flow[1] = branch("QIDage", 1, [flow[1]], "FL_seen")
+    flow[1]["BranchLogic"]["0"]["0"]["Operator"] = operator
+    result = import_qsf(data)
+    survey = Survey.from_dict(result.survey.to_dict())
+    assert exposure_route(survey, {"gender": "Man", "age": match}) == [
+        "gender", "age", "feedback", "finish"
+    ]
+    for values in ({"gender": "Woman"}, {"gender": "Woman", "age": match}):
+        assert exposure_route(survey, values) == ["gender", "finish"]
+
+
 def test_displayed_negative_after_jump():
     data = instrument([["gender", "age"], ["feedback"], ["finish"]])
     elements = data["SurveyElements"]
