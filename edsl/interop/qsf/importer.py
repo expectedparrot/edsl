@@ -52,6 +52,7 @@ from .matrix_entries import (
 from .display_graphics import attach_picture_form, bound_passage, fixed_graphic_text, editor_passage, graphic_message, graphic_prompt, picture_form, reading_passage
 from .treatment_prompts import label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
+from .highlights import highlight
 from .hot_spots import hot_spot
 from .loops import LOOP_PROMPTS, compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
 from .logic import (
@@ -10997,6 +10998,14 @@ class _Compiler:
         if (items and raw.get("QuestionType") == "HeatMap"
                 and str((raw.get("Configuration") or {}).get("TextPosition")).lower() == "inline"):
             return {"image_text_position": "inline"}
+        if items and raw.get("QuestionType") == "HL":
+            item, = items
+            return {"text_highlight": {
+                "words": {str(k): raw["Choices"][str(k)]["Display"] for k in raw["ChoiceOrder"]},
+                "categories": {k: v["Display"] for k, v in raw["Answers"].items()},
+                "unmarked": item.neutral_option,
+                "minimum": item.min_non_neutral, "maximum": item.max_non_neutral,
+            }}
         if items and raw.get("QuestionType") == "HotSpot" and raw.get("Selector") == "LikeDislike":
             item, = items
             return {"region_ratings": {
@@ -11226,7 +11235,7 @@ class _Compiler:
                     "Validation",
                     "Additional source rank validation settings require review",
                 )
-        elif not (bounds or required) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot") and q.validation and (
+        elif not (bounds or required) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot", "HL") and q.validation and (
             q.validation.force_response
             or (
                 q.validation.type not in (None, "None")
@@ -11733,6 +11742,10 @@ class _Compiler:
                     numbers=caption_numbers if not archived else None,
                 )]
                 self.names.update(field for field, _ in self.graphic_fields.values())
+            elif raw.get("QuestionType") == "HL":
+                item, settings = highlight(raw, name, self.message_css)
+                self.matrix_settings[name] = settings
+                items = [item]
             elif raw.get("QuestionType") == "HotSpot":
                 self.scenario_field_names.update(self.names)
                 item, settings = hot_spot(

@@ -1548,9 +1548,43 @@ class MatrixPreselection(HumanizeSchemaBase):
         return self
 
 
+class HighlightSpan(HumanizeSchemaBase):
+    """One selectable word or phrase, identified by a stable matrix row."""
+    row: str = Field(min_length=1)
+    text: str = Field(min_length=1)
+
+
+class HighlightColor(HumanizeSchemaBase):
+    background: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+    foreground: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+
+
+class TextHighlight(HumanizeSchemaBase):
+    """Keep literal separators and selectable spans in reading order."""
+    parts: list[Union[str, HighlightSpan]] = Field(min_length=1)
+    colors: dict[str, HighlightColor] = Field(min_length=1)
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
+
+    def validate_matrix(self, items, options, neutral, config):
+        spans = [p for p in self.parts if isinstance(p, HighlightSpan)]
+        if not spans or [s.row for s in spans] != items or len(items) != len(set(items)):
+            raise ValueError("Highlight spans must match the matrix rows once each in order.")
+        if any(not s.text.strip() or not s.row.strip() for s in spans):
+            raise ValueError("Highlight labels and words cannot be blank.")
+        if (not isinstance(neutral, str) or not isinstance(options, list)
+                or not all(isinstance(o, str) and o.strip() for o in options)
+                or len(options) != len(self.colors) + 1 or neutral in self.colors
+                or set(options) != {*self.colors, neutral}):
+            raise ValueError("Supply a highlight color for every option except the neutral option.")
+        if (config.format.type != "table" or config.hot_spot or config.row_text_questions
+                or config.preselection):
+            raise ValueError("Text highlights cannot use other matrix controls or preselection.")
+
+
 class MatrixHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the matrix question type."""
 
+    text_highlight: Optional[TextHighlight] = None
     hot_spot: Optional[HotSpot] = None
 
     # Exact matrix row key -> a free-text question on this page.
@@ -2145,6 +2179,14 @@ def _validate_preselection_targets(
     literal, a typo would otherwise be a silent no-op that previews fine and
     preselects nothing in the field.
     """
+    if isinstance(question_schema, MatrixHumanizeSchema) and question_schema.text_highlight is not None:
+        try:
+            question_schema.text_highlight.validate_matrix(
+                getattr(question, "question_items", None), getattr(question, "question_options", None),
+                getattr(question, "neutral_option", None), question_schema,
+            )
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
     if isinstance(question_schema, MatrixHumanizeSchema) and question_schema.hot_spot is not None:
         try:
             question_schema.hot_spot.validate_ratings(

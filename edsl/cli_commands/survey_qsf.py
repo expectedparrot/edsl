@@ -254,6 +254,7 @@ def import_qsf_command(
     A shuffled retry lists condition_question and the previous_score to keep if skipped.
     Inspect data.choice_keys for source choice IDs mapped to stable answer keys.
     Match data.keyed_write_ins to these keys before testing filled and skipped labels.
+    Check data.text_highlights and data.archived_text_highlights for span IDs, category codes and limits.
     Check data.region_ratings and data.archived_region_ratings for image regions, answer IDs and limits.
     Inspect data.replaced_recipient_inputs for scenario values replaced by branch writes.
     After a start-over choice, replay the next attempt with a different answer.
@@ -635,6 +636,13 @@ def import_qsf_command(
         }
         if ratings:
             summary[prefix + "region_ratings"] = ratings
+        highlights = {
+            row["edsl_names"][0]: {"qid": row["qid"], **row["text_highlight"]}
+            for row in bank.questions if row.get("text_highlight")
+        }
+        if highlights:
+            summary[prefix + "text_highlights"] = highlights
+            summary["text_highlight_guide"] = "ep skills show edsl-surveys --reference references/text-highlights.md"
         if prefix:
             inputs = [
                 {key: row[key] for key in ("qid", "block_id", "prior_answers")}

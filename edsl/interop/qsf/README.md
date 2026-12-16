@@ -2128,6 +2128,16 @@ A fire-and-forget service with an explicit empty response map has no field
 outputs. Importing its surrounding survey never calls the service.
 
 Suppose only eligible participants draw a version from 1 through 2.
+A Highlight (`HL/Text`) becomes a matrix with one row for each selectable
+word or phrase. Every category has a color and an answer ID. Unmarked
+words use a separate neutral column. `ChoiceRange` counts marked spans,
+including an open upper limit when `MaxChoices` is null. The model sees
+the passage and each occurrence. Coopr presents the passage with colored
+controls through `text_highlight`. Review the `text_highlight` map on each
+question for source IDs. Text offsets must match the original UTF-16
+positions. Automatic stop words, excluded words, partial word lists,
+custom sizing and dynamic passages still require review.
+
 On an image Heat Map the repeated `X,Y` slots hold successive clicks.
 A simple All or None order on identical slots leaves the picture, regions
 and click sequence unchanged. The importer keeps subset instructions,

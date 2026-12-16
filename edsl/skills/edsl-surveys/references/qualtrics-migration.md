@@ -1340,6 +1340,12 @@ every region, including those left neutral. For example, with a maximum
 of one, `{"West": "Like", "East": "Neutral"}` passes and marking East
 as Dislike would exceed the limit.
 
+For Highlight passages, check `data.text_highlights` and
+`data.archived_text_highlights` separately. Match every word occurrence
+and category to its original ID and verify the minimum and maximum.
+Run `ep skills show edsl-surveys --reference references/text-highlights.md`
+for an example that marks only the second occurrence of a word.
+
 For QSF imports, inspect `data.region_ratings` and
 `data.archived_region_ratings`. Each entry maps source region and
 answer IDs to the row and option names. Keep the supplied graphic and

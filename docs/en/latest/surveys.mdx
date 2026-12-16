@@ -1013,6 +1013,15 @@ immediate success survives skipped retries, and that each feedback page
 quotes the latest completed score. Subsets and changes to the graded pool
 need review.
 
+For [Highlight](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/specialty-questions/highlight/)
+questions, readers can assign a color category to individual words or phrases.
+Use a `QuestionMatrix` with one row per occurrence and a neutral column for
+unmarked words. In Humanize, `text_highlight.parts` interleaves fixed text
+with selectable spans. Map each span to its row and give every non-neutral
+column a foreground and background color. Count marked spans with
+`min_non_neutral` and `max_non_neutral`. For a worked example with repeated
+words, run `ep skills show edsl-surveys --reference references/text-highlights.md`.
+
 For [Hot Spot](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/specialty-questions/hot-spot/)
 items with on/off regions, supply the versioned raster in `graphics`. EDSL
 uses a `QuestionCheckBox` with the source selection limits. Coopr overlays

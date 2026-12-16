@@ -133,6 +133,8 @@ To randomize among eligible blocks after a screener, build the list of eligible 
 
 For a [freehand drawing, signature pad or graph](references/drawing.md), use `QuestionDrawing`. Keep the canvas size and background hint in Humanize. Save the stroke coordinates and the geometry the respondent saw.
 
+To mark words or phrases in a passage, use [text highlights](references/text-highlights.md). Give repeated words distinct matrix rows and test clearing a mark.
+
 For [image region validation and routing](references/image-regions.md), keep the coordinates in click order. Validate regions separately from the click count. Test both possible follow-ups after submission.
 
 To [exit a block before a shuffle](references/shuffle-exits.md), guard each follow-up and let the saved order choose the next section.
