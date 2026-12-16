@@ -70,3 +70,36 @@ def test_prior_draw_limits_picture_attachments(tmp_path):
         Model("test", func=reply)
     ).run(disable_remote_inference=True, disable_remote_cache=True, cache=False, stop_on_exceptions=True)
     assert results[0].answer["pick"] == "bb"
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+def test_picture_write_in_uses_key_in_prompt_and_answer(tmp_path, multiple):
+    from PIL import Image
+    from edsl.questions import QuestionMultipleChoiceWithOther, QuestionCheckBoxWithOther
+
+    options = ["alpha", "beta"]
+    files = {}
+    for i, key in enumerate(options):
+        path = tmp_path / f"{key}.png"
+        Image.new("RGB", (3, 2), (i, 20, 6)).save(path)
+        files[key] = FileStore(str(path))
+    cls = QuestionCheckBoxWithOther if multiple else QuestionMultipleChoiceWithOther
+    q = cls(
+        "pick", "Which picture?", options, other_option_text="beta",
+        option_content={k: [{"field": k}] for k in options}, write_in_options={"beta": "required"},
+    )
+    survey = Survey.from_dict(Survey([q], questions_to_randomize=["pick"]).to_dict())
+    seen = []
+
+    def reply(user_prompt, system_prompt, files_list):
+        assert "alpha: <see file alpha>" in user_prompt
+        assert "beta: <see file beta> [required text]" in user_prompt
+        assert {f.base64_string for f in files_list} == {f.base64_string for f in files.values()}
+        seen.append(user_prompt)
+        return '["beta: stripes"]' if multiple else "beta: stripes"
+
+    results = survey.by(Scenario(files)).by(Model("test", func=reply)).run(
+        disable_remote_inference=True, disable_remote_cache=True, cache=False, stop_on_exceptions=True
+    )
+    assert seen
+    assert results[0].answer["pick"] == (["beta: stripes"] if multiple else "beta: stripes")

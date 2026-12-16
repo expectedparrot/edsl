@@ -94,3 +94,34 @@ def test_sampled_pictures_use_one_draw_and_never_serve_hidden_ids(tmp_path, bala
         assert q.option_sample_size == 2
     assert survey.next_question("follow", {"answer": "choice_3"}).question_name == "last"
     assert survey.next_question("follow", {"answer": "choice_1"}) == EndOfSurvey
+
+
+@pytest.mark.parametrize("selector", ["SACOL", "MAVR"])
+@pytest.mark.parametrize("required", [False, True])
+def test_shuffled_write_in_follows_the_picture_key(tmp_path, selector, required):
+    data, files = pictures(tmp_path)
+    raw = data["SurveyElements"][1]["Payload"]
+    raw["Selector"] = selector
+    raw["Choices"]["3"].update(TextEntry="true", TextEntryForceResponse=str(required).lower())
+    report = import_qsf(data, graphics=files)
+    assert not any(d.feature in ("Media", "Randomization") for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    question = survey["consent"]
+    assert "consent" in survey.questions_to_randomize
+    assert question.write_in_options == {"choice_3": "required" if required else "optional"}
+    assert question.other_option_text == "choice_3"
+    assert "secret" not in str(question.to_dict())
+    assert len(set(question.option_image_fields())) == 2
+    positions = set()
+    for seed in range(12):
+        drawn = question.draw(random_seed=seed)
+        positions.add(drawn.question_options.index("choice_3"))
+        assert drawn.option_content == question.option_content
+        assert drawn.option_content["choice_3"][0]["width"] == 120
+        assert drawn.write_in_options == question.write_in_options
+        value = "choice_3: extra"
+        if selector == "MAVR":
+            value = [value]
+            assert report.checkboxes["consent"].encode(value) == {"selected": ["3"], "write_ins": {"3": "extra"}}
+        assert drawn._validate_answer({"answer": value})["answer"] == value
+    assert positions == {0, 1}

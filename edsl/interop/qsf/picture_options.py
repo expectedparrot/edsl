@@ -4,7 +4,7 @@ import re
 from html.parser import HTMLParser
 
 from ...scenarios import FileStore
-from .choices import choice_definitions
+from .choices import choice_definitions, flagged
 from .display_graphics import bind_graphic
 from .group_rank import _picture_attributes
 from .loops import graphic_from_url
@@ -69,7 +69,13 @@ def picture_options(compiler, raw, choices):
     for choice in choices:
         item = definitions.get(choice.id)
         if (not isinstance(item, dict) or not re.fullmatch(r"[0-9]+", choice.id)
-                or any(v for k, v in item.items() if k not in ("Display", "Image", "GraphicSize"))
+                or any(v for k, v in item.items() if k not in (
+                    "Display", "Image", "GraphicSize", "TextEntry", "TextEntryForceResponse"
+                ))
+                or any(item.get(k) not in (None, True, False, "true", "false") for k in (
+                    "TextEntry", "TextEntryForceResponse"
+                ))
+                or (flagged(item.get("TextEntryForceResponse")) and not flagged(item.get("TextEntry")))
                 or not isinstance(item.get("Display", ""), str)):
             raise ValueError("Unsupported picture option behavior")
         label = _Label(bind, compiler.graphics)

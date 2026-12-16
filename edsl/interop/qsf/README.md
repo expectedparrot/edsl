@@ -673,6 +673,14 @@ separately for archived questions. Reopen the survey and try several
 seeds. Confirm the text box follows its label and the submitted text
 still belongs to the original choice.
 
+A picture choice can also accept text. Use the same key in
+`question_options`, `option_content` and `write_in_options`. For example,
+give `choice_4` the content `[{"field": "graph_d"}]` and the mode
+`"optional"`. Attach the graph as a scenario file. A respondent who
+selects the graph and enters “rising” submits `choice_4: rising`.
+Verify the file and the text box together after a shuffle. Keep the
+library filename private because it can reveal the answer.
+
 When a single-choice or checkbox question has several text boxes, `write_in_options`
 maps each fixed option label to `"optional"` or `"required"`. For example,
 choosing “City” and typing “Lima” yields `"City: Lima"`. An optional text

@@ -189,6 +189,7 @@ class QuestionCheckBoxWithOther(QuestionCheckBox):
         exclusive_options: Optional[list[str]] = None,
         inline_other: Optional[Literal["optional", "required"]] = None,
         write_in_options: Optional[dict[str, Literal["optional", "required"]]] = None,
+        option_content: Optional[dict[str, list[str | dict]]] = None,
     ):
         super().__init__(
             question_name=question_name,
@@ -202,7 +203,10 @@ class QuestionCheckBoxWithOther(QuestionCheckBox):
             answering_instructions=answering_instructions,
             permissive=permissive,
             exclusive_options=exclusive_options,
+            option_content=option_content,
         )
+        if option_content is not None and not (inline_other or write_in_options):
+            raise ValueError("A picture write-in needs a listed option key.")
         if write_in_options is not None:
             if inline_other is not None:
                 raise ValueError("Set either write_in_options or inline_other")

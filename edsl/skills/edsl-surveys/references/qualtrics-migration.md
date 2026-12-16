@@ -211,6 +211,14 @@ separately for archived questions. Reopen the survey and try several
 seeds. Confirm the text box follows its label and the submitted text
 still belongs to the original choice.
 
+A picture choice can also accept text. Use the same key in
+`question_options`, `option_content` and `write_in_options`. For example,
+give `choice_4` the content `[{"field": "graph_d"}]` and the mode
+`"optional"`. Attach the graph as a scenario file. A respondent who
+selects the graph and enters “rising” submits `choice_4: rising`.
+Verify the file and the text box together after a shuffle. Keep the
+library filename private because it can reveal the answer.
+
 For a shuffled multiple-choice question, compare the saved pool and fixed positions with the live IDs in `Choices` and `ChoiceOrder`. Check `NextChoiceId` before treating an extra number as retired. A missing live ID, duplicate or ambiguous gap still needs review. Draw several seeds with the saved `options_to_pin` and verify that each live option occurs once. Test a required write-in by submitting another choice, its bare label, whitespace and a filled answer. Only the bare label and whitespace should fail. For example, `write_in_options={"Other": "required"}` accepts `Other: Bicycle`.
 
 For [a field shuffled alongside pages](shuffled-page-fields.md), inspect `data.shuffled_literal_writes` and check the blank value if an outer branch skips the shuffle. For several balanced samples under one `parent_flow_id` in `data.allocations`, run `ep skills show edsl-shared-state --reference references/independent-samples.md`. Confirm every allocator runs once, each state ID is distinct and each flag controls the right questions.

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, field_validator
 from . import markdown_layout as md
 from .write_in_options import primary_write_in, split_write_in
 from .question_base import QuestionBase
+from .option_content import OptionContentMixin, _checked_option_content
 from .descriptors import QuestionOptionsDescriptor, OtherOptionTextDescriptor
 from .decorators import inject_exception
 from .question_multiple_choice import (
@@ -298,7 +299,7 @@ class MultipleChoiceWithOtherResponseValidator(MultipleChoiceResponseValidator):
     ]
 
 
-class QuestionMultipleChoiceWithOther(QuestionBase):
+class QuestionMultipleChoiceWithOther(OptionContentMixin, QuestionBase):
     """
     A question that prompts the agent to select one option from a list of choices or specify "Other".
 
@@ -421,6 +422,7 @@ class QuestionMultipleChoiceWithOther(QuestionBase):
             question_name=self.question_name,
             question_text=self.question_text,
             question_options=self.question_options,
+            option_content=self.option_content,
         )
 
     @property
@@ -445,6 +447,7 @@ class QuestionMultipleChoiceWithOther(QuestionBase):
         permissive: bool = False,
         other_option_text: str = "Other",
         write_in_options: Optional[dict[str, Literal["optional", "required"]]] = None,
+        option_content: Optional[dict[str, list[str | dict]]] = None,
     ):
         """
         Initialize a new multiple choice with "Other" question.
@@ -503,6 +506,10 @@ class QuestionMultipleChoiceWithOther(QuestionBase):
             )
             self._write_in_options = dict(write_in_options)
         self.other_option_text = other_option_text
+        if option_content is not None:
+            if use_code or other_option_text not in question_options:
+                raise ValueError("Picture write-ins use listed option keys without enumeration.")
+            self._option_content = _checked_option_content(question_options, option_content)
 
         # Add other specific attributes
         self._include_comment = include_comment
