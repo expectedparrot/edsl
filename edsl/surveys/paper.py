@@ -119,12 +119,49 @@ def directions(survey, online=()):
     return hints, warnings
 
 
+def collection_copy(paper, mode, online, *, card=False):
+    """Keep collection instructions separate from mandatory continuation directions."""
+    item = "card" if card else "form"
+    heading, body = {
+        "proctor": (
+            f"Return your {item}",
+            f"Please return this {item} to the organizer.",
+        ),
+        "self_upload": (
+            "Scan to upload",
+            f"Photograph your {item} with all four corners visible.",
+        ),
+        "either": (
+            "Upload or return",
+            f"Scan to upload a photo or give this {item} to the organizer. Choose one.",
+        ),
+    }[mode]
+    custom = paper.get("collection_instructions", "").strip()
+    if card and not online and not custom:
+        custom = paper.get("card_instructions", "").strip()
+    if online:
+        heading = "Continue online"
+        body = {
+            "proctor": f"Return your {item}.",
+            "self_upload": "Scan to upload.",
+            "either": f"Upload or hand in your {item}.",
+        }[mode]
+        if paper.get("allow_online_first"):
+            hint = "Scan to answer online now."
+        elif mode == "self_upload":
+            hint = "Continue online after review."
+        else:
+            hint = "Save the QR link to finish after scanning."
+        return heading, custom or body, hint
+    return heading, custom or body, ""
+
+
 def render_paper(
     survey,
     title="Survey",
     *,
     code=None,
-    phone_upload=False,
+    phone_upload=None,
     packets=0,
     transcription_notice=None,
     humanize_schema=None,
@@ -152,10 +189,16 @@ def render_paper(
         except HumanizeSchemaValidationError as exc:
             raise ValueError(str(exc)) from exc
     settings = (schema.get("survey") or {}).get("paper") or {}
-    if not code:
-        phone_upload = settings.get("phone_upload", phone_upload)
-        if settings.get("transcribe_handwriting"):
-            transcription_notice = "Handwritten answers will be sent to OpenAI for transcription and checked by the organizer."
+    mode = settings.get("collection_mode")
+    if mode is None:
+        # Legacy live renders use the permission of the registered form.
+        if not code and phone_upload is None:
+            phone_upload = settings.get("phone_upload", False)
+        mode = "self_upload" if phone_upload else "proctor"
+    elif phone_upload is not None and phone_upload != (mode != "proctor"):
+        raise ValueError("phone_upload conflicts with collection_mode")
+    if not code and settings.get("transcribe_handwriting"):
+        transcription_notice = "An AI may transcribe handwritten answers. The organizer checks drafts before accepting them."
     online = paper_split(survey, schema)
     if online and len(online) == len(survey.questions):
         if code:
@@ -169,7 +212,7 @@ def render_paper(
         survey,
         title,
         code,
-        phone_upload,
+        mode,
         transcription_notice,
         schema,
         fillable,
@@ -197,7 +240,7 @@ def _render(
     survey,
     title,
     code,
-    phone_upload,
+    mode,
     transcription_notice,
     schema,
     fillable,
@@ -232,6 +275,12 @@ def _render(
     ink, accent = "#162A38", "#006B63"
     layout = dict(
         page_size=size, version=1, markers=CENTERS, fields=[], warnings=warnings
+    )
+    heading, collection_text, continuation = collection_copy(paper, mode, online)
+    qr_size = 60 if mode == "proctor" and not online else 84
+    qr_x, qr_y = 514 - qr_size / 2, 64 - qr_size / 2
+    layout.update(
+        collection_mode=mode, qr_box=[qr_x, qr_y, qr_x + qr_size, qr_y + qr_size]
     )
     scale = min(dimensions[0] / 612, dimensions[1] / 792)
     if online:
@@ -281,65 +330,32 @@ def _render(
             "Fill the circles completely with a dark pen. Follow any skip instructions.",
             10,
         )
-        if code or phone_upload or online:
-            draw_markers(pdf, CENTERS, 792, 24)
-            value = f"{code}#{tokens[packet_index]}.{page}" if tokens else code
-            draw_qr(pdf, value, 472, 686, 84)
-            label(
-                470,
-                114,
-                (
-                    "Scan to submit"
-                    if phone_upload
-                    else "Continue online" if online else "Form identifier"
-                ),
-                9,
-                "Helvetica-Bold",
-                accent,
-            )
-            if not code:
-                label(472, 126, "PREVIEW ONLY", 8, "Helvetica-Bold", accent)
-        if online:
-            action = (
-                "Upload your sheets, then continue online."
-                if phone_upload
-                else "Return your sheets to the organizer for scanning."
-            )
-            if layout["allow_online_first"]:
-                action = (
-                    "Answer online now. You can return these sheets for scanning later."
-                )
-            detail = "Scan the code for the online section. Keep this packet private."
-            if not phone_upload and not layout["allow_online_first"]:
-                detail = "Save the link now. Continue online after the organizer scans this packet."
-            if not code:
-                action = (
-                    "The last question will be answered online."
-                    if len(online) == 1
-                    else f"The last {len(online)} questions will be answered online."
-                )
-                detail = (
-                    "The registered version includes a private QR code for each person."
-                )
-            label(57, y + 19, action, 10, "Helvetica-Bold", accent)
-            label(57, y + 34, detail, 10)
-            y += 40
+        draw_markers(pdf, CENTERS, 792, 24)
+        value = f"{code}#{tokens[packet_index]}.{page}" if tokens else code
+        draw_qr(pdf, value, qr_x, 792 - qr_y - qr_size, qr_size)
+        label(
+            470,
+            114,
+            "Form identifier" if mode == "proctor" and not online else heading,
+            9,
+            "Helvetica-Bold",
+            accent,
+        )
+        if not code:
+            label(472, 126, "PREVIEW ONLY", 8, "Helvetica-Bold", accent)
+        # Keep longer collection text out of the numbered footer.
+        for line in split(collection_text, "Helvetica-Bold", 10, 398):
+            y += 15
+            label(57, y, line, 10, "Helvetica-Bold", accent)
+        if continuation:
+            y += 15
+            label(57, y, continuation + " Keep the link private.", 10)
         if transcription_notice:
             label(57, 750, transcription_notice, 8, "Helvetica-Bold", accent)
-        label(
-            57,
-            763,
-            (
-                (
-                    "Upload each sheet once. Include all four corners."
-                    if phone_upload
-                    else "Please return your completed form."
-                )
-                if code
-                else "Preview only • Scan collection is off."
-            ),
-            9,
-        )
+        if mode != "proctor":
+            label(57, 763, "Include all four corners. Submit each sheet only once.", 9)
+        elif not code:
+            label(57, 763, "Preview only • Scan collection is off.", 9)
         if tokens:
             label(
                 348,

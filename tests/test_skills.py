@@ -25,7 +25,10 @@ def test_skills_index_advertises_package_guide():
 def test_skills_index_routes_to_runnable_task_entrypoints():
     runner = CliRunner()
     index = json.loads(runner.invoke(skills_command, []).output)["data"]
-    expected = {"edsl-surveys", "edsl-run", "edsl-agent-lists", "edsl-human-survey", "edsl-results"}
+    expected = {
+        "edsl-surveys", "edsl-run", "edsl-agent-lists", "edsl-human-survey",
+        "edsl-human-survey-paper", "edsl-results",
+    }
     found = set()
     for route in index["tasks"]:
         ep, group, *args = shlex.split(route["show_command"])
@@ -39,6 +42,31 @@ def test_skills_index_routes_to_runnable_task_entrypoints():
     fallback = shlex.split(index["search_command"].replace("<task topic>", "shared state"))
     assert fallback[:2] == ["ep", "skills"]
     assert runner.invoke(skills_command, fallback[2:]).exit_code == 0
+
+
+@pytest.mark.parametrize("query", ["printable survey", "comment card", "bulk scans", "paper survey API"])
+def test_find_paper_skill(query):
+    result = CliRunner().invoke(skills_command, ["search", query, "--snippets"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["data"]["results"][0]["name"] == "edsl-human-survey-paper"
+
+
+def test_paper_skill_install_matches_linked_guides(tmp_path):
+    runner = CliRunner()
+    name = "edsl-human-survey-paper"
+    shown = runner.invoke(skills_command, ["show", "edsl:" + name])
+    assert shown.exit_code == 0, shown.output
+    files = {f["path"]: f["content"] for f in json.loads(shown.stdout)["data"]["files"]}
+    assert {
+        "SKILL.md",
+        "references/design.md",
+        "references/collection.md",
+        "references/python.md",
+    } <= files.keys()
+    installed = runner.invoke(skills_command, ["install", "--skill", name, "--target", str(tmp_path)])
+    assert installed.exit_code == 0, installed.output
+    for path, content in files.items():
+        assert (tmp_path / name / path).read_text(encoding="utf-8") == content
 
 
 def test_html_heading_and_link_fragments_share_a_slug():

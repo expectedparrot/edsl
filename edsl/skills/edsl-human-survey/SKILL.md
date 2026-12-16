@@ -22,4 +22,4 @@ Pipe earlier answers into browser wording or interview guides with `{{ rating.an
 
 [Schema](references/humanize-schema.md) · [Grouped pages and messages](references/grouped-pages-and-messages.md) · [Background questions](references/background-questions.md) · [Interview questions](references/question-interview.md) · [Interview languages](references/interview-languages.md) · [Partial responses](references/in-progress-responses.md) · [Live edits](references/editing-live-surveys.md)
 
-For printed surveys, exams, simulated scans and a QR handoff to an online interview, see [Paper collection](references/paper-surveys.md). Start with a local proof. Use one registered packet per respondent for an online continuation.
+Use `edsl:edsl-human-survey-paper` for print layouts, registered forms, scan review and a QR handoff to an online interview. The [paper quick start](references/paper-surveys.md) covers the first proof and registration.

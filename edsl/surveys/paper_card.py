@@ -1,8 +1,16 @@
 """Single-sided feedback cards. Use a 432-unit height and the stock's aspect ratio."""
 
+import base64
 import io
 
-from .paper import CHOICES, directions, draw_markers, draw_qr, save_layout
+from .paper import (
+    CHOICES,
+    collection_copy,
+    directions,
+    draw_markers,
+    draw_qr,
+    save_layout,
+)
 
 INK = "#1C3146"
 ACCENT = "#006D70"
@@ -11,11 +19,29 @@ HEIGHT = 432
 LEFT = 22
 
 
+def logo_image(encoded):
+    """Only bounded, embedded PNGs. Never open a path or a URL from a schema."""
+    from PIL import Image
+    from reportlab.lib.utils import ImageReader
+
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        with Image.open(io.BytesIO(raw), formats=("PNG",)) as image:
+            if max(image.size) > 1600 or image.width * image.height > 1200000:
+                raise ValueError("Use a smaller card logo.")
+            image.load()
+            return ImageReader(image.convert("RGBA"))
+    except (ValueError, OSError, Image.DecompressionBombError) as exc:
+        raise ValueError(
+            "Use a valid PNG logo up to 96 KiB, 1600 pixels per side and 1.2 megapixels."
+        ) from exc
+
+
 def render_card(
     survey,
     title,
     code,
-    phone_upload,
+    mode,
     transcription_notice,
     schema,
     fillable,
@@ -30,6 +56,12 @@ def render_card(
         raise ImportError("Install edsl[paper] to print cards.") from exc
 
     paper = schema["survey"]["paper"]
+    accent = paper.get("card_accent", ACCENT)
+    logo = logo_image(paper["card_logo_png"]) if paper.get("card_logo_png") else None
+    sans = paper.get("card_font") == "sans"
+    title_font = "Helvetica-Bold" if sans else "Times-Roman"
+    prompt_font = "Helvetica-Bold" if sans else "Times-BoldItalic"
+    footer_font = "Helvetica-Bold" if sans else "Times-Bold"
     size = paper["page_size"]
     stock = {"4x6": (288, 432), "5x7": (360, 504), "half-letter": (396, 612), "a5": A5}[
         size
@@ -39,14 +71,24 @@ def render_card(
     right = width - LEFT
     row_pt = min(9.3, 9.3 * width / 288)
     centers = [(20, 20), (width - 20, 20), (width - 20, 412), (20, 412)]
-    qr_left = width - 105
+    qr_size = 54 if mode == "proctor" and not online else 78
+    qr_left = width - 66 - qr_size / 2
+    qr_top = 376 - qr_size / 2
+    heading, body, continuation = collection_copy(paper, mode, online, card=True)
+    if continuation:
+        body = (
+            f"{continuation} {body}"
+            if paper.get("allow_online_first")
+            else f"{body} {continuation}"
+        )
     hints, warnings = directions(survey, online)
     layout = dict(
         version=1,
         markers=centers,
         canvas_size=[width, HEIGHT],
         page_size=size,
-        qr_box=[qr_left, 337, qr_left + 78, 415],
+        collection_mode=mode,
+        qr_box=[qr_left, qr_top, qr_left + qr_size, qr_top + qr_size],
         page_count=1,
         warnings=warnings,
     )
@@ -116,26 +158,43 @@ def render_card(
         if index:
             pdf.showPage()
         pdf.scale(scale, scale)
-        pdf.setFillColor(ACCENT)
+        pdf.setFillColor(accent)
         pdf.rect(0, HEIGHT - 4, width, 4, fill=1, stroke=0)
         draw_markers(pdf, centers, HEIGHT, 17)
         subtitle = paper.get("card_label", "Feedback").upper()
+        label_text = " ".join(subtitle)
+        label_width = pdf.stringWidth(label_text, "Helvetica-Bold", 7.2)
+        logo_width = 0
+        if logo:
+            lw, lh = logo.getSize()
+            ratio = min(17 / lh, 65 / lw)
+            logo_width = lw * ratio
+            space = logo_width + (6 if label_text else 0)
+            pdf.drawImage(
+                logo,
+                (width - label_width - space) / 2,
+                HEIGHT - 23 - lh * ratio / 2,
+                width=logo_width,
+                height=lh * ratio,
+                mask="auto",
+            )
+            logo_width = space
         label(
-            width / 2,
+            (width + logo_width) / 2,
             26,
-            " ".join(subtitle),
+            label_text,
             "Helvetica-Bold",
             7.2,
-            ACCENT,
+            accent,
             True,
-            width - 68,
+            width - 68 - logo_width,
         )
         title_size = min(
-            23, 23 * (width - 44) / max(1, pdf.stringWidth(title, "Times-Roman", 23))
+            23, 23 * (width - 44) / max(1, pdf.stringWidth(title, title_font, 23))
         )
         if title_size < 14:
             raise ValueError("Shorten the card title or choose Letter or A4.")
-        label(width / 2, 54, title, "Times-Roman", title_size, INK, True)
+        label(width / 2, 54, title, title_font, title_size, INK, True)
         rule(65, True)
 
         y = 65
@@ -167,7 +226,7 @@ def render_card(
             before.extend(text for pre, text in hints[i] if pre)
             after = [text for pre, text in hints[i] if not pre]
             for text in before:
-                y = lines(y + 10, text, font="Helvetica-Bold", pt=8.5, color=ACCENT) - 8
+                y = lines(y + 10, text, font="Helvetica-Bold", pt=8.5, color=accent) - 8
                 last_scale = None
             labels = getattr(q, "option_labels", None) or {}
             prompt = f"{i+1}. {q.question_text}" if any(hints) else q.question_text
@@ -208,7 +267,7 @@ def render_card(
                             t,
                             "Helvetica-Bold",
                             6.5,
-                            ACCENT,
+                            accent,
                             True,
                         )
                     for x, o in zip(xs, options):
@@ -228,8 +287,8 @@ def render_card(
                     lines(
                         y + 16,
                         prompt,
-                        font="Times-BoldItalic",
-                        pt=11.7,
+                        font=prompt_font,
+                        pt=10.3 if sans else 11.7,
                         color=INK,
                         leading=13,
                     )
@@ -289,14 +348,14 @@ def render_card(
                     if kind == "checkbox":
                         lo = getattr(q, "min_selections", None) or 0
                         hi = getattr(q, "max_selections", None) or len(options)
-                        y = lines(y, f"Select {lo} to {hi}.", pt=8.5, color=ACCENT)
+                        y = lines(y, f"Select {lo} to {hi}.", pt=8.5, color=accent)
                     for j, t in enumerate(captions):
                         bubble(field, j, LEFT + 7, y + 2)
                         label(LEFT + 18, y + 5, t, pt=9, limit=right - LEFT - 18)
                         y += 18
                 rule(y, True)
             for text in after:
-                y = lines(y + 11, text, font="Helvetica-Bold", pt=8.5, color=ACCENT) - 8
+                y = lines(y + 11, text, font="Helvetica-Bold", pt=8.5, color=accent) - 8
                 last_scale = None
             if y > 326:
                 raise ValueError(
@@ -307,25 +366,8 @@ def render_card(
         layout["fields"] = fields
         rule(333, True)
         value = f"{code}#{tokens[index]}.1" if tokens else code
-        draw_qr(pdf, value, qr_left, 17, 78)
-        if phone_upload:
-            heading = "Scan to submit"
-            body = "Upload a photo of your card with all four corners visible."
-            if online:
-                body += " Continue online."
-        elif online:
-            heading = "Continue online"
-            body = (
-                "Scan to answer online. Return the card for scanning."
-                if layout["allow_online_first"]
-                else "Save this link before returning your card. Continue after staff scan it."
-            )
-        else:
-            heading = "Return your card"
-            body = (
-                "Please give this card to the organizer. The code identifies the form."
-            )
-        label(LEFT, 354, heading, "Times-Bold", 14, INK)
+        draw_qr(pdf, value, qr_left, HEIGHT - qr_top - qr_size, qr_size)
+        label(LEFT, 354, heading, footer_font, 14, INK, limit=qr_left - LEFT)
         end = lines(369, body, qr_left - LEFT - 2, pt=9, leading=10.5)
         if end > 402:
             raise ValueError("Card instructions exceed available space.")
@@ -342,7 +384,15 @@ def render_card(
         caption = (
             "PREVIEW ONLY" if not code else f"PACKET {index+1:03}" if tokens else ""
         )
-        label(qr_left + 39, 421, caption, "Helvetica-Bold", 6.5, ACCENT, True)
+        label(
+            qr_left + qr_size / 2,
+            qr_top + qr_size + 6,
+            caption,
+            "Helvetica-Bold",
+            6.5,
+            accent,
+            True,
+        )
         if transcription_notice:
             from reportlab.lib.utils import simpleSplit
 
@@ -352,6 +402,6 @@ def render_card(
             if len(notice_lines) > 3:
                 raise ValueError("Shorten the transcription notice.")
             for n, line in enumerate(notice_lines):
-                label(33, 410 + 7 * n, line, pt=6.4, color=ACCENT)
+                label(33, 410 + 7 * n, line, pt=6.4, color=accent)
     save_layout(pdf, layout, fillable, code)
     return out.getvalue(), layout

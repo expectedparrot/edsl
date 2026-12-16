@@ -4960,23 +4960,35 @@ class Survey(Base):
         title: str = "Survey",
         humanize_schema: Optional[dict] = None,
         page_size: Optional[str] = None,
+        collection_mode: Optional[str] = None,
+        collection_instructions: Optional[str] = None,
         fillable: bool = False,
     ) -> FileStore:
         """Print a local proof with best-effort routing hints (requires edsl[paper]).
 
-        Use Coop.create_paper_form on a human survey to enable scan collection.
+        Choose proctor, self_upload or either for collection_mode. Override
+        the printed directions with collection_instructions. Use
+        Coop.create_paper_form on a human survey to enable scan collection.
         """
         import warnings
 
         from .paper import pdf_file, render_paper
 
-        if page_size is not None:
+        if any(
+            value is not None
+            for value in (page_size, collection_mode, collection_instructions)
+        ):
             humanize_schema = dict(humanize_schema or {})
             settings = humanize_schema.get("survey") or {}
-            paper = settings.get("paper") or {}
-            humanize_schema["survey"] = {
-                **settings, "paper": {**paper, "page_size": page_size}
-            }
+            paper = dict(settings.get("paper") or {})
+            if page_size is not None:
+                paper["page_size"] = page_size
+            if collection_mode is not None:
+                paper.pop("phone_upload", None)
+                paper["collection_mode"] = collection_mode
+            if collection_instructions is not None:
+                paper["collection_instructions"] = collection_instructions
+            humanize_schema["survey"] = {**settings, "paper": paper}
         data, layout = render_paper(
             self, title, humanize_schema=humanize_schema, fillable=fillable
         )

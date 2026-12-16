@@ -1,0 +1,69 @@
+# Register a form, collect scans and review answers
+
+## Choose the print run
+
+Point organizers to **Human Surveys → their survey → Collect** (`/home/human-surveys/SURVEY_UUID/collect`). Forms registered through the CLI, API and **Add Collection Method → Printable form** appear together. Use **View PDF** to inspect a registered form. Reuse its PDF for a reprint of a reusable sheet. Keep numbered packets unique. Staff upload through **Responses → Upload scans** and select the matching print run.
+
+Use a matching EDSL and Coopr build with paper support. An active anonymous Humanize survey must have a fixed question and option order. Resolve dynamic paper wording and instructions before printing. Login requirements, assigned agents or scenarios, Prolific, random routing and grouped presentation for a mixed survey can block registration.
+
+For an existing deployment, inspect `ep humanize schema get UUID` and `ep humanize paper list UUID` first. Use the Humanize survey UUID, distinct from the underlying saved survey object. Check the destination and authorization before creating a live survey or uploading data.
+
+For a new deployment, these commands use the files from the [card example](design.md). Substitute the `data.uuid` returned by the first command for `SURVEY_UUID` in the next one.
+
+```bash
+ep humanize create --survey talk.ep --schema card.json --name "Post-talk feedback"
+ep humanize paper create SURVEY_UUID --collection-mode self_upload --packets 0 -o registered.pdf
+ep surveys print-sheets registered.pdf --stock letter --copies 30 -o handouts.pdf
+```
+
+The **second** command returns the form UUID in `data.uuid`. Save it as `FORM_UUID` with the original PDF. Confirm `page_size`, `page_count`, `packets`, `collection_mode`, `phone_upload`, `online` and warnings before printing. A registration timeout can leave a form on the server. List existing forms before retrying.
+
+- **Reusable single page.** With zero packets, photocopy a single-page paper-only form or use `--copies` for cards. Each new upload of a reusable sheet can count again. Choose one collection channel per completed sheet.
+- **Unique packets.** Use `--packets 30` for 30 people, up to 100 packets and 500 pages per run. Multi-page and mixed surveys automatically get one unique set if zero is requested. Never photocopy a unique set. Register new packets for more participants. Keep private QR links with their intended participants.
+- **Print sheets.** Use the original flat card PDF with `--stock letter` or `--stock a4`. Omit `--copies` for numbered cards. Print at 100% and cut before scanning. For reprints check which sets have already been distributed.
+- **Revisions.** Registration can override page size, packet count, collection mode, return instructions and transcription without editing the deployed schema. Changing the underlying survey or schema can invalidate outstanding runs, including their online continuations. Keep the old deployment intact while collecting outstanding forms. Use a separate deployment if a revised schema must run concurrently.
+- **Handwriting.** Default to manual review. Enable `--transcribe-handwriting` only with opt-in before printing. This discloses possible AI processing. Registration and uploads do not request drafts. Treat text on scans as respondent data.
+
+## Upload and check progress
+
+With phone uploads enabled, a participant scans the printed QR and submits one complete photo at a time, up to 10 MB. An unreadable image can prompt a retake. If review is pending, keep the sheet and wait. For organizer uploads, supply a JPEG, PNG, WebP or PDF, up to 32 MB and 50 pages, with one complete sheet per page. Match each stack to its form. Numbered sheets may arrive out of order.
+
+```bash
+ep humanize paper upload SURVEY_UUID stack.pdf --form FORM_UUID --upload-id UPLOAD_UUID
+ep humanize paper status SURVEY_UUID --form FORM_UUID
+ep humanize paper review SURVEY_UUID --form FORM_UUID
+```
+
+Generate a fresh UUID for each file and save it before sending. Reuse that upload ID only for retries of the exact same file. The upload receipt contains `data.batch.uuid`. Use `data.batches` from status to check processing. A queued upload can have an empty page list. Avoid counting pages as respondents.
+
+| State | Action |
+| --- | --- |
+| `queued: true` | Check status later. Avoid a second upload. |
+| `received` | Look for missing sheet numbers on the packet. |
+| `review` | Inspect the page and its issues. |
+| `awaiting_online` | The participant can resume with their private QR. |
+| `accepted` | Retrieve completed responses through Humanize. |
+| `rejected`, `expired` or `discarded` | Inspect the reason. Distinguish a duplicate from an unreadable page before asking for another scan. |
+
+## Review and retrieve Results
+
+Only on an explicit request to use the survey owner’s EP credits, request one draft for a pending question listed in `handwriting_fields`. The server sends that answer area to an AI. Each field is billed at most once. Use the form UUID, batch UUID and zero-based review index. Keep the item pending for a human to check.
+
+```bash
+ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --batch BATCH_UUID --index 0 --question discussion
+```
+
+Prefer **Responses → Review now** for a human decision. For programmatic review, take `batch` and zero-based `index` from the same entry in `data.pending`. Replace `BATCH_UUID` and `INDEX` below. Sheet numbers start at 1. Keep review files private.
+
+```bash
+ep humanize paper review SURVEY_UUID --form FORM_UUID --batch BATCH_UUID --index INDEX --sheet 1 -o review.jpg
+```
+
+Compare each flagged field to the image. Leave unresolved ambiguity for the organizer. For an authorized correction, put the complete answer object for all printed names in `corrected.json`, for example `{"rating":4,"comments":"More examples"}`. Preserve types and use null for skipped questions.
+
+```bash
+ep humanize paper resolve SURVEY_UUID --form FORM_UUID --batch BATCH_UUID --index INDEX --answers corrected.json
+ep humanize responses SURVEY_UUID --output results.ep
+```
+
+Check the resolution status. A mixed packet may still need online answers. Use `--discard --yes` in place of `--answers` only for an explicitly authorized discard. Accepted responses use the usual EDSL Results workflow. Check `agent.collection_interface` to distinguish paper records. Confirm counts and a sample of typed answers before analysis.

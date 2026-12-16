@@ -6193,24 +6193,37 @@ class Coop(CoopFunctionsMixin):
         filename: Optional[str] = None,
         *,
         phone_upload: Optional[bool] = None,
+        collection_mode: Optional[str] = None,
+        collection_instructions: Optional[str] = None,
         packets: Optional[int] = None,
         page_size: Optional[str] = None,
         transcribe_handwriting: Optional[bool] = None,
     ) -> dict:
         """Register a paper form and return its PDF, UUID and layout summary.
 
+        collection_mode selects proctor, self_upload or either. Only proctor
+        disables participant uploads. Organizer scans are always available.
         Pass packets=N for N unique sets. By default one-page sheets can be
         photocopied and longer forms generate a single unique set. Opting into
-        transcription sends handwriting crops to the configured vision service
-        and requires the owner to confirm the draft.
+        transcription prints a disclosure. Only request_paper_draft sends an
+        answer crop for transcription and spends the survey owner's credits.
         """
         import base64
         import warnings
 
         from ..surveys.paper import pdf_file
 
+        if collection_mode is not None:
+            if collection_mode not in ("proctor", "self_upload", "either"):
+                raise ValueError("Choose proctor, self_upload or either.")
+            if phone_upload is not None and phone_upload != (
+                collection_mode != "proctor"
+            ):
+                raise ValueError("phone_upload conflicts with collection_mode")
         options = dict(
             phone_upload=phone_upload,
+            collection_mode=collection_mode,
+            collection_instructions=collection_instructions,
             packets=packets,
             page_size=page_size,
             transcribe_handwriting=transcribe_handwriting,
@@ -6274,6 +6287,24 @@ class Coop(CoopFunctionsMixin):
         )
         self._resolve_server_response(response)
         return response.content
+
+    def request_paper_draft(
+        self, human_survey_uuid, form_uuid, batch_uuid, index, *, question_name: str
+    ) -> dict:
+        """Request a paid handwriting draft for one pending field, without accepting it.
+
+        Only the first successful draft charges the survey owner's EP credits.
+        The server chooses the image crop and payer. Check draft against the preview.
+        """
+        url = (
+            f"{self.api_url}/api/v0/human-surveys/{human_survey_uuid}/paper-forms/"
+            f"{form_uuid}/batches/{batch_uuid}/{index}/transcribe"
+        )
+        response = requests.post(
+            url, headers=self.headers, timeout=60, json={"question_name": question_name}
+        )
+        self._resolve_server_response(response)
+        return response.json()
 
     def resolve_paper_review(
         self,

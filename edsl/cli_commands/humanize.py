@@ -217,7 +217,7 @@ def _check_expected_pages(layout, page_count, page_specs):
 
 def register(humanize: click.Group) -> None:
     from .humanize_contacts import check_contacts
-    from .paper import PAGE_SIZE, paper
+    from .paper import PAGE_SIZE, collection_options, paper, set_collection_options
 
     humanize.add_command(paper)
 
@@ -912,10 +912,15 @@ def register(humanize: click.Group) -> None:
     @click.option("--logo-position", "logo_position", default=None, type=click.Choice(["left", "center", "right"]), help="Where the logo sits in the banner. Omit to use the default.")
     @click.option("--back-button", is_flag=True, default=False, help="Enable Back navigation for respondents.")
     @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question name where Back to earlier questions becomes unavailable. Later questions can still return here.")
+    @collection_options
     @click.option("--paper/--no-paper", default=None, help="Allow or disable paper collection.")
     @click.option("--phone-upload/--no-phone-upload", default=None, help="Use a phone upload QR by default.")
-    @click.option("--transcribe-handwriting/--no-transcribe-handwriting", default=None, help="Send detected write-ins to OpenAI for reviewed drafts.")
+    @click.option("--transcribe-handwriting/--no-transcribe-handwriting", default=None, help="Allow owner-requested AI handwriting drafts and print a disclosure.")
     @click.option("--page-size", type=PAGE_SIZE, help="Printed sheet or card size.")
+    @click.option("--card-logo", type=click.Path(exists=True, dir_okay=False), help="Embed a small local PNG in the card header.")
+    @click.option("--card-accent", help="Card accent color, e.g. '#005E64'.")
+    @click.option("--card-font", type=click.Choice(["serif", "sans"]), help="Card heading and prompt typeface.")
+    @click.option("--card-instructions", help="Short submission instructions for a paper-only card.")
     @click.option("--card-label", help="Small heading above the card title.")
     @click.option("--card-note", help="Short note under the card instructions.")
     @click.option("--packets", type=click.IntRange(0, 100), help="Default number of unique paper packets.")
@@ -924,9 +929,15 @@ def register(humanize: click.Group) -> None:
     @click.option("--writing-lines", multiple=True, metavar="QUESTION=N", help="Set 1 to 20 lines for a free-text question. Repeatable.")
     def humanize_schema_create(
         paper,
+        collection_mode,
+        collection_instructions,
         phone_upload,
         transcribe_handwriting,
         page_size,
+        card_accent,
+        card_logo,
+        card_font,
+        card_instructions,
         card_label,
         card_note,
         packets,
@@ -1027,15 +1038,33 @@ def register(humanize: click.Group) -> None:
             )
             if presentation is not None:
                 _schema_section(schema, "survey")["presentation"] = presentation
+            if collection_mode or phone_upload is not None or collection_instructions is not None:
+                set_collection_options(
+                    _schema_section(schema, "survey", "paper"),
+                    collection_mode, phone_upload, collection_instructions,
+                )
             settings = dict(
                 enabled=paper,
-                phone_upload=phone_upload,
                 packets=packets,
                 transcribe_handwriting=transcribe_handwriting,
                 page_size=page_size,
+                card_accent=card_accent,
+                card_font=card_font,
+                card_instructions=card_instructions,
                 card_label=card_label,
                 card_note=card_note,
             )
+            if card_logo:
+                import base64
+                from edsl.surveys.paper_card import logo_image
+
+                with open(card_logo, "rb") as stream:
+                    image = stream.read(98305)
+                if len(image) > 98304:
+                    raise ValueError("Use a PNG card logo up to 96 KiB.")
+                encoded = base64.b64encode(image).decode("ascii")
+                logo_image(encoded)
+                settings["card_logo_png"] = encoded
             for key, value in settings.items():
                 if value is not None:
                     _schema_section(schema, "survey", "paper")[key] = value

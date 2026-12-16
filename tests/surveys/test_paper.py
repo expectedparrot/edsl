@@ -162,7 +162,7 @@ def test_feedback_cards(size, dimensions):
     assert (float(box.width), float(box.height)) == pytest.approx(dimensions, abs=0.02)
     text = doc.pages[0].extract_text()
     assert (
-        "Scan to submit" in text
+        "Scan to upload" in text
         and "PREVIEW ONLY" in text
         and "No name needed." in text
     )
@@ -172,7 +172,7 @@ def test_feedback_cards(size, dimensions):
     assert layout["qr_box"][1] > layout["fields"][-1]["box"][-1]
     pdf, _ = render_paper(study, code="EP1:mock", humanize_schema=settings)
     text = pdf_reader(io.BytesIO(pdf)).pages[0].extract_text()
-    assert "Return your card" in text and "Scan to submit" not in text
+    assert "Return your card" in text and "Scan to upload" not in text
     settings["questions"] = {"notes": {"paper": {"writing_lines": 20}}}
     with pytest.raises(ValueError, match="exceeds this card"):
         render_paper(study, humanize_schema=settings)
@@ -189,7 +189,7 @@ def test_scan_notice_requires_phone_upload():
                 survey(), code="mock", phone_upload=phone, humanize_schema=settings
             )
             assert all(
-                ("Scan to submit" in page.extract_text()) == phone
+                ("Scan to upload" in page.extract_text()) == phone
                 for page in reader(io.BytesIO(pdf)).pages
             )
 
@@ -204,3 +204,68 @@ def test_direct_card_size_leaves_schema_unchanged(tmp_path):
     assert schema == original
     box = pytest.importorskip("PyPDF2").PdfReader(str(dest)).pages[0].mediabox
     assert (box.width, box.height) == (288, 432)
+
+
+@pytest.mark.parametrize("size", ["letter", "a4", "4x6", "5x7", "a5", "half-letter"])
+@pytest.mark.parametrize(
+    "mode,copy",
+    [
+        ("proctor", "Please return this"),
+        ("self_upload", "Scan to upload"),
+        ("either", "Scan to upload a photo or give"),
+    ],
+)
+def test_collection_mode_printing(tmp_path, size, mode, copy):
+    import io
+
+    reader = pytest.importorskip("PyPDF2").PdfReader
+    settings = {"survey": {"paper": {"collection_mode": mode, "page_size": size}}}
+    data, layout = render_paper(survey(), humanize_schema=settings)
+    text = " ".join(reader(io.BytesIO(data)).pages[0].extract_text().split())
+    assert copy in text
+    assert layout["collection_mode"] == mode
+    x1, _, x2, _ = layout["qr_box"]
+    assert (x2 - x1 < 70) == (mode == "proctor")
+    if mode == "proctor":
+        assert "upload" not in text.lower()
+    proof = tmp_path / "custom.pdf"
+    survey().to_pdf(
+        proof,
+        humanize_schema=settings,
+        collection_mode="proctor",
+        collection_instructions="Leave in the box.",
+    )
+    assert "Leave in the box." in reader(str(proof)).pages[0].extract_text()
+    assert settings["survey"]["paper"]["collection_mode"] == mode
+
+
+def test_collection_mode_compatibility_and_hybrid():
+    import io
+
+    from edsl.coop.coop_humanize_schema import PaperSurveySettings
+
+    reader = pytest.importorskip("PyPDF2").PdfReader
+    assert PaperSurveySettings().collection_mode == "proctor"
+    assert PaperSurveySettings(phone_upload=True).collection_mode == "self_upload"
+    assert PaperSurveySettings(collection_mode="either").phone_upload
+    with pytest.raises(ValueError, match="conflicts"):
+        PaperSurveySettings(collection_mode="proctor", phone_upload=True)
+    for size in ("4x6", "letter"):
+        settings = {
+            "survey": {
+                "paper": {
+                    "collection_mode": "proctor",
+                    "page_size": size,
+                    "collection_instructions": "Hand it in at the door.",
+                    "modes": {"again": "online"},
+                }
+            }
+        }
+        data, layout = render_paper(
+            survey(), code="https://example.org/test", humanize_schema=settings
+        )
+        assert layout["online"] == ["again"] and len(layout["packet_tokens"]) == 1
+        assert layout["qr_box"][2] - layout["qr_box"][0] >= 78
+        text = " ".join(reader(io.BytesIO(data)).pages[0].extract_text().split())
+        assert "Hand it in at the door." in text and "Save the QR link" in text
+        assert "upload" not in text.lower()

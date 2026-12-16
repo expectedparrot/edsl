@@ -161,6 +161,16 @@ def test_registered_commands(tmp_path, monkeypatch):
     assert paper("status")["batches"][0]["pages"] == [{"status": "review"}]
     assert paper("review")["pending"][0]["answers"] == {"stay": "Yes"}
     selection = ("--batch", batch, "--index", 0)
+    client.request_paper_draft.return_value = {"draft": "Nice", "charged_minicredits": 3}
+    missing = CliRunner().invoke(
+        app, ["humanize", "paper", "transcribe", survey, "--batch", batch,
+              "--index", "0", "--question", "why"]
+    )
+    assert missing.exit_code != 0 and "--form" in missing.output
+    client.request_paper_draft.assert_not_called()
+    assert paper("transcribe", *selection, "--form", form, "--question", "why")["draft"] == "Nice"
+    client.request_paper_draft.assert_called_once_with(survey, form, batch, 0, question_name="why")
+    client.resolve_paper_review.assert_not_called()
     preview = tmp_path / "sheet.jpg"
     paper("review", *selection, "-o", preview)
     assert preview.read_bytes() == b"preview"
@@ -217,4 +227,126 @@ def test_card_cli(tmp_path):
         dest,
     )
     assert info["page_size"] == "5x7" and not info["registered"]
-    assert "Scan to submit" in pypdf.PdfReader(str(dest)).pages[0].extract_text()
+    assert "Scan to upload" in pypdf.PdfReader(str(dest)).pages[0].extract_text()
+
+
+def test_branded_cards_and_cut_sheets(tmp_path):
+    from PIL import Image
+
+    survey = Survey(
+        [QuestionYesNo(question_name="clear", question_text="Was it clear?")]
+    )
+    src = tmp_path / "talk.json"
+    src.write_text(json.dumps(survey.to_dict()))
+    base = tmp_path / "base.json"
+    schema = tmp_path / "template.json"
+    cmd = ["humanize", "schema", "create", "--survey", src]
+    run(
+        *cmd,
+        "--page-size",
+        "4x6",
+        "--phone-upload",
+        "--card-label",
+        "Seminar",
+        "-o",
+        base
+    )
+    logo = tmp_path / "mark.png"
+    Image.new("RGBA", (42, 24), "#923345").save(logo)
+    run(
+        *cmd,
+        "--base-schema",
+        base,
+        "--card-logo",
+        logo,
+        "--card-accent",
+        "#923345",
+        "--card-font",
+        "sans",
+        "--card-instructions",
+        "Show all four marks.",
+        "-o",
+        schema
+    )
+    settings = json.loads(schema.read_text())
+    card = settings["survey"]["paper"]
+    assert card["card_logo_png"].startswith("iVBOR")
+    assert card["card_accent"] == "#923345" and card["card_label"] == "Seminar"
+    run(*cmd, "--card-accent", "red", fail=True)
+    run(*cmd, "--card-logo", src, fail=True)
+    logo.write_bytes(bytes(98305))
+    run(*cmd, "--card-logo", logo, fail=True)
+    proof = tmp_path / "proof.pdf"
+    run("surveys", "export-pdf", src, "--schema", schema, "-o", proof)
+    page = pypdf.PdfReader(str(proof)).pages[0]
+    assert "Show all four marks." in page.extract_text()
+    assert "/XObject" in page["/Resources"]
+    dest = tmp_path / "sheets.pdf"
+    result = run(
+        "surveys", "print-sheets", proof, "--stock", "a4", "--copies", 3, "-o", dest
+    )
+    assert result["cards"] == 3 and result["sheets"] == result["per_sheet"] == 2
+    pages = pypdf.PdfReader(str(dest)).pages
+    assert [p.extract_text().count("Scan to upload") for p in pages] == [2, 1]
+    assert float(pages[0].mediabox.width) == pytest.approx(595.276, abs=0.01)
+    numbered = tmp_path / "numbered.pdf"
+    pdf, _ = render_paper(
+        survey, code="https://example.org/test", packets=3, humanize_schema=settings
+    )
+    numbered.write_bytes(pdf)
+    cmd = ["humanize", "paper", "print-sheets", numbered]
+    live = run(*cmd, "-o", tmp_path / "registered.pdf")
+    assert live["cards"] == 3 and live["sheets"] == 2 and live["registered"]
+    run(*cmd, "--copies", 3, "-o", tmp_path / "duplicate.pdf", fail=True)
+    run(*cmd, "-o", numbered, fail=True)
+    run("surveys", "print-sheets", dest, "-o", tmp_path / "again.pdf", fail=True)
+
+
+def test_collection_modes_and_overrides(tmp_path, monkeypatch):
+    study = Survey([QuestionYesNo(question_name="stay", question_text="Did you stay?")])
+    src = tmp_path / "survey.json"
+    src.write_text(json.dumps(study.to_dict()))
+    old = tmp_path / "legacy.json"
+    old.write_text(json.dumps({"survey": {"paper": {"phone_upload": False}}}))
+    conf = tmp_path / "either.json"
+    cmd = ["humanize", "schema", "create", "--survey", src]
+    run(*cmd, "--base-schema", old, "--collection-mode", "either", "-o", conf)
+    assert json.loads(conf.read_text())["survey"]["paper"] == {
+        "collection_mode": "either"
+    }
+    run(*cmd, "--collection-mode", "proctor", "--phone-upload", fail=True)
+    run(*cmd, "--collection-instructions", "a" * 101, fail=True)
+    legacy = run(*cmd, "--base-schema", conf, "--no-phone-upload")
+    assert legacy["schema"]["survey"]["paper"] == {"phone_upload": False}
+    proof = tmp_path / "test.pdf"
+    opts = [
+        "--collection-mode",
+        "proctor",
+        "--collection-instructions",
+        "Leave it at the door.",
+    ]
+    receipt = run("surveys", "export-pdf", src, "--schema", conf, *opts, "-o", proof)
+    assert receipt["collection_mode"] == "proctor"
+    text = pypdf.PdfReader(str(proof)).pages[0].extract_text()
+    assert "Leave it at the door." in text and "upload" not in text.lower()
+    client = Mock()
+    monkeypatch.setattr("edsl.cli_commands.paper._client", lambda: client)
+
+    def create(uid, path, **kwargs):
+        assert kwargs["collection_mode"] == "proctor"
+        assert kwargs["collection_instructions"] == "Leave it at the door."
+        Path(path).write_bytes(b"registered")
+        return {
+            "uuid": str(uuid4()),
+            "pdf": object(),
+            "collection_mode": "proctor",
+            "warnings": [],
+        }
+
+    client.create_paper_form.side_effect = create
+    assert (
+        run("humanize", "paper", "create", uuid4(), *opts, "-o", tmp_path / "live.pdf")[
+            "collection_mode"
+        ]
+        == "proctor"
+    )

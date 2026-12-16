@@ -25,6 +25,32 @@ FILE = click.Path(exists=True, dir_okay=False, path_type=Path)
 DEST = click.Path(dir_okay=False, path_type=Path)
 
 
+def collection_options(fn):
+    fn = click.option(
+        "--collection-mode",
+        type=click.Choice(["proctor", "self_upload", "either"]),
+        help="Ask for hand-in, phone upload, or either. Staff can always scan.",
+    )(fn)
+    return click.option(
+        "--collection-instructions",
+        help="Replace the printed return instructions (up to 100 characters).",
+    )(fn)
+
+
+def set_collection_options(paper, mode, phone_upload, instructions):
+    """Replace inherited aliases together, validating explicit combinations."""
+    if mode is not None:
+        if phone_upload is not None and phone_upload != (mode != "proctor"):
+            raise ValueError("--collection-mode conflicts with the phone upload flag.")
+        paper.pop("phone_upload", None)
+        paper["collection_mode"] = mode
+    elif phone_upload is not None:
+        paper.pop("collection_mode", None)
+        paper["phone_upload"] = phone_upload
+    if instructions is not None:
+        paper["collection_instructions"] = instructions
+
+
 def _client():
     from edsl.coop import Coop
 
@@ -56,6 +82,7 @@ def _different(destination, *sources):
 
 
 @click.command("export-pdf")
+@collection_options
 @click.argument("survey", type=click.Path(exists=True))
 @click.option("--schema", type=FILE, help="Optional Humanize JSON or JSON.gz.")
 @click.option("--page-size", type=PAGE_SIZE)
@@ -70,7 +97,17 @@ def _different(destination, *sources):
 )
 @click.option("-o", "--output", "destination", type=DEST, required=True)
 @_guard
-def export_pdf(survey, schema, title, fillable, destination, page_size, phone_upload):
+def export_pdf(
+    survey,
+    schema,
+    title,
+    fillable,
+    destination,
+    page_size,
+    phone_upload,
+    collection_mode,
+    collection_instructions,
+):
     """Render a local proof without registering a live collection."""
     from edsl.surveys.paper import render_paper
 
@@ -83,13 +120,19 @@ def export_pdf(survey, schema, title, fillable, destination, page_size, phone_up
     _different(destination, survey, schema)
     study = _load_survey_object(survey, local=True)
     settings = _read_json_or_gzip(schema) if schema else {}
-    if page_size or phone_upload is not None:
+    if (
+        page_size
+        or phone_upload is not None
+        or collection_mode
+        or collection_instructions is not None
+    ):
         survey_settings = settings["survey"] = settings.get("survey") or {}
         opts = survey_settings["paper"] = survey_settings.get("paper") or {}
         if page_size:
             opts["page_size"] = page_size
-        if phone_upload is not None:
-            opts["phone_upload"] = phone_upload
+        set_collection_options(
+            opts, collection_mode, phone_upload, collection_instructions
+        )
     if settings:
         _validate_humanize_schema(study, settings, survey)
     pdf, layout = render_paper(
@@ -102,6 +145,7 @@ def export_pdf(survey, schema, title, fillable, destination, page_size, phone_up
             saved=str(destination),
             page_count=layout["page_count"],
             page_size=layout["page_size"],
+            collection_mode=layout["collection_mode"],
             fillable=fillable,
             registered=False,
             online=layout.get("online", []),
@@ -155,6 +199,7 @@ paper.add_command(fill_pdf_command)
 
 
 @paper.command("create")
+@collection_options
 @click.argument("uuid", type=click.UUID)
 @click.option(
     "--packets",
@@ -166,17 +211,28 @@ paper.add_command(fill_pdf_command)
 @click.option(
     "--transcribe-handwriting/--no-transcribe-handwriting",
     default=None,
-    help="Send marked write-in crops to OpenAI for reviewed drafts.",
+    help="Disclose optional AI handwriting drafts. Uploads do not spend EP credits.",
 )
 @click.option("-o", "--output", "destination", required=True, type=DEST)
 @_guard
-def create(uuid, packets, phone_upload, transcribe_handwriting, destination, page_size):
+def create(
+    uuid,
+    packets,
+    phone_upload,
+    transcribe_handwriting,
+    destination,
+    page_size,
+    collection_mode,
+    collection_instructions,
+):
     """Register a form using the deployed defaults and save the printable PDF."""
     with private_output(destination) as target, warnings.catch_warnings(record=True):
         details = _client().create_paper_form(
             str(uuid),
             str(target),
             phone_upload=phone_upload,
+            collection_mode=collection_mode,
+            collection_instructions=collection_instructions,
             packets=packets,
             page_size=page_size,
             transcribe_handwriting=transcribe_handwriting,
@@ -293,6 +349,22 @@ def review(uuid, form, batch, index, sheet, destination):
     output(dict(form_uuid=form, pending=items))
 
 
+@paper.command("transcribe")
+@click.argument("uuid", type=click.UUID)
+@click.option("--form", required=True, type=click.UUID)
+@click.option("--batch", required=True, type=click.UUID)
+@click.option("--index", required=True, type=click.IntRange(min=0))
+@click.option("--question", required=True, help="One marked write-in question name.")
+@_guard
+def transcribe(uuid, form, batch, index, question):
+    """Request a draft using the survey owner's EP credits. Leaves the item pending."""
+    output(
+        _client().request_paper_draft(
+            str(uuid), str(form), str(batch), index, question_name=question
+        )
+    )
+
+
 @paper.command("resolve")
 @click.argument("uuid", type=click.UUID)
 @click.option("--form", type=click.UUID)
@@ -324,3 +396,32 @@ def resolve(uuid, form, batch, index, answers, discard, yes):
             discard=discard,
         )
     )
+
+
+@click.command("print-sheets")
+@click.argument("pdf", type=FILE)
+@click.option(
+    "--stock", type=click.Choice(["letter", "a4"]), default="letter", show_default=True
+)
+@click.option(
+    "--copies",
+    type=click.IntRange(1, 500),
+    help="Reusable cards only. Defaults to one full sheet.",
+)
+@click.option("-o", "--output", "destination", type=DEST, required=True)
+@_guard
+def print_sheets_command(pdf, stock, copies, destination):
+    """Arrange feedback cards at actual size with trim guides. Cut before scanning."""
+    from edsl.surveys.paper_print import print_sheets
+
+    _different(destination, pdf)
+    data, details = print_sheets(pdf.read_bytes(), stock, copies)
+    with private_output(destination) as path:
+        path.write_bytes(data)
+    output(
+        dict(saved=str(destination), **details),
+        warnings=["Print at 100%. Cut cards apart before scanning."],
+    )
+
+
+paper.add_command(print_sheets_command)

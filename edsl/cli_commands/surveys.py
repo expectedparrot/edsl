@@ -88,8 +88,9 @@ class SurveyEditCommand(LocalEditCommand):
 
 
 def register(surveys_group: click.Group) -> None:
-    from .paper import export_pdf, fill_pdf_command
+    from .paper import export_pdf, fill_pdf_command, print_sheets_command
     surveys_group.add_command(export_pdf)
+    surveys_group.add_command(print_sheets_command)
     surveys_group.add_command(fill_pdf_command, "fill-pdf")
 
     from .survey_draft_review import review_draft
