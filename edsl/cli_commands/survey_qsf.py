@@ -127,6 +127,10 @@ def import_qsf_command(
     choice_ids intact and fill randomization only from confirmed settings.
     Omit unresolved questions from the --choice-layouts file.
     Check data.discard_on_exit for server stops that remove the human response.
+    Check data.numeric_entry_searches for numeric answers used as text in
+    a Contains branch. Test the original spelling, including leading zeros.
+    Inspect data.rank_text_boxes for optional, independent rank entries.
+    Look for ties, gaps and shuffled row IDs. A select box uses a rank list.
     For independent numeric boxes, data.numeric_rows maps original choice IDs
     to numerical answers. Check required_choice_ids for boxes that cannot
     be left blank. The optional running total is display-only.
@@ -1194,6 +1198,16 @@ def import_qsf_command(
     ]
     if form_bounds:
         summary["form_bounds"] = form_bounds
+    searches = [a for a in report.assignments if a.get("kind") == "numeric_entry_search"]
+    if searches:
+        summary["numeric_entry_searches"] = searches
+    rank_boxes = [
+        dict(qid=r["qid"], selector=r["rank_text_boxes"], rows=r["numeric_rows"], archived=archived)
+        for archived, package in ((False, report), (True, report.archived_questions))
+        if package for r in package.questions if r.get("rank_text_boxes")
+    ]
+    if rank_boxes:
+        summary["rank_text_boxes"] = rank_boxes
     numeric_rows = [
         {key: record[key] for key in ("qid", "flow_id", "numeric_rows")}
         for record in report.questions if record.get("numeric_rows")

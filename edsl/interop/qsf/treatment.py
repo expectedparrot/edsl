@@ -377,7 +377,7 @@ def _computed_key(key):
 
 def initial_literals(
     node, writers=None, *, branch=False, calculations=False, field_pipes=False, panel=False,
-    allow_label=None, written_choices=False,
+    allow_label=None, written_choices=False, entry_labels=False,
 ):
     """Check declaration syntax. Resolve pipes only at the actual write."""
     allowed_pipe = BRANCH_PIPE if branch else _FIELD_PIPE if field_pipes else None
@@ -410,6 +410,14 @@ def initial_literals(
             or not (
                 (_computed_key(key) if branch else key.isidentifier())
                 or (panel and recipient_label(key))
+                # An authored copy may retain the editor's default label.
+                # Keep its full key in the crosswalk, including punctuation.
+                or (
+                    entry_labels and key in EDITOR_FIELDS and field.get("Description") == key
+                    and field.get("VariableType") == EDITOR_FIELDS[key]
+                    and field.get("Type") == "Custom" and isinstance(value, str)
+                    and re.fullmatch(r"\$\{q://QID[0-9]+/ChoiceTextEntryValue\}", value)
+                )
                 or (branch and all(_computed_key(part) for part in re.split("[ /.]", key)))
             )
             or key.startswith("_")

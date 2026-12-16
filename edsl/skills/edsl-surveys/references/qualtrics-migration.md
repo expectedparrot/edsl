@@ -818,6 +818,26 @@ For a balanced sample of groups, inspect `data.group_membership_fields` by flow 
 
 For a full shuffle of tasks, a task may itself choose one set of pages and record a condition. Keep the assignment with its task. Every alternative must write the same private fields at the same boundary, before or after its pages. Test both task orders, then verify the condition used by the debrief. A sibling task that reads the condition could run first and still needs review.
 
+For optional rank text boxes with validation set to None, use one
+`QuestionNumerical` per row on the same page. In Humanize, group the
+rows with `numeric_row` formatting and turn off the total. Keep answers
+keyed by the source choice ID through a full row shuffle. The importer
+preserves ties and gaps and adds no inferred range. Check that convention
+before fielding, especially if the prompt asks for consecutive ranks.
+Inspect `data.rank_text_boxes` in the CLI output, including `archived`.
+For an optional select-box ranking, use `QuestionRank` and Humanize's
+`initial_ranking="empty"` so that leaving the list untouched records no
+answer. A completed list must contain every item once.
+
+For a Contains or Does Not Contain branch that reads a numeric entry as
+text, check `data.numeric_entry_searches` after `ep surveys import-qsf`.
+Match `source_question` to the numeric response and `question` to the
+computed text used for routing. Coopr can preserve `0012` or `12.00` even
+though both have the numeric value 12. Without a submitted spelling the
+comparison uses the stored number as text. A blank satisfies neither
+test. Rehearse both spellings and an absent value. Contains tests a
+substring, so a short code can also match inside a longer one.
+
 Inspect `data.conditional_tables` after `ep surveys import-qsf`. Each entry lists all possible row keys. Try each controlling choice and check the rows on the next page. Edit the choice and confirm hidden cells disappear from the draft. For a Loop & Merge table, use the visit's `loop_row` together with the original column ID to identify each answer. An empty optional contact field can hide a row. Check its spelling against the source before supplying it through a ScenarioList.
 
 To build a comparison from a brief, give `QuestionSideBySide` stable keys and separate display labels. For example, set `item_labels={"a": "Outbound", "b": "Return"}` and `question_items="{{ ['a', 'b'] if trip.answer == 'Round trip' else ['a'] }}"`. Ask `trip` on an earlier page. If every row can be hidden, add a skip rule for that case. With a column keyed `used`, a one-way answer looks like `{"a": {"used": "Yes"}}`. A full shuffle moves each visible row across all columns together.

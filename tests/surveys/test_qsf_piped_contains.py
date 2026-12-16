@@ -130,3 +130,92 @@ def test_location_alias_does_not_assume_unproven_inputs(case):
         data["SurveyElements"][0]["Payload"]["QuestionText"] = "Tag ${e://Field/tag}"
     report = import_qsf(data)
     assert not any(a["kind"] == "location_input" for a in report.assignments)
+
+
+def numeric_source(op="Contains", *, copy=False):
+    data = source(op)
+    elements = data["SurveyElements"]
+    question = elements[0]["Payload"]
+    question["QuestionID"] = elements[0]["PrimaryAttribute"] = "QID17"
+    question["Validation"]["Settings"].update(
+        Type="ContentType", ContentType="ValidNumber", ValidNumber={"Min": "0", "Max": "99999"}
+    )
+    elements[-2]["Payload"][0]["BlockElements"][0]["QuestionID"] = "QID17"
+    flow = elements[-1]["Payload"]["Flow"]
+    pipe = "${q://QID17/ChoiceTextEntryValue}"
+    flow[2]["BranchLogic"]["0"]["0"]["RightOperand"] = pipe
+    fields = flow[0]["EmbeddedData"]
+    fields[0]["Value"] = "0012|0|34567"
+    if copy:
+        label = "Create New Field or Choose From Dropdown..."
+        fields.insert(0, dict(
+            Field=label, Description=label, VariableType="String", Type="Custom", Value=pipe
+        ))
+        flow.insert(1, flow.pop(0))
+    return data
+
+
+@pytest.mark.parametrize("op", ["Contains", "DoesNotContain"])
+@pytest.mark.parametrize("copy", [True, False])
+def test_numeric_entry_search_preserves_original_text(tmp_path, op, copy):
+    report = import_qsf(numeric_source(op, copy=copy))
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    plan, = [a for a in report.assignments if a["kind"] == "numeric_entry_search"]
+    assert plan["source_question"] == "code" and plan["source_id"] == "QID17"
+    path = tmp_path / "numeric.ep"
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    assert survey["code"].question_type == "numerical"
+    assert survey["code"].max_value == 99999
+    snapshot = survey[plan["question"]]
+    assert survey.question_names.index("code") < survey.question_names.index(plan["question"])
+    for number, text in [(12, "0012"), (12, "12.00"), (12, None), (0, "0"), (0, None),
+                         (34567, "34567"), (34567, "3.4567e4"), (None, None)]:
+        prior = {"answer": number}
+        if text is not None:
+            prior["entered_text"] = text
+        value = snapshot.answer_question_directly({"code": prior})["answer"]
+        assert value == (text if text is not None else str(number) if number is not None else "")
+        if copy:
+            fields = report.assignments[0]["fields"]
+            label = "Create New Field or Choose From Dropdown..."
+            assert survey[fields[label]].answer_question_directly({"code": prior})["answer"] == value
+        values = {"code.answer": number, "qsf_codes.answer": "0012|0|34567",
+                  plan["question"] + ".answer": value}
+        included = bool(value) and ((value in "0012|0|34567") == (op == "Contains"))
+        assert survey.next_question(plan["question"], values).question_name == (
+            "matched" if included else "everyone"
+        )
+
+
+@pytest.mark.parametrize("case", ["hidden", "later", "invalid_label", "bad_copy", "duplicate"])
+def test_numeric_search_requires_a_proven_binding(case):
+    data = numeric_source(copy=True)
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    field = flow[1]["EmbeddedData"][0]
+    if case == "hidden":
+        flow[2]["BranchLogic"]["0"]["0"]["_HiddenExpression"] = True
+    elif case == "later":
+        flow.insert(2, flow.pop(0))
+    elif case == "invalid_label":
+        field["Description"] = "unrelated"
+    elif case == "bad_copy":
+        field["Value"] = "${q://QID18/ChoiceTextEntryValue}"
+    else:
+        flow.append(dict(flow[0], FlowID="FL_repeat"))
+    report = import_qsf(data)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+    assert not any(a["kind"] == "numeric_entry_search" for a in report.assignments)
+
+
+def test_numeric_search_cli(tmp_path):
+    import json
+    from tests.test_cli_qsf import invoke
+
+    path = tmp_path / "source.qsf"
+    path.write_text(json.dumps(numeric_source(copy=True)))
+    result, receipt = invoke(path, tmp_path / "search.ep")
+    assert result.exit_code == 0, result.output
+    step, = receipt["data"]["numeric_entry_searches"]
+    assert step["source_id"] == "QID17" and step["flow_id"] == "FL_search"
+    assert step["source_question"] == "code" and step["question"] == "qsf_entry_text"

@@ -133,7 +133,7 @@ from .direct_quotas import DirectQuotaPlan, QuestionQuotaPlan, direct_quota_plan
 from .entry_quotas import EntryQuotaPlan, entry_quota_plan
 from .exit_draws import ExitDrawPlan
 from .rank_followups import preference_ranking
-from .rankings import RankColumns, shuffles_all_choices
+from .rankings import RankColumns, open_rank_entries, shuffle_rank_entries, shuffles_all_choices
 from .randomization import (
     position_list,
     block_arm_steps,
@@ -1397,6 +1397,7 @@ class _Compiler:
         self.piped_text_fields = set()
         self.numeric_pipe_names = set()
         self.numeric_pipe_sources = {}
+        self.pending_numeric_searches = None
         self.submitted_numbers = {}
         self.guaranteed_field_domains = {}
         self.guarded_draw_answers = {}
@@ -3829,8 +3830,9 @@ class _Compiler:
             return None
         settings = (
             self.numeric_row_settings
-            if raw.get("QuestionType") == "CS" and raw.get("Selector") in ("VR", "HR", "VRTL")
-            else self.slider_settings
+            if open_rank_entries(raw) or (
+                raw.get("QuestionType") == "CS" and raw.get("Selector") in ("VR", "HR", "VRTL")
+            ) else self.slider_settings
         )
         matches = [item for choice, item in zip(question.choices, items) if choice.id == row]
         if len(matches) != 1:
@@ -3842,7 +3844,7 @@ class _Compiler:
 
     def numeric_row_condition(self, test, answer):
         question, items = answer
-        if self.raw[question.id].get("QuestionType") == "RO":
+        if self.raw[question.id].get("QuestionType") == "RO" and not open_rank_entries(self.raw[question.id]):
             from ...surveys.in_page_conditions import MatrixCellSelected
 
             locator = test.get("ChoiceLocator")
@@ -4175,7 +4177,7 @@ class _Compiler:
             _, items = earlier
             raw = self.raw[question[1]]
             if (
-                len(items) != 1 or items[0].question_type != "free_text"
+                len(items) != 1 or items[0].question_type not in ("free_text", "numerical")
                 or raw.get("QuestionType") != "TE" or raw.get("Selector") == "FORM"
                 or self.question_placements[question[1]] != 1
             ):
@@ -4183,6 +4185,16 @@ class _Compiler:
             # Optional blank inputs must not turn into an empty substring
             # match. Apply the same nonempty check to both operators below.
             needle = items[0].question_name
+            if items[0].question_type == "numerical":
+                if (
+                    self.pending_numeric_searches is None
+                    or self.numeric_pipe_sources.get(question[1]) != needle
+                ):
+                    return None
+                pending = self.pending_numeric_searches
+                if question[1] not in pending:
+                    pending[question[1]] = make_name("qsf_entry_text", question[1], self.names)
+                needle = pending[question[1]]
         elif embedded and embedded[1] in self.fields:
             key = embedded[1]
             needle, domain = self.fields[key]
@@ -4826,10 +4838,30 @@ class _Compiler:
         elif self.quotas and not uncertain and _uses_quota(node.branch_logic):
             expr = self.quotas.branch(self, node, guard)
         else:
+            # Rule inputs contain numeric values. The renderer also has the
+            # submitted spelling, so capture it before testing a substring.
+            # Stage copies until the entire branch condition has compiled.
+            pending = {}
+            if not guard and not uncertain:
+                self.pending_numeric_searches = pending
             expr = self.branch_condition(
                 node.branch_logic, branch_id=node.id,
                 preceding=self.preceding_blocks.get((node.block_id, node.id), ()),
             )
+            self.pending_numeric_searches = None
+            if expr:
+                for qid, name in pending.items():
+                    source = self.numeric_pipe_sources[qid]
+                    text = NumericalEntry(source).expression()
+                    self.items.append(QuestionCompute(
+                        question_name=name, question_text="{{ " + text + " | verbatim }}",
+                        result_type="text",
+                    ))
+                    self.field_windows.append((len(self.items) - 1, len(self.items) - 1))
+                    self.assignments.append(dict(
+                        kind="numeric_entry_search", flow_id=node.id,
+                        source_id=qid, source_question=source, question=name,
+                    ))
         if not expr and not uncertain and node.branch_logic and not guard:
             expr = self.retry_condition(node)
         if not expr and not uncertain and node.branch_logic:
@@ -6745,7 +6777,7 @@ class _Compiler:
                 "Later rules read the last value. Confirm that the entries are sequential.",
             )
             return True
-        values = initial_literals(node, branch=True)
+        values = initial_literals(node, branch=True, entry_labels=True)
         if (
             not values or not self.supports_positioned_literal(node)
             or any(f.get("VariableType") == "Scale" for f in node.raw["EmbeddedData"])
@@ -6768,6 +6800,10 @@ class _Compiler:
         pipes = self.branch_pipes(node, values)
         if pipes is None:
             return False
+        for label in values.keys() & EDITOR_FIELDS.keys():
+            qid = BRANCH_PIPE.fullmatch(values[label])[1]
+            if qid in self.numeric_pipe_sources:
+                pipes[0][label] = NumericalEntry(self.numeric_pipe_sources[qid]).expression()
         self.bind_positioned_literals(node, values, pipes=pipes)
         return True
 
@@ -11225,7 +11261,9 @@ class _Compiler:
                     or raw.get("QuestionType") == "HeatMap" and len(items) == 1 and unique_for_visit
                     or raw.get("QuestionType") in ("Slider", "CS") and unique_for_visit
                     or raw.get("QuestionType") == "RO" and unique_for_visit
-                    and len(items) == 1 and getattr(items[0], "unique_columns", False)
+                    and (open_rank_entries(raw) or (
+                        len(items) == 1 and getattr(items[0], "unique_columns", False)
+                    ))
                 )
             ):
                 entry_visits[qid] = current_guard, (q, items)
@@ -12025,6 +12063,8 @@ class _Compiler:
                 item.question_name: {"choice_id": cid, "answer_id": aid}
                 for item, (cid, aid) in zip(items, cells, strict=True)
             }}
+        if open_rank_entries(raw):
+            mapping["rank_text_boxes"] = raw["Selector"]
         return {**mapping, "numeric_rows": {
             c.id: item.question_name for c, item in zip(question.choices, items, strict=True)
         }}
@@ -12112,7 +12152,10 @@ class _Compiler:
             settings = dict(raw["Validation"]["Settings"], Type="None")
             del settings["CustomValidation"]
             raw = dict(raw, Validation=dict(raw["Validation"], Settings=settings))
-        if independent_numbers(raw) and simple_order(raw.get("Randomization"), "All"):
+        if shuffle_rank_entries(q, raw):
+            raw = dict(raw, Randomization={"Type": "All"})
+            row_pool = [choice.id for choice in q.choices]
+        elif independent_numbers(raw) and simple_order(raw.get("Randomization"), "All"):
             row_pool = [choice.id for choice in q.choices]
         shuffle, sample_size = simple_choice_draw(q, raw)
         flip_options = choice_reversal(q, raw) if not carry else None
@@ -12828,6 +12871,22 @@ class _Compiler:
                 self.graphic_fields.update(fields)
                 self.scenario_field_names.update(used)
                 self.names.update(field for field, _ in fields.values())
+            elif open_rank_entries(raw):
+                if (
+                    len(q.choices) < 2 or not isinstance(raw.get("Choices"), dict)
+                    or any(raw.get(key) for key in (
+                        "ChoiceRandomization", "AnswerRandomization", "Answers", "AnswerOrder",
+                        "ChoiceGroups", "ChoiceDataExportTags", "RecodeValues", "CarryForwardChoices",
+                    ))
+                    or any(
+                        not isinstance(choice, dict) or set(choice) != {"Display"}
+                        for choice in raw["Choices"].values()
+                    )
+                ):
+                    raise ValueError("Customized rank text boxes need review")
+                items, number_formats = numeric_rows(q, raw, name)
+                notes.append("Rank text boxes have no consecutive-rank validation. "
+                             "Review duplicate values, gaps and numeric bounds before fielding.")
             elif independent_numbers(raw):
                 items, number_formats = numeric_rows(q, raw, name)
             elif raw.get("QuestionType") == "HeatMap":
@@ -13185,8 +13244,9 @@ class _Compiler:
                     item.choice_fields,
                     optional_on_interaction=(
                         not (q.validation and q.validation.force_response)
-                        if raw.get("Selector") == "DND"
-                        and not item.choice_fields
+                        if (raw.get("Selector") == "DND" or (
+                            raw.get("Selector") == "SB" and q.validation and q.validation.type == "None"
+                        )) and not item.choice_fields
                         and (
                             not q.validation
                             or q.validation.type in (None, "None", "Consecutive")

@@ -970,6 +970,23 @@ def convert_item(
             allow_partial=not q.validation.force_response,
             unique_columns=True, randomize_items=shuffles_all_choices(raw),
         )]
+    select_box = (
+        qtype == "RO" and raw.get("Selector") == "SB"
+        and raw.get("SubSelector") in (None, "") and validation.get("Type") == "None"
+        and validation.get("ForceResponse") in (None, "OFF")
+        and not any(raw.get(k) for k in (
+            "ChoiceRandomization", "AnswerRandomization", "AnswerOrder", "RecodeValues",
+            "CarryForwardChoices", "DynamicAnswersData",
+        ))
+        and isinstance(raw.get("ChoiceOrder"), list) and len(q.choices) >= 2
+        and list(map(str, raw["ChoiceOrder"])) == [c.id for c in q.choices]
+        and all(
+            isinstance(c, dict) and set(c) == {"Display"}
+            and isinstance(c["Display"], str) and display(c["Display"])
+            and not re.search(r"<(?:img|audio|video|iframe|script)\b|\$\{|\{\{", c["Display"], re.I)
+            for c in choice_definitions(raw).values()
+        )
+    )
     rank_all = (
         qtype == "RO"
         and validation.get("Type") == "Consecutive"
@@ -977,7 +994,7 @@ def convert_item(
     )
     if (
         qtype == "RO"
-        and (rank_all or raw.get("Selector") in ("DND", "VR"))
+        and (rank_all or select_box or raw.get("Selector") in ("DND", "VR"))
         and opts
         and prompt
     ):
@@ -985,7 +1002,7 @@ def convert_item(
             raise ValueError("Dynamic rank choices require source-specific resolution")
         names = {c.id: label for c, label in zip(q.choices, opts)}
         fields = rank_choice_fields(q.id, raw, names, validation)
-        drag_order = (
+        drag_order = select_box or (
             raw.get("Selector") == "DND"
             and validation.get("Type") in (None, "None", "Consecutive")
             and not fields

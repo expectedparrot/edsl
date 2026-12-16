@@ -210,6 +210,15 @@ def recover_form_reference(question, compiler, block, answers):
 class NumericalEntry:
     name: str
 
+    def expression(self):
+        """Use the respondent's original spelling when the runtime provides it."""
+        name = self.name
+        return (
+            f"({name}.entered_text | default({name}.answer) if "
+            f"{name} is defined and ({name}.answer is string or ("
+            f"{name}.answer is number and {name}.answer is not boolean)) else '')"
+        )
+
 
 @dataclass(frozen=True)
 class BudgetEntry:
@@ -757,13 +766,7 @@ def pipe_text(text, answers, *, prompt=False, expanded=False, keyed_label=False)
                 return match[0]
             return name.expression()
         if isinstance(name, NumericalEntry):
-            name = name.name
-            return (
-                "{{ (" + name + ".entered_text | default(" + name + ".answer) if "
-                + name + " is defined and (" + name + ".answer is string or ("
-                + name + ".answer is number and " + name + ".answer is not boolean))"
-                " else '') | verbatim }}"
-            )
+            return "{{ " + name.expression() + " | verbatim }}"
         return "{{ " + text_answer_expression(name) + " | verbatim }}"
 
     if prompt and "<span" in text.lower():

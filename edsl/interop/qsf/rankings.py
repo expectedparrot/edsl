@@ -165,6 +165,29 @@ def fixed_rank_count(settings, option_count):
     )
 
 
+def open_rank_entries(raw):
+    """Keep each optional text box independent when there is no rank validation."""
+    if raw.get("QuestionType") != "RO" or not isinstance(raw.get("Validation"), dict):
+        return False
+    settings = raw["Validation"].get("Settings")
+    return (
+        isinstance(settings, dict) and raw.get("Selector") in ("VR", "HR")
+        and raw.get("SubSelector") == "TX" and settings.get("Type") == "None"
+        and settings.get("ForceResponse") == "OFF"
+        and set(settings) <= {"Type", "ForceResponse", "ForceResponseType"}
+    )
+
+
+def shuffle_rank_entries(question, raw):
+    """Only normalize a complete permutation with no pinned rows."""
+    from .choices import static_row_layout
+
+    if not open_rank_entries(raw) or not raw.get("Randomization"):
+        return False
+    layout = static_row_layout(question, raw)
+    return bool(layout and not layout[1] and set(layout[0]) == {c.id for c in question.choices})
+
+
 def shuffles_all_choices(raw):
     policy = raw.get("Randomization")
     return (
