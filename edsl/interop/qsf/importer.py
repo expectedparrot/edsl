@@ -1275,6 +1275,7 @@ class _Compiler:
         self.inactive_choices = []
         self.inactive_regions = []
         self.closed_inventory = not self.scripted and _closed_question_inventory(parsed)
+        self.closed_choice_inventory = self.closed_inventory
         self.first_positions, self.branch_positions = (
             _question_order_bounds(parsed, self.blocks) if not self.scripted else ({}, {})
         )
@@ -2070,15 +2071,19 @@ class _Compiler:
                     id=None,
                     type="root",
                     children=[FlowNode(id=None, type="block", block_id=block.id)],
-                    # Keep the synthetic root's inventory consistent with its
-                    # children. Only this block can supply answers on replay.
-                    raw={"Type": "Root", "Flow": [{"Type": "Block", "ID": block.id}]},
                 ),
             )
             try:
-                result = _Compiler(standalone, {q: self.raw[q] for q in qids}, graphics=self.graphics).build(
-                    survey_class
+                local = _Compiler(standalone, {q: self.raw[q] for q in qids}, graphics=self.graphics)
+                # A standalone block has no exported root. Its own static
+                # menus are complete, but earlier inputs may still need to
+                # be reconstructed from another block by timer_context.
+                local.closed_choice_inventory = (
+                    not local.scripted and not block.raw.get("ReferencedBlockID")
+                    and len(set(qids)) == len(qids)
+                    and not self.duplicate_qids.intersection(qids)
                 )
+                result = local.build(survey_class)
                 if timers and not metadata and any(
                     row.get("reason") == "Untranslated question display predicate"
                     for row in result.page_timers
@@ -2820,7 +2825,7 @@ class _Compiler:
         return "(" + " or ".join(parts) + ")"
 
     def absent_choice(self, test):
-        if not self.closed_inventory:
+        if not self.closed_choice_inventory:
             return None
         choice = absent_selection(test, self.raw)
         if choice and self.question_placements[choice[0]]:
