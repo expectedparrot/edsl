@@ -10823,6 +10823,14 @@ class _Compiler:
         if (raw.get("QuestionType") == "TE" and raw.get("Selector") == "FORM"
                 and len(items) == 1 and items[0].question_type == "survey_message"):
             return {"form_without_fields": True}
+        if items and raw.get("QuestionType") == "HotSpot" and raw.get("Selector") == "LikeDislike":
+            item, = items
+            return {"region_ratings": {
+                "regions": {c.id: row for c, row in zip(question.choices, item.question_items, strict=True)},
+                "ratings": {key: entry["Display"] for key, entry in raw["Answers"].items()},
+                "min_non_neutral": item.min_non_neutral,
+                "max_non_neutral": item.max_non_neutral,
+            }}
         if items and question.id in self.copied_banks:
             mapping["copied_choices"] = {
                 "source_id": self.copied_banks[question.id],

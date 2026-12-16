@@ -36,6 +36,8 @@ class _PromptParser(HTMLParser):
         "mso-hansi-font-family",
         "mso-fareast-font-family",
         "mso-fareast-language",
+        "mso-fareast-theme-font",
+        "mso-bidi-language",
     }
 
     def __init__(self):

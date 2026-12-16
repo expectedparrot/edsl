@@ -79,6 +79,9 @@ def create_matrix_response(
     items_with_text: Optional[List[str]] = None,
     allow_partial: bool = False,
     unique_columns: bool = False,
+    neutral_option: Optional[str] = None,
+    min_non_neutral: int = 0,
+    max_non_neutral: Optional[int] = None,
 ) -> Type[BaseModel]:
     """
     Create a dynamic Pydantic model for matrix questions with appropriate validation.
@@ -136,6 +139,10 @@ def create_matrix_response(
         AllowedOptions = Any
 
     def check_columns(answer):
+        if neutral_option is not None:
+            count = sum(choice != neutral_option for choice in answer.values())
+            if not min_non_neutral <= count <= max_non_neutral:
+                raise ValueError(f"Choose between {min_non_neutral} and {max_non_neutral} non-neutral rows")
         if unique_columns:
             selected = [v.get("choice") if isinstance(v, dict) else v for v in answer.values()]
             if len(set(selected)) != len(selected):
@@ -213,8 +220,16 @@ def create_matrix_response(
 
         @model_validator(mode="before")
         @classmethod
-        def check_rank_rows(cls, data):
-            if unique_columns and isinstance(data, dict) and isinstance(data.get("answer"), dict):
+        def check_grid_rows(cls, data):
+            if neutral_option is not None and isinstance(data, dict) and isinstance(data.get("answer"), dict):
+                # Decode only a complete grid of displayed codes. Region names
+                # themselves can be numeric and need to survive a label answer.
+                answer = data["answer"]
+                codes = {str(i): row for i, row in enumerate(question_items)}
+                if (answer.keys() == codes.keys() and all(isinstance(v, str) for v in question_options)
+                        and all(type(v) is int and 0 <= v < len(question_options) for v in answer.values())):
+                    return {**data, "answer": {codes[k]: question_options[v] for k, v in answer.items()}}
+            if (unique_columns or neutral_option is not None) and isinstance(data, dict) and isinstance(data.get("answer"), dict):
                 if data["answer"].keys() - set(question_items):
                     raise ValueError("Unknown matrix row")
             return data
@@ -893,6 +908,9 @@ class QuestionMatrix(QuestionBase):
         items_to_reverse: Optional[List[str]] = None,
         consistent_item_reversal: bool = False,
         unique_columns: bool = False,
+        neutral_option: Optional[str] = None,
+        min_non_neutral: int = 0,
+        max_non_neutral: Optional[int] = None,
     ):
         """
         Initialize a matrix question.
@@ -918,6 +936,9 @@ class QuestionMatrix(QuestionBase):
             cell_labels: Text for each cell, keyed by row with a list in column order.
             allow_partial: Accept any subset of rows, including an empty answer.
             unique_columns: Limit each column to one selected row, as in a rank grid.
+            neutral_option: A fixed column that does not count toward row limits.
+            min_non_neutral: Minimum rows marked with another column.
+            max_non_neutral: Maximum such rows (defaults to the whole grid).
         """
         self.question_name = question_name
 
@@ -930,6 +951,24 @@ class QuestionMatrix(QuestionBase):
 
         self.question_items = question_items
         self.question_options = question_options
+        if neutral_option is not None:
+            if (
+                permissive or allow_partial or unique_columns
+                or not isinstance(question_items, list) or not isinstance(question_options, list)
+                or not isinstance(neutral_option, str) or neutral_option not in question_options
+                or len(question_options) < 2
+            ):
+                raise QuestionCreationValidationError("A neutral option requires a fixed, complete rating grid")
+            if max_non_neutral is None:
+                max_non_neutral = len(question_items)
+            if (type(min_non_neutral) is not int or type(max_non_neutral) is not int
+                    or not 0 <= min_non_neutral <= max_non_neutral <= len(question_items)):
+                raise QuestionCreationValidationError("Invalid non-neutral row limits")
+            self._neutral_option = neutral_option
+            self._min_non_neutral = min_non_neutral
+            self._max_non_neutral = max_non_neutral
+        elif min_non_neutral != 0 or max_non_neutral is not None:
+            raise QuestionCreationValidationError("Row limits require a neutral option")
         if not isinstance(unique_columns, bool):
             raise QuestionCreationValidationError("unique_columns must be boolean")
         if unique_columns:
@@ -1023,6 +1062,18 @@ class QuestionMatrix(QuestionBase):
         return getattr(self, "_cell_labels", None)
 
     @property
+    def neutral_option(self):
+        return getattr(self, "_neutral_option", None)
+
+    @property
+    def min_non_neutral(self):
+        return getattr(self, "_min_non_neutral", 0)
+
+    @property
+    def max_non_neutral(self):
+        return getattr(self, "_max_non_neutral", None)
+
+    @property
     def unique_columns(self) -> bool:
         """Each option can be assigned to at most one row."""
         return getattr(self, "_unique_columns", False)
@@ -1054,6 +1105,9 @@ class QuestionMatrix(QuestionBase):
             getattr(self, "items_with_text", None),
             allow_partial=self.allow_partial,
             unique_columns=self.unique_columns,
+            neutral_option=self.neutral_option,
+            min_non_neutral=self.min_non_neutral,
+            max_non_neutral=self.max_non_neutral,
         )
 
     def _simulate_answer(self) -> dict:
@@ -1063,6 +1117,13 @@ class QuestionMatrix(QuestionBase):
         Returns:
             A valid simulated response with random selections
         """
+        if self.neutral_option is not None:
+            marked = set(random.sample(self.question_items, random.randint(self.min_non_neutral, self.max_non_neutral)))
+            options = [o for o in self.question_options if o != self.neutral_option]
+            return {"answer": {
+                row: random.choice(options) if row in marked else self.neutral_option
+                for row in self.question_items
+            }}
         if self.unique_columns:
             n = min(len(self.question_items), len(self.question_options))
             return {

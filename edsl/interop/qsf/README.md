@@ -15,6 +15,24 @@ immediate success survives skipped retries, and that each feedback page
 quotes the latest completed score. Subsets and changes to the graded pool
 need review.
 
+## Rating image regions
+
+For Like/Dislike regions, each row of a `QuestionMatrix` represents one
+polygon. Use `question_options=["Dislike", "Neutral", "Like"]` and
+`neutral_option="Neutral"`. Set `min_non_neutral` and `max_non_neutral`
+to count marked regions across both polarities. A saved answer includes
+every region, including those left neutral. For example, with a maximum
+of one, `{"West": "Like", "East": "Neutral"}` passes and marking East
+as Dislike would exceed the limit.
+
+For QSF imports, inspect `data.region_ratings` and
+`data.archived_region_ratings`. Each entry maps source region and
+answer IDs to the row and option names. Keep the supplied graphic and
+the matching `hot_spot` settings. Preview a click, a second click on
+the same region and a third to clear it. Then resume the survey and
+check the saved answer. A custom count of Neutral answers needs
+separate review, as do nonstandard defaults and missing polygons.
+
 ## On/Off image regions
 
 Supply the original raster and keep the Humanize settings and scenario

@@ -19,6 +19,9 @@ Columns:
     {% endfor %}
 
 
+{% if neutral_option is defined and neutral_option is not none %}
+Choose a rating other than {{ neutral_option }} in {{ min_non_neutral }} to {{ max_non_neutral }} rows. Use {{ neutral_option }} for every unmarked row.
+{% endif %}
 {% if unique_columns is defined and unique_columns %}
 Use each column at most once across all rows.
 {% endif %}

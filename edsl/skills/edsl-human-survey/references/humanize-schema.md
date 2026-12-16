@@ -405,6 +405,43 @@ set `select_all` to null. For example, use `"preselected_options": ["West"]`
 to highlight the West polygon. Check the initial state in preview and
 resume after deselecting it.
 
+### Rating regions on an image
+
+For a survey that asks which parts of a picture someone likes or dislikes,
+use a matrix with one row per region. The following example allows one
+marked region. Supply a 600 by 300 pixel image with the two products side by side.
+
+```python
+from edsl import FileStore, QuestionMatrix, ScenarioList, Survey
+
+products = QuestionMatrix(
+    question_name="products",
+    question_text="Rate one product.\n\n![]({{ scenario.picture }})",
+    question_items=["Left", "Right"],
+    question_options=["Dislike", "Neutral", "Like"],
+    neutral_option="Neutral", min_non_neutral=1, max_non_neutral=1,
+)
+survey = Survey([products])
+pictures = ScenarioList.from_list("picture", [FileStore("products.png")])
+schema = {"questions": {"products": {"hot_spot": {
+    "width": 600, "height": 300, "show_outlines": True,
+    "regions": {
+        "Left": [[0, 0], [300, 0], [300, 300], [0, 300]],
+        "Right": [[300, 0], [600, 0], [600, 300], [300, 300]],
+    },
+}}}}
+```
+
+Pass the survey, scenarios and schema together to Humanize. Coopr cycles
+from Neutral to Like to Dislike and back to Neutral on each click, tap or
+keyboard activation. A valid answer could be
+`{"Left": "Dislike", "Right": "Neutral"}`. The row limits also apply to
+model answers. For a model, describe the regions in the prompt or use
+self-explanatory row names. Humanize draws the polygons in the browser.
+
+For simple on/off regions, use a checkbox with the polygon names as
+options. For a location anywhere on the picture, use `QuestionImageClick`.
+
 ### Checkbox Select all
 
 Set `{"questions": {"features": {"select_all": None}}}` in Python (JSON `null`)

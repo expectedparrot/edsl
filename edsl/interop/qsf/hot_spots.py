@@ -1,9 +1,9 @@
-"""Map named Qualtrics On/Off regions to a native checkbox and Humanize polygons."""
+"""Map named Qualtrics regions to native checkboxes or rating grids and Humanize polygons."""
 
 import re
 
 from ...coop.coop_humanize_schema import HotSpot
-from ...questions import QuestionCheckBox
+from ...questions import QuestionCheckBox, QuestionMatrix
 from ...scenarios import FileStore
 from .display_graphics import bind_graphic
 from .logic import boolean_expression
@@ -61,7 +61,7 @@ def _preselected(defaults, by_id, high):
     return selected
 
 
-def _limits(validation, count, qid):
+def _limits(validation, count, qid, ratings):
     if not isinstance(validation, dict) or not isinstance(validation.get("Settings", {}), dict):
         raise ValueError("Invalid Hot Spot validation")
     settings = validation.get("Settings") or {}
@@ -70,7 +70,7 @@ def _limits(validation, count, qid):
     }:
         raise ValueError("Unsupported Hot Spot validation")
     mode = settings.get("Type")
-    required = mode == "CustomValidation" and _requires_region(settings.get("CustomValidation"), qid)
+    required = not ratings and mode == "CustomValidation" and _requires_region(settings.get("CustomValidation"), qid)
     if required:
         mode = "None"
     if (
@@ -80,7 +80,10 @@ def _limits(validation, count, qid):
     ):
         raise ValueError("Custom Hot Spot validation requires review")
     # Inactive validation editors can leave old ranges and custom logic behind.
-    low = int(str(settings["MinChoices"])) if mode in ("MinChoices", "ChoiceRange") else 0
+    low = 0
+    if mode in ("MinChoices", "ChoiceRange"):
+        if not (mode == "ChoiceRange" and settings["MinChoices"] == ""):
+            low = int(str(settings["MinChoices"]))
     high = int(str(settings["MaxChoices"])) if mode in ("MaxChoices", "ChoiceRange") else count
     if required or settings.get("ForceResponse") == "ON":
         low = max(low, 1)
@@ -90,10 +93,13 @@ def _limits(validation, count, qid):
 
 
 def hot_spot(q, raw, name, graphics, fields, used, css):
+    ratings = raw.get("Selector") == "LikeDislike"
+    states = ["Dislike", "Neutral", "Like"] if ratings else ["Off", "On"]
     if (
-        raw.get("Selector") != "OnOff"
+        raw.get("Selector") not in ("OnOff", "LikeDislike")
+        or (ratings and raw.get("DefaultChoices"))
         or raw.get("Visibility") not in ("AlwaysVisible", "HiddenUntilHover")
-        or raw.get("Answers") != {"1": {"Display": "Off"}, "2": {"Display": "On"}}
+        or raw.get("Answers") != {str(i): {"Display": s} for i, s in enumerate(states, 1)}
         or any(raw.get(key) for key in (
             "Language", "QuestionJS", "Randomization", "DynamicChoices",
             "GradingData", "ChoiceDisplayLogic",
@@ -134,7 +140,7 @@ def hot_spot(q, raw, name, graphics, fields, used, css):
             [_coordinate(p["X"], raw["Width"]), _coordinate(p["Y"], raw["Height"])]
             for p in region["Shapes"][0]
         ]
-    low, high = _limits(raw.get("Validation") or {}, len(options), q.id)
+    low, high = _limits(raw.get("Validation") or {}, len(options), q.id, ratings)
     selected = _preselected(raw.get("DefaultChoices"), by_id, high)
     rules = {}
     caption = static_message_text(raw, display(q.raw_text), name, rules)
@@ -149,6 +155,22 @@ def hot_spot(q, raw, name, graphics, fields, used, css):
     shape.validate_options(options)
     field = bind_graphic(key, image, fields, used)
     prompt = (caption + "\n\n" if caption else "") + "![]({{ scenario." + field + " }})"
+    if ratings:
+        item = QuestionMatrix(
+            question_name=name, question_text=prompt, question_items=options,
+            question_options=states, neutral_option="Neutral", min_non_neutral=low, max_non_neutral=high,
+        )
+        # Models see the raster without Coopr's interactive SVG overlay.
+        item.question_presentation = (
+            str(item.question_presentation)
+            + f"\nImage regions in pixels from the top left ({shape.width} by {shape.height}):"
+            + "".join(f"\nRow {i}: {polygons[row]}" for i, row in enumerate(options))
+        )
+        css.update(rules)
+        return item, {
+            "hot_spot": shape.model_dump(mode="json", exclude_none=True),
+            "optional": low == 0,
+        }
     item = QuestionCheckBox(
         question_name=name, question_text=prompt, question_options=options,
         min_selections=low, max_selections=high,

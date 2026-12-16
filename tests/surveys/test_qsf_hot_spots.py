@@ -167,3 +167,82 @@ def test_hot_spot_count_in_custom_editor(source, variant):
         assert settings["hot_spot"]["prompt_content"][1]["tag"] == "ul"
     else:
         assert not report.hot_spot_settings
+
+
+@pytest.mark.parametrize("minimum", ["1", ""])
+def test_rating_regions_keep_source_ids_and_count_both_polarities(source, minimum):
+    from pydantic import ValidationError
+
+    data, raw, files = source
+    raw.update(
+        Selector="LikeDislike",
+        QuestionText='<span style="mso-bidi-language: AR-SA; mso-fareast-theme-font: minor-latin; font-size: 10pt">Map</span>',
+        Answers={"1": {"Display": "Dislike"}, "2": {"Display": "Neutral"}, "3": {"Display": "Like"}},
+    )
+    raw["Validation"]["Settings"]["MinChoices"] = minimum
+    archive = dict(raw, QuestionID="QID3", DataExportTag="copy_map")
+    data["SurveyElements"].append(dict(Element="SQ", PrimaryAttribute="QID3", Payload=archive))
+    report = import_qsf(data, graphics=files, include_archived_questions=True)
+    for pkg, key in [(report, "feedback"), (report.archived_questions, "copy_map")]:
+        survey = Survey.from_dict(pkg.survey.to_dict())
+        q = survey[key]
+        assert q.question_type == "matrix" and q.question_items == ["East", "West"]
+        assert q.question_options == ["Dislike", "Neutral", "Like"]
+        assert (q.neutral_option, q.min_non_neutral, q.max_non_neutral) == ("Neutral", int(minimum or 0), 1)
+        mapping = next(row["region_ratings"] for row in pkg.questions if key in row["edsl_names"])
+        assert mapping["regions"] == {"7": "East", "3": "West"}
+        assert mapping["ratings"]["3"] == "Like"
+        schema = json.loads(json.dumps(pkg.humanize_schema))
+        validate_humanize_schema(survey, schema)
+        cfg = schema["questions"][key]
+        assert cfg["optional"] == (minimum == "")
+        assert cfg["hot_spot"]["regions"]["East"][0] == [100, 0]
+        model = q.create_response_model()
+        model(**q._simulate_answer())
+        assert "Row 0: [[100, 0]" in str(q.question_presentation)
+        assert model(answer={"0": 2, "1": 1}).model_dump()["answer"] == {"East": "Like", "West": "Neutral"}
+        for choice in ("Like", "Dislike"):
+            model(answer={"East": choice, "West": "Neutral"})
+        blank = {"East": "Neutral", "West": "Neutral"}
+        if not minimum:
+            model(answer=blank)
+        for invalid in [{"East": "Like", "West": "Dislike"}, {"East": "Like"},
+                        {"East": "Like", "West": "Neutral", "X": "Neutral"}] + ([blank] if minimum else []):
+            with pytest.raises(ValidationError):
+                model(answer=invalid)
+        del cfg["hot_spot"]["regions"]["East"]
+        with pytest.raises(HumanizeSchemaValidationError, match="matching rows"):
+            validate_humanize_schema(survey, schema)
+
+
+@pytest.mark.parametrize("limits", [
+    {"min_non_neutral": 1}, {"neutral_option": "Other"}, {"neutral_option": "Neutral", "max_non_neutral": 3},
+    {"neutral_option": "Neutral", "min_non_neutral": 1, "max_non_neutral": 0},
+    {"neutral_option": "Neutral", "allow_partial": True}, {"neutral_option": "Neutral", "unique_columns": True},
+])
+def test_reject_invalid_matrix_limits(limits):
+    from edsl import QuestionMatrix
+    from edsl.questions.exceptions import QuestionCreationValidationError
+
+    with pytest.raises(QuestionCreationValidationError):
+        QuestionMatrix(question_name="test", question_text="Rate these", question_items=["A", "B"],
+                       question_options=["Neutral", "Like"], **limits)
+
+
+def test_cli_includes_live_and_archived_rating_maps(source, tmp_path):
+    from tests.test_cli_qsf import invoke
+
+    data, raw, files = source
+    raw.update(Selector="LikeDislike",
+               Answers={"1": {"Display": "Dislike"}, "2": {"Display": "Neutral"}, "3": {"Display": "Like"}})
+    archive = dict(raw, QuestionID="QID3", DataExportTag="copy_map")
+    data["SurveyElements"].append(dict(Element="SQ", PrimaryAttribute="QID3", Payload=archive))
+    path = tmp_path / "ratings.qsf"
+    path.write_text(json.dumps(data))
+    result, receipt = invoke(path, tmp_path / "ratings.ep", "--include-archived-questions",
+                             "--graphic", "IM_map@2", str(tmp_path / "map.png"))
+    assert result.exit_code == 0 and receipt["status"] == "ok", result.output
+    live = receipt["data"]["region_ratings"]["feedback"]
+    archive = receipt["data"]["archived_region_ratings"]["copy_map"]
+    assert archive == {**live, "qid": "QID3"}
+    assert live["regions"] == {"7": "East", "3": "West"}

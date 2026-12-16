@@ -965,7 +965,7 @@ class SideBySideHumanizeSchema(OptionalQuestionHumanizeSchema):
 
 
 class HotSpot(HumanizeSchemaBase):
-    """Draw one selectable polygon per checkbox option on the final prompt image."""
+    """Draw a polygon for each checkbox option or rating row on the final prompt image."""
 
     width: int = Field(gt=0, strict=True)
     height: int = Field(gt=0, strict=True)
@@ -983,6 +983,14 @@ class HotSpot(HumanizeSchemaBase):
             if not sum(x * points[i - 1][1] - y * points[i - 1][0] for i, (x, y) in enumerate(points)):
                 raise ValueError("A hot spot polygon must have nonzero area.")
         return self
+
+    def validate_ratings(self, items, options, neutral, config):
+        if (not isinstance(items, list) or len(items) != len(self.regions)
+                or set(items) != set(self.regions) or options != ["Dislike", "Neutral", "Like"]
+                or neutral != "Neutral"):
+            raise ValueError("Hot spot ratings need matching rows and the Dislike, Neutral, Like scale.")
+        if config.format.type != "table" or config.row_text_questions or config.preselection:
+            raise ValueError("Hot spot ratings cannot use other matrix controls or preselection.")
 
     def validate_options(self, options):
         if not isinstance(options, list) or len(options) != len(self.regions) or set(options) != set(self.regions):
@@ -1542,6 +1550,8 @@ class MatrixPreselection(HumanizeSchemaBase):
 
 class MatrixHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the matrix question type."""
+
+    hot_spot: Optional[HotSpot] = None
 
     # Exact matrix row key -> a free-text question on this page.
     row_text_questions: Optional[dict[str, str]] = None
@@ -2123,6 +2133,14 @@ def _validate_preselection_targets(
     literal, a typo would otherwise be a silent no-op that previews fine and
     preselects nothing in the field.
     """
+    if isinstance(question_schema, MatrixHumanizeSchema) and question_schema.hot_spot is not None:
+        try:
+            question_schema.hot_spot.validate_ratings(
+                getattr(question, "question_items", None), getattr(question, "question_options", None),
+                getattr(question, "neutral_option", None), question_schema,
+            )
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
     if isinstance(question_schema, CheckboxHumanizeSchema):
         options = question.question_options
         if question_schema.hot_spot is not None:
