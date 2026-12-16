@@ -715,14 +715,17 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         # The commit takes everything in the worktree (git add -A). If something
         # sits there uncommitted (a package may carry a file beside the object),
         # the commit is not only Coop's version, so it is not marked as one.
-        if (
-            coop_sync
-            and (worktree_path / ".git").exists()
-            and gitpkg.status_lines(worktree_path, error_cls=self._spec.error_cls)
-        ):
-            coop_sync = False
-            # Nor may its subject read like one made before the trailer.
-            message = f"{message} (with uncommitted changes)"
+        # Untracked files are asked for by name: a person's git config can hide
+        # them from a plain status.
+        if coop_sync and (worktree_path / ".git").exists():
+            coop_sync = not gitpkg.git(
+                worktree_path,
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                capture=True,
+                error_cls=self._spec.error_cls,
+            ).strip()
         gitpkg.init_package(worktree_path, error_cls=self._spec.error_cls)
         extra_info = self._spec.write(worktree_path, self._instance)
         self.path = path

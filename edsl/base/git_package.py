@@ -25,11 +25,6 @@ REMOTE_NAME = "origin"
 # pull may leave it behind (GitPackage._reset_past_coop_sync_commits).
 COOP_SYNC_TRAILER = "Edsl-Coop-Sync: true"
 COOP_SYNC_BACKUP_REF_PREFIX = "refs/edsl/coop-sync-backup/"
-# The subjects edsl gave these commits before it wrote the trailer.
-_LEGACY_COOP_SYNC_SUBJECTS = (
-    re.compile(r"Pull \S.* from Expected Parrot"),
-    re.compile(r"Coop (sync|pull) \S+"),
-)
 ARCHIVE_PACKAGE_SUFFIX = ".ep"
 
 
@@ -447,12 +442,8 @@ class GitPackage:
         except self.error_cls:
             # Not a fast-forward, perhaps: see _reset_past_coop_sync_commits.
             # Anything else that failed (the network, auth) is raised as it was.
-            # The auth env is used up by the git command it was passed to (run_git
-            # deletes its config file), so the recovery's fetch needs its own.
             if not self._reset_past_coop_sync_commits(
-                remote,
-                None if has_upstream else branch,
-                http_auth_git_env(url, token),
+                remote, None if has_upstream else branch, url, token
             ):
                 raise
 
@@ -466,7 +457,7 @@ class GitPackage:
         }
 
     def _reset_past_coop_sync_commits(
-        self, remote: str, branch: Optional[str], auth_env: Optional[dict[str, str]]
+        self, remote: str, branch: Optional[str], url: str, token: Optional[str]
     ) -> bool:
         """Make the pull possible when only Coop sync commits stand in its way.
 
@@ -482,12 +473,10 @@ class GitPackage:
         ``refs/edsl/coop-sync-backup/<commit>``. Return False when the
         histories have not diverged, or the remote cannot be read. Raise
         ValueError (as a dirty working tree does) when they have diverged and
-        the package has commits of its own, or files of its own in a sync
-        commit: that needs a person.
+        the package has commits of its own: that needs a person.
 
         ``branch`` is None when the current branch has an upstream, which must
-        then be on ``remote``. ``auth_env`` must be one no git command has used
-        yet.
+        then be on ``remote``.
         """
         try:
             if branch is None:
@@ -509,89 +498,53 @@ class GitPackage:
                 if setting("remote") != remote:
                     return False
                 branch = setting("merge")
+            # Made here, not by the caller: the auth env names a file holding the
+            # key, which only the git command it is passed to deletes.
             git(
                 self.path,
                 "fetch",
                 remote,
                 branch,
-                env=auth_env,
+                env=http_auth_git_env(url, token),
                 error_cls=self.error_cls,
             )
             target = resolve_commit(
                 self.path, "FETCH_HEAD", error_cls=self.error_cls
             )
+
+            def only_in(ours: str, theirs: str) -> list[str]:
+                return git(
+                    self.path,
+                    "rev-list",
+                    f"{theirs}..{ours}",
+                    capture=True,
+                    error_cls=self.error_cls,
+                ).split()
+
+            local_only = only_in("HEAD", target)
+            if not local_only or not only_in(target, "HEAD"):
+                return False
+            own = [
+                commit
+                for commit in local_only
+                if not is_coop_sync_commit(
+                    self.path, commit, error_cls=self.error_cls
+                )
+            ]
         except self.error_cls:
             # The remote cannot be read: the pull's own error says so.
             return False
-
-        def only_in(ours: str, theirs: str) -> list[str]:
-            return git(
-                self.path,
-                "rev-list",
-                f"{theirs}..{ours}",
-                capture=True,
-                error_cls=self.error_cls,
-            ).split()
-
-        local_only = only_in("HEAD", target)
-        if not local_only or not only_in(target, "HEAD"):
-            return False
-        own = [
-            commit
-            for commit in local_only
-            if not is_coop_sync_commit(self.path, commit, error_cls=self.error_cls)
-        ]
-        # A sync commit made by an earlier edsl could sweep in a file that sat
-        # uncommitted in the package (see _save_overwriting_package). A file the
-        # local commits added and the remote does not have is taken to be one.
-        base = git(
-            self.path,
-            "merge-base",
-            "HEAD",
-            target,
-            capture=True,
-            error_cls=self.error_cls,
-        ).strip()
-        added = git(
-            self.path,
-            "diff",
-            "--name-only",
-            "--diff-filter=A",
-            "--no-renames",
-            "-z",
-            base,
-            "HEAD",
-            capture=True,
-            error_cls=self.error_cls,
-        ).split("\x00")
-        in_target = set(
-            git(
-                self.path,
-                "ls-tree",
-                "-r",
-                "--name-only",
-                "-z",
-                target,
-                capture=True,
-                error_cls=self.error_cls,
-            ).split("\x00")
-        )
-        stray = [name for name in added if name and name not in in_target]
-        if own or stray:
-            what = (
-                f"The package has {len(own)} commit(s) of its own that {remote} "
-                f"does not have (newest: {own[0][:12]})"
-                if own
-                else f"The package's commits add file(s) that {remote} does not "
-                f"have ({', '.join(stray[:3])})"
-            )
+        if own:
             raise ValueError(
                 f"Cannot pull: this package and {remote} have each changed since "
-                f"they were last in step. {what}, and {remote} has commits the "
-                "package does not have. To keep what the package has, load it in "
-                "Python with <Type>.git.load(path, sync_coop=False), run "
-                f"<object>.git.fetch() and then <object>.git.merge('{target}'); "
-                "or clone the object again and redo your changes there."
+                f"they were last in step. The package has {len(own)} commit(s) "
+                f"that {remote} does not have and that are not marked as copies "
+                f"of Expected Parrot's version (newest: {own[0][:12]}), and "
+                f"{remote} has commits the package does not have. To keep what "
+                "the package has, load it in Python with "
+                "<Type>.git.load(path, sync_coop=False), run <object>.git.fetch() "
+                f"and then <object>.git.merge('{target}'). If the package has "
+                "no changes of its own, clone the object again."
             ) from None
         head = local_only[0]
         git(
@@ -601,7 +554,9 @@ class GitPackage:
             head,
             error_cls=self.error_cls,
         )
-        git(self.path, "reset", "--hard", target, error_cls=self.error_cls)
+        # --keep, not --hard: like the fast-forward it stands in for, it stops
+        # rather than write over a file git does not track.
+        git(self.path, "reset", "--keep", target, error_cls=self.error_cls)
         return True
 
     def ignore_in_parent(self) -> dict:
@@ -1174,8 +1129,11 @@ def is_coop_sync_commit(
     path: Path, commit: str, *, error_cls: Type[Exception] = GitPackageError
 ) -> bool:
     """Whether ``commit`` only copies Coop's version into the package: it has
-    one parent, and the trailer or (for commits made before the trailer) one of
-    the subjects edsl used."""
+    one parent and its message ends with the trailer.
+
+    A commit edsl made for the same purpose before it wrote the trailer is not
+    recognised: it took in whatever sat uncommitted in the package, so it
+    cannot be told from one that holds its owner's files."""
     parents, _, message = git(
         path,
         "log",
@@ -1185,14 +1143,8 @@ def is_coop_sync_commit(
         capture=True,
         error_cls=error_cls,
     ).partition("\x00")
-    if len(parents.split()) != 1:
-        return False
     lines = [line.strip() for line in message.strip().splitlines()]
-    if not lines:
-        return False
-    if lines[-1] == COOP_SYNC_TRAILER:
-        return True
-    return any(pattern.fullmatch(lines[0]) for pattern in _LEGACY_COOP_SYNC_SUBJECTS)
+    return len(parents.split()) == 1 and bool(lines) and lines[-1] == COOP_SYNC_TRAILER
 
 
 def has_staged_changes(path: Path) -> bool:

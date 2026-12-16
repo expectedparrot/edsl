@@ -357,9 +357,11 @@ def test_pull_leaves_the_coop_sync_commits_reachable(tmp_path, coop, git_host, m
     assert sync_commit not in ancestors and _head(repo) in ancestors
 
 
-def test_pull_steps_past_a_sync_commit_made_before_the_trailer(
+def test_pull_does_not_step_past_a_sync_commit_made_before_the_trailer(
     tmp_path, coop, git_host, monkeypatch
 ):
+    """Such a commit took in whatever sat uncommitted in the package, so it is
+    treated as the owner's: one clear refusal, after which a fresh clone works."""
     package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
     _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
     _ep("pull", package_path)
@@ -370,13 +372,14 @@ def test_pull_steps_past_a_sync_commit_made_before_the_trailer(
         "commit", "--amend", "-m", "Pull survey.ep from Expected Parrot",
     )
     survey.git._pack_archive()
-    assert gitpkg.COOP_SYNC_TRAILER not in _messages(package_path)[0]
+    before = gitpkg.head_commit(_worktree(package_path))
     _editor_saves(tmp_path, repo, coop, monkeypatch, "second", "2026-12-15T01:00:00+00:00")
 
     code, out = _ep("pull", package_path)
 
-    assert code == 0, out
-    assert Survey.git.load(package_path, sync_coop=False).name == "second"
+    assert code != 0
+    assert "not marked as copies" in out["error"]["message"]
+    assert gitpkg.head_commit(_worktree(package_path)) == before
 
 
 @pytest.mark.parametrize("own_commit_first", [True, False])
@@ -414,7 +417,7 @@ def test_pull_refuses_when_the_package_has_commits_of_its_own(
 
     assert code != 0
     assert "have each changed" in out["error"]["message"]
-    assert "1 commit(s) of its own" in out["error"]["message"]
+    assert "1 commit(s) that origin does not have" in out["error"]["message"]
     assert gitpkg.head_commit(_worktree(package_path)) == before
     assert Survey.git.load(package_path, sync_coop=False).name == name_before
     worktree = _worktree(package_path)
@@ -511,12 +514,11 @@ def test_which_commits_count_as_coop_sync_commits(tmp_path):
     marked = commit(gitpkg.coop_sync_commit_message("any subject at all"))
     crlf = commit(f"subject\r\n\r\n{trailer}  \r\n")
     not_last = commit(f"subject\n\n{trailer}\n\nand then more")
-    legacy = [
+    own = [
+        # What edsl called these commits before it wrote the trailer.
         commit("Pull my survey.ep from Expected Parrot"),
         commit("Coop sync Survey"),
         commit("Coop pull AgentList"),
-    ]
-    own = [
         commit("Coop sync fix for the survey"),
         commit("Pull from Expected Parrot"),
         commit("rename\n\nPull survey.ep from Expected Parrot"),
@@ -532,7 +534,7 @@ def test_which_commits_count_as_coop_sync_commits(tmp_path):
     )
     merge = gitpkg.head_commit(repo)
 
-    assert all(gitpkg.is_coop_sync_commit(repo, c) for c in [marked, crlf, *legacy])
+    assert all(gitpkg.is_coop_sync_commit(repo, c) for c in [marked, crlf])
     # A root commit and a merge are never copies of Coop made on top of a pull.
     assert not any(
         gitpkg.is_coop_sync_commit(repo, c) for c in [root, not_last, *own, merge]
@@ -546,49 +548,69 @@ def _add_untracked_file(package_path: Path, name: str, text: str) -> None:
     survey.git._pack_archive()
 
 
+def _hide_untracked_files_from_git_status(monkeypatch) -> None:
+    """As ``git config --global status.showUntrackedFiles no`` does."""
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "status.showUntrackedFiles")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "no")
+
+
+@pytest.mark.parametrize("hidden_from_status", [False, True])
 def test_a_sync_commit_that_takes_in_an_uncommitted_file_is_not_marked(
-    tmp_path, coop, git_host, monkeypatch
+    tmp_path, coop, git_host, monkeypatch, hidden_from_status
 ):
     package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
     _add_untracked_file(package_path, "review-notes.txt", "For our next meeting.")
     _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+    if hidden_from_status:
+        _hide_untracked_files_from_git_status(monkeypatch)
 
     Survey.git.load(package_path)  # syncs with Coop, committing everything
 
     worktree = _worktree(package_path)
     assert "review-notes.txt" in gitpkg.git(worktree, "ls-files", capture=True)
+    assert _messages(package_path)[0] == "Coop sync Survey"
     assert not gitpkg.is_coop_sync_commit(worktree, "HEAD")
-    assert _messages(package_path)[0] == "Coop sync Survey (with uncommitted changes)"
+    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
     _editor_saves(tmp_path, repo, coop, monkeypatch, "second", "2026-12-15T01:00:00+00:00")
     code, out = _ep("pull", package_path)
-    assert code != 0 and "1 commit(s) of its own" in out["error"]["message"], out
+    assert code != 0 and "not marked as copies" in out["error"]["message"], out
     assert (_worktree(package_path) / "review-notes.txt").read_text() == (
         "For our next meeting."
     )
 
 
-def test_pull_keeps_a_file_that_an_earlier_sync_commit_took_in(
+def test_the_recovery_does_not_write_over_an_untracked_file(
     tmp_path, coop, git_host, monkeypatch
 ):
+    """With untracked files hidden from ``git status`` the clean check passes; a
+    fast-forward would still stop at the file, and so does the recovery."""
     package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
-    _add_untracked_file(package_path, "review-notes.txt", "For our next meeting.")
     _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
-    # As an earlier edsl did it: the file goes into a commit that looks like a
-    # plain copy of Coop.
-    survey = Survey.git.load(package_path, sync_coop=False)
-    gitpkg.git(survey.git.worktree_path, "add", "-A")
+    _ep("pull", package_path)
+    _add_untracked_file(package_path, "review-notes.txt", "Mine.")
+    # Someone else commits a file of the same name to the repo.
+    other = tmp_path / "other.ep"
+    _ep("clone", f"file://{repo}", "--path", other)
+    theirs = Survey.git.load(other, sync_coop=False)
+    (theirs.git.worktree_path / "review-notes.txt").write_text("Theirs.")
+    gitpkg.git(theirs.git.worktree_path, "add", "-A")
     gitpkg.git(
-        survey.git.worktree_path, "-c", "user.name=EDSL", "-c", "user.email=edsl@example.invalid",
-        "commit", "-m", "Coop sync Survey",
+        theirs.git.worktree_path, "-c", "user.name=EDSL", "-c", "user.email=edsl@example.invalid",
+        "commit", "-m", "their notes",
     )
-    survey.git._pack_archive()
-    assert gitpkg.is_coop_sync_commit(_worktree(package_path), "HEAD")
+    theirs.git._pack_archive()
+    theirs.git.push(remote=gitpkg.REMOTE_NAME)
+    before = gitpkg.head_commit(_worktree(package_path))
+    _hide_untracked_files_from_git_status(monkeypatch)
 
     code, out = _ep("pull", package_path)
 
-    assert code != 0
+    assert code != 0, out
     assert "review-notes.txt" in out["error"]["message"]
-    assert (_worktree(package_path) / "review-notes.txt").exists()
+    worktree = _worktree(package_path)
+    assert (worktree / "review-notes.txt").read_text() == "Mine."
+    assert gitpkg.head_commit(worktree) == before
 
 
 def test_the_recovery_does_not_trust_a_tracking_ref_for_a_deleted_branch(
