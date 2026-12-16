@@ -385,6 +385,14 @@ check that a leading zero survives. The source must be a single field
 and the target must be an unambiguous forward destination. Confirm the
 destination after reopening the saved survey with `next_question`.
 
+A timed choice can lead to a second timed page for only some answers.
+Test each choice after reloading the survey. An answer with no matching
+prompt skips the second group and its timer. For unused blocks, check
+`data.archived_timer_inactive_choices` after running `ep surveys import-qsf`
+with `--include-archived-questions`. Compare the original choice IDs with
+the menu before editing a rule. A replacement at the same position has
+a different ID and does not inherit the old follow-up.
+
 When building a timed follow-up from a brief, ask the required choice on
 an earlier page. Apply the skip rule to the follow-up and bind the timer
 only to its page. If a balanced assignment selects which choice to show,

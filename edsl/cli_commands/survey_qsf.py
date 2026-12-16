@@ -875,6 +875,13 @@ def import_qsf_command(
             ]
             if inputs:
                 summary["archived_timer_inputs"] = inputs
+            inactive = [
+                {"block_id": block_id, **choice}
+                for block_id, package in bank.timed_blocks.items()
+                for choice in package.inactive_choices
+            ]
+            if inactive:
+                summary["archived_timer_inactive_choices"] = inactive
             drafts = [
                 {key: row[key] for key in ("qid", "edsl_names", "editor_passage")}
                 for row in bank.questions if row.get("editor_passage")
@@ -1423,7 +1430,8 @@ def import_qsf_command(
             summary["scale_restoration_guide"] = (
                 "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
             )
-        if archive.timer_templates or archive.unplaced_timer_templates or summary.get("archived_timer_inputs"):
+        if (archive.timer_templates or archive.unplaced_timer_templates
+                or summary.get("archived_timer_inputs") or summary.get("archived_timer_inactive_choices")):
             summary["timer_restoration_guide"] = (
                 "ep skills show edsl-human-survey --reference references/archived-timers.md"
             )
@@ -1449,6 +1457,7 @@ def import_qsf_command(
                         **_answer_piping_guidance(block.survey),
                         "side_by_side": block.side_by_side,
                         "page_timers": block.page_timers,
+                        "inactive_choices": block.inactive_choices,
                         "browser_metadata": block.browser_metadata,
                         "group_ranks": {k: asdict(v) for k, v in block.group_ranks.items()},
                         "rankings": {k: asdict(v) for k, v in block.rankings.items()},

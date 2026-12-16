@@ -50,8 +50,8 @@ def _explicit_and_skip_pages(block, raw_questions):
 def timed_followup_coverage(previous, following, raw_questions) -> bool | None:
     """Return whether a timed follow-up is guaranteed, or None for an unknown layout.
 
-    One prompt per choice proves the page boundary even when respondents can
-    decline to answer. Only a required selection guarantees a second visit.
+    One prompt per choice or a clock at the end of each stage establishes
+    the boundary. A second visit requires a matching selection.
     """
     if not previous or not following:
         return None
@@ -60,7 +60,8 @@ def timed_followup_coverage(previous, following, raw_questions) -> bool | None:
     if len(prompts) < 2:
         return None
     choice = previous[-1]
-    if raw_questions.get(choice.question_id, {}).get("QuestionType") == "Timing":
+    timed_decision = raw_questions.get(choice.question_id, {}).get("QuestionType") == "Timing"
+    if timed_decision:
         if len(previous) < 2:
             return None
         choice = previous[-2]
@@ -75,7 +76,7 @@ def timed_followup_coverage(previous, following, raw_questions) -> bool | None:
         or settings.get("ForceResponse") not in (None, "OFF", "ON", "RequestResponse")
         or settings.get("ForceResponseType") not in (None, "OFF", "ON", "RequestResponse")
         or not isinstance(options, dict)
-        or not options or len(options) > len(prompts)
+        or not options
         or any(
             source.get(k)
             for k in (
@@ -98,6 +99,7 @@ def timed_followup_coverage(previous, following, raw_questions) -> bool | None:
             return None
 
     inactive = object()
+    removed = set()
 
     def selected(test):
         if (
@@ -105,7 +107,10 @@ def timed_followup_coverage(previous, following, raw_questions) -> bool | None:
             and test.get("QuestionID") == choice.question_id
             and test.get("Operator") == "Selected"
         ):
-            if absent_selection(test, raw_questions):
+            if missing := absent_selection(test, raw_questions):
+                if missing in removed:
+                    return None
+                removed.add(missing)
                 return inactive
             return test.get("ChoiceLocator")
         return None
@@ -128,6 +133,11 @@ def timed_followup_coverage(previous, following, raw_questions) -> bool | None:
             return None
         remaining.remove(locator)
     if remaining:
+        # Two trailing clocks and distinct submitted selection guards
+        # establish the split even when some choices have no follow-up.
+        # Those answers skip the entire second visit, including its clock.
+        if timed_decision and timed and len(remaining) < len(options):
+            return False
         return None
     return settings.get("ForceResponse") == "ON" and settings.get(
         "ForceResponseType"

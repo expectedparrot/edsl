@@ -1900,7 +1900,14 @@ def test_uncertain_followup_visits_withhold_timer(case, timed_followup):
         definitions["QID1"]["Choices"]["8"] = {"Display": "Other"}
         definitions["QID1"]["ChoiceOrder"].append("8")
     report = import_qsf(data)
-    assert report.page_timers and all("reason" in t for t in report.page_timers)
+    if case == "uncovered" and timed_followup:
+        first, second = report.page_timers
+        assert second["skip_if_empty"]
+        group = first["timer"]["page"]["group"]
+        assert report.survey.next_group(group, {"consent.answer": "Other"})["is_end"]
+        assert report.survey.next_group(group, {"consent.answer": "Non"})["question_names"] == ["other"]
+    else:
+        assert report.page_timers and all("reason" in t for t in report.page_timers)
 
 
 def test_untimed_decision_can_lead_to_a_timed_followup():
@@ -2560,11 +2567,54 @@ def test_timed_followup_for_removed_choice_keeps_live_page_and_blank_skip(explic
     assert follow["question_names"] == ["feedback"]
     assert survey.next_group(group, {"consent.answer": None})["is_end"]
 
-    # An extra live option without a follow-up breaks the coverage proof.
+    # A new live ID never inherits a removed ID's prompt by position.
     choice["ChoiceOrder"].append("9")
     choice["Choices"]["9"] = {"Display": "Maybe"}
-    if not explicit_break:
-        assert all("reason" in row for row in import_qsf(data).page_timers)
+    report = import_qsf(data)
+    assert report.page_timers[1]["skip_if_empty"]
+    assert report.survey.next_group(group, {"consent.answer": "Maybe"})["is_end"]
+
+
+def test_unused_block_keeps_removed_choice_and_skips_second_clock(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    data = timed_choice_source()
+    elements = data["SurveyElements"]
+    choice = elements[1]["Payload"]
+    choice["ChoiceOrder"] = ["7", "9"]
+    choice["Choices"]["9"] = choice["Choices"].pop("3")
+    removed = next(e["Payload"] for e in elements if e.get("PrimaryAttribute") == "QID4")
+    test = removed["DisplayLogic"]["0"]["0"]
+    test.update(LeftOperand=test["ChoiceLocator"], QuestionIDFromLocator="QID1")
+    live = {"ID": "BL_live", "Description": "Live",
+            "BlockElements": [{"Type": "Question", "QuestionID": "QID6"}]}
+    elements[2]["Payload"].append(live)
+    elements[3]["Payload"]["Flow"][0]["ID"] = live["ID"]
+    elements.append({"Element": "SQ", "PrimaryAttribute": "QID6",
+                     "Payload": dict(choice, QuestionID="QID6", DataExportTag="live")})
+    path = tmp_path / "paired.qsf"
+    path.write_text(json.dumps(data))
+    result = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(path), "-o", str(tmp_path / "live.json"),
+        "--include-archived-questions",
+    ])
+    assert result.exit_code == 0, result.output
+    receipt = dict(flow_id=None, display_qid="QID4", qid="QID1", choice_id="3")
+    assert json.loads(result.output)["data"]["archived_timer_inactive_choices"] == [
+        dict(receipt, block_id="BL_1")
+    ]
+    doc = json.loads((tmp_path / "live.json.qsf-report.json").read_text())
+    assert not doc["inactive_choices"]
+    block = doc["archived_questions"]["timed_blocks"]["BL_1"]
+    assert block["inactive_choices"] == [receipt]
+    survey = Survey.from_dict(block["survey"])
+    first, second = block["page_timers"]
+    assert second["skip_if_empty"]
+    group = first["timer"]["page"]["group"]
+    assert survey.next_group(group, {"consent.answer": "Oui"})["question_names"] == ["feedback"]
+    assert survey.next_group(group, {"consent.answer": "Non"})["is_end"]
 
 
 def test_contact_input_allows_an_empty_timed_page_without_proving_coverage():

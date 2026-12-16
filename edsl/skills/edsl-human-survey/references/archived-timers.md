@@ -86,6 +86,14 @@ the follow-up. Verify that the timer starts after the input page.
 Ambiguous placements, optional inputs and draws that do not match the
 choice conditions still need review.
 
+## Check conditional second visits
+
+For each entry in `data.archived_timer_inactive_choices`, find the block
+in `archived_questions.timed_blocks` and compare `choice_id` with the
+original menu for `qid`. The removed option cannot show `display_qid`.
+Try every remaining answer. When none of the second group's prompts
+match, Coopr should skip that group without starting its clock.
+
 ## Check clock settings
 
 Review `data.timer_visibility_defaults` and `data.archived_timer_visibility_defaults`.

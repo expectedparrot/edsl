@@ -646,11 +646,13 @@ clock, check the timer's native group. Several groups can have the same
 exported page number. A follow-up skipped on entry has no timer visit.
 Live in-page reactions still share their controller's visit.
 
-For a timed decision and its timed follow-ups, every live option must have
-one matching prompt to infer a page break from that pattern. A prompt
-whose sole condition is an absent selection stays in the second group
-with a false guard. A blank optional choice skips the follow-up group
-and its timer. If coverage is incomplete, verify the placement manually.
+When a single-choice question and its follow-ups each end with a clock,
+distinct submitted selection rules establish two visits even if some
+answers have no follow-up. With just one clock, inferring the same split
+requires a matching prompt for every live option. A prompt for an absent
+choice ID stays in the second group with a false guard. A blank or
+unmatched selection skips that group and its clock. Inspect
+``archived_timer_inactive_choices`` in the CLI output for unused blocks.
 
 For a live option on a conditional question in a prior block, an explicit
 visibility rule can establish whether a blank came from a visible question.

@@ -2070,6 +2070,9 @@ class _Compiler:
                     id=None,
                     type="root",
                     children=[FlowNode(id=None, type="block", block_id=block.id)],
+                    # Keep the synthetic root's inventory consistent with its
+                    # children. Only this block can supply answers on replay.
+                    raw={"Type": "Root", "Flow": [{"Type": "Block", "ID": block.id}]},
                 ),
             )
             try:
