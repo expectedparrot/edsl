@@ -4724,7 +4724,8 @@ class _Compiler:
         elif isinstance(self.quotas, (EntryQuotaPlan, ExitDrawPlan)):
             self.quotas.at_exit(self, node, guard)
         if (
-            not self.keep_terminal_marker and not summary and not flag and not marker_redirect and not marker_text and not review_redirect and not review_message
+            not self.keep_terminal_marker and not summary and not flag and not marker_redirect
+            and not marker_text and not review_redirect and not review_message and not scope
             and self.execution_flow.children
             and node is selected_single_child(self.execution_flow.children[-1])
         ):

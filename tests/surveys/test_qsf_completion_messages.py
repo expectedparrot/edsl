@@ -161,3 +161,15 @@ def test_restore_exit_without_library_ids_only_at_exact_source():
         report = import_qsf(altered, allocation_scope="study", completion_messages=library)
         assert any(d.feature == "EndSurvey" for d in report.diagnostics), change
         assert "Screened out." not in str(report.humanize_schema)
+
+
+def test_terminal_exit_prompt_is_discoverable_before_message_is_supplied():
+    data = redirect_survey()
+    data["SurveyEntry"]["SurveyID"] = "SV_study"
+    exit = data["SurveyElements"][-1]["Payload"]["Flow"][-1]
+    exit["Options"] = {"Advanced": "true", "SurveyTermination": "DisplayMessage"}
+    draft = import_qsf(data, allocation_scope="study")
+    marker = draft.flow_endings[-1]
+    assert marker["flow_id"] == "FL_complete" and marker["completion_scope"] == "@flow:SV_study"
+    assert not marker.get("completion_text")
+    assert any(d.feature == "EndSurvey" and d.source_id == "FL_complete" for d in draft.diagnostics)
