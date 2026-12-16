@@ -107,6 +107,7 @@ def import_qsf_command(
     Check data.discard_on_exit for server stops that remove the human response.
     For independent numeric boxes, data.numeric_rows maps original choice IDs
     to numerical answers. The optional running total is display-only.
+    Check data.form_bounds for inclusive limits on individual text form rows.
     Check data.anonymous_link_only before distributing a survey. It requires
     a public browser link without login, invitations or Prolific attribution.
     Inspect data.passage_fields for scenario inputs to display-only choice
@@ -751,6 +752,12 @@ def import_qsf_command(
     if counts:
         summary["numeric_row_counts"] = counts
         summary["numeric_row_count_guide"] = _guide_command("numeric-row-counts")
+    form_bounds = [
+        {key: record[key] for key in ("qid", "flow_id", "form_bounds")}
+        for record in report.questions if record.get("form_bounds")
+    ]
+    if form_bounds:
+        summary["form_bounds"] = form_bounds
     numeric_rows = [
         {key: record[key] for key in ("qid", "flow_id", "numeric_rows")}
         for record in report.questions if record.get("numeric_rows")

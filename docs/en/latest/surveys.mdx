@@ -743,6 +743,13 @@ The `table_entry` filter returns blank text if the row was skipped.
 Use `ep skills show edsl-surveys --reference references/answer-piping.md`
 for a construction example.
 
+To build a form with an ID and a percentage, use `QuestionFreeText` for the ID and
+`QuestionNumerical(question_name="share", question_text="Share (%)", min_value=0, max_value=100)`
+for the percentage. Repeat the numeric question with a distinct name for each
+independent field. If the shares must add to a fixed total, use `QuestionBudget`.
+For an imported form, check `data.form_bounds` against the original choice IDs.
+The importer only applies independent bounds that the active validation rule specifies.
+
 For a malformed form ID, inspect `data.recovered_form_references` after
 `ep surveys import-qsf`. Compare the proposed field with the answer options
 and the matching prompts listed in the receipt. Recovery is an inference

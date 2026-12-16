@@ -2737,6 +2737,25 @@ binds each occurrence in order. A follow-up can use a conditional
 message's visibility on the same page when that visibility is already
 known from earlier submissions.
 
+### Inclusive limits on individual form fields
+
+For a text entry form with active custom validation, the importer can
+translate a conjunction of literal `GreaterThanOrEqual` and
+`LessThanOrEqual` tests on its own fields. It intersects repeated
+bounds by source choice ID and preserves zero as a real endpoint.
+Inspect `data.form_bounds` for the answer names and inclusive limits.
+A null endpoint means that side is open. Fields without comparisons
+keep their free text input. Later prompts can use the original numeric
+spelling submitted by a human respondent.
+
+The source response setting controls whether a field may be skipped.
+Check blank submissions and reminders in the human preview. The range
+checks use native validation messages. Compare those with any custom
+message in the original. Disabled logic stays inactive. If the rule
+mixes AND and OR, refers to another question, uses a computed limit or
+has conflicting bounds, review the entire rule before fielding.
+No total or integer step is inferred from the prompt.
+
 ### Read a submitted table cell or recover a form reference
 
 In a side-by-side table, `${q://QID8%232/ChoiceTextEntryValue/4/1}`

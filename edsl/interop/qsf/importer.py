@@ -65,7 +65,7 @@ from .timing import (
 )
 from .static_messages import visible_message_html
 from .prompt_content import styled_prompt
-from .questions import bound_choice_passage, convert_item, display, has_numeric_validation, labels, make_name
+from .questions import bound_choice_passage, convert_item, display, has_numeric_validation, labels, make_name, source_number
 from .capabilities import QSFDiagnostic
 from .sliders import (
     archived_slider_label, carried_slider_rows, graphic_rating, slider_row_pool, slider_settings, star_slider,
@@ -3019,6 +3019,68 @@ class _Compiler:
                 "IgnoreCase", "_HiddenExpression",
             }
         )
+
+    def form_bounds(self, q, raw):
+        """Compile the complete AND of local inclusive FORM bounds, or none of it."""
+        if (
+            raw.get("QuestionType") != "TE" or raw.get("Selector") != "FORM"
+            or not q.validation or q.validation.type != "CustomValidation"
+            or not isinstance(q.validation.raw, dict)
+            or q.validation.raw.keys() - {"Type", "CustomValidation", "ForceResponse", "ForceResponseType"}
+            or q.validation.raw.get("ForceResponse") not in (None, "ON", "OFF", "RequestResponse")
+            or any(raw.get(k) for k in ("DynamicChoices", "DynamicChoicesData", "CarryForwardChoices"))
+        ):
+            return {}
+        custom = q.validation.raw.get("CustomValidation")
+        choices = raw.get("Choices")
+        ids = [c.id for c in q.choices]
+        if (
+            not isinstance(custom, dict) or custom.keys() - {"Logic", "Message"}
+            or not isinstance(choices, dict) or len(ids) != len(choices) or set(ids) != set(choices)
+            or not isinstance(raw.get("ChoiceOrder"), list) or list(map(str, raw["ChoiceOrder"])) != ids
+            or any(not isinstance(c, dict) or c.get("TextEntryValidation") not in (None, "ValidNumber")
+                   or any(k.startswith("TextEntryValidation") and k != "TextEntryValidation" for k in c)
+                   for c in choices.values())
+        ):
+            return {}
+
+        def bound(test):
+            locator = test.get("ChoiceLocator")
+            cid = locator.rsplit("/", 1)[-1] if isinstance(locator, str) else ""
+            op = test.get("Operator")
+            value = test.get("RightOperand")
+            if (
+                test.get("Type") != "Expression" or test.get("LogicType") != "Question"
+                or test.get("QuestionID") != q.id or not cid or cid not in choices
+                or not self.valid_entry_locator(test, q.id, f"q://{q.id}/ChoiceTextEntryValue/{cid}")
+                or op not in ("GreaterThanOrEqual", "LessThanOrEqual")
+                or not re.fullmatch(r"[+-]?(?:[0-9]+(?:[.][0-9]+)?|[.][0-9]+)", str(value))
+            ):
+                return None
+            try:
+                number = source_number(value)
+            except ValueError:
+                return None
+            if abs(number) > 2**53 - 1:
+                return None
+            return [(cid, "min_value" if op == "GreaterThanOrEqual" else "max_value", number)]
+
+        def conjunction(op, parts):
+            if op == "and":
+                return [term for part in parts for term in part]
+            return None
+
+        terms = boolean_expression(custom.get("Logic"), bound, combine=conjunction)
+        bounds = {}
+        for cid, key, number in terms or ():
+            row = bounds.setdefault(cid, {})
+            tighter = max if key == "min_value" else min
+            row[key] = tighter(row.get(key, number), number)
+            if row.get("min_value", number) > row.get("max_value", number):
+                return {}
+        if any(c.get("TextEntryValidation") and cid not in bounds for cid, c in choices.items()):
+            return {}
+        return bounds
 
     def entry_presence_key(self, test):
         """Resolve a text field by the original FORM choice ID or scalar locator."""
@@ -9589,14 +9651,18 @@ class _Compiler:
                 and unique_for_visit and not display_unknown and items and not slider_conditions
             ):
                 fields = {}
-                if raw.get("QuestionType") == "TE" and all(item.question_type == "free_text" for item in items):
-                    if raw.get("Selector") == "FORM" and len(items) == len(q.choices):
-                        fields = {
-                            (qid, "ChoiceTextEntryValue", choice.id): item.question_name
-                            for choice, item in zip(q.choices, items)
-                        }
-                    elif len(items) == 1:
-                        fields[qid, "ChoiceTextEntryValue", None] = items[0].question_name
+                if (
+                    raw.get("QuestionType") == "TE" and raw.get("Selector") == "FORM"
+                    and len(items) == len(q.choices)
+                    and all(item.question_type in ("free_text", "numerical") for item in items)
+                ):
+                    for choice, item in zip(q.choices, items, strict=True):
+                        name = item.question_name
+                        fields[qid, "ChoiceTextEntryValue", choice.id] = (
+                            NumericalEntry(name) if item.question_type == "numerical" else name
+                        )
+                elif raw.get("QuestionType") == "TE" and len(items) == 1 and items[0].question_type == "free_text":
+                    fields[qid, "ChoiceTextEntryValue", None] = items[0].question_name
                 elif (
                     raw.get("QuestionType") == "TE" and raw.get("Selector") == "SL"
                     and len(items) == 1 and items[0].question_type == "numerical"
@@ -10432,6 +10498,13 @@ class _Compiler:
             return {"budget_cells": budget_cells(
                 question, items, vertical=raw.get("SubSelector") == "WVTB"
             )}
+        if raw.get("QuestionType") == "TE" and raw.get("Selector") == "FORM" and items:
+            rows = {
+                c.id: {"name": item.question_name, "min_value": item.min_value, "max_value": item.max_value}
+                for c, item in zip(question.choices, items) if item.question_type == "numerical"
+            }
+            if rows:
+                mapping["form_bounds"] = rows
         if not items or items[0].question_name not in self.numeric_row_settings:
             return mapping
         return {**mapping, "numeric_rows": {
@@ -10546,6 +10619,7 @@ class _Compiler:
                 continue
             if raw.get(key):
                 self.report(q.id, key, "source question setting requires review")
+        bounds = self.form_bounds(q, raw)
         if (
             q.type == "rank"
             and q.validation
@@ -10570,7 +10644,7 @@ class _Compiler:
                     "Validation",
                     "Additional source rank validation settings require review",
                 )
-        elif not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot") and q.validation and (
+        elif not bounds and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot") and q.validation and (
             q.validation.force_response
             or (
                 q.validation.type not in (None, "None")
@@ -11053,7 +11127,7 @@ class _Compiler:
                     message_prompts=self.message_prompts,
                     column_bank=column_bank,
                     stable_matrix_rows=stable_matrix_rows, row_conditions=row_conditions,
-                    choice_labels=choice_labels, budget_inputs=budget_inputs,
+                    choice_labels=choice_labels, budget_inputs=budget_inputs, form_bounds=bounds,
                     option_content=option_content,
                     option_sample_size=sample_size,
                     archived=archived,
@@ -11110,7 +11184,7 @@ class _Compiler:
             else:
                 self.report(q.id, "AnswerRandomization", "matrix column order requires review")
         reminder = response_reminder(q.validation.raw) if q.validation else None
-        if carry and reminder is None and not (q.validation and q.validation.force_response):
+        if (carry or bounds) and reminder is None and not (q.validation and q.validation.force_response):
             reminder = False
         if raw.get("QuestionType") == "SBS" and items and raw.get("AdditionalQuestions"):
             # One reminder for the entire table is faithful only when all

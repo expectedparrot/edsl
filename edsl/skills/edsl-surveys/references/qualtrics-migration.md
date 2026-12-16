@@ -558,6 +558,16 @@ A subsequent shuffle of branches can use their field predicates when exactly
 the requested number are eligible for every respondent. Check the import
 report for unresolved predicates and other subset shapes.
 
+## Check limits in a mixed form
+
+Use one `QuestionNumerical` per independently bounded field. Keep IDs
+and names as text. Compare `data.form_bounds` with each original field ID,
+including fields in a different display order. Test both endpoints, zero,
+a value outside each bound, a skipped field and any response reminder.
+Verify the spelling of a number piped into a later prompt. Check custom
+messages separately. Flag disjunctions or calculated limits for review.
+Only use a budget when the design enforces a total.
+
 ## Reuse answers after a shuffle
 
 Check `data.recovered_form_references` for inferred form IDs. Compare the
