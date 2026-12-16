@@ -1196,6 +1196,27 @@ alternative text and dimensions. Simple captions can also show a previously
 computed number, such as a participant ID above a QR code. Keep that answer
 reference in the native message so the respondent sees the assigned value.
 
+For a standalone document in a graphic-only display, supply the original
+DOCX or PDF under its `F_` library ID. For example, run
+`ep surveys import-qsf study.qsf --output study.ep --graphic F_notes notes.docx --include-archived-questions`.
+In Python, pass `graphics={"F_notes": FileStore("notes.docx", extracted_text="")}`.
+The importer reads local files. The CLI lists the source ID, scenario
+field and suffix in `data.library_documents` or `data.archived_library_documents`.
+Use the ScenarioList from the corresponding bank. Coopr displays a PDF
+inline and offers a download for a Word document.
+
+For a new design, use a `SurveyMessage` with a file reference such as
+`Read the notes before continuing. {{ scenario.notes }}` and supply a
+`FileStore` in the `notes` scenario column. Check the original bytes
+after saving and reopening the scenario list. Confirm the file link
+works in a respondent preview.
+
+An archived graphic can contain a picture only in its disabled editor
+box. The archive preserves that picture separately from the live survey.
+Check `GraphicSource` diagnostics before reusing the message. If an
+older copy of the passage differs, the archive uses `QuestionText` for
+the prompt and retains the alternate text in the source metadata.
+
 For unused or deleted graphics, inspect `archived_questions.questions[].graphic_source`
 before restoring a message. The archive keeps the original caption settings
 and any secondary file ID. A secondary file ID is a reference only. Confirm

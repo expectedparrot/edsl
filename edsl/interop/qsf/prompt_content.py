@@ -277,7 +277,7 @@ class _GraphicPromptParser(_CardPromptParser):
 
     properties = _CardPromptParser.properties | {"vertical-align", "margin-left"}
     office_hints = _PromptParser.office_hints | {
-        "mso-bidi-font-size", "mso-bidi-font-family", "mso-bidi-theme-font", "mso-font-kerning",
+        "mso-bidi-font-size", "mso-bidi-font-family", "mso-bidi-theme-font", "mso-font-kerning", "language",
     }
 
     def handle_starttag(self, tag, attrs):

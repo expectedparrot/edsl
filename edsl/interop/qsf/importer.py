@@ -901,6 +901,7 @@ def import_qsf(
     ScenarioList. Set attach_random_rows=False to keep an in-survey draw.
     Supply library images as a mapping from image ID to raster FileStore. A
     (graphic_id, str(version)) key takes precedence for a versioned image.
+    Supply standalone DOCX and PDF library files under their F_ IDs in graphics.
     Heat Maps embed their image in the question. Graphic displays reference
     files in the returned live or archived ScenarioList. Supply original literal
     completion text as {library_id: {message_id: text}}. The Humanize companion
@@ -2051,8 +2052,18 @@ class _Compiler:
                     key: raw[key] for key in (
                         "SubSelector", "Configuration", "Graphics", "GraphicVersion",
                         "GraphicsDescription", "Files", "FilesDescription", "QuestionText",
+                        "Language", "QuestionText_Safe", "QuestionText_Unsafe",
                     ) if key in raw
                 }
+                if not raw.get("Graphics") and items[0].question_name in self.message_prompts and (
+                    raw.get("SubSelector") == "WOTXB"
+                    or any(raw.get(k) and raw[k] != raw.get("QuestionText")
+                           for k in ("QuestionText_Safe", "QuestionText_Unsafe"))
+                ):
+                    self.report(
+                        qid, "GraphicSource",
+                        "Archived editor content only. Review graphic_source and visibility before reuse.",
+                    )
         bank = survey_class(self.items, questions_to_randomize=self.shuffled_questions, options_to_pin=self.pinned_options)
         if self.reversed_scales:
             bank.randomize_scale_direction(*self.reversed_scales, consistent=bool(self.shared_reversals))
@@ -10706,6 +10717,9 @@ class _Compiler:
             return {"budget_cells": budget_cells(
                 question, items, vertical=raw.get("SubSelector") == "WVTB"
             )}
+        if raw.get("Selector") == "GRB" and raw.get("Files") and not raw.get("Graphics") and items:
+            field, file = self.graphic_fields[raw["Files"], ""]
+            return {"library_document": {"id": raw["Files"], "field": field, "suffix": file.suffix}}
         if raw.get("QuestionType") == "TE" and raw.get("Selector") == "FORM" and items:
             pictures = {
                 c.id: {"name": item.question_name, "field": node["field"]}

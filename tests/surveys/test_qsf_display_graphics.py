@@ -238,3 +238,109 @@ def test_graphic_caption_pipes_a_prior_numeric_draw_without_raw_templates(raster
     for suffix in ["{{ other.answer }}", "${e://Field/missing}", "<img src='x'>"]:
         q["QuestionText"] = "${e://Field/My%20code}" + suffix
         assert not import_qsf(data, graphics=rasters).questions[-1]["edsl_names"]
+
+
+def test_archive_recovers_only_embedded_picture_without_enabling_live_caption(rasters):
+    archive = archived_caption(SubSelector="WOTXB", QuestionText=f"<div>{DETAIL}</div>&nbsp;")
+    result = import_qsf(archive, graphics=rasters, include_archived_questions=True)
+    bank = result.archived_questions
+    assert result.scenario_list is None
+    saved, = bank.questions
+    assert saved["graphic_source"]["SubSelector"] == "WOTXB"
+    assert any(d.feature == "GraphicSource" for d in bank.diagnostics)
+    node = bank.message_prompts["caption"][0]["children"][0]
+    assert bank.scenario_list[0][node["field"]].base64_string == rasters["IM_detail", ""].base64_string
+    assert node["width"] == 30 and node["alt"] == "Detail"
+    assert not import_qsf(archive, include_archived_questions=True).archived_questions.questions[0]["edsl_names"]
+    live = graphic_source("WOTXB")
+    raw = live["SurveyElements"][0]["Payload"]
+    del raw["Graphics"], raw["GraphicsDescription"], raw["GraphicVersion"]
+    raw["QuestionText"] = DETAIL
+    assert not import_qsf(live, graphics=rasters).questions[-1]["edsl_names"]
+
+
+def test_archived_passage_retains_editor_revisions_without_showing_the_old_copy():
+    data = archived_caption(SubSelector="WTXB", QuestionText="<b>Today</b>", QuestionText_Unsafe="Yesterday")
+    bank = import_qsf(data, include_archived_questions=True).archived_questions
+    assert bank.survey["caption"].question_text == "Today"
+    assert bank.questions[0]["graphic_source"]["QuestionText_Unsafe"] == "Yesterday"
+    for old in ('<script>alert(1)</script>', DETAIL, "${e://Field/value}"):
+        data["SurveyElements"][-1]["Payload"]["QuestionText_Unsafe"] = old
+        assert not import_qsf(data, include_archived_questions=True).archived_questions.questions[0]["edsl_names"]
+
+
+def test_caption_link_is_portable_and_validated_with_its_picture(rasters):
+    data = graphic_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    url = "https://example.org/source"
+    raw["QuestionText"] = f'<a href="{url}" target="_blank">Reference</a>'
+    result = import_qsf(data, graphics=rasters)
+    assert result.survey["feedback"].question_text.startswith("Reference\n" + url + "\n\n![Map")
+    assert result.message_prompts["feedback"][0]["href"] == url
+    assert result.humanize_schema["questions"]["feedback"]["show_prompt_image"]
+    raw["QuestionText"] = '<a href="javascript:alert(1)">no</a>'
+    assert not import_qsf(data, graphics=rasters).questions[-1]["edsl_names"]
+
+
+def test_matching_language_echo_only_applies_to_an_archived_image(rasters):
+    data = archived_caption(Graphics="IM_abc", GraphicVersion=2, SubSelector="WOTXB",
+                            QuestionText="Map", Language={"fr": {"QuestionText": "Map"}})
+    bank = import_qsf(data, graphics=rasters, include_archived_questions=True).archived_questions
+    assert bank.questions[0]["graphic_source"]["Language"] == {"fr": {"QuestionText": "Map"}}
+    data["SurveyElements"][-1]["Payload"]["Language"]["fr"]["QuestionText"] = "Carte"
+    assert not import_qsf(data, graphics=rasters, include_archived_questions=True).archived_questions.questions[0]["edsl_names"]
+
+
+@pytest.mark.parametrize("suffix", ["pdf", "docx"])
+def test_original_document_is_bound_only_to_its_own_bank(tmp_path, suffix):
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+    import zipfile
+
+    path = tmp_path / ("study." + suffix)
+    if suffix == "pdf":
+        path.write_bytes(b"%PDF-1.7\n%%EOF")
+    else:
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("[Content_Types].xml", "<Types/>")
+            z.writestr("word/document.xml", "<document/>")
+    original = FileStore(str(path), extracted_text="")
+    data = archived_caption(SubSelector="WOTXB", Files="F_example", FilesDescription="Study notes", QuestionText="&nbsp;")
+    report = import_qsf(data, graphics={"F_example": original}, include_archived_questions=True)
+    assert report.scenario_list is None
+    bank = report.archived_questions
+    doc = bank.questions[0]["library_document"]
+    assert doc == {"id": "F_example", "field": "qsf_file_F_example", "suffix": suffix}
+    assert bank.survey["caption"].question_text == "Study notes\n\n{{ scenario.qsf_file_F_example }}"
+    saved = ScenarioList.from_dict(json.loads(json.dumps(bank.scenario_list.to_dict())))
+    assert saved[0][doc["field"]].base64_string == original.base64_string
+    source = tmp_path / "source.qsf"
+    source.write_text(json.dumps(data))
+    cli = CliRunner().invoke(app, ["surveys", "import-qsf", str(source),
+        "--include-archived-questions", "--graphic", "F_example", str(path), "--output", str(tmp_path / "bank.ep")])
+    assert cli.exit_code == 0, cli.output
+    assert json.loads(cli.output)["data"]["archived_library_documents"] == {"QID3": doc}
+    for files in ({}, {"F_example": "https://example.org/file"}):
+        bad = import_qsf(data, graphics=files, include_archived_questions=True).archived_questions
+        assert not bad.questions[0]["edsl_names"] and not bad.scenario_list
+
+
+def test_live_document_requires_one_file_without_hidden_choices_or_captions(tmp_path):
+    path = tmp_path / "notes.pdf"
+    path.write_bytes(b"%PDF-1.7\n%%EOF")
+    files = {"F_notes": FileStore(str(path), extracted_text="")}
+    data = graphic_source("WOTXB")
+    q = data["SurveyElements"][0]["Payload"]
+    for key in ("Graphics", "GraphicsDescription", "GraphicVersion"):
+        del q[key]
+    q.update(Files="F_notes", FilesDescription="Study [notes]", QuestionText="&nbsp;")
+    report = import_qsf(data, graphics=files)
+    assert report.survey["feedback"].question_text == r"Study \[notes\]" + "\n\n{{ scenario.qsf_file_F_notes }}"
+    assert report.scenario_list[0]["qsf_file_F_notes"].base64_string == files["F_notes"].base64_string
+    for change in [
+        dict(Choices={"1": {"Display": "Answer"}}), dict(QuestionText_Unsafe=42),
+        dict(FilesDescription="{{ secret }}"), dict(QuestionText="Hidden"), dict(GraphicVersion="1"),
+    ]:
+        data["SurveyElements"][0]["Payload"] = dict(q, **change)
+        report = import_qsf(data, graphics=files)
+        assert not report.questions[-1]["edsl_names"] and report.scenario_list is None

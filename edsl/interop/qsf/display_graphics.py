@@ -43,6 +43,17 @@ def graphic_prompt(text, name, graphics, fields, used, *, container=".edsl-quest
     return display(text), nodes, rules, bool(references)
 
 
+def _with_links(body, nodes):
+    def links(parts):
+        for node in parts:
+            if isinstance(node, dict):
+                if node["tag"] == "a":
+                    yield node["href"]
+                yield from links(node.get("children", []))
+
+    return "\n".join([body, *(url for url in dict.fromkeys(links(nodes)) if url not in body)])
+
+
 def reading_passage(compiler, raw, name):
     """Preserve an optional, zero-choice passage with its static pictures and links."""
     from .questions import is_static_choice_message
@@ -65,14 +76,7 @@ def reading_passage(compiler, raw, name):
         raise ValueError("Empty passage")
     # Model interviews see plain text. Retain a labelled reference destination
     # even when the surrounding text only says e.g. “read this article”.
-    def links(parts):
-        for node in parts:
-            if isinstance(node, dict):
-                if node["tag"] == "a":
-                    yield node["href"]
-                yield from links(node.get("children", []))
-
-    body = "\n".join([body, *(url for url in dict.fromkeys(links(nodes)) if url not in body)])
+    body = _with_links(body, nodes)
     message = SurveyMessage(question_name=name, question_text=body)
     compiler.graphic_fields.update(fields)
     compiler.scenario_field_names.update(used)
@@ -109,6 +113,40 @@ def _numeric_caption(text, numbers):
     return caption
 
 
+def _document_message(raw, name, graphics, fields, used):
+    """Keep an attached library document as a file, never as an image URL."""
+    from .questions import _static_message_settings
+
+    key = raw["Files"]
+    label = raw.get("FilesDescription") or key
+    metadata = {k: v for k, v in raw.items() if k not in ("Files", "FilesDescription")}
+    if (
+        not isinstance(key, str) or not re.fullmatch(r"F_[A-Za-z0-9]+", key)
+        or not isinstance(label, str) or not label.strip()
+        or any(mark in label for mark in ("<", ">", "{", "}", "\n", "\r"))
+        or not _static_message_settings(metadata)
+        or raw.get("Choices") or raw.get("DisplayLogic")
+        or any(
+            not isinstance(value, str) or value.strip() not in ("", "&nbsp;", "Click to write the question text")
+            for value in (raw.get(k) or "" for k in ("QuestionText", "QuestionText_Safe", "QuestionText_Unsafe"))
+        )
+    ):
+        raise ValueError("Document display requires one static attachment")
+    file = graphics.get(key)
+    types = {
+        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "pdf": "application/pdf",
+    }
+    if (
+        not isinstance(file, FileStore) or not file.base64_string
+        or file.suffix not in types or file.mime_type != types[file.suffix]
+    ):
+        raise ValueError(f"Supply the original DOCX or PDF FileStore for {key}")
+    field = bind_graphic((key, ""), file, fields, used)
+    escaped = re.sub(r"([\\`*_{}\[\]()#+.!|~-])", r"\\\1", label)
+    return SurveyMessage(question_name=name, question_text=escaped + "\n\n{{ scenario." + field + " }}")
+
+
 def graphic_message(
     raw, name, graphics, fields, used, css, *, archived=False, prompts=None, graphic_captions=None, numbers=None,
 ):
@@ -124,6 +162,16 @@ def graphic_message(
         selector = "WTXB"
     template = archived and bool(graphic) and not raw.get("Choices")
     if (
+        selector == "WOTXB" and raw.get("Files") and not graphic
+        and "GraphicVersion" not in raw and not raw.get("GraphicsDescription")
+    ):
+        return _document_message(raw, name, graphics, fields, used)
+    languages = raw.get("Language")
+    identical = (
+        template and isinstance(languages, dict)
+        and all(copy == {"QuestionText": text} for copy in languages.values())
+    )
+    if (
         selector not in ("WTXB", "WOTXB")
         or not isinstance(config, dict)
         or not isinstance(visibility, dict)
@@ -134,7 +182,7 @@ def graphic_message(
             or type(config["NumColumns"]) is not int or config["NumColumns"] < 1
         ))
         or config.get("IncludeDescription") not in (None, "ON", "OFF")
-        or raw.get("Language")
+        or (languages and not identical)
         or raw.get("QuestionJS")
         or (raw.get("Files") and not (
             template and isinstance(raw["Files"], str)
@@ -143,6 +191,14 @@ def graphic_message(
         or any(visibility.values())
     ):
         raise ValueError("Graphic layout, file or visibility settings require review")
+    # A discarded graphic-only template can store its only picture in
+    # the editor fragment. Never expose that disabled box on a live page.
+    if (
+        archived and selector == "WOTXB" and not graphic and not raw.get("Files")
+        and not raw.get("DisplayLogic") and re.search(r"<img\b", text, re.I)
+        and not display(re.sub(r"<img\b[^>]*>", "", text, flags=re.I))
+    ):
+        selector = "WTXB"
     inline = selector == "WTXB" and bool(re.search(r"<img\b", text, re.I))
     if inline and (raw.get("Choices") or raw.get("ChoiceOrder")):
         raise ValueError("Unexpected choices for a graphic caption")
@@ -164,6 +220,27 @@ def graphic_message(
             prompts[name] = nodes
             css[name] = rules
         return SurveyMessage(question_name=name, question_text=caption)
+    # The editor can retain a different earlier revision alongside the
+    # archived caption. Validate each and keep the current text as the prompt.
+    if (
+        archived and selector == "WTXB" and not graphic and not inline and "GraphicVersion" not in raw
+        and not raw.get("DisplayLogic") and not raw.get("Choices")
+        and not raw.get("GraphicsDescription") and not raw.get("FilesDescription")
+        and display(text) and text.strip() != "Click to write the question text"
+    ):
+        from .questions import _static_message_settings
+
+        if not _static_message_settings(raw) or prompts is None:
+            raise ValueError("Unsupported archived graphic text settings")
+        for key in ("QuestionText_Safe", "QuestionText_Unsafe", "QuestionText"):
+            copy = raw.get(key)
+            if copy:
+                if not isinstance(copy, str):
+                    raise ValueError("Invalid graphic editor text")
+                nodes, rules = styled_prompt(copy, name, graphic=True)
+        prompts[name] = nodes
+        css[name] = rules
+        return SurveyMessage(question_name=name, question_text=display(text))
     # An unconfigured graphic-only element still occupies a survey position.
     # Qualtrics stores editor text even when the respondent text box is disabled.
     if (
@@ -202,9 +279,12 @@ def graphic_message(
         if caption is None:
             if prompts is None or graphic_captions is None:
                 raise ValueError("Graphic caption requires layout translation")
-            caption, nodes, rules, has_images = graphic_prompt(text, name, graphics, pending, reserved)
+            caption, nodes, rules, has_images = graphic_prompt(
+                text, name, graphics, pending, reserved, passage=bool(re.search(r"<a\b", text, re.I))
+            )
             if inline and not has_images:
                 raise ValueError("Missing inline graphic")
+            caption = _with_links(caption, nodes)
     parts = [caption] if caption else []
     if graphic:
         parts.append(_reference(bind_graphic(key, image, pending, reserved), alt))
@@ -223,7 +303,8 @@ def bind_graphic(key, image, fields, used):
     """Share the same scenario field for repeated instances of a raster."""
     graphic, _ = key
     if key not in fields:
-        base = f"qsf_graphic_{graphic}" + ("_" + key[1] if key[1] else "")
+        prefix = "qsf_file" if graphic.startswith("F_") else "qsf_graphic"
+        base = f"{prefix}_{graphic}" + ("_" + key[1] if key[1] else "")
         base = re.sub(r"\W", "_", base)
         field = base
         index = 2
