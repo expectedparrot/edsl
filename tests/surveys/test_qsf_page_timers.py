@@ -2302,6 +2302,17 @@ def test_missing_legacy_visibility_is_hidden_and_reported(selector, direction, s
     assert any("assumed hidden" in d.message for d in report.diagnostics)
 
 
+@pytest.mark.parametrize("selector,direction", [("I", "Incrementing"), ("D", "Decrementing")])
+def test_legacy_clock_ignores_only_paired_positive_input_dimensions(selector, direction):
+    data, _, raw = source()
+    config = {"CountDirection": direction, "Seconds": 60, "InputWidth": 680}
+    raw.update(Selector=selector, Configuration=config)
+    assert import_qsf(data).humanize_schema is None
+    config["InputHeight"] = 99
+    (timer,) = import_qsf(data).humanize_schema["survey"]["page_timers"]
+    assert timer["show_timer"] is False and timer["auto_advance_seconds"] is None
+
+
 @pytest.mark.parametrize("maximum", [0, 180])
 def test_deleted_zero_clock_needs_direction_on_restoration(maximum, tmp_path):
     import json
