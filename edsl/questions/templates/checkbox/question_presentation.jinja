@@ -4,6 +4,11 @@
 {{ option }}: {% for part in option_content[option] %}{% if part is string %}{{ part }}{% else %}{{ scenario[part["field"]] }}{% endif %}{% endfor %}
     {% endfor %}
 Answer with option keys.
+{% elif option_labels is defined and option_labels %}
+    {% for option in question_options %}
+{{ option }}: {{ option_labels[option] }}
+    {% endfor %}
+Answer with option keys.
 {% elif use_code %}
     {% for option in question_options %}
 {{ loop.index0 }}: {{option}}

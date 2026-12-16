@@ -2473,6 +2473,44 @@ pipe the name into its label. Include only fields with nonempty answers.
 Skip the grid when all are blank. Test two identical names and then clear
 one. The remaining row should keep its original key.
 
+To ask someone to choose or rank names they entered earlier, keep a
+separate answer key for each form field. Two people named Lee must remain
+independently selectable. Use a submitted page for the names. Set
+`option_labels` on `QuestionMultipleChoice`, `QuestionCheckBox` or
+`QuestionRank`, and set `use_code=False`. If the design has no fixed
+choice, add a skip rule for the follow-up when every input is empty.
+
+```python
+from edsl import QuestionFreeText, QuestionRank, Survey
+
+names = [QuestionFreeText(question_name=n, question_text="Enter a name.")
+         for n in ("first", "second")]
+rank = QuestionRank(
+    question_name="priority", question_text="Who should go first?",
+    question_options="{{ ['host'] + (['a'] if first.answer else []) + (['b'] if second.answer else []) }}",
+    option_labels={"host": "Host", "a": "{{ first.answer | verbatim }}",
+                   "b": "{{ second.answer | verbatim }}"},
+    use_code=False,
+)
+survey = Survey([*names, rank])
+survey.add_question_group("first", "second", "names")
+survey.add_question_group("priority", "priority", "order")
+inputs = {"first": {"answer": "Lee"}, "second": {"answer": "Lee"}}
+assert rank.render(inputs).question_options == ["host", "a", "b"]
+inputs["first"]["answer"] = ""
+assert rank.render(inputs).option_labels == {"host": "Host", "b": "Lee"}
+```
+
+On QSF import, inspect `data.form_choices` for the source field IDs.
+`EnteredChoicesTextEntry` filters out empty fields.
+`AllChoicesTextEntry` keeps all field positions, including blank labels.
+Check that assumption against the original before fielding. The importer
+places any additional fixed choices first, then follows the form's
+`ChoiceOrder`. For field 3, the answer key is `field_3` and the carried
+column ID is `x3`. An authored choice with ID 3 uses `choice_3`. In the
+archive, look up the follow-up QID in `carry_forward_blocks` to rehearse
+it together with its original form.
+
 On import, `EnteredChoicesTextEntry` can supply a single-answer Likert
 grid or dropdown from a submitted text form in the same fixed sequence.
 Inspect `data.entered_form_rows` for the source question and field IDs.

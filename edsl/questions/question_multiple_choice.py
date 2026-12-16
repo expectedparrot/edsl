@@ -660,23 +660,12 @@ class QuestionMultipleChoice(OptionContentMixin, QuestionBase):
                 raise QuestionValueError("option_content uses answer keys without enumeration or option_labels.")
             self._option_content = _checked_option_content(question_options, option_content)
         if option_labels is not None:
-            from .exceptions import QuestionValueError
+            from .option_content import checked_option_labels
 
-            if (
-                not isinstance(option_labels, dict)
-                or not isinstance(question_options, list)
-                or not all(isinstance(key, str) and key.strip() and "{" not in key
-                           and "}" not in key for key in question_options)
-                or set(option_labels) != set(question_options)
-                or not all(isinstance(v, str) for v in option_labels.values())
-                or self._enumeration != AnswerEnumeration.NONE
-                or option_sample_size is not None
-            ):
-                raise QuestionValueError(
-                    "option_labels requires a string label for each fixed string option "
-                    "without enumeration or option sampling."
-                )
-            self._option_labels = dict(option_labels)
+            self._option_labels = checked_option_labels(
+                question_options, option_labels,
+                incompatible=self._enumeration != AnswerEnumeration.NONE or option_sample_size is not None,
+            )
 
         self._include_comment = include_comment
         # use_code property is derived from _enumeration for backward compat

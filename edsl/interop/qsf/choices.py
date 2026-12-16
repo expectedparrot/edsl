@@ -1047,6 +1047,38 @@ def selection_identity(parent, source, target, kind):
 
 def selected_choice_source(raw):
     """A follow-up fed exclusively by a submitted selection."""
+    return _choice_group_source(raw, "SelectedChoices")
+
+
+def form_choice_source(raw):
+    """A radio, checkbox or ranking supplied by a submitted form."""
+    if not raw.get("DynamicChoices") or raw.get("QuestionType") not in ("RO", "MC"):
+        return None
+    if any(raw.get(k) for k in (
+        "RecodeValues", "VariableNaming", "ChoiceDataExportTags", "CarryForwardChoices", "DisplayLogic",
+    )):
+        return None
+    if raw.get("Choices") or raw.get("ChoiceOrder"):
+        from .questions import display
+
+        options = raw.get("Choices")
+        order = raw.get("ChoiceOrder")
+        if (
+            not isinstance(options, dict) or not isinstance(order, list) or not order
+            or len(order) != len(options) or set(map(str, order)) != set(options)
+            or any(
+                not isinstance(key, str) or not re.fullmatch(r"[0-9]+", key) or not isinstance(cell, dict)
+                or set(cell) != {"Display"} or not isinstance(cell["Display"], str)
+                or not display(cell["Display"]) or re.search(r"[{}]|<(?:img|script|iframe|video|object)\b", cell["Display"], re.I)
+                for key, cell in options.items()
+            )
+        ):
+            return None
+        raw = dict(raw, Choices=None, ChoiceOrder=None)
+    return _choice_group_source(raw, "(?:All|Entered)ChoicesTextEntry", form=True)
+
+
+def _choice_group_source(raw, group, *, form=False):
     rank = raw.get("QuestionType") == "RO" and raw.get("Selector") == "DND"
     dynamic = raw.get("DynamicChoices")
     if (
@@ -1086,11 +1118,11 @@ def selected_choice_source(raw):
         or settings.get("ForceResponse") not in (None, "OFF", "ON", "RequestResponse")
         or (settings.get("ForceResponse") in ("ON", "RequestResponse") and settings.get("Type") != "None")
         or settings.get("ForceResponseType") not in (None, "OFF", "ON", "RequestResponse")
-        or (rank and (
+        or (rank and not form and (
             settings.get("ForceResponse") != "ON"
             or settings.get("ForceResponseType") not in (None, "ON")
         ))
     ):
         return None
-    match = re.fullmatch(r"q://([^/{}]+)/ChoiceGroup/SelectedChoices", dynamic["Locator"])
+    match = re.fullmatch(r"q://([^/{}]+)/ChoiceGroup/" + group, dynamic["Locator"])
     return match[1] if match else None

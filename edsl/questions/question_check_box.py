@@ -735,6 +735,7 @@ class QuestionCheckBox(OptionContentMixin, QuestionBase):
         probabilistic_response: ProbabilisticResponse | dict | None = None,
         exclusive_options: Optional[list[str]] = None,
         option_content: dict[str, list[str | dict]] | None = None,
+        option_labels: dict[str, str] | None = None,
     ):
         """
         Initialize a new checkbox question.
@@ -748,6 +749,7 @@ class QuestionCheckBox(OptionContentMixin, QuestionBase):
             max_selections: Optional maximum number of options that can be selected.
             include_comment: Whether to allow comments with the answer.
             use_code: If True, use indices (0,1,2...) instead of option text values.
+            option_labels: Text to display for each answer key when use_code is False.
             question_presentation: Optional custom presentation template.
             answering_instructions: Optional additional instructions.
             permissive: If True, ignore selection count constraints during validation.
@@ -792,6 +794,13 @@ class QuestionCheckBox(OptionContentMixin, QuestionBase):
             if use_code:
                 raise QuestionValueError("option_content uses answer keys without enumeration.")
             self._option_content = _checked_option_content(question_options, option_content)
+        if option_labels is not None:
+            from .option_content import checked_option_labels
+
+            self._option_labels = checked_option_labels(
+                question_options, option_labels,
+                incompatible=use_code or option_content is not None,
+            )
         if exclusive_options is not None and (
             not isinstance(exclusive_options, list)
             or not all(isinstance(label, str) for label in exclusive_options)
@@ -987,6 +996,11 @@ class QuestionCheckBox(OptionContentMixin, QuestionBase):
         return f"{instruction}\n\n" + md.options(self, "☐")
 
     @property
+    def option_labels(self) -> dict[str, str] | None:
+        """Display text by stable answer key."""
+        return getattr(self, "_option_labels", None)
+
+    @property
     def question_html_content(self) -> str:
         """
         Generate HTML content for rendering the question in web interfaces.
@@ -1009,13 +1023,14 @@ class QuestionCheckBox(OptionContentMixin, QuestionBase):
         <p>{{ instructions }}</p>
         {% for option in question_options %} 
         <div>
-        <input type="checkbox" id="{{ option }}" name="{{ question_name }}" value="{{ option }}">
-        <label for="{{ option }}">{{ option }}</label>
+        <input type="checkbox" id="{{ option | e }}" name="{{ question_name | e }}" value="{{ option | e }}">
+        <label for="{{ option | e }}">{{ option_labels.get(option, option) | e }}</label>
         </div>
         {% endfor %}
         """
         ).render(
             instructions=instructions,
+            option_labels=self.option_labels or {},
             question_name=self.question_name,
             question_options=self.question_options,
         )

@@ -168,6 +168,8 @@ def import_qsf_command(
     With --include-archived-questions, inspect data.timer_restoration_guide
     for deleted or unplaced timers. They remain outside the live survey.
     Check data.spacers and data.archived_spacers for blank display steps.
+    Check data.form_choices for radios, checkboxes and rankings supplied
+    by earlier form fields. Use the stable field keys for answers.
     Check data.text_prefills for editable text starts. Attach the indicated
     scenario columns, then test both unchanged and corrected answers.
     Inspect data.youtube_videos and preview live players with representative
@@ -427,6 +429,10 @@ def import_qsf_command(
         diagnostic_count += len(report.archived_questions.diagnostics)
     review_required = bool(diagnostic_count)
     summary = {
+        "form_choices": [
+            {"qid": row["qid"], **row["form_choices"]}
+            for row in report.questions if row.get("form_choices")
+        ],
         "entered_form_rows": [
             {"qid": row["qid"], **row["entered_form_rows"]}
             for row in report.questions if row.get("entered_form_rows")
@@ -1214,6 +1220,7 @@ def import_qsf_command(
         "profile_checkboxes": summary["profile_checkboxes"],
         "matrix_column_keys": summary["matrix_column_keys"],
         "exclusive_matrix_options": summary["exclusive_matrix_options"],
+        "form_choices": summary["form_choices"],
         "entered_form_rows": summary["entered_form_rows"],
         "required_form_fields": summary["required_form_fields"],
         "carried_matrix_rows": summary["carried_matrix_rows"],

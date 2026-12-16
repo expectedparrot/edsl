@@ -447,6 +447,7 @@ class QuestionRank(QuestionBase):
         use_code: bool = True,
         include_comment: bool = True,
         choice_fields: Optional[dict] = None,
+        option_labels: Optional[dict[str, str]] = None,
     ):
         """
         Initialize a rank question.
@@ -461,6 +462,7 @@ class QuestionRank(QuestionBase):
             permissive: Whether to relax validation constraints
             use_code: Whether to use numeric indices (0,1,2) instead of option text
             choice_fields: Optional rules keyed by option label for text or numeric inputs
+            option_labels: Text to display for each stable key when use_code is False.
             include_comment: Whether to include a comment field
         """
         self.question_name = question_name
@@ -478,9 +480,19 @@ class QuestionRank(QuestionBase):
         self.permissive = permissive
         self.use_code = use_code
         self.include_comment = include_comment
+        if option_labels is not None:
+            from .option_content import checked_option_labels
+
+            self._option_labels = checked_option_labels(
+                question_options, option_labels, incompatible=use_code or bool(choice_fields)
+            )
         if choice_fields:
             from .rank_choice_fields import normalize_fields
             self._choice_fields = normalize_fields(question_options, choice_fields)
+
+    @property
+    def option_labels(self):
+        return getattr(self, "_option_labels", None)
 
     @property
     def choice_fields(self):
@@ -490,7 +502,7 @@ class QuestionRank(QuestionBase):
     @property
     def data(self):
         data = super().data
-        if self.choice_fields:
+        if self.choice_fields or self.option_labels:
             # Rank defaults to codes. The base serializer omits an explicit False.
             data["use_code"] = self.use_code
         return data
@@ -614,7 +626,10 @@ class QuestionRank(QuestionBase):
 
     def _markdown_answer(self, view):
         count = self.num_selections
-        choices = f"**Choices** — {md.option_list(self.question_options)}"
+        choices = (
+            md.options(self, "•") if self.option_labels
+            else f"**Choices** — {md.option_list(self.question_options)}"
+        )
         if count is None:
             return f"Rank all options in order of preference.\n\n{choices}"
         slots = md.lines(f"{md.ordinal(i)} choice ______" for i in range(1, count + 1))
@@ -636,7 +651,7 @@ class QuestionRank(QuestionBase):
             <p>{{ question_text }}</p>
             {% for option in question_options %}
             <div>
-                <label for="{{ option }}">{{ option }}</label>
+                <label for="{{ option | e }}">{{ option_labels.get(option, option) | e }}</label>
                 <input type="number" id="{{ option }}" name="{{ question_name }}[{{ option }}]" value="0" min="1" max="{{ question_options|length }}" oninput="updateRankings()">
             </div>
             {% endfor %}
@@ -668,6 +683,7 @@ class QuestionRank(QuestionBase):
         ).render(
             question_name=self.question_name,
             question_text=self.question_text,
+            option_labels=self.option_labels or {},
             question_options=self.question_options,
         )
         return question_html_content

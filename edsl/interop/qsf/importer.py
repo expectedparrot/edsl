@@ -48,7 +48,7 @@ from .group_rank import GroupRankColumns, group_rank_question
 from .picture_options import picture_options
 from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, independent_scales, numeric_rows
 from .matrix_entries import (
-    bind_entries, budget_entry_choices, carried_matrix_rows, entered_form_rows, grid_source, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
+    bind_entries, budget_entry_choices, carried_matrix_rows, entered_form_rows, form_choice_options, form_option_params, form_option_keys, grid_source, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
 from .display_graphics import attach_picture_form, bound_passage, fixed_graphic_text, editor_passage, graphic_message, graphic_prompt, picture_form, reading_passage
 from .treatment_prompts import formatted_message, label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
@@ -110,6 +110,7 @@ from .choices import (
     shuffles_budget,
     simple_choice_draw,
     selected_choice_source,
+    form_choice_source,
     selected_options, selection_identity,
     simple_order,
 )
@@ -1859,6 +1860,9 @@ class _Compiler:
         result = compiler.build(survey_class)
         if (
             result.humanize_schema is None
+            or (form_choice_source(self.raw[deleted.question_id]) and not any(
+                r["qid"] == deleted.question_id and r.get("form_choices") for r in result.questions
+            ))
             or (grid_source(self.raw[deleted.question_id]) and not any(
                 r["qid"] == deleted.question_id and (r.get("entered_form_rows") or r.get("carried_matrix_rows"))
                 for r in result.questions
@@ -1868,7 +1872,10 @@ class _Compiler:
                 not r["edsl_names"] or (
                     len(r["edsl_names"]) != 1 and not (
                         r["qid"] == source_id
-                        and result.questions[-1].get("entered_form_rows", {}).get("source_id") == source_id
+                        and any(
+                            result.questions[-1].get(kind, {}).get("source_id") == source_id
+                            for kind in ("entered_form_rows", "form_choices")
+                        )
                     )
                 )
                 for r in result.questions
@@ -2022,7 +2029,7 @@ class _Compiler:
             kind = raw.get("QuestionType")
             rating_source = None
             companions = {}
-            source = selected_choice_source(raw) or matrix_rank_source(raw) or grid_source(raw)
+            source = selected_choice_source(raw) or matrix_rank_source(raw) or grid_source(raw) or form_choice_source(raw)
             inactive = discarded.get(qid) or unused.get(qid)
             draft = (
                 editor_passage(raw) if qid in discarded and len(locations[qid]) == 1
@@ -10149,7 +10156,7 @@ class _Compiler:
                 repair = recover_form_reference(q, self, block, submitted_answers)
                 if repair:
                     q, recovered_form = repair
-            form_rows = None
+            form_rows = form_choices = None
             if (
                 ordered_page and row_block is None and not (subset or reactive or display_unknown or uncertain)
                 and self.question_placements[qid] == 1 and raw.get("DynamicChoices")
@@ -10157,9 +10164,14 @@ class _Compiler:
                 entered = entered_form_rows(self, q, raw, rows, fixed_guards, current_guard, text_answers)
                 if entered:
                     q, raw, row_conditions, empty, form_rows = entered
-                    parent = self.questions[form_rows["source_id"]]
+                elif binding := form_choice_options(
+                    self, q, raw, rows, fixed_guards, current_guard, text_answers
+                ):
+                    form_choices, empty = binding
+                if form := form_rows or form_choices:
+                    parent = self.questions[form["source_id"]]
                     if parent.validation and parent.validation.type in (None, "None") and not parent.validation.force_response:
-                        for field_name in form_rows["fields"].values():
+                        for field_name in form["fields"].values():
                             self.response_reminders.setdefault(field_name, False)
             matrix_carry = slider_conditions = None
             if (
@@ -10222,7 +10234,7 @@ class _Compiler:
                         key: answer for key, answer in self.earlier_answers.items()
                         if key in rows and key not in page_answers
                     } if fixed_within_block and not draw and "${gr://" in q.raw_text else None,
-                    pinned_choices=pins, subset=subset, carry=carry, row_sample=row_sample,
+                    pinned_choices=pins, subset=subset, carry=carry, row_sample=row_sample, form_choices=form_choices,
                     complement=complement, budget_inputs=budget_inputs and bool(entry_rows)
                 )
             )
@@ -10451,7 +10463,7 @@ class _Compiler:
                 if (
                     raw.get("QuestionType") == "MC" and len(items) == 1
                     and items[0].question_type in ("checkbox", "checkbox_with_other")
-                    and not subset and not carry and not pins
+                    and not subset and not carry and not form_choices and not pins
                 ):
                     fields.update(checkbox_sources(q, items[0], raw, fields))
                 if (
@@ -10636,6 +10648,7 @@ class _Compiler:
                     **({"selected_choice_source": carry} if carry and items else {}),
                     **({"carried_matrix_rows": matrix_carry} if matrix_carry and items else {}),
                     **({"entered_form_rows": form_rows} if form_rows and items else {}),
+                    **({"form_choices": form_choices} if form_choices and items else {}),
                     **({"recovered_form_reference": recovered_form} if recovered_form and items else {}),
                     **({"recovered_page_tests": recovered} if recovered and page_test else {}),
                     **({"row_text_questions": {cid: entry.question_name for cid, entry in companions.items()}}
@@ -11293,7 +11306,7 @@ class _Compiler:
             c.id: item.question_name for c, item in zip(question.choices, items, strict=True)
         }}
 
-    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None, row_sample=None, complement=None, budget_inputs=False, deleted_rating=None):
+    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None, row_sample=None, complement=None, budget_inputs=False, deleted_rating=None, form_choices=None):
         if (not archived and q.type == "matrix_single" and raw.get("Selector") == "Likert"
                 and not q.scale and not drawn_prompt and q.id not in self.loop_positions):
             messages = display_matrix(self, q, raw, flow_id)
@@ -11368,7 +11381,7 @@ class _Compiler:
         shuffle, sample_size = simple_choice_draw(q, raw)
         flip_options = choice_reversal(q, raw) if not carry else None
         budget_shuffle = raw.get("QuestionType") == "CS" and shuffles_budget(raw)
-        if carry:
+        if carry or form_choices:
             shuffle = simple_order(raw.get("Randomization"), "All")
         for key in (
             "SkipLogic",
@@ -11382,7 +11395,7 @@ class _Compiler:
             "Language",
             "ChoiceDisplayLogic",
         ):
-            if carry and key in ("DynamicChoices", "Randomization"):
+            if (carry or form_choices) and key in ("DynamicChoices", "Randomization"):
                 continue
             if key == "Randomization" and (
                 subset is not None
@@ -11953,6 +11966,16 @@ class _Compiler:
             elif reading:
                 items = [reading_passage(self, raw, name)]
                 notes.append("Optional choice-free passage preserves its pictures and links")
+            elif form_choices:
+                cls = {
+                    "single_choice": QuestionMultipleChoice,
+                    "multi_choice": QuestionCheckBox,
+                    "rank": QuestionRank,
+                }[q.type]
+                items = [cls(
+                    question_name=name, question_text=display(q.raw_text), use_code=False,
+                    **form_option_params(form_choices),
+                )]
             elif carry:
                 parent = next(item for item in self.items if item.question_name == carry)
                 scalar = parent.question_type in ("multiple_choice", "multiple_choice_with_other")
@@ -12144,7 +12167,7 @@ class _Compiler:
             else:
                 self.report(q.id, "AnswerRandomization", "matrix column order requires review")
         reminder = response_reminder(q.validation.raw) if q.validation else None
-        if (carry or bounds or pictures) and reminder is None and not (q.validation and q.validation.force_response):
+        if (carry or form_choices or bounds or pictures) and reminder is None and not (q.validation and q.validation.force_response):
             reminder = False
         if raw.get("QuestionType") == "SBS" and items and raw.get("AdditionalQuestions"):
             # One reminder for the entire table is faithful only when all
@@ -12318,6 +12341,8 @@ class _Compiler:
                 self.shuffled_questions.append(item.question_name)
             if carry and item.question_type == "checkbox":
                 self.checkboxes[name] = self.checkboxes[carry]
+            elif form_choices and item.question_type == "checkbox":
+                self.checkboxes[name] = CheckboxChoices(form_option_keys(form_choices))
             elif item.question_type in ("checkbox", "checkbox_with_other"):
                 choices = {
                     c.id: label for c, label in zip(q.choices, option_content or labels(q.choices))
@@ -12341,6 +12366,7 @@ class _Compiler:
                 ))
             if item.question_type == "rank":
                 self.rankings[name] = RankColumns(
+                    form_option_keys(form_choices) if form_choices else
                     {"x" + cid: label for cid, label in self.checkboxes[carry].choices.items()}
                     if carry else {c.id: label for c, label in zip(
                         q.choices, labels(q.choices) if row_conditions else item.question_options, strict=True

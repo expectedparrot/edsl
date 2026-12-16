@@ -121,21 +121,8 @@ def grid_source(raw):
     return match[1] if match else None
 
 
-def entered_form_rows(compiler, question, raw, rows, guards, guard, submitted):
-    """Use the submitted form field ID as the key, even for duplicate labels."""
-    source = grid_source(raw)
-    if (
-        not source or source not in rows or source not in guards or guards[source] != guard
-        or raw["DynamicChoices"]["Locator"] != f"q://{source}/ChoiceGroup/EnteredChoicesTextEntry"
-        or question.type != "matrix_single" or question.choices or not question.scale
-        or any(raw.get(k) for k in (
-            "Choices", "ChoiceOrder", "ChoiceDisplayLogic", "DynamicChoicesData", "Language",
-            "AnswerDisplayLogic", "DynamicAnswers", "DynamicAnswersData", "CarryForwardChoices",
-            "DisplayLogic", "InPageDisplayLogic", "SkipLogic", "DefaultChoices", "Randomization",
-            "ChoiceRandomization", "GradingData", "ChoiceGroups", "ChoiceDataExportTags",
-        ))
-    ):
-        return None
+def submitted_form_fields(compiler, source, rows, guard, submitted):
+    """Match each form ID to the plain text field submitted under this guard."""
     parent, items = rows[source]
     definition = compiler.raw[source]
     ids = [c.id for c in parent.choices]
@@ -153,7 +140,7 @@ def entered_form_rows(compiler, question, raw, rows, guards, guard, submitted):
         or any(not isinstance(c, dict) or c.get("DisplayLogic") for c in definition["Choices"].values())
     ):
         return None
-    choices, conditions, fields = [], {}, {}
+    fields = {}
     for choice, item in zip(parent.choices, items, strict=True):
         name = item.question_name
         if (
@@ -162,8 +149,88 @@ def entered_form_rows(compiler, question, raw, rows, guards, guard, submitted):
             or name not in compiler.text_entry_guards or compiler.text_entry_guards[name] != guard
         ):
             return None
-        row = "row_" + choice.id
         fields[choice.id] = name
+    return fields
+
+
+def form_choice_options(compiler, question, raw, rows, guards, guard, submitted):
+    """Use stable field IDs as answers, including when two entries are identical."""
+    from .choices import form_choice_source
+    from .skips import entry_presence
+
+    source = form_choice_source(raw)
+    if (
+        not source or question.type not in ("single_choice", "multi_choice", "rank") or question.scale
+        or [c.id for c in question.choices] != list(map(str, raw.get("ChoiceOrder") or []))
+        or compiler.question_placements[source] != 1
+    ):
+        return None
+    if source in rows:
+        if source not in guards or guards[source] != guard:
+            return None
+    else:
+        # The submitted field bindings are restricted to preceding blocks.
+        skipped, parent = compiler.flow_exposures.get(source, (None, None))
+        if not parent or skipped or guard or source not in compiler.earlier_answers:
+            return None
+        rows = {source: parent}
+    fields = submitted_form_fields(compiler, source, rows, guard, submitted)
+    if not fields:
+        return None
+    entered = raw["DynamicChoices"]["Locator"].endswith("/EnteredChoicesTextEntry")
+    empty = None
+    from .questions import display
+
+    fixed = {c.id: display(c.text) for c in question.choices}
+    if entered and not fixed:
+        empty = "not (" + " or ".join(entry_presence(n, "NotEmpty") for n in fields.values()) + ")"
+    return dict(source_id=source, fields=fields, entered_only=entered, fixed=fixed), empty
+
+
+def form_option_keys(binding):
+    return {
+        **{cid: "choice_" + cid for cid in binding["fixed"]},
+        **{"x" + cid: "field_" + cid for cid in binding["fields"]},
+    }
+
+
+def form_option_params(binding):
+    from .piping import text_answer_expression
+
+    labels = {"choice_" + cid: text for cid, text in binding["fixed"].items()}
+    terms = [repr(list(labels))] if labels else []
+    for cid, name in binding["fields"].items():
+        key = "field_" + cid
+        value = text_answer_expression(name)
+        labels[key] = "{{ " + value + " | verbatim }}"
+        terms.append(f"(['{key}'] if {value} | length > 0 else [])")
+    keys = "{{ " + " + ".join(terms) + " }}" if binding["entered_only"] else list(labels)
+    return dict(question_options=keys, option_labels=labels)
+
+
+def entered_form_rows(compiler, question, raw, rows, guards, guard, submitted):
+    """Use the submitted form field ID as the key, even for duplicate labels."""
+    source = grid_source(raw)
+    if (
+        not source or source not in rows or source not in guards or guards[source] != guard
+        or raw["DynamicChoices"]["Locator"] != f"q://{source}/ChoiceGroup/EnteredChoicesTextEntry"
+        or question.type != "matrix_single" or question.choices or not question.scale
+        or any(raw.get(k) for k in (
+            "Choices", "ChoiceOrder", "ChoiceDisplayLogic", "DynamicChoicesData", "Language",
+            "AnswerDisplayLogic", "DynamicAnswers", "DynamicAnswersData", "CarryForwardChoices",
+            "DisplayLogic", "InPageDisplayLogic", "SkipLogic", "DefaultChoices", "Randomization",
+            "ChoiceRandomization", "GradingData", "ChoiceGroups", "ChoiceDataExportTags",
+        ))
+    ):
+        return None
+    fields = submitted_form_fields(compiler, source, rows, guard, submitted)
+    if not fields:
+        return None
+    choices, conditions = [], {}
+    ids = list(fields)
+    for choice in rows[source][0].choices:
+        name = fields[choice.id]
+        row = "row_" + choice.id
         choices.append(replace(
             choice, text="${q://" + source + "/ChoiceTextEntryValue/" + choice.id + "}",
             recode=None, export_tag=None,

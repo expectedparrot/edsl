@@ -503,6 +503,18 @@ class QuestionBaseGenMixin:
             except Exception:
                 pass
 
+        if self.question_type in ("multiple_choice", "checkbox", "rank") and rendered_dict.get("option_labels"):
+            # A piped list can select a subset of the authored keys. A
+            # respondent must never receive labels belonging to hidden keys.
+            keys = rendered_dict["question_options"]
+            if isinstance(keys, list):
+                labels = rendered_dict["option_labels"]
+                if any(not isinstance(key, str) or key not in labels for key in keys):
+                    from .exceptions import QuestionValueError
+
+                    raise QuestionValueError("A displayed option is missing its label.")
+                rendered_dict["option_labels"] = {key: labels[key] for key in keys}
+
         if self.question_type == "checkbox_matrix" and rendered_dict.get("column_labels"):
             from .question_checkbox_matrix import resolve_column_bank
 

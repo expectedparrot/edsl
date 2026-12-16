@@ -1,6 +1,25 @@
 """Static answer labels containing literal text and scenario pictures."""
 
 
+def checked_option_labels(options, labels, *, incompatible):
+    """Fixed keys need exact coverage. A template selects from a named bank."""
+    from .exceptions import QuestionValueError
+
+    if (
+        incompatible or not isinstance(labels, dict) or not labels
+        or not all(isinstance(k, str) and k.strip() and "{" not in k and "}" not in k for k in labels)
+        or not all(isinstance(v, str) for v in labels.values())
+        or not (isinstance(options, str) or (
+            isinstance(options, list) and all(isinstance(k, str) for k in options)
+            and set(options) == set(labels)
+        ))
+    ):
+        raise QuestionValueError(
+            "option_labels requires one string label per key without enumeration, pictures or sampling."
+        )
+    return dict(labels)
+
+
 def _checked_option_content(options, content):
     """Each static answer key owns a sequence of literal text and scenario pictures."""
     from copy import deepcopy
