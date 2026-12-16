@@ -40,7 +40,7 @@ tenacity = "^8.2.3"
 psutil = "^6.1.0"
 
 [tool.poetry.extras]
-paper = ["reportlab"]
+paper = ["reportlab", "pypdf2"]
 hf = [ "datasets", "huggingface-hub", "pyarrow",]
 inference = [ "openai", "groq", "boto3", "anthropic", "azure-ai-inference", "google-genai", "mistralai", "sqlalchemy",]
 file-formats = [ "python-docx", "openpyxl", "pypdf2", "python-pptx", "pandas",]

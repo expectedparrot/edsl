@@ -384,8 +384,26 @@ class SurveyAssistantSchema(HumanizeSchemaBase):
     question_overrides: Dict[str, AssistantQuestionOverride] = {}
 
 
+class PaperSurveySettings(HumanizeSchemaBase):
+    """Defaults for future paper forms. Registration remains an explicit action."""
+
+    enabled: bool = Field(default=True, strict=True)
+    phone_upload: bool = Field(default=False, strict=True)
+    transcribe_handwriting: bool = Field(default=False, strict=True)
+    page_size: Literal["letter", "a4"] = "letter"
+    modes: dict[str, Literal["auto", "paper", "online"]] = Field(default_factory=dict)
+    allow_online_first: bool = Field(default=False, strict=True)
+    packets: int = Field(default=0, ge=0, le=100, strict=True)
+
+
+class PaperWritingSettings(HumanizeSchemaBase):
+    writing_lines: int = Field(default=3, ge=1, le=20, strict=True)
+
+
 class SurveyHumanizeSchema(HumanizeSchemaBase):
     """Humanize options for the survey (e.g. custom styling)."""
+
+    paper: Optional[PaperSurveySettings] = None
 
     custom_css: Optional[str] = None
     # Require an Expected Parrot account for browser respondents.
@@ -513,6 +531,8 @@ class QuestionJavaScript(HumanizeSchemaBase):
 
 class FreeTextHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the free text question type."""
+
+    paper: Optional[PaperWritingSettings] = None
 
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
@@ -1816,6 +1836,13 @@ def validate_humanize_schema(
         raise HumanizeSchemaValidationError(str(e)) from e
 
     questions: Dict[str, QuestionType] = survey.question_names_to_questions()
+    if validated_schema.survey and validated_schema.survey.paper:
+        from ..surveys.paper import paper_split
+
+        try:
+            paper_split(survey, humanize_schema)
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(str(exc)) from exc
     assistant = validated_schema.survey.assistant if validated_schema.survey else None
     if warnings is not None and assistant and assistant.question_overrides:
         from difflib import get_close_matches

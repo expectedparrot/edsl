@@ -1,0 +1,111 @@
+"""Mark copies of EDSL-generated PDFs locally. No network calls or answer keys."""
+
+import base64
+import io
+import json
+from copy import copy
+from pathlib import Path
+
+
+def _mark(canvas, field, answer):
+    from reportlab.lib.utils import simpleSplit
+
+    if answer is None:
+        return
+    name = field["name"]
+    canvas.setFillColor("#123968")
+    if field.get("box"):
+        if not isinstance(answer, str):
+            raise ValueError(f"{name} expects text.")
+        left, top, right, bottom = field["box"]
+        lines = simpleSplit(answer, "Times-Italic", 13, right - left - 10)
+        if len(lines) > round((bottom - top) / 21):
+            raise ValueError(
+                f"Text exceeds the space for {name}. Use more writing lines."
+            )
+        canvas.setFont("Times-Italic", 13)
+        for n, line in enumerate(lines):
+            if canvas.stringWidth(line, "Times-Italic", 13) > right - left - 10:
+                raise ValueError(f"Text exceeds the width of {name}.")
+            canvas.drawString(left + 5, 792 - top - 13 - n * 21, line)
+        return
+    # Arrays also allow an intentional double mark on a single-choice item.
+    choices = answer if isinstance(answer, list) else [answer]
+    for choice in choices:
+        matches = [
+            i
+            for i, option in enumerate(field["options"])
+            if type(choice) is type(option) and choice == option
+        ]
+        if len(matches) != 1:
+            raise ValueError(
+                f"Unknown or ambiguous option {choice!r} for {name}. Expected {field['options']}."
+            )
+        x, y = field["bubbles"][matches[0]]
+        canvas.circle(x, 792 - y, 5.4, stroke=0, fill=1)
+
+
+def fill_pdf(source, answers, destination):
+    """Overlay a named answer dictionary or one dictionary per printed packet."""
+    try:
+        from PyPDF2 import PdfReader, PdfWriter
+        from reportlab.pdfgen.canvas import Canvas
+    except ImportError as exc:
+        raise ImportError("Install edsl[paper] to fill PDFs.") from exc
+    if Path(source).resolve() == Path(destination).resolve():
+        raise ValueError("Save filled sheets to a different path.")
+    reader = PdfReader(io.BytesIO(Path(source).read_bytes()))
+    metadata = (reader.metadata or {}).get("/Keywords", "")
+    prefix = "EDSL-PAPER-1:"
+    if not metadata.startswith(prefix):
+        raise ValueError(
+            "Use an original EDSL paper PDF with embedded layout. Re-export older forms."
+        )
+    manifest = json.loads(base64.b64decode(metadata[len(prefix) :], validate=True))
+    count = manifest["pages"]
+    fields = manifest["fields"]
+    responses = answers if isinstance(answers, list) else [answers]
+    if not responses or not all(isinstance(row, dict) for row in responses):
+        raise ValueError("Supply a JSON answer object or an array of answer objects.")
+    packets = manifest["packets"]
+    if packets and len(responses) > packets:
+        raise ValueError(f"This PDF contains only {packets} numbered packet(s).")
+    if len(reader.pages) != count * (packets or 1) or count < 1:
+        raise ValueError("PDF page count does not match its original layout.")
+    if len(responses) * count > 500:
+        raise ValueError("Fill up to 500 sheets at a time.")
+    writer = PdfWriter()
+    for n, row in enumerate(responses):
+        unknown = set(row) - {f["name"] for f in fields}
+        if unknown:
+            raise ValueError(
+                f"Unknown questions in answer set {n+1}: {sorted(unknown)}"
+            )
+        for i in range(count):
+            original = reader.pages[(n * count if packets else 0) + i]
+            # Clone per copy so earlier answers cannot bleed into a later one.
+            writer.reset_translation(reader)
+            page = copy(original)
+            page.pop("/Annots", None)
+            width, height = float(page.mediabox.width), float(page.mediabox.height)
+            buf = io.BytesIO()
+            overlay = Canvas(buf, pagesize=(width, height))
+            scale = min(width / 612, height / 792)
+            overlay.translate((width - 612 * scale) / 2, (height - 792 * scale) / 2)
+            overlay.scale(scale, scale)
+            overlay.setFont("Helvetica-Bold", 9)
+            overlay.setFillColor("#8C361A")
+            overlay.drawString(324, 752, "TEST COPY")
+            for field in fields:
+                if field["page"] == i + 1:
+                    _mark(overlay, field, row.get(field["name"]))
+            overlay.save()
+            layer = PdfReader(io.BytesIO(buf.getvalue())).pages[0]
+            page.merge_page(layer)
+            # Clone after merging so PyPDF2 writes an indirect content stream.
+            writer.add_page(page)
+    with Path(destination).open("wb") as stream:
+        writer.write(stream)
+    return dict(
+        responses=len(responses), sheets=len(writer.pages), registered=manifest["live"]
+    )

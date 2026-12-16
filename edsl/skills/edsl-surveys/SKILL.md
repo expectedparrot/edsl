@@ -31,3 +31,5 @@ To draw a random subset per interview, keep the multiple-choice option list or t
 - [Survey API reference](references/survey-reference.md) gives Python constructors and examples.
 
 Web layout and respondent links use `edsl:edsl-human-survey`. Model execution uses `edsl:edsl-run`.
+
+For a printable exam or questionnaire, run `ep surveys export-pdf survey.ep --fillable -o proof.pdf`. Simulate a respondent with `ep surveys fill-pdf proof.pdf --answers answers.json -o marked.pdf`, using a JSON object keyed by printed question names. See the edsl-human-survey skill for registered forms, online interviews and scan review.

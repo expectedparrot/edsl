@@ -4954,7 +4954,12 @@ class Survey(Base):
 
     # NEW PREFERRED METHOD NAMES
     def to_pdf(
-        self, filename: Optional[str] = None, *, title: str = "Survey"
+        self,
+        filename: Optional[str] = None,
+        *,
+        title: str = "Survey",
+        humanize_schema: Optional[dict] = None,
+        fillable: bool = False,
     ) -> FileStore:
         """Print a local proof with best-effort routing hints (requires edsl[paper]).
 
@@ -4964,7 +4969,9 @@ class Survey(Base):
 
         from .paper import pdf_file, render_paper
 
-        data, layout = render_paper(self, title)
+        data, layout = render_paper(
+            self, title, humanize_schema=humanize_schema, fillable=fillable
+        )
         for warning in layout["warnings"]:
             warnings.warn(warning, UserWarning, stacklevel=2)
         return pdf_file(data, filename)

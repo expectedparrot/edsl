@@ -3,6 +3,7 @@
 import ast
 import base64
 import io
+import json
 import re
 import secrets
 from pathlib import Path
@@ -29,7 +30,41 @@ def pdf_file(data, filename):
     )
 
 
-def directions(survey):
+def paper_split(survey, schema):
+    """Keep the paper section a prefix so resuming follows the original survey."""
+    settings = ((schema or {}).get("survey") or {}).get("paper") or {}
+    modes = settings.get("modes", {})
+    unknown = set(modes) - set(survey.question_names)
+    if unknown:
+        raise ValueError(f"Unknown paper question names: {sorted(unknown)}")
+    online = []
+    for q in survey.questions:
+        name = q.question_name
+        mode = modes.get(name, "auto")
+        printable = q.question_type == "free_text" or (
+            q.question_type in CHOICES
+            and isinstance(getattr(q, "question_options", None), (list, tuple))
+        )
+        if mode == "paper" and (not printable or online):
+            raise ValueError(
+                f"{name} cannot be printed. Place printable questions before the online section."
+            )
+        if online or mode == "online" or not printable:
+            online.append(name)
+    if online and settings.get("allow_online_first"):
+        if survey.rule_collection.non_default_rules or any(
+            "{{" in str(q.to_dict())
+            or "{%" in str(q.to_dict())
+            or q.question_type == "interview"
+            for q in survey.questions
+        ):
+            raise ValueError(
+                "Online-first requires independent questions. Wait for the paper scan for routing, piping or interviews."
+            )
+    return online
+
+
+def directions(survey, online=()):
     """Translate only comparisons we can state faithfully. Never evaluate user code."""
     names = list(survey.question_names)
     hints = [[] for _ in names]
@@ -39,12 +74,16 @@ def directions(survey):
     )
     for rule in rules:
         i = rule.current_q
+        if names[i] in online:
+            continue
         stop = rule.next_q == EndOfSurvey or rule.next_q == len(names)
         action = (
             "stop here and return the form"
             if stop
             else f"go to question {rule.next_q + 1}"
         )
+        if not stop and names[rule.next_q] in online:
+            action = "finish this sheet and continue online"
         expr = re.sub(r"{{\s*(\w+)\.answer\s*}}", r"\1", rule.expression)
         try:
             node = ast.parse(expr, mode="eval").body
@@ -88,6 +127,8 @@ def render_paper(
     phone_upload=False,
     packets=0,
     transcription_notice=None,
+    humanize_schema=None,
+    fillable=False,
 ):
     """Generate a proof, reusable single sheet, or a series of uniquely coded packets.
 
@@ -97,7 +138,39 @@ def render_paper(
     """
     if not 0 <= packets <= 100:
         raise ValueError("Choose up to 100 packets.")
-    pdf, layout = _render(survey, title, code, phone_upload, transcription_notice)
+    if code and fillable:
+        raise ValueError("Interactive fields are for local proofs only.")
+    schema = humanize_schema or {}
+    if schema:
+        from ..coop.coop_humanize_schema import (
+            HumanizeSchemaValidationError,
+            validate_humanize_schema,
+        )
+
+        try:
+            validate_humanize_schema(survey, schema)
+        except HumanizeSchemaValidationError as exc:
+            raise ValueError(str(exc)) from exc
+    online = paper_split(survey, schema)
+    if online and len(online) == len(survey.questions):
+        if code:
+            raise ValueError(
+                "No printable questions. Use the online link alone (preview only)."
+            )
+        online = []
+    if online and code:
+        packets = packets or 1
+    args = (
+        survey,
+        title,
+        code,
+        phone_upload,
+        transcription_notice,
+        schema,
+        fillable,
+        online,
+    )
+    pdf, layout = _render(*args)
     count = layout["page_count"]
     if not code or (count == 1 and not packets):
         return pdf, layout
@@ -107,13 +180,20 @@ def render_paper(
             "Use at most 50 pages per packet and 500 printed pages per run."
         )
     tokens = [secrets.token_urlsafe(12) for _ in range(packets)]
-    return _render(
-        survey, title, code, phone_upload, transcription_notice, tokens, count
-    )
+    return _render(*args, tokens, count)
 
 
 def _render(
-    survey, title, code, phone_upload, transcription_notice, tokens=None, count=None
+    survey,
+    title,
+    code,
+    phone_upload,
+    transcription_notice,
+    schema,
+    fillable,
+    online,
+    tokens=None,
+    count=None,
 ):
     """Return PDF bytes and a JSON layout. Only Coopr supplies a live form code."""
     try:
@@ -127,12 +207,30 @@ def _render(
 
     if code and not survey.questions:
         raise ValueError("Add a question before collecting responses.")
-    hints, warnings = directions(survey)
+    hints, warnings = directions(survey, online)
+    if online:
+        warnings.append(
+            "Print one packet per person. Continue online from "
+            + online[0]
+            + " through the end."
+        )
     out = io.BytesIO()
-    pdf = Canvas(out, pagesize=(612, 792))
+    from reportlab.lib.pagesizes import A4, letter
+
+    paper = (schema.get("survey") or {}).get("paper") or {}
+    size = paper.get("page_size", "letter")
+    dimensions = A4 if size == "a4" else letter
+    pdf = Canvas(out, pagesize=dimensions)
     pdf.setTitle(title)
     ink, accent = "#162A38", "#006B63"
-    layout = dict(version=1, markers=CENTERS, fields=[], warnings=warnings)
+    layout = dict(
+        page_size=size, version=1, markers=CENTERS, fields=[], warnings=warnings
+    )
+    scale = min(dimensions[0] / 612, dimensions[1] / 792)
+    if online:
+        layout.update(
+            online=online, allow_online_first=paper.get("allow_online_first", False)
+        )
     if tokens:
         layout.update(version=2, packet_tokens=tokens)
     page = 0
@@ -147,6 +245,11 @@ def _render(
         if page or packet_index:
             pdf.showPage()
         page += 1
+        # Keep scanner coordinates in a fixed space for both paper sizes.
+        pdf.translate(
+            (dimensions[0] - 612 * scale) / 2, (dimensions[1] - 792 * scale) / 2
+        )
+        pdf.scale(scale, scale)
         label(
             57,
             40,
@@ -195,11 +298,40 @@ def _render(
             label(
                 470,
                 114,
-                "Scan to upload" if phone_upload else "Form identifier",
+                (
+                    "Continue online"
+                    if online
+                    else "Scan to upload" if phone_upload else "Form identifier"
+                ),
                 9,
                 "Helvetica-Bold",
                 accent,
             )
+        if online:
+            action = (
+                "Upload your sheets, then continue online."
+                if phone_upload
+                else "Return your sheets to the organizer for scanning."
+            )
+            if layout["allow_online_first"]:
+                action = (
+                    "Answer online now. You can return these sheets for scanning later."
+                )
+            detail = "Scan the code for the online section. Keep this packet private."
+            if not phone_upload and not layout["allow_online_first"]:
+                detail = "Save the link now. Continue online after the organizer scans this packet."
+            if not code:
+                action = (
+                    "The last question will be answered online."
+                    if len(online) == 1
+                    else f"The last {len(online)} questions will be answered online."
+                )
+                detail = (
+                    "The registered version includes a private QR code for each person."
+                )
+            label(57, y + 19, action, 10, "Helvetica-Bold", accent)
+            label(57, y + 34, detail, 10)
+            y += 40
         if transcription_notice:
             label(57, 750, transcription_notice, 8, "Helvetica-Bold", accent)
         label(
@@ -248,6 +380,8 @@ def _render(
         previous_instructions = set()
         for i, q in enumerate(survey.questions):
             name, kind = q.question_name, q.question_type
+            if name in online:
+                break
             options = getattr(q, "question_options", None)
             choices = kind in CHOICES and isinstance(options, (list, tuple))
             if choices and kind != "linear_scale":
@@ -301,7 +435,9 @@ def _render(
                         for k, line in enumerate(lines)
                     )
             else:
-                rows.extend([("write", "")] * 3)
+                setting = (schema.get("questions") or {}).get(name) or {}
+                lines = (setting.get("paper") or {}).get("writing_lines", 3)
+                rows.extend([("write", "")] * lines)
             for before, hint in hints[i]:
                 if not before:
                     add(hint, "hint")
@@ -321,7 +457,7 @@ def _render(
             label(57, y, f"{i+1:02}", 11, "Helvetica-Bold", accent)
             for style, line in rows:
                 if y > 735:
-                    if code:
+                    if code or fillable:
                         raise ValueError(
                             f"Question {name} must fit on one page. Shorten it before printing."
                         )
@@ -331,6 +467,24 @@ def _render(
                     field["bubbles"].append((99, y - 4))
                     pdf.setStrokeColor(ink)
                     pdf.circle(99, 796 - y, 6, fill=0)
+                    if fillable:
+                        widget = dict(
+                            x=93,
+                            y=790 - y,
+                            size=12 * scale,
+                            relative=True,
+                            borderWidth=1,
+                            buttonStyle="circle",
+                            shape="circle",
+                            fieldFlags="",
+                        )
+                        if kind == "checkbox":
+                            pdf.acroForm.checkbox(name=f"{name}.{style}", **widget)
+                        else:
+                            widget["fieldFlags"] = "radio"
+                            pdf.acroForm.radio(
+                                name=name, value=str(options[style]), **widget
+                            )
                     label(115, y, line)
                 elif style == "write":
                     field.setdefault("box", [88, y - 14, 553, y + 5])[3] = y + 5
@@ -343,10 +497,37 @@ def _render(
                 else:
                     label(115, y, line)
                 y += 21
+            if fillable and "box" in field:
+                left, top, right, bottom = field["box"]
+                pdf.acroForm.textfield(
+                    name=name,
+                    x=left,
+                    y=792 - bottom,
+                    width=(right - left) * scale,
+                    height=(bottom - top) * scale,
+                    relative=True,
+                    fieldFlags="multiline",
+                    borderWidth=0,
+                    fontSize=12,
+                )
             y += 5
         if not packet_index:
             layout.update(fields=fields, page_count=page)
         if count and (page != count or fields != layout["fields"]):
             raise ValueError("The packet layout changed while printing.")
+    # Include coordinates for the local test filler, never a key or response.
+    manifest = dict(
+        fields=fields,
+        pages=page,
+        packets=len(tokens or []),
+        live=bool(code),
+        fillable=fillable,
+    )
+    pdf.setKeywords(
+        "EDSL-PAPER-1:"
+        + base64.b64encode(
+            json.dumps(manifest, separators=(",", ":")).encode()
+        ).decode()
+    )
     pdf.save()
     return out.getvalue(), layout

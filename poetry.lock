@@ -4588,7 +4588,7 @@ description = "A pure-python PDF library capable of splitting, merging, cropping
 optional = true
 python-versions = ">=3.6"
 groups = ["main"]
-markers = "extra == \"file-formats\" or extra == \"full\""
+markers = "extra == \"paper\" or extra == \"file-formats\" or extra == \"full\""
 files = [
     {file = "PyPDF2-3.0.1.tar.gz", hash = "sha256:a74408f69ba6271f71b9352ef4ed03dc53a31aa404d29b5d31f53bfecfee1440"},
     {file = "pypdf2-3.0.1-py3-none-any.whl", hash = "sha256:d16e4205cfee272fbdc0568b68d82be796540b1537508cef59388f839c191928"},
@@ -6943,7 +6943,7 @@ gcp = ["google-cloud-storage"]
 hf = ["datasets", "huggingface-hub", "pyarrow"]
 inference = ["anthropic", "azure-ai-inference", "boto3", "google-genai", "groq", "mistralai", "openai", "sqlalchemy"]
 notebook = ["nbclient", "nbformat", "psutil"]
-paper = ["reportlab"]
+paper = ["pypdf2", "reportlab"]
 runner = ["redis", "sqlalchemy"]
 runner-gcp = ["google-cloud-storage"]
 screenshots = ["playwright"]
@@ -6953,4 +6953,4 @@ viz = ["altair", "nbclient", "nbformat", "pydot", "termplotlib"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10,<3.14"
-content-hash = "e431f472e3167f4964377bcc26359aca2346552dcda7226239c35cd33d80ecaa"
+content-hash = "88b4ba39473e9758d841616e65520ef9159bc673fefeae400b43a8f7e9ece0db"

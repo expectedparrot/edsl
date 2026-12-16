@@ -21,3 +21,5 @@ For page assignments, run `ep humanize schema validate --survey survey.ep --sche
 Pipe earlier answers into browser wording or interview guides with `{{ rating.answer }}`. Check conditional copy with `ep surveys check-wording survey.ep --schema web.json --cases approved.json --output wording-check.csv`. Each case supplies a name, answers and expected wording. For multilingual interviews validate the rendered guide and test the route for each language.
 
 [Schema](references/humanize-schema.md) · [Grouped pages and messages](references/grouped-pages-and-messages.md) · [Background questions](references/background-questions.md) · [Interview questions](references/question-interview.md) · [Interview languages](references/interview-languages.md) · [Partial responses](references/in-progress-responses.md) · [Live edits](references/editing-live-surveys.md)
+
+For printed surveys, exams, simulated scans and a QR handoff to an online interview, see [Paper collection](references/paper-surveys.md). Start with a local proof. Use one registered packet per respondent for an online continuation.

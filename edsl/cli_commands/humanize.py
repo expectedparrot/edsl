@@ -217,6 +217,9 @@ def _check_expected_pages(layout, page_count, page_specs):
 
 def register(humanize: click.Group) -> None:
     from .humanize_contacts import check_contacts
+    from .paper import paper
+
+    humanize.add_command(paper)
 
     humanize.add_command(check_contacts)
 
@@ -909,7 +912,23 @@ def register(humanize: click.Group) -> None:
     @click.option("--logo-position", "logo_position", default=None, type=click.Choice(["left", "center", "right"]), help="Where the logo sits in the banner. Omit to use the default.")
     @click.option("--back-button", is_flag=True, default=False, help="Enable Back navigation for respondents.")
     @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question name where Back to earlier questions becomes unavailable. Later questions can still return here.")
+    @click.option("--paper/--no-paper", default=None, help="Allow or disable paper collection.")
+    @click.option("--phone-upload/--no-phone-upload", default=None, help="Use a phone upload QR by default.")
+    @click.option("--transcribe-handwriting/--no-transcribe-handwriting", default=None, help="Send detected write-ins to OpenAI for reviewed drafts.")
+    @click.option("--page-size", type=click.Choice(["letter", "a4"]), help="Printed page size.")
+    @click.option("--packets", type=click.IntRange(0, 100), help="Default number of unique paper packets.")
+    @click.option("--paper-mode", multiple=True, metavar="QUESTION=MODE", help="Choose auto, paper or online for a question. Repeatable.")
+    @click.option("--allow-online-first/--wait-for-paper", default=None, help="Allow independent online answers before a staff scan.")
+    @click.option("--writing-lines", multiple=True, metavar="QUESTION=N", help="Set 1 to 20 lines for a free-text question. Repeatable.")
     def humanize_schema_create(
+        paper,
+        phone_upload,
+        transcribe_handwriting,
+        page_size,
+        packets,
+        writing_lines,
+        paper_mode,
+        allow_online_first,
         survey_path,
         base_path,
         output_path,
@@ -1004,6 +1023,41 @@ def register(humanize: click.Group) -> None:
             )
             if presentation is not None:
                 _schema_section(schema, "survey")["presentation"] = presentation
+            settings = dict(
+                enabled=paper,
+                phone_upload=phone_upload,
+                packets=packets,
+                transcribe_handwriting=transcribe_handwriting,
+                page_size=page_size,
+            )
+            for key, value in settings.items():
+                if value is not None:
+                    _schema_section(schema, "survey", "paper")[key] = value
+            if allow_online_first is not None:
+                _schema_section(schema, "survey", "paper")[
+                    "allow_online_first"
+                ] = allow_online_first
+            for spec in paper_mode:
+                name, sep, mode = spec.partition("=")
+                if not name or not sep or mode not in ("paper", "online", "auto"):
+                    raise ValueError(
+                        "--paper-mode expects QUESTION=paper, online or auto."
+                    )
+                _schema_section(schema, "survey", "paper", "modes")[name] = mode
+            for spec in writing_lines:
+                name, sep, lines = spec.partition("=")
+                if (
+                    not sep
+                    or not name
+                    or not lines.isdecimal()
+                    or not 1 <= int(lines) <= 20
+                ):
+                    raise ValueError(
+                        "--writing-lines expects QUESTION=N with N between 1 and 20."
+                    )
+                _schema_section(schema, "questions", name, "paper")["writing_lines"] = (
+                    int(lines)
+                )
             warnings = []
             _validate_humanize_schema(survey, schema, survey_path, warnings=warnings)
             data = {"schema": schema, "valid": True}

@@ -6192,9 +6192,9 @@ class Coop(CoopFunctionsMixin):
         human_survey_uuid: str,
         filename: Optional[str] = None,
         *,
-        phone_upload: bool = False,
-        packets: int = 0,
-        transcribe_handwriting: bool = False,
+        phone_upload: Optional[bool] = None,
+        packets: Optional[int] = None,
+        transcribe_handwriting: Optional[bool] = None,
     ) -> dict:
         """Register a paper form and return its PDF, UUID and layout summary.
 
@@ -6208,14 +6208,15 @@ class Coop(CoopFunctionsMixin):
 
         from ..surveys.paper import pdf_file
 
+        options = dict(
+            phone_upload=phone_upload,
+            packets=packets,
+            transcribe_handwriting=transcribe_handwriting,
+        )
         response = self._send_server_request(
             uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms",
             method="POST",
-            payload={
-                "phone_upload": phone_upload,
-                "packets": packets,
-                "transcribe_handwriting": transcribe_handwriting,
-            },
+            payload={k: v for k, v in options.items() if v is not None},
             timeout=60,
         )
         self._resolve_server_response(response)
@@ -6249,6 +6250,50 @@ class Coop(CoopFunctionsMixin):
                     "upload_id": upload_id or str(uuid4()),
                 },
             )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def list_paper_forms(self, human_survey_uuid: str) -> "list[dict]":
+        """Return registered forms and their printed field maps, newest first."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms", method="GET"
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def get_paper_preview(
+        self, human_survey_uuid, form_uuid, batch_uuid, index, *, sheet=1
+    ) -> bytes:
+        """Get a JPEG review image for a one-based sheet of a pending submission."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}/batches/{batch_uuid}/{index}",
+            method="GET",
+            params={"sheet": sheet},
+        )
+        self._resolve_server_response(response)
+        return response.content
+
+    def resolve_paper_review(
+        self,
+        human_survey_uuid,
+        form_uuid,
+        batch_uuid,
+        index,
+        *,
+        answers=None,
+        discard=False,
+    ) -> dict:
+        """Accept a complete typed answer mapping, or explicitly discard this scan."""
+        if discard == (answers is not None):
+            raise ValueError("Provide answers or discard the submission.")
+        # Keep respondent text out of the generic request payload logger.
+        url = f"{self.api_url}/api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}/batches/{batch_uuid}/{index}"
+        response = requests.post(
+            url,
+            headers=self.headers,
+            timeout=60,
+            json={"answers": answers or {}, "discard": discard},
+        )
         self._resolve_server_response(response)
         return response.json()
 

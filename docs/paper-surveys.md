@@ -17,7 +17,7 @@ survey.add_rule("attended", "{{ attended.answer }} == 'No'", "rating")
 proof = survey.to_pdf("proof.pdf", title="Seminar feedback")
 ```
 
-Read any warnings and check the printed instructions. Simple skip, jump and stop conditions use the printed question numbers. Complex rules can require a manual explanation. Unsupported question types get write-in space in the proof.
+Read any warnings and check the printed instructions. Simple skip, jump and stop conditions use the printed question numbers. Complex rules can require a manual explanation. If there is no printable prefix, only a local proof with write-in space is available.
 
 ## Collect paper and web responses together
 
@@ -63,3 +63,19 @@ Print the PDF once. Give one numbered set to each participant. Sheets can arrive
 With the default `packets=0`, a single-page form is reusable and a longer form gets one unique set. Generate a new run for additional sets. Keep sheets from different runs in separate upload batches.
 
 Handwriting transcription is off by default. Enabling it requires a configured server and sends detected write-in areas to OpenAI. The organizer must check the proposed wording against the scan before acceptance. If the service fails, the organizer can enter text manually.
+
+## Continue with an online interview
+
+Put the paper questions first. Coopr prints up to the first browser-only question, such as an interview, and keeps the remaining questions in their original order online. For example, to ask about a handwritten answer named `discussion`, add a `QuestionInterview` whose guide includes `The participant wrote {{ discussion.answer }}. Ask about one specific detail.` If the question is skipped, account for the missing answer in the guide.
+
+The respondent scans the private QR, sends a photo of every sheet or hands the paper to staff, and selects **Continue online**. Save the link before returning the paper. The browser waits for any handwriting or ambiguous marks to be reviewed. A blank trailing section can be answered online. A stop rule can finish the survey entirely on paper. For independent sections the creator can enable `allow_online_first` to let staff scan later. Both sections must be received to produce a completed Result.
+
+Use `survey.paper.modes` to require a printable question or move a printable question online. Registration defaults, CLI examples and answer files are covered in the [paper workflow](../edsl/skills/edsl-human-survey/references/paper-surveys.md).
+
+```bash
+ep surveys export-pdf survey.ep --fillable -o proof.pdf
+ep surveys fill-pdf proof.pdf --answers answers.json -o marked.pdf
+ep humanize paper create UUID --packets 30 --phone-upload -o forms.pdf
+```
+
+A fillable proof is for testing in a PDF viewer. The filler makes a separate marked PDF from a JSON object or array of objects. It preserves registered QR codes, so use a separate test survey for scan tests.
