@@ -447,8 +447,12 @@ class GitPackage:
         except self.error_cls:
             # Not a fast-forward, perhaps: see _reset_past_coop_sync_commits.
             # Anything else that failed (the network, auth) is raised as it was.
+            # The auth env is used up by the git command it was passed to (run_git
+            # deletes its config file), so the recovery's fetch needs its own.
             if not self._reset_past_coop_sync_commits(
-                remote, None if has_upstream else branch, auth_env
+                remote,
+                None if has_upstream else branch,
+                http_auth_git_env(url, token),
             ):
                 raise
 
@@ -480,7 +484,8 @@ class GitPackage:
         ValueError (as a dirty working tree does) when they have diverged and
         the package has commits of its own: that needs a person.
 
-        ``branch`` is None when the current branch has an upstream.
+        ``branch`` is None when the current branch has an upstream. ``auth_env``
+        must be one no git command has used yet.
         """
         fetch = ["fetch", remote] if branch is None else ["fetch", remote, branch]
         try:
@@ -519,7 +524,7 @@ class GitPackage:
                 f"{remote} has commits the package does not have. Merge "
                 f"{target[:12]} into the package (<object>.git.merge), or clone the "
                 "object again and redo your changes there."
-            )
+            ) from None
         head = local_only[0]
         git(
             self.path,

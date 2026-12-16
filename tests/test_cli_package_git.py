@@ -445,3 +445,37 @@ def test_pull_when_coop_was_ahead_of_the_repo(tmp_path, coop, git_host, monkeypa
     assert _head(repo) in gitpkg.git(
         _worktree(package_path), "rev-list", "HEAD", capture=True
     ).split()
+
+
+def test_the_recovery_fetch_gets_auth_of_its_own(tmp_path, coop, git_host, monkeypatch):
+    """Auth for an https remote is a config file that the git command it is
+    passed to deletes, so the fetch must not be handed the pull's."""
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+    _ep("pull", package_path)
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "second", "2026-12-15T01:00:00+00:00")
+
+    made, used = [], []
+    real_run_git = gitpkg.run_git
+
+    def auth_env(url, token=None):
+        config = tmp_path / f"auth-{len(made)}.gitconfig"
+        config.write_text("")
+        made.append(str(config))
+        return {"EDSL_GIT_AUTH_CONFIG": str(config)}
+
+    def run_git(command, *, env=None, **kwargs):
+        config = (env or {}).get("EDSL_GIT_AUTH_CONFIG")
+        if config:
+            assert Path(config).exists(), f"auth already used up: {command}"
+            used.append(command[3])
+        return real_run_git(command, env=env, **kwargs)
+
+    monkeypatch.setattr(gitpkg, "http_auth_git_env", auth_env)
+    monkeypatch.setattr(gitpkg, "run_git", run_git)
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert used == ["pull", "fetch"]
+    assert not any(Path(config).exists() for config in made)
