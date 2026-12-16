@@ -436,8 +436,59 @@ class DirectQuotaPlan(QuotaPlan):
         if point and point[0] == point[1]:
             return point[1], point[2]
 
-    def _recipient_points(self, compiler, data, positions):
-        """Resolve one incoming column followed by ordered, guarded replacements.
+    def _terminal_points(self, compiler, data, positions):
+        """A passive counter can match a literal set only on paths that stop.
+
+        No earlier writer may qualify another path. Check the same guard as
+        each reached marker, including when multiple exits use the same code.
+        """
+        from .entry_quotas import _literal_match
+
+        term = boolean_expression(data["Logic"], lambda test: test, lambda *_: None)
+        if not term or not compiler.closed_inventory:
+            return {}
+        field = term.get("LeftOperand")
+        target = term.get("RightOperand")
+        if (not isinstance(field, str) or not target or field in compiler.recipient_fields
+                or _literal_match(term, {field: target}) != "True"):
+            return {}
+        exits = {e["flow_id"]: e for e in compiler.flow_endings}
+        writes = 0
+        points = {}
+        for branch in compiler.execution_flow.children:
+            if branch.type != "branch" or len(branch.children) != 2:
+                continue
+            write, stop = branch.children
+            if write.type != "embedded_data" or stop.type != "end_survey" or stop.id not in exits:
+                continue
+            # Other fields in this row can be panel URL calculations. Only a
+            # literal assignment to the exact field can establish membership.
+            entries = [v for v in write.raw.get("EmbeddedData") or []
+                       if isinstance(v, dict) and v.get("Field") == field]
+            if not entries:
+                continue
+            row = initial_literals(SimpleNamespace(
+                type=write.type, children=write.children, raw=dict(write.raw, EmbeddedData=entries)
+            ), branch=True)
+            if (len(entries) != 1 or not row or field not in row
+                    or "{" in row[field] or "}" in row[field]
+                    or not compiler.supports_positioned_literal(write)):
+                return {}
+            writes += 1
+            if row[field] != target or stop.id in self.excluded:
+                continue
+            exit_step = exits[stop.id]
+            position = positions.get(exit_step["question"])
+            if not position or not exit_step["skip_if"]:
+                return {}
+            points[position] = (stop.id, "not (" + exit_step["skip_if"] + ")")
+        if not points or writes != compiler.writer_spellings[field.casefold()]:
+            return {}
+        self.audit[data["ID"]]["terminal_matches"] = [stop for stop, _ in points.values()]
+        return points
+
+    def _version_points(self, compiler, data, positions):
+        """Resolve guarded replacements with or without a starting contact value.
 
         Each assignment computes a value even on the skipped branch. An unchanged
         code retains its observation. Changing the code retires the old match,
@@ -448,8 +499,8 @@ class DirectQuotaPlan(QuotaPlan):
         def column(term):
             field = term.get("LeftOperand")
             if (term.get("Type") != "Expression" or term.get("LogicType") != "EmbeddedField"
-                    or not isinstance(field, str) or field not in compiler.recipient_fields
-                    or term.get("Operator") != "EqualTo"
+                    or not isinstance(field, str) or term.get("Operator") != "EqualTo"
+                    or not isinstance(term.get("RightOperand"), str) or not term["RightOperand"]
                     or term.keys() - {"Type", "LogicType", "LeftOperand", "RightOperand", "Operator",
                                      "Description", "Conjunction", "Conjuction"}):
                 return None
@@ -460,17 +511,18 @@ class DirectQuotaPlan(QuotaPlan):
             return {}
         field, = fields
         writes = [a for a in compiler.assignments if isinstance(a.get("fields"), dict) and field in a["fields"]]
-        if (len(writes) < 2 or len(writes) != compiler.writer_spellings[field.casefold()]
-                or writes[0]["kind"] != "recipient_scenario_input"):
+        incoming = field in compiler.recipient_fields
+        if len(writes) < 2 or len(writes) != compiler.writer_spellings[field.casefold()]:
             return {}
         # Do not place checks in a moving arm or after a partially mapped write.
         roots = compiler.execution_flow.children
         inputs = {n.id for n in roots if field in recipient_inputs(n)}
         updates = {(n.id, child.id) for n in roots if n.type == "branch" for child in n.children}
-        if writes[0]["flow_id"] not in inputs or any(
-            a["kind"] not in ("conditional_literal_write", "conditional_piped_write")
-            or (a["branch_flow_id"], a["flow_id"]) not in updates for a in writes[1:]
-        ):
+        if incoming and (writes[0]["kind"] != "recipient_scenario_input" or writes[0]["flow_id"] not in inputs):
+            return {}
+        kinds = ("conditional_literal_write", "conditional_piped_write") if incoming else ("conditional_literal_write",)
+        if any(a["kind"] not in kinds or (a["branch_flow_id"], a["flow_id"]) not in updates
+               for a in (writes[1:] if incoming else writes)):
             return {}
         names = [a["fields"][field] for a in writes]
         windows = {i: b + 1 for a, b in compiler.field_windows for i in range(a, b + 1)}
@@ -490,7 +542,7 @@ class DirectQuotaPlan(QuotaPlan):
             if not condition:
                 return {}
             points[end] = (name, condition)
-        self.audit[data["ID"]]["recipient_versions"] = {field: names}
+        self.audit[data["ID"]]["recipient_versions" if incoming else "segment_versions"] = {field: names}
         return points
 
     def _choice_points(self, compiler, data, pages):
@@ -981,8 +1033,23 @@ class DirectQuotaPlan(QuotaPlan):
                         if not dest or not dest[1]:
                             return None
                         limit = positions[dest[1][0].question_name]
-                        if any(idx < end <= limit for end in checkpoints):
-                            return None
+                        crossed = [end for end in checkpoints if idx < end <= limit]
+                        if crossed:
+                            # A jump from the last input on a submitted page
+                            # can run on a resume marker after that page's
+                            # quota checks. Never bypass another checkpoint.
+                            if (crossed != [idx + 1] or limit <= idx
+                                    or len(pair[1]) != 1 or len(dest[1]) != 1
+                                    or not uses_source_order(block)
+                                    or not any(end == idx + 1 for _, _, end in compiler.pages)
+                                    or any(s.get("SkipToDestination") in ("ENDOFSURVEY", "ENDOFBLOCK")
+                                           for s in skip_statements(element) if isinstance(s, dict))):
+                                return None
+                            try:
+                                skip_predicate(rule, *pair, raw=compiler.raw[element.question_id])
+                            except ValueError:
+                                return None
+                            self.resume[idx + 1] = item.question_name
         # All jumps from a placement must agree on its resume point.
         if keep & bypass:
             return None
@@ -1030,6 +1097,7 @@ class DirectQuotaPlan(QuotaPlan):
         moving = {}
         self.choice_stages = {}
         versions = {}
+        terminal_matches = set()
         self.multiple_checks = set()
         for key, data in self.definitions.items():
             point = self._checkpoint(compiler, data, pages, field_points, submitted)
@@ -1047,7 +1115,14 @@ class DirectQuotaPlan(QuotaPlan):
                 alternatives = self._visit_points(compiler, data)
             replacements = {}
             if not point and not alternatives and key in automatic:
-                replacements = self._recipient_points(compiler, data, positions)
+                replacements = self._version_points(compiler, data, positions)
+            if not point and key not in automatic:
+                terminal_points = self._terminal_points(compiler, data, positions)
+                if terminal_points:
+                    terminal_matches.add(key)
+                    for end, (_, condition) in terminal_points.items():
+                        checkpoints[end][key] = condition
+                    continue
             if not point and not alternatives and not replacements:
                 compiler.report(
                     key, "Quota", "no single safe checkpoint for the quota condition"
@@ -1135,7 +1210,8 @@ class DirectQuotaPlan(QuotaPlan):
                 for key, condition in stage.items():
                     name = make_name("qsf_quota_check", key, compiler.names)
                     skip = f"not ({condition})"
-                    prior = checks.get(key)
+                    # A previous terminal match would have stopped the survey.
+                    prior = checks.get(key) if key not in terminal_matches else None
                     version = versions.get((key, index))
                     if version:
                         before, after = version
@@ -1153,8 +1229,9 @@ class DirectQuotaPlan(QuotaPlan):
                     if version:
                         checks[key] = observed
                     else:
+                        had_check = key in checks
                         checks[key] = f"({prior} or {observed})" if prior else observed
-                        if prior:
+                        if had_check:
                             condition = f"({self.audit[key]['condition']}) or ({condition})"
                     self.audit[key].update(action=self.definitions[key]["QuotaAction"], condition=condition)
                     if key not in automatic and not self.audit[key]["checks"]:

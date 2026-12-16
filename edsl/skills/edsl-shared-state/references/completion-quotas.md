@@ -71,6 +71,10 @@ survey, compare `checks[].after` against the code written by that branch.
 Try 39, 40 and an out-of-range answer. Fill each segment separately and
 verify that the next match stops without filling the other segment.
 
+When branches overlap, [track each assignment](multi-page-quotas.md).
+Inspect `segment_versions` to see the ordered codes and `terminal_matches`
+to find the explicit exits that count a completion.
+
 For a time screen, compare the attempt seconds in
 `data.elapsed_seconds_field` at the threshold and one second above and
 below it. Coopr supplies this clock. For an offline rehearsal supply an

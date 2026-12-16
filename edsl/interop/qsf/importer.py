@@ -171,6 +171,7 @@ from .treatment import (
     without_editor_fields,
     random_integer_fields,
     independent_integer_fields,
+    recipient_integer_fields,
     integer_expression,
     prompt_integers,
     random_integer_service,
@@ -3909,6 +3910,23 @@ class _Compiler:
             return entry_comparison(items[ids.index(row)], test, numeric_text=True)
         if selector not in ("SL", "ML", "ESTB") or locator != base or len(items) != 1:
             return None
+        if (flow_branch and items[0].question_type == "free_text"
+                and test.get("Operator") in ("Contains", "DoesNotContain")
+                and isinstance(test.get("RightOperand"), str)
+                and (match := re.fullmatch(r"\$\{e://[Ff]ield/([^/{}]+)\}", test["RightOperand"]))):
+            # Compare the submitted text to the integer already drawn for
+            # this attempt. Only a Boolean leaves the template evaluator.
+            code = self.numeric_fields.get(match[1])
+            if not code or not any(
+                a["kind"] == "random_integer" and a["question"] == code and not a.get("skip_if")
+                for a in self.assignments
+            ):
+                return None
+            name = items[0].question_name
+            op = "in" if test["Operator"] == "Contains" else "not in"
+            return ("'{{ " + f"{code} is defined and {code}.answer is number and "
+                    f"{name} is defined and ({code}.answer | string) {op} ({name}.answer or '')"
+                    + " }}' == 'True'")
         # Submitted single-line answers use the same ordered comparison
         # for a display condition, a flow branch and a forward jump.
         return entry_comparison(items[0], test, numeric_text=selector == "SL")
@@ -5268,11 +5286,15 @@ class _Compiler:
         if implicit:
             self.bind_quality_inputs(root, implicit, options=implicit)
         self.recipient_writes = {}
+        recipient_draws = {}
         if self.literal_writes:
             declared = set()
             for node in root_children:
                 declared.update(recipient_inputs(node))
                 parsed = recipient_calculations(node)
+                split = None if parsed else recipient_integer_fields(node, self.writers, self.writer_spellings)
+                if split:
+                    parsed, split = split
                 if not parsed or not self.supports_positioned_literal(node):
                     continue
                 _, calculations = parsed
@@ -5281,6 +5303,8 @@ class _Compiler:
                     self.writer_spellings[k.casefold()] == 1 for k in sources | calculations.keys()
                 ):
                     self.recipient_writes[node.id] = parsed
+                    if split:
+                        recipient_draws[node.id] = split
                     routing.update(sources)
         prompts = set()
         if self.literal_writes:
@@ -5572,6 +5596,10 @@ class _Compiler:
                 if not remaining:
                     continue
                 child = replace(child, raw={**child.raw, "EmbeddedData": remaining})
+            if child.id in recipient_draws:
+                values, other = recipient_draws[child.id]
+                self.bind_random_integer_fields(child, values)
+                child = other
             if (
                 self.literal_writes and child.type == "embedded_data"
                 and not random_integer_fields(child, self.writers)

@@ -106,3 +106,22 @@ incoming code and subsequent replacements. For an undeclared contact
 field, supply the exact key listed in `contact_inputs`, including spaces.
 Check that the editor and the quota condition agree on the spelling.
 A missing value cannot match a nonempty code.
+
+For branches that assign a segment without an incoming column, inspect
+`segment_versions`. A skipped assignment keeps the previous value. A new
+code checks the new quota immediately. If either check sees a full segment,
+that stage ends the interview. Otherwise only the current segment counts at
+completion. Test a respondent who qualifies for both branches and one who
+qualifies for neither.
+
+Use `terminal_matches` to locate completion codes written just before an
+explicit stop. A passive counter reads the code only on a matching,
+countable exit. Verify that a screen-out, an unrelated exit and a natural
+finish all leave it unchanged. When a page also has forward jumps, inspect
+`data.deferred_jumps` and check that a full quota takes precedence.
+
+A single flow declaration can contain a random integer and arithmetic
+on independent contact columns. To compare the integer with a later text
+entry, save the draw once and pipe that same value into the message and
+the branch. Test both an entry containing the displayed digits and an
+entry that omits them. Use this comparison only for survey routing.

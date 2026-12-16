@@ -697,7 +697,8 @@ def test_direct_skip_preserves_counts_only_for_the_same_terminal_message(same):
         assert not answers.get("end") and answers.get(plan["question"]) == expected
 
 
-def test_numeric_block_exit_runs_other_qualifying_answers_first():
+@pytest.mark.parametrize("named", [True, False])
+def test_numeric_jump_runs_other_qualifying_answers_first(named):
     data = automatic(1, CountQuotas="No")
     blocks = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "BL")
     age = data["SurveyElements"][1]["Payload"]
@@ -707,11 +708,16 @@ def test_numeric_block_exit_runs_other_qualifying_answers_first():
     }})
     blocks[0]["BlockElements"].extend([
         dict(Type="Question", QuestionID="QIDcontrol", SkipLogic=[dict(
-            SkipLogicID=1, Condition="LessThan", Value="18", SkipToDestination="ENDOFBLOCK",
+            SkipLogicID=1, Condition="LessThan", Value="18",
+            SkipToDestination="QIDend" if named else "ENDOFBLOCK",
             ChoiceLocator="q://QIDcontrol/ChoiceTextEntryValue",
         )]),
         dict(Type="Page Break"), dict(Type="Question", QuestionID="QIDtreatment"),
     ])
+    if named:
+        flow = next(e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL")
+        flow.pop()
+        blocks[0]["BlockElements"].extend([dict(Type="Page Break"), dict(Type="Question", QuestionID="QIDend")])
     report = import_qsf(data, allocation_scope="age")
     plan, = report.quotas
     jump, = report.skips

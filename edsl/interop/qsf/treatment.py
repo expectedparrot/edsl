@@ -999,6 +999,29 @@ def integer_expression(draw, low, high, scale=1, offset=0):
     return "{{ " + expression + " }}"
 
 
+def recipient_integer_fields(node, writers, spellings):
+    """Split independent draws only when the remaining contact formula is understood."""
+    if node.type != "embedded_data":
+        return None
+    fields = node.raw.get("EmbeddedData")
+    if not isinstance(fields, list) or not all(isinstance(f, dict) for f in fields):
+        return None
+    draws, others = [], []
+    for entry in fields:
+        value = entry.get("Value")
+        (draws if isinstance(value, str) and _INTEGER_DRAW.fullmatch(value) else others).append(entry)
+    if not draws or not others:
+        return None
+    isolated = replace(node, raw=dict(node.raw, EmbeddedData=draws))
+    values = random_integer_fields(isolated, writers)
+    if not values or any(spellings[k.casefold()] != 1 for k in values[0]):
+        return None
+    rest = replace(node, raw=dict(node.raw, EmbeddedData=others))
+    parsed = recipient_calculations(rest)
+    if parsed and not any(set(calc.columns) & values[0].keys() for calc in parsed[1].values()):
+        return parsed, (values, rest)
+
+
 def independent_integer_fields(node, writers, spellings):
     """Separate a complete group of draws from passive contact declarations.
 

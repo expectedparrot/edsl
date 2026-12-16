@@ -322,6 +322,9 @@ def import_qsf_command(
     Preserve exact case and spaces in data.distinct_spellings for display and branch tests.
     Check data.completion_quotas[].contact_inputs for counters that depend on them.
     Check recipient_versions for updates and checks[].display_page for page visibility reads.
+    Check segment_versions for successive branch codes and terminal_matches for
+    the explicit endings that count a completion code. Check data.deferred_jumps
+    when the last response on a quota page also skips ahead.
     For an entry quota, question_exit_record identifies the count reached
     by an end-of-survey question skip. Verify both exit paths with a matching row.
     Review data.location_maps for US region and metro selections. Supply Boolean
@@ -1198,6 +1201,7 @@ def import_qsf_command(
             {key: plan[key] for key in (
                 "quota_id", "action", "machine", "limit", "initial_count", "checks",
                 "source_public_dashboard", "contact_inputs", "recipient_versions", "hidden_qid", "counted_qid",
+                "segment_versions", "terminal_matches",
                 "nonmatching_endings", "record_only", "review_redirect", "question_exit_record",
                 "display_only_selections",
                 "exit_records", "moving_check", "exit_question", "question", "excluded_endings",
@@ -1205,7 +1209,7 @@ def import_qsf_command(
             for plan in report.quotas
         ]
         summary["quota_guide"] = QUOTA_GUIDE
-        if any("exit_question" in check or "display_page" in check
+        if any(p.get("terminal_matches") or "exit_question" in check or "display_page" in check
                for p in report.quotas for check in p.get("checks", [])):
             summary["multi_page_quota_guide"] = (
                 "ep skills show edsl-shared-state --reference references/multi-page-quotas.md"
