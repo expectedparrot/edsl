@@ -1188,9 +1188,9 @@ def test_matrix_write_in_recipe_reopens_and_tests_both_answers(tmp_path):
     ])
     assert reply.exit_code == 0, reply.output
     recipe = json.loads(reply.output)["data"]["files"][0]["content"]
-    build, check = re.findall(r"```python\n(.*?)\n```", recipe, re.S)
+    build, check, budget = re.findall(r"```python\n(.*?)\n```", recipe, re.S)
     with runner.isolated_filesystem(temp_dir=tmp_path):
-        for code in (build, check):
+        for code in (build, check, budget):
             Path("example.py").write_text(code)
             runpy.run_path("example.py")
 
