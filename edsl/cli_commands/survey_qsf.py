@@ -210,6 +210,8 @@ def import_qsf_command(
     Check data.score_visits for quiz attempts and their source questions.
     A shuffled retry lists condition_question and the previous_score to keep if skipped.
     Inspect data.choice_keys for source choice IDs mapped to stable answer keys.
+    After a start-over choice, replay the next attempt with a different answer.
+    Check that image-only selection pipes show the current attempt's pictures.
     Existing output files are never replaced.
     """
     from edsl import FileStore

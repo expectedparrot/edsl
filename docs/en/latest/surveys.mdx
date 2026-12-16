@@ -25,6 +25,13 @@ keeps each placement as a separate answer. Match `source_placements` and
 `questions` by position in the report's question order assignment. A later
 reference to a repeated ID needs review when its intended answer is ambiguous.
 
+For a block with a “start over” choice, give each attempt distinct
+question names. Gate each retry on the preceding attempt being reached
+and its visible answer requesting a retry. The importer recognizes
+consecutive branches that repeat the same block and selection test.
+For image-only radio choices, a later selected-choice prompt displays
+the files for that attempt. Verify the picture after changing the answer.
+
 A static choice description uses its source ID regardless of shuffled order.
 For a required question with two visible choices, a follow-up can display
 the unselected alternative after submission. For a choice with inline text,

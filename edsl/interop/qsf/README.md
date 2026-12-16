@@ -490,6 +490,20 @@ choice. A conditional `NotSelected` also needs a rule proving that the
 respondent reached the question. A visible optional question left blank
 can satisfy that test. A question outside the sample cannot.
 
+A pick-one draw can lead to a block with a “start over” option. If
+consecutive root branches repeat that block under the same positive
+selection test, each test reads the immediately preceding attempt. A
+skipped attempt ends the chain. A later display test for an option that
+was always present on every visit uses the original draw. An intervening
+block or a changed test needs separate evidence.
+
+For an image-only radio question, supply the original choice graphics.
+A later prompt using `${q://QID1/ChoiceGroup/SelectedChoices}` shows the
+selected files in order, including duplicates. A blank answer contributes
+no pictures. The pipe uses scenario files and the submitted choice key.
+Check the prompt at the actual screen size because Markdown uses its own
+image sizing.
+
 When a conditional retry appears in several pick-one alternatives, an
 immediate branch in each alternative reads its own retry. A branch after
 the first fixed visit can also read that visit before a later copy appears.

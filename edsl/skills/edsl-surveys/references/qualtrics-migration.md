@@ -8,6 +8,14 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
+For a bounded retry, use separate question names per attempt. Check the
+prior attempt was reached and its follow-up was visible before reading
+its selection. Repeat the same test on each successive branch. Rehearse
+a skipped arm, a first success, a retry with a changed choice and the
+final attempt. For image-only radio choices, supply original graphics,
+match `data.choice_keys` to the submitted key and check the following
+prompt shows only that attempt’s pictures, in order. Also test a blank.
+
 For a brief that reuses an old scale, run `ep surveys import-qsf` with
 `--include-archived-questions`. A deleted horizontal slider or Likert grid
 with no rows can appear in `archived_questions.scale_templates` in the JSON

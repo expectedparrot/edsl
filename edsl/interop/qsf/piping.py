@@ -175,6 +175,36 @@ class ChoiceRecode:
 
 
 @dataclass(frozen=True)
+class SelectedPictures:
+    """Pipe image-only radio choices using the original scenario files."""
+
+    name: str
+    options: dict
+
+    def prompt(self):
+        # Keep repeated pictures in order. Only generated field names and
+        # choice keys go into the template, never raw HTML or filenames.
+        parts = []
+        for key, content in self.options.items():
+            if not re.fullmatch(r"choice_[A-Za-z0-9_]+", key):
+                return None
+            images = []
+            for part in content:
+                if isinstance(part, str) and not part.strip():
+                    continue
+                if not isinstance(part, dict) or not re.fullmatch(r"\w+", part.get("field", "")):
+                    return None
+                images.append("![]({{ scenario." + part["field"] + " }})")
+            if not images:
+                return None
+            parts.append(
+                "{% if " + self.name + " is defined and " + self.name + ".answer == "
+                + json.dumps(key) + " %}" + " ".join(images) + "{% endif %}"
+            )
+        return "".join(parts)
+
+
+@dataclass(frozen=True)
 class SelectedLabel:
     """Recover a submitted key's displayed text without evaluating participant input."""
 
@@ -524,6 +554,10 @@ def pipe_text(text, answers, *, prompt=False):
         # source. The same fixed lookup can be used in a choice label.
         if match[2] == "ChoiceGroup/UnselectedChoices" and not isinstance(name, ChoiceRecode):
             return match[0]
+        if isinstance(name, SelectedPictures):
+            if not prompt or re.search(r"<[^>]*$", text[:match.start()]):
+                return match[0]
+            return name.prompt() or match[0]
         if isinstance(name, SelectedLabel):
             expression = name.expression()
             return "{{ " + expression + " | verbatim }}" if expression else match[0]

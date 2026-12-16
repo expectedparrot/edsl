@@ -70,7 +70,7 @@ from .sliders import (
     archived_slider_label, carried_slider_rows, graphic_rating, slider_row_pool, slider_settings, star_slider,
 )
 from .piping import (
-    SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, RankedChoices, choice_field_values,
+    SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, SelectedPictures, RankedChoices, choice_field_values,
     static_choice, write_in_sources, checkbox_sources, matrix_sources, rank_sources,
     pipe_answer_math, pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
     text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
@@ -1303,6 +1303,8 @@ class _Compiler:
         self.choice_path = {}
         self.choice_visits = defaultdict(list)
         self.guarded_choices = {}
+        self.retry_choices = defaultdict(dict)
+        self.retry_chains = {}
         self.branch_samples = {}
         self.has_repeats = any(n > 1 for n in self.question_placements.values())
         self.prior_choice_pages = {}
@@ -2751,6 +2753,22 @@ class _Compiler:
                     for _, name in visits
                 )
                 return f"({seen})" if operator == "Displayed" else f"not ({seen})"
+            # Every retry requires the first attempt. Static options on an
+            # unconditional question were therefore seen iff that attempt ran.
+            if (
+                preceding_visits and self.retry_chains and not flow_branch
+                and self.question_placements[qid] == self.referenced[qid] > 1
+                and not raw.get("DisplayLogic") and not raw.get("InPageDisplayLogic")
+                and isinstance(test.get("ChoiceLocator"), str)
+                and test["ChoiceLocator"].startswith(f"q://{qid}/SelectableChoice/")
+            ):
+                for chain in self.retry_chains.values():
+                    if (
+                        len(chain) == self.referenced[qid] and len(set(chain)) == len(chain)
+                        and all(v in preceding_visits and qid in self.retry_choices.get(v, {}) for v in chain)
+                    ):
+                        skip, _, answer = self.retry_choices[chain[0]][qid]
+                        return self.static_choice_display(test, (skip, answer))
             source = self.flow_exposures.get(qid)
             # A later reuse cannot affect a decision made after the first
             # placement. Once two placements have run the locator is ambiguous.
@@ -3890,6 +3908,66 @@ class _Compiler:
             return result
         return None
 
+    def retry_condition(self, branch):
+        """Read the last attempt of a contiguous series of identical retries.
+
+        If an attempt was skipped, the same test that would trigger another
+        attempt already failed. Keep that gate once around the entire test,
+        so a retained answer cannot restart the series after a respondent edit.
+        """
+        if not self.retry_choices or self.scripted or len(branch.children) != 1:
+            return None
+        target = branch.children[0]
+        if target.type not in ("block", "standard"):
+            return None
+        siblings = self.source.flow.children
+        prior = next((a for a, b in zip(siblings, siblings[1:]) if b is branch), None)
+        if prior is None:
+            return None
+        if prior.type == "branch":
+            if id(prior) not in self.retry_chains or prior.branch_logic != branch.branch_logic:
+                return None
+            source = prior.children[0]
+        elif prior.type == "randomizer" and prior.randomizer.present == 1 and self.plain_draw(prior):
+            matches = [c for c in prior.children if c.block_id == target.block_id]
+            if len(matches) != 1:
+                return None
+            source = matches[0]
+        else:
+            source = prior
+        if source.block_id != target.block_id or source.type not in ("block", "standard"):
+            return None
+        visit = (source.block_id, source.id)
+        choices = self.retry_choices.get(visit)
+        if not choices or (prior.type != "branch" and any(self.referenced[q] != 1 for q in choices)):
+            return None
+
+        def selected(test):
+            qid = test.get("QuestionID")
+            if (
+                test.get("Type") != "Expression" or test.get("LogicType") != "Question"
+                or test.get("Operator") != "Selected" or test.get("RightOperand") not in (None, "")
+                or test.get("QuestionIDFromLocator", qid) != qid
+                or not isinstance(qid, str) or qid not in choices
+                or not isinstance(test.get("ChoiceLocator"), str)
+                or not test["ChoiceLocator"].startswith(f"q://{qid}/SelectableChoice/")
+            ):
+                return None
+            _, show, answer = choices[qid]
+            match = self.answer_test(test, answer, allow_missing=True)
+            if match and show:
+                return f"(({show}) and ({match}))"
+            return match
+
+        expr = boolean_expression(branch.branch_logic, selected)
+        if not expr:
+            return None
+        self.retry_chains[id(branch)] = (
+            *self.retry_chains.get(id(prior), (visit,)), (target.block_id, target.id)
+        )
+        skipped = next(iter(choices.values()))[0]
+        return f"(not ({skipped}) and ({expr}))" if skipped else expr
+
     def visit_branch(self, node, guard, uncertain, position_test=None, *, exit_fields=None):
         # A root branch with no actions cannot change the path. A branch
         # inside a draw can still affect which alternatives are eligible.
@@ -3911,6 +3989,8 @@ class _Compiler:
                 node.branch_logic, branch_id=node.id,
                 preceding=self.preceding_blocks.get((node.block_id, node.id), ()),
             )
+        if not expr and not uncertain and node.branch_logic and not guard:
+            expr = self.retry_condition(node)
         if not expr and not uncertain and node.branch_logic:
             expr = self.duration_branch(node, guard)
         if not expr and not uncertain:
@@ -9447,6 +9527,10 @@ class _Compiler:
                             key: " ".join("".join(p for p in parts if isinstance(p, str)).split())
                             for key, parts in items[0].option_content.items()
                         }
+                    if items[0].option_content and not any(display_labels.values()):
+                        fields[qid, "ChoiceGroup/SelectedChoices", None] = SelectedPictures(
+                            items[0].question_name, items[0].option_content
+                        )
                     if not items[0].option_content or all(display_labels.values()):
                         fields[qid, "ChoiceGroup/SelectedChoices", None] = (
                             SelectedLabel(items[0].question_name, display_labels)
@@ -9523,6 +9607,19 @@ class _Compiler:
                 if item_guard:
                     self.rules.append((item.question_name, item_guard))
             rows[qid] = q, rendered_items if draw and draw.timer_slot == qid else items
+            if (
+                placements > 1 and unique_for_visit and ordered_page and row_block is None
+                and qid not in self.duplicate_qids and qid not in eligibility
+                and not (page_test or display_unknown or subset or carry or slider_conditions)
+                and current_guard == (exclude_when(guard, f"not ({show})") if show else guard)
+                and len(items) == 1 and items[0].question_type in (
+                    "multiple_choice", "checkbox", "linear_scale"
+                )
+                and not any(raw.get(k) for k in (
+                    "DynamicChoices", "DynamicChoicesData", "ChoiceDisplayLogic", "CarryForwardChoices",
+                ))
+            ):
+                self.retry_choices[block.id, node.id][qid] = guard, show, (q, items)
             # A later placement cannot change a decision made after
             # the first fixed visit. Within a pick-one arm, only direct
             # siblings can read this arm's copy of a conditional question.
