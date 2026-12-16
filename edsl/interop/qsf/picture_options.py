@@ -38,7 +38,7 @@ def _layout_tag(tag, attrs):
 
 
 class _Label(HTMLParser):
-    def __init__(self, bind, graphics, answers):
+    def __init__(self, bind, graphics, answers=None):
         super().__init__()
         self.parts = []
         self.styles = set()
@@ -55,7 +55,7 @@ class _Label(HTMLParser):
         start = 0
         for match in _NUMERIC.finditer(data):
             self.literal(data[start:match.start()])
-            source = self.answers.get((match[1], "ChoiceTextEntryValue", None))
+            source = (self.answers or {}).get((match[1], "ChoiceTextEntryValue", None))
             if not isinstance(source, NumericalEntry):
                 raise ValueError("A picture caption needs an earlier numerical entry")
             self.parts.append({"numeric_answer": source.name})
@@ -73,7 +73,7 @@ class _Label(HTMLParser):
         if tag in ("table", "tbody", "tr", "td"):
             parent = self.layout[-1] if self.layout else None
             valid = {"table": (None,), "tbody": ("table",), "tr": ("table", "tbody"), "td": ("tr",)}
-            if (parent not in valid[tag] or len(dict(attrs)) != len(attrs)
+            if (self.answers is None or parent not in valid[tag] or len(dict(attrs)) != len(attrs)
                     or not _layout_tag(tag, dict(attrs))):
                 raise ValueError("Unsupported picture table structure")
             if tag == "tr":

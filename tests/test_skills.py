@@ -1738,11 +1738,12 @@ def test_picture_recipe_reopens_files_and_checks_routes(tmp_path, design):
     result = runner.invoke(app, command.split()[1:])
     assert result.exit_code == 0, result.output
     guide = json.loads(result.output)["data"]["files"][0]["content"]
-    build, rehearse = re.findall(r"```python\n(.*?)\n```", guide, re.S)
+    examples = re.findall(r"```python\n(.*?)\n```", guide, re.S)
+    assert len(examples) == (3 if design == "picture-options" else 2)
     with runner.isolated_filesystem(temp_dir=tmp_path):
         for name, color in [("a.png", "blue"), ("b.png", "green"), ("c.png", "red")]:
             Image.new("RGB", (3, 2), color).save(name)
-        for code in (build, rehearse):
+        for code in examples:
             Path("pictures.py").write_text(code)
             runpy.run_path("pictures.py")
         result = runner.invoke(app, ["surveys", "show", "pictures.ep"])
