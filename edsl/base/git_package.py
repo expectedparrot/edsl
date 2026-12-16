@@ -467,9 +467,9 @@ class GitPackage:
         histories have diverged and ``git pull --ff-only`` refuses, though the
         package holds nothing of its owner's that the remote lacks.
 
-        When every commit the remote lacks is such a copy, move the branch to
-        the remote's commit and return True; the caller then syncs with Coop
-        again as usual. The commits left behind stay reachable from
+        When every commit the remote lacks is such a copy, take the branch back
+        to where the histories parted, fast-forward it to the remote's commit
+        and return True; the caller then syncs with Coop again as usual. The commits left behind stay reachable from
         ``refs/edsl/coop-sync-backup/<commit>``. Return False when the
         histories have not diverged, or the remote cannot be read. Raise
         ValueError (as a dirty working tree does) when they have diverged and
@@ -524,6 +524,14 @@ class GitPackage:
             local_only = only_in("HEAD", target)
             if not local_only or not only_in(target, "HEAD"):
                 return False
+            base = git(
+                self.path,
+                "merge-base",
+                "HEAD",
+                target,
+                capture=True,
+                error_cls=self.error_cls,
+            ).strip()
             own = [
                 commit
                 for commit in local_only
@@ -542,9 +550,10 @@ class GitPackage:
                 f"of Expected Parrot's version (newest: {own[0][:12]}), and "
                 f"{remote} has commits the package does not have. To keep what "
                 "the package has, load it in Python with "
-                "<Type>.git.load(path, sync_coop=False), run <object>.git.fetch() "
-                f"and then <object>.git.merge('{target}'). If the package has "
-                "no changes of its own, clone the object again."
+                "<Type>.git.load(path, sync_coop=False), run "
+                f"<object>.git.fetch(remote='{remote}') and then "
+                f"<object>.git.merge('{target}'). If the package has no changes "
+                "of its own, clone the object again."
             ) from None
         head = local_only[0]
         git(
@@ -554,9 +563,12 @@ class GitPackage:
             head,
             error_cls=self.error_cls,
         )
-        # --keep, not --hard: like the fast-forward it stands in for, it stops
-        # rather than write over a file git does not track.
-        git(self.path, "reset", "--keep", target, error_cls=self.error_cls)
+        # Back to where the two histories parted, then an ordinary fast-forward,
+        # so that whatever git checks on a fast-forward (a file it does not track
+        # in the way, a signature it was told to require) it checks here too.
+        # --keep, not --hard, for the same reason.
+        git(self.path, "reset", "--keep", base, error_cls=self.error_cls)
+        git(self.path, "merge", "--ff-only", target, error_cls=self.error_cls)
         return True
 
     def ignore_in_parent(self) -> dict:
@@ -1143,7 +1155,9 @@ def is_coop_sync_commit(
         capture=True,
         error_cls=error_cls,
     ).partition("\x00")
-    lines = [line.strip() for line in message.strip().splitlines()]
+    # The trailer must start its line: git indents the messages it quotes in
+    # the message of a squash, and that commit is its author's own.
+    lines = [line.rstrip() for line in message.rstrip().splitlines()]
     return len(parents.split()) == 1 and bool(lines) and lines[-1] == COOP_SYNC_TRAILER
 
 

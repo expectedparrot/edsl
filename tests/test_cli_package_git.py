@@ -523,6 +523,11 @@ def test_which_commits_count_as_coop_sync_commits(tmp_path):
         commit("Pull from Expected Parrot"),
         commit("rename\n\nPull survey.ep from Expected Parrot"),
         commit(f"quote the trailer: {trailer}"),
+        # As git writes the message of a squash: the messages it took in, indented.
+        commit(
+            "Squashed commit of the following:\n\ncommit 1234\n\n    my edit\n\n"
+            f"commit 5678\n\n    Coop sync Survey\n\n    {trailer}\n"
+        ),
     ]
     gitpkg.git(repo, "checkout", "-q", "-b", "side", root)
     commit("side")
@@ -610,6 +615,7 @@ def test_the_recovery_does_not_write_over_an_untracked_file(
     assert "review-notes.txt" in out["error"]["message"]
     worktree = _worktree(package_path)
     assert (worktree / "review-notes.txt").read_text() == "Mine."
+    # The refused pull leaves the package file as it was, sync commit and all.
     assert gitpkg.head_commit(worktree) == before
 
 
@@ -632,3 +638,26 @@ def test_the_recovery_does_not_trust_a_tracking_ref_for_a_deleted_branch(
     assert code != 0
     assert "git pull --ff-only" in out["error"]["message"]
     assert gitpkg.head_commit(_worktree(package_path)) == before
+
+
+def test_the_recovery_fast_forwards_under_the_same_checks_as_a_pull(
+    tmp_path, coop, git_host, monkeypatch
+):
+    """With signatures required for a merge, an unsigned commit is not taken by
+    a fast-forward, so the recovery must not take it either."""
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+    _ep("pull", package_path)
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "second", "2026-12-15T01:00:00+00:00")
+    before = gitpkg.head_commit(_worktree(package_path))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "merge.verifySignatures")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
+
+    code, out = _ep("pull", package_path)
+
+    assert code != 0, out
+    assert "signature" in out["error"]["message"].lower()
+    worktree = _worktree(package_path)
+    assert gitpkg.head_commit(worktree) == before
+    assert Survey.git.load(package_path, sync_coop=False).name == "first"
