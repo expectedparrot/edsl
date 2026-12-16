@@ -450,6 +450,18 @@ to the runnable recipe even if an overview mentions the same words. Run
 its `show_command` and check both the section order and the visible questions.
 Use `ep surveys show bank.ep` to inspect the saved draw and order policy.
 
+For a timed comparison, supply each original with `--graphic IM_id file.png`.
+Include the pictures in the feedback. Compare `data.reading_passages` with
+the number of pictures in each message and check their order and sizes.
+A `Media` warning can mean the message still has a URL in place of an image.
+
+Look for `skip_if_empty` in `data.browser_metadata` and `data.page_timers`.
+Try one assignment that reveals a prompt and one that hides the whole page.
+Only the visible route should have a visit and values in the export.
+For a timer between a stimulus and a question, verify that the clock
+ends on submission, before any feedback based on the submitted answer.
+A live reveal remains in the same group.
+
 For a shuffled timer, run `ep surveys randomization-guides --brief "Follow a timer through shuffled page slots"`.
 The example validates the Humanize settings and all six orders. When an
 import deduplicates prompts using section positions, inspect

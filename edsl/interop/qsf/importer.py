@@ -10721,9 +10721,12 @@ class _Compiler:
             for field, (name, values) in self.fields.items()
             if not self.scripted and self.guaranteed_field_domains.get(field) == values
         }
-        # A contact value is available on entry but has no finite domain.
-        # It may permit an empty route, never a proof of complete coverage.
-        domains.update({key: None for key in self.recipient_fields if key in self.fields})
+        # A contact input or the latest reached stratum's computed value
+        # (possibly blank) is available before the page. Neither proves
+        # that at least one prompt must be shown on every route.
+        for key in self.recipient_fields | self.stratified_fields:
+            if key in self.fields:
+                domains.setdefault(key, None)
         self.occurrences.append(
             (block, node.id, len(self.items), rows, eligibility, domains)
         )
@@ -11467,6 +11470,24 @@ class _Compiler:
             independent_numbers(raw) and len(q.choices) == 1 and display(q.choices[0].text)
             and "<img" in q.raw_text.lower() and q.raw_text == raw.get("QuestionText")
         )
+        # A display-only item can contain several inline library pictures,
+        # including a stimulus or feedback following a submitted answer.
+        # Bind the complete fragment or keep the original media diagnostic.
+        picture_message = None
+        if (
+            q.type == "descriptive" and raw.get("QuestionType") == "DB"
+            and raw.get("Selector") in ("TB", "PTB")
+            and not q.choices and not q.scale and not drawn_prompt
+            and q.id not in self.loop_positions and q.raw_text == raw.get("QuestionText")
+            and self.graphics and re.search(r"<img\b", q.raw_text, re.I)
+        ):
+            try:
+                picture_message = bound_passage(self, q.raw_text, name)
+            except ValueError as exc:
+                self.report(q.id, "Media", str(exc))
+            # Either the whole fragment is bound or its specific failure
+            # has already been recorded. Avoid a second generic warning.
+            content = ""
         # Group/rank and side-by-side handle pictures in their typed parsers.
         # Missing or unsupported references reject the question there.
         if not reading and not numeric_prompt and raw.get("QuestionType") not in ("PGR", "SBS") and re.search(
@@ -11535,6 +11556,8 @@ class _Compiler:
                     items = [QuestionCheckBox(**params)]
                 else:
                     raise ValueError("Unsupported carry-forward target")
+            elif picture_message is not None:
+                items = [picture_message]
             elif raw.get("QuestionType") == "DB" and raw.get("Selector") == "GRB":
                 self.scenario_field_names.update(self.names)
                 items = [graphic_message(

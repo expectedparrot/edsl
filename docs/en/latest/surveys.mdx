@@ -643,6 +643,18 @@ appears. EDSL can check that the timer condition is the union of the
 item conditions. If one item needs two consecutive misses, keep that
 pair together. Test no misses, each single miss and all misses.
 
+For a timed comparison, supply each original with `--graphic IM_id file.png`.
+Include the pictures in the feedback. Compare `data.reading_passages` with
+the number of pictures in each message and check their order and sizes.
+A `Media` warning can mean the message still has a URL in place of an image.
+
+Look for `skip_if_empty` in `data.browser_metadata` and `data.page_timers`.
+Try one assignment that reveals a prompt and one that hides the whole page.
+Only the visible route should have a visit and values in the export.
+For a timer between a stimulus and a question, verify that the clock
+ends on submission, before any feedback based on the submitted answer.
+A live reveal remains in the same group.
+
 For a restored quiz timer, look for `display_condition.any_of`. Each
 inner list contains tests that must all hold. Any matching list enables
 the timed page. Pass `controller` as a dictionary mapping the original

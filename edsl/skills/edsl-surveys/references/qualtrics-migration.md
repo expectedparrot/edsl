@@ -457,6 +457,18 @@ headings. An image node such as `{"tag":"img","field":"left","width":100}`
 uses a file from that prompt. Verify the image order and submit different
 ratings in adjacent columns to check that the answers retain their keys.
 
+For a timed comparison, supply each original with `--graphic IM_id file.png`.
+Include the pictures in the feedback. Compare `data.reading_passages` with
+the number of pictures in each message and check their order and sizes.
+A `Media` warning can mean the message still has a URL in place of an image.
+
+Look for `skip_if_empty` in `data.browser_metadata` and `data.page_timers`.
+Try one assignment that reveals a prompt and one that hides the whole page.
+Only the visible route should have a visit and values in the export.
+For a timer between a stimulus and a question, verify that the clock
+ends on submission, before any feedback based on the submitted answer.
+A live reveal remains in the same group.
+
 For a decision with a conditional follow-up, open both routes and inspect
 `browser_metadata`. When `submitted_before` names the follow-up, the capture
 belongs on the controller group before the submit. A live reveal stays

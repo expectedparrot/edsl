@@ -2129,14 +2129,66 @@ def test_incomplete_factorial_page_requires_resolved_inputs(missing):
     assert page["question_names"] == ["right_a", "right_b"]
 
 
-def test_empty_route_does_not_relax_browser_metadata_coverage():
+def test_empty_route_skips_browser_capture_after_reload():
     from tests.surveys.test_qsf_browser_metadata import instrument as capture
 
     data = assigned_page(("left", "right", "other"))
     data["SurveyElements"][-1]["Payload"] = capture()[2]
     report = import_qsf(data)
+    assert report.browser_metadata[0]["skip_if_empty"] is True
+    capture, = report.humanize_schema["survey"]["browser_metadata"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    first = survey.next_group()["group_name"]
+    for arm in ("left", "right"):
+        page = survey.next_group(first, {"qsf_arm": arm})
+        assert page["group_name"] == capture["page"]
+        assert page["question_names"] == [arm]
+    assert survey.next_group(first, {"qsf_arm": "other"})["is_end"]
+
+    # A separately conditional capture must still match all visible routes.
+    data["SurveyElements"][-1]["Payload"]["DisplayLogic"] = deepcopy(
+        data["SurveyElements"][0]["Payload"]["DisplayLogic"]
+    )
+    report = import_qsf(data)
     assert "browser_metadata" not in report.humanize_schema.get("survey", {})
-    assert "no always-visible" in report.browser_metadata[0]["reason"]
+    assert "different display predicates" in report.browser_metadata[0]["reason"]
+
+
+def test_timed_page_uses_latest_stratified_draw_and_allows_a_blank():
+    data = assigned_page(("A", "B", "control"))
+    elements = data["SurveyElements"]
+    flow = next(e["Payload"]["Flow"] for e in elements if e["Element"] == "FL")
+    entry = flow[0]
+    entry["FlowID"] = "FL_entry"
+    for i, child in enumerate(entry["Flow"]):
+        child.update(FlowID=f"FL_store_{i}")
+        child["EmbeddedData"][0]["Field"] = "store"
+    for i, store in enumerate(("A", "B")):
+        guard = deepcopy(elements[0]["Payload"]["DisplayLogic"])
+        guard["0"]["0"].update(LeftOperand="store", RightOperand=store)
+        draw = deepcopy(entry)
+        draw.update(FlowID=f"FL_draw_{i}", Flow=draw["Flow"][:2])
+        for j, child in enumerate(draw["Flow"]):
+            child.update(FlowID=f"FL_arm_{i}_{j}")
+            child["EmbeddedData"][0].update(Field="arm", Value=("left", "right")[j])
+        flow.insert(i + 1, dict(
+            Type="Branch", FlowID=f"FL_gate_{i}", BranchLogic=guard, Flow=[draw]
+        ))
+    report = import_qsf(data, allocation_scope="strata")
+    assert report.page_timers[0]["skip_if_empty"] is True
+    _, east, west = report.assignments
+    assert east["fields"]["arm"] != west["fields"]["arm"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    group = report.page_timers[0]["timer"]["page"]["group"]
+    previous = west["fields"]["arm"]
+    name = next(g for g, (a, b) in survey.question_groups.items()
+                if previous in survey.question_names[a:b + 1])
+    for value in ("left", "right", ""):
+        page = survey.next_group(name, {previous: value})
+        if value:
+            assert page["group_name"] == group and page["question_names"] == [value]
+        else:
+            assert page["is_end"]
 
 
 def test_joint_coverage_limits_only_referenced_domains():
@@ -2291,7 +2343,8 @@ def test_noncontiguous_full_pool_keeps_middle_question_and_timer():
 
 
 @pytest.mark.parametrize("answer,visible", [("Oui", True), ("Non", False)])
-def test_leading_timer_stops_before_submitted_choice_followups(answer, visible):
+@pytest.mark.parametrize("stimulus", [True, False])
+def test_timer_stops_before_submitted_choice_followups(answer, visible, stimulus):
     data, block, timer, _ = conditional_source()
     del timer["DisplayLogic"]
     choice, _, followup, clock, _, closing = block["BlockElements"]
@@ -2302,12 +2355,21 @@ def test_leading_timer_stops_before_submitted_choice_followups(answer, visible):
     block["BlockElements"] = [
         clock, choice, followup, {"Type": "Question", "QuestionID": "QID5"}, closing,
     ]
+    if stimulus:
+        lead = deepcopy(other)
+        lead["PrimaryAttribute"] = "QID6"
+        lead["Payload"].update(
+            QuestionID="QID6", DataExportTag="lead", QuestionType="DB", Selector="TB"
+        )
+        del lead["Payload"]["DisplayLogic"]
+        data["SurveyElements"].append(lead)
+        block["BlockElements"].insert(0, {"Type": "Question", "QuestionID": "QID6"})
     report = import_qsf(data)
     (timer,) = report.humanize_schema["survey"]["page_timers"]
     survey = Survey.from_dict(report.survey.to_dict())
     page = survey.next_group()
     assert page["group_name"] == timer["page"]["group"]
-    assert page["question_names"] == ["consent"]
+    assert page["question_names"] == (["lead", "consent"] if stimulus else ["consent"])
     answers = {"consent": answer}
     for name in (["feedback", "details"] if visible else []) + ["closing"]:
         page = survey.next_group(page["group_name"], answers)

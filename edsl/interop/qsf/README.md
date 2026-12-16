@@ -1562,9 +1562,23 @@ respondent sees the page. For example, two treatment arms can see different
 prompts while a control arm skips the page with no wait and blank timing fields.
 The import report flags these placements with `skip_if_empty`. This requires
 translated display rules based on earlier answers or known assignments.
-A timer with its own condition must still match the prompts. Browser metadata
-capture still requires a visible prompt on every route. The joint coverage
-check considers up to 4,096 combinations of known field values.
+A timer or browser capture with its own condition must still match the prompts.
+The joint coverage check considers up to 4,096 combinations of known field
+values. A value computed by a draw inside a branch can carry an earlier
+assignment forward or be blank. Test which prompt appears after each draw
+and when all draws are skipped.
+
+For pictures inside static display text (`DB/TB` or `DB/PTB`), supply the
+original files through `graphics` by ID or exact URL. The importer binds
+the entire supported fragment to ScenarioList files, preserves image sizes
+and order in Humanize and reuses a file when the same picture recurs.
+Check for `Media` diagnostics if any reference or formatting is unresolved.
+The importer never fetches an image from the source URL.
+
+On a fixed page, a single timer between a stimulus and an unconditional
+question measures the group submitted before ordinary feedback. Both the
+stimulus and the question belong to that visit. Check the bound group even
+when the feedback shares the same exported page number.
 
 When each option of a single-choice question leads to a different follow-up
 after submission, the decision and follow-up occupy separate pages even if
@@ -2659,6 +2673,11 @@ submitting that page records the declared fields. The response table uses
 columns such as `browser_metadata.MetaInfo_Resolution`. An unvisited or
 unsubmitted page has empty cells. Questions answered by a model produce no
 browser sample.
+
+When every prompt can be hidden, look for `skip_if_empty` on the capture
+record. Coopr records a sample only on submission of the visible group.
+Test the skipped route and check for empty export cells, including the
+user agent. Leave the field list as declared by the source.
 
 A live follow-up shares the decision page. The browser samples that group
 whether or not the respondent reveals the follow-up. An ordinary follow-up

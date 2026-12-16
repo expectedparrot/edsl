@@ -137,6 +137,10 @@ def import_qsf_command(
     For fixed-total matrices, data.budget_cells maps budget options to row and column IDs.
     Supply standalone documents with --graphic F_id notes.docx or --graphic F_id notes.pdf.
     Match library_documents and archived_library_documents to their own scenario lists.
+    For inline pictures in display text, pass --graphic ID FILE for each
+    original and compare data.reading_passages with the source image counts.
+    For skip_if_empty in data.browser_metadata or data.page_timers, replay
+    a route with no visible prompts and verify that its export cells stay blank.
     With --include-archived-questions, inspect data.timer_restoration_guide
     for deleted or unplaced timers. They remain outside the live survey.
     Check data.spacers and data.archived_spacers for blank display steps.

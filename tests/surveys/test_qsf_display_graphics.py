@@ -190,6 +190,33 @@ def test_inline_pictures_keep_order_dimensions_and_distinct_files(rasters, trail
     assert "color: #008000" in result.humanize_schema["survey"]["custom_css"]
 
 
+@pytest.mark.parametrize("selector", ["TB", "PTB"])
+def test_display_pictures_share_scenario_files_and_keep_their_sizes(rasters, selector):
+    from edsl import Survey
+
+    data = instrument()
+    raw = data["SurveyElements"][0]["Payload"]
+    other = DETAIL.replace("IM_detail", "IM_other")
+    files = {**rasters, "IM_other": rasters["IM_abc", "2"]}
+    raw.update(QuestionType="DB", Selector=selector, QuestionText=DETAIL + " " + other + DETAIL)
+    result = import_qsf(data, graphics=files)
+    saved = Survey.from_dict(result.survey.to_dict())
+    nodes = result.humanize_schema["questions"]["feedback"]["prompt_content"]
+    first, space, second, last = nodes
+    assert first == last and space == " " and first["field"] != second["field"]
+    assert (first["width"], first["height"], first["alt"]) == (30, 20, "Detail")
+    for node, file in [(first, files["IM_detail", ""]), (second, files["IM_other"])]:
+        assert result.scenario_list[0][node["field"]].base64_string == file.base64_string
+        assert node["field"] in saved["feedback"].question_text
+    assert not any(d.feature == "Media" for d in result.diagnostics)
+
+    for suffix in [other.replace("30px", "15px"), other.replace("IM_other", "IM_missing")]:
+        raw["QuestionText"] = DETAIL + suffix
+        result = import_qsf(data, graphics=files)
+        assert not result.message_prompts and result.scenario_list is None
+        assert any(d.feature == "Media" for d in result.diagnostics)
+
+
 def test_invalid_inline_picture_leaves_no_partial_bindings(rasters):
     data = graphic_source()
     q = data["SurveyElements"][0]["Payload"]

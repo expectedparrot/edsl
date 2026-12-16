@@ -777,8 +777,8 @@ def check_page_visibility(
             and not covers_page_conditions(member_guards, field_domains)
         ):
             if allow_empty_route and _can_skip_empty_page(member_guards, field_domains):
-                # Coopr starts a timer only when it serves the group. A timer
-                # alone does not create a visit or measurements on an empty route.
+                # Coopr starts timing or collects a browser sample only
+                # when it serves the group. Neither creates a visit.
                 return True
             raise ValueError("Unconditional timer has no always-visible page member")
     elif (
@@ -833,7 +833,22 @@ def submitted_timer_pages(block, raw_questions, rows, submitted_followups, page_
             items = rows.get(e.question_id, (None, []))[1]
             if items and items[0].question_name in submitted_followups:
                 cuts.append(i)
-        if cuts and timed == [0]:
+
+        def independent_prompt(element):
+            raw = raw_questions.get(element.question_id, {})
+            items = rows.get(element.question_id, (None, []))[1]
+            return (
+                not raw.get("DisplayLogic") and not raw.get("InPageDisplayLogic")
+                and any(not _is_background_question(item) for item in items)
+            )
+
+        if cuts and len(timed) == 1 and (
+            timed[0] == 0 or any(map(independent_prompt, page[timed[0] + 1:cuts[0]]))
+        ):
+            # A clock between a stimulus and its question measures the
+            # same visit as a leading clock. Feedback based on the submitted
+            # answer is a separate visit. A trailing clock right at the
+            # boundary needs the additional placement checks below.
             yield number, page[:cuts[0]], covered
         elif (
             cuts and cuts[0] > 0

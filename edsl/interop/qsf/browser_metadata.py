@@ -201,7 +201,10 @@ def bind_browser_metadata(
                             "Browser metadata requires its visible source page"
                         )
                     anchors = page_anchors(members, rows, in_page_conditions)
-                    check_page_visibility(raw, anchors, rows, raw_questions, domains)
+                    if check_page_visibility(
+                        raw, anchors, rows, raw_questions, domains, allow_empty_route=True
+                    ):
+                        record["skip_if_empty"] = True
                     record.update(
                         choice_ids=ids,
                         capture=dict(key="qsf_" + qid, page=group, fields=fields),
