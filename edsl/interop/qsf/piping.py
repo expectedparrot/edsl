@@ -214,7 +214,7 @@ class NumericalEntry:
         """Use the respondent's original spelling when the runtime provides it."""
         name = self.name
         return (
-            f"({name}.entered_text | default({name}.answer) if "
+            f"({name}.entered_text | default({name}.answer, true) if "
             f"{name} is defined and ({name}.answer is string or ("
             f"{name}.answer is number and {name}.answer is not boolean)) else '')"
         )

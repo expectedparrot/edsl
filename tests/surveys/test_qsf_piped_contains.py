@@ -219,3 +219,21 @@ def test_numeric_search_cli(tmp_path):
     step, = receipt["data"]["numeric_entry_searches"]
     assert step["source_id"] == "QID17" and step["flow_id"] == "FL_search"
     assert step["source_question"] == "code" and step["question"] == "qsf_entry_text"
+
+
+def test_model_run_uses_number_when_the_runner_has_no_keystrokes():
+    from edsl import Model
+
+    survey = import_qsf(numeric_source(copy=True)).survey
+
+    def reply(user_prompt, system_prompt, files_list):
+        return "12"
+
+    result = survey.by(Model("test", func=reply)).run(
+        cache=False, disable_remote_cache=True, disable_remote_inference=True,
+        progress_bar=False, stop_on_exceptions=True,
+    )[0]
+    assert result.answer["code"] == 12
+    assert result.answer["qsf_entry_text"] == "12"
+    assert result.answer["matched"] == "12"
+    assert "entered_text" not in survey["code"].to_dict()

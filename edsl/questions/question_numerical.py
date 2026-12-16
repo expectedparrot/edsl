@@ -585,6 +585,11 @@ class QuestionNumerical(QuestionBase):
         self.answering_instructions = answering_instructions
         self.permissive = permissive
 
+    # Optional runtime spelling supplied by Humanize. A model answer
+    # only carries a number. Define the attribute in both cases so Jinja
+    # does not fall through to QuestionBase.__getitem__ on a missing key.
+    entered_text: str | None = None
+
     @property
     def scale_labels(self):
         return getattr(self, "_scale_labels", None)
