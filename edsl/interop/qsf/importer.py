@@ -74,6 +74,7 @@ from .timing import (
 )
 from .static_messages import visible_message_html
 from .matrix_displays import display_matrix, video_matrix
+from .counter_pages import compile_counter_pages
 from .prompt_content import styled_prompt
 from .text_prefills import text_prefills
 from .video import archived_embed, responsive_frame, youtube_message
@@ -536,7 +537,7 @@ def _question_schema(
     schema = {"questions": entries}
     if any(
         len(row.get("budget_cells", {})) > 1 or row.get("independent_scales")
-        or row.get("form_images") or row.get("matrix_display")
+        or row.get("form_images") or row.get("matrix_display") or "counter_value" in row
         for row in questions
     ) or any(
         isinstance(entry.get("format"), dict) and entry["format"].get("type") == "numeric_row"
@@ -1229,6 +1230,7 @@ class _Compiler:
         self.scenario_list = None
         self.scenario_list_method = None
         self.field_windows = []
+        self.counter_jumps = []
         self.positioned_fields = {}
         self.budget_math = None
         self.numeric_fields = {}
@@ -1558,6 +1560,8 @@ class _Compiler:
         )
         if self.reversed_scales:
             survey.randomize_scale_direction(*self.reversed_scales, consistent=bool(self.shared_reversals))
+        for name, condition, result in self.counter_jumps:
+            survey.add_rule(name, condition, result)
         for name, guard in self.rules:
             survey.add_skip_rule(name, guard)
         for name, invalid in self.allocation_gates:
@@ -4292,6 +4296,8 @@ class _Compiler:
         self, node, guard=None, uncertain=False, *, arm_guard=None, root_writers=None,
         group_sources=None, position_tests=(),
     ):
+        if node.type == "group" and compile_counter_pages(self, node, guard, uncertain, arm_guard):
+            return
         node = selected_single_child(node)
         if node.type == "randomizer":
             # A category prompt inside the next attempt could refer to a

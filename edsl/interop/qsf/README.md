@@ -1079,6 +1079,37 @@ the earlier row precedes all jumps and has no display condition. Missing
 answers do not satisfy the comparison. A reference to a different row
 or an unknown total stays under review.
 
+## Repeated pages with a local counter
+
+Some exports spell out every possible visit to a block. A group initializes
+a counter, presents the block, then repeats it only if the respondent chose
+a particular column zero times. Each continuation must increment that
+counter by one and return to the same block. Identical tests can span
+nested groups and consecutive branches. The importer checks the entire
+chain before expanding it. It leaves changed tests, unknown row visibility,
+automatic page splits and optional response grids for review.
+
+Each visit has its own page group. Local literals and the visit number
+determine which history rows appear in a SurveyMessage and which single
+row is required in a QuestionMatrix. Its answer key uses the source row
+ID, even when the displayed number differs. Choosing the stop column jumps
+to a hidden QuestionCompute. It returns the first stopping count or the
+last count when the respondent continues through the entire sequence.
+When this chain owns every write and its order is known, later numeric
+field reads can use that result. A following decision page can repeat the
+same history bank, showing only the recap for that result beside its
+controls. External writes and enclosing shuffles require separate checks.
+
+To construct this design in EDSL, give each visit a distinct question name
+and group the history and grid on one page. Build the post-answer rule with
+`survey.add_rule(grid.question_name, condition, result.question_name)`,
+where `condition` tests the chosen stop column using
+`matrix_column_condition(grid, stop_label, ">", 0)` from
+`edsl.surveys.rules`. Use a before-question skip rule on each recap when
+the computed count differs from that recap's number. Test a skipped visit
+after editing a previous response. A stale later answer must never win
+over an earlier stop.
+
 ## Loop & Merge
 
 A loop expands into one native block per source row. Each row keeps its

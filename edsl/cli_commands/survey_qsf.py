@@ -190,6 +190,8 @@ def import_qsf_command(
     Review data.dependent_shuffles for submission boundaries and appended warnings.
     Inspect data.score_draw_steps for scores saved alongside independent draws.
     Test ties and missing answers when comparing two submitted numbers.
+    Check data.counter_pages for each visit's row ID and stopping column.
+    Test an early exit, a segment boundary and the final counter value.
     Inspect data.matrix_displays for shuffled lists, video and timed pictures with no
     response cells. Verify following_grid when an empty picture has a saved shuffle.
     Inspect data.matrix_carousels for one-row-at-a-time rating controls.
@@ -464,6 +466,7 @@ def import_qsf_command(
             for row in report.questions if row.get("carried_matrix_rows")
         ],
         "question_count": len(report.survey.questions),
+        "counter_pages": [a for a in report.assignments if a.get("kind") == "counter_pages"],
         "matrix_displays": [
             {"qid": row["qid"], "flow_id": row["flow_id"], "heading": row["edsl_names"][0],
              **row["matrix_display"]}

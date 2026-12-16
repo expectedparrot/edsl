@@ -597,6 +597,20 @@ standard choice and a write-in on every route. For imported recaps, compare
 each `data.redundant_choice_pipes[].sources` key with the original gate
 options and confirm that the missing ID contributes no text.
 
+Inspect `data.counter_pages` after `ep surveys import-qsf`. Match each
+visit's `question`, `row_id` and `value` to the source block. The
+`stop_column` is an answer ID. Choose its label on the first page,
+on either side of a group boundary and on the last page. Also continue
+all the way through. Check `result` and confirm that exactly one of
+`recap.messages` appears when there is a recap. Check the outer shuffle
+and any other field writes separately.
+
+For a new design, group a SurveyMessage and a required one-row
+QuestionMatrix for each visit. Give every visit a new name. Use
+`matrix_column_condition` with `survey.add_rule` to jump to a hidden
+QuestionCompute on stop. Compute the earliest stop, defaulting to the
+last count. Use `survey.add_skip_rule` to hide recaps for other counts.
+
 Inspect `data.blank_entry_pipes` after import. A message or form sharing
 the entry page shows a blank, even when an in-page condition reveals it.
 `QID7/3` means field 3 of form QID7. To repeat a submitted answer in a new
