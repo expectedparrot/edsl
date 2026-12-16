@@ -311,7 +311,7 @@ class SelectedLabel:
     name: str
     labels: dict[str, str]
 
-    def expression(self):
+    def expression(self, selection=None):
         # Only splice compiler-generated answer variables into the expression.
         # Quote literal segments even if they resemble Jinja syntax.
         pairs = []
@@ -324,7 +324,7 @@ class SelectedLabel:
                 for i, part in enumerate(pieces)
             ]
             pairs.append(json.dumps(key) + ": (" + " ~ ".join(values) + ")")
-        return "({" + ", ".join(pairs) + "}).get(" + text_answer_expression(self.name) + ", '')"
+        return "({" + ", ".join(pairs) + "}).get(" + (selection or text_answer_expression(self.name)) + ", '')"
 
 
 @dataclass(frozen=True)
@@ -353,13 +353,18 @@ class RankedChoices:
 class SelectedWriteIn:
     name: str
     labels: tuple[str, ...]
+    option_labels: dict[str, str] | None = None
 
     def expression(self, use_text):
         labels = json.dumps(self.labels, ensure_ascii=False).replace("&", r"\u0026").replace("'", r"\u0027")
-        return (
-            text_answer_expression(self.name)
-            + " | selected_choice(" + labels + ", " + str(use_text) + ")"
-        )
+        selection = text_answer_expression(self.name) + " | selected_choice(" + labels + ", False)"
+        if not self.option_labels:
+            return text_answer_expression(self.name) + " | selected_choice(" + labels + ", " + str(use_text) + ")"
+        rendered = SelectedLabel(self.name, self.option_labels).expression(selection)
+        if not use_text or not rendered:
+            return rendered
+        detail = text_answer_expression(self.name) + " | write_in_text(" + selection + ")"
+        return "((" + detail + ") or " + rendered + ")"
 
 
 @dataclass(frozen=True)
@@ -420,7 +425,7 @@ def write_in_sources(question, item, raw):
         entries = getattr(item, "write_in_options", None) or {item.other_option_text}
         labels = tuple(source.label for source in sources.values())
         if set(labels) == set(entries):
-            selected = SelectedWriteIn(item.question_name, labels)
+            selected = SelectedWriteIn(item.question_name, labels, getattr(item, "option_labels", None))
             for locator in ("SelectedChoices", "SelectedChoicesTextEntry"):
                 sources[question.id, "ChoiceGroup/" + locator, None] = selected
     return sources
@@ -621,7 +626,7 @@ def pipe_answer_math(text, answers):
     return _SUM.sub(substitute, text)
 
 
-def pipe_text(text, answers, *, prompt=False, expanded=False):
+def pipe_text(text, answers, *, prompt=False, expanded=False, keyed_label=False):
     if not isinstance(text, str) or "${q://" not in text:
         return text
 
@@ -644,10 +649,10 @@ def pipe_text(text, answers, *, prompt=False, expanded=False):
                 return match[0]
             return "{{ " + name.expression() + " | verbatim }}"
         if isinstance(name, (SelectedWriteIn, CheckboxSelection)):
-            if not prompt:
+            if not prompt and not (keyed_label and isinstance(name, SelectedWriteIn)):
                 return match[0]
             expression = name.expression(match[2] == "ChoiceGroup/SelectedChoicesTextEntry")
-            return "{{ " + expression + " | verbatim }}"
+            return "{{ " + expression + " | verbatim }}" if expression else match[0]
         if isinstance(name, WriteInText):
             if not prompt:
                 return match[0]
@@ -746,6 +751,10 @@ def stable_choice_labels(q, raw, answers, fields, eligible_fields, *, budget_inp
         q.type == "single_choice" and raw.get("QuestionType") == "MC"
         and raw.get("Selector") in ("SAVR", "SAHR", "SACOL", "DL")
     )
+    matrix = (
+        q.type == "matrix_single" and raw.get("QuestionType") == "Matrix"
+        and raw.get("Selector") == "Likert" and raw.get("SubSelector") == "SingleAnswer"
+    )
     budget = (
         raw.get("QuestionType") == "CS" and raw.get("Selector") in ("VR", "HR", "VRTL", "HRTL")
         and raw.get("SubSelector") == "TX" and (not raw.get("Randomization") or shuffles_budget(raw))
@@ -753,11 +762,15 @@ def stable_choice_labels(q, raw, answers, fields, eligible_fields, *, budget_inp
         and q.validation.raw.get("Type") == "ChoicesTotal"
     )
     if (
-        not (single_choice or budget)
+        not (single_choice or budget or matrix)
         or not isinstance(definitions, dict) or len(definitions) != len(q.choices)
         or set(definitions) != {c.id for c in q.choices}
         or any(not re.fullmatch(r"[0-9]+", c.id) for c in q.choices)
-        or any(not isinstance(v, dict) or (v.get("TextEntry") and not (budget and budget_inputs))
+        or any(not isinstance(v, dict)
+               or (v.get("TextEntry") and not (
+                   (single_choice and v.get("TextEntryValidation") in (None, "", "None"))
+                   or (budget and budget_inputs)
+               ))
                or v.get("DisplayLogic") or v.get("Image") for v in definitions.values())
         or any(raw.get(k) for k in (
             "DefaultChoices", "ChoiceDisplayLogic", "DynamicChoices", "DynamicChoicesData",
@@ -787,7 +800,7 @@ def stable_choice_labels(q, raw, answers, fields, eligible_fields, *, budget_inp
             or len(tokens) != text.count("${")
         ):
             return None
-        resolved = pipe_text(text, answers or {})
+        resolved = pipe_text(text, answers or {}, keyed_label=single_choice)
         value = display(_FIELD.sub(substitute, resolved))
         if "${" in value or not value or value.count("{{") != len(tokens):
             return None

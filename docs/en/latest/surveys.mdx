@@ -361,6 +361,33 @@ Review `data.archived_editor_passages` before reusing a deleted display.
 These entries preserve the blank original prompt alongside a reference
 to the alternate editor copy. Supply its original images with `--graphic`.
 
+When a choice label includes a prior answer, keep the answer key fixed
+even if two labels could look identical. For example, this follow-up
+uses the respondent's city and requires a reason for changing it.
+
+```python
+from edsl import QuestionFreeText, QuestionMultipleChoiceWithOther, Survey
+
+city = QuestionFreeText(question_name="city", question_text="Which city?")
+review = QuestionMultipleChoiceWithOther(
+    question_name="review", question_text="Keep this city?",
+    question_options=["keep", "change"],
+    option_labels={"keep": "Keep {{ city.answer | verbatim }}", "change": "Change it"},
+    write_in_options={"change": "required"},
+)
+survey = Survey([city, review])
+```
+
+Put `city` on an earlier page. A written answer such as `change: Lima`
+uses the key. For a QSF import, compare `data.keyed_write_ins` with
+`data.choice_keys`. Try selecting a required option without a reason,
+then enter one and go back to edit the city.
+
+Inspect `data.replaced_recipient_inputs` for each scenario field a branch
+may replace. Test the incoming value, a missing column, and two successive
+matches. Each later prompt should see the last assignment on its path.
+Keep the source row keys when a matrix uses these values in row labels.
+
 For a full shuffle with a write-in choice, include its label in the
 option list and add the question to `questions_to_randomize`. Use
 `options_to_pin` only if the label should stay in one position. After

@@ -4884,6 +4884,8 @@ class _Compiler:
         }
         spellings = self.writer_spellings
         fallback_keys = self.recipient_answer_defaults(root_children, inputs, spellings)
+        if self.literal_writes:
+            fallback_keys.update(self.guarded_recipient_inputs(root_children, inputs))
 
         panel_copies, replaced = self.ordered_panel_inputs(root_children, inputs)
         inputs.update(key for _, key in panel_copies.values())
@@ -5337,6 +5339,54 @@ class _Compiler:
                 # Keep the original panel value for the earlier decision.
                 replaced.add(key)
         return copies, replaced
+
+    def guarded_recipient_inputs(self, children, inputs):
+        """Preserve incoming text until a known branch assigns a new value."""
+        declared = set()
+        writes = Counter()
+        for index, node in enumerate(children):
+            if node.type == "embedded_data":
+                declared.update(recipient_inputs(node))
+                continue
+            if (
+                node.type != "branch" or not node.branch_logic
+                or node.raw.keys() - {"Type", "FlowID", "Description", "BranchLogic", "Flow"}
+            ):
+                continue
+            for child in node.children:
+                if child.type == "end_survey":
+                    break
+                values = initial_literals(child, branch=True)
+                if not values or not self.supports_positioned_literal(child):
+                    continue
+                if all("{" not in v for v in values.values()):
+                    writes.update(values.keys() & declared)
+                    continue
+                # A direct copy from an earlier required text field can replace
+                # the incoming value. Optional or gated prompts need a proof
+                # that the copy and the prompt have identical visibility.
+                if not index or len(values) != 1 or child is not node.children[0]:
+                    continue
+                key, value = next(iter(values.items()))
+                ref = BRANCH_PIPE.fullmatch(value)
+                prior = children[index - 1]
+                if not ref or not ref[1] or key not in declared or prior.type not in ("block", "standard"):
+                    continue
+                source = self.questions.get(ref[1])
+                block = self.blocks.get(prior.block_id)
+                if (
+                    source and block and self.question_placements[ref[1]] == 1
+                    and any(e.question_id == ref[1] for e in block.elements)
+                    and source.validation and source.validation.force_response
+                    and self.raw[ref[1]].get("QuestionType") == "TE"
+                    and self.raw[ref[1]].get("Selector") in ("SL", "ML")
+                    and not self.raw[ref[1]].get("DisplayLogic")
+                ):
+                    writes[key] += 1
+        return {
+            key for key in inputs & declared
+            if writes[key] and writes[key] + 1 == self.writers[key] == self.writer_spellings[key.casefold()]
+        }
 
     def recipient_answer_defaults(self, children, inputs, spellings):
         """Recognize a declared scenario value filled in by an empty-field branch."""
@@ -6894,7 +6944,9 @@ class _Compiler:
                 self.numeric_pipe_names.add(name)
             # Either side can forward respondent text. Keep it literal across
             # repeated renders and never infer a finite routing domain.
-            if field in expressions or (marker and field in self.piped_text_fields):
+            if field in expressions or (marker and (
+                field in self.piped_text_fields or field in self.recipient_fields
+            )):
                 self.piped_text_fields.add(field)
                 self.guaranteed_field_domains.pop(field, None)
                 domain.clear()
@@ -11182,6 +11234,18 @@ class _Compiler:
                 q.choices, self.fields, self.guaranteed_field_domains, self.assigned_rows
             ))
             if (
+                q.type == "matrix_single" and not (archived or row_conditions or row_sample or stable_matrix_rows)
+                and self.recipient_fields and any("${e://Field/" in str(c.text) for c in q.choices)
+            ):
+                # Contact values can collide or be replaced on a later path.
+                # Each rating belongs to the source row ID even after a shuffle.
+                keyed_rows = stable_choice_labels(q, raw, {}, self.fields, self.recipient_fields)
+                if keyed_rows:
+                    q = replace(q, choices=[
+                        replace(c, text=keyed_rows["choice_" + c.id]) for c in q.choices
+                    ])
+                    stable_matrix_rows = True
+            if (
                 q.type == "matrix_single" and raw.get("Selector") == "Likert"
                 and raw.get("SubSelector") == "SingleAnswer"
                 and not raw.get("AnswerDisplayLogic")
@@ -11275,7 +11339,7 @@ class _Compiler:
 
             text = PROMPT_FIELD.sub(render_field, q.raw_text)
             q = replace(q, raw_text=text)
-            rendered = choice_labels.values() if calculated and choice_labels else (str(c.text) for c in q.choices + q.scale)
+            rendered = choice_labels.values() if choice_labels else (str(c.text) for c in q.choices + q.scale)
             content = " ".join([text, *rendered])
         if not archived and "${loc://" in q.raw_text:
             def render_location(match):

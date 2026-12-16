@@ -423,6 +423,7 @@ class QuestionMultipleChoiceWithOther(OptionContentMixin, QuestionBase):
             question_text=self.question_text,
             question_options=self.question_options,
             option_content=self.option_content,
+            option_labels=self.option_labels,
         )
 
     @property
@@ -448,6 +449,7 @@ class QuestionMultipleChoiceWithOther(OptionContentMixin, QuestionBase):
         other_option_text: str = "Other",
         write_in_options: Optional[dict[str, Literal["optional", "required"]]] = None,
         option_content: Optional[dict[str, list[str | dict]]] = None,
+        option_labels: Optional[dict[str, str]] = None,
     ):
         """
         Initialize a new multiple choice with "Other" question.
@@ -462,6 +464,10 @@ class QuestionMultipleChoiceWithOther(OptionContentMixin, QuestionBase):
 
         question_options : Union[list[str], list[list], list[float], list[int]]
             Available options. By default the question adds an "Other" option.
+
+        option_labels : dict, optional
+            Display text for each fixed answer key. Labels may reference prior
+            answers. The submitted choice and its write-in mode use the key.
 
         write_in_options : dict, optional
             Map listed choices to "optional" or "required" for text entry.
@@ -511,12 +517,25 @@ class QuestionMultipleChoiceWithOther(OptionContentMixin, QuestionBase):
                 raise ValueError("Picture write-ins use listed option keys without enumeration.")
             self._option_content = _checked_option_content(question_options, option_content)
 
+        if option_labels is not None:
+            if (not write_in_options or option_content is not None
+                    or not isinstance(option_labels, dict) or set(option_labels) != set(question_options)
+                    or not all(k.strip() and "{" not in k and "}" not in k for k in question_options)
+                    or not all(isinstance(v, str) for v in option_labels.values())):
+                raise ValueError("Named write-ins require one text label per fixed key and no option_content.")
+            self._option_labels = dict(option_labels)
+
         # Add other specific attributes
         self._include_comment = include_comment
         self.use_code = use_code
         self.answering_instructions = answering_instructions
         self.question_presentation = question_presentation
         self.permissive = permissive
+
+    @property
+    def option_labels(self):
+        """Displayed text by stable answer key, including choices with text fields."""
+        return getattr(self, "_option_labels", None)
 
     @property
     def write_in_options(self):
@@ -553,13 +572,14 @@ class QuestionMultipleChoiceWithOther(OptionContentMixin, QuestionBase):
 
             return Environment(autoescape=True).from_string("""
             {% for option in options %}
-            <label><input type="radio" name="{{ name }}" value="{{ option }}">{{ option }}</label>
+            <label><input type="radio" name="{{ name }}" value="{{ option }}">{{ labels.get(option, option) }}</label>
             {% if option in modes %}
             <input type="text" name="{{ name }}_other_text_{{ loop.index0 }}"
-                   aria-label="{{ option }}">
+                   aria-label="{{ labels.get(option, option) }}">
             {% endif %}
             {% endfor %}
-            """).render(name=self.question_name, options=self.question_options, modes=self.write_in_options)
+            """).render(name=self.question_name, options=self.question_options, modes=self.write_in_options,
+                        labels=self.option_labels or {})
         if hasattr(self, "option_labels"):
             option_labels = self.option_labels
         else:

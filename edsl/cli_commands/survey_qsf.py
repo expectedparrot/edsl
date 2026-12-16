@@ -242,6 +242,8 @@ def import_qsf_command(
     Check data.score_visits for quiz attempts and their source questions.
     A shuffled retry lists condition_question and the previous_score to keep if skipped.
     Inspect data.choice_keys for source choice IDs mapped to stable answer keys.
+    Match data.keyed_write_ins to these keys before testing filled and skipped labels.
+    Inspect data.replaced_recipient_inputs for scenario values replaced by branch writes.
     After a start-over choice, replay the next attempt with a different answer.
     Check that image-only selection pipes show the current attempt's pictures.
     Existing output files are never replaced.
@@ -593,6 +595,25 @@ def import_qsf_command(
             and versioned.intersection(a["fields"])
         ]
         summary["score_replacement_guide"] = "ep skills show edsl-surveys --reference references/score-snapshots.md"
+    keyed = {
+        item.question_name: item.write_in_options for item in report.survey.questions
+        if item.question_type == "multiple_choice_with_other" and item.option_labels
+    }
+    if keyed:
+        summary["keyed_write_ins"] = keyed
+    incoming = {
+        field: name for plan in report.assignments if plan.get("kind") == "recipient_scenario_input"
+        for field, name in plan["fields"].items()
+    }
+    replacements = [
+        {"field": field, "initial": incoming[field], "replacement": name,
+         "branch_flow_id": plan["branch_flow_id"]}
+        for plan in report.assignments
+        if plan.get("kind") in ("conditional_literal_write", "conditional_piped_write")
+        for field, name in plan.get("fields", {}).items() if field in incoming
+    ]
+    if replacements:
+        summary["replaced_recipient_inputs"] = replacements
     for prefix, bank in (("", report), ("archived_", report.archived_questions)):
         if bank is None:
             continue

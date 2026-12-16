@@ -5,6 +5,11 @@
 {{ option }}: {% for part in option_content[option] %}{% if part is string %}{{ part }}{% else %}{{ scenario[part["field"]] }}{% endif %}{% endfor %}{% if write_in_options and option in write_in_options %} [{{ write_in_options[option] }} text]{% elif option == other_option_text %} [{{ inline_other or "optional" }} text]{% endif %}
     {% endfor %}
 Use the option key when answering.
+{% elif option_labels is defined and option_labels %}
+    {%- for option in question_options %}
+{{ option }}: {{ option_labels[option] }}{% if option in write_in_options %} [{{ write_in_options[option] }} text]{% endif %}
+    {% endfor %}
+Use the option key when answering.
 {% elif use_code %}
     {%- for option in question_options %}
 {{ loop.index0 }}: {{option}}

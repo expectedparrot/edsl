@@ -1027,7 +1027,7 @@ def convert_item(
             q.type == "single_choice" and len(entry) == 1
             and flagged(values[q.choices[entry[0]].id].get("TextEntryForceResponse"))
         )
-        named = bool(entry and option_content) or (
+        named = bool(entry and (option_content or choice_labels)) or (
             (len(entry) > 1 or single_required)
             and all(label and "{{" not in label and "${" not in label for label in opts)
             and not any(label.startswith(opts[i] + ": ") for label in opts for i in entry)
