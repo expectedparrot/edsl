@@ -774,8 +774,11 @@ def stable_choice_labels(q, raw, answers, fields, eligible_fields, *, budget_inp
                or v.get("DisplayLogic") or v.get("Image") for v in definitions.values())
         or any(raw.get(k) for k in (
             "DefaultChoices", "ChoiceDisplayLogic", "DynamicChoices", "DynamicChoicesData",
-            "ChoiceRandomization", "GradingData", "DynamicAnswers", "DynamicAnswersData",
+            "ChoiceRandomization", "DynamicAnswers", "DynamicAnswersData",
         ))
+        # A radio label changes only its presentation. Keep the original
+        # choice IDs for grading and leave score translation to the score compiler.
+        or (raw.get("GradingData") and not single_choice)
         or f"q://{q.id}/" in str(raw.get("DisplayLogic"))
     ):
         return None

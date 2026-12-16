@@ -38,7 +38,7 @@ from .distinct_rounds import (
     compile_distinct_rounds, compile_display_rounds, compile_unseen_rounds,
     compile_literal_rounds, compile_repeated_literals,
 )
-from .drill_down import deleted_drill_down_template, drill_down_question
+from .drill_down import deleted_drill_down_template, drill_down_question, drill_down_test
 from .page_writes import PageWrites, emit_page_writes, page_writes
 from .first_display import first_display
 from .group_conditions import _has_jump, bind_positions, group_condition, valid_sources
@@ -1181,6 +1181,7 @@ class _Compiler:
         self.score_domains = {}
         self.score_write_complements = {}
         self.conditional_fields = set()
+        self.branch_recipients = {}
         self.recipient_prompt_copies = {}
         self.ordered_literals = set()
         self.routing_inputs = set()
@@ -3071,7 +3072,7 @@ class _Compiler:
             return write_in_comparison(test, source[0], source[1][0], self.raw[qid])
         if (
             flow_branch and previous and operator in ("Selected", "NotSelected")
-            and qid in self.exposure_blocks and raw.get("QuestionType") == "MC"
+            and qid in self.exposure_blocks and raw.get("QuestionType") in ("MC", "DD")
             and self.question_placements[qid] == 1
         ):
             # A fixed block can jump over a required choice. A later branch
@@ -3835,6 +3836,16 @@ class _Compiler:
         raw = self.raw.get(question.id, {})
         locator = test.get("ChoiceLocator")
         prefix = f"q://{question.id}/SelectableChoice/"
+        if raw.get("QuestionType") == "DD":
+            if (
+                len(items) != 1 or items[0].question_type != "multiple_choice"
+                or test.get("QuestionID") != question.id
+                or not isinstance(locator, str)
+                or not self.valid_entry_locator(test, question.id, locator)
+            ):
+                return None
+            name = items[0].question_name
+            return drill_down_test(test, question.id, name, self.drill_down_settings.get(name))
         if raw.get("QuestionType") == "PGR":
             if (
                 len(items) != 1 or items[0].question_type != "group_rank"
@@ -4974,6 +4985,7 @@ class _Compiler:
             self.conditional_fields, score_defaults = self.conditional_literal_fields(
                 children, spellings, mixed_defaults
             )
+            self.prepare_branch_recipients(children)
             self.conditional_fields.update(fallback_keys)
             if self.has_repeats:
                 self.quiz_attempts = shuffled_quizzes(self, children)
@@ -6302,6 +6314,42 @@ class _Compiler:
             allow_label=lambda key, value: label_only(self, key, [value]),
         )
 
+    def prepare_branch_recipients(self, children):
+        """Recognize scenario reads alongside literal writes in ordered root branches."""
+        counts = Counter()
+        readers = {}
+        for branch in children:
+            if (
+                branch.type != "branch" or not branch.branch_logic
+                or branch.raw.keys() - {"Type", "FlowID", "Description", "Flow", "BranchLogic"}
+                or any(child.type != "embedded_data" for child in branch.children)
+            ):
+                continue
+            for child in branch.children:
+                keys = list(recipient_inputs(child))
+                if (
+                    keys and len(set(keys)) == len(child.raw["EmbeddedData"])
+                    and all(recipient_label(key) for key in keys)
+                ):
+                    readers[id(child)] = keys
+                    counts.update(keys)
+                    continue
+                row = self.branch_literals(child)
+                if row and self.supports_positioned_literal(child) and all(
+                    "{" not in value for value in row.values()
+                ):
+                    counts.update(row.keys())
+        # A second declaration might share a row with an unresolvable
+        # field. Never treat a partially bound row as a complete writer.
+        declarations = Counter(key for keys in readers.values() for key in keys)
+        for identity, keys in readers.items():
+            if all(
+                declarations[k] == 1 and counts[k] == self.writers[k] == self.writer_spellings[k.casefold()]
+                for k in keys
+            ):
+                self.branch_recipients[identity] = keys
+                self.conditional_fields.update(keys)
+
     def conditional_literal_fields(self, children, spellings, mixed_defaults):
         """Only bind fields whose every write has a known position and guard."""
         counts = Counter()
@@ -6400,6 +6448,10 @@ class _Compiler:
     def visit_literal_branch(self, branch, condition, parent_guard, local_draws):
         writes = []
         for child in branch.children:
+            recipients = self.branch_recipients.get(id(child))
+            if recipients:
+                writes.append({k: None for k in recipients if k in self.conditional_fields})
+                continue
             row = self.branch_literals(child) or {}
             values = {k: v for k, v in row.items() if k in self.conditional_fields}
             # A calculated row needs all its operands and sibling writes.
@@ -6437,6 +6489,9 @@ class _Compiler:
             ):
                 continue
             if values and self.conditional_fields.issuperset(values):
+                if id(child) in self.branch_recipients:
+                    self.bind_recipient_fields(child, values, marker=marker, branch_id=branch.id)
+                    continue
                 compiled = self.branch_values(child, values)
                 if compiled is not None:
                     pipes, calculations = compiled
@@ -7387,18 +7442,29 @@ class _Compiler:
                                      scenario_field=column))
         return True
 
-    def bind_recipient_fields(self, node, keys, *, inferred=False, location_columns=None):
+    def bind_recipient_fields(
+        self, node, keys, *, inferred=False, location_columns=None, marker=None, branch_id=None,
+    ):
         start = len(self.items)
         mapping = {}
         for field in keys:
             name = make_name(f"qsf_{field}", node.id, self.names)
+            column = location_columns[field] if location_columns else field
+            expression = "value if value is not none else ''"
+            if marker:
+                prior = self.fields.get(field)
+                fallback = f"{prior[0]}.answer" if prior else "''"
+                expression = (
+                    f"({expression}) if {marker} is defined and {marker}.answer == 'taken' "
+                    f"else {fallback}"
+                )
+                self.guaranteed_field_domains.pop(field, None)
             self.items.append(
                 QuestionCompute(
                     question_name=name,
                     question_text=(
                         "{% set value = (scenario | default({}))["
-                        + repr(location_columns[field] if location_columns else field)
-                        + "] | default('') %}{{ (value if value is not none else '') | verbatim }}"
+                        + repr(column) + "] | default('') %}{{ (" + expression + ") | verbatim }}"
                     ),
                     result_type="text",
                 )
@@ -7410,10 +7476,12 @@ class _Compiler:
         self.field_windows.append((start, len(self.items) - 1))
         self.assignments.append(
             dict(
-                kind=("location_alias" if location_columns else
+                kind=("conditional_recipient_input" if marker else
+                      "location_alias" if location_columns else
                       "contact_scenario_input" if inferred else "recipient_scenario_input"),
                 flow_id=node.id, fields=mapping,
                 **({"scenario_fields": location_columns} if location_columns else {}),
+                **({"condition_question": marker, "branch_flow_id": branch_id} if marker else {}),
             )
         )
 

@@ -88,6 +88,28 @@ def _levels(raw, notes=None):
     return levels, order, optional, tag, text
 
 
+def drill_down_test(test, qid, name, settings):
+    """Match a submitted path at the level identified by a source answer ID."""
+    match = re.fullmatch(r"q://([^/]+)/SelectableAnswer/([0-9]+)", test["ChoiceLocator"])
+    if (
+        not settings or not match or match[1] != qid
+        or test.get("Operator") not in ("Selected", "NotSelected")
+        or test.get("RightOperand") not in (None, "")
+    ):
+        return None
+    codes = settings["format"]["source"]["codes"]
+    path = next((label for label, code in codes.items() if code == match[2]), None)
+    if path is None:
+        return None
+    # Include the separator so that East never matches Eastern. An optional
+    # menu may stop at East itself. An absent submission proves neither test.
+    prefix = path + " ~ "
+    literal = repr(prefix).replace("{", r"\x7b").replace("}", r"\x7d")
+    value = "{{ " + name + ".answer if " + name + " and " + name + ".answer else 'None' }}"
+    op = "==" if test["Operator"] == "Selected" else "!="
+    return f"({value} != None and ({value} + ' ~ ')[:{len(prefix)}] {op} {literal})"
+
+
 def drill_down_question(raw, name, css, notes=None):
     levels, order, optional, tag, text = _levels(raw, notes)
     answers, tree = raw.get("Answers"), raw.get("AnswerMap")

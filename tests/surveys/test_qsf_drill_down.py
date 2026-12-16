@@ -163,3 +163,73 @@ def test_partial_or_dynamic_deleted_trees_stay_unresolved(change):
     data, raw = discarded_tree()
     raw.update(change)
     assert not import_qsf(data, include_archived_questions=True).archived_questions.drill_down_templates
+
+
+def routed_menu(code, operator="Selected", *, required=False, display=False):
+    data = source(required)
+    elements = data["SurveyElements"]
+    test = {
+        "Type": "Expression", "LogicType": "Question", "QuestionID": "QID1",
+        "ChoiceLocator": f"q://QID1/SelectableAnswer/{code}", "Operator": operator,
+    }
+    logic = {"Type": "BooleanExpression", "0": {"Type": "If", "0": test}}
+    if display:
+        elements[0]["Payload"]["DisplayLogic"] = logic
+    else:
+        blocks = elements[2]["Payload"]
+        follow = blocks[0]["BlockElements"].pop()
+        blocks[0]["BlockElements"].pop()
+        blocks.append({"ID": "BL_2", "BlockElements": [follow]})
+        elements[3]["Payload"]["Flow"].append({
+            "Type": "Branch", "FlowID": "FL_3", "BranchLogic": logic,
+            "Flow": [{"Type": "Block", "ID": "BL_2", "FlowID": "FL_4"}],
+        })
+    return data, test
+
+
+@pytest.mark.parametrize("display", [True, False])
+@pytest.mark.parametrize("operator", ["Selected", "NotSelected"])
+@pytest.mark.parametrize("code", ["0", "1"])
+def test_route_on_drill_down_level_after_reload(tmp_path, code, operator, display):
+    data, _ = routed_menu(code, operator, display=display)
+    raw = data["SurveyElements"][1]["Payload"]
+    for entry in raw["Answers"]:
+        entry["Display"] = entry["Display"].replace("West", "Eastern")
+    report = import_qsf(data)
+    assert not any(d.feature in ("BranchLogic", "DisplayLogic") for d in report.diagnostics)
+    path = tmp_path / "menu"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    for path in [*survey["consent"].question_options, None]:
+        selected = path == "East ~ Center" or (code == "0" and path == "East")
+        expected = bool(path) and selected == (operator == "Selected")
+        assert survey.rule_collection.skip_question_before_running(
+            survey.question_names.index("feedback"), {"consent.answer": path}
+        ) == (not expected)
+
+
+@pytest.mark.parametrize("changes", [
+    {"ChoiceLocator": "q://QID1/SelectableAnswer/9"},
+    {"ChoiceLocator": "q://QID1/SelectableChoice/7"},
+    {"LeftOperand": "q://QID1/SelectableAnswer/3"},
+    {"QuestionIDFromLocator": "QID2"}, {"RightOperand": "1"},
+])
+def test_unknown_drill_down_routes_require_review(changes):
+    data, test = routed_menu("1")
+    test.update(changes)
+    assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
+
+
+def test_single_level_route_uses_answer_id_even_when_it_differs_from_level_id():
+    data, _ = routed_menu("13", required=True)
+    data["SurveyElements"][1]["Payload"].update(
+        Choices={"7": {"Display": "Age"}}, ChoiceOrder=["7"],
+        Answers={"13": {"Display": "18-24"}, "1": {"Display": "25+"}},
+        AnswerMap={"1": None, "13": None},
+    )
+    report = import_qsf(data)
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    for value in ("18-24", "25+"):
+        assert report.survey.rule_collection.skip_question_before_running(
+            1, {"consent.answer": value}
+        ) == (value != "18-24")

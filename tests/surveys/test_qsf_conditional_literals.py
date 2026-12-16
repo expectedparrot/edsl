@@ -621,3 +621,65 @@ def test_piped_draw_then_conditional_replacement_uses_each_version(tmp_path, eve
         )
     context["EmbeddedData"][0]["Field"] = "missing"
     assert any(d.feature == "Randomizer" for d in import_qsf(data, allocation_scope="sites").diagnostics)
+
+
+def test_recipient_read_inside_branch_keeps_previous_value_on_bypass(tmp_path):
+    data, flow = conditional_source()
+    row = flow[2]["Flow"][0]
+    row["EmbeddedData"] = [{"Type": "Recipient", "Field": "site"}]
+    flow[3]["BranchLogic"]["0"]["0"]["RightOperand"] = "East"
+    report = import_qsf(data)
+    one, two = report.assignments
+    assert two["kind"] == "conditional_recipient_input"
+    assert two["branch_flow_id"] == "FL_second"
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    path = tmp_path / "conditional_reader"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    reader = two["fields"]["site"]
+    for contact in ("East", "002", "", None, "{{ untouched }}"):
+        for taken in (True, False):
+            context = {"scenario": {"site": contact}, one["fields"]["site"]: {"answer": "001"}}
+            if taken:
+                context[two["condition_question"]] = {"answer": "taken"}
+            value = survey[reader].answer_question_directly(context)["answer"]
+            assert value == ((contact or "") if taken else "001")
+            assert survey.rule_collection.skip_question_before_running(
+                survey.question_names.index("end"), {reader + ".answer": value}
+            ) == (value != "East")
+
+
+@pytest.mark.parametrize("change", ["invalid", "duplicate", "alias", "hidden"])
+def test_unsafe_recipient_branch_does_not_supply_followup(change):
+    data, flow = conditional_source()
+    entries = [{"Field": "site", "Type": "Recipient"}]
+    flow[2]["Flow"][0]["EmbeddedData"] = entries
+    if change == "invalid":
+        flow[2]["BranchLogic"]["0"]["0"]["Operator"] = "Unsupported"
+    elif change == "duplicate":
+        entries.append(entries[0].copy())
+    elif change == "alias":
+        entries.append({"Field": "Site", "Type": "Recipient"})
+    else:
+        entries[0]["FlowOnly"] = True
+    report = import_qsf(data)
+    assert not any(a.get("kind") == "conditional_recipient_input" for a in report.assignments)
+    assert any(d.source_id == "FL_gate" and d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+def test_graded_choice_labels_use_recipient_values_without_changing_choice_ids():
+    data, flow = conditional_source()
+    flow[2]["Flow"][0]["EmbeddedData"] = [{"Type": "Recipient", "Field": "site"}]
+    flow[3]["BranchLogic"]["0"]["0"]["RightOperand"] = "East"
+    raw = next(e["Payload"] for e in data["SurveyElements"] if e.get("PrimaryAttribute") == "QIDend")
+    raw.update(
+        QuestionType="MC", Selector="SAHR", Choices={
+            "4": {"Display": "Visit ${e://Field/site}"}, "9": {"Display": "Stay home"}
+        }, ChoiceOrder=["4", "9"], GradingData=[{"ChoiceID": "4", "Grades": {"SC_test": "1"}}],
+    )
+    report = import_qsf(data)
+    item = report.survey["end"]
+    assert item.question_options == ["choice_4", "choice_9"]
+    name = report.assignments[1]["fields"]["site"]
+    assert item.data["option_labels"]["choice_4"] == "Visit {{ " + name + ".answer | verbatim }}"
+    assert any(d.feature == "GradingData" for d in report.diagnostics)

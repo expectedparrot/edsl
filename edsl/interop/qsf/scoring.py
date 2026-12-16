@@ -50,7 +50,13 @@ def _terms(raw, mapped, grades, *, domains=None):
             return None
         options = _label_map(question.scale)
     elif item.question_type == "multiple_choice" and raw.get("QuestionType") == "MC":
-        options = _label_map(question.choices)
+        keys = {c.id: "choice_" + c.id for c in question.choices}
+        # Piped radio captions can coincide. A keyed question submits the
+        # stable choice ID even if the respondent sees identical captions.
+        if set(item.data.get("option_labels") or {}) == set(keys.values()):
+            options = keys
+        else:
+            options = _label_map(question.choices)
     else:
         return None
     if list(options.values()) != item.question_options:

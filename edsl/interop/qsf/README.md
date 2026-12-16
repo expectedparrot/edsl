@@ -2065,6 +2065,15 @@ A contact record may already contain a site code. If the field is empty,
 the survey can ask for the code in a single text box, then copy the answer
 into the same field. Look for `recipient_scenario_input` and
 `conditional_piped_write` in the import report's `assignments`.
+
+A root branch containing only embedded data can also read a recipient
+column. Look for `conditional_recipient_input`. Supply each field by its
+exact name in the attached ScenarioList. When the branch runs, a missing
+or null value reads as empty text. When it is bypassed, the previous value
+survives. The importer checks for one recipient declaration per field and
+known literal writers in ordered branches. A later radio question can
+display these values while recording stable choice IDs. Inspect
+`GradingData` separately before using a source score.
 The latter's `condition_question` records entry into the branch.
 Use the question named in its `fields` mapping to check the final value.
 
@@ -3314,6 +3323,12 @@ the sole child of its parent. Choosing it exports that cell's ID. Stopping
 at the parent on an optional question leaves the final column empty.
 Check the question's `notes` in the import report for these decisions.
 Ambiguous blank siblings, broken paths and absent live trees need review.
+
+Branches and display conditions can test a menu answer by its source ID
+(`q://QID7/SelectableAnswer/13`). If 13 identifies East, both `East` and
+`East ~ Center` match. `Eastern` and `West ~ Center` do not. A test for the
+leaf matches only its own path. With no submission, neither `Selected` nor
+`NotSelected` fires. An unknown answer ID or a conflicting locator needs review.
 
 When a deleted question still defines menus but contains neither `Answers`
 nor `AnswerMap`, import with `--include-archived-questions`. Inspect

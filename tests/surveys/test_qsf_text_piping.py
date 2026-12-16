@@ -291,6 +291,14 @@ def test_field_labels_require_known_sources_and_supported_choices(case):
     elif case == "graded":
         raw["GradingData"] = [{"ChoiceID": "7", "Grades": {"SC_x": 1}}]
     report = import_qsf(data)
+    if case == "graded":
+        name = report.assignments[0]["fields"]["color"]
+        item = report.survey["pick"].render({name: {"answer": "blue"}})
+        assert item.option_labels == {"choice_2": "green", "choice_7": "blue"}
+        assert item.question_options == ["choice_2", "choice_7"]
+        assert any(d.feature == "GradingData" for d in report.diagnostics)
+        assert not any(d.feature == "PipedText" for d in report.diagnostics)
+        return
     if case == "collision":
         name = report.assignments[0]["fields"]["color"]
         item = report.survey["pick"].render({name: {"answer": "green"}})

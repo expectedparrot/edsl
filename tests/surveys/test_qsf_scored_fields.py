@@ -422,3 +422,22 @@ def test_direct_totals_reject_partial_or_unsubmitted_scores(case):
     report = import_qsf(data)
     assert any(d.feature == "PipedText" for d in report.diagnostics)
     assert "${gr://SC_a/Score}" in report.survey["feedback"].question_text
+
+
+def test_grade_submitted_key_even_when_two_captions_match():
+    from tests.surveys.test_qsf_text_piping import field_label_source
+
+    data = field_label_source(values=("red", "green"))
+    data["SurveyElements"][0]["Payload"]["GradingData"] = [
+        {"ChoiceID": "7", "Grades": {"SC_a": 3}},
+    ]
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow.append(dict(
+        Type="EmbeddedData", FlowID="FL_score",
+        EmbeddedData=[dict(Type="Custom", Field="score", Value="${gr://SC_a/Score}")],
+    ))
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    score = survey[report.assignments[-1]["fields"]["score"]]
+    for key, value in (("choice_7", 3), ("choice_2", 0), ("green", 0)):
+        assert score.answer_question_directly({"pick": {"answer": key}})["answer"] == value

@@ -593,6 +593,10 @@ Record any differences in routing, validation, randomization, embedded data or b
 
 For a Qualtrics drill-down (`DD/DL`), the importer creates one multiple-choice question. Each option records a path, such as `East ~ Center`. The Humanize format uses the ordered level labels to show linked menus and preserves the source export column and code for each level. Required items allow terminal paths. Optional items also allow partial paths and leave later export columns blank. If the answer tree is missing or inconsistent, inspect the import report before fielding the survey. [Linked dropdown example](https://docs.expectedparrot.com/en/latest/humanize_schema#show-linked-dropdowns-for-one-multiple-choice-answer)
 
+Check drill-down routing with a parent, a complete path, a similarly named sibling and an unanswered menu. `SelectableAnswer` uses the answer ID in the source tree. For a new survey, test the full path for a leaf. To route East and all its towns, include exactly `East` and the paths beginning with `East ~ `. A blank submission should trigger neither side of a selection test.
+
+When the report contains `conditional_recipient_input`, attach a ScenarioList with the exact columns in `fields`. Try both paths with different incoming and previous values. The branch reads the incoming text only when taken. A missing column then becomes blank. Skipping the branch keeps the previous value. For piped radio labels, verify the displayed wording as well as the saved choice IDs. Check any grading findings separately.
+
 Check the question's `notes` for a single menu caption taken from the prompt or a
 separately coded empty leaf displayed as `(blank)`. Test both a partial answer and
 an explicit empty leaf when optional. Confirm the latter exports a code. With
