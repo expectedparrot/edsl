@@ -33,7 +33,11 @@ def _has_piped_headings(data):
 
 
 def _has_templates(data):
-    return _has_piped_headings(data) or any(_is_template(value) for value in data.values())
+    numbers = any(
+        isinstance(part, dict) and "numeric_answer" in part
+        for parts in (data.get("option_content") or {}).values() for part in parts
+    )
+    return numbers or _has_piped_headings(data) or any(_is_template(value) for value in data.values())
 
 
 def _table_renderer(answers, scenario):
@@ -89,6 +93,10 @@ def resolve_question_data(
     Returns question_data itself when nothing needs resolving, else a copy.
     """
     resolved = dict(question_data)
+    if resolved.get("option_content"):
+        from ..questions.option_content import resolve_numeric_parts
+
+        resolved["option_content"] = resolve_numeric_parts(resolved["option_content"], answer_dict)
     if option_permutation is not None:
         resolved["question_options"] = option_permutation
 

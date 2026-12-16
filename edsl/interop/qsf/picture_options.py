@@ -1,4 +1,4 @@
-"""Static multiple-choice pictures. Labels never double as answer values."""
+"""Multiple-choice pictures and numerical captions. Labels never double as answer values."""
 
 import re
 from html.parser import HTMLParser
@@ -8,24 +8,94 @@ from .choices import choice_definitions, flagged
 from .display_graphics import bind_graphic
 from .group_rank import _picture_attributes
 from .loops import graphic_from_url
+from .piping import NumericalEntry
+
+
+_NUMERIC = re.compile(r"\$\{q://(QID[0-9]+)/ChoiceTextEntryValue\}")
+
+
+def _layout_tag(tag, attrs):
+    """Read passive table layout only. Never copy HTML or arbitrary styles."""
+    if tag == "table":
+        if attrs.keys() - {"style", "border", "cellpadding", "cellspacing"}:
+            return False
+        if any(attrs.get(k, "0") != "0" for k in ("border", "cellpadding", "cellspacing")):
+            return False
+        return all(
+            re.fullmatch(r"(?:width|height):[1-9][0-9]{0,3}px", rule)
+            for rule in re.sub(r"\s+", "", attrs.get("style") or "").split(";") if rule
+        )
+    if tag == "td":
+        return (
+            not attrs.keys() - {"valign", "colspan", "style", "width"}
+            and attrs.get("valign", "middle") == "middle"
+            and re.fullmatch(r"[1-9][0-9]?", attrs.get("colspan", "1") or "")
+            and re.fullmatch(r"[1-9][0-9]{0,3}px", attrs.get("width", "1px") or "")
+            and re.fullmatch(r"text-align:\s*(?:left|center|right);?",
+                             attrs.get("style", "text-align:left") or "")
+        )
+    return tag in ("tbody", "tr") and not attrs
 
 
 class _Label(HTMLParser):
-    def __init__(self, bind, graphics):
+    def __init__(self, bind, graphics, answers):
         super().__init__()
         self.parts = []
         self.styles = set()
         self.bind = bind
         self.graphics = graphics
+        self.answers = answers
+        self.layout = []
+        self.rows = 0
+        self.cells = 0
 
     def handle_data(self, data):
-        if any(mark in data for mark in ("${", "{{", "{%", "{#", "\x00")):
+        if self.layout and self.layout[-1] != "td" and data.strip():
+            raise ValueError("Expected picture table captions inside cells")
+        start = 0
+        for match in _NUMERIC.finditer(data):
+            self.literal(data[start:match.start()])
+            source = self.answers.get((match[1], "ChoiceTextEntryValue", None))
+            if not isinstance(source, NumericalEntry):
+                raise ValueError("A picture caption needs an earlier numerical entry")
+            self.parts.append({"numeric_answer": source.name})
+            start = match.end()
+        self.literal(data[start:])
+
+    def literal(self, data):
+        if any(mark in data for mark in ("${", "$e{", "{{", "{%", "{#", "\x00")):
             raise ValueError("Expected a literal picture caption")
         text = re.sub(r"[ \r\n\t]+", " ", data.replace("\u200b", ""))
-        if text.strip() or (self.parts and text != " "):
+        if text.strip():
             self.parts.append(text)
 
     def handle_starttag(self, tag, attrs):
+        if tag in ("table", "tbody", "tr", "td"):
+            parent = self.layout[-1] if self.layout else None
+            valid = {"table": (None,), "tbody": ("table",), "tr": ("table", "tbody"), "td": ("tr",)}
+            if (parent not in valid[tag] or len(dict(attrs)) != len(attrs)
+                    or not _layout_tag(tag, dict(attrs))):
+                raise ValueError("Unsupported picture table structure")
+            if tag == "tr":
+                if self.rows:
+                    self.parts.append("\n")
+                self.rows += 1
+                self.cells = 0
+            if tag == "td":
+                if self.cells:
+                    self.parts.append(" ")
+                self.cells += 1
+            self.layout.append(tag)
+            return
+        if self.layout and self.layout[-1] != "td":
+            raise ValueError("Expected picture content inside cells")
+        if self.layout and tag in ("u", "strong", "i", "div") and not attrs:
+            if tag == "div" and self.parts and self.parts[-1] not in (" ", "\n"):
+                self.parts.append("\n")
+            return
+        if self.layout and tag == "font" and attrs == [("color", "#000000")]:
+            self.styles.add("color:#000000")
+            return
         if tag == "br" and not attrs:
             self.parts.append("\n")
             return
@@ -34,10 +104,11 @@ class _Label(HTMLParser):
             rules = style.replace("color:rgb(0,0,0)", "color:#000000").split(";")
             if len({r.partition(":")[0] for r in rules}) == len(rules) and all(
                 r in ("text-align:center", "color:#000000", "font-family:arial,helvetica,sans-serif")
+                or (self.layout and r == "text-align:left")
                 or re.fullmatch(r"font-size:[1-9][0-9]?px", r)
                 for r in rules
             ):
-                self.styles.update(rules)
+                self.styles.update(r for r in rules if r != "text-align:left")
                 return
         if tag == "font" and dict(attrs) == {"color": "#000000", "face": "Arial, Helvetica, sans-serif"}:
             self.styles.update(("color:#000000", "font-family:arial,helvetica,sans-serif"))
@@ -50,6 +121,12 @@ class _Label(HTMLParser):
         self.parts.append({"field": self.bind(key, file), **spec})
 
     def handle_endtag(self, tag):
+        if tag in ("table", "tbody", "tr", "td"):
+            if not self.layout or self.layout.pop() != tag:
+                raise ValueError("Mismatched picture table tags")
+            return
+        if self.layout and tag in ("u", "strong", "i"):
+            return
         if tag not in ("img", "br", "div", "span", "font"):
             raise ValueError("Unsupported picture option markup")
 
@@ -62,7 +139,7 @@ def bind_picture(key, file, fields, used):
     return bind_graphic(key, file, fields, used)
 
 
-def picture_options(compiler, raw, choices):
+def picture_options(compiler, raw, choices, answers=None):
     """Stage the whole pool before committing any new scenario file fields."""
     fields = compiler.graphic_fields.copy()
     used = compiler.scenario_field_names | compiler.names
@@ -87,7 +164,7 @@ def picture_options(compiler, raw, choices):
                 or (flagged(item.get("TextEntryForceResponse")) and not flagged(item.get("TextEntry")))
                 or not isinstance(item.get("Display", ""), str)):
             raise ValueError("Unsupported picture option behavior")
-        label = _Label(bind, compiler.graphics)
+        label = _Label(bind, compiler.graphics, answers or {})
         image = item.get("Image")
         if image:
             if (not isinstance(image, dict)
@@ -112,13 +189,15 @@ def picture_options(compiler, raw, choices):
             label.parts.append(spec)
         label.feed(item.get("Display", ""))
         label.close()
+        if label.layout:
+            raise ValueError("Incomplete picture option table")
         styles.append(label.styles)
-        if not any(isinstance(p, dict) or p.strip() for p in label.parts):
+        if not any(("field" in p if isinstance(p, dict) else p.strip()) for p in label.parts):
             raise ValueError("Empty picture option")
         content["choice_" + choice.id] = label.parts
 
     if len(content) != len(choices) or not any(
-        isinstance(p, dict) for parts in content.values() for p in parts
+        isinstance(p, dict) and "field" in p for parts in content.values() for p in parts
     ):
         raise ValueError("Expected distinct picture choices")
     compiler.graphic_fields.update(fields)

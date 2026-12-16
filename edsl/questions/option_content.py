@@ -1,4 +1,47 @@
-"""Static answer labels containing literal text and scenario pictures."""
+"""Stable answer keys with text, scenario pictures and earlier numbers."""
+
+import math
+import re
+from collections.abc import Mapping
+
+
+def _numeric_text(source, answers, entered_texts):
+    """Use a verified decimal spelling when available. Never interpret answer text."""
+    prior = answers.get(source)
+    text = entered_texts.get(source)
+    if isinstance(prior, Mapping):
+        value = prior.get("answer")
+        if text is None:
+            text = prior.get("entered_text")
+    elif type(prior) in (int, float):
+        value = prior
+    else:
+        from .question_base import QuestionBase
+
+        if not isinstance(prior, QuestionBase):
+            return ""
+        value = prior.answer
+        if text is None:
+            text = vars(prior).get("entered_text")
+    if type(value) not in (int, float) or (type(value) is float and not math.isfinite(value)):
+        return ""
+    if (isinstance(text, str)
+            and re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", text.strip())
+            and float(text) == value):
+        return text
+    return str(value)
+
+
+def resolve_numeric_parts(content, answers, entered_texts=None):
+    """Resolve only typed references, preserving all keys and image metadata."""
+    return {
+        key: [
+            _numeric_text(part["numeric_answer"], answers, entered_texts or {})
+            if isinstance(part, dict) and "numeric_answer" in part else part
+            for part in parts
+        ]
+        for key, parts in content.items()
+    }
 
 
 def checked_option_labels(options, labels, *, incompatible):
@@ -20,7 +63,7 @@ def checked_option_labels(options, labels, *, incompatible):
     return dict(labels)
 
 
-def _checked_option_content(options, content):
+def _checked_option_content(options, content, *, allow_numbers=True):
     """Each static answer key owns a sequence of literal text and scenario pictures."""
     from copy import deepcopy
     from .exceptions import QuestionValueError
@@ -45,6 +88,12 @@ def _checked_option_content(options, content):
                 if any(mark in part for mark in ("{{", "{%", "{#")):
                     raise QuestionValueError("option_content text must be literal.")
                 visible |= bool(part.strip())
+                continue
+            if allow_numbers and isinstance(part, dict) and part.keys() == {"numeric_answer"}:
+                source = part["numeric_answer"]
+                if not isinstance(source, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", source):
+                    raise QuestionValueError("Expected an earlier numerical question name.")
+                # Keep a visible label or picture even when an answer is absent.
                 continue
             field = part.get("field") if isinstance(part, dict) else None
             if (not isinstance(field, str) or not field.isascii() or not field.isidentifier()
@@ -72,10 +121,15 @@ class OptionContentMixin:
         if self.option_content:
             for option in self.option_content if options is None else options:
                 for part in self.option_content[option]:
-                    if isinstance(part, dict):
+                    if isinstance(part, dict) and "field" in part:
                         yield part["field"]
 
     def _all_text(self):
-        return super()._all_text() + "".join(
+        dependencies = "".join(
+            "{{ " + part["numeric_answer"] + ".answer }}"
+            for parts in (self.option_content or {}).values() for part in parts
+            if isinstance(part, dict) and "numeric_answer" in part
+        )
+        return super()._all_text() + dependencies + "".join(
             "{{ scenario." + field + " }}" for field in self.option_image_fields()
         )

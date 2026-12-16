@@ -553,7 +553,8 @@ class QuestionMultipleChoice(OptionContentMixin, QuestionBase):
             - Template strings: ["{{var1}}", "{{var2}}"] which will be rendered with scenario variables
 
         option_content : dict, optional
-            Literal text and scenario image parts by answer key. Supports
+            Literal text, scenario images and earlier numerical answers
+            (e.g. {"numeric_answer": "bid"}) by answer key. Supports
             sampling and shuffling without changing the answer values.
         option_labels : dict[str, str], optional
             Display text for each fixed string answer key in question_options.

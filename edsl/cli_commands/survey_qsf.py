@@ -319,6 +319,8 @@ def import_qsf_command(
     For uniform draws with distinct eligibility tests, inspect
     data.uniform_eligible_subsets. Check the pool, draws and selected
     alternatives before reviewing the order within a chosen block group.
+    For pictures with prices, data.numeric_option_answers lists the source
+    questions for each answer key in display order within the caption.
     For shared-state draws, check data.allocations. Later steps after an
     unconditional root stop appear in data.after_end_flow_ids.
     For nested allocations, check fields_after_blocks on the inner draw.
@@ -969,6 +971,14 @@ def import_qsf_command(
     }
     if picture_options:
         summary["option_content"] = picture_options
+        numeric = {}
+        for name, bank in picture_options.items():
+            for key, parts in bank.items():
+                sources = [p["numeric_answer"] for p in parts if isinstance(p, dict) and "numeric_answer" in p]
+                if sources:
+                    numeric.setdefault(name, {})[key] = sources
+        if numeric:
+            summary["numeric_option_answers"] = numeric
     agents = {
         row["qid"]: row["capture"]["user_agent_field"] for row in report.browser_metadata
         if row.get("capture", {}).get("user_agent_field")

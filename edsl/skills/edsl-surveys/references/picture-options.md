@@ -74,3 +74,30 @@ For Humanize, attach the saved scenario list with
 `scenario_list_method="single_scenario"`. Use radio buttons or checkboxes.
 Verify the same images and order after a refresh, then select each image
 and inspect the submitted key. A dropdown cannot display these pictures.
+
+### Show a participant's bid with a picture
+
+Ask for a number on an earlier page. Keep the currency sign in a literal
+part. Use the scenario files from the first example.
+
+```python
+from edsl import QuestionMultipleChoice, QuestionNumerical, Survey
+
+offer = QuestionMultipleChoice(
+    "offer", "Which would you take?", ["ticket", "cash"],
+    option_content={
+        "ticket": [{"field": "a"}, " $", {"numeric_answer": "bid"}],
+        "cash": ["$5"],
+    },
+)
+auction = Survey([QuestionNumerical("bid", "Your bid?", min_value=0), offer],
+                 questions_to_randomize=["offer"])
+for bid in (0, 5, 6.25):
+    shown = auction["offer"].render({"bid": {"answer": bid}})
+    assert shown.option_content["ticket"][-1] == str(bid)
+    assert shown.option_content["cash"] == ["$5"]
+```
+
+Check the tie at five dollars. Branch on `ticket` or `cash`. In a human
+preview, edit the bid and revisit the offer to check that the new price
+appears beside the same image. A skipped bid leaves the amount blank.

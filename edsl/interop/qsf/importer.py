@@ -11228,6 +11228,10 @@ class _Compiler:
                       and not any(c.get("TextEntry") for c in raw["Choices"].values())
                       and isinstance(items[0].question_options, list)):
                     display_labels = items[0].option_labels
+                    dynamic_picture = any(
+                        isinstance(p, dict) and "numeric_answer" in p
+                        for parts in (items[0].option_content or {}).values() for p in parts
+                    )
                     if items[0].option_content:
                         # Pipe a respondent-facing caption only when every key
                         # has one. A library filename or answer ID is not a caption.
@@ -11235,11 +11239,11 @@ class _Compiler:
                             key: " ".join("".join(p for p in parts if isinstance(p, str)).split())
                             for key, parts in items[0].option_content.items()
                         }
-                    if items[0].option_content and not any(display_labels.values()):
+                    if items[0].option_content and not dynamic_picture and not any(display_labels.values()):
                         fields[qid, "ChoiceGroup/SelectedChoices", None] = SelectedPictures(
                             items[0].question_name, items[0].option_content
                         )
-                    if not items[0].option_content or all(display_labels.values()):
+                    if not items[0].option_content or (not dynamic_picture and all(display_labels.values())):
                         fields[qid, "ChoiceGroup/SelectedChoices", None] = (
                             SelectedLabel(items[0].question_name, display_labels)
                             if display_labels else items[0].question_name
@@ -12765,11 +12769,6 @@ class _Compiler:
             # Only the checked labels are rendered later by subset_question.
             # Leave any unresolved references in the prompt visible to the audit.
             content = content.removesuffix(" " + " ".join(str(c.text) for c in q.choices))
-        # A currency sign can precede an EDSL expression inserted above.
-        # Authored template delimiters were already rejected before piping.
-        # A Qualtrics arithmetic expression can contain bare answer locators.
-        if re.search(r"\$\{(?!\{)|\$e\{[^{}]*q://", content):
-            self.report(q.id, "PipedText", "Qualtrics piped text retained literally")
         option_content = None
         option_css = []
         if (q.type in ("single_choice", "multi_choice") and raw.get("QuestionType") == "MC"
@@ -12785,12 +12784,17 @@ class _Compiler:
                 item.get("Image") or re.search(r"<img\b", str(item.get("Display")), re.I)
             ) for item in definitions.values()):
                 try:
-                    option_content, option_css = picture_options(self, raw, q.choices)
+                    option_content, option_css = picture_options(self, raw, q.choices, text_answers)
                 except ValueError as exc:
                     self.report(q.id, "Media", str(exc))
                 else:
                     self.picture_options[q.id] = list(option_content)
                     content = q.raw_text
+        # A currency sign can precede an EDSL expression inserted above.
+        # Authored template delimiters were already rejected before piping.
+        # A Qualtrics arithmetic expression can contain bare answer locators.
+        if re.search(r"\$\{(?!\{)|\$e\{[^{}]*q://", content):
+            self.report(q.id, "PipedText", "Qualtrics piped text retained literally")
         reading = (
             raw.get("QuestionType") == "MC" and not q.choices and not q.scale
             and not carry and not passage and not drawn_prompt

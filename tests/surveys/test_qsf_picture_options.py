@@ -204,3 +204,78 @@ def test_a_variable_or_unbound_caption_is_never_frozen(tmp_path, bad):
     report = import_qsf(data, graphics=files)
     assert any(d.feature == "Media" for d in report.diagnostics)
     assert "consent" not in report.message_prompts
+
+
+def price_pool():
+    from tests.surveys.test_qsf_native_randomization import instrument
+
+    data = instrument([["1"], ["pick"], ["end"]])
+    bid, pick, _ = [e["Payload"] for e in data["SurveyElements"] if e["Element"] == "SQ"]
+    bid.update(DataExportTag="bid", Validation={"Settings": {"Type": "ContentType", "ContentType": "ValidNumber"}})
+    price = "$${q://QID1/ChoiceTextEntryValue}"
+    pick.update(
+        QuestionType="MC", Selector="SAHR", ChoiceOrder=["3", "7"], Randomization={"Type": "All"},
+        Choices={
+            "3": {"Display": '<table border="0"><tbody><tr><td><img src="https://school.qualtrics.com/CP/Graphic.php?IM=IM_a"/></td>'
+                             f'<td>{price}</td></tr></tbody></table>'},
+            "7": {"Display": "Cash " + price},
+        },
+    )
+    return data
+
+
+def test_picture_prices_round_trip(tmp_path):
+    _, files = pictures(tmp_path)
+    report = import_qsf(price_pool(), graphics=files)
+    assert not [d for d in report.diagnostics if d.feature in ("Media", "PipedText")]
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert survey.questions_to_randomize == ["pick"]
+    pick = survey["pick"]
+    assert pick.option_content == {
+        "choice_3": [{"field": "qsf_graphic_IM_a"}, " ", "$", {"numeric_answer": "bid"}],
+        "choice_7": ["Cash $", {"numeric_answer": "bid"}],
+    }
+    for value in [0, 4.25]:
+        rendered = pick.render({"bid": {"answer": value}})
+        assert all(parts[-1] == str(value) for parts in rendered.option_content.values())
+
+
+@pytest.mark.parametrize("fault", ["late", "text", "broken", "border", "script", "missing", "math"])
+def test_unresolved_picture_price_stays_in_review(tmp_path, fault):
+    _, files = pictures(tmp_path)
+    data = price_pool()
+    elements = data["SurveyElements"]
+    choice = elements[1]["Payload"]["Choices"]["3"]
+    if fault == "text":
+        del elements[0]["Payload"]["Validation"]
+    elif fault == "late":
+        elements[-1]["Payload"]["Flow"].reverse()
+    elif fault == "missing":
+        files.clear()
+    else:
+        before, after = {
+            "broken": ("</tr>", ""),
+            "border": ('border="0"', 'border="1"'),
+            "script": ("<td>", '<td onclick="x()">'),
+            "math": ("</td>", "$e{q://QID1/ChoiceTextEntryValue + 1}</td>"),
+        }[fault]
+        choice["Display"] = choice["Display"].replace(before, after)
+    report = import_qsf(data, graphics=files)
+    assert {"Media", "PipedText"} <= {d.feature for d in report.diagnostics}
+    assert not report.survey["pick"].option_content
+    assert not report.scenario_list
+
+
+def test_cli_shows_picture_price_dependencies(tmp_path):
+    import json
+    from tests.test_cli_qsf import invoke
+
+    pictures(tmp_path)
+    source = tmp_path / "prices.qsf"
+    source.write_text(json.dumps(price_pool()))
+    result, envelope = invoke(source, tmp_path / "prices.ep", "--strict",
+                              "--graphic", "IM_a", str(tmp_path / "IM_a.png"))
+    assert result.exit_code == 0, result.output
+    assert envelope["data"]["numeric_option_answers"] == {
+        "pick": {"choice_3": ["bid"], "choice_7": ["bid"]}
+    }

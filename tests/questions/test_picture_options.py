@@ -103,3 +103,60 @@ def test_picture_write_in_uses_key_in_prompt_and_answer(tmp_path, multiple):
     )
     assert seen
     assert results[0].answer["pick"] == (["beta: stripes"] if multiple else "beta: stripes")
+
+
+def test_numeric_picture_caption_preserves_zero_and_reacts_to_edits():
+    from edsl.runner.question_resolution import resolve_question_data
+
+    content = {"photo": [{"field": "poster"}, "$", {"numeric_answer": "bid"}], "cash": ["Cash"]}
+    question = QuestionMultipleChoice("pick", "Choose", list(content), option_content=content)
+    assert "bid" in question.parameters
+    assert list(question.option_image_fields()) == ["poster"]
+    for value, text, expected in (
+        (0, "0.00", "0.00"), (1.5, "+01.50", "+01.50"), (2, "1.50", "2"),
+        (2, "{{ x }}", "2"), (None, "3", ""), (True, "1", ""), (float("inf"), None, ""),
+    ):
+        rendered = question.render({"bid": {"answer": value, "entered_text": text}})
+        assert rendered.option_content["photo"] == [{"field": "poster"}, "$", expected]
+        assert question.option_content == content
+    data = resolve_question_data(question.to_dict(), {"bid": 0}, None, ["cash", "photo"])
+    assert data["option_content"]["photo"][-1] == "0"
+    assert data["question_options"] == ["cash", "photo"]
+
+
+@pytest.mark.parametrize("part", [
+    {"numeric_answer": "_secret"}, {"numeric_answer": "a.answer"}, {"numeric_answer": 2},
+    {"numeric_answer": "price", "field": "img"}, {"numeric_answer": "x", "extra": "unsupported"},
+])
+def test_numeric_answer_parts_accept_only_a_question_name(part):
+    with pytest.raises(QuestionValueError):
+        QuestionMultipleChoice("pick", "Choose", ["a", "b"], option_content={"a": ["$", part], "b": ["B"]})
+
+
+def test_llm_sees_submitted_price_with_the_same_picture(tmp_path):
+    from edsl import QuestionNumerical
+    from PIL import Image
+
+    path = tmp_path / "obj.png"
+    Image.new("RGB", (4, 3), "blue").save(path)
+    photo = FileStore(str(path))
+    bank = {"item": [{"field": "poster"}, " $", {"numeric_answer": "bid"}], "cash": ["Cash"]}
+    survey = Survey([
+        QuestionNumerical("bid", "Your price?"),
+        QuestionMultipleChoice("pick", "Which?", list(bank), option_content=bank),
+    ], questions_to_randomize=["pick"])
+    seen = []
+
+    def reply(user_prompt, system_prompt, files_list):
+        if "Your price?" in user_prompt:
+            return "4.25"
+        seen.append(user_prompt)
+        assert "item: <see file poster> $4.25" in user_prompt, user_prompt
+        assert len(files_list) == 1 and files_list[0].base64_string == photo.base64_string
+        return "item"
+
+    row, = survey.by(Scenario({"poster": photo})).by(Model("test", func=reply)).run(
+        disable_remote_inference=True, disable_remote_cache=True, cache=False, stop_on_exceptions=True
+    )
+    assert len(seen) == 1 and row.answer["pick"] == "item"
+    assert survey["pick"].option_content == bank

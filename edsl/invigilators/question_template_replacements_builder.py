@@ -400,6 +400,10 @@ class QuestionTemplateReplacementsBuilder:
 
         rpl["scenario"] = self._scenario_replacements(file_references=file_references)
         rpl["question"] = self._question_data_replacements(self.question, question_data)
+        if content := rpl["question"].get("option_content"):
+            from ..questions.option_content import resolve_numeric_parts
+
+            rpl["question"]["option_content"] = resolve_numeric_parts(content, self.prior_answers_dict)
         rpl["prior_answers"] = self.prior_answers_dict
         rpl["agent"] = {"agent": self.agent}
         if "run" in self.scenario:

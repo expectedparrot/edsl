@@ -2201,6 +2201,16 @@ choice or `--graphic 'https://example.org/photo.png' photo.png` for an inline
 image. The importer never retrieves these URLs. It binds complete static
 pools to scenario files and keeps each source ID as an answer key. Check
 `data.option_content` and `data.choice_keys` in the import response.
+
+A picture caption can include `${q://QID1/ChoiceTextEntryValue}` when
+QID1 supplies an earlier numerical answer. Check `data.numeric_option_answers`
+for the source names in each caption, grouped by question and stable choice
+key. The importer reads passive borderless layout tables in row order.
+It preserves the image dimensions and the sequence of labels and amounts.
+It does not reproduce table geometry. Test a zero bid, a tie, and an edit
+after going back. Missing files, unsupported markup and unresolved
+references leave the pool in review.
+
 Review Media diagnostics for missing files or unsupported markup. Inspect
 the question stem separately for video and other stimuli.
 

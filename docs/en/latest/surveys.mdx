@@ -508,6 +508,12 @@ with fixed answer keys `["A", "B"]` on a multiple-choice or checkbox question.
 Attach both images as scenario files. Branch on the key and keep each
 caption with its picture. See [sampling picture options](/en/latest/guides/survey_randomization#sample-picture-options).
 
+To show an earlier price alongside a picture, use
+`[{"field": "front"}, " $", {"numeric_answer": "bid"}]` for that choice.
+Ask a numerical question named `bid` on an earlier page. A missing answer
+leaves the amount blank. Zero remains visible. Two pictures can have the
+same price and still return different answer keys.
+
 A timed choice can lead to a second timed page for only some answers.
 Test each choice after reloading the survey. An answer with no matching
 prompt skips the second group and its timer. For unused blocks, check

@@ -235,7 +235,7 @@ class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
                            for row in cell_content.values())):
                 raise QuestionCreationValidationError("Supply every cell of a static checkbox matrix.")
             self._cell_content = {
-                item: _checked_option_content(question_options, row)
+                item: _checked_option_content(question_options, row, allow_numbers=False)
                 for item, row in cell_content.items()
             }
 

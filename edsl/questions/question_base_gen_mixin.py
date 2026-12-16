@@ -482,6 +482,13 @@ class QuestionBaseGenMixin:
         else:
             rendered_dict = self._apply_function_dict(render_string)
 
+        if rendered_dict.get("option_content"):
+            from .option_content import resolve_numeric_parts
+
+            rendered_dict["option_content"] = resolve_numeric_parts(
+                rendered_dict["option_content"], replacement_dict
+            )
+
         if self.question_type == "side_by_side":
             # Only headings are presentation text. Column keys and the
             # response domains must remain stable across assignments.
