@@ -2258,7 +2258,7 @@ class _Compiler:
                 )
                 items = []
             else:
-                if live and qid not in self.duplicate_qids and len(locations[qid]) == 1:
+                if live and qid not in self.duplicate_qids and len(locations.get(qid, ())) == 1:
                     grid = cell_followup(live, question, raw, None, archived=archived_grids)
                 question, pins = choice_slot_order(question, raw)
                 entries = budget_entry_choices(question, raw) if kind == "CS" else {}
@@ -2277,7 +2277,7 @@ class _Compiler:
                 if entries and items:
                     companions = bind_entries(self, question, raw, entries, items, {}, drawn=False)
             if (items and len(items) == 1 and items[0].question_type in ("matrix", "checkbox_matrix")
-                    and len(locations[qid]) == 1 and qid not in self.duplicate_qids):
+                    and len(locations.get(qid, ())) == 1 and qid not in self.duplicate_qids):
                 archived_grids[qid] = question, items
             self.items.extend(items)
             self.items.extend(companions.values())
