@@ -145,3 +145,14 @@ def test_cli_routes_file_preserves_summary_consent(client, monkeypatch, tmp_path
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["status"] == "ok"
     assert send.call_args.kwargs["payload"]["routes"][0]["include_summary"] is True
+
+
+def test_raw_respondent_summary_is_rejected_before_sending(client):
+    coop, send = client
+    with pytest.raises(ValidationError, match="only supported for owner"):
+        HumanSurveyNotificationHandler("survey-id", coop=coop).create_callback(
+            name="Invalid",
+            callback_type="human_survey_respondent.response_submitted",
+            routes=[{"channel": "email", "subtype": "respondent", "include_summary": True}],
+        )
+    send.assert_not_called()
