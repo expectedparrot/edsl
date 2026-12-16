@@ -1557,6 +1557,22 @@ conflicting deadlines or displays, and independently conditional timers
 still require review. This behavior requires a Coopr build that supports
 shared page measurements.
 
+When timers share one page, manual submission must satisfy the longest
+minimum. Keep each source QID and its own metrics. Conflicting deadlines,
+cutoffs or visible clocks still require review.
+
+For legacy I and D selectors with a matching count direction and no
+`ShowTimer`, EDSL assumes the clock is hidden. This follows the
+[Qualtrics timing default](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/advanced/timing/).
+Check this assumption against any surviving preview. The import report
+records `visibility_default`. Only `MaxSeconds` sets an automatic deadline.
+
+A visible PageTimer with an explicit zero origin and no direction needs
+review on a live page. A deleted or unplaced template keeps `clock_input`.
+Pass `clock_direction="up"` for elapsed time or `clock_direction="down"`
+for a countdown starting at zero when restoring it. Check the source
+before choosing a direction. This choice leaves the deadline unchanged.
+
 An unconditional timer on a page of conditional prompts runs only when the
 respondent sees the page. For example, two treatment arms can see different
 prompts while a control arm skips the page with no wait and blank timing fields.

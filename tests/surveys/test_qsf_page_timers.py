@@ -646,7 +646,9 @@ def test_explicit_clock_controls_match_native_display(
 @pytest.mark.parametrize(
     ("selector", "config"),
     [
-        ("I", {"CountDirection": "Incrementing"}),
+        ("I", {"CountDirection": "Decrementing"}),
+        ("I", {"CountDirection": "Incrementing", "ShowTimer": None}),
+        ("D", {"Seconds": 20}),
         ("D", {"ShowTimer": False, "CountDirection": "Incrementing"}),
         ("D", {"ShowTimer": True, "CountDirection": "Decrementing"}),
     ],
@@ -2286,6 +2288,72 @@ def test_timed_choice_ends_before_untimed_exhaustive_prompts(tmp_path, required)
         assert survey.next_group(first, {"consent.answer": None})["is_end"]
 
 
+@pytest.mark.parametrize("selector,direction", [("I", "Incrementing"), ("D", "Decrementing")])
+@pytest.mark.parametrize("start", [0, 20])
+def test_missing_legacy_visibility_is_hidden_and_reported(selector, direction, start):
+    data, _, raw = source()
+    raw.update(Selector=selector, Configuration={"CountDirection": direction, "Seconds": start})
+    report = import_qsf(data)
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    assert timer["show_timer"] is False and timer["auto_advance_seconds"] is None
+    assert report.page_timers[0]["visibility_default"] == {
+        "selector": selector, "direction": direction, "seconds": start, "show_timer": False,
+    }
+    assert any("assumed hidden" in d.message for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("maximum", [0, 180])
+def test_deleted_zero_clock_needs_direction_on_restoration(maximum, tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl import QuestionFreeText
+    from edsl.__main__ import app
+    from edsl.interop.qsf import bind_timer_to_group, restore_timer_page
+
+    data, block, raw = archived_source()
+    block["Type"] = "Trash"
+    raw["Configuration"].update(Seconds="0", MaxSeconds=maximum)
+    path = tmp_path / "clock.qsf"
+    path.write_text(json.dumps(data))
+    receipt = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(path), "-o", str(tmp_path / "clock.ep"),
+        "--include-archived-questions",
+    ])
+    assert receipt.exit_code == 0, receipt.output
+    assert json.loads(receipt.output)["data"]["archived_timer_clocks"] == {
+        "QID3": {"seconds": 0, "show_timer": True},
+    }
+    report = import_qsf(data, include_archived_questions=True)
+    assert not report.page_timers
+    template = report.archived_questions.timer_templates["QID3"]
+    saved = deepcopy(template)
+    assert "show_timer" not in template
+    prompt = QuestionFreeText(question_name="note", question_text="Type a note")
+    for choice in (None, "unknown"):
+        with pytest.raises(ValueError, match="clock_direction"):
+            bind_timer_to_group(template, "reading", clock_direction=choice)
+    for direction in ("up", "down"):
+        _, schema = restore_timer_page(template, [prompt], group="reading", clock_direction=direction)
+        (timer,) = schema["survey"]["page_timers"]
+        expected = {"direction": "up"} if maximum else True
+        if direction == "down":
+            expected = {"direction": "down", "start_seconds": 0}
+        assert timer["show_timer"] == expected
+        assert timer["auto_advance_seconds"] == (maximum or None)
+        assert "clock_input" not in timer
+    assert template == saved
+
+
+def test_different_minimums_on_one_page_preserve_both_measurements():
+    data, first, _ = shared_timer_source()
+    first["Configuration"]["MinSeconds"] = 5
+    timers = import_qsf(data).humanize_schema["survey"]["page_timers"]
+    assert timers[0]["page"] == timers[1]["page"]
+    assert [(t["source"]["qid"], t["min_seconds"]) for t in timers] == [
+        ("QID3", 5), ("QID4", 61),
+    ]
+
+
 def shared_timer_source():
     data, block, first = source()
     first["Configuration"] = {"ShowTimer": True, "Seconds": 60}
@@ -2314,7 +2382,7 @@ def test_countdown_and_deadline_share_one_visit_and_keep_both_sources():
 
 
 @pytest.mark.parametrize("change", [
-    {"MaxSeconds": 10}, {"MinSeconds": 5}, {"ShowTimer": True, "Seconds": 20},
+    {"MaxSeconds": 10}, {"ShowTimer": True, "Seconds": 20},
 ])
 def test_conflicting_page_controls_keep_all_timers_under_review(change):
     data, first, second = shared_timer_source()
@@ -2751,7 +2819,7 @@ def test_fixed_timers_on_one_shuffled_page(conflict):
     second = deepcopy(first)
     second.update(QuestionID="QID4", DataExportTag="second")
     if conflict:
-        second["Configuration"]["MinSeconds"] = 10
+        second["Configuration"]["MaxSeconds"] = 10
     data["SurveyElements"].append({"Element": "SQ", "PrimaryAttribute": "QID4", "Payload": second})
     block["BlockElements"].extend([{"Type": "Page Break"}, {"Type": "Question", "QuestionID": "QID4"}])
     layout["FixedOrder"].append("QID4")

@@ -123,7 +123,18 @@ def has_unsupported_timer_translation(raw, *, visible):
     return False
 
 
-def controls(raw, element):
+def _visibility_default(raw):
+    config = raw.get("Configuration") or {}
+    if raw.get("Selector") in ("I", "D") and "ShowTimer" not in config:
+        return {
+            "selector": raw["Selector"],
+            "direction": config["CountDirection"],
+            "seconds": config.get("Seconds"),
+            "show_timer": False,
+        }
+
+
+def controls(raw, element, *, archive=False):
     config = raw.get("Configuration") or {}
     selector = raw.get("Selector")
     if selector not in ("PageTimer", "I", "D") or not isinstance(config, dict):
@@ -140,15 +151,21 @@ def controls(raw, element):
     direction = config.get("CountDirection")
     if selector in ("I", "D"):
         expected = {"I": "Incrementing", "D": "Decrementing"}[selector]
-        if direction != expected or "ShowTimer" not in config:
-            raise ValueError(
-                "Legacy timing selector needs matching direction and explicit visibility"
-            )
+        if direction != expected:
+            raise ValueError("Legacy timing selector needs matching direction")
     minimum = seconds(config.get("MinSeconds", 0))
     maximum = seconds(config.get("MaxSeconds", 0))
     start = seconds(config["Seconds"]) if "Seconds" in config else None
     visible = clock in {"1", "true"}
     display = visible
+    # An archived zero origin alone cannot distinguish elapsed from remaining
+    # time. Keep the unresolved setting outside the publishable timer schema.
+    needs_direction = (
+        archive and visible and selector == "PageTimer"
+        and start == 0 and "CountDirection" not in config
+    )
+    if needs_direction:
+        unknown.discard("Seconds")
     if not visible:
         unknown.discard("Seconds")
         if direction in ("Incrementing", "Decrementing"):
@@ -235,6 +252,8 @@ def controls(raw, element):
         auto_advance_seconds=maximum or None,
         show_timer=display,
     )
+    if needs_direction:
+        timer["clock_input"] = {"seconds": start, "show_timer": timer.pop("show_timer")}
     rules = skip_statements(element)
     if rules:
         rule = rules[0]
@@ -414,7 +433,9 @@ def deleted_timer_template(raw, element, *, questions=None, raw_questions=None):
         for choice in choices.values()
     ):
         raise ValueError("Deleted timer has custom metric settings")
-    template = controls(raw, element)
+    template = controls(raw, element, archive=True)
+    if default := _visibility_default(raw):
+        template["visibility_default"] = default
     order = raw.get("ChoiceOrder")
     if order is not None:
         if not isinstance(order, list):
@@ -436,7 +457,7 @@ def deleted_timer_template(raw, element, *, questions=None, raw_questions=None):
     return template
 
 
-def bind_timer_to_group(template, group):
+def bind_timer_to_group(template, group, *, clock_direction=None):
     """Build a Humanize page timer for an explicitly chosen native question group."""
     if not isinstance(group, str) or not group.strip():
         raise ValueError("Choose a named survey group for the timer")
@@ -446,7 +467,20 @@ def bind_timer_to_group(template, group):
         )
     if "page" in template:
         raise ValueError("The timer already has a page")
-    return deepcopy(template) | {"page": {"group": group}}
+    timer = deepcopy(template)
+    timer.pop("visibility_default", None)
+    if "clock_input" in timer:
+        if timer.pop("clock_input") != {"seconds": 0, "show_timer": True} or "show_timer" in timer:
+            raise ValueError("Invalid unresolved timer clock")
+        if clock_direction == "up":
+            timer["show_timer"] = {"direction": "up"} if timer["auto_advance_seconds"] else True
+        elif clock_direction == "down":
+            timer["show_timer"] = {"direction": "down", "start_seconds": 0}
+        else:
+            raise ValueError("Choose clock_direction='up' or 'down' for the archived timer")
+    elif clock_direction is not None:
+        raise ValueError("The timer already specifies its display")
+    return timer | {"page": {"group": group}}
 
 
 def _timer_quiz(gate, controllers):
@@ -488,7 +522,7 @@ def _timer_quiz(gate, controllers):
     return inputs, skips, "not (" + " or ".join(clauses) + ")"
 
 
-def restore_timer_page(template, questions, *, group, controller=None):
+def restore_timer_page(template, questions, *, group, controller=None, clock_direction=None):
     """Build an isolated Survey and Humanize schema for a replacement page.
 
     Field gates read the original key from the scenario. For a choice gate,
@@ -501,7 +535,7 @@ def restore_timer_page(template, questions, *, group, controller=None):
 
     config = deepcopy(template)
     gate = config.pop("display_condition", None)
-    timer = bind_timer_to_group(config, group)
+    timer = bind_timer_to_group(config, group, clock_direction=clock_direction)
     prompts = list(questions)
     if not prompts or any(_is_background_question(q) for q in prompts):
         raise ValueError("Supply visible questions for the timed page")
@@ -1022,6 +1056,8 @@ def bind_timers(
                             "Timing field collides with an existing survey item"
                         )
                     record["timer"] = bind_timer_to_group(timer, groups[names])
+                    if default := _visibility_default(raw):
+                        record["visibility_default"] = default
                     if slot := rows.get(qid, (None, []))[1]:
                         record["timer"]["slot_question"] = slot[0].question_name
                     if standalone:

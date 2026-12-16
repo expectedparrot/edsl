@@ -1134,6 +1134,22 @@ For a Qualtrics Timing item, inspect `report.page_timers` for its source block, 
 
 A branch or display condition can compare an earlier block’s Page Submit time to a fixed number of seconds using `>`, `>=`, `<` or `<=`. EDSL matches the original metric ID and sets `page_submit_field` on its [Humanize timer](/en/latest/humanize_schema). A page omitted from a sample has no measurement. A comparison with that missing value is false, even when a measured zero would pass. A model interview has no browser clock. To simulate a route, supply the duration explicitly in that scenario field.
 
+When timers share one page, manual submission must satisfy the longest
+minimum. Keep each source QID and its own metrics. Conflicting deadlines,
+cutoffs or visible clocks still require review.
+
+For legacy I and D selectors with a matching count direction and no
+`ShowTimer`, EDSL assumes the clock is hidden. This follows the
+[Qualtrics timing default](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/advanced/timing/).
+Check this assumption against any surviving preview. The import report
+records `visibility_default`. Only `MaxSeconds` sets an automatic deadline.
+
+A visible PageTimer with an explicit zero origin and no direction needs
+review on a live page. A deleted or unplaced template keeps `clock_input`.
+Pass `clock_direction="up"` for elapsed time or `clock_direction="down"`
+for a countdown starting at zero when restoring it. Check the source
+before choosing a direction. This choice leaves the deadline unchanged.
+
 A Qualtrics Likert matrix with `SubSelector="DND"` uses a regular `QuestionMatrix` with a Humanize `drag_drop` format. The importer interprets `Stack` as showing one unassigned statement at a time and `NumColumns` as the destination column limit. Check these layout choices against the original. The row draw, scale values and cell-based routing use the same rules as a single-answer matrix. To build one directly, set the matrix question’s Humanize `format` to `{"type": "drag_drop", "columns": 2, "stack": true}`.
 
 A follow-up in a later block can use a choice or message from a completed sample. A `Selected` condition requires a submitted choice. For a message, `Displayed` requires a recorded continuation. If the sample omitted the source, neither condition matches. `NotDisplayed` matches an omitted message. `NotSelected` on an optional choice still needs evidence that the question was shown.

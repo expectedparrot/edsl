@@ -85,3 +85,19 @@ answer and revisit the timed page. Only the visible choice should affect
 the follow-up. Verify that the timer starts after the input page.
 Ambiguous placements, optional inputs and draws that do not match the
 choice conditions still need review.
+
+## Check clock settings
+
+Review `data.timer_visibility_defaults` and `data.archived_timer_visibility_defaults`.
+For legacy I or D timers that omit ShowTimer, EDSL assumes the clock is hidden.
+Verify that assumption against the original preview. Seconds alone never sets a deadline.
+
+For each QID in `data.archived_timer_clocks`, check the original instructions
+before restoring the template. Supply `clock_direction="up"` to
+`restore_timer_page` or `bind_timer_to_group` for elapsed time.
+Use `clock_direction="down"` only for a countdown starting at zero.
+Leave the template archived when the intended behavior is unknown.
+
+On a page with multiple timers, test Next just before and at the longest
+minimum. Check each source QID in the export and test any automatic
+deadline separately.

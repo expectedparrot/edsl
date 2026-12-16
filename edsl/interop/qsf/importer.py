@@ -1666,7 +1666,8 @@ class _Compiler:
             self.report(
                 record["qid"],
                 "Timing",
-                record.get("reason", "Requires the companion Humanize page timer"),
+                record.get("reason", "Requires the companion Humanize page timer")
+                + (" (ShowTimer omitted, assumed hidden)" if record.get("visibility_default") else ""),
             )
         for record in [*self.crosswalk, *timers]:
             if record["qid"] in self.loop_aliases:
@@ -2084,6 +2085,10 @@ class _Compiler:
                         else:
                             templates[qid] = template
                             timer_notes[qid] = "Deleted timer retained for restoration to a chosen page"
+                        if "clock_input" in template:
+                            timer_notes[qid] += ". Supply clock_direction when restoring"
+                        if "visibility_default" in template:
+                            timer_notes[qid] += ". ShowTimer omitted, assumed hidden"
                 self.report(
                     qid,
                     kind,

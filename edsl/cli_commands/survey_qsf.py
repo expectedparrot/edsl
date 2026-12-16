@@ -157,6 +157,8 @@ def import_qsf_command(
     Inspect data.shuffled_write_ins for text box labels on shuffled questions.
     For deleted empty Hot Spots and group rankings, inspect data.interaction_restoration.
     Review data.archived_timer_inputs before reusing an unused timed page.
+    Check data.timer_visibility_defaults and data.archived_timer_visibility_defaults
+    for inferred hidden clocks. Supply clock_direction for data.archived_timer_clocks.
     Check data.archived_editor_passages for deleted drafts with blank prompts.
     For deleted and added choices, compare retired_ids and remaining_pool_ids
     with the source. A single surviving choice cannot change position.
@@ -644,6 +646,19 @@ def import_qsf_command(
         if highlights:
             summary[prefix + "text_highlights"] = highlights
             summary["text_highlight_guide"] = "ep skills show edsl-surveys --reference references/text-highlights.md"
+        records = (
+            [row for package in bank.timed_blocks.values() for row in package.page_timers]
+            if prefix else bank.page_timers
+        )
+        if prefix:
+            templates = {**bank.timer_templates, **bank.unplaced_timer_templates}
+            records.extend({"qid": qid, **timer} for qid, timer in templates.items())
+            clocks = {qid: t["clock_input"] for qid, t in templates.items() if "clock_input" in t}
+            if clocks:
+                summary["archived_timer_clocks"] = clocks
+        defaults = {row["qid"]: row["visibility_default"] for row in records if "visibility_default" in row}
+        if defaults:
+            summary[prefix + "timer_visibility_defaults"] = defaults
         if prefix:
             inputs = [
                 {key: row[key] for key in ("qid", "block_id", "prior_answers")}

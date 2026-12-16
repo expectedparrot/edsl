@@ -491,7 +491,8 @@ def validate_page_bindings(timers: list[PageTimer]) -> None:
             continue
         if len({t.source.qid for t in group if t.source}) != len(group):
             raise ValueError("Shared page bindings require unique source QIDs.")
-        for field in ("min_seconds", "auto_advance_seconds", "end_if_submit_before_seconds"):
+        # Manual submission must satisfy every minimum, so the largest wins.
+        for field in ("auto_advance_seconds", "end_if_submit_before_seconds"):
             if len({getattr(t, field) for t in group if getattr(t, field)}) > 1:
                 raise ValueError(f"Conflicting page timer settings for {field}.")
         # A legacy True uses its own deadline, or an elapsed clock without one.
