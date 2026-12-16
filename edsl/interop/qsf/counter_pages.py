@@ -314,7 +314,7 @@ def _install_recap(compiler, recap, audit, guard, uncertain, arm_guard):
         compiler.pages.append((block, start, len(compiler.items)))
 
 
-def compile_counter_pages(compiler, group, guard, uncertain, arm_guard):
+def compile_counter_pages(compiler, group, guard, uncertain, arm_guard, *, trial=False, check=False):
     """Commit a complete, verified chain or defer the whole thing to normal traversal."""
     if (compiler.scripted or len(group.children) < 2 or group.children[0].type != "embedded_data"
             or group.children[1].type != "group" or automatic_page_size(compiler.source.options.raw) != 0):
@@ -344,6 +344,10 @@ def compile_counter_pages(compiler, group, guard, uncertain, arm_guard):
             )
         counter = QuestionCompute(question_name=result, question_text="{{ [" + ", ".join(values) + "] | min }}")
         recap = _recap(compiler, tail, fields, field, first, pages, names)
+        if trial:
+            _require(recap and len(tail) == 1)
+        if check:
+            return {"field": field, "controls": [e.question_id for e in recap[1].elements]}
     except (ValueError, TypeError, KeyError, AttributeError):
         return False
 
@@ -352,7 +356,7 @@ def compile_counter_pages(compiler, group, guard, uncertain, arm_guard):
     # diagnostics for other writes sharing the initializer or an uncertain order.
     owned = (not guard and not uncertain and compiler.literal_writes
              and compiler.writer_spellings[field.casefold()] == len(steps))
-    if not owned or len(group.children[0].raw["EmbeddedData"]) != 1:
+    if not trial and (not owned or len(group.children[0].raw["EmbeddedData"]) != 1):
         compiler.visit(group.children[0], guard, uncertain)
     audit = dict(kind="counter_pages", flow_id=group.id, block_id=block.id, field=field,
                  result=result, matrix_qid=gate[0], stop_column=gate[1], visits=[])
@@ -399,6 +403,10 @@ def compile_counter_pages(compiler, group, guard, uncertain, arm_guard):
     if recap:
         _install_recap(compiler, recap, audit, guard, uncertain, arm_guard)
         tail = [*tail[0].children[1:], *tail[1:]]
+    if trial:
+        # The enclosing shuffle owns the trial position, export writes
+        # and inter-trial message after the decision.
+        return audit
     for step in tail:
         compiler.visit(step, guard, uncertain, arm_guard=arm_guard)
     return True

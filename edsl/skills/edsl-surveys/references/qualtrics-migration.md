@@ -597,6 +597,36 @@ standard choice and a write-in on every route. For imported recaps, compare
 each `data.redundant_choice_pipes[].sources` key with the original gate
 options and confirm that the missing ID contributes no text.
 
+### Instructions and breaks in shuffled groups
+
+Inspect `data.ordinal_groups` after `ep surveys import-qsf`. When every
+group increments the same initialized counter and writes the same set
+of literals for every possible next position, the importer can determine
+the next instructions from the saved block order. This requires a full
+permutation. A partial sample, conflicting updates or a missing case
+leaves the draw under review.
+
+Each `ordinal_fields` entry links one group to its EDSL readers. The first
+position uses the initial literals and any named Scenario columns in
+`recipient_inputs`. Later positions use the preceding group's update.
+The `ordinal_result` entry records the final values for subsequent logic.
+An inner shuffle can count completed trials and show a message between
+them. Check `trial_position` for the position reader, the message and
+the answer names corresponding to saved fields in `export_answers`.
+Those names refer to answers in the EDSL result. Check the label and
+numeric formats before exporting a data file.
+
+For a new design, call `survey.randomize_block_order` with one named
+block per task. Put a hidden `QuestionCompute` at the start of each
+task. For example, `{{ run.block_positions['tasks']['ratings'] }}`
+yields the one-based position of block `ratings` in order `tasks`.
+Use this position to select instructions. Give a nested trial order
+its own name and position reader. Use a before-question skip rule to
+hide the break when the inner position equals the trial count. Save
+the plan and reuse it when a respondent resumes. Try every task first
+and last, stop a trial early, and confirm that the following task still
+uses its own position.
+
 Inspect `data.counter_pages` after `ep surveys import-qsf`. Match each
 visit's `question`, `row_id` and `value` to the source block. The
 `stop_column` is an answer ID. Choose its label on the first page,

@@ -74,6 +74,7 @@ from .timing import (
 )
 from .static_messages import visible_message_html
 from .matrix_displays import display_matrix, video_matrix
+from .ordinal_groups import compile_ordinal_groups
 from .counter_pages import compile_counter_pages
 from .prompt_content import styled_prompt
 from .text_prefills import text_prefills
@@ -3265,6 +3266,18 @@ class _Compiler:
                 # a screen-out that prevents tracking the whole source block.
                 if previous and raw.get("QuestionType") == "CS" and qid not in self.flow_exposures:
                     return self.numeric_row_condition(test, previous)
+                # A slider in a fixed slot on a shuffled page is submitted
+                # with the whole page before a later flow branch can run.
+                if (previous and raw.get("QuestionType") == "Slider"
+                        and qid not in self.flow_exposures and not raw.get("DisplayLogic")
+                        and len(previous[1]) == 1 and not self.scripted):
+                    name = previous[1][0].question_name
+                    if any(
+                        p["source_id"] in preceding and name not in p["questions"]
+                        and any(name in page for page in p.get("slot_pages", []))
+                        for p in self.question_plans if p.get("slot_pages")
+                    ):
+                        return self.numeric_row_condition(test, previous)
                 exposure = self.flow_exposures.get(qid)
                 if exposure and qid in self.exposure_blocks:
                     skipped, answer = exposure
@@ -5354,6 +5367,11 @@ class _Compiler:
         ordered = iter(enumerate(children))
         for index, child in ordered:
             if self.budget_math.visit(child):
+                continue
+            if (child.type == "embedded_data" and index + 1 < len(children)
+                    and children[index + 1].type == "randomizer" and index not in locations
+                    and compile_ordinal_groups(self, child, children[index + 1])):
+                next(ordered)
                 continue
             # A later date assignment could run after a midnight rollover.
             if self.literal_writes and index == 0 and child is root.children[0] and self.bind_start_date(child):
@@ -8758,7 +8776,7 @@ class _Compiler:
 
     def shuffle_flow_blocks(
         self, node, guard, *, sample_size=None, visit_round=None, uniform_sample=None,
-        arm_guard=None, positions=(), pool=None, membership_rows=None,
+        arm_guard=None, positions=(), pool=None, membership_rows=None, named_order=None,
     ):
         allocation = uniform_sample
         if sample_size and node.randomizer.evenly:
@@ -8766,9 +8784,13 @@ class _Compiler:
             if membership_rows:
                 self.bind_membership_fields(node, membership_rows, allocation)
         blocks = {}
-        order, labels, tests = bind_positions(self, node, positions, guard)
+        if named_order:
+            order, labels = named_order
+            tests = []
+        else:
+            order, labels, tests = bind_positions(self, node, positions, guard)
         exposure = None
-        if not (positions or sample_size or visit_round or allocation or node.id in self.rejected_display_orders):
+        if not (order or positions or sample_size or visit_round or allocation or node.id in self.rejected_display_orders):
             exposure = first_display(self, node, guard)
             if exposure:
                 order, labels = exposure

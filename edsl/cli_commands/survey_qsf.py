@@ -192,6 +192,8 @@ def import_qsf_command(
     Test ties and missing answers when comparing two submitted numbers.
     Check data.youtube_videos for timed clips in optional zero-choice items.
     Edit a prior matrix response and verify its selected-row recap.
+    Inspect data.ordinal_groups for instructions based on shuffled task positions.
+    Check trial_position for between-trial messages and saved answer names.
     Check data.counter_pages for each visit's row ID and stopping column.
     Test an early exit, a segment boundary and the final counter value.
     Inspect data.matrix_displays for shuffled lists, video and timed pictures with no
@@ -468,6 +470,10 @@ def import_qsf_command(
             for row in report.questions if row.get("carried_matrix_rows")
         ],
         "question_count": len(report.survey.questions),
+        "ordinal_groups": [
+            a for a in report.assignments
+            if a.get("kind") in ("ordinal_fields", "ordinal_result", "trial_position")
+        ],
         "counter_pages": [a for a in report.assignments if a.get("kind") == "counter_pages"],
         "matrix_displays": [
             {"qid": row["qid"], "flow_id": row["flow_id"], "heading": row["edsl_names"][0],
