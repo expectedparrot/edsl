@@ -479,6 +479,13 @@ In the Humanize slider format set `min` to 0, `max` to 10, `step` to 1 and
 scales from the ordered values in the export. A blank optional response
 remains distinct from selecting zero.
 
+For a slider that displays letter grades, give `QuestionNumerical` the
+bounds 1 and 5, `max_decimal_places=0` and
+`scale_labels=["F", "D", "C", "B", "A"]`. Set the Humanize format to
+`{"type":"slider","min":1,"max":5,"step":1,"labels":["F","D","C","B","A"],"use_value_labels":true}`.
+Selecting B stores 4. Each integer gets one distinct plain text label.
+See `ep skills show edsl-human-survey --reference references/slider-values.md`.
+
 For a ladder from 1 at the bottom to 9 at the top, set the numerical bounds
 to 1 and 9 and `max_decimal_places=0`. Use the Humanize format
 `{"type":"slider","appearance":"vertical_bar","min":1,"max":9,"step":1}`.

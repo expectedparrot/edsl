@@ -73,7 +73,7 @@ from .questions import (
 )
 from .capabilities import QSFDiagnostic
 from .sliders import (
-    archived_slider_label, carried_slider_rows, graphic_rating, slider_pictures,
+    archived_slider_label, carried_slider_rows, deleted_graphic_source, graphic_rating, slider_pictures,
     slider_row_pool, slider_settings, star_slider,
 )
 from .piping import (
@@ -1982,6 +1982,7 @@ class _Compiler:
                 continue
             raw = self.raw[qid]
             kind = raw.get("QuestionType")
+            rating_source = None
             companions = {}
             source = selected_choice_source(raw) or matrix_rank_source(raw) or grid_source(raw)
             inactive = discarded.get(qid) or unused.get(qid)
@@ -2080,8 +2081,14 @@ class _Compiler:
             else:
                 question, pins = choice_slot_order(question, raw)
                 entries = budget_entry_choices(question, raw) if kind == "CS" else {}
+                if kind == "SS" and qid in discarded and qid not in self.duplicate_qids and len(locations[qid]) == 1:
+                    rating_source = deleted_graphic_source(
+                        question, raw, self.questions, self.raw, discarded, self.duplicate_qids
+                    )
                 items = self.question(
-                    question, raw, archived=True, pinned_choices=pins, budget_inputs=bool(entries)
+                    question, dict(raw, DynamicChoices=None) if rating_source else raw,
+                    archived=True, pinned_choices=pins, budget_inputs=bool(entries),
+                    deleted_rating=rating_source,
                 )
                 if entries and items:
                     companions = bind_entries(self, question, raw, entries, items, {}, drawn=False)
@@ -2101,6 +2108,10 @@ class _Compiler:
                     **self.item_mapping(question, items),
                 }
             )
+            if items and rating_source:
+                self.crosswalk[-1]["deleted_rating"] = rating_source
+                self.report(qid, "GraphicRating",
+                            "Deleted control uses the exported ticks. Review deleted_rating before reuse.")
             if items and draft:
                 self.crosswalk[-1]["editor_passage"] = {
                     "source": "QuestionText_Unsafe", "original_prompt": raw["QuestionText"]
@@ -11025,7 +11036,7 @@ class _Compiler:
             c.id: item.question_name for c, item in zip(question.choices, items, strict=True)
         }}
 
-    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None, row_sample=None, complement=None, budget_inputs=False):
+    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None, row_sample=None, complement=None, budget_inputs=False, deleted_rating=None):
         inherited = None
         if raw.get("QuestionType") == "Slider" and raw.get("DynamicChoices"):
             inherited = carried_slider_rows(
@@ -11039,6 +11050,9 @@ class _Compiler:
                     "Choices": {c.id: {"Display": c.text} for c in choices},
                     "ChoiceOrder": [c.id for c in choices],
                 }
+                if archived and (raw.get("Randomization") or {}).get("Type") == "Advanced":
+                    # carried_slider_rows proved that every position trades.
+                    raw["Randomization"] = {"Type": "All"}
                 self.carried_sliders[q.id] = inherited
         if row_conditions and q.type != "side_by_side":
             # Display conditions are now represented on question_items. Let
@@ -11708,6 +11722,7 @@ class _Compiler:
                 self.scenario_field_names.update(self.names)
                 item, settings = graphic_rating(
                     raw, q, name, self.graphic_fields, self.scenario_field_names, self.message_css,
+                    answers=text_answers, deleted_source=deleted_rating,
                 )
                 self.names.update(field for field, _ in self.graphic_fields.values())
                 self.slider_settings[name] = settings

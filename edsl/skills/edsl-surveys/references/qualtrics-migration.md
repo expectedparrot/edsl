@@ -148,6 +148,13 @@ display indicators by draw before deciding whether to correct a typo.
 For a full slider shuffle, a retained consistency switch is harmless only
 when the advanced layout explicitly lists an empty reversal pool.
 
+For a grade prompt, compare `data.slider_value_labels` with the study codebook.
+Vary earlier course answers and verify the resolved prompt on the next page.
+Read `data.deleted_ratings` before reusing a deleted scale. Confirm the tick
+count and the role of any saved choice link. An archived slider can copy
+all displayed rows when none can be hidden. Check the IDs and row order
+after reopening the archive.
+
 For sliders, inspect `data.midpoint_keyboard_starts` and run
 `data.slider_start_guide` when present. A partial table can leave the
 thumb at the minimum while the keyboard starts at the midpoint. Reopen

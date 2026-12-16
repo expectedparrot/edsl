@@ -1675,6 +1675,17 @@ def validate_slider_ticks(slider):
     """Check the answer for each equally spaced thumb position."""
     from math import isfinite
 
+    if slider.use_value_labels and (
+        slider.appearance != "slider" or not slider.show_value or slider.center_labels
+        or slider.tick_values is not None or slider.keyboard_start is not None
+        or slider.step != 1 or not slider.min.is_integer() or not slider.max.is_integer()
+        or max(abs(slider.min), abs(slider.max)) >= 2**53
+        or (slider.initial_position is not None and not slider.initial_position.is_integer())
+        or len(slider.labels) != slider.max - slider.min + 1
+        or any(not isinstance(label, str) or not label.strip() for label in slider.labels)
+        or len(set(slider.labels)) != len(slider.labels)
+    ):
+        raise ValueError("Value labels require a distinct text label per integer on a unit-step slider.")
     ticks = slider.tick_values
     if ticks is None:
         return
@@ -1714,6 +1725,7 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
     show_prompt: bool = True
     grid_intervals: int = Field(default=0, ge=0)
     tick_values: Optional[list[float]] = None
+    use_value_labels: bool = False
     center_labels: bool = False
     labels: list[Union[str, list[Union[str, PromptElement]]]] = Field(default_factory=list)
 

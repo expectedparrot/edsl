@@ -125,6 +125,8 @@ def import_qsf_command(
     piped text and picture bindings on the scale.
     Check data.star_ratings for the maximum whole stars on each numerical row.
     Check data.vertical_ratings for vertical bar styles and bounds.
+    Check data.slider_value_labels for numeric codes shown as text.
+    Review data.deleted_ratings for archived ticks and retained choice links before reuse.
     For incomplete slider position tables, data.midpoint_keyboard_starts lists
     the rows with a minimum visual start and midpoint keyboard start.
     Check data.numeric_row_counts for grouped increments on submitted ratings.
@@ -772,6 +774,24 @@ def import_qsf_command(
         if columns:
             summary[key] = columns
             summary["passage_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
+    if report.archived_questions:
+        deleted = {
+            row["qid"]: row["deleted_rating"] for row in report.archived_questions.questions
+            if row.get("deleted_rating")
+        }
+        if deleted:
+            summary["deleted_ratings"] = deleted
+    for key, bank in (("slider_value_labels", report), ("archived_slider_value_labels", report.archived_questions)):
+        if bank is None:
+            continue
+        codes = {
+            name: {str(code): label for code, label in enumerate(fmt["labels"], int(fmt["min"]))}
+            for name, control in bank.slider_settings.items()
+            if (fmt := control["format"]).get("use_value_labels")
+        }
+        if codes:
+            summary[key] = codes
+            summary["slider_value_guide"] = "ep skills show edsl-human-survey --reference references/slider-values.md"
     for key, bank in (("vertical_ratings", report), ("archived_vertical_ratings", report.archived_questions)):
         if bank is None:
             continue

@@ -1671,7 +1671,26 @@ eleven choices in order from 0 through 10. Humanize uses `thermometer` and
 select a value, including zero. A blank source heading uses a range label
 for screen readers and model interviews. The graphic is a native rendering.
 Review any stimulus that depends on the exact Qualtrics artwork. Custom
-scoring and nonnumeric scales still need review.
+scoring still needs review.
+
+For grade sliders, the [Qualtrics guide](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/specialty-questions/graphic-slider/)
+describes low-to-high codes 1–5 and 1–13. The importer maps the ordinary
+scale from F to A. For `GradingScalePlusMinus` it assumes F followed by
+minus, plain and plus grades for D through A. Check the full mapping
+in `data.slider_value_labels` against the codebook. Humanize uses
+`use_value_labels` for both the visible readout and accessible value.
+The numerical answer remains the code. Earlier submitted choices can
+fill the prompt.
+
+The archive also keeps two kinds of discarded graphic sliders in
+`data.deleted_ratings`. A deleted Bar9 with eleven explicit ticks keeps
+0 through 10 and its original scale name. A deleted gauge with a link
+to all rows of another discarded slider keeps one gauge, the source ID,
+the locator, row labels and required scenario fields. Review these editor
+settings before reuse. Neither ambiguous combination is inferred on a live
+page. Ordinary archived sliders can copy all displayed rows when the source
+has no filters or hidden rows. A full positional shuffle of those copies
+uses a native permutation on a single page with stable row names.
 
 ### Human verification
 

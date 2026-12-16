@@ -43,11 +43,57 @@ def slider_pictures(text):
     return text, rules
 
 
+def _archived_slider_bank(question, raw, questions, definitions):
+    """Recover all labels only when neither source nor target can filter the pool."""
+    dynamic = raw.get("DynamicChoices")
+    if not isinstance(dynamic, dict):
+        return None
+    displayed = re.fullmatch(r"q://([^/{}]+)/ChoiceGroup/DisplayedChoices", str(dynamic.get("Locator")))
+    if displayed:
+        source = definitions.get(displayed[1], {})
+        if (
+            source.get("QuestionType") != "Slider"
+            or source.get("Selector") != "HSLIDER"
+            or any(source.get(k) for k in ("DisplayLogic", "InPageDisplayLogic", "QuestionJS",
+                                           "ChoiceDisplayLogic", "DynamicChoicesData", "ChoiceGroups"))
+        ):
+            return None
+        raw = dict(raw, DynamicChoices=dict(
+            dynamic, Locator=f"q://{displayed[1]}/ChoiceGroup/AllChoices?displayLogic=0"
+        ))
+    bank = all_choice_bank(question, dict(raw, Randomization=None), questions, definitions, slider=True)
+    if not bank:
+        return None
+    parent, choices = bank
+    if displayed:
+        layout = static_row_layout(questions[parent], source) if source.get("Randomization") else None
+        if source.get("Randomization") and (layout is None or len(layout[0]) != len(choices)):
+            return None
+    if raw.get("Randomization") and not simple_order(raw["Randomization"], "None"):
+        # The advanced pool can refer to positions, not the original IDs.
+        # Prove a full permutation before rebinding to inherited x-prefixed IDs.
+        ids = [str(i) for i in range(1, len(choices) + 1)]
+        positional = replace(question, choices=[replace(c, id=k) for c, k in zip(choices, ids)])
+        local = dict(raw, DynamicChoices=None, ChoiceOrder=ids,
+                     Choices={k: {"Display": c.text} for k, c in zip(ids, choices)})
+        advanced = raw["Randomization"].get("Advanced") if isinstance(raw["Randomization"], dict) else None
+        if advanced and (
+            not isinstance(advanced, dict) or not isinstance(advanced.get("FixedOrder"), (list, dict))
+            or len(advanced["FixedOrder"]) != len(ids)
+        ):
+            return None
+        if set(slider_row_pool(positional, local) or ()) != set(ids):
+            return None
+    return bank
+
+
 def carried_slider_rows(question, raw, questions, definitions, *, archived, undisplayed=False):
     """Copy the source labels. A verified draw can separately gate their visibility."""
     if raw.get("Selector") not in ("HSLIDER", "HBAR"):
         return None
     bank = all_choice_bank(question, raw, questions, definitions, slider=True, undisplayed=undisplayed)
+    if not bank and archived and not undisplayed:
+        bank = _archived_slider_bank(question, raw, questions, definitions)
     if not bank:
         return None
     source, choices = bank
@@ -471,7 +517,45 @@ def slider_settings(
         return {}
 
 
-def graphic_rating(raw, question, name, fields, used, message_css):
+def deleted_graphic_source(question, raw, questions, definitions, discarded, duplicates):
+    """Keep conflicting editor settings alongside the deleted numerical control.
+
+    The standalone bank uses the complete exported ticks. A graphic slider
+    has a single answer. A retained choice link does not establish a second
+    response axis, so keep its exact label bank separately for restoration.
+    """
+    ticks = raw.get("Choices")
+    if (
+        not isinstance(ticks, list) or len(ticks) != 11 or raw.get("Selector") != "TA"
+        or raw.get("Direction") not in (None, "horizontal")
+        or raw.get("DynamicChoicesData") or raw.get("DynamicAnswers")
+    ):
+        return None
+    if raw.get("Category") == "Bars" and raw.get("Scale") == "Bar9" and not raw.get("DynamicChoices"):
+        return {"scale": "Bar9", "ticks": ticks}
+    if (
+        raw.get("Category") != "Gauges" or raw.get("Scale") != "TenGauge"
+        or not raw.get("DynamicChoices")
+    ):
+        return None
+    bank = all_choice_bank(question, dict(raw, Choices=None), questions, definitions, slider=True)
+    if not bank:
+        return None
+    source, choices = bank
+    if (
+        source not in discarded or source in duplicates
+        or definitions[source].get("QuestionType") != "Slider"
+        or any(re.search(r"[{}]", _ROW_FIELD.sub("", c.text)) for c in choices)
+    ):
+        return None
+    return {
+        "scale": raw["Scale"], "ticks": ticks, "link": raw["DynamicChoices"],
+        "source_id": source, "labels": {c.id: c.text for c in choices},
+        "scenario_fields": sorted({k for c in choices for k in _ROW_FIELD.findall(c.text)}),
+    }
+
+
+def graphic_rating(raw, question, name, fields, used, message_css, *, answers=None, deleted_source=None):
     """Translate a graphic rating with a known numeric tick sequence."""
     import base64
     from hashlib import sha256
@@ -488,6 +572,7 @@ def graphic_rating(raw, question, name, fields, used, message_css):
     scale = raw.get("Scale")
     direction = raw.get("Direction")
     selector = raw.get("Selector")
+    grades = None
     if (
         raw.get("Category") == "Bars" and isinstance(choices, dict)
         and len(choices) in (5, 7, 9)
@@ -506,12 +591,26 @@ def graphic_rating(raw, question, name, fields, used, message_css):
                 raise ValueError("Ambiguous graphic bar direction")
             direction = "vertical"
         appearance = "vertical_bar" if direction == "vertical" else "bar"
+    elif deleted_source and scale == "Bar9":
+        low, high, appearance = 0, 10, "bar"
+        ticks = choices
     elif (
         raw.get("Category") == "Bars" and scale == "Bar9Text_Legos"
         and direction == "vertical" and isinstance(choices, list) and len(choices) == 11
     ):
         low, high, appearance = 0, 10, "stacked_bar"
         ticks = choices
+    elif (
+        raw.get("Category") == "Gauges" and scale in ("GradingScale", "GradingScalePlusMinus")
+        and isinstance(choices, dict) and direction in (None, "horizontal")
+    ):
+        grades = ["F", "D", "C", "B", "A"]
+        if scale == "GradingScalePlusMinus":
+            grades = ["F"] + [letter + suffix for letter in "DCBA" for suffix in ("-", "", "+")]
+        low, high, appearance = 1, len(grades), "slider"
+        if len(choices) != high:
+            raise ValueError("Grade scale has the wrong number of codes")
+        ticks = [choices.get(str(i)) for i in range(low, high + 1)]
     elif (
         raw.get("Category") == "Gauges" and scale in ("Thermometer", "TenGauge")
         and isinstance(choices, list) and len(choices) == 11
@@ -568,7 +667,16 @@ def graphic_rating(raw, question, name, fields, used, message_css):
 
     prompt = question.raw_text
     if any(marker in prompt for marker in ("${", "{{", "{%", "{#")):
-        raise ValueError("Dynamic graphic bar prompt requires review")
+        from .piping import pipe_text
+
+        source = raw.get("QuestionText")
+        if (
+            not answers or not isinstance(source, str) or "${" in prompt
+            or any(marker in source for marker in ("{{", "{%", "{#"))
+            or re.search(r"<[^>]*\$\{", source)
+            or pipe_text(source, answers, prompt=True) != prompt
+        ):
+            raise ValueError("Dynamic graphic bar prompt requires review")
 
     scope = f'.edsl-survey-item[data-question-name="{name}"] .edsl-numerical-question'
     rules = []
@@ -636,6 +744,9 @@ def graphic_rating(raw, question, name, fields, used, message_css):
         grid_intervals=high - low,
         appearance=appearance,
     )
+    if grades:
+        item.scale_labels = grades
+        fmt.update(labels=grades, use_value_labels=True)
     if hide_prompt:
         fmt["show_prompt"] = False
     if rules:

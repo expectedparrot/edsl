@@ -184,3 +184,89 @@ def test_cli_vertical_ratings(tmp_path):
     assert summary["vertical_ratings"]["feedback"] == dict(appearance="stacked_bar", min=0, max=10)
     guide = CliRunner().invoke(app, summary["vertical_rating_guide"].split()[1:])
     assert guide.exit_code == 0 and "max_decimal_places=0" in guide.output
+
+
+@pytest.mark.parametrize("scale,labels", [
+    ("GradingScale", ["F", "D", "C", "B", "A"]),
+    ("GradingScalePlusMinus", "F D- D D+ C- C C+ B- B B+ A- A A+".split()),
+])
+def test_grade_labels_preserve_numeric_codes_and_submitted_choices(scale, labels):
+    from edsl.coop.coop_humanize_schema import NumericalFormatSliderSchema
+
+    data, raw = source(len(labels))
+    raw.update(Category="Gauges", Scale=scale,
+               QuestionText="Grade for ${q://QID1/ChoiceGroup/SelectedChoices}?")
+    report = import_qsf(data)
+    item = Survey.from_dict(report.survey.to_dict())["feedback"]
+    assert item.scale_labels == labels
+    assert item.render({"consent": {"answer": "Oui"}}).question_text == "Grade for Oui?"
+    entry = report.humanize_schema["questions"]["feedback"]
+    assert entry["request_response"] and entry["optional"]
+    slider = NumericalFormatSliderSchema(**entry["format"])
+    assert slider.use_value_labels and slider.labels == labels
+    for i in range(1, len(labels) + 1):
+        assert item._validate_answer({"answer": i})["answer"] == i
+    for invalid in (0, 1.5, len(labels) + 1, "B"):
+        with pytest.raises(QuestionAnswerValidationError):
+            item._validate_answer({"answer": invalid})
+
+
+@pytest.mark.parametrize("changes", [
+    {"labels": ["one"]}, {"labels": ["one", "one"]}, {"labels": ["one", " "]},
+    {"labels": [["one"], "two"]}, {"step": 0.5}, {"show_value": False},
+    {"tick_values": [1, 2], "grid_intervals": 1}, {"appearance": "bar"},
+])
+def test_value_labels_require_one_plain_label_per_code(changes):
+    from edsl.coop.coop_humanize_schema import NumericalFormatSliderSchema
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        NumericalFormatSliderSchema(**(dict(min=1, max=2, labels=["one", "two"],
+                                           use_value_labels=True) | changes))
+
+
+@pytest.mark.parametrize("changes", [
+    {"Scale": "GradingScalePlusMinus"}, {"QuestionText": "{{ consent.answer }}"},
+    {"QuestionText": "${q://QID88/ChoiceGroup/SelectedChoices}"},
+    {"Direction": "vertical"}, {"RecodeValues": {"1": "5"}},
+])
+def test_ambiguous_grade_prompts_and_codes_remain_in_review(changes):
+    data, raw = source(5)
+    raw.update(Category="Gauges", Scale="GradingScale")
+    raw.update(changes)
+    assert "feedback" not in import_qsf(data).survey.question_names
+
+
+def test_cli_grade_codes_and_guide(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    data, raw = source(5)
+    raw.update(Category="Gauges", Scale="GradingScale")
+    path = tmp_path / "grades.qsf"
+    path.write_text(json.dumps(data))
+    runner = CliRunner()
+    result = runner.invoke(app, [
+        "surveys", "import-qsf", str(path), "--output", str(tmp_path / "grades.ep"),
+    ])
+    assert result.exit_code == 0, result.output
+    summary = json.loads(result.output)["data"]
+    assert summary["slider_value_labels"]["feedback"] == dict(zip("12345", "FDCBA"))
+    guide = runner.invoke(app, summary["slider_value_guide"].split()[1:])
+    assert guide.exit_code == 0 and "use_value_labels" in guide.output
+
+
+def test_deleted_bar_keeps_all_exported_ticks_and_flags_scale_conflict():
+    data, raw = source(9)
+    raw.update(Choices=[{"Display": i} for i in range(11)])
+    assert "feedback" not in import_qsf(data).survey.question_names
+    block = data["SurveyElements"][2]["Payload"][0]
+    block["Type"] = "Trash"
+    data["SurveyElements"][3]["Payload"]["Flow"] = []
+    archive = import_qsf(data, include_archived_questions=True).archived_questions
+    row, = [r for r in archive.questions if r["qid"] == "QID2"]
+    assert row["deleted_rating"] == {"scale": "Bar9", "ticks": raw["Choices"]}
+    name, = row["edsl_names"]
+    assert (archive.survey[name].min_value, archive.survey[name].max_value) == (0, 10)
+    assert any(d.feature == "GraphicRating" for d in archive.diagnostics)

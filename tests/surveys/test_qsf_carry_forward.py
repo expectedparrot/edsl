@@ -447,3 +447,60 @@ def test_restored_selection_keeps_its_controller_and_rejects_stale_answers():
         assert gate.evaluate({"gate.answer": value}) == (value != "Monday")
         assert skip.evaluate({"gate.answer": value, "consent.answer": "Wednesday"}) == (value != "Monday")
         assert skip.evaluate({"gate.answer": value, "consent.answer": None})
+
+
+def archived_source_sliders():
+    data = inherited_slider(trash=True)
+    follow, first = [e["Payload"] for e in data["SurveyElements"][:2]]
+    first.update(QuestionType="Slider", Selector="HSLIDER",
+                 Configuration={"CSSliderMin": 0, "CSSliderMax": 100})
+    follow["Randomization"] = {"Type": "Advanced", "Advanced": {
+        "FixedOrder": ["{~Randomized~}"] * 3, "RandomizeAll": ["1", "2", "3"],
+    }}
+    return data, first, follow
+
+
+@pytest.mark.parametrize("displayed", [False, True])
+def test_archived_slider_shuffle_uses_all_copied_rows(displayed):
+    data, first, follow = archived_source_sliders()
+    if displayed:
+        follow["DynamicChoices"]["Locator"] = "q://QID1/ChoiceGroup/DisplayedChoices"
+    archive = import_qsf(data, include_archived_questions=True).archived_questions
+    row, = [r for r in archive.questions if r["qid"] == "QID2"]
+    assert list(row["carried_slider_rows"]["rows"]) == ["x7", "x3", "x5"]
+    saved = Survey.from_dict(archive.survey.to_dict())
+    assert any(plan["questions"] == row["edsl_names"] and plan["method"] == "permute"
+               for plan in saved.question_order["blocks"])
+
+
+@pytest.mark.parametrize("change", ["subset", "choice", "hidden", "unresolved"])
+def test_archived_slider_does_not_infer_which_rows_were_shown(change):
+    data, first, follow = archived_source_sliders()
+    follow["DynamicChoices"]["Locator"] = "q://QID1/ChoiceGroup/DisplayedChoices"
+    if change == "subset":
+        first["Randomization"] = {"Type": "Advanced", "Advanced": {"RandomSubSet": ["7", "5"]}}
+    elif change == "choice":
+        first["Choices"]["3"]["DisplayLogic"] = {"Type": "BooleanExpression"}
+    elif change == "hidden":
+        follow["Randomization"]["Advanced"]["Undisplayed"] = ["3"]
+    else:
+        follow["Randomization"]["Advanced"]["RandomizeAll"] = ["1", "1", "2"]
+    archive = import_qsf(data, include_archived_questions=True).archived_questions
+    assert not next(r for r in archive.questions if r["qid"] == "QID2")["edsl_names"]
+
+
+def test_deleted_gauge_keeps_original_link_and_labels_without_adding_live_answers():
+    data, first, follow = archived_source_sliders()
+    first["Choices"]["7"]["Display"] = "Rate ${e://Field/day}"
+    follow.pop("Randomization")
+    follow.update(QuestionType="SS", Selector="TA", Category="Gauges", Scale="TenGauge",
+                  Configuration={}, Choices=[{"Display": i} for i in range(11)])
+    report = import_qsf(data, include_archived_questions=True)
+    archive = report.archived_questions
+    row, = [r for r in archive.questions if r["qid"] == "QID2"]
+    saved = row["deleted_rating"]
+    assert saved["link"] == follow["DynamicChoices"] and saved["source_id"] == "QID1"
+    assert saved["labels"]["7"] == "Rate ${e://Field/day}" and saved["scenario_fields"] == ["day"]
+    name, = row["edsl_names"]
+    assert archive.slider_settings[name]["format"]["appearance"] == "gauge"
+    assert not report.survey.question_names
