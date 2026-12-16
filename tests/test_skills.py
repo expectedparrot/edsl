@@ -783,7 +783,7 @@ def test_fixed_page_slots_recipe_keeps_identical_prompts_separate(tmp_path):
         assert block["questions"] == ["service_a", "price", "service_b"]
         assert block["fixed_page_slots"] is True
         checks = re.findall(r"```python\n(.*?)\n```", text, re.S)
-        assert len(checks) == 3
+        assert len(checks) == 4
         for example in checks:
             Path("check.py").write_text(example)
             runpy.run_path("check.py")
