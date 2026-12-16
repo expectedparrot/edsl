@@ -48,7 +48,7 @@ from .matrix_entries import (
     bind_entries, carried_matrix_rows, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
 from .display_graphics import graphic_message, graphic_prompt, reading_passage
-from .treatment_prompts import treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
+from .treatment_prompts import label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .heat_maps import heat_map, region_index, surplus_region_tests
 from .hot_spots import hot_spot
 from .loops import LOOP_PROMPTS, compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
@@ -5886,6 +5886,12 @@ class _Compiler:
             return values
         return None
 
+    def branch_literals(self, child):
+        return initial_literals(
+            child, branch=True, calculations=True,
+            allow_label=lambda key, value: label_only(self, key, [value]),
+        )
+
     def conditional_literal_fields(self, children, spellings, mixed_defaults):
         """Only bind fields whose every write has a known position and guard."""
         counts = Counter()
@@ -5946,7 +5952,7 @@ class _Compiler:
                     break
                 if child.type in ("branch", "group", "randomizer"):
                     pending.append(child)
-                values = initial_literals(child, branch=True, calculations=True)
+                values = self.branch_literals(child)
                 if values and self.supports_positioned_literal(child):
                     counts.update(values.keys())
                     guarded.update(values)
@@ -5984,7 +5990,7 @@ class _Compiler:
     def visit_literal_branch(self, branch, condition, parent_guard, local_draws):
         writes = []
         for child in branch.children:
-            row = initial_literals(child, branch=True, calculations=True) or {}
+            row = self.branch_literals(child) or {}
             values = {k: v for k, v in row.items() if k in self.conditional_fields}
             # A calculated row needs all its operands and sibling writes.
             # Never publish a literal fragment of an unresolved calculation.

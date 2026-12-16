@@ -282,7 +282,8 @@ def _computed_key(key):
 
 
 def initial_literals(
-    node, writers=None, *, branch=False, calculations=False, field_pipes=False, panel=False
+    node, writers=None, *, branch=False, calculations=False, field_pipes=False, panel=False,
+    allow_label=None,
 ):
     """Check declaration syntax. Resolve pipes only at the actual write."""
     allowed_pipe = BRANCH_PIPE if branch else _FIELD_PIPE if field_pipes else None
@@ -324,6 +325,7 @@ def initial_literals(
             or (
                 re.search(r"[{}<]", allowed_pipe.sub("", value) if allowed_pipe else value)
                 and not (branch and calculations and formula(value))
+                and not (allow_label and "<" in value and allow_label(key, value))
             )
         ):
             return None

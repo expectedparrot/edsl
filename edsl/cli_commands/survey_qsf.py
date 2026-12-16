@@ -134,6 +134,8 @@ def import_qsf_command(
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
     For deleted and added choices, compare retired_ids and remaining_pool_ids
     with the source. A single surviving choice cannot change position.
+    For formatted matrix anchors, compare the raw allocation values with
+    branch tests and the rendered plain labels with the intended scale.
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For branches based on relative group order, check data.block_precedence.
     For assignments at the end of shuffled pages, check data.shuffled_page_writes.

@@ -1498,9 +1498,17 @@ instances of the same image share the same Scenario column.
 A field can contain passive inline emphasis or an image sheet with equal
 dimensions across arms. The sheet preserves row order, repeated images
 and uniform pixel widths. Multiple columns require a display message.
-Incomplete graphics, answer labels, mixed image and text fields and
-conditional assignments need review. Preview each arm on a narrow screen
-before launch.
+The same six-digit background color on each arm of a highlighted
+passage becomes question-scoped Humanize CSS. Incomplete graphics, mixed
+image and text fields and conflicting styles need review.
+
+A balanced draw or later branch can write a label containing plain text
+and simple `<b>` or `<strong>` runs. Keep the original string for equality
+tests. In a matrix, the row or scale template decodes entities and removes
+bold tags to produce the plain answer key. The importer checks for blank
+and duplicate keys after this conversion across the possible assignments.
+Images, nested tags and dynamic markup in labels still need review.
+Preview each arm on a narrow screen before launch.
 
 A balanced alternative can start with one or more assignments that read
 an earlier field with a known set of values. For example, two arms can

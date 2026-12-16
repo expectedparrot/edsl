@@ -705,6 +705,18 @@ def _label_domains(keys, fields, guaranteed, assigned_rows):
         yield (key,), [(value,) for value in guaranteed[key]]
 
 
+def emphasized_label(value):
+    """Only passive inline bold text that Jinja can display as a plain answer key."""
+    from jinja2.filters import do_striptags
+
+    if not isinstance(value, str) or "<" not in value or not re.fullmatch(
+        r"(?:[^<>]|<strong>[^<>]+</strong>|<b>[^<>]+</b>)+", value, re.I
+    ):
+        return False
+    plain = do_striptags(value)
+    return bool(plain) and not re.search(r"[{}<>]", plain) and plain == display(value)
+
+
 def pipe_field_labels(choices, fields, guaranteed, assigned_rows=()):
     """Bind earlier literal fields only when the displayed answer keys stay unique."""
     from itertools import product
@@ -722,11 +734,18 @@ def pipe_field_labels(choices, fields, guaranteed, assigned_rows=()):
     keys = sorted({key for text in texts for key in _FIELD.findall(text)})
     if not keys:
         return choices
+    formatted = set()
     for key in keys:
         domain = guaranteed.get(key)
-        if (
-            not domain or key not in fields or fields[key][1] != domain
-            or any(not isinstance(v, str) or any(t in v for t in ("{", "}", "<", ">")) for v in domain)
+        if not domain or key not in fields or fields[key][1] != domain:
+            return choices
+        for value in domain:
+            if emphasized_label(value):
+                formatted.add(key)
+            elif not isinstance(value, str) or re.search(r"[{}<>]", value):
+                return choices
+        if key in formatted and any(
+            "<" not in v and (unescape(v) != v or " ".join(v.split()) != v) for v in domain
         ):
             return choices
 
@@ -736,7 +755,8 @@ def pipe_field_labels(choices, fields, guaranteed, assigned_rows=()):
         return choices
     for values in product(*domains):
         row = {
-            key: value for columns, selected in zip(groups, values)
+            key: display(value) if key in formatted else value
+            for columns, selected in zip(groups, values)
             for key, value in zip(columns, selected)
         }
         labels = {
@@ -747,6 +767,7 @@ def pipe_field_labels(choices, fields, guaranteed, assigned_rows=()):
             return choices
 
     def substitute(match):
-        return "{{ " + fields[match[1]][0] + ".answer | verbatim }}"
+        strip = " | striptags" if match[1] in formatted else ""
+        return "{{ " + fields[match[1]][0] + ".answer" + strip + " | verbatim }}"
 
     return [replace(c, text=_FIELD.sub(substitute, c.text)) for c in choices]

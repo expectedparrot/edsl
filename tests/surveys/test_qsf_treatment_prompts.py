@@ -392,3 +392,70 @@ def test_stratified_reservations_advance_only_in_the_reached_store(tmp_path):
         )
         counts[slot] += 1
     assert counts == Counter({0: 2, 1: 2, 2: 2, 3: 2})
+
+
+def test_formatted_anchors_keep_raw_branch_codes_and_render_plain_labels():
+    data, draw = treatment_grid()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    data["SurveyElements"][1]["Payload"]["Choices"]["1"]["Display"] = "Rate ${e://Field/row}"
+    codes = ["choose <strong>&#39;red&#39;</strong>", "try<b> green</b>"]
+    for i, (arm, code) in enumerate(zip(draw["Flow"], codes)):
+        arm["EmbeddedData"][0]["Value"] = code
+        term = dict(
+            Type="Expression", LogicType="EmbeddedField", LeftOperand="group",
+            Operator="EqualTo", RightOperand=code,
+        )
+        flow.insert(-1, dict(
+            Type="Branch", FlowID=f"FL_if_{i}",
+            Flow=[write(10 + i, row=f"<strong>Option {i}</strong>")],
+            BranchLogic={"Type": "BooleanExpression", "0": {"Type": "If", "0": term}},
+        ))
+    result = import_qsf(data, allocation_scope="study")
+    assert not any(d.feature in {"PipedText", "Randomizer", "Branch"} for d in result.diagnostics)
+    plan, left, right = result.assignments
+    saved = Survey.from_dict(result.survey.to_dict())
+    field = plan["fields"]["group"]
+    for i, text in enumerate(("choose 'red'", "try green")):
+        value = saved[field].answer_question_directly({plan["question"]: {"answer": str(i)}})
+        assert value["answer"] == codes[i]
+        context = {field: value}
+        for j, branch in enumerate([left, right]):
+            if j == i:
+                context[branch["condition_question"]] = {"answer": "taken"}
+            row = branch["fields"]["row"]
+            context[row] = saved[row].answer_question_directly(context)
+        q = saved["later"].render(context)
+        assert q.question_items == [f"Rate Option {i}", "Familiar"]
+        assert q.question_options == ["Like " + text, "[3]", "Dislike " + text]
+
+
+@pytest.mark.parametrize("value", [
+    "<b>[3]</b>", "<b>&#123;&#123;unsafe&#125;&#125;</b>", "<b>open",
+    "<strong style='color:red'>red</strong>", "<img src='bad'>",
+])
+def test_unresolved_or_colliding_formatted_anchor_keeps_finding(value):
+    data, draw = treatment_grid()
+    data["SurveyElements"][1]["Payload"]["Answers"]["7"]["Display"] = "${e://Field/group}"
+    draw["Flow"][0]["EmbeddedData"][0]["Value"] = value
+    result = import_qsf(data, allocation_scope="study")
+    assert any(d.feature == "PipedText" for d in result.diagnostics)
+
+
+def test_common_highlight_uses_question_css_and_preserves_bold_text():
+    data, draw = treatment_source()
+    data["SurveyElements"][1]["Payload"]["QuestionText"] = "Try ${e://Field/description}"
+    for arm in draw["Flow"]:
+        arm["EmbeddedData"].pop(0)
+        entry = arm["EmbeddedData"][0]
+        entry["Value"] = '<span style="background-color:#ffff00;">a ' + entry["Value"] + '</span>'
+    result = import_qsf(data, allocation_scope="study")
+    plan, = result.assignments
+    assert plan["prompt_fields"] == ["description"]
+    css = result.humanize_schema["survey"]["custom_css"]
+    assert 'data-question-name="later"' in css and "background-color: #ffff00" in css
+    saved = Survey.from_dict(result.survey.to_dict())
+    for i, label in enumerate(("Tea", "Coffee")):
+        q = saved["later"].render({plan["question"]: {"answer": str(i)}})
+        assert q.question_text == "Try _a **" + label + "**_"
+    entry["Value"] = entry["Value"].replace("#ffff00", "#abcdef")
+    assert any(d.feature == "Randomizer" for d in import_qsf(data, allocation_scope="study").diagnostics)

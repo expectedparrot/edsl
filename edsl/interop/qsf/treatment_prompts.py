@@ -6,7 +6,7 @@ import json
 import re
 
 from .loops import bind_prompt_graphic, has_graphic, prompt_graphic, prompt_images
-from .piping import expand_prompt, prompt_sources, static_prompt
+from .piping import emphasized_label, expand_prompt, prompt_sources, static_prompt
 from .static_messages import markdown_passage
 from .treatment import treatment_rows
 
@@ -123,16 +123,42 @@ def _emphasis(value):
         color,
         value,
     )
+    highlight = re.fullmatch(
+        r'<span style="background-color:(#[a-fA-F0-9]{6});">([^<>]*(?:<strong>[^<>]+</strong>[^<>]*)*)</span>',
+        value,
+    )
+    if highlight:
+        rules.add(
+            ".edsl-question-text em { font-style: normal; background-color: "
+            + highlight[1] + "; }"
+        )
+        value = highlight[2]
     if len(rules) > 1:
         raise ValueError("different emphasis styles in a treatment")
     result = _numbered_passage(value) if "<ol>" in value.lower() else markdown_passage(value)
     if result is None:
         raise ValueError("unsupported formatted treatment")
+    if highlight:
+        result = "_" + result + "_"
     return result, tuple(rules)
 
 
 def _choose(expressions, draw):
     return "{{ [" + ", ".join(expressions) + "][" + draw + ".answer | int] }}"
+
+
+def label_only(compiler, key, values):
+    """Permit raw comparisons but never send formatted codes through a prompt."""
+    if compiler.scripted or not all(emphasized_label(v) for v in values if "<" in v):
+        return False
+    needle = "${e://Field/" + key + "}"
+    found = False
+    for raw in compiler.raw.values():
+        if needle.casefold() in str(raw.get("QuestionText")).casefold():
+            return False
+        if any(needle in str(raw.get(k)) for k in ("Answers", "Choices")):
+            found = True
+    return found
 
 
 def treatment_prompts(compiler, node, writers):
@@ -150,6 +176,7 @@ def treatment_prompts(compiler, node, writers):
         raise ValueError("unsupported treatment metadata")
     rows = treatment_rows(_copy_passages(compiler, node), writers, target="balanced", allow_markup=True)
     bank = {}
+    has_labels = False
     for key in rows[0]:
         values = [row[key] for row in rows]
         if not any("<" in value for value in values):
@@ -161,6 +188,9 @@ def treatment_prompts(compiler, node, writers):
         ):
             raise ValueError("ambiguous treatment field spelling")
         needle = "${e://Field/" + key + "}"
+        if label_only(compiler, key, values):
+            has_labels = True
+            continue
         used = False
         message_only = True
         for raw in compiler.raw.values():
@@ -191,8 +221,17 @@ def treatment_prompts(compiler, node, writers):
             text, styles = zip(*(_emphasis(v) for v in values))
             if len(set(styles)) != 1:
                 raise ValueError("different text styles in different arms")
+            if styles[0] and "background-color" in styles[0][0]:
+                # The emphasis selector is scoped to a question. Do not let
+                # another field in the same prompt inherit its highlight.
+                for raw in compiler.raw.values():
+                    prompt = raw.get("QuestionText") or ""
+                    if needle in prompt and re.search(
+                        r"\$\{e://Field/|[*_]", prompt.replace(needle, "")
+                    ):
+                        raise ValueError("ambiguous treatment highlight")
             bank[key] = None, text, styles[0]
-    if not bank:
+    if not bank and not has_labels:
         raise ValueError("no formatted treatment fields")
     return rows, bank
 

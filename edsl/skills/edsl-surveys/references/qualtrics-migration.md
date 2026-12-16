@@ -613,6 +613,13 @@ group code belongs to the same allocation's `fields`. Keep the ScenarioList
 from the import report for the files. A single scenario row can hold both
 pictures. The saved allocation selects which one appears.
 
+For a randomized rating scale, use the saved assignment to select both
+anchors and the matching row wording. Keep original formatted field values
+for branch comparisons. Compare the rendered plain labels against the
+brief after decoding entities and removing bold tags. Try both directions,
+submit each endpoint and verify the recorded row keys. If each passage
+uses the same highlight, preview its question-specific CSS in Humanize.
+
 Check any introductory display messages for additional images outside
 the randomizer. Supply those library IDs too. Verify the column order,
 pixel widths and row breaks of both fixed and assigned pictures.
