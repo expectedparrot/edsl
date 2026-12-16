@@ -473,6 +473,13 @@ When a balanced pick-one has an empty control, verify that the control still get
 
 Check `data.inactive_branch_sources` for `before_first_placement`. A positive test before its source cannot trigger on a fresh response. Keep the later question in place, try both answers to any earlier OR term and check that the saved survey takes the correct path. If building from a brief, put the controller before the branch on every route. Check `data.empty_branches` for top-level branches without actions. An empty predicate above an actual stop needs review.
 
+For an `InactiveAdmission` finding, match `data.inactive_branch_sources[].flow_id`
+to an alternative in `data.allocations`. Check the full predicate, including
+any OR terms. An unplaced question cannot supply a positive display or
+selection test. If every arm depends on it, replay a fresh attempt and a
+resume. Confirm that no assignment was taken, incoming fields survived and
+the next shared page appears. Restore any missing consent step before use.
+
 Review `inactive_branch_sources` for a deleted or unplaced question before using the survey. Verify that a missing screener was intentionally retired. A positive test on that item contributes false. Exercise both outcomes of any remaining OR term and check the saved survey stops at the correct exit.
 
 For a branch on a submitted browser header, inspect `data.user_agent_fields` in the `ep surveys import-qsf` receipt. The source must capture User Agent on an earlier visible page. In Humanize, give that capture a unique `user_agent_field` and include `user_agent` in its exported fields. Coopr uses the submitted header on resume. A missing sample satisfies neither Contains nor Does Not Contain. A header is self-reported and unsuitable for identity or access checks. Disclose collection to respondents. When simulating these paths in EDSL, provide a representative header in the named scenario field.

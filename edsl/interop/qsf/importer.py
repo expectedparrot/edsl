@@ -2684,7 +2684,25 @@ class _Compiler:
             and not any(raw.get(k) for k in ("DynamicChoices", "DynamicChoicesData", "DefaultChoices"))
         )
 
-    def branch_condition(self, logic, *, preceding=(), branch_id=None):
+    def matrix_display_source(self, test):
+        """A positive choice display test also needs a placed matrix row."""
+        # Some matrix tests pair ChoiceDisplayed with a recode locator.
+        # Only use this as evidence of absence, never as a submitted answer.
+        locator = test.get("ChoiceLocator")
+        match = isinstance(locator, str) and re.fullmatch(
+            r"q://(QID[0-9]+)/SelectedAnswerRecode/([0-9]+)", locator
+        )
+        if not match or test.get("Operator") != "Displayed":
+            return None
+        qid, row = match.groups()
+        raw = self.raw.get(qid, {})
+        if (qid in self.duplicate_qids or self.question_placements[qid]
+                or raw.get("QuestionType") != "Matrix"
+                or not isinstance(raw.get("Choices"), dict) or row not in raw["Choices"]):
+            return None
+        return inactive_question_test(dict(test, ChoiceLocator=f"q://{qid}/SelectableChoice/{row}"))
+
+    def branch_condition(self, logic, *, preceding=(), branch_id=None, admission_id=None):
         inactive = set()
         absent = set()
         regions = set()
@@ -2693,14 +2711,18 @@ class _Compiler:
 
         def compile_test(test):
             # Never infer absence from a missing native answer in a draft.
-            qid = inactive_question_test(test) if branch_id else None
-            if self.before_first_placement(branch_id, test, qid):
+            qid = inactive_question_test(test) if branch_id or admission_id else None
+            if branch_id and self.before_first_placement(branch_id, test, qid):
                 later.add((qid, test["Operator"]))
                 return "False"
-            if branch_id and self.closed_inventory:
-                if qid and not self.question_placements[qid]:
-                    inactive.add((qid, test["Operator"]))
+            # A draw can reorder siblings. Only the survey-wide absence proof
+            # applies to admission, never the ordinary branch position test.
+            if self.closed_inventory and (branch_id or admission_id):
+                source = qid or self.matrix_display_source(test)
+                if source and source not in self.duplicate_qids and not self.question_placements[source]:
+                    inactive.add((source, test["Operator"]))
                     return "False"
+            if branch_id and self.closed_inventory:
                 if not qid and (pair := self.deleted_selection(test)):
                     deleted.add(pair)
                     return "False"
@@ -2747,10 +2769,19 @@ class _Compiler:
                     definition_present=True, reason="before_first_placement",
                 ))
             for qid, operator in sorted(inactive):
-                self.inactive_branch_sources.append(dict(
-                    flow_id=branch_id, qid=qid, operator=operator,
+                proof = dict(
+                    flow_id=branch_id or admission_id, qid=qid, operator=operator,
                     definition_present=qid in self.raw,
-                ))
+                )
+                if proof not in self.inactive_branch_sources:
+                    self.inactive_branch_sources.append(proof)
+                    if admission_id:
+                        self.report(
+                            admission_id, "InactiveAdmission",
+                            f"{qid} has no placement in the survey flow. Its positive {operator} "
+                            "test cannot admit this alternative. Check any missing consent or "
+                            "screening question before distributing the survey.",
+                        )
         return expr
 
     def numeric_field_source(self, key):
@@ -4538,7 +4569,7 @@ class _Compiler:
             if quota_reads is not None and self.quotas and _uses_quota(child.branch_logic):
                 condition = self.quotas.condition(self, child, quota_reads)
             else:
-                condition = self.branch_condition(child.branch_logic)
+                condition = self.branch_condition(child.branch_logic, admission_id=child.id)
             if not condition:
                 return None
             conditions.append(condition)

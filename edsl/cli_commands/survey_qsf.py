@@ -202,6 +202,9 @@ def import_qsf_command(
     positive test that runs before its source can be shown. Check the flow
     order and any other conditions. Inspect data.empty_branches for root
     branches with no actions.
+    Match inactive_branch_sources[].flow_id to allocation alternatives.
+    Review InactiveAdmission findings before deployment. A missing consent
+    item can make every arm ineligible.
     A deleted_choice_locator has conflicting IDs and no possible answer.
     Review both IDs and restore any required consent step before fielding.
     Check data.inline_maps and data.archived_inline_maps for the prompt

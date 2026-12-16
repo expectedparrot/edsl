@@ -2,6 +2,17 @@
 
 The importer follows block references in the survey flow, retains original choice IDs and recodes in the normalized source, and records a question mapping per visit to a block. Inspect the import report before executing a draft. A survey with unresolved flow, media or input validation can still contain useful individual questions. The migration checklist tracks the outstanding cases. [EDSL #2842](https://github.com/expectedparrot/edsl/issues/2842)
 
+## Admission to a conditional draw
+
+A branch may test whether a question was displayed or an option selected.
+When every possible block is known, an unplaced question cannot satisfy
+a positive test. The importer records the source and branch in
+`inactive_branch_sources` and warns about `InactiveAdmission`. A matrix row
+requires matching row IDs in the display test and answer recode locator.
+The ordinary EDSL eligibility pool and skip rules handle mixed and empty
+draws. Unknown library blocks, conflicting IDs and unsupported negative
+tests still require review.
+
 ## Multiple-answer Profile matrices
 
 Each nested answer belongs to a row and column. Static text and supplied
