@@ -395,12 +395,19 @@ def test_pull_refuses_when_the_package_has_commits_of_its_own(
         _ep("pull", package_path)
 
     if own_commit_first:
+        # An own commit with a sync commit on top of it (Coop newer, repo not).
         own_commit()
+        newer = Survey.example()
+        newer.name = "on coop"
+        _coop_has_a_newer_version(monkeypatch, coop, newer)
+        code, out = _ep("pull", package_path)
+        assert code == 0 and out["data"]["result"] is not None, out
         _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
     else:
         sync_commit()
         own_commit()
         _editor_saves(tmp_path, repo, coop, monkeypatch, "second", "2026-12-15T01:00:00+00:00")
+    name_before = Survey.git.load(package_path, sync_coop=False).name
     before = gitpkg.head_commit(_worktree(package_path))
 
     code, out = _ep("pull", package_path)
@@ -409,7 +416,9 @@ def test_pull_refuses_when_the_package_has_commits_of_its_own(
     assert "have each changed" in out["error"]["message"]
     assert "1 commit(s) of its own" in out["error"]["message"]
     assert gitpkg.head_commit(_worktree(package_path)) == before
-    assert Survey.git.load(package_path, sync_coop=False).name == "mine"
+    assert Survey.git.load(package_path, sync_coop=False).name == name_before
+    worktree = _worktree(package_path)
+    assert "my own change" in gitpkg.git(worktree, "log", "--format=%s", capture=True)
 
 
 def test_pull_reports_an_unreadable_remote_as_before(tmp_path, coop, git_host, monkeypatch):
@@ -528,3 +537,76 @@ def test_which_commits_count_as_coop_sync_commits(tmp_path):
     assert not any(
         gitpkg.is_coop_sync_commit(repo, c) for c in [root, not_last, *own, merge]
     )
+
+
+def _add_untracked_file(package_path: Path, name: str, text: str) -> None:
+    """A file beside the object that git does not track, as a person might add."""
+    survey = Survey.git.load(package_path, sync_coop=False)
+    (survey.git.worktree_path / name).write_text(text)
+    survey.git._pack_archive()
+
+
+def test_a_sync_commit_that_takes_in_an_uncommitted_file_is_not_marked(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    _add_untracked_file(package_path, "review-notes.txt", "For our next meeting.")
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+
+    Survey.git.load(package_path)  # syncs with Coop, committing everything
+
+    worktree = _worktree(package_path)
+    assert "review-notes.txt" in gitpkg.git(worktree, "ls-files", capture=True)
+    assert not gitpkg.is_coop_sync_commit(worktree, "HEAD")
+    assert _messages(package_path)[0] == "Coop sync Survey (with uncommitted changes)"
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "second", "2026-12-15T01:00:00+00:00")
+    code, out = _ep("pull", package_path)
+    assert code != 0 and "1 commit(s) of its own" in out["error"]["message"], out
+    assert (_worktree(package_path) / "review-notes.txt").read_text() == (
+        "For our next meeting."
+    )
+
+
+def test_pull_keeps_a_file_that_an_earlier_sync_commit_took_in(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    _add_untracked_file(package_path, "review-notes.txt", "For our next meeting.")
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+    # As an earlier edsl did it: the file goes into a commit that looks like a
+    # plain copy of Coop.
+    survey = Survey.git.load(package_path, sync_coop=False)
+    gitpkg.git(survey.git.worktree_path, "add", "-A")
+    gitpkg.git(
+        survey.git.worktree_path, "-c", "user.name=EDSL", "-c", "user.email=edsl@example.invalid",
+        "commit", "-m", "Coop sync Survey",
+    )
+    survey.git._pack_archive()
+    assert gitpkg.is_coop_sync_commit(_worktree(package_path), "HEAD")
+
+    code, out = _ep("pull", package_path)
+
+    assert code != 0
+    assert "review-notes.txt" in out["error"]["message"]
+    assert (_worktree(package_path) / "review-notes.txt").exists()
+
+
+def test_the_recovery_does_not_trust_a_tracking_ref_for_a_deleted_branch(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+    _ep("pull", package_path)
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "second", "2026-12-15T01:00:00+00:00")
+    # The package learns of the second save, then the branch goes from the remote.
+    survey = Survey.git.load(package_path, sync_coop=False)
+    survey.git.fetch()
+    branch = gitpkg.git(repo, "symbolic-ref", "--short", "HEAD", capture=True).strip()
+    gitpkg.git(repo, "update-ref", "-d", f"refs/heads/{branch}")
+    before = gitpkg.head_commit(_worktree(package_path))
+
+    code, out = _ep("pull", package_path)
+
+    assert code != 0
+    assert "git pull --ff-only" in out["error"]["message"]
+    assert gitpkg.head_commit(_worktree(package_path)) == before

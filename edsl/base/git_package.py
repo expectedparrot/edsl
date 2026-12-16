@@ -482,18 +482,43 @@ class GitPackage:
         ``refs/edsl/coop-sync-backup/<commit>``. Return False when the
         histories have not diverged, or the remote cannot be read. Raise
         ValueError (as a dirty working tree does) when they have diverged and
-        the package has commits of its own: that needs a person.
+        the package has commits of its own, or files of its own in a sync
+        commit: that needs a person.
 
-        ``branch`` is None when the current branch has an upstream. ``auth_env``
-        must be one no git command has used yet.
+        ``branch`` is None when the current branch has an upstream, which must
+        then be on ``remote``. ``auth_env`` must be one no git command has used
+        yet.
         """
-        fetch = ["fetch", remote] if branch is None else ["fetch", remote, branch]
         try:
-            git(self.path, *fetch, env=auth_env, error_cls=self.error_cls)
-            target = resolve_commit(
+            if branch is None:
+                # The branch the upstream names, asked for by name: a plain
+                # fetch would leave a tracking ref in place for a branch the
+                # remote no longer has.
+                current = require_current_branch(self.path, error_cls=self.error_cls)
+
+                def setting(name: str) -> str:
+                    return git(
+                        self.path,
+                        "config",
+                        "--get",
+                        f"branch.{current}.{name}",
+                        capture=True,
+                        error_cls=self.error_cls,
+                    ).strip()
+
+                if setting("remote") != remote:
+                    return False
+                branch = setting("merge")
+            git(
                 self.path,
-                "@{upstream}" if branch is None else "FETCH_HEAD",
+                "fetch",
+                remote,
+                branch,
+                env=auth_env,
                 error_cls=self.error_cls,
+            )
+            target = resolve_commit(
+                self.path, "FETCH_HEAD", error_cls=self.error_cls
             )
         except self.error_cls:
             # The remote cannot be read: the pull's own error says so.
@@ -516,15 +541,57 @@ class GitPackage:
             for commit in local_only
             if not is_coop_sync_commit(self.path, commit, error_cls=self.error_cls)
         ]
-        if own:
+        # A sync commit made by an earlier edsl could sweep in a file that sat
+        # uncommitted in the package (see _save_overwriting_package). A file the
+        # local commits added and the remote does not have is taken to be one.
+        base = git(
+            self.path,
+            "merge-base",
+            "HEAD",
+            target,
+            capture=True,
+            error_cls=self.error_cls,
+        ).strip()
+        added = git(
+            self.path,
+            "diff",
+            "--name-only",
+            "--diff-filter=A",
+            "--no-renames",
+            "-z",
+            base,
+            "HEAD",
+            capture=True,
+            error_cls=self.error_cls,
+        ).split("\x00")
+        in_target = set(
+            git(
+                self.path,
+                "ls-tree",
+                "-r",
+                "--name-only",
+                "-z",
+                target,
+                capture=True,
+                error_cls=self.error_cls,
+            ).split("\x00")
+        )
+        stray = [name for name in added if name and name not in in_target]
+        if own or stray:
+            what = (
+                f"The package has {len(own)} commit(s) of its own that {remote} "
+                f"does not have (newest: {own[0][:12]})"
+                if own
+                else f"The package's commits add file(s) that {remote} does not "
+                f"have ({', '.join(stray[:3])})"
+            )
             raise ValueError(
                 f"Cannot pull: this package and {remote} have each changed since "
-                f"they were last in step. The package has {len(own)} commit(s) of "
-                f"its own that {remote} does not have (newest: {own[0][:12]}), and "
-                f"{remote} has commits the package does not have. To keep the "
-                "package's commits, load it in Python and run <object>.git.fetch() "
-                f"and then <object>.git.merge('{target}'); or clone the object "
-                "again and redo your changes there."
+                f"they were last in step. {what}, and {remote} has commits the "
+                "package does not have. To keep what the package has, load it in "
+                "Python with <Type>.git.load(path, sync_coop=False), run "
+                f"<object>.git.fetch() and then <object>.git.merge('{target}'); "
+                "or clone the object again and redo your changes there."
             ) from None
         head = local_only[0]
         git(

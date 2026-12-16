@@ -697,7 +697,8 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
     ) -> dict:
         """``coop_sync``: the object was just replaced by Coop's version, so the
         commit holds nothing of the package owner's (a pull may leave it behind;
-        see ``gitpkg.coop_sync_commit_message``)."""
+        see ``gitpkg.coop_sync_commit_message``), unless the worktree had
+        uncommitted changes."""
         path = self._spec.normalize_path(path)
         gitpkg.ensure_git_available()
         if self.worktree_path is None or self.path != path:
@@ -711,6 +712,17 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                 else gitpkg.new_package_worktree(path)
             )
         worktree_path = self._bound_worktree_path()
+        # The commit takes everything in the worktree (git add -A). If something
+        # sits there uncommitted (a package may carry a file beside the object),
+        # the commit is not only Coop's version, so it is not marked as one.
+        if (
+            coop_sync
+            and (worktree_path / ".git").exists()
+            and gitpkg.status_lines(worktree_path, error_cls=self._spec.error_cls)
+        ):
+            coop_sync = False
+            # Nor may its subject read like one made before the trailer.
+            message = f"{message} (with uncommitted changes)"
         gitpkg.init_package(worktree_path, error_cls=self._spec.error_cls)
         extra_info = self._spec.write(worktree_path, self._instance)
         self.path = path
