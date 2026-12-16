@@ -58,6 +58,7 @@ from .treatment_prompts import formatted_message, label_only, treatment_prompts,
 from .best_worst import best_worst
 from .branch_followups import branch_followup
 from .cell_followups import cell_followup, numeric_table
+from .displayed_choices import field_sample, option_lookup
 from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
 from .highlights import highlight
 from .hot_spots import hot_spot
@@ -10571,6 +10572,9 @@ class _Compiler:
                     uncertain or "Untranslated question display predicate"
                 )
             subset = choice_subset(q, raw)
+            label_fields = None
+            if not subset and (bound_sample := field_sample(self, q, raw)):
+                subset, label_fields = bound_sample
             row_sample = row_subset(q, raw)
             if (row_sample or (subset and subset.balanced)) and not (
                 (self.allocation_scope or (row_sample and not row_sample.balanced))
@@ -10858,7 +10862,7 @@ class _Compiler:
                         key: answer for key, answer in self.earlier_answers.items()
                         if key in rows and key not in page_answers
                     } if fixed_within_block and not draw and "${gr://" in q.raw_text else None,
-                    pinned_choices=pins, subset=subset, carry=carry, row_sample=row_sample, form_choices=form_choices,
+                    pinned_choices=pins, subset=subset, label_fields=label_fields, carry=carry, row_sample=row_sample, form_choices=form_choices,
                     required_cells=(
                         required_page_cells
                         if raw.get("Selector") == "CS" and fixed_pages and source_reachable
@@ -10934,7 +10938,7 @@ class _Compiler:
                 else:
                     self.report(q.id, "Randomization", "Incomplete sampled row bank")
             if subset and len(items) == 1:
-                rendered_items = [self.subset_question(node, q, items[0], subset, page_start, guard)]
+                rendered_items = [self.subset_question(node, q, items[0], subset, page_start, guard, label_fields)]
                 if subset.balanced:
                     page_start += 1
             if page_test:
@@ -10945,6 +10949,21 @@ class _Compiler:
                         live = boolean_expression(submitted_logic, visible_selection)
                         if live:
                             live_visibility[qid] = live
+                            # Carry a fixed page's full visibility chain across the
+                            # page break. An edit can hide a previously answered quiz.
+                            if (
+                                unique_for_visit and self.question_placements[qid] == 1
+                                and block.id in self.fixed_visits and not self.active_answer_branch
+                                and not (self.scripted or uncertain or current_guard or row_block or subset)
+                                and len(items) == 1 and items[0].question_type == "multiple_choice"
+                                and not any(raw.get(k) for k in (
+                                    "DynamicChoices", "DynamicChoicesData", "ChoiceDisplayLogic",
+                                    "CarryForwardChoices", "Randomization",
+                                ))
+                            ):
+                                self.guarded_choices[qid] = (
+                                    self.referenced[qid], None, f"not ({live})", (q, items)
+                                )
                     self.pending_in_page_conditions.append((qid, [item.question_name for item in rendered_items], page_test))
                 else:
                     self.report(qid, "DisplayLogic", "conditional question could not be imported")
@@ -11833,7 +11852,7 @@ class _Compiler:
         self.assignments.append(plan)
         return inserted
 
-    def subset_question(self, node, q, item, subset, page_start, guard):
+    def subset_question(self, node, q, item, subset, page_start, guard, label_fields=None):
         by_id = dict(zip((c.id for c in q.choices), item.question_options, strict=True))
         pool = {cid: by_id[cid] for cid in subset.ids}
         if not subset.balanced:
@@ -11854,6 +11873,9 @@ class _Compiler:
         # The saved allocator returns a source ID or a pipe-delimited sample.
         # Render one native option per selected ID, without a second draw.
         lookup = json.dumps(pool, ensure_ascii=False).replace("'", r"\u0027").replace(r'\"', r"\u0022")
+        if label_fields:
+            plan["label_fields"] = label_fields
+            lookup = option_lookup(pool, label_fields)
         answer = plan["question"] + ".answer"
         keys = [answer] if subset.count == 1 else [
             f'{answer}.split("|")[{i + 1}]' for i in range(subset.count)
@@ -11985,7 +12007,7 @@ class _Compiler:
             c.id: item.question_name for c, item in zip(question.choices, items, strict=True)
         }}
 
-    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None, row_sample=None, complement=None, budget_inputs=False, deleted_rating=None, form_choices=None, required_cells=()):
+    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, label_fields=None, carry=None, row_conditions=None, row_sample=None, complement=None, budget_inputs=False, deleted_rating=None, form_choices=None, required_cells=()):
         if (not archived and q.type == "matrix_single" and raw.get("Selector") == "Likert"
                 and not q.scale and not drawn_prompt and q.id not in self.loop_positions):
             messages = display_matrix(self, q, raw, flow_id)
@@ -12548,6 +12570,10 @@ class _Compiler:
             passage = bound_choice_passage(raw, q.raw_text, name, archived=archived)
             if passage:
                 content = passage[0]
+        if subset and label_fields:
+            # Only the checked labels are rendered later by subset_question.
+            # Leave any unresolved references in the prompt visible to the audit.
+            content = content.removesuffix(" " + " ".join(str(c.text) for c in q.choices))
         # A currency sign can precede an EDSL expression inserted above.
         # Authored template delimiters were already rejected before piping.
         # A Qualtrics arithmetic expression can contain bare answer locators.

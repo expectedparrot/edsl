@@ -52,6 +52,19 @@ The example reopens the saved survey and checks both orders, including
 a name containing template syntax. For a live follow-up on the same
 page, use a Humanize in-page condition instead.
 
+## Repeat a task for the option shown on a timed page
+
+Suppose a respondent sees one of three descriptions for a fraction of a
+second. The next page asks about that description. Allocate one stable
+ID with a balanced allocator when the page opens. Use the saved ID to
+look up the description and to skip follow-ups for the other two IDs.
+A timer can advance the page with no submitted answer.
+
+For a QSF import, check `data.displayed_choice_loops` in the CLI report.
+Resume the page and confirm that the option, its assigned text and the
+follow-up all use the same draw. If a question asks which option the
+respondent *selected*, route on their answer instead.
+
 ## Shuffle follow-up rows after a checkbox grid
 
 If a shopper selects the products they tried, ask about prices only for

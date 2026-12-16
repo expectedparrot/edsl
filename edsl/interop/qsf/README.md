@@ -421,6 +421,22 @@ skips, and diagnostics. Without `--report`, it uses `OUTPUT.qsf-report.json`.
 Existing files are not replaced. With `--strict`, any review finding returns
 exit code 5 and saves only the report. Review the report before running a draft.
 
+### Repeat a task for the displayed choice
+
+A timed page can display one option and advance before anyone clicks it.
+For a balanced single-slot draw with an explicit pool, the importer saves
+the original choice ID at page entry. A later `DisplayedChoices` loop uses
+that same ID. Field 1 contains the displayed label and the remaining
+columns come from the matching static row. A label can include an earlier
+text assignment if all possible labels remain distinct.
+
+Supply an allocation scope. Inspect `data.displayed_choice_loops` in the
+CLI result or saved report. For each flow visit, `target` is the source
+question, `draw` is its allocator, `rows` lists the source choice IDs and
+`label_fields` identifies upstream text inputs. Test a blank answer and
+a resumed page. Multiple displayed slots, ambiguous source visits and an
+additional random row sample still require review.
+
 ### Ask for numbers only on selected rows
 
 A respondent might check which products they tried and then enter prices.

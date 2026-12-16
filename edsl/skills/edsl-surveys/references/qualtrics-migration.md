@@ -8,6 +8,13 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
+When a task follows the single option a participant saw, save the
+allocator's source ID at page entry. Use the ID for both the label and
+the follow-up skip rules. For imports, inspect `data.displayed_choice_loops`.
+Compare each `draw` with the source question's assignment. Replay with
+a blank response, resume the timed page and verify one matching row.
+For a selected-choice loop, use the participant's submitted answer.
+
 For a follow-up asking for numbers on selected rows, use a submitted
 matrix followed by a `QuestionSideBySide` with a number column. Give
 each row a stable key and use `item_labels` for its wording. Keep the

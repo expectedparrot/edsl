@@ -13,6 +13,7 @@ from ...scenarios import FileStore
 from ...surveys.in_page_conditions import MatrixCellSelected
 from ...surveys.qsf_parser import QSFParser
 from .display_graphics import bind_graphic
+from .displayed_choices import displayed_draw
 from .logic import boolean_expression
 from .choices import selected_choice_source
 from .piping import PROMPT_FIELD, pipe_choices
@@ -761,7 +762,7 @@ def _literal_cells(compiler, cells):
     return result
 
 
-def _known_prompt_fields(compiler, raw):
+def _known_prompt_fields(compiler, raw, *, displayed=False):
     """Permit earlier treatment text only in the visible part of a prompt."""
     for key, text in raw.items():
         if "${e://" not in str(text):
@@ -778,6 +779,14 @@ def _known_prompt_fields(compiler, raw):
         for match in matches:
             field = match[1]
             values = compiler.guaranteed_field_domains.get(field)
+            if displayed and values and field in compiler.fields:
+                if field in compiler.stimulus_fields and field in compiler.positioned_fields:
+                    continue
+                if (field in compiler.scenario_field_names and compiler.scenario_list
+                        and all(field in r and r[field] in values for r in compiler.scenario_list)
+                        and all(isinstance(v, str) and not re.search(r"[<>]|\$\{|\{[{%#]", unescape(v))
+                                for v in values)):
+                    continue
             if (
                 field not in compiler.positioned_fields or not values
                 or field in compiler.stimulus_fields
@@ -910,7 +919,7 @@ def _copied_loop_test(compiler, block, qid, raw, spec):
                         row_id=row, draw_id=node.id, article_change=original["Static"] != spec["Static"])
 
 
-def prepare_rows(compiler, block, prior_answers, prefix):
+def prepare_rows(compiler, block, prior_answers, prefix, displayed=None):
     options = block.raw.get("Options") or {}
     spec = options.get("LoopingOptions")
     if (
@@ -969,7 +978,14 @@ def prepare_rows(compiler, block, prior_answers, prefix):
     if any(not isinstance(row, dict) for row in table.values()):
         return None
     conditions = {}
-    if driven:
+    if driven and displayed:
+        gate = displayed["question"]
+        conditions = {
+            cid: "{{ " + gate + ".answer if " + gate + " else None }} == " + repr(cid)
+            for cid in table
+        }
+        table = {cid: {**cells, "1": displayed["alternatives"][cid]} for cid, cells in table.items()}
+    elif driven:
         # Empty placeholder columns carry no row data. Field 1 comes from
         # the source choices, even if the editor left stale x1...xN slots.
         if (
@@ -1025,6 +1041,18 @@ def prepare_rows(compiler, block, prior_answers, prefix):
     payloads = {}
     for qid in qids:
         raw = compiler.raw.get(qid, {})
+        if displayed and raw.get("InPageDisplayLogic"):
+            # A copied editor description can quote the entire prompt,
+            # including fields. Only the actual operands control the row.
+            logic = deepcopy(raw["InPageDisplayLogic"])
+
+            def strip_caption(test):
+                test.pop("Description", None)
+                return "True"
+
+            if not isinstance(logic, dict) or not boolean_expression(dict(logic, inPage=False), strip_caption):
+                return None
+            raw = dict(raw, InPageDisplayLogic=logic)
         # The parser reads QuestionText. Some copies retain an older
         # editor draft referencing columns that no longer exist. Only omit
         # that draft from the virtual copy when the current prompt and
@@ -1078,7 +1106,7 @@ def prepare_rows(compiler, block, prior_answers, prefix):
                 r"\$\{(?!q://|e://Field/|lm://(?:Field/|CurrentLoopNumber\}|TotalLoops\}))",
                 str(raw),
             )
-            or not _known_prompt_fields(compiler, raw)
+            or not _known_prompt_fields(compiler, raw, displayed=bool(displayed))
             or not raw.get("DataExportTag")
             or not isinstance(raw["DataExportTag"], str)
             or any(
@@ -1166,6 +1194,17 @@ def prepare_rows(compiler, block, prior_answers, prefix):
                 submitted = None
                 if pages[qid] and not row_draw and "${q://" in str(raw):
                     submitted = {k: v for k, v in row.items() if pages[k] < pages[qid]}
+                if displayed and displayed.get("label_fields") and "${e://" in cells["1"]:
+                    # Field 1 is the checked, dynamic driver label. Substitute
+                    # it only in prompt text and let the normal field compiler
+                    # bind the original source field at this exact visit.
+                    for key in LOOP_PROMPTS:
+                        text = raw.get(key)
+                        if isinstance(text, str) and "${lm://" in text:
+                            if re.search(r"<[^>]*\$\{lm://", text):
+                                return None
+                            text = _FIELD.sub(lambda m: cells["1"] if m[1] == "1" else m[0], text)
+                            raw = {**raw, key: text}
                 payload = bind_row(
                     qid,
                     raw,
@@ -1208,7 +1247,7 @@ def prepare_rows(compiler, block, prior_answers, prefix):
                     return None
                 if (
                     raw.get("QuestionType") == "MC"
-                    and not raw.get("InPageDisplayLogic")
+                    and (displayed or not raw.get("InPageDisplayLogic"))
                     and not raw.get("Randomization")
                     and isinstance(raw.get("Choices"), dict)
                 ):
@@ -1271,7 +1310,11 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
     prefix = visit_prefix(compiler, node, block)
     if prefix is None:
         return False
-    prepared = prepare_rows(compiler, block, compiler.prior_answer_pipes(node), prefix)
+    settings = block.raw["Options"]
+    spec = settings["LoopingOptions"]
+    displayed = (displayed_draw(compiler, node, spec)
+                 if settings.get("Looping") == "Question" and isinstance(spec, dict) else None)
+    prepared = prepare_rows(compiler, block, compiler.prior_answer_pipes(node), prefix, displayed)
     if prepared is None:
         return False
     policy, rows, conditions, row_layout, recovered = prepared
@@ -1284,6 +1327,11 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
     plan = dict(
         kind="loop_rows", block_id=block.id, flow_id=node.id, policy=policy, rows={}
     )
+    if displayed:
+        plan["displayed_choice"] = {
+            "source_id": displayed["source_id"], "target": displayed["target"],
+            "draw": displayed["question"], "label_fields": displayed.get("label_fields", {}),
+        }
     if recovered:
         plan["recovered_loop_tests"] = recovered
         for repair in recovered:
