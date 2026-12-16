@@ -98,6 +98,7 @@ from .piping import (
     text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
 )
 from .choices import (
+    collapse_adjacent_choice_ids,
     row_subset,
     CheckboxChoices,
     appended_choice_ids,
@@ -709,6 +710,7 @@ class QSFImportResult:
     drill_down_settings: dict[str, dict] = field(default_factory=dict)
     hot_spot_settings: dict[str, dict] = field(default_factory=dict)
     choice_layouts: dict[str, dict] = field(default_factory=dict)
+    repeated_choice_ids: dict[str, dict] = field(default_factory=dict)
 
     @property
     def slider_alternatives(self):
@@ -1011,8 +1013,9 @@ def import_qsf(
     data = _load(source, encoding)
     original = QSFParser(data).parse()
     data, layouts = restore_choice_layouts(data, choice_layouts)
+    data, repeats = collapse_adjacent_choice_ids(data)
     parsed, after_end = _reachable_root(
-        QSFParser(data).parse() if choice_layouts else original
+        QSFParser(data).parse() if choice_layouts or repeats else original
     )
     raw_questions = {}
     duplicate_qids = set()
@@ -1058,6 +1061,13 @@ def import_qsf(
         rejected.update(failed)
     result.source = original
     result.choice_layouts = layouts
+    result.repeated_choice_ids = repeats
+    for qid in repeats:
+        result.diagnostics.append(QSFDiagnostic(
+            qid, "ChoiceOrder",
+            "Adjacent copies of the same choice ID share one response code. "
+            "Check the recovered order and codes in repeated_choice_ids.",
+        ))
     result.after_end_flow_ids = after_end
     if include_archived_questions:
         result.archived_questions = _Compiler(

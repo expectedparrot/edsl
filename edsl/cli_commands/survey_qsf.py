@@ -260,6 +260,8 @@ def import_qsf_command(
     Inspect data.excluded_question_placements for questions hidden by
     Advanced block randomization. Check always_hidden before assuming
     the same question cannot be shown elsewhere in the survey.
+    Compare data.repeated_choice_ids with the original order and recode
+    values for adjacent copies of a fixed radio option.
     Check data.renumbered_radios for inferred choice IDs. Confirm each
     screening rule before launch. In data.inactive_branch_sources,
     deleted_radio and missing_entry identify tests without a submitted answer.
@@ -527,6 +529,7 @@ def import_qsf_command(
         "youtube_videos": {
             name: entry["youtube_video"] for name, entry in report.video_settings.items()
         },
+        "repeated_choice_ids": report.repeated_choice_ids,
         "renumbered_radios": [a for a in report.assignments if a.get("kind") == "renumbered_radio"],
         "empty_branches": [a["flow_id"] for a in report.assignments if a.get("kind") == "empty_branch"],
         "inactive_field_draws": report.inactive_field_draws,
@@ -1311,6 +1314,7 @@ def import_qsf_command(
         "inactive_branch_sources": report.inactive_branch_sources,
         "quotas": report.quotas,
         "choice_layouts": report.choice_layouts,
+        "repeated_choice_ids": report.repeated_choice_ids,
         "renumbered_radios": summary["renumbered_radios"],
         "empty_branches": summary["empty_branches"],
         "browser_metadata": report.browser_metadata,

@@ -1317,6 +1317,8 @@ A deliberately empty local block can be a control group. A balanced draw still r
 
 Check `data.allocations[].alternatives[].implicit_empty_blocks` when a local Standard block omits its question list. The importer checks that every question is accounted for. Confirm the block was intended as a control. When the arm sets a condition, use that saved value for follow-up pages. Test what happens when all quotas fill. A draw with no eligible arm skips assignment and continues unless the survey has an explicit stop.
 
+**Review repeated option IDs.** If a fixed radio order lists IDs 5, 8, 8 and 12, the importer can offer three choices when each ID has one label and a distinct response code. Check `data.repeated_choice_ids` in the CLI output. It shows both orders and the original response codes. A gap in those codes does not establish that an option is missing. Confirm the labels and codes against the study codebook.
+
 **Recover a missing choice or row order.** Some QSFs say “Advanced” but omit
 the layout that would distinguish a full shuffle from a fixed order, a
 subset or a reversal. Run `ep surveys import-qsf study.qsf -o draft.ep`

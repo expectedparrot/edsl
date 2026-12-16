@@ -2,6 +2,17 @@
 
 The importer follows block references in the survey flow, retains original choice IDs and recodes in the normalized source, and records a question mapping per visit to a block. Inspect the import report before executing a draft. A survey with unresolved flow, media or input validation can still contain useful individual questions. The migration checklist tracks the outstanding cases. [EDSL #2842](https://github.com/expectedparrot/edsl/issues/2842)
 
+## Repeated IDs in a fixed choice order
+
+A single-answer question can list the same ID twice in succession. When
+each distinct ID has one plain choice and one unique response code, the
+importer offers that answer once. The source keeps the original order.
+Inspect `report.repeated_choice_ids[qid]` for `source_order`, `choice_ids`
+and `recode_values`. Use the question ID to distinguish an archived draft
+from a live replacement with the same export tag. Confirm the recovered
+order before launch. The mapping preserves gaps in the codes. A separated repeat, an active shuffle or incomplete recodes
+still need review.
+
 ## Author-confirmed choice layouts
 
 When a QSF declares advanced randomization but omits the layout, inspect

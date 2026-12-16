@@ -8,6 +8,12 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
+Check `data.repeated_choice_ids` by question ID. A fixed radio order can
+repeat a single response ID in adjacent positions. Compare `source_order`
+with `choice_ids`, match `recode_values` to the codebook, and submit each
+option once. Preserve gaps in the response codes. A deleted question can
+share its export tag with a live replacement.
+
 If `data.choice_layouts` has a null randomization, request the original
 choice or row policy. A neighboring question with the same labels can
 have a different order. Copy only confirmed entries, keeping the ordered

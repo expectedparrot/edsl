@@ -1,6 +1,8 @@
 """Qualtrics choice definitions and response identities."""
 
+from collections import Counter
 from dataclasses import dataclass, replace
+from itertools import groupby
 import re
 
 from .randomization import position_list
@@ -167,6 +169,54 @@ def simple_order(policy, kind):
         and (policy.get("Advanced") is None or (kind == "None" and policy.get("Advanced") == ""))
         and policy.get("TotalRandSubset") in (None, "")
     )
+
+
+def collapse_adjacent_choice_ids(data):
+    """Compile runs of a single radio ID once when the response bank is complete."""
+    from .questions import display
+
+    elements = data["SurveyElements"]
+    questions = [(i, e) for i, e in enumerate(elements) if e.get("Element") == "SQ"]
+    counts = Counter(e["Payload"].get("QuestionID", e.get("PrimaryAttribute")) for _, e in questions)
+    recovered = {}
+    for index, element in questions:
+        raw = element["Payload"]
+        qid = raw.get("QuestionID", element.get("PrimaryAttribute"))
+        order = raw.get("ChoiceOrder")
+        if (
+            not isinstance(qid, str) or counts[qid] != 1
+            or element.get("PrimaryAttribute", qid) != qid
+            or raw.get("QuestionType") != "MC" or raw.get("Selector") not in ("SAHR", "SAVR", "SACOL", "DL")
+            or not isinstance(order, list) or not all(type(k) in (str, int) and str(k) for k in order)
+        ):
+            continue
+        keys = list(map(str, order))
+        unique = [key for key, _ in groupby(keys)]
+        if len(unique) == len(keys) or len(unique) < 2 or len(set(unique)) != len(unique):
+            continue
+        choices = raw.get("Choices")
+        codes = raw.get("RecodeValues")
+        groups = raw.get("ChoiceGroups", {})
+        if (
+            not isinstance(choices, dict) or not isinstance(codes, dict)
+            or set(unique) != choices.keys() or codes.keys() != choices.keys()
+            or any(type(c) not in (str, int) or not str(c).strip() for c in codes.values())
+            or len(set(map(str, codes.values()))) != len(codes)
+            or any(not isinstance(cell, dict) or set(cell) != {"Display"}
+                   or not isinstance(cell["Display"], str) or not display(cell["Display"]).strip()
+                   for cell in choices.values())
+            or any(raw.get(k) for k in ("DynamicChoices", "DynamicChoicesData", "ChoiceDisplayLogic",
+                                        "ChoiceRandomization", "AnswerRandomization", "DefaultChoices"))
+            or (raw.get("Randomization") and not simple_order(effective_choice_order(raw, "Randomization"), "None"))
+            or not isinstance(groups, dict)
+            or any(not isinstance(g, dict) or g.get("Options") != [] for g in groups.values())
+        ):
+            continue
+        if not recovered:
+            elements = list(elements)
+        elements[index] = dict(element, Payload=dict(raw, ChoiceOrder=unique))
+        recovered[qid] = dict(source_order=keys, choice_ids=unique, recode_values={k: str(codes[k]) for k in unique})
+    return (dict(data, SurveyElements=elements) if recovered else data), recovered
 
 
 def inactive_essay_orders(source, questions, placements):
