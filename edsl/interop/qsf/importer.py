@@ -73,10 +73,10 @@ from .timing import (
     bind_timers, deleted_timer_template, page_submit_comparison, standalone_timer_pages,
 )
 from .static_messages import visible_message_html
-from .matrix_displays import display_matrix
+from .matrix_displays import display_matrix, video_matrix
 from .prompt_content import styled_prompt
 from .text_prefills import text_prefills
-from .video import youtube_message
+from .video import archived_embed, responsive_frame, youtube_message
 from .questions import (
     archived_player, bound_choice_passage, budget_slider_positions, choice_spacer, convert_item, display, profile_checkboxes,
     has_numeric_validation, labels, make_name, source_number,
@@ -12173,16 +12173,39 @@ class _Compiler:
         name = make_name(q.export_tag, q.id, self.names)
         passage = player = None
         video = None
-        if (
+        missing_player = False
+        descriptive = (
             q.type == "descriptive" and raw.get("QuestionType") == "DB"
             and raw.get("Selector") == "TB" and not q.choices and not q.scale
-            and not self.scripted and not raw.get("QuestionJS") and drawn_prompt is None
+        )
+        if (
+            not self.scripted and not raw.get("QuestionJS") and drawn_prompt is None
             and q.id not in self.loop_positions and q.raw_text == raw.get("QuestionText")
-            and not any(raw.get(key, q.raw_text) != q.raw_text
-                        for key in ("QuestionText_Safe", "QuestionText_Unsafe"))
+            and raw.get("QuestionText_Safe", q.raw_text) == q.raw_text
         ):
-            video = youtube_message(q.raw_text, {} if archived else text_answers or {})
-            if video:
+            frame = None if archived else responsive_frame(q.raw_text)
+            if frame and (descriptive or video_matrix(self, q, raw)):
+                video = youtube_message(frame, {}, responsive=True)
+                if video and not descriptive:
+                    self.matrix_displays[q.id] = dict(kind="video", rows={})
+                if video and raw.get("QuestionText_Unsafe", q.raw_text) != q.raw_text:
+                    self.report(
+                        q.id, "VideoEditorDraft",
+                        "The saved editor draft differs from QuestionText. Verify the active clip and playback settings.",
+                        category="question_content",
+                    )
+                if not video and descriptive:
+                    missing_player = True
+                    self.report(
+                        q.id, "UnresolvedVideoPlayer",
+                        "The responsive player requires review. Supply a supported video before deployment.",
+                        category="question_content",
+                    )
+            elif descriptive and raw.get("QuestionText_Unsafe", q.raw_text) == q.raw_text:
+                video = youtube_message(q.raw_text, {} if archived else text_answers or {})
+                if archived and not video:
+                    player = archived_embed(q.raw_text)
+            if video or player or missing_player:
                 content = ""
         if raw.get("QuestionType") == "MC" and not q.choices and not q.scale and not carry:
             if archived:
@@ -12315,6 +12338,9 @@ class _Compiler:
                 else:
                     self.video_settings[name] = {"youtube_video": settings}
                     notes.append("Humanize embeds YouTube. Verify external playback and browser autoplay rules.")
+            elif missing_player:
+                items = [SurveyMessage(question_name=name, question_text="[Video unavailable]")]
+                notes.append("Unresolved video player. Replace this message before deployment.")
             elif player:
                 items = [SurveyMessage(question_name=name, question_text=player)]
                 self.message_prompts[name] = [dict(tag="a", href=player, children=[player])]

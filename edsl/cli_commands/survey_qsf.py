@@ -183,12 +183,14 @@ def import_qsf_command(
     scenario columns, then test both unchanged and corrected answers.
     Inspect data.youtube_videos and preview live players with representative
     answers. Check third-party playback, autoplay and privacy before launch.
+    Check data.video_editor_drafts against QuestionText and resolve every
+    data.unresolved_video_players entry before fielding.
     Review data.archived_video_urls before restoring an archived player.
     These messages retain the source link and do not embed executable HTML.
     Review data.dependent_shuffles for submission boundaries and appended warnings.
     Inspect data.score_draw_steps for scores saved alongside independent draws.
     Test ties and missing answers when comparing two submitted numbers.
-    Inspect data.matrix_displays for shuffled lists and timed pictures with no
+    Inspect data.matrix_displays for shuffled lists, video and timed pictures with no
     response cells. Verify following_grid when an empty picture has a saved shuffle.
     Inspect data.matrix_carousels for one-row-at-a-time rating controls.
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
@@ -500,6 +502,10 @@ def import_qsf_command(
             name: entry["initial_text"] for name, entry in report.preselected_choices.items()
             if "initial_text" in entry
         },
+        "video_editor_drafts": [d.source_id for d in report.diagnostics if d.feature == "VideoEditorDraft"],
+        "unresolved_video_players": [
+            d.source_id for d in report.diagnostics if d.feature == "UnresolvedVideoPlayer"
+        ],
         "youtube_videos": {
             name: entry["youtube_video"] for name, entry in report.video_settings.items()
         },

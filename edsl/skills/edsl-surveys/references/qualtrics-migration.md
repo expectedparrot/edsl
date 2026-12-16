@@ -1404,6 +1404,22 @@ For legacy Flash players, the two video references must agree. The importer
 discards the plugin markup. Mixed captions and unsupported parameters need
 manual review.
 
+For a timed clip, put a message in its own page group and attach the
+timer to that group. In `youtube_video`, set `autoplay` to true and
+`controls` to false for automatic playback without visible controls.
+Set `disable_pointer` and `disable_keyboard` separately to prevent clicks
+and keyboard input. To omit fullscreen permission use `allow_fullscreen`
+set to false. The flags `hide_annotations` and `modest_branding` forward
+the original player options. Verify playback in the target browser.
+The timer measures time on the page and cannot confirm that a clip played.
+
+A responsive player in an optional bipolar matrix with no rows can import
+as a message. Check `data.matrix_displays` for `kind` equal to `video`.
+The importer reads the active `QuestionText` and discards the wrapper CSS.
+Review `data.video_editor_drafts` when a saved editor copy differs. Replace
+every placeholder in `data.unresolved_video_players` before launch. Reopen
+the survey and check that each shuffled clip keeps its own timer.
+
 `data.archived_video_urls` lists standalone YouTube references in unused
 choice and display items. The archive retains a link with a media warning.
 It never executes the iframe. Verify playback and supply an appropriate

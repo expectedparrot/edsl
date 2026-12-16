@@ -149,3 +149,28 @@ def display_matrix(compiler, q, raw, flow_id):
             rows=names, questions=names[1:], sample_size=len(rows),
         ))
     return items
+
+
+def video_matrix(compiler, q, raw):
+    """An optional bipolar scale with zero rows has no response cells."""
+    if (
+        raw.get("QuestionType") != "Matrix" or raw.get("Selector") != "Bipolar"
+        or q.choices or raw.get("Choices") not in ([], {}) or raw.get("ChoiceOrder") != []
+        or raw.get("DisplayLogic") or raw.get("SubSelector")
+    ):
+        return False
+    # Only scale metadata may remain. A carry-forward, a hidden field,
+    # dynamic choices or an active validation could still generate cells.
+    config = raw.get("Configuration") or {}
+    if not isinstance(config, dict) or config.keys() - {
+        "QuestionDescriptionOption", "TextPosition", "ChoiceColumnWidth", "MobileFirst",
+    }:
+        return False
+    remaining = {k: v for k, v in raw.items() if k not in (
+        "Answers", "AnswerOrder", "AnswerColumns", "Configuration",
+    )}
+    return bool(
+        _static_message_settings(remaining)
+        and (raw.get("Validation") or {}).get("Settings", {}).get("ForceResponse") == "OFF"
+        and _placement(compiler, q.id)
+    )

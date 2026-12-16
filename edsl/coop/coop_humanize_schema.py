@@ -1942,6 +1942,11 @@ class YouTubePlayer(HumanizeSchemaBase):
     autoplay: StrictBool = False
     controls: StrictBool = True
     rel: StrictBool = True
+    allow_fullscreen: StrictBool = True
+    disable_pointer: StrictBool = False
+    disable_keyboard: StrictBool = False
+    hide_annotations: StrictBool = False
+    modest_branding: StrictBool = False
 
 
 class SurveyMessageHumanizeSchema(QuestionHumanizeSchemaBase):

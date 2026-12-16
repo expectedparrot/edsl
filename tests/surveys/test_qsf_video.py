@@ -84,3 +84,103 @@ def test_same_page_answer_cannot_supply_id():
     data, block = study()
     block["BlockElements"].pop(1)
     assert not import_qsf(data).video_settings
+
+
+RESPONSIVE = (
+    '<style>.video-container {position: relative; padding-bottom: 56.25%;} '
+    '.video-container iframe {width: 100%; height: 100%;}</style>'
+    '<div class = "video-container"><iframe width="560" height="315" '
+    'src="https://www.youtube.com/embed/' + VIDEO + '?autoplay=1&amp;controls=0'
+    '&amp;disablekb=1&amp;iv_load_policy=3&amp;modestbranding=1" '
+    'style="pointer-events: none;" allowfullscreen></iframe></div>'
+)
+
+
+def video_grid():
+    data, _ = study(RESPONSIVE)
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.update(
+        QuestionType="Matrix", Selector="Bipolar", Choices=[], ChoiceOrder=[],
+        AnswerOrder=["1", "2"], Answers={"1": {"Display": "1"}, "2": {"Display": "2"}},
+        Validation={"Settings": {"ForceResponse": "OFF", "Type": "None"}},
+    )
+    return data, raw
+
+
+def test_responsive_grid_uses_active_player_only(tmp_path):
+    data, raw = video_grid()
+    raw["QuestionText_Unsafe"] = FRAME.replace(PIPE, VIDEO[::-1])
+    raw["QuestionText"] = RESPONSIVE[:-1]
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    validate_humanize_schema(survey, report.humanize_schema)
+    assert survey["feedback"].question_type == "survey_message"
+    assert survey["feedback"].question_text == URL
+    expected = dict(autoplay=True, controls=False, disable_pointer=True,
+                    hide_annotations=True, disable_keyboard=True, modest_branding=True)
+    assert report.video_settings["feedback"]["youtube_video"] == expected
+    path = tmp_path / "grid.qsf"
+    path.write_text(json.dumps(data))
+    cli = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(path), "--output", str(tmp_path / "grid.ep")
+    ])
+    summary = json.loads(cli.output)["data"]
+    assert summary["matrix_displays"][0]["kind"] == "video"
+    assert summary["video_editor_drafts"] == ["QID2"]
+    assert summary["youtube_videos"]["feedback"] == expected
+    assert not summary["unresolved_video_players"]
+
+
+@pytest.mark.parametrize("problem", ["rows", "required", "dynamic", "consumer", "hidden", "safe_text"])
+def test_response_or_ambiguous_matrix_cannot_become_a_player(problem):
+    data, raw = video_grid()
+    if problem == "rows":
+        raw.update(Choices={"2": {"Display": "Rating"}}, ChoiceOrder=["2"])
+    elif problem == "required":
+        raw["Validation"]["Settings"]["ForceResponse"] = "ON"
+    elif problem == "dynamic":
+        raw["DynamicChoices"] = {"Type": "Dynamic"}
+    elif problem == "consumer":
+        data["SurveyElements"][1]["Payload"]["QuestionText"] = "${q://QID2/ChoiceGroup/SelectedChoices}"
+    elif problem == "hidden":
+        raw["DataVisibility"] = {"Hidden": True}
+    else:
+        raw["QuestionText_Safe"] = "Other prompt"
+    report = import_qsf(data)
+    assert not report.video_settings
+    assert not any(r.get("matrix_display") for r in report.questions)
+
+
+@pytest.mark.parametrize("change", [
+    ("youtube.com", "youtube.com.invalid"), ("disablekb=1", "disablekb=1&disablekb=1"),
+    ("controls=0", "other=1"), ("allowfullscreen", 'onclick="handler()"'),
+    ("pointer-events: none", "pointer-events: auto"),
+])
+def test_unsupported_responsive_player_never_runs_or_leaks_css(change):
+    data, _ = study(RESPONSIVE.replace(*change).replace("</div>", "<br></div>"))
+    report = import_qsf(data)
+    assert not report.video_settings
+    assert any(d.feature == "UnresolvedVideoPlayer" for d in report.diagnostics)
+    assert report.survey["feedback"].question_text == "[Video unavailable]"
+
+
+@pytest.mark.parametrize("extra", ["Caption", "<iframe></iframe>", "<style>x</style>"])
+def test_mixed_content_never_becomes_a_video(extra):
+    data, _ = study(RESPONSIVE + extra)
+    assert not import_qsf(data).video_settings
+
+
+def test_old_single_embed_only_becomes_an_archived_link():
+    text = (
+        '<embed class="qmedia" height="375" pluginspage="http://adobe.com/flashplayer/" '
+        'quality="best" src="https://www.youtube.com/v/' + VIDEO + '" width="500" wmode="transparent" />'
+    )
+    data, block = study(text)
+    assert not import_qsf(data).video_settings
+    block["BlockElements"].pop()
+    report = import_qsf(data, include_archived_questions=True)
+    record, = report.archived_questions.questions
+    assert record["archived_video_url"] == URL
+    name, = record["edsl_names"]
+    assert report.archived_questions.survey[name].question_text == URL
+    assert not report.video_settings

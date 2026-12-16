@@ -23,7 +23,7 @@ _FLASH = re.compile(
 _ATTRIBUTE = re.compile(r'\s+([a-z]+)="([^"<>]*)"')
 
 
-def youtube_message(text, answers):
+def youtube_message(text, answers, *, responsive=False):
     """Require one player, no other content, and a known submitted text source."""
     if not isinstance(text, str):
         return None
@@ -40,6 +40,8 @@ def youtube_message(text, answers):
         return None
     attrs = {}
     tail = frame[1].rstrip()
+    if responsive:
+        tail = re.sub(r'\s+allowfullscreen(?=\s|$)', ' allowfullscreen=""', tail)
     while tail:
         attr = _ATTRIBUTE.match(tail)
         if not attr or attr[1] in attrs:
@@ -47,6 +49,19 @@ def youtube_message(text, answers):
         attrs[attr[1]] = attr[2]
         tail = tail[attr.end():]
     url = unescape(attrs.pop("src", ""))
+    settings = {}
+    if responsive:
+        if attrs.pop("allow", "") not in (
+            "", "accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture"
+        ):
+            return None
+        style = attrs.pop("style", "")
+        if style:
+            if not re.fullmatch(r"\s*pointer-events\s*:\s*none\s*;?\s*", style):
+                return None
+            settings["disable_pointer"] = True
+        if "allowfullscreen" not in attrs:
+            settings["allow_fullscreen"] = False
     if (
         attrs.pop("title", "") not in ("", "YouTube video player")
         or attrs.pop("frameborder", "0") != "0"
@@ -60,9 +75,18 @@ def youtube_message(text, answers):
     )
     if not link:
         return None
-    settings = {}
+    if responsive and link[2]:
+        return None
     if link[3]:
         for pair in link[3].split("&"):
+            extra = {
+                "disablekb=1": "disable_keyboard",
+                "iv_load_policy=3": "hide_annotations",
+                "modestbranding=1": "modest_branding",
+            }.get(pair)
+            if responsive and extra and extra not in settings:
+                settings[extra] = True
+                continue
             flag = re.fullmatch(r"(autoplay|rel|controls)=([01])", pair)
             if not flag or flag[1] in settings:
                 return None
@@ -73,3 +97,61 @@ def youtube_message(text, answers):
             return None
         video = pipe_text(video, answers, prompt=True)
     return _BASE + video, settings
+
+
+# A responsive player can carry page-wide styles. Never copy these rules
+# into the host survey. Accept only layout around a single visible frame.
+_CONTAINER = re.compile(
+    r'(?:<style>\s*(?P<css>[^<>]+)</style>\s*)?'
+    r'<div\s+class\s*=\s*"video-container">\s*(?:<br\s*/?>\s*)?'
+    r'(?P<frame><iframe\s+[^<>]+>\s*</iframe>)\s*(?:<br\s*/?>\s*)?</div>?'
+)
+_LAYOUT = re.compile(r"(\.video-container(?:\s+iframe)?|html,\s*body)\s*\{([^{}]*)\}\s*")
+_STYLES = {
+    ".video-container": {
+        "position:relative", "padding-bottom:56.25%", "padding-top:35px",
+        "height:0", "overflow:hidden",
+    },
+    ".video-container iframe": {
+        "position:absolute", "top:0", "left:0", "width:100%", "height:100%",
+    },
+    "html,body": {
+        "background:transparent!important", "color:transparent!important",
+        "background-color:transparent!important", "position:absolute",
+        "top:0", "left:0", "right:0", "-webkit-backface-visibility:visible",
+    },
+}
+
+
+def responsive_frame(text):
+    """Extract one responsive video without retaining a wrapper or stylesheet."""
+    if not isinstance(text, str) or "video-container" not in text:
+        return None
+    match = _CONTAINER.fullmatch(text.strip())
+    if not match:
+        return None
+    css = match["css"] or ""
+    pos = 0
+    while pos < len(css):
+        rule = _LAYOUT.match(css, pos)
+        if not rule:
+            return None
+        selector = " ".join(rule[1].split()).replace(", ", ",")
+        declarations = {re.sub(r"\s+", "", decl) for decl in rule[2].split(";") if decl.strip()}
+        if not declarations.issubset(_STYLES[selector]):
+            return None
+        pos = rule.end()
+    return match["frame"]
+
+
+def archived_embed(text):
+    """Keep a legacy qmedia reference as an inert link only."""
+    if not isinstance(text, str):
+        return None
+    match = re.fullmatch(
+        r'<embed class="qmedia" height="[1-9][0-9]*" pluginspage="https?://adobe\.com/flashplayer/" '
+        rf'quality="best" src="https://www\.youtube\.com/v/({_ID})" '
+        r'width="[1-9][0-9]*" wmode="transparent"\s*/>',
+        text.strip(),
+    )
+    return _BASE + match[1] if match else None
