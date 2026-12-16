@@ -1910,7 +1910,7 @@ def register(humanize: click.Group) -> None:
 
     @humanize.command("email-access")
     def humanize_email_access():
-        """Check whether your account may send email from human surveys."""
+        """Check access to participant emails and manual or scheduled survey emails."""
         try:
             from edsl.coop import Coop
             from edsl.coop.coop import noninteractive_requests
@@ -1921,8 +1921,10 @@ def register(humanize: click.Group) -> None:
             data = {"email_allowed": allowed}
             if not allowed:
                 data["next_step"] = (
-                    "Survey email is available on approved accounts only. "
-                    "Email info@expectedparrot.com to request access."
+                    "Participant emails and manual or scheduled sends require email "
+                    "features. Email info@expectedparrot.com to request access. "
+                    "Automatic response alerts, transcripts, and opt-in AI summaries "
+                    "can still go to the survey owner's verified account email."
                 )
             output(data)
         except SystemExit:
