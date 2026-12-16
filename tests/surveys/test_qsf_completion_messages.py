@@ -73,3 +73,26 @@ def test_natural_tail_keeps_local_message_and_omits_unreachable_global_text():
 def test_invalid_library_inputs_do_not_claim_an_exact_message(text):
     with pytest.raises(ValueError, match="text"):
         import_qsf(source(), completion_messages={"UR_out": {MESSAGE_ID: text}})
+
+
+@pytest.mark.parametrize("flag", [None, "Screened"])
+def test_missing_exit_mode_preserves_screen_and_withholds_survey_library_text(flag):
+    data = source()
+    early = data["SurveyElements"][-2]["Payload"]["Flow"][1]["Flow"][0]
+    early["Options"] = {"Advanced": "true", "CountQuotas": "No"}
+    if flag:
+        early["Options"]["ResponseFlag"] = flag
+    for library in (None, LIBRARY):
+        report = import_qsf(data, allocation_scope="study", completion_messages=library)
+        step, = report.flow_endings
+        assert step["review_message"] and step.get("response_flag") == flag
+        assert step["skip_if"]
+        assert any(d.source_id == step["flow_id"] and d.feature == (
+            "CompletionOverride" if library else "EndSurvey"
+        ) for d in report.diagnostics)
+        if library:
+            assert report.humanize_schema["survey"]["completion_messages"] == {
+                "default_text": LIBRARY["GR_study"][MESSAGE_ID],
+                "by_question": {step["question"]: None},
+            }
+            validate_humanize_schema(Survey.from_dict(report.survey.to_dict()), report.humanize_schema)

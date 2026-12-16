@@ -186,6 +186,8 @@ def import_qsf_command(
     For shared-state draws, check data.allocations. Later steps after an
     unconditional root stop appear in data.after_end_flow_ids.
     Inspect data.inactive_quotas for counters proven unreachable in a fresh study.
+    Other members of the same group can appear in data.completion_quotas.
+    Confirm exits in data.completion_messages_to_review before publishing.
     For discarded attempts, a marker-specific message lasts only for the current browser visit.
     Check data.service_inputs for branch and prompt values from a trusted provider.
     For a selected service, match allocation_question and alternative to data.allocations.
@@ -358,6 +360,10 @@ def import_qsf_command(
         "location_maps": report.location_maps,
         "start_date": report.start_date,
         "country_branch_fields": report.country_branch_fields,
+        "completion_messages_to_review": [
+            {"flow_id": e["flow_id"], "question": e["question"]}
+            for e in report.flow_endings if e.get("review_message")
+        ],
         "redirects_to_review": [
             {"flow_id": e["flow_id"], "question": e["question"]}
             for e in report.flow_endings if e.get("review_redirect")
@@ -766,7 +772,9 @@ def import_qsf_command(
         if any(p.get("moving_check") for p in report.quotas):
             summary["moving_quota_guide"] = _guide_command("moving-quotas")
         actions = {p.get("action") for p in report.quotas}
-        if "ForBranching" in actions and actions.intersection({"EndCurrentSurvey", "DontDisplaySurvey"}):
+        if ("ForBranching" in actions and actions.intersection({"EndCurrentSurvey", "DontDisplaySurvey"})) or (
+            report.inactive_quotas or any(p.get("record_only") for p in report.quotas)
+        ):
             summary["mixed_quota_guide"] = (
                 "ep skills show edsl-shared-state --reference references/mixed-quotas.md"
             )

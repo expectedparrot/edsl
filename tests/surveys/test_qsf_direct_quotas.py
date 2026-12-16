@@ -581,3 +581,147 @@ def test_visit_check_rejects_unknown_locator():
     result = import_qsf(data, allocation_scope="wrong")
     assert any(d.feature == "Quota" for d in result.diagnostics)
     assert not result.survey._state_before_writes
+
+
+def with_unplaced_counter(limit, locator, op):
+    data = automatic(1, CountQuotas="No")
+    group, active = data["SurveyElements"][-2:]
+    inactive = deepcopy(active)
+    inactive["PrimaryAttribute"] = inactive["Payload"]["ID"] = "QO_old"
+    inactive["Payload"].update(Occurrences=limit, Count=0)
+    term = inactive["Payload"]["Logic"]["0"]["0"]
+    term.update(QuestionID="QIDcontrol", Operator=op, ChoiceLocator="q://QIDcontrol/" + locator)
+    if op == "GreaterThanOrEqual":
+        term["RightOperand"] = "18"
+    group["Payload"]["Quotas"].append("QO_old")
+    data["SurveyElements"].append(inactive)
+    return data
+
+
+@pytest.mark.parametrize("limit,locator,op", [
+    (0, "SelectableChoice/1", "Selected"), (2, "SelectableAnswer/12", "Selected"),
+    (2, "ChoiceTextEntryValue", "GreaterThanOrEqual"),
+])
+def test_only_reachable_automatic_counter_runs_in_mixed_group(limit, locator, op):
+    data = with_unplaced_counter(limit, locator, op)
+    result = import_qsf(data, allocation_scope="mixed")
+    assert not any(d.feature == "Quota" for d in result.diagnostics)
+    dormant, = result.inactive_quotas
+    assert dormant["unplaced_qids"] == ["QIDcontrol"] and dormant["limit"] == limit
+    plan, = result.quotas
+    assert plan["quota_id"] == "QO_A"
+    saved = Survey.from_dict(result.survey.to_dict())
+    first, second = [run(saved, [(rid, "Woman", "")])[0].answer for rid in ("1", "2")]
+    assert first[plan["question"]] == "counted"
+    assert second[plan["exit_question"]] == "QuotaMet" and not second.get("end")
+
+
+@pytest.mark.parametrize("change", ["zero bound", "conflicting locator", "positive count", "open flow", "alternative"])
+def test_absence_proof_never_silently_drops_a_possible_counter(change):
+    data = with_unplaced_counter(2, "ChoiceTextEntryValue", "GreaterThanOrEqual")
+    group = data["SurveyElements"][-1]["Payload"]["Logic"]["0"]
+    if change == "zero bound":
+        group["0"]["RightOperand"] = "0"
+    elif change == "conflicting locator":
+        group["0"]["QuestionIDFromLocator"] = "QIDgender"
+    elif change == "positive count":
+        data["SurveyElements"][-1]["Payload"]["Count"] = 1
+    elif change == "open flow":
+        next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "FL")["Flow"].append(
+            dict(Type="WebService", FlowID="later")
+        )
+    else:
+        group["1"] = dict(data["SurveyElements"][-2]["Payload"]["Logic"]["0"]["0"], Conjunction="Or")
+    result = import_qsf(data, allocation_scope="mixed")
+    assert not result.inactive_quotas
+    assert any(d.feature == "Quota" for d in result.diagnostics)
+    assert not result.survey._state_before_writes
+
+
+def test_passive_counter_obeys_excluded_screen_without_becoming_an_automatic_exit():
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = automatic(1)
+    root = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    root["Flow"].insert(1, branch("QIDgender", 2, [dict(
+        Type="EndSurvey", FlowID="exclude", EndingType="Advanced",
+        Options=dict(Advanced="true", CountQuotas="No", IgnoreResponse="Yes",
+                     AnonymizeResponse="Yes", ResponseFlag="Screened"),
+    )], "screen"))
+    counter = data["SurveyElements"][-1]["Payload"]
+    counter["QuotaAction"] = "ForBranching"
+    counter["Logic"]["0"]["0"].update(
+        Operator="Displayed", ChoiceLocator="q://QIDgender/DisplayableQuestion/1",
+        LeftOperand="q://QIDgender/QuestionDisplayed",
+    )
+    result = import_qsf(data, allocation_scope="passive")
+    plan, = result.quotas
+    screen, = result.flow_endings
+    assert screen["discard_response"] and plan["excluded_endings"] == ["exclude"]
+    assert "exit_question" not in plan
+    survey = Survey.from_dict(result.survey.to_dict())
+    validate_humanize_schema(survey, result.humanize_schema)
+    denied, first, second = [
+        run(survey, [(rid, label, "")])[0].answer
+        for rid, label in (("a", "Man"), ("b", "Woman"), ("c", "Woman"))
+    ]
+    assert denied[screen["question"]] == "Screened" and not denied.get(plan["question"])
+    assert first[plan["checks"][0]["question"]] == "open" and first[plan["question"]] == "counted"
+    assert second[plan["checks"][0]["question"]] == "met" and second["end"] == "ok"
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_direct_skip_preserves_counts_only_for_the_same_terminal_message(same):
+    data = automatic()
+    blocks = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "BL")
+    root = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    blocks[1]["BlockElements"][0]["SkipLogic"] = [dict(
+        SkipLogicID=1, Condition="NotEmpty", SkipToDestination="ENDOFSURVEY",
+        ChoiceLocator="q://QIDcontrol/ChoiceTextEntryValue",
+    )]
+    root["Flow"].insert(1, dict(Type="Block", ID="BL_1", FlowID="FL_1"))
+    options = dict(SurveyTermination="DisplayMessage", EOSMessageLibrary="library", EOSMessage="finish")
+    root["Flow"].append(dict(
+        Type="EndSurvey", FlowID="final", EndingType="Advanced",
+        Options=dict(options, Advanced="true", EOSMessage="finish" if same else "different"),
+    ))
+    data["SurveyElements"].append(dict(Element="SO", Payload=options))
+    report = import_qsf(data, allocation_scope="skip", completion_messages={"library": {"finish": "Thanks!"}})
+    if not same:
+        assert any(d.feature == "Quota" for d in report.diagnostics)
+        assert not report.survey._state_before_writes
+        return
+    plan, = report.quotas
+    for rid, gender, expected in [("1", "Man", None), ("2", "Woman", "counted")]:
+        answers = run(report.survey, [(rid, gender, "")])[0].answer
+        assert not answers.get("end") and answers.get(plan["question"]) == expected
+
+
+def test_numeric_block_exit_runs_other_qualifying_answers_first():
+    data = automatic(1, CountQuotas="No")
+    blocks = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "BL")
+    age = data["SurveyElements"][1]["Payload"]
+    age.update(DataExportTag="age", Validation={"Settings": {
+        "Type": "ContentType", "ContentType": "ValidNumber", "ForceResponse": "ON",
+        "ValidNumber": {"Min": "0", "Max": "110", "NumDecimals": "0"},
+    }})
+    blocks[0]["BlockElements"].extend([
+        dict(Type="Question", QuestionID="QIDcontrol", SkipLogic=[dict(
+            SkipLogicID=1, Condition="LessThan", Value="18", SkipToDestination="ENDOFBLOCK",
+            ChoiceLocator="q://QIDcontrol/ChoiceTextEntryValue",
+        )]),
+        dict(Type="Page Break"), dict(Type="Question", QuestionID="QIDtreatment"),
+    ])
+    report = import_qsf(data, allocation_scope="age")
+    plan, = report.quotas
+    jump, = report.skips
+    assert jump["after_check"] and jump["status"] == "compiled"
+    saved = Survey.from_dict(report.survey.to_dict())
+    for rid, gender, value, visits in [
+        ("a", "Man", 18, True), ("b", "Woman", 17, False), ("c", "Woman", 17, False),
+    ]:
+        answers = run(saved, [(rid, gender, value)])[0].answer
+        assert bool(answers.get("treatment")) == visits
+        assert bool(answers.get("end")) == (rid != "c")
+        assert bool(answers.get(plan["exit_question"])) == (rid == "c")
+        assert bool(answers.get(plan["question"])) == (rid == "b")

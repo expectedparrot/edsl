@@ -4,6 +4,21 @@ Close the study after two completed reviews. Ask the first East shopper an
 extra question. Later East shoppers can still finish until the overall
 quota fills. Count each completed East review toward both totals.
 
+When importing, compare `data.inactive_quotas` with
+`data.completion_quotas`. A stale condition on an unplaced question
+can be unreachable even when another counter in the same group remains
+live. Check both before restoring a deleted block. A passive counter
+marked `record_only` can count completions without ever closing the
+study. Rehearse an excluded exit, then a counted completion and another
+eligible response after the threshold.
+
+For a numeric jump at the end of a page, read every applicable counter
+before jumping to the next block. For example, when age and region share
+a page, test below and above the cutoff with the same region. Check
+`after_check` on the imported skip. The first person who meets the
+region quota can still skip the remaining demographics. A later respondent
+in that full region should get the quota exit first.
+
 Use two independent counters. Read each before its decision. Only the
 overall counter gets a stop rule. Apply the eligibility rule to the East
 recording step as well as the extra question. Here a full-study exit

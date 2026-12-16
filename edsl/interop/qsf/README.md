@@ -257,8 +257,22 @@ Inspect `data.inactive_quotas` for the source IDs, thresholds, unplaced
 questions and dependencies. For a fresh study, a positive counter cannot
 fill if every path to a match requires an unavailable selection or display.
 A closure that requires that counter to be full cannot trigger either.
-EDSL skips state allocation only after proving this for the entire group.
-Recheck the source before restoring any block or carrying over prior counts.
+In an independent `PlaceInAll` group, EDSL can prove that individual
+automatic quota matches are impossible and still execute the other
+counters. A zero limit is already full, so this requires proof that
+the automatic action can never match and no branch or question observes
+its status. Recheck the source before restoring any block or importing
+prior counts. Inspect `data.completion_quotas` for the remaining counters.
+
+A numeric end-of-block jump at the end of a submitted page can follow
+the quota checks for that page. Look for `after_check` on the skip.
+For example, an age screen can skip later demographics while the region
+submitted alongside age still counts. Test a full region and an open one.
+
+When an advanced exit enables the override without naming a termination
+mode, EDSL withholds the survey-wide library text at that exit. Confirm
+the intended message at each entry in `data.completion_messages_to_review`.
+Other completions can still display the supplied default text.
 
 An explicit screen-out may also specify a static message. Supply the
 library text with `--completion-messages` and check the matching marker
@@ -295,8 +309,12 @@ other branch reads it. Supply the exact column name on each scenario.
 Inspect `recipient_inputs` and `completion_quotas[].checks[].after` in the
 import receipt. A segment match can be checked after the declared fields
 are read. A conjunction with a later completion flag waits for that flag.
-An age jump below 18 can bypass quota checks for ages 18 and up. If an
-age belongs to both the jump and the quota, the importer requests review.
+An age jump below 18 can bypass quota checks for ages 18 and up.
+When another match is possible on the submitted page, EDSL can
+defer a single numeric jump from its last question until after the checks.
+An end-of-survey jump may share final quota writes with a library ending
+when the survey default and terminal override use the same library
+and message IDs and the override has no other effects.
 
 A literal completion flag can share a declaration with an integer bucket
 such as `$e{(${e://Field/code}%17)*3}`. The code must be an earlier,

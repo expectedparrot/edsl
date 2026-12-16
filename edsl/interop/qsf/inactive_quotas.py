@@ -22,8 +22,16 @@ def _absent_question(test, placements):
         if locator == f"q://{qid}/DisplayableQuestion/1" and left in (locator, f"q://{qid}/QuestionDisplayed"):
             return qid
     elif (
+        test.get("Operator") in ("GreaterThan", "GreaterThanOrEqual")
+        and locator == left == f"q://{qid}/ChoiceTextEntryValue"
+        and isinstance(test.get("RightOperand"), str)
+        and re.fullmatch(r"[1-9][0-9]{0,8}", test["RightOperand"])
+    ):
+        # An unsubmitted entry cannot reach a strictly positive lower bound.
+        return qid
+    elif (
         test.get("Operator") == "Selected" and left == locator
-        and re.fullmatch(rf"q://{re.escape(qid)}/SelectableChoice/[0-9]+", locator)
+        and re.fullmatch(rf"q://{re.escape(qid)}/(?:SelectableChoice|SelectableAnswer)/[0-9]+", locator)
     ):
         return qid
     return None
@@ -93,6 +101,24 @@ def _proof(data, placements, proven):
         return None
     return dict(quota_id=data["ID"], action=data["QuotaAction"], limit=data["Occurrences"],
                 unplaced_qids=sorted(absent), unmet_quota_ids=sorted(dependencies))
+
+
+def unplaced_counters(compiler, definitions):
+    """Partition an independently validated PlaceInAll group without guessing missing answers."""
+    if not compiler.closed_inventory:
+        return []
+    inactive = []
+    for data in definitions.values():
+        if data.get("Count", 0) != 0:
+            continue
+        # A zero limit is already full. Only an unobserved automatic
+        # action can be elided, and only if a match is impossible.
+        if data["Occurrences"] == 0 and data["QuotaAction"] != "EndCurrentSurvey":
+            continue
+        proof = _proof(data, compiler.question_placements, {})
+        if proof:
+            inactive.append(proof)
+    return inactive
 
 
 def inactive_quotas(compiler):

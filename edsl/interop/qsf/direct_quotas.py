@@ -5,11 +5,12 @@ from collections import defaultdict
 from types import SimpleNamespace
 
 from ...questions import QuestionCompute
+from .inactive_quotas import unplaced_counters
 from .logic import boolean_expression
 from .questions import make_name
 from .quotas import QuotaPlan, _endings
 from .randomization import uses_source_order
-from .skips import entry_comparison, skip_statements
+from .skips import entry_comparison, skip_predicate, skip_statements
 from .treatment import initial_literals, recipient_inputs
 
 
@@ -31,7 +32,7 @@ def _inactive(logic, placements):
     return bool(boolean_expression(logic, absent))
 
 
-def direct_quota_plan(compiler, *, flow_quotas=False):
+def direct_quota_plan(compiler, *, flow_quotas=False, independent=False):
     actions = [
         e["Payload"]
         for e in compiler.source.metadata["qsf_misc_elements"]
@@ -39,13 +40,33 @@ def direct_quota_plan(compiler, *, flow_quotas=False):
         and isinstance(e.get("Payload"), dict)
         and e["Payload"].get("QuotaAction") == "EndCurrentSurvey"
     ]
-    if not actions:
+    if compiler.inactive_quotas:
         return None
+    if not actions:
+        # A CountQuotas=No screen is also meaningful for passive counters.
+        # They can record completions but must never stop an interview.
+        if not independent or not compiler.closed_inventory or not any(
+            isinstance(n.raw.get("Options"), dict) and n.raw["Options"].get("CountQuotas") == "No"
+            for n in _endings(compiler.execution_flow)
+        ):
+            return None
+        plan = DirectQuotaPlan.prepare(compiler)
+        return plan if plan and plan.excluded else None
+    plan = DirectQuotaPlan.prepare(compiler)
+    if plan and independent:
+        # Validate all IDs and matching policy before separating counters.
+        # No live flow or display condition can observe a removed counter.
+        inactive = unplaced_counters(compiler, plan.definitions)
+        if inactive:
+            compiler.inactive_quotas = inactive
+            for proof in inactive:
+                key = proof["quota_id"]
+                del plan.definitions[key], plan.handles[key], plan.audit[key]
+            return plan if plan.definitions else None
     if not flow_quotas and all(
         _inactive(q.get("Logic"), compiler.question_placements) for q in actions
     ):
         return None
-    plan = DirectQuotaPlan.prepare(compiler)
     if plan is None:
         compiler.report(
             compiler.source.id,
@@ -683,6 +704,38 @@ class DirectQuotaPlan(QuotaPlan):
                 return False
         return True
 
+    def _defer_numeric_jump(self, compiler, element, rule, pair, stage):
+        """An applicable check on this page must run before a numeric block exit."""
+        qid = element.question_id
+        if (
+            len(pair[1]) != 1 or pair[1][0].question_type != "numerical"
+            or rule.get("Condition") not in (
+                "LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual"
+            )
+            or self._disjoint_numeric_skip(stage, qid, rule)
+        ):
+            return False
+        try:
+            skip_predicate(rule, *pair, raw=compiler.raw[qid], allow_missing=True)
+        except ValueError:
+            return False
+        return True
+
+    def _same_completion_message(self, compiler):
+        """Can a survey skip run the shared completion writes and final marker?"""
+        defaults = compiler.source.options.raw
+        options = self.final.raw.get("Options") or {}
+        keys = ("SurveyTermination", "EOSMessageLibrary", "EOSMessage")
+        return (
+            self.final.raw.get("EndingType") == "Advanced"
+            and not self.final.children
+            and options.get("Advanced") == "true"
+            and defaults.get("SurveyTermination") == "DisplayMessage"
+            and options.keys() <= {"Advanced", *keys}
+            and all(isinstance(defaults.get(k), str) and defaults[k].strip()
+                    and defaults[k] == options.get(k) for k in keys)
+        )
+
     def _validate_skips(self, compiler, checkpoints, positions):
         """A forward jump may cross ordinary pages but never an applicable check."""
         terminal = False
@@ -710,7 +763,7 @@ class DirectQuotaPlan(QuotaPlan):
                                 return None
                         # A skip to the survey end bypasses the final flow override.
                         if idx >= min(checkpoints):
-                            if self.final:
+                            if self.final and not self._same_completion_message(compiler):
                                 return None
                             terminal = True
                     elif target == "ENDOFBLOCK" and uses_source_order(block):
@@ -733,11 +786,16 @@ class DirectQuotaPlan(QuotaPlan):
                             idx + 1 == page_end and page_end in checkpoints
                             and element.question_id in compiler.earlier_answers
                             and len(skip_statements(element)) == 1
-                            and all(
-                                (key, page_end) in self.choice_stages
-                                and all(t["QuestionID"] != element.question_id
-                                        for t in self.choice_stages[key, page_end])
-                                for key in checkpoints[page_end]
+                            and (
+                                all(
+                                    (key, page_end) in self.choice_stages
+                                    and all(t["QuestionID"] != element.question_id
+                                            for t in self.choice_stages[key, page_end])
+                                    for key in checkpoints[page_end]
+                                )
+                                or self._defer_numeric_jump(
+                                    compiler, element, rule, pair, checkpoints[page_end]
+                                )
                             )
                         ):
                             self.resume[page_end] = item.question_name
@@ -901,6 +959,8 @@ class DirectQuotaPlan(QuotaPlan):
                     if prior:
                         condition = f"({self.audit[key]['condition']}) or ({condition})"
                     self.audit[key].update(action=self.definitions[key]["QuotaAction"], condition=condition)
+                    if key not in automatic and not self.audit[key]["checks"]:
+                        self.audit[key]["record_only"] = True
                     self.audit[key].setdefault("exit_records", [])
                     self.audit[key]["checks"].append(
                         dict(question=name, after=original[index - 1].question_name)

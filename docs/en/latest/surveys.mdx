@@ -262,8 +262,22 @@ Inspect `data.inactive_quotas` for the source IDs, thresholds, unplaced
 questions and dependencies. For a fresh study, a positive counter cannot
 fill if every path to a match requires an unavailable selection or display.
 A closure that requires that counter to be full cannot trigger either.
-EDSL skips state allocation only after proving this for the entire group.
-Recheck the source before restoring any block or carrying over prior counts.
+In an independent `PlaceInAll` group, EDSL can prove that individual
+automatic quota matches are impossible and still execute the other
+counters. A zero limit is already full, so this requires proof that
+the automatic action can never match and no branch or question observes
+its status. Recheck the source before restoring any block or importing
+prior counts. Inspect `data.completion_quotas` for the remaining counters.
+
+A numeric end-of-block jump at the end of a submitted page can follow
+the quota checks for that page. Look for `after_check` on the skip.
+For example, an age screen can skip later demographics while the region
+submitted alongside age still counts. Test a full region and an open one.
+
+When an advanced exit enables the override without naming a termination
+mode, EDSL withholds the survey-wide library text at that exit. Confirm
+the intended message at each entry in `data.completion_messages_to_review`.
+Other completions can still display the supplied default text.
 
 An explicit screen-out may also specify a static message. Supply the
 library text with `--completion-messages` and check the matching marker

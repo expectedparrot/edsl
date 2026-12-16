@@ -383,7 +383,11 @@ def _ending_options(source, options, *, quotas=False):
         options.get("IgnoreResponse") == "Yes" and options.get("CountQuotas") == "No"
         and options.get("AnonymizeResponse") in (None, "Yes")
         and options.get("ResponseFlag") in ("Screened", "QuotaMet")
-        and options.get("SurveyTermination") in ("Redirect", "DefaultMessage", "DisplayMessage")
+        and (
+            options.get("SurveyTermination") in ("Redirect", "DefaultMessage", "DisplayMessage")
+            or (options.get("Advanced") == "true" and "SurveyTermination" not in options
+                and source.options.raw.get("SurveyTermination") in (None, "", "DefaultMessage"))
+        )
     ):
         del options["IgnoreResponse"]
         options.pop("AnonymizeResponse", None)
@@ -802,8 +806,12 @@ def _end_settings(source, node, *, quotas=False):
     if isinstance(options, dict) and options.keys() <= presentation_keys:
         mode = options.get("SurveyTermination")
         ending_type = node.raw.get("EndingType")
+        defaults = source.options.raw
         if (ending_type == "Advanced" and options == {"Advanced": "true"}
-                and source.options.raw.get("SurveyTermination") in (None, "", "DefaultMessage", "Redirect")):
+                and (defaults.get("SurveyTermination") in (None, "", "DefaultMessage", "Redirect")
+                     or (defaults.get("SurveyTermination") == "DisplayMessage"
+                         and all(isinstance(defaults.get(k), str) and defaults[k].strip()
+                                 for k in ("EOSMessageLibrary", "EOSMessage"))))):
             # The stop is certain. If a survey redirect exists, end_survey
             # must suppress it on this path until the destination is reviewed.
             plain = True
@@ -1388,13 +1396,14 @@ class _Compiler:
         if root.type != "root":
             self.report(root.id, "Flow", "source flow has no Root wrapper")
         flow_quotas = _uses_quota(root.raw)
-        if not flow_quotas and any(
+        independent = not flow_quotas and any(
             e.get("Element") == "QO" for e in self.source.metadata["qsf_misc_elements"]
         ) and not any(
             _uses_quota(self.raw.get(qid)) for qid, count in self.question_placements.items() if count
-        ):
+        )
+        if independent:
             self.inactive_quotas = inactive_quotas(self)
-        self.quotas = direct_quota_plan(self, flow_quotas=flow_quotas)
+        self.quotas = direct_quota_plan(self, flow_quotas=flow_quotas, independent=independent)
         if self.quotas is None and not self.inactive_quotas:
             self.quotas = QuotaPlan.prepare(self) if flow_quotas else entry_quota_plan(self)
         for element in self.source.metadata["qsf_misc_elements"]:
@@ -3724,6 +3733,16 @@ class _Compiler:
             advanced and options == {"Advanced": "true"}
             and self.source.options.raw.get("SurveyTermination") == "Redirect"
         )
+        review_message = (
+            advanced and options == {"Advanced": "true"}
+            and self.source.options.raw.get("SurveyTermination") == "DisplayMessage"
+        )
+        if review_message:
+            self.report(
+                node.id, "EndSurvey" if self.default_completion_text is None else "CompletionOverride",
+                "Exit has no termination mode. Suppress the survey-wide library message on "
+                "this path and confirm the intended text before deployment.",
+            )
         if review_redirect:
             self.report(
                 node.id, "EndSurvey",
@@ -3759,7 +3778,7 @@ class _Compiler:
         elif isinstance(self.quotas, EntryQuotaPlan):
             self.quotas.at_exit(self, node, guard)
         if (
-            not self.keep_terminal_marker and not flag and not marker_redirect and not marker_text and not review_redirect
+            not self.keep_terminal_marker and not flag and not marker_redirect and not marker_text and not review_redirect and not review_message
             and self.execution_flow.children
             and node is selected_single_child(self.execution_flow.children[-1])
         ):
@@ -3777,6 +3796,8 @@ class _Compiler:
             ending["discard_response"] = True
         if marker_text:
             ending["completion_text"] = text
+        if review_message:
+            ending["review_message"] = True
         if review_redirect:
             ending["review_redirect"] = True
         if marker_redirect:
