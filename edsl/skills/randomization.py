@@ -96,7 +96,7 @@ _GUIDE_TERMS = {
     "treatment-scales": "arm condition evenly assignment stimulus vignette prompt text wording column rating grid scale endpoint pipe",
     "balanced-arms": "balance assign evenly arm treatment screen eligibility participant",
     "balanced-randomizers": "balanced evenly present equal exposure allocation",
-    "interleaved-rounds": "interleave separate pool story multiple histories draw",
+    "interleaved-rounds": "interleave separate pool story multiple histories draw embedded field descriptor",
     "distinct-rounds": "without replacement distinct repeat round unique",
     "eligible-block-samples": "eligible conditional multiple subset several sample draw arm section block fewer pool",
     "balanced-question-samples": "balance evenly present select sample shuffle order questions items exposure bank page",

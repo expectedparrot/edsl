@@ -10,6 +10,39 @@ from .questions import display
 from .prompt_content import styled_prompt
 
 
+def slider_pictures(text):
+    """Keep passive image layout separate from the reusable raster binding."""
+    rules = []
+    tags = list(re.finditer(r"<img\b[^>]*>", text, re.I))
+    for index, tag in enumerate(tags, 1):
+        styles = re.findall(r'\sstyle="([^"]*)"', tag[0], re.I)
+        if len(styles) > 1:
+            return text, []
+        css = []
+        for declaration in styles[0].replace("&quot;", '"').split(";") if styles else ():
+            part = declaration.strip().lower()
+            if not part:
+                continue
+            if re.fullmatch(r"(?:width|height):\s*[1-9][0-9]{0,3}px", part):
+                css.append(part)
+            elif re.fullmatch(r"float:\s*(?:left|right)|opacity:\s*(?:0?\.[0-9]{1,3}|1)", part):
+                css.append(part)
+            elif part not in {
+                "box-sizing: border-box", "border: 0px", "border-width: 0px",
+                "border-style: solid", "vertical-align: middle", "cursor: default",
+            } and not re.fullmatch(r'font-family:\s*[a-z0-9 ,"-]+', part):
+                return text, []
+        if css:
+            css.append("max-width: 100%")
+            rules.append(
+                f".edsl-question-image:nth-of-type({index}) {{ " + "; ".join(css) + "; }"
+            )
+    for tag in reversed(tags):
+        stripped = re.sub(r'\sstyle="[^"]*"', "", tag[0], flags=re.I)
+        text = text[:tag.start()] + stripped + text[tag.end():]
+    return text, rules
+
+
 def carried_slider_rows(question, raw, questions, definitions, *, archived, undisplayed=False):
     """Copy the source labels. A verified draw can separately gate their visibility."""
     if raw.get("Selector") not in ("HSLIDER", "HBAR"):

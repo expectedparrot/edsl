@@ -352,6 +352,22 @@ Check each decision in `data.block_precedence` against both possible orders. The
 
 For shuffled `display_round` draws, group reservations by state ID and machine. Check that identical pools share a history and disjoint pools do not. Verify every `unreachable` alternative against its positive self-display condition. Reopen the attempt and confirm the same story appears without a second reservation. For a construction example run `ep skills show edsl-shared-state --reference references/interleaved-rounds.md`.
 
+When a survey assigns a different description to each rating, inspect
+`distinct_field_round` entries. Each field gets one draw. Each branch must
+exclude its value from every other field in that pool. A respondent sees
+each value at most once even if the source lists the choices in a different
+order for each round. A second pool can reuse the same words independently.
+Use a stable respondent ID, a persistent allocation scope and one shared
+allocator per pool. Check the saved slider prompts against the assigned
+words and the original pictures. Reopen the attempt before submitting
+the ratings and verify that the assignments stay fixed.
+
+A full shuffle can also contain several literal writes to one field inside
+each element. When `invariant_routing` is true, each `entry_index` identifies
+one source write in order. Every later branch that reads the field accepts
+all its declared values. A branch distinguishing two of the values, or
+a prompt displaying the field, still requires review.
+
 For a flow branch testing whether a repeated message appeared, exercise each possible visit and the route that skips all copies. Verify that `Displayed` and `NotDisplayed` use all earlier message submissions after a refresh.
 
 Inspect `data.inactive_choices` after `ep surveys import-qsf`. Match each `qid` and `choice_id` against the authored list and its order. For a display rule, `display_qid` identifies the follow-up. Check any remaining OR term with `ep surveys check-paths` and verify that a removed option alone cannot cause an exit. When a prior choice can be hidden, test the hidden route separately from a visible blank response. Change the route after answering to catch stale selections. For timed follow-ups, verify that each remaining choice reaches the correct page and leaving the choice blank skips the follow-up clock.

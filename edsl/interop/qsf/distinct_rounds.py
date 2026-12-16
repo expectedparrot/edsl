@@ -413,6 +413,259 @@ def compile_unseen_rounds(compiler, outer):
     return True
 
 
+def _round_state(compiler, outer, values, rounds, indices):
+    """One history per pool, with separate counts for each round."""
+    machine = make_name("qsf_rounds", outer.id, compiler.names)
+    allocator = balanced_allocator(
+        values,
+        rounds=[str(i) for i in indices],
+        uniform_rounds=[
+            str(i) for i in indices if not rounds[i][1].randomizer.evenly
+        ],
+    )
+    states = SharedStateMap(SharedState(**{machine: allocator}))
+    handle = getattr(states.by(compiler.allocation_scope), machine)
+    return machine, states, handle
+
+
+def _unique_steps(root):
+    pending = [root]
+    seen = set()
+    while pending:
+        step = pending.pop()
+        if not step.id or step.id in seen:
+            return False
+        seen.add(step.id)
+        pending.extend(step.children)
+    return True
+
+
+def _field_tests(logic, operator, join):
+    """Require simple field comparisons with just one connective throughout."""
+    def comparison(test):
+        term = _flag(
+            {k: v for k, v in test.items() if k not in ("Conjuction", "Conjunction")},
+            operator,
+        )
+        return [term] if term and isinstance(term[1], str) else None
+
+    def combine(op, parts):
+        if op == join and all(parts):
+            return [term for part in parts for term in part]
+        return None
+
+    return boolean_expression(logic, comparison, combine)
+
+
+def _exhaustive_read(logic, domains):
+    """A disjunction covering every literal has the same truth for every write."""
+    terms = _field_tests(logic, "EqualTo", "or")
+    if terms:
+        key = terms[0][0]
+        if key in domains and set(terms) == {(key, value) for value in domains[key]}:
+            return key
+    return None
+
+
+def compile_repeated_literals(compiler, outer):
+    """Retain every write in independent lists, only for invariant routing."""
+    if not (
+        compiler.literal_writes and outer.type == "randomizer"
+        and compiler.plain_draw(outer) and outer.randomizer.evenly is not None
+        and outer.randomizer.present == len(outer.children) >= 2
+    ):
+        return False
+    domains, sequences = {}, []
+    for child in outer.children:
+        entries = child.raw.get("EmbeddedData")
+        if (
+            child.type != "embedded_data" or not isinstance(entries, list) or len(entries) < 2
+            or not all(isinstance(e, dict) for e in entries)
+            or not compiler.supports_positioned_literal(child)
+        ):
+            return False
+        sequence = []
+        for entry in entries:
+            step = replace(child, raw={**child.raw, "EmbeddedData": [entry]})
+            row = initial_literals(step)
+            if not row:
+                return False
+            (key, value), = row.items()
+            if (
+                key in compiler.fields or key.casefold().startswith("q_") or not value
+                or compiler.writer_spellings[key.casefold()] != len(entries)
+                or (sequence and key not in sequence[0][1])
+            ):
+                return False
+            sequence.append((step, row))
+            domains.setdefault(key, set()).add(value)
+        sequences.append(sequence)
+
+    # Never guess a choice among declarations in the same editor element.
+    # Preserve each assignment in order and reject value-dependent uses.
+    fields = {key.casefold() for key in domains}
+
+    def mentions(value):
+        text = str(value).casefold()
+        return any(field in text for field in fields)
+
+    if not _unique_steps(outer) or mentions((
+        compiler.raw, compiler.source.options.raw, compiler.source.metadata,
+        [block.raw for block in compiler.source.blocks],
+    )):
+        return False
+    covered = set()
+    after_writes = False
+    pending = list(reversed(compiler.execution_flow.children))
+    while pending:
+        node = pending.pop()
+        if node is outer:
+            after_writes = True
+            continue
+        pending.extend(reversed(node.children))
+        attrs = {k: v for k, v in node.raw.items() if k not in ("Flow", "FlowID", "Description")}
+        if node.type == "branch" and mentions(node.branch_logic):
+            field = _exhaustive_read(node.branch_logic, domains)
+            if not field or not after_writes:
+                return False
+            covered.add(field)
+            attrs.pop("BranchLogic", None)
+        if mentions(attrs):
+            return False
+    if covered != domains.keys():
+        return False
+
+    def visit(i):
+        for index, (step, row) in enumerate(sequences[i]):
+            compiler.bind_positioned_literals(step, row)
+            compiler.assignments[-1].update(
+                parent_flow_id=outer.id, entry_index=index, invariant_routing=True,
+            )
+        key, = sequences[i][0][1]
+        compiler.fields[key] = compiler.positioned_fields[key], domains[key]
+        compiler.guaranteed_field_domains[key] = domains[key]
+
+    compiler.shuffle_flow_blocks(outer, None, visit_round=visit)
+    return True
+
+
+def _literal_pool(compiler, outer):
+    """Prove each round rejects exactly the values taken by its peers."""
+    rounds = []
+    fields = set()
+    for draw in outer.children:
+        if (
+            draw.type != "randomizer" or not compiler.plain_draw(draw)
+            or draw.randomizer.present != 1 or draw.randomizer.evenly is None
+            or len(draw.children) < len(outer.children)
+        ):
+            return None
+        choices = {}
+        key = None
+        for arm in draw.children:
+            if (
+                arm.type != "branch" or len(arm.children) != 1
+                or arm.raw.keys() - {"Type", "FlowID", "Description", "Flow", "BranchLogic"}
+            ):
+                return None
+            write = arm.children[0]
+            row = initial_literals(write)
+            if (
+                not row or len(write.raw["EmbeddedData"]) != 1
+                or not compiler.supports_positioned_literal(write)
+            ):
+                return None
+            (field, value), = row.items()
+            if (
+                field.casefold().startswith("q_") or field in compiler.fields
+                or field in fields or key not in (None, field)
+                or not value or value in choices
+            ):
+                return None
+            key = field
+            choices[value] = arm
+        if (
+            compiler.writer_spellings[key.casefold()] != len(choices)
+            or len({v.casefold() for v in choices}) != len(choices)
+            or (rounds and choices.keys() != rounds[0][2].keys())
+        ):
+            return None
+        fields.add(key)
+        rounds.append((key, draw, choices))
+
+    for key, _, choices in rounds:
+        for value, arm in choices.items():
+            tests = _field_tests(arm.branch_logic, "NotEqualTo", "and")
+            if not tests or sorted(tests) != sorted((k, value) for k in fields - {key}):
+                return None
+    return rounds
+
+
+def compile_literal_rounds(compiler, outer):
+    """Shuffle field draws without replacement, optionally shuffling whole pools."""
+    def shuffle(node):
+        return (
+            node.type == "randomizer" and compiler.plain_draw(node)
+            and node.randomizer.evenly is not None
+            and node.randomizer.present == len(node.children) >= 2
+        )
+
+    if not compiler.allocation_scope or not compiler.literal_writes or not shuffle(outer):
+        return False
+    nested = all(shuffle(child) for child in outer.children)
+    groups = outer.children if nested else [outer]
+    pools = [_literal_pool(compiler, group) for group in groups]
+    if not all(pools) or not _unique_steps(outer):
+        return False
+
+    def visit_pool(i):
+        group, rounds = groups[i], pools[i]
+        values = list(rounds[0][2])
+        machine, states, handle = _round_state(
+            compiler, group, values, rounds, range(len(rounds))
+        )
+
+        def visit(index):
+            key, draw, choices = rounds[index]
+            name = make_name(f"qsf_{key}", draw.id, compiler.names)
+            compiler.state_prefixes[name] = [
+                handle.allocate(respondent_id=current.agent.respondent_id, round_id=str(index)),
+                handle.read(),
+            ]
+            compiler.items.append(QuestionCompute(
+                question_name=name,
+                question_text="{{ shared_state." + machine + ".alternatives['" + str(index) + "'] }}",
+                result_type="text",
+            ))
+            compiler.allocation_gates.append(
+                (name, "{{ " + name + ".answer }} not in " + repr(values))
+            )
+            compiler.fields[key] = name, set(values)
+            compiler.guaranteed_field_domains[key] = set(values)
+            compiler.positioned_fields[key] = name
+            compiler.assignments.append(dict(
+                kind="distinct_field_round", flow_id=draw.id, order_flow_id=group.id,
+                question=name, fields={key: name}, round_id=str(index),
+                evenly=draw.randomizer.evenly, state_id=states.state_id,
+                machine=machine, scope=compiler.allocation_scope,
+                respondent_id_field="respondent_id", initial_counts="zero",
+                count_basis="allocation_at_randomizer_entry",
+                alternatives=[
+                    dict(alternative=value, flow_id=arm.id, fields_flow_id=arm.children[0].id,
+                         values={key: value})
+                    for value, arm in choices.items()
+                ],
+            ))
+
+        compiler.shuffle_flow_blocks(group, None, visit_round=visit)
+
+    if nested:
+        compiler.shuffle_flow_blocks(outer, None, visit_round=visit_pool)
+    else:
+        visit_pool(0)
+    return True
+
+
 def _compile_rounds(compiler, outer, rounds, keys, final=None, *, unreachable=()):
     exposures = {}
     # An outer shuffle can interleave independent, differently sized pools.
@@ -424,16 +677,7 @@ def _compile_rounds(compiler, outer, rounds, keys, final=None, *, unreachable=()
     for indices in groups.values():
         ordered = keys if keys is not None else list(rounds[indices[0]][2])
         ids = [str(i) for i, key in enumerate(ordered) if key not in unreachable]
-        machine = make_name("qsf_rounds", outer.id, compiler.names)
-        allocator = balanced_allocator(
-            ids,
-            rounds=[str(i) for i in indices],
-            uniform_rounds=[
-                str(i) for i in indices if not rounds[i][1].randomizer.evenly
-            ],
-        )
-        states = SharedStateMap(SharedState(**{machine: allocator}))
-        handle = getattr(states.by(compiler.allocation_scope), machine)
+        machine, states, handle = _round_state(compiler, outer, ids, rounds, indices)
         for i in indices:
             bindings[i] = ordered, ids, machine, states, handle
 

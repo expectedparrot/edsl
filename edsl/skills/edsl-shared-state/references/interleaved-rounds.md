@@ -9,6 +9,20 @@ a history for that reader. Use stable task IDs even as the order changes.
 If a story belongs to both pools, separate histories could show it twice.
 Use [one shared history](distinct-rounds.md) when the pools are identical.
 
+## Assign labels before a rating task
+
+For a brief like “pick three different descriptions per topic, then use each
+in a slider label,” let each topic own a pool of descriptions and each
+rating slot have a round ID. Put the reservation and read before a
+`QuestionCompute` with `result_type="text"`. Use the private
+`alternatives[round_id]` value as the answer. Keep those computations
+in shuffled blocks before the ratings if assignment happens up front.
+Use `{{ description_1.answer | verbatim }}` in the first numerical
+prompt. Select the slider format in Humanize. Use a separate draw for
+which topic to show if the study assigns all descriptions before choosing
+a topic. Verify the same descriptions on refresh and different orders
+for different readers.
+
 ## Build and save
 
 Run in an empty directory. Keep each reservation, read, chosen ID and

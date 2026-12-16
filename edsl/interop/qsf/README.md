@@ -2405,6 +2405,22 @@ when the draw is reached. Returning to the same round retrieves the existing
 assignment. The import report maps each `distinct_round` assignment to its
 source branches, flag fields and selected questions.
 
+When a survey assigns a different description to each rating, inspect
+`distinct_field_round` entries. Each field gets one draw. Each branch must
+exclude its value from every other field in that pool. A respondent sees
+each value at most once even if the source lists the choices in a different
+order for each round. A second pool can reuse the same words independently.
+Use a stable respondent ID, a persistent allocation scope and one shared
+allocator per pool. Check the saved slider prompts against the assigned
+words and the original pictures. Reopen the attempt before submitting
+the ratings and verify that the assignments stay fixed.
+
+A full shuffle can also contain several literal writes to one field inside
+each element. When `invariant_routing` is true, each `entry_index` identifies
+one source write in order. Every later branch that reads the field accepts
+all its declared values. A branch distinguishing two of the values, or
+a prompt displaying the field, still requires review.
+
 A survey can also shuffle several independent pools. Suppose two rounds
 draw papers from a set of nine and two other rounds draw from a set of
 eight. Each branch checks that a paper's field is not equal to `Seen`,

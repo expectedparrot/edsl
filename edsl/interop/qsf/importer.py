@@ -36,6 +36,7 @@ from ...surveys.qsf_parser import BlockElement, FlowNode, QSFParser, StandardSur
 from ...surveys.exceptions import SurveyError
 from .distinct_rounds import (
     compile_distinct_rounds, compile_display_rounds, compile_unseen_rounds,
+    compile_literal_rounds, compile_repeated_literals,
 )
 from .drill_down import deleted_drill_down_template, drill_down_question
 from .page_writes import PageWrites, emit_page_writes, page_writes
@@ -72,7 +73,8 @@ from .questions import (
 )
 from .capabilities import QSFDiagnostic
 from .sliders import (
-    archived_slider_label, carried_slider_rows, graphic_rating, slider_row_pool, slider_settings, star_slider,
+    archived_slider_label, carried_slider_rows, graphic_rating, slider_pictures,
+    slider_row_pool, slider_settings, star_slider,
 )
 from .piping import (
     SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, SelectedPictures, RankedChoices, choice_field_values,
@@ -5091,6 +5093,8 @@ class _Compiler:
             if child.type == "branch" and (length := stratified_prompts(self, children, index)):
                 for _ in range(length - 1):
                     next(ordered)
+                continue
+            if compile_literal_rounds(self, child) or compile_repeated_literals(self, child):
                 continue
             if compile_display_rounds(self, child) or compile_unseen_rounds(self, child):
                 continue
@@ -11158,17 +11162,22 @@ class _Compiler:
             raw = {**raw, "QuestionText": q.raw_text}
             content = " ".join([q.raw_text] + [str(c.text) for c in q.choices])
             self.picture_options[q.id] = labels(q.choices)
-        # A rating and its later summary may show the same picture. Bind
-        # all files before substituting values, never inside media attributes.
+        # Keep static slider pictures and those repeated in later summaries.
+        # Bind only after checking every image and before substituting fields.
+        picture_rules = []
+        slider = raw.get("QuestionType") == "Slider"
         if (
-            raw.get("QuestionType") in ("MC", "Slider") and q.id not in self.loop_positions
-            and self.graphics and re.search(r"\$\{(?:q|e)://", q.raw_text)
-            and has_graphic(self.graphics, q.raw_text)
+            (slider or (raw.get("QuestionType") == "MC" and re.search(r"\$\{(?:q|e)://", q.raw_text)))
+            and self.graphics and q.id not in self.loop_positions
+            and "<img" in q.raw_text.lower()
             and not re.search(r"<[^>]*\$\{|<(?:script|iframe|audio|video|object|embed)\b", q.raw_text, re.I)
         ):
-            q = replace(q, raw_text=prompt_graphic(self, q.raw_text))
-            raw = {**raw, "QuestionText": q.raw_text}
-            content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
+            text, styles = slider_pictures(q.raw_text) if slider else (q.raw_text, [])
+            if has_graphic(self.graphics, text):
+                picture_rules = styles
+                q = replace(q, raw_text=prompt_graphic(self, text))
+                raw = {**raw, "QuestionText": q.raw_text}
+                content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
         if self.static_prompts and q.id not in self.loop_positions:
             text = q.raw_text
             if "${q://" in text:
@@ -11273,8 +11282,13 @@ class _Compiler:
             content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
         if (
             self.fields and "${e://Field/" in content
-            and raw.get("QuestionType") in ("MC", "Matrix", "SBS")
-            and q.type in ("single_choice", "multi_choice", "matrix_single", "side_by_side")
+            and (
+                (
+                    raw.get("QuestionType") in ("MC", "Matrix", "SBS")
+                    and q.type in ("single_choice", "multi_choice", "matrix_single", "side_by_side")
+                )
+                or (raw.get("QuestionType") == "Slider" and q.type == "slider" and not archived)
+            )
             and q.id not in self.choice_logic_targets
             and not any(raw.get(k) for k in (
                 "DefaultChoices", "ChoiceDisplayLogic", "DynamicChoices",
@@ -11948,6 +11962,14 @@ class _Compiler:
                     self.rules.append((target, f"not {answer} or {'|' + cid + '|'!r} in ({answer} or '')"))
                 complement["not_displayed"] = dict(source_id=q.id, flow_id=flow_id, rows=rows)
             self.slider_settings.update(settings)
+            if picture_rules:
+                for item in items:
+                    target = item.question_name
+                    self.message_css[target] = "\n".join(filter(None, [
+                        self.message_css.get(target),
+                        *(f'.edsl-survey-item[data-question-name="{target}"] {rule}'
+                          for rule in picture_rules),
+                    ]))
             if defaults and not settings:
                 self.report(q.id, "DefaultChoices", "source slider defaults require review")
         if raw.get("QuestionType") == "Slider" or number_formats is not None:

@@ -1036,6 +1036,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     ("Shuffle rows matching a previous matrix cell", "selected-matrix-rows"),
     ("Randomize the grid rows for previously selected choices", "selected-matrix-rows"),
     ("Draw without repeats from independent story pools across shuffled rounds", "interleaved-rounds"),
+    ("Draw descriptors from separate pools into embedded fields without repeats", "interleaved-rounds"),
     ("Track a passive timer when question slots are shuffled", "shuffled-timer-slots"),
     ("Randomize blocks and ask a repeated prompt only once in the first eligible block", "first-eligible-section"),
     ("Shuffle blocks and pause after whichever comes first", "between-blocks"),

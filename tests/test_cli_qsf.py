@@ -535,10 +535,12 @@ def test_shuffled_follow_up_guide_survives_qsf_import(tmp_path):
     assert guide in json.loads(shown.output)["data"]["randomization_guides"]
 
 
-def test_import_and_show_suggest_interleaved_rounds_for_separate_pools(tmp_path):
+@pytest.mark.parametrize("fields", [False, True])
+def test_import_and_show_suggest_interleaved_rounds_for_separate_pools(tmp_path, fields):
+    from tests.surveys.test_qsf_distinct_fields import source
     from tests.surveys.test_qsf_distinct_rounds import display_source
 
-    raw, _ = display_source(((0, 1), (2, 3), (0, 1), (2, 3)))
+    raw, _ = source(True) if fields else display_source(((0, 1), (2, 3), (0, 1), (2, 3)))
     path = tmp_path / "stories.qsf"
     path.write_text(json.dumps(raw))
     destination = tmp_path / "stories.ep"
