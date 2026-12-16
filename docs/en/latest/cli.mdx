@@ -269,7 +269,11 @@ Check `data.questions[].question_items` for the answer keys and `item_labels` fo
 When `ep surveys import-qsf` returns `data.carried_matrix_rows`, match each
 follow-up to `source_id` and the original scale ID in `answer_id`. If
 `selected` is false, respondents see rows answered in other columns.
-The `rows` map gives the grid item keys or individual slider names.
+The `rows` map gives grid item keys, individual slider names or rank
+column IDs. A ranking can have a different length for every respondent.
+Inspect `data.piped_rankings` for subsequent rankings of earlier first
+choices. Replay zero, one and several eligible rows, including a winner
+that the final question excludes.
 
 For a duplicate or fraud screen, check `data.response_quality_fields` after
 `ep surveys import-qsf`. The `data.response_quality_options` mapping identifies

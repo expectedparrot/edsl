@@ -783,6 +783,15 @@ def convert_item(
             )
         else:
             count = fixed_rank_count(validation, len(opts))
+        if row_conditions:
+            # Resolve the count only after the matrix is submitted. Use the
+            # authored row order even when the matrix shuffled its rows.
+            parts = [
+                f"{label!r} if {row_conditions[c.id]} else none"
+                for c, label in zip(q.choices, opts, strict=True)
+            ]
+            opts = "{{ [" + ", ".join(parts) + "] | reject('none') | list }}"
+            count = None
         return [
             QuestionRank(
                 question_name=name,

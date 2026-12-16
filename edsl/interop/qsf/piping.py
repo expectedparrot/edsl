@@ -380,8 +380,9 @@ class MatrixSelection:
     rows: tuple[str, ...]
     column: str
 
-    def expression(self):
-        return _answer_filter(self.name, "matrix_rows_for", self.column, self.rows)
+    def expression(self, *, as_list=False):
+        function = "matrix_row_options" if as_list else "matrix_rows_for"
+        return _answer_filter(self.name, function, self.column, self.rows)
 
 
 def matrix_sources(question, items, raw):
@@ -414,7 +415,7 @@ def matrix_sources(question, items, raw):
     if (
         sorted(rows) != sorted(item.question_items) or cols != item.question_options
         or len(set(rows)) != len(rows) or len(set(cols)) != len(cols)
-        or any(not v or re.search(r"[{}<>]", v) for v in (*rows, *cols))
+        or any(not v or re.search(r"[{}]|[<>](?!\s*[0-9])", v) for v in (*rows, *cols))
         or any(
             not isinstance(raw.get(key), dict) or any(
                 not isinstance(v, dict) or v.get("TextEntry") or v.get("DisplayLogic")

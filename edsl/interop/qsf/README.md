@@ -1948,8 +1948,35 @@ The CLI and sidecar list these mappings under `carried_matrix_rows`.
 For each `qid`, check `source_id`, `answer_id`, `selected`, and `rows`.
 A grid maps each source row ID to a stable item key. A slider maps it to
 a numerical question name. An empty result skips the follow-up.
-Optional source rows, unknown scale IDs, mixed fixed and carried rows
-and independently randomized follow-ups require review.
+For grids and sliders, optional source rows, unknown scale IDs, mixed
+fixed and carried rows and independently randomized follow-ups require review.
+
+### Rank the selected rows and reuse the winner
+
+A full ranking can draw from a submitted Likert column. In
+`carried_matrix_rows`, each row ID maps to a rank column such as `x8`.
+The order comes from the source choice order unless the ranking has its
+own shuffle. With a partial source, only positive selections carry forward.
+A blank cell cannot establish a negative selection. The follow-up skips
+an empty bank and respects an additional display condition, such as a
+count greater than one. For an archived pair the two questions live in
+`archived_questions.carry_forward_blocks`. An explicit locator can connect
+two unused standard blocks without adding a placement to the live flow.
+
+For a later full ranking with fixed alternatives, the importer also
+recognizes a sole matching matrix row or the first-ranked choice among
+multiple matches. A choice condition can exclude a designated row.
+The CLI lists these later rankings in `data.piped_rankings`. For export,
+call `report.rankings[name].bind(answers)` with a mapping from EDSL names
+to the earlier answers. Call `encode` or `decode` on the result to preserve
+the original column IDs and blank cells. The earlier answers distinguish
+two source columns that can display the same label on different paths.
+
+Check the respondent experience before publishing. Humanize presents a
+ranking control for a consecutive numeric rank question. The import keeps
+the ordered answer, while the source can require typing numbers. Ambiguous
+sources, mixed eligibility rules outside these patterns and duplicate
+simultaneously visible labels still require review.
 
 ### Response-quality branches
 

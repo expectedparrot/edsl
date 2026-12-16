@@ -107,6 +107,17 @@ def first_ranked_choice(answer, options):
     return order[0]
 
 
+def preferred_row(rows, ranking=None, excluded=None, ranked=False):
+    """Take the sole eligible row or the first of several, unless explicitly excluded."""
+    if not isinstance(rows, (list, tuple)) or not rows:
+        return ""
+    if ranked:
+        chosen = first_ranked_choice(ranking, rows) if len(rows) > 1 else ""
+    else:
+        chosen = rows[0] if len(rows) == 1 else ""
+    return "" if chosen == excluded else chosen
+
+
 def matrix_answer(answer, row, values):
     """Look up a submitted single-answer cell by row key and scale label."""
     if not isinstance(answer, dict) or not isinstance(row, str) or not isinstance(values, dict):
@@ -117,9 +128,14 @@ def matrix_answer(answer, row, values):
 
 
 def matrix_rows_for(answer, column, rows):
-    """List matching rows in the supplied order, including partial checkbox answers."""
+    """Format matching rows for use in a prompt."""
+    return ", ".join(matrix_row_options(answer, column, rows))
+
+
+def matrix_row_options(answer, column, rows):
+    """Keep each matching row intact, including commas and partial checkbox answers."""
     if not isinstance(answer, dict) or not isinstance(column, str) or not isinstance(rows, (tuple, list)):
-        return ""
+        return []
     matched = []
     for row in rows:
         if not isinstance(row, str):
@@ -127,7 +143,7 @@ def matrix_rows_for(answer, column, rows):
         cell = answer.get(row)
         if cell == column or (isinstance(cell, list) and column in cell):
             matched.append(row)
-    return ", ".join(matched)
+    return matched
 
 
 def _answer_decimal(value):
@@ -238,6 +254,8 @@ _TEXT_FILTERS = {
     "first_ranked_choice": first_ranked_choice,
     "matrix_answer": matrix_answer,
     "matrix_rows_for": matrix_rows_for,
+    "matrix_row_options": matrix_row_options,
+    "preferred_row": preferred_row,
     "budget_amount": budget_amount,
     "answer_sum": answer_sum,
     "answer_scale": answer_scale,

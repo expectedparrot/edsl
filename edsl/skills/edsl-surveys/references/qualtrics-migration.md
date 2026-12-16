@@ -433,6 +433,17 @@ when the rows shuffle. Rehearse all, none and one qualifying row, then
 edit one response and reload. A missing answer cannot establish that a
 service was declined. Keep optional sources under review.
 
+For “rank only the services used,” give `QuestionRank` a list template
+such as `{{ used.answer | matrix_row_options("Yes", ["Bus", "Rail", "Bike"]) }}`.
+Leave `num_selections` unset. Submit the matrix first. Use
+`matrix_column_condition(used, "Yes", "==", 0)` from `edsl.surveys.rules`
+as the ranking's skip rule. If a single choice wins automatically, skip
+counts below two. Test a row with a comma, an omitted row, and a changed
+answer. A blank row never counts as a Yes. For a QSF ranking of winners
+listed in `data.piped_rankings`, call `report.rankings[name].bind(answers)`
+before exporting so each answer goes to its original choice column.
+Verify that a designated excluded winner stays out of the final ranking.
+
 Inspect `data.response_quality_fields` before deploying. If present, keep
 the `ResponseQuality` finding open until the host can supply these exact
 inputs. Use real booleans for repeat and duplicate flags and numbers for

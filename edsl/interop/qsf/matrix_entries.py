@@ -70,25 +70,62 @@ def submitted_cell_test(test, question, item, raw, *, rule):
     return "(" + " or ".join(matches) + ")" if matches else None
 
 
+def matrix_rank_source(raw):
+    """A full ranking whose entire option bank comes from one Likert column."""
+    from .rankings import shuffles_all_choices
+
+    if raw.get("QuestionType") != "RO":
+        return None
+    validation = raw.get("Validation") or {}
+    if not isinstance(validation, dict) or validation.keys() - {"Settings"}:
+        return None
+    settings = validation.get("Settings") or {}
+    dynamic = raw.get("DynamicChoices")
+    if (
+        not isinstance(settings, dict)
+        or raw.get("SubSelector") not in (None, "TX")
+        or raw.get("Selector") not in ("DND", "VR", "HR")
+        or settings.get("Type") not in (None, "None", "Consecutive")
+        or (raw.get("Selector") != "DND" and settings.get("Type") != "Consecutive")
+        or not isinstance(dynamic, dict)
+        or dynamic.get("Type") != "Dynamic" or dynamic.get("DynamicType") != "ChoiceGroup"
+        or dynamic.keys() - {"Type", "DynamicType", "Locator", "Description"}
+        or any(raw.get(k) for k in (
+            "InPageDisplayLogic", "Answers", "AnswerOrder", "ChoiceDataExportTags",
+        ))
+        or (raw.get("Randomization") and not shuffles_all_choices(raw))
+    ):
+        return None
+    match = re.fullmatch(
+        r"q://([^/{}]+)/ChoiceGroup/(?:Selected|Unselected)ChoicesForAnswer/[0-9]+",
+        str(dynamic.get("Locator")),
+    )
+    return match[1] if match else None
+
+
 def carried_matrix_rows(compiler, question, raw, rows, guards, guard):
     """Select submitted Likert rows by original answer ID within a fixed block."""
     from .piping import matrix_sources
 
     dynamic = raw.get("DynamicChoices")
     sliders = question.type == "slider" and raw.get("Selector") == "HSLIDER"
+    ranking = matrix_rank_source(raw) is not None
     grid = (
         question.type == "matrix_single" and raw.get("Selector") == "Likert"
         and raw.get("SubSelector") == "SingleAnswer"
     )
     if (
-        not (grid or sliders) or question.choices
+        not (grid or sliders or ranking) or question.choices
         or not isinstance(dynamic, dict) or dynamic.get("Type") != "Dynamic"
         or dynamic.get("DynamicType") != "ChoiceGroup"
-        or set(dynamic) != {"Type", "DynamicType", "Locator"}
+        or (not ranking and (
+            set(dynamic) != {"Type", "DynamicType", "Locator"}
+            or raw.get("Randomization") or raw.get("DisplayLogic")
+        ))
         or any(raw.get(k) for k in (
             "Choices", "ChoiceOrder", "ChoiceDisplayLogic", "AnswerDisplayLogic", "Language",
             "DynamicChoicesData", "DynamicAnswers", "DynamicAnswersData", "CarryForwardChoices",
-            "DisplayLogic", "SkipLogic", "DefaultChoices", "Randomization", "ChoiceRandomization",
+            "SkipLogic", "DefaultChoices", "ChoiceRandomization",
             "GradingData", "ChoiceGroups",
         ))
     ):
@@ -106,7 +143,9 @@ def carried_matrix_rows(compiler, question, raw, rows, guards, guard):
     definition = compiler.raw[source]
     if (
         parent.type != "matrix_single" or len(items) != 1 or items[0].question_type != "matrix"
-        or items[0].allow_partial or not parent.validation or not parent.validation.force_response
+        or (not (ranking and operation == "Selected") and (
+            items[0].allow_partial or not parent.validation or not parent.validation.force_response
+        ))
         or any(definition.get(k) for k in ("DisplayLogic", "SkipLogic", "Language", "InPageDisplayLogic"))
         or any(not re.fullmatch(r"[0-9]+", c.id) for c in parent.choices)
     ):
@@ -119,6 +158,9 @@ def carried_matrix_rows(compiler, question, raw, rows, guards, guard):
         not selection or not isinstance(definition.get("ChoiceOrder"), list)
         or ids != list(map(str, definition["ChoiceOrder"]))
         or set(ids) != set(definition["Choices"]) or len(ids) != len(set(ids))
+        or (ranking and raw.get("RecodeValues") and raw["RecodeValues"] != {
+            "x" + cid: str(i) for i, cid in enumerate(ids, 1)
+        })
     ):
         return None
 
@@ -128,7 +170,7 @@ def carried_matrix_rows(compiler, question, raw, rows, guards, guard):
 
     answer = selection.name + ".answer"
     tests = {}
-    keys = {k: ("x" if sliders else "row_") + k for k in ids}
+    keys = {k: ("x" if sliders or ranking else "row_") + k for k in ids}
     op = "==" if operation == "Selected" else "!="
     for c, label in zip(parent.choices, selection.rows, strict=True):
         cell = f"{answer}[{literal(label)}]"
@@ -140,11 +182,11 @@ def carried_matrix_rows(compiler, question, raw, rows, guards, guard):
     empty = "'{{ " + valid + " and (" + " or ".join(tests.values()) + ") }}' != 'True'"
     local = dict(raw, DynamicChoices=None, Choices=definition["Choices"], ChoiceOrder=definition["ChoiceOrder"])
     receipt = dict(source_id=source, answer_id=column, selected=operation == "Selected", rows=keys)
-    if sliders:
+    if sliders or ranking:
         choices = [replace(c, id=keys[c.id]) for c in parent.choices]
         local["Choices"] = {"x" + k: v for k, v in definition["Choices"].items()}
         local["ChoiceOrder"] = [c.id for c in choices]
-        return replace(question, choices=choices), local, conditions, None, receipt
+        return replace(question, choices=choices), local, conditions, empty if ranking else None, receipt
     return replace(question, choices=parent.choices), local, conditions, empty, receipt
 
 

@@ -956,6 +956,37 @@ Test an answer change after shuffling the source. Changing just one
 cell should change the eligibility of exactly that service. A second
 submission with no matches should move straight to the next page.
 
+### Rank the services someone used
+
+Use `matrix_row_options` to return a list of labels in a specified order.
+Leave `num_selections` unset to rank all eligible items. Submit the source
+before the follow-up and skip the ranking if no service qualifies.
+
+```python
+from edsl import QuestionMatrix, QuestionRank, Survey
+from edsl.surveys.rules import matrix_column_condition
+
+used = QuestionMatrix(
+    question_name="used", question_text="Which services did you use?",
+    question_items=["Bus", "Rail", "Bike"], question_options=["Yes", "No"],
+)
+rank = QuestionRank(
+    question_name="preference", question_text="Rank the services you used.",
+    question_options='{{ used.answer | matrix_row_options("Yes", ["Bus", "Rail", "Bike"]) }}',
+)
+survey = Survey([used, rank])
+survey.add_skip_rule("preference", matrix_column_condition(used, "Yes", "==", 0))
+answers = {"Rail": "No", "Bike": "Yes", "Bus": "Yes"}
+shown = rank.render({"used": {"answer": answers}})
+assert shown.question_options == ["Bus", "Bike"] and shown.num_selections == 2
+```
+
+In a QSF import, a separate display condition may skip a single match.
+A later ranking can include that sole match or the first choice when
+there were several matches. For these later rankings, use
+`report.rankings[name].bind(answers)` with the respondent's previous
+answers keyed by question name before exporting per-choice ranks.
+
 ### Rehearse response-quality screening
 
 For a survey that screens on duplicate submissions or provider scores,

@@ -46,7 +46,7 @@ from .group_rank import GroupRankColumns, group_rank_question
 from .picture_options import picture_options
 from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, independent_scales, numeric_rows
 from .matrix_entries import (
-    bind_entries, budget_entry_choices, carried_matrix_rows, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
+    bind_entries, budget_entry_choices, carried_matrix_rows, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
 from .display_graphics import graphic_message, graphic_prompt, reading_passage
 from .treatment_prompts import label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
@@ -101,6 +101,7 @@ from .quotas import QuotaPlan
 from .inactive_quotas import inactive_quotas
 from .direct_quotas import DirectQuotaPlan, QuestionQuotaPlan, direct_quota_plan
 from .entry_quotas import EntryQuotaPlan, entry_quota_plan
+from .rank_followups import preference_ranking
 from .rankings import RankColumns, shuffles_all_choices
 from .randomization import (
     position_list,
@@ -1724,8 +1725,9 @@ class _Compiler:
     def archived_carry_forward(self, survey_class, source_id, deleted):
         """Restore an archived follow-up in isolation with its original source row."""
         # A source and its follow-up may both have been discarded. Restore
-        # only a unique source from the same inactive block. A standard
-        # block retains its order, while the trash can have either order.
+        # only a unique source. A standard block retains its order, while
+        # the trash can have either order. Two unused blocks have no live
+        # order, but a matrix rank locator explicitly identifies its input.
         active = self.question_placements[source_id]
         if active > 1 or source_id == deleted.question_id:
             return None
@@ -1738,9 +1740,19 @@ class _Compiler:
             return None
         block, source = candidates[0]
         if not active:
-            if deleted not in block.elements or block.type not in ("trash", "standard"):
+            if block.type not in ("trash", "standard"):
                 return None
-            if block.type == "standard" and block.elements.index(source) >= block.elements.index(deleted):
+            if deleted not in block.elements:
+                if (
+                    block.type != "standard" or block.raw.get("Options")
+                    or matrix_rank_source(self.raw[deleted.question_id]) != source_id
+                    or not any(
+                        b.type == "standard" and not b.raw.get("Options") and deleted in b.elements
+                        for b in self.source.blocks if not self.block_placements[b.id]
+                    )
+                ):
+                    return None
+            elif block.type == "standard" and block.elements.index(source) >= block.elements.index(deleted):
                 return None
         if source_id not in self.questions or set(source.raw) - {"Type", "QuestionID"}:
             return None
@@ -1918,7 +1930,7 @@ class _Compiler:
             raw = self.raw[qid]
             kind = raw.get("QuestionType")
             companions = {}
-            source = selected_choice_source(raw)
+            source = selected_choice_source(raw) or matrix_rank_source(raw)
             inactive = discarded.get(qid) or unused.get(qid)
             if (
                 source and inactive and len(locations[qid]) == 1
@@ -9406,12 +9418,32 @@ class _Compiler:
                 ordered_page and row_block is None and not subset and not reactive
                 and self.question_placements[qid] == 1 and raw.get("DynamicChoices")
             ):
-                inherited = carried_matrix_rows(self, q, raw, rows, fixed_guards, current_guard)
+                # A ranking may have its own count threshold on the same source.
+                # Keep that additional guard and also skip an empty selection.
+                rank_source = matrix_rank_source(raw)
+                inherited = None
+                if not rank_source or not (display_unknown or page_test or uncertain):
+                    inherited = carried_matrix_rows(
+                        self, q, raw, rows, fixed_guards, guard if rank_source else current_guard
+                    )
                 if inherited:
                     q, raw, row_conditions, empty, matrix_carry = inherited
-                    submitted = matrix_carry["source_id"] in page_answers
+                    submitted = submitted or matrix_carry["source_id"] in page_answers
+                    if rank_source:
+                        matrix, = rows[rank_source][1]
+                        if matrix.allow_partial:
+                            self.response_reminders.setdefault(matrix.question_name, False)
                     if q.type == "slider":
                         slider_conditions, row_conditions = row_conditions, None
+            preference = None
+            if (
+                q.type == "rank" and not matrix_carry and fixed_pages and not guard
+                and not (display or reactive or display_unknown or uncertain or subset)
+                and self.question_placements[qid] == 1 and "${q://" in str(raw.get("Choices"))
+            ):
+                resolved = preference_ranking(self, q, raw, page_answers)
+                if resolved:
+                    q, raw, preference = resolved
             complement = None
             if ordered_page and row_block is None and not (display or reactive or display_unknown or uncertain or matrix_carry):
                 complement = self.adjacent_slider_sample(node, q, raw)
@@ -9446,6 +9478,13 @@ class _Compiler:
                     complement=complement, budget_inputs=budget_inputs and bool(entry_rows)
                 )
             )
+            if preference and len(items) == 1 and items[0].question_type == "rank":
+                item = items[0]
+                item.question_options = (
+                    "{{ [" + ", ".join(preference.expressions.values()) + "] | reject('equalto', '') | list }}"
+                )
+                item.num_selections = None
+                self.rankings[item.question_name] = preference
             if slider_conditions and (
                 len(items) != len(slider_conditions)
                 or any(item.question_name not in self.slider_settings for item in items)
@@ -11244,7 +11283,9 @@ class _Compiler:
             if item.question_type == "rank":
                 self.rankings[name] = RankColumns(
                     {"x" + cid: label for cid, label in self.checkboxes[carry].choices.items()}
-                    if carry else {c.id: label for c, label in zip(q.choices, item.question_options)},
+                    if carry else {c.id: label for c, label in zip(
+                        q.choices, labels(q.choices) if row_conditions else item.question_options, strict=True
+                    )},
                     item.num_selections,
                     item.choice_fields,
                     optional_on_interaction=(

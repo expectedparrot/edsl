@@ -9,8 +9,8 @@ from .choices import choice_definitions, flagged
 class RankColumns:
     """Map source choice IDs to the answer labels in one imported rank question."""
 
-    choices: dict[str, str]
-    count: int
+    choices: dict[str, str | None]
+    count: int | None  # None means the count depends on earlier answers.
     choice_fields: dict = field(default_factory=dict)
 
     # Plain draggable lists have no answer until the respondent ranks them.
@@ -83,14 +83,17 @@ class RankColumns:
             if not isinstance(cell, str) or not cell.isascii() or not cell.isdecimal():
                 raise ValueError(f"Invalid rank for choice {choice_id}: {cell!r}")
             position = int(cell)
-            if position in positions or not 1 <= position <= self.count:
+            if position in positions or not 1 <= position <= (self.count or len(self.choices)):
                 raise ValueError(f"Duplicate or out-of-range rank {position}")
+            if self.choices[choice_id] is None:
+                raise ValueError(f"Hidden choice {choice_id} cannot have a rank")
             positions[position] = self.choices[choice_id]
         if not positions:
             return None
-        if len(positions) != self.count:
-            raise ValueError(f"Expected {self.count} ranked choices")
-        return [positions[i] for i in range(1, self.count + 1)]
+        count = self.count or len(positions)
+        if set(positions) != set(range(1, count + 1)):
+            raise ValueError(f"Expected {count} consecutive ranked choices")
+        return [positions[i] for i in range(1, count + 1)]
 
     def encode(
         self, answer: list[str] | dict[str, int] | None, *, blank: str = ""
@@ -99,23 +102,54 @@ class RankColumns:
         cells = dict.fromkeys(self.choices, blank)
         if answer is None:
             return cells
-        if len(answer) != self.count or len(set(answer)) != self.count:
-            raise ValueError(f"Expected {self.count} distinct ranked choices")
+        if not isinstance(answer, (list, tuple, dict)):
+            raise ValueError("Expected an ordered ranking or a mapping of ranks")
+        count = self.count or len(answer)
+        if not count or len(answer) != count or len(set(answer)) != count:
+            raise ValueError(f"Expected {count} distinct ranked choices")
         if isinstance(answer, dict):
             positions = answer.values()
             if any(type(p) is not int for p in positions) or set(positions) != set(
-                range(1, self.count + 1)
+                range(1, count + 1)
             ):
                 raise ValueError(
                     "Rank positions must number each selection once, starting at one"
                 )
             answer = sorted(answer, key=answer.__getitem__)
-        ids = {label: choice_id for choice_id, label in self.choices.items()}
+        ids = {label: choice_id for choice_id, label in self.choices.items() if label is not None}
         for position, label in enumerate(answer, start=1):
             if label not in ids:
                 raise ValueError(f"Unknown rank choice {label!r}")
             cells[ids[label]] = str(position)
         return cells
+
+
+@dataclass
+class PipedRankColumns(RankColumns):
+    """Resolve labels against one respondent before converting rank positions."""
+
+    expressions: dict[str, str] = field(default_factory=dict)
+
+    def encode(self, answer, *, blank=""):
+        raise ValueError("Bind the earlier answers with .bind(answers) before encoding")
+
+    def decode(self, cells, *, blank=""):
+        raise ValueError("Bind the earlier answers with .bind(answers) before decoding")
+
+    def bind(self, answers):
+        from ...utilities.jinja import make_native_environment
+
+        template = "{{ [" + ", ".join(self.expressions.values()) + "] }}"
+        values = make_native_environment().from_string(template).render(
+            {name: {"answer": answer} for name, answer in answers.items()}
+        )
+        labels = [value for value in values if value]
+        if not all(isinstance(v, str) for v in labels) or len(set(labels)) != len(labels):
+            raise ValueError("Expected distinct rank labels")
+        return RankColumns(
+            {cid: value or None for cid, value in zip(self.expressions, values, strict=True)},
+            len(labels),
+        )
 
 
 def fixed_rank_count(settings, option_count):

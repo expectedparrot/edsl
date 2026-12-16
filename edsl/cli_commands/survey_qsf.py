@@ -144,8 +144,9 @@ def import_qsf_command(
     For assignments at the end of shuffled pages, check data.shuffled_page_writes.
     For grids built from submitted fields, data.matrix_column_keys lists the possible keys.
     Check data.exclusive_matrix_options for columns that must be selected alone in a row.
-    For rows carried from a required matrix, check data.carried_matrix_rows
-    for the source question, scale ID and row keys or slider names.
+    For follow-ups on a matrix, check data.carried_matrix_rows for the
+    source, scale ID and row keys, rank columns or slider names.
+    Check data.piped_rankings for rankings built from earlier preferences.
     Check data.response_quality_fields for provider inputs and
     data.response_quality_options for signals inferred from survey settings.
     For shuffled field assignments, check data.field_shuffles for the order
@@ -726,6 +727,9 @@ def import_qsf_command(
     if grids:
         summary["rank_grids"] = grids
         summary["rank_grid_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
+    piped = [name for name, columns in report.rankings.items() if getattr(columns, "expressions", None)]
+    if piped:
+        summary["piped_rankings"] = piped
     calculations = [a for a in report.assignments if a.get("kind") == "budget_calculation"]
     if calculations:
         summary["budget_calculations"] = calculations
