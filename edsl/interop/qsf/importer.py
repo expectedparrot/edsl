@@ -1488,6 +1488,18 @@ class _Compiler:
         self.quotas = direct_quota_plan(self, flow_quotas=flow_quotas, independent=independent)
         if self.quotas is None and not self.inactive_quotas:
             self.quotas = QuotaPlan.prepare(self) if flow_quotas else entry_quota_plan(self)
+        # A passive counter cannot end the interview itself. An explicit
+        # no-count exit is still a stop even if its counter needs review.
+        definitions = [
+            e.get("Payload") for e in self.source.metadata["qsf_misc_elements"]
+            if e.get("Element") in ("QO", "QT", "Quota", "Quotas")
+        ]
+        self.pending_branch_quotas = (
+            not (self.quotas or self.inactive_quotas) and bool(definitions)
+            and all(isinstance(q, dict) and q.get("QuotaAction") == "ForBranching"
+                    for q in definitions)
+        )
+        self.root_exit_writes = {}
         for element in self.source.metadata["qsf_misc_elements"]:
             if (self.quotas or self.inactive_quotas) and element.get("Element") in ("QO", "QG"):
                 continue
@@ -4389,8 +4401,22 @@ class _Compiler:
                         return True
         return False
 
+    def pending_quota_exit(self, node):
+        options = node.raw.get("Options")
+        return (
+            self.pending_branch_quotas and isinstance(options, dict)
+            and options.get("CountQuotas") == "No"
+            and _end_settings(self.source, node, quotas=True)
+        )
+
     def end_survey(self, node, guard, uncertain):
         settings = _end_settings(self.source, node, quotas=bool(self.quotas or self.inactive_quotas))
+        if not settings and not uncertain and (pending := self.pending_quota_exit(node)):
+            settings = pending
+            self.report(
+                node.id, "EndSurvey",
+                "Survey stops here. Resolve the branch quotas before verifying this exit's exclusion.",
+            )
         if uncertain or not settings:
             self.report(
                 node.id, "EndSurvey", "termination or ending options require review"
@@ -4678,7 +4704,12 @@ class _Compiler:
                         )
             if not exit_fields:
                 exit_fields = self.shuffled_exit_checks.get(id(node))
-            if not exit_fields and isinstance(self.quotas, EntryQuotaPlan):
+            root_screen = (
+                not self.quotas and len(node.children) == 2
+                and node.children[-1].type == "end_survey"
+                and any(node is step for step in self.execution_flow.children)
+            )
+            if not exit_fields and (isinstance(self.quotas, EntryQuotaPlan) or root_screen):
                 # Preserve a fixed screening code just like one in a moving
                 # group, unless the ordinary field compiler already binds it.
                 values = self.exit_literals(node)
@@ -6050,7 +6081,10 @@ class _Compiler:
             # each exit. Other quota plans schedule counts separately.
             or (self.quotas and not isinstance(self.quotas, EntryQuotaPlan))
             or branch.children[1].type != "end_survey"
-            or not _end_settings(self.source, branch.children[1], quotas=bool(self.quotas or self.inactive_quotas))
+            or not (
+                _end_settings(self.source, branch.children[1], quotas=bool(self.quotas or self.inactive_quotas))
+                or self.pending_quota_exit(branch.children[1])
+            )
         ):
             return None
         return self.exit_row(*branch.children)
@@ -6125,6 +6159,13 @@ class _Compiler:
         for page in pages:
             self.visit(page, guard, group_sources=sources)
         self.end_survey(ending, guard, uncertain=False)
+        if (
+            branch.type == "branch" and not pages
+            and any(branch is step for step in self.execution_flow.children)
+            and self.flow_endings and self.flow_endings[-1]["flow_id"] == ending.id
+        ):
+            for field in fields:
+                self.root_exit_writes.setdefault(field, []).append(write.id)
 
     def independent_group_draw(self, shuffle, draw):
         """A shuffled task may record a condition before or after its pages."""
@@ -9178,11 +9219,23 @@ class _Compiler:
         spellings = Counter()
         for field, total in writers.items():
             spellings[field.casefold()] += total
-        if any(
-            key not in self.stratified_fields and spellings[key.casefold()] != count
-            for key, count in counts.items()
-        ):
-            return False
+        # A respondent who reaches a later root draw skipped every earlier
+        # screen-out write. Only a complete leading bank can replace that
+        # field without needing an incoming value or reading a skipped answer.
+        separate = {}
+        for key, count in counts.items():
+            total = spellings[key.casefold()]
+            if key in self.stratified_fields or total == count:
+                continue
+            if (
+                not leading or guard or conditions or quota_reads
+                or not any(node is step for step in self.execution_flow.children)
+                or self.writer_spellings[key.casefold()] != self.writers[key]
+                or total != count + len(self.root_exit_writes.get(key, ()))
+                or not all(isinstance(row.get(key), str) for row in rows)
+            ):
+                return False
+            separate[key] = list(self.root_exit_writes[key])
 
         # The pages may read the incoming value. A skipped or partial write
         # must also forward it to the following block.
@@ -9230,6 +9283,8 @@ class _Compiler:
         for alternative, row, ids in zip(alternatives, rows, sources):
             alternative.update(values=source_row(row), fields_flow_ids=ids)
         self.record_pipes(audit, rows)
+        if separate:
+            audit["prior_exit_writes"] = separate
         audit.update(alternatives=alternatives, fields_after_blocks=not leading)
         if quota_reads:
             audit["quota_reads"] = quota_reads

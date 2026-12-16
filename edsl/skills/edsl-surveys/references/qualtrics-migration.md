@@ -577,6 +577,13 @@ copy of the answers. Use `ep skills show edsl-human-survey --reference reference
 to rehearse the early and normal paths. Flag any pre-submission confirmation
 or mixed ending policies for review.
 
+When screening before a balanced draw, give the refusal code its own
+computed answer and end that path before reserving an alternative. Set
+the completion code from the same draw as the treatment. Every group must
+supply its value before its first page. For an import, match the IDs in
+`prior_exit_writes` to `data.exit_writes`. Check that a refusal consumes no
+slot and that each later completion takes the exit for its own code.
+
 Inspect `data.blank_entry_pipes` after import. A message or form sharing
 the entry page shows a blank, even when an in-page condition reveals it.
 `QID7/3` means field 3 of form QID7. To repeat a submitted answer in a new

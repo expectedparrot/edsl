@@ -292,6 +292,18 @@ branch makes no reservation. A trailing field with `fields_after_blocks`
 must be computed after its page. Check the final value on both routes,
 including when a later sibling is skipped.
 
+A screen-out branch may set a field such as `status` immediately before
+ending the interview. A later pick-one draw can reuse that name if every
+group writes a literal value before its pages. The earlier write keeps a
+separate answer and never participates in the draw. In the allocation,
+`prior_exit_writes` maps the field to its earlier flow IDs. Match those to
+`data.exit_writes` in the CLI report. Test refusal and each treatment
+separately. A refusal must leave the allocation counts unchanged.
+
+With unresolved branch-only quotas, an explicit `CountQuotas=No` exit can
+still stop a respondent. Check the `EndSurvey` finding before deployment.
+The stop alone does not establish that the remaining quotas count correctly.
+
 Separate branches may each balance a sequence of choices, such as topic,
 version and stimulus. Each level draws one alternative. A selected group
 can show its pages and then set a different combination of literal fields

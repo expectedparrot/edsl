@@ -335,3 +335,97 @@ def test_invalid_recipient_label_keeps_draw_unresolved(key):
     report = import_qsf(data, allocation_scope="study")
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
     assert not report.survey._state_before_writes
+
+
+def screened_groups():
+    from tests.surveys.test_qsf_stratified_allocation import field_and_block_source
+
+    data, arms = field_and_block_source(False)
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    intro, gate, end = flow
+    draw, = gate["Flow"]
+    screen = branch("QIDgender", 2, [
+        write("refusal", code="out"),
+        {"Type": "EndSurvey", "FlowID": "FL_out"},
+    ], "FL_screen")
+    flow[:] = [intro, screen, draw, end]
+    return data, flow, arms
+
+
+@pytest.mark.parametrize("balanced", [True, False])
+def test_screen_exit_and_later_group_draw_have_separate_codes(balanced):
+    from tests.surveys.test_qsf_stratified_allocation import run
+
+    data, flow, _ = screened_groups()
+    flow[2]["EvenPresentation"] = balanced
+    report = import_qsf(data, allocation_scope="study" if balanced else None)
+    assert not report.diagnostics
+    screen, draw = report.assignments
+    assert screen["kind"] == "exit_literal_write"
+    assert draw["prior_exit_writes"] == {"code": [screen["flow_id"]]}
+    survey = Survey.from_dict(report.survey.to_dict())
+    rows = run(survey, [("A", "Woman", ""), ("B", "Man", ""), ("C", "Woman", "")])
+    selected = []
+    for row in rows:
+        answers = row.answer
+        early = answers.get(screen["fields"]["code"])
+        arm = answers.get(draw["question"])
+        code = answers.get(draw["fields"]["code"])
+        if answers["gender"] == "Man":
+            assert early == "out" and arm is None and code is None
+            assert answers.get("end") is None
+        else:
+            assert early is None and answers["end"] == "ok"
+            assert code == {"0": "01", "1": "02"}[arm]
+            shown = "control" if arm == "0" else "treatment"
+            assert answers[shown] == "ok"
+            assert survey[shown].render({draw["fields"]["code"]: {"answer": code}}).question_text == "Code " + code
+            selected.append(arm)
+    if balanced:
+        assert sorted(selected) == ["0", "1"]
+
+
+@pytest.mark.parametrize("problem", ["missing", "late", "case", "other_writer", "no_stop", "trailing"])
+def test_screen_exit_cannot_justify_ambiguous_group_fields(problem):
+    data, flow, arms = screened_groups()
+    if problem == "missing":
+        arms[0]["Flow"].pop(0)
+    elif problem == "late":
+        flow[1], flow[2] = flow[2], flow[1]
+    elif problem == "case":
+        flow[1]["Flow"][0]["EmbeddedData"][0]["Field"] = "Code"
+    elif problem == "other_writer":
+        flow.append(write("again", code="another"))
+    elif problem == "no_stop":
+        flow[1]["Flow"].pop()
+    else:
+        for arm in arms:
+            arm["Flow"].reverse()
+    report = import_qsf(data, allocation_scope="study")
+    assert not any("prior_exit_writes" in p for p in report.assignments)
+    if problem == "case":
+        # These are distinct fields. The ordinary compiler handles both.
+        first, draw = report.assignments
+        assert first["fields"]["Code"] != draw["fields"]["code"]
+    else:
+        assert any(d.feature == "Randomizer" for d in report.diagnostics)
+
+
+def test_passive_quota_review_preserves_explicit_screen_and_count_warning():
+    data, flow, _ = screened_groups()
+    data["SurveyElements"].append({
+        "Element": "QO", "PrimaryAttribute": "QO_check",
+        "Payload": {"QuotaAction": "ForBranching", "LogicType": "Cross", "Logic": []},
+    })
+    stop = flow[1]["Flow"][-1]
+    stop.update(EndingType="Advanced", Options={"CountQuotas": "No", "SurveyTermination": "DefaultMessage"})
+    report = import_qsf(data, allocation_scope="study")
+    assert any(d.feature == "EndSurvey" and d.source_id == "FL_out" for d in report.diagnostics)
+    assert any(d.feature == "QO" for d in report.diagnostics)
+    assert [e["flow_id"] for e in report.flow_endings] == ["FL_out"]
+    assert report.assignments[-1]["prior_exit_writes"] == {"code": ["FL_write_refusal"]}
+
+    stop["Options"]["IgnoreResponse"] = "Yes"
+    report = import_qsf(data, allocation_scope="study")
+    assert not report.flow_endings
+    assert not any("prior_exit_writes" in p for p in report.assignments)
