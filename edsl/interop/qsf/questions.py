@@ -441,9 +441,21 @@ def bounded_budget_prompt(raw, validation, total, prompt, *, row_inputs=False):
     """A nonnegative fixed-total vector already bounds each entry by its total."""
     config = text_box_config(raw)
     visibility = raw.get("DataVisibility") or {}
+    slider = row_inputs and raw.get("Selector") == "HSLIDER" and raw.get("SubSelector") is None
+    if slider and isinstance(config, dict):
+        config = config.copy()
+        if (
+            config.pop("ShowValue", None) is not True
+            or config.pop("CustomStart", None) is not False
+            or source_number(config.get("CSSliderMin")) != 0
+            or source_number(config.get("CSSliderMax")) < total
+        ):
+            raise ValueError("Constant-sum slider bounds or defaults require review")
     if (
-        raw.get("Selector") not in {"VR", "HR", "VRTL", "HRTL"}
-        or raw.get("SubSelector") != "TX"
+        not slider and (
+            raw.get("Selector") not in {"VR", "HR", "VRTL", "HRTL"}
+            or raw.get("SubSelector") != "TX"
+        )
         or not isinstance(config, dict)
         or set(config) - {"QuestionDescriptionOption", "CSSliderMin", "CSSliderMax", "TextPosition",
                           "GridLines", "NumDecimals"}
@@ -486,6 +498,8 @@ def bounded_budget_prompt(raw, validation, total, prompt, *, row_inputs=False):
     ):
         raise ValueError("Constant-sum inputs or per-entry limits require review")
     symbol = raw.get("ClarifyingSymbol")
+    if raw.get("ClarifyingSymbolType") == "Before" and symbol == "$":
+        return prompt + "\nEnter each amount in dollars."
     if raw.get("ClarifyingSymbolType") in ("Before", "After") and symbol == "%":
         return prompt + "\nEnter each amount as a percentage."
     if raw.get("ClarifyingSymbolType") not in (None, "None") or symbol:
@@ -641,7 +655,7 @@ def convert_item(
                     raise ValueError("Constant-sum question needs a prompt or complete row labels")
                 prompt = f"Allocate a total of {int(total)} across these items."
                 notes.append("Unlabelled total uses its required sum as the allocation instruction")
-            if enforce_range == "ON" or any(
+            if enforce_range == "ON" or (choice_labels and raw.get("ClarifyingSymbol") == "$") or any(
                 isinstance(c, dict) and flagged(c.get("TextEntry"))
                 for c in choice_definitions(raw).values()
             ):

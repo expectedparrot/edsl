@@ -184,6 +184,15 @@ source ID to a stable key. Compare the stored amounts by key across
 respondents. Run `ep skills show edsl-surveys --reference references/shuffled-budgets.md`
 to test the saved survey in all six orders.
 
+To carry a payment into the next round, use a fixed order and a
+\`QuestionCompute\` after the budget. The expression
+\`payments.answer | budget_amount('first', 0)\` reads the first project by
+key for a human submission and by zero-based index for a model vector.
+An omitted entry returns an empty string. An explicit zero returns
+\`"0"\`. Keep each round's balance in its own compute and display that
+answer in the next round's label. For QSF imports, check each version
+in \`data.budget_calculations\` and compare the balances after every page.
+
 ### Allocate a separate total for each row or column
 
 Suppose respondents divide five workdays between Home and Office for

@@ -174,7 +174,8 @@ def budget_entry_choices(q, raw):
     """Only pair optional single-line inputs on fixed, fully identified budgets."""
     settings = q.validation.raw if q.validation else None
     if (
-        raw.get("QuestionType") != "CS" or raw.get("SubSelector") != "TX"
+        raw.get("QuestionType") != "CS"
+        or (raw.get("SubSelector") != "TX" and raw.get("Selector") != "HSLIDER")
         or not isinstance(settings, dict) or settings.get("Type") != "ChoicesTotal"
         or not isinstance(raw.get("Choices"), dict)
         or {c.id for c in q.choices} != set(raw["Choices"])

@@ -41,6 +41,7 @@ from .drill_down import deleted_drill_down_template, drill_down_question
 from .page_writes import PageWrites, emit_page_writes, page_writes
 from .first_display import first_display
 from .group_conditions import _has_jump, bind_positions, group_condition, valid_sources
+from .budget_math import BudgetMath, calculated_content
 from .group_rank import GroupRankColumns, group_rank_question
 from .picture_options import picture_options
 from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, independent_scales, numeric_rows
@@ -1159,6 +1160,7 @@ class _Compiler:
         self.scenario_list_method = None
         self.field_windows = []
         self.positioned_fields = {}
+        self.budget_math = None
         self.numeric_fields = {}
         self.optional_numeric_fields = set()
         self.integer_scores = set()
@@ -4648,8 +4650,11 @@ class _Compiler:
         incoming = self.before_draw_inputs(children, routing) if routing else {}
         if self.literal_writes and self.conditional_fields:
             self.bind_early_draw_inputs(root, children)
+        self.budget_math = BudgetMath(self, children)
         ordered = iter(enumerate(children))
         for index, child in ordered:
+            if self.budget_math.visit(child):
+                continue
             # A later date assignment could run after a midnight rollover.
             if self.literal_writes and index == 0 and child is root.children[0] and self.bind_start_date(child):
                 continue
@@ -10664,8 +10669,12 @@ class _Compiler:
                 if bound is not scale:
                     q = replace(q, scale=bound)
             content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
+        calculated = None if archived else calculated_content(self.budget_math, q, raw)
+        if calculated:
+            q, raw, choice_labels = calculated
+            content = " ".join([q.raw_text, *(choice_labels or {}).values()])
         if (
-            not (carry or subset or sample_size)
+            not (calculated or carry or subset or sample_size)
             and (q.type == "single_choice" or raw.get("QuestionType") == "CS")
             and (budget_shuffle or (
                 not archived and any("${" in str(c.text) for c in q.choices)
@@ -10703,7 +10712,9 @@ class _Compiler:
                 treatment_css.extend(sheet.css)
                 content = " ".join([sheet.text] + [str(c.text) for c in q.choices + q.scale])
         caption_numbers = {}
-        if self.fields and "${e://Field/" in q.raw_text:
+        if self.fields and "${e://Field/" in q.raw_text and not (
+            self.budget_math and self.budget_math.enabled and "$e{" in q.raw_text
+        ):
 
             def render_field(match):
                 key = match[1] and prompt_field_key(match[1])
@@ -10731,7 +10742,8 @@ class _Compiler:
 
             text = PROMPT_FIELD.sub(render_field, q.raw_text)
             q = replace(q, raw_text=text)
-            content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
+            rendered = choice_labels.values() if calculated and choice_labels else (str(c.text) for c in q.choices + q.scale)
+            content = " ".join([text, *rendered])
         if not archived and "${loc://" in q.raw_text:
             def render_location(match):
                 if not match[1]:

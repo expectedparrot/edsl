@@ -149,6 +149,33 @@ def _decimal_label(value):
     return result.rstrip("0").rstrip(".") if "." in result else result
 
 
+def budget_amount(answer, option, index):
+    """Read a typed budget entry by key or its position in a fixed model vector.
+
+    A missing entry is distinct from an explicit zero. Never identify a
+    keyed entry by its submission order.
+    """
+    if isinstance(answer, dict):
+        value = answer.get(option)
+    elif isinstance(answer, (list, tuple)) and answer:
+        if all(isinstance(row, dict) and len(row) == 1 for row in answer):
+            values = [row[option] for row in answer if option in row]
+            if len(values) != 1:
+                return ""
+            value = values[0]
+        elif (
+            type(index) is int and 0 <= index < len(answer)
+            and not any(isinstance(row, dict) for row in answer)
+        ):
+            value = answer[index]
+        else:
+            return ""
+    else:
+        return ""
+    number = _answer_decimal(value)
+    return "" if number is None or number < 0 else _decimal_label(number)
+
+
 def answer_scale(value, factor, subtract_from=None, divisor=1, places=None):
     """Display a scaled response. Division requires explicit rounding."""
     from decimal import Decimal, ROUND_HALF_UP, localcontext
@@ -211,6 +238,7 @@ _TEXT_FILTERS = {
     "first_ranked_choice": first_ranked_choice,
     "matrix_answer": matrix_answer,
     "matrix_rows_for": matrix_rows_for,
+    "budget_amount": budget_amount,
     "answer_sum": answer_sum,
     "answer_scale": answer_scale,
 }

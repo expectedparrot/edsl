@@ -2216,6 +2216,23 @@ the budgets together. A single-column `WVTB` with validation type
 a stale `ChoiceTotal` remains. Additional range constraints, custom
 validation, write-ins and active draws require review.
 
+### Calculations between fixed-total pages
+
+A text-entry budget can read its required total from an earlier positive
+integer field. A root embedded-data calculation can read a submitted amount
+by source choice ID using \`ChoiceNumericEntryValue\`. The importer keeps
+a separate \`QuestionCompute\` for each write. A single-write branch can
+override a value after a numeric comparison or an empty-entry test.
+See \`data.budget_calculations\` for the output names in flow order and
+\`data.choice_keys\` for the original choice IDs.
+
+Supported calculations include decimal addition, subtraction,
+multiplication and half-up rounding to zero through eight places. Division
+requires explicit rounding and a known positive divisor. Later labels and
+simple rectangular message tables can display these values. Shuffled
+inputs, ambiguous versions, unsupported formulas and incomplete predicates
+need review. Check a missing payment separately from an explicit zero.
+
 ### Constant-sum entry limits
 
 A text-entry constant sum with a positive whole-number total and a range from
@@ -2231,6 +2248,9 @@ free-text answer on the same page. The CLI lists the source choice IDs in
 actual option, including the stable `choice_<id>` key on shuffled rows.
 Archived write-ins stay with the archived budget. Required write-ins,
 custom text constraints and ambiguous row mappings need review.
+A horizontal slider with a visible value, no custom start and a range
+covering the full total can also keep a write-in. The native budget
+uses numeric inputs for these amounts.
 
 A saved `Randomization.Type` of `None` leaves the author’s order intact.
 If validation type is `ChoicesTotal`, a leftover `CustomValidation` object

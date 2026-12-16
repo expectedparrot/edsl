@@ -154,6 +154,11 @@ For a budget with a write-in, follow `data.budget_row_guide` and match
 text on the same page and check that changing the text leaves the sum
 unchanged. Test the branch that hides the budget as well.
 
+For repeated allocations, compare \`data.budget_calculations\` with the
+embedded-data flow in order. Follow \`data.budget_calculation_guide\` for
+a keyed payment example. Test an omitted amount, zero, an overpayment
+and both outcomes of any final threshold. Flag missing operands for review.
+
 For `data.numerical_pictures`, check each arm with its original scenario
 file. Keep the picture in `prompt_content` and its file reference in the
 numerical question text. Verify the row label, unit and bounds after an edit.

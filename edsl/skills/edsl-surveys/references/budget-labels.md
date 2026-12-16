@@ -51,3 +51,19 @@ For a Qualtrics import, match each original choice ID to its budget key
 in `data.choice_keys`. Review the source's input limits and optional
 response settings. A skipped source may leave a blank label. Verify
 whether the new survey should skip the entire budget in that case.
+
+## Carry a payment into a later round
+
+For a fixed-order budget called \`payments\` with the key \`first\` at index
+zero, use \`{{ payments.answer | budget_amount('first', 0) }}\` in a
+\`QuestionCompute\` named \`paid\` with \`result_type="text"\`. A keyed answer
+can arrive in any order. Only positional model answers use the index.
+
+To subtract a payment from 80, use
+\`{{ paid.answer | answer_scale(1, 80) if paid.answer != '' else 80 }}\`
+in a second compute named \`balance\`. Show \`{{ balance.answer }}\` on the
+next page. This example treats blanks as no payment. Check the source
+for a separate late fee or a branch that sets negative balances to zero.
+Use a fresh name per round and compare each intermediate result with a
+hand calculation. For an import, follow the flow IDs and field names in
+\`data.budget_calculations\` and compare the saved source choice IDs.
