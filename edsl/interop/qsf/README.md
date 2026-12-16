@@ -3007,6 +3007,23 @@ column ID is `x3`. An authored choice with ID 3 uses `choice_3`. In the
 archive, look up the follow-up QID in `carry_forward_blocks` to rehearse
 it together with its original form.
 
+For a checkbox followed by “rate each service you selected,” use a
+submitted checkbox answer to filter the matrix. Give each option a
+stable row key and keep the visible text in `item_labels`. Skip the
+matrix when no options qualify. Shuffle eligible rows independently
+if the follow-up requests it. In a QSF import, `SelectedChoices` can
+supply a single-answer Likert grid within an ordered block. Inspect
+`data.selected_checkbox_rows` for the source question, flow visit and
+mapping from choice IDs to row keys. Check the selection threshold
+as well as the empty case. With a three-option source, try selecting
+the last and first in that order, then deselect one. The original
+choice IDs should still identify the same rows.
+
+For a form repeated in different branches, use the fields from the
+current visit. Check `flow_id` in `data.entered_form_rows` and try the
+same label twice. Both entries should have separate keys. A local
+binding can be valid even when the enclosing branch still needs review.
+
 On import, `EnteredChoicesTextEntry` can supply a single-answer Likert
 grid or dropdown from a submitted text form in the same fixed sequence.
 Inspect `data.entered_form_rows` for the source question and field IDs.

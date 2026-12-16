@@ -241,6 +241,8 @@ def import_qsf_command(
     data.archived_profile_checkboxes list rows, columns and file fields.
     For grids built from submitted fields, data.matrix_column_keys lists the possible keys.
     Check data.exclusive_matrix_options for columns that must be selected alone in a row.
+    Check data.selected_checkbox_rows for matrix rows supplied by a
+    checkbox. Match each row key to its source choice before shuffling.
     Check data.entered_form_rows for submitted text fields used as matrix rows
     and data.required_form_fields for fields required by local validation.
     Check data.choice_group_reversals for shared direction and source group membership.
@@ -514,8 +516,12 @@ def import_qsf_command(
             {"qid": row["qid"], **row["form_choices"]}
             for row in report.questions if row.get("form_choices")
         ],
+        "selected_checkbox_rows": [
+            {"qid": row["qid"], "flow_id": row["flow_id"], **row["selected_checkbox_rows"]}
+            for row in report.questions if row.get("selected_checkbox_rows")
+        ],
         "entered_form_rows": [
-            {"qid": row["qid"], **row["entered_form_rows"]}
+            {"qid": row["qid"], "flow_id": row["flow_id"], **row["entered_form_rows"]}
             for row in report.questions if row.get("entered_form_rows")
         ],
         "required_form_fields": [
@@ -1496,6 +1502,7 @@ def import_qsf_command(
         "matrix_column_keys": summary["matrix_column_keys"],
         "exclusive_matrix_options": summary["exclusive_matrix_options"],
         "form_choices": summary["form_choices"],
+        "selected_checkbox_rows": summary["selected_checkbox_rows"],
         "entered_form_rows": summary["entered_form_rows"],
         "required_form_fields": summary["required_form_fields"],
         "choice_group_reversals": summary["choice_group_reversals"],

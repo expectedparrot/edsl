@@ -51,7 +51,7 @@ from .numeric_rows import (
     independent_scales, numeric_rows, shuffled_matrix_budget,
 )
 from .matrix_entries import (
-    bind_entries, budget_entry_choices, carried_matrix_rows, entered_form_rows, form_choice_options, form_option_params, form_option_keys, grid_source, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
+    bind_entries, budget_entry_choices, carried_matrix_rows, entered_form_rows, selected_checkbox_rows, form_choice_options, form_option_params, form_option_keys, grid_source, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
 from .display_graphics import attach_picture_form, bound_passage, fixed_graphic_text, editor_passage, graphic_message, graphic_prompt, picture_form, reading_passage
 from .treatment_prompts import formatted_message, label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
@@ -2053,7 +2053,9 @@ class _Compiler:
                 r["qid"] == deleted.question_id and r.get("form_choices") for r in result.questions
             ))
             or (grid_source(self.raw[deleted.question_id]) and not any(
-                r["qid"] == deleted.question_id and (r.get("entered_form_rows") or r.get("carried_matrix_rows"))
+                r["qid"] == deleted.question_id and any(
+                    r.get(kind) for kind in ("entered_form_rows", "carried_matrix_rows", "selected_checkbox_rows")
+                )
                 for r in result.questions
             ))
             or {r["qid"] for r in result.questions} != set(qids)
@@ -10113,6 +10115,7 @@ class _Compiler:
         # An optional blank answer gives no evidence either way.
         exposure_skips = {}
         fixed_guards = {}
+        visit_guards = {}
         plain_node = not any(
             value for key, value in node.raw.items() if key not in {"Type", "ID", "FlowID"}
         )
@@ -10337,6 +10340,7 @@ class _Compiler:
             and all(map(terminal_exits, block.elements))
         )
         local_piping = local_reactions and not known_placement and row_block is None
+        local_form_pages = local_piping and not any(skip_statements(e) for e in block.elements)
 
         local_messages = {}
         entry_visits = {}
@@ -10995,22 +10999,39 @@ class _Compiler:
                 repair = recover_form_reference(q, self, block, submitted_answers)
                 if repair:
                     q, recovered_form = repair
-            form_rows = form_choices = None
+            form_rows = form_choices = checkbox_rows = None
             if (
-                ordered_page and row_block is None and not (subset or reactive or display_unknown or uncertain)
-                and self.question_placements[qid] == 1 and raw.get("DynamicChoices")
+                (ordered_page or local_form_pages) and row_block is None
+                and not (subset or reactive or display_unknown or page_test)
+                and self.question_placements[qid] == self.block_placements[block.id]
+                and raw.get("DynamicChoices")
             ):
-                entered = entered_form_rows(self, q, raw, rows, fixed_guards, current_guard, text_answers)
-                if entered:
+                # A repeated block has a distinct set of form fields on each
+                # visit. Never bind to a prior visit or an unsubmitted field.
+                entered = entered_form_rows(
+                    self, q, raw, rows, visit_guards, current_guard,
+                    local_prior_pipes if local_form_pages else text_answers,
+                    local=local_form_pages,
+                )
+                selected = None
+                if not prior_exit and fixed_display_pages and grid_source(raw) not in eligibility:
+                    selected = selected_checkbox_rows(self, q, raw, rows, visit_guards, guard)
+                if selected:
+                    q, raw, row_conditions, empty, checkbox_rows = selected
+                    source = checkbox_rows["source_id"]
+                    submitted = submitted or source in page_answers
+                    if not (rows[source][0].validation and rows[source][0].validation.force_response):
+                        self.response_reminders.setdefault(checkbox_rows["question"], False)
+                elif entered:
                     q, raw, row_conditions, empty, form_rows = entered
                     row_rules = {
                         key: entry_presence(field, "NotEmpty")
                         for key, field in form_rows["fields"].items()
                     }
                     row_display = ""
-                elif binding := form_choice_options(
+                elif ordered_page and self.question_placements[qid] == 1 and (binding := form_choice_options(
                     self, q, raw, rows, fixed_guards, current_guard, text_answers
-                ):
+                )):
                     form_choices, empty = binding
                 if form := form_rows or form_choices:
                     parent = self.questions[form["source_id"]]
@@ -11525,6 +11546,8 @@ class _Compiler:
                     exposure_skips[qid] = (
                         exclude_when(arm_guard, f"not ({show})") if show else arm_guard
                     )
+                if (fixed_within_block or local_form_pages) and unique_for_visit:
+                    visit_guards[qid] = current_guard
                 if fixed_within_block and unique_for_visit and self.question_placements[qid] == 1:
                     fixed_guards[qid] = current_guard
             if element.raw.get("SkipLogic") or raw.get("SkipLogic"):
@@ -11592,6 +11615,7 @@ class _Compiler:
                     **({"selected_choice_source": carry} if carry and items else {}),
                     **({"carried_matrix_rows": matrix_carry} if matrix_carry and items else {}),
                     **({"entered_form_rows": form_rows} if form_rows and items else {}),
+                    **({"selected_checkbox_rows": checkbox_rows} if checkbox_rows and items else {}),
                     **({"form_choices": form_choices} if form_choices and items else {}),
                     **({"recovered_form_reference": recovered_form} if recovered_form and items else {}),
                     **({"blank_entry_pipes": blank_entries} if blank_entries else {}),

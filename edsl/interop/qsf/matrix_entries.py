@@ -115,13 +115,13 @@ def grid_source(raw):
     ):
         return None
     match = re.fullmatch(
-        r"q://([^/{}]+)/ChoiceGroup/(?:EnteredChoicesTextEntry|(?:Unselected|Selected)ChoicesForAnswer/[0-9]+)",
+        r"q://([^/{}]+)/ChoiceGroup/(?:SelectedChoices|EnteredChoicesTextEntry|(?:Unselected|Selected)ChoicesForAnswer/[0-9]+)",
         str(dynamic.get("Locator")),
     )
     return match[1] if match else None
 
 
-def submitted_form_fields(compiler, source, rows, guard, submitted):
+def submitted_form_fields(compiler, source, rows, guard, submitted, *, local=False):
     """Match each form ID to the plain text field submitted under this guard."""
     parent, items = rows[source]
     definition = compiler.raw[source]
@@ -146,7 +146,11 @@ def submitted_form_fields(compiler, source, rows, guard, submitted):
         if (
             item.question_type != "free_text"
             or submitted.get((source, "ChoiceTextEntryValue", choice.id)) != name
-            or name not in compiler.text_entry_guards or compiler.text_entry_guards[name] != guard
+            # Local pipes are restricted to earlier pages in this visit.
+            # Their guard has been checked without registering a global answer.
+            or (not local and (
+                name not in compiler.text_entry_guards or compiler.text_entry_guards[name] != guard
+            ))
         ):
             return None
         fields[choice.id] = name
@@ -208,7 +212,69 @@ def form_option_params(binding):
     return dict(question_options=keys, option_labels=labels)
 
 
-def entered_form_rows(compiler, question, raw, rows, guards, guard, submitted):
+def selected_checkbox_rows(compiler, question, raw, rows, guards, guard):
+    """Bind a Likert follow-up to stable IDs from a submitted checkbox."""
+    from ...surveys.in_page_conditions import literal
+    from .choices import simple_order
+
+    source = grid_source(raw)
+    if (
+        not source or source not in rows or source not in guards or guards[source] != guard
+        or raw["DynamicChoices"]["Locator"] != f"q://{source}/ChoiceGroup/SelectedChoices"
+        or question.type != "matrix_single" or question.choices or not question.scale
+        or any(raw.get(k) for k in (
+            "Choices", "ChoiceOrder", "ChoiceDisplayLogic", "DynamicChoicesData", "Language",
+            "AnswerDisplayLogic", "DynamicAnswers", "DynamicAnswersData", "CarryForwardChoices",
+            "InPageDisplayLogic", "SkipLogic", "DefaultChoices", "ChoiceRandomization",
+            "GradingData", "ChoiceGroups", "ChoiceDataExportTags",
+        ))
+        or (raw.get("Randomization") and not any(
+            simple_order(raw["Randomization"], mode) for mode in ("All", "None")
+        ))
+    ):
+        return None
+    parent, items = rows[source]
+    definition = compiler.raw[source]
+    ids = [c.id for c in parent.choices]
+    if (
+        parent.type != "multi_choice" or len(items) != 1 or items[0].question_type != "checkbox"
+        or items[0].use_code or getattr(items[0], "option_labels", None)
+        or getattr(items[0], "write_in_options", None) or getattr(items[0], "option_content", None)
+        or not isinstance(definition.get("Choices"), dict) or not ids
+        or not isinstance(definition.get("ChoiceOrder"), list)
+        or list(map(str, definition["ChoiceOrder"])) != ids
+        or len(ids) != len(set(ids)) or set(ids) != set(definition["Choices"])
+        or not all(re.fullmatch(r"[0-9]+", k) for k in ids)
+        or any(definition.get(k) for k in (
+            "DisplayLogic", "InPageDisplayLogic", "SkipLogic", "DynamicChoices", "DynamicChoicesData",
+            "DefaultChoices", "Language", "ChoiceDisplayLogic", "CarryForwardChoices", "ChoiceGroups",
+        ))
+        or any(not isinstance(c, dict) or c.get("DisplayLogic") or flagged(c.get("TextEntry"))
+               for c in definition["Choices"].values())
+    ):
+        return None
+    item = items[0]
+    options = [display(c.text) for c in parent.choices]
+    if (
+        item.question_options != options or len(set(options)) != len(options)
+        or any(not text or "{" in text or "}" in text for text in options)
+    ):
+        return None
+    name = item.question_name
+    keys = {key: "row_" + key for key in ids}
+    conditions = {
+        keys[key]: f"({name} is defined and {literal(text)} in ({name}.answer or []))"
+        for key, text in zip(ids, options, strict=True)
+    }
+    empty = "'{{ " + name + " is defined and (" + name + ".answer or []) | length > 0 }}' != 'True'"
+    choices = [replace(c, recode=None, export_tag=None) for c in parent.choices]
+    local = dict(raw, DynamicChoices=None, ChoiceOrder=ids,
+                 Choices={c.id: {"Display": c.text} for c in choices})
+    binding = dict(source_id=source, question=name, rows=keys)
+    return replace(question, choices=choices), local, conditions, empty, binding
+
+
+def entered_form_rows(compiler, question, raw, rows, guards, guard, submitted, *, local=False):
     """Use the submitted form field ID as the key, even for duplicate labels."""
     source = grid_source(raw)
     if (
@@ -223,7 +289,7 @@ def entered_form_rows(compiler, question, raw, rows, guards, guard, submitted):
         ))
     ):
         return None
-    fields = submitted_form_fields(compiler, source, rows, guard, submitted)
+    fields = submitted_form_fields(compiler, source, rows, guard, submitted, local=local)
     if not fields:
         return None
     choices, conditions = [], {}
