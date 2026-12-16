@@ -82,6 +82,7 @@ def create_matrix_response(
     neutral_option: Optional[str] = None,
     min_non_neutral: int = 0,
     max_non_neutral: Optional[int] = None,
+    require_all_columns: bool = False,
 ) -> Type[BaseModel]:
     """
     Create a dynamic Pydantic model for matrix questions with appropriate validation.
@@ -147,6 +148,8 @@ def create_matrix_response(
             selected = [v.get("choice") if isinstance(v, dict) else v for v in answer.values()]
             if len(set(selected)) != len(selected):
                 raise ValueError("Choose each matrix column at most once")
+            if require_all_columns and len(selected) != len(question_options):
+                raise ValueError("Choose a different row for every column")
 
     if allow_partial:
         row_labels = Literal[tuple(question_items)]
@@ -911,6 +914,7 @@ class QuestionMatrix(QuestionBase):
         neutral_option: Optional[str] = None,
         min_non_neutral: int = 0,
         max_non_neutral: Optional[int] = None,
+        require_all_columns: bool = False,
     ):
         """
         Initialize a matrix question.
@@ -934,8 +938,9 @@ class QuestionMatrix(QuestionBase):
             item_labels: Display text by stable row key. With templated question_items,
                 supply labels for all possible keys. Only visible labels are served.
             cell_labels: Text for each cell, keyed by row with a list in column order.
-            allow_partial: Accept any subset of rows, including an empty answer.
+            allow_partial: Allow unanswered rows, subject to column requirements.
             unique_columns: Limit each column to one selected row, as in a rank grid.
+            require_all_columns: Fill every unique column, leaving other rows blank.
             neutral_option: A fixed column that does not count toward row limits.
             min_non_neutral: Minimum rows marked with another column.
             max_non_neutral: Maximum such rows (defaults to the whole grid).
@@ -982,6 +987,16 @@ class QuestionMatrix(QuestionBase):
                     "Unique columns require a fixed, unambiguous grid with enough available options"
                 )
             self._unique_columns = True
+        if not isinstance(require_all_columns, bool):
+            raise QuestionCreationValidationError("require_all_columns must be boolean")
+        if require_all_columns:
+            if (not unique_columns or not allow_partial
+                    or len(set(question_items)) < len(question_options)):
+                raise QuestionCreationValidationError(
+                    "Required columns need unique_columns=True, allow_partial=True "
+                    "and enough distinct rows for every column"
+                )
+            self._require_all_columns = True
         self.option_labels = option_labels or {}
         if item_labels is not None:
             if (
@@ -1074,6 +1089,11 @@ class QuestionMatrix(QuestionBase):
         return getattr(self, "_max_non_neutral", None)
 
     @property
+    def require_all_columns(self) -> bool:
+        """Every column must be assigned to one distinct row."""
+        return getattr(self, "_require_all_columns", False)
+
+    @property
     def unique_columns(self) -> bool:
         """Each option can be assigned to at most one row."""
         return getattr(self, "_unique_columns", False)
@@ -1105,6 +1125,7 @@ class QuestionMatrix(QuestionBase):
             getattr(self, "items_with_text", None),
             allow_partial=self.allow_partial,
             unique_columns=self.unique_columns,
+            require_all_columns=self.require_all_columns,
             neutral_option=self.neutral_option,
             min_non_neutral=self.min_non_neutral,
             max_non_neutral=self.max_non_neutral,
@@ -1140,9 +1161,11 @@ class QuestionMatrix(QuestionBase):
 
     def _markdown_answer(self, view):
         instruction = "Choose one option per row."
-        if self.allow_partial:
+        if self.require_all_columns:
+            instruction = "Choose one different row per column. Leave the remaining rows blank."
+        elif self.allow_partial:
             instruction += " You may leave rows unanswered."
-        if self.unique_columns:
+        if self.unique_columns and not self.require_all_columns:
             instruction += " Use each column at most once."
         return md.matrix(self, instruction)
 

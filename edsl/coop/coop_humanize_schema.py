@@ -1585,6 +1585,7 @@ class TextHighlight(HumanizeSchemaBase):
 class MatrixHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the matrix question type."""
 
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
     text_highlight: Optional[TextHighlight] = None
     hot_spot: Optional[HotSpot] = None
 
@@ -2596,7 +2597,7 @@ def with_native_question_defaults(survey, schema):
             defaults[question.question_name] = {
                 "exclusive_options": question.exclusive_options
             }
-        elif question.question_type == "matrix" and question.allow_partial:
+        elif question.question_type == "matrix" and question.allow_partial and not question.require_all_columns:
             defaults[question.question_name] = {"optional": True}
     if not defaults:
         return schema

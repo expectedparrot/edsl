@@ -926,6 +926,35 @@ An end inside a branch still lets respondents on other paths continue.
 
 To keep unused source definitions for analysis, call `import_qsf(path, include_archived_questions=True)` or pass `--include-archived-questions` to `ep surveys import-qsf`. The live survey still follows its source flow. The report's `archived_questions.survey` is a separate EDSL question bank that you can save as its own `.ep` file. Its crosswalk records the original question ID, export tag, native names, and locations in unused blocks or trash. An unplaced definition has no block ID. The CLI includes this bank and its conversion findings under `archived_questions` in the JSON report. Supported archived CAPTCHA steps have their own `archived_questions.humanize_schema`. Use that companion when publishing the archive on its own. An archived page timer still needs a known page placement.
 
+### Best and worst choices
+
+To ask for the most and least important project, give each project a
+stable row key. The two columns stay in place while the rows shuffle.
+
+```python
+from edsl import QuestionMatrix, Survey
+
+projects = QuestionMatrix(
+    question_name="projects",
+    question_text="Which project matters most and which matters least?",
+    question_items=["r1", "r2", "r3"],
+    item_labels={"r1": "Library", "r2": "Park", "r3": "School"},
+    question_options=["Most important", "Least important"],
+    allow_partial=True, unique_columns=True, require_all_columns=True,
+    randomize_items=True,
+)
+survey = Survey([projects])
+```
+
+A valid answer maps `r3` to `Most important` and `r1` to `Least important`.
+The park has no entry. Here `allow_partial` lets rows remain empty,
+`unique_columns` prevents repeated selections and `require_all_columns`
+requires both choices. Coopr puts the row labels between the two columns.
+Changing either selection clears its previous row. Picking the other
+column on an occupied row leaves one selection to fill before continuing.
+
+### Radio rankings and matrix order
+
 To let respondents assign ranks with radio buttons, use a `QuestionMatrix`
 with `unique_columns=True`. For example, give three projects the columns
 `["1", "2", "3"]`. Selecting a rank for a second project clears the earlier

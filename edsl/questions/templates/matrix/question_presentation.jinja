@@ -22,6 +22,9 @@ Columns:
 {% if neutral_option is defined and neutral_option is not none %}
 Choose a rating other than {{ neutral_option }} in {{ min_non_neutral }} to {{ max_non_neutral }} rows. Use {{ neutral_option }} for every unmarked row.
 {% endif %}
+{% if require_all_columns is defined and require_all_columns %}
+Choose exactly one different row for each column. Omit all other rows from the answer.
+{% else %}
 {% if unique_columns is defined and unique_columns %}
 Use each column at most once across all rows.
 {% endif %}
@@ -31,5 +34,6 @@ Select one column option for each row you answer. Omit unanswered rows. Return {
 Select one column option for each row.
 {% if required %}
 All rows require a response.
+{% endif %}
 {% endif %}
 {% endif %}

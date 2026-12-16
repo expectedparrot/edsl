@@ -362,6 +362,16 @@ Check empty randomizers in context. A zero-of-zero step in a full permutation co
 
 Test screening exits in both directions. A rejected respondent must stop. For a continuing respondent, check whether the follow-up reacts to a choice on the same page or reads an answer already submitted on an earlier page. A post-answer end-of-survey skip adds a page break even when the QSF has no explicit break element.
 
+For a forced MaxDiff task, inspect `data.best_worst` from `ep surveys import-qsf`.
+Map each returned row key back through `rows`, then match its option text
+to the source answer ID in `columns`. Keep any `export_tags`. To construct
+one from a brief, give `QuestionMatrix` stable row keys, `item_labels`,
+two fixed endpoint options and `allow_partial=True, unique_columns=True,
+require_all_columns=True`. Use `randomize_items=True` for shuffled rows.
+Keep the question required. Reopen it, move a selection onto the occupied
+row and confirm that an empty endpoint prevents submission. Check both
+directions of every pair and confirm that unchosen rows stay absent.
+
 For a radio ranking, inspect `data.rank_grids`. Build an equivalent
 `QuestionMatrix` with stable row IDs, labels in `item_labels`, one-based
 string options and `unique_columns=True`. To permit gaps, set

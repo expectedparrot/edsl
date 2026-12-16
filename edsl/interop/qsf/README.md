@@ -3141,6 +3141,20 @@ When a full question shuffle
 uses separated positions on one page, the native fixed slots keep the
 intervening prompts and the page timer in place.
 
+### Best and worst choices
+
+For a forced `Matrix/MaxDiff` task, the importer requires two fixed
+exclusive endpoints and at least two exclusive rows. It preserves the
+answer order. A full row shuffle uses `randomize_items`. The
+`best_worst` assignment in `data.best_worst` pairs original choice IDs
+with row keys, answer IDs with column text and choice IDs with any export
+tags. For example, if `rows["8"]` is `row_8` and `columns["2"]` is
+`Least`, an answer of `Least` on `row_8` means choice 8 received answer 2.
+Leave unselected rows blank. Each endpoint needs exactly one distinct row.
+Check the source IDs after reopening a shuffled page. Optional assignments,
+dynamic cells, subsets, alternate column orders and custom validation
+still require review.
+
 ### Radio rankings and quiz feedback
 
 For static radio rankings (`RO`, `RB`, `TX`) with validation type `None`,

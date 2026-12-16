@@ -423,3 +423,25 @@ def test_rank_grid_model_uses_zero_based_codes_and_one_based_column_values(parti
     assert results[0].answer["rank_grid"] == (
         {"r4": "3"} if partial else {"r7": "2", "r4": "3", "r1": "1"}
     )
+
+
+def test_every_column_needs_its_own_row():
+    from edsl import Survey
+
+    kwargs = dict(unique_columns=True, allow_partial=True, require_all_columns=True)
+    grid = QuestionMatrix("pair", "Pick two.", ["red", "green", "blue"], ["Best", "Worst"], **kwargs)
+    saved = Survey.from_dict(Survey([grid]).to_dict())["pair"]
+    assert "one different row" in str(saved.question_presentation)
+    assert saved._validate_answer({"answer": {"0": 1, "2": 0}})["answer"] == {
+        "red": "Worst", "blue": "Best",
+    }
+    assert len(saved._validate_answer(saved._simulate_answer())["answer"]) == 2
+    for answer in ({}, {"red": "Best"}, {"red": "Best", "blue": "Best"}):
+        with pytest.raises(QuestionAnswerValidationError):
+            saved._validate_answer({"answer": answer})
+    for missing in ("unique_columns", "allow_partial"):
+        with pytest.raises(QuestionCreationValidationError):
+            QuestionMatrix("pair", "Pick two.", ["a", "b"], ["Best", "Worst"],
+                           **{**kwargs, missing: False})
+    with pytest.raises(QuestionCreationValidationError):
+        QuestionMatrix("pair", "Pick two.", ["a", "b"], [1, 2, 3], **kwargs)

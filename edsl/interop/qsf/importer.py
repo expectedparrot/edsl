@@ -52,6 +52,7 @@ from .matrix_entries import (
 )
 from .display_graphics import attach_picture_form, bound_passage, fixed_graphic_text, editor_passage, graphic_message, graphic_prompt, picture_form, reading_passage
 from .treatment_prompts import formatted_message, label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
+from .best_worst import best_worst
 from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
 from .highlights import highlight
 from .hot_spots import hot_spot
@@ -11288,6 +11289,7 @@ class _Compiler:
         separate_scales = independent_scales(raw)
         if separate_scales:
             q = replace(q, type="slider")
+        max_diff = raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "MaxDiff"
         sum_matrix = raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "CS"
         row_pool = slider_row_pool(q, raw, allow_hidden=not archived) if q.type == "slider" else None
         if row_sample and q.type == "slider":
@@ -11331,7 +11333,7 @@ class _Compiler:
                     ))
                     and any(simple_order(raw.get(key), kind) for kind in ("All", "None"))
                 )
-                or (raw.get("QuestionType") == "PGR" and any(
+                or ((max_diff or raw.get("QuestionType") == "PGR") and any(
                     simple_order(raw.get(key), k) for k in ("All", "None")
                 ))
                 or row_pool is not None
@@ -11376,7 +11378,7 @@ class _Compiler:
                     "Validation",
                     "Additional source rank validation settings require review",
                 )
-        elif not (bounds or required) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot", "HL") and q.validation and (
+        elif not (bounds or required or max_diff) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot", "HL") and q.validation and (
             q.validation.force_response
             or (
                 q.validation.type not in (None, "None")
@@ -11941,6 +11943,12 @@ class _Compiler:
                 self.group_rank_settings[name] = presentation
                 if simple_order(raw.get("Randomization"), "All"):
                     self.shuffled_questions.append(name)
+                items = [item]
+            elif max_diff:
+                item, binding, content, css = best_worst(raw, name)
+                self.message_prompts[name] = content
+                self.message_css[name] = css
+                self.assignments.append(binding)
                 items = [item]
             elif q.type == "matrix_single" and raw.get("SubSelector") == "DND":
                 settings = drag_drop_matrix_settings(raw)
