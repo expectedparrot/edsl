@@ -46,3 +46,28 @@ skipped route the marker is unanswered and the imported field is blank.
 
 If two assignments can write the same field, the order can change the
 result. See [shuffled field assignments](field-shuffles.md) for that design.
+
+## Move a response check with a page
+
+Suppose a randomly positioned matrix asks the participant to select High
+in a particular row. If another value is selected, record a quality flag.
+Retain an earlier flag when this section is skipped.
+
+1. Create a matrix and a hidden compute question for the branch marker.
+   Test the submitted cell by row key and option. Skip the marker when
+   the section is ineligible or the check fails to match.
+2. Put a second compute question immediately after the marker. Write the
+   new code when the marker ran. Otherwise copy the previous answer or
+   use an empty string. Keep this fallback active when the page is skipped.
+3. Include the matrix, marker and field compute in one block in
+   `set-block-order`. Keep any reader of that field after the full shuffle.
+   Test the check in every block position and with the section skipped.
+4. If a failed check ends the interview, group the exit fields and
+   termination marker with the matrix instead. Test that no later pages
+   appear and that an excluded exit leaves the completion count unchanged.
+
+On QSF import inspect `data.shuffled_checks`. Match each `order` and
+`block` to the saved plan. Check `condition_question` on a continuing
+path and `exit_flow_id` on a terminal path. A quota using a final
+disposition code should read the last unconditional write. Inspect
+`data.quotas` for the checkpoint and excluded endings.

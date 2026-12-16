@@ -226,6 +226,7 @@ def import_qsf_command(
     For shuffled field assignments, check data.field_shuffles for the order
     question and the fields each child writes.
     For a field moving alongside pages, inspect data.shuffled_literal_writes.
+    Check data.shuffled_checks for conditional writes that move with a page.
     For conditional writes between pages of a pick-one group, inspect
     data.arm_writes in order. Match arm_flow_id to the selected group.
     For a shuffled group that records a field and ends the interview,
@@ -1202,8 +1203,24 @@ def import_qsf_command(
         command = _guide_command("nested-randomizers")
         if command not in guides:
             guides.append(command)
+    moving_checks = []
+    for order in report.assignments:
+        if order.get("kind") != "block_order":
+            continue
+        owner = {name: label for label, names in order["blocks"].items() for name in names}
+        for assignment in report.assignments:
+            if assignment.get("kind") not in ("conditional_literal_write", "exit_literal_write"):
+                continue
+            blocks = {owner.get(name) for name in assignment["fields"].values()}
+            if len(blocks) == 1 and None not in blocks:
+                moving_checks.append(dict(assignment, order=order["name"], block=next(iter(blocks))))
+    if moving_checks:
+        summary["shuffled_checks"] = moving_checks
+    fields_guide = _guide_command("shuffled-page-fields")
     if summary["shuffled_literal_writes"]:
-        guides.insert(0, _guide_command("shuffled-page-fields"))
+        guides.insert(0, fields_guide)
+    elif moving_checks and fields_guide not in guides:
+        guides.append(fields_guide)
     if any(p["live_follow_ups"] for p in summary.get("loop_rows", [])):
         command = _guide_command("live-loop-rows")
         if command not in guides:

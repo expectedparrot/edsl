@@ -183,6 +183,28 @@ class DirectQuotaPlan(QuotaPlan):
                 name, _ = compiler.fields[key]
                 if name in positions and name not in guarded:
                     points[key] = boundaries.get(positions[name], positions[name] + 1), tuple(prior_exits[key])
+        # Passive counters observe the final value on completion. A code
+        # written at the root after every page supersedes earlier flags
+        # only when no other countable exit or automatic stop can intervene.
+        if (
+            all(d["QuotaAction"] == "ForBranching" for d in self.definitions.values())
+            and all(end is self.final or end.id in self.excluded for end in _endings(compiler.execution_flow))
+        ):
+            tail = compiler.execution_flow.children
+            if self.final:
+                tail = tail[:-1]
+            if tail and (values := initial_literals(tail[-1])):
+                for key, value in values.items():
+                    if key in points or compiler.writer_spellings[key.casefold()] != compiler.writers[key]:
+                        continue
+                    name, domain = compiler.fields.get(key, (None, None))
+                    if (
+                        domain == {value} and name in positions and name not in guarded
+                        and boundaries.get(positions[name]) == len(compiler.items)
+                        and any(a.get("kind") == "literal_write" and a["flow_id"] == tail[-1].id
+                                and a["fields"].get(key) == name for a in compiler.assignments)
+                    ):
+                        points[key] = len(compiler.items), ()
         return points
 
     def _conditional_points(self, compiler, positions):

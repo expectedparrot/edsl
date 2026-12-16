@@ -1239,6 +1239,8 @@ class _Compiler:
         self.score_domains = {}
         self.score_write_complements = {}
         self.conditional_fields = set()
+        self.shuffled_field_checks = {}
+        self.shuffled_exit_checks = {}
         self.branch_recipients = {}
         self.recipient_prompt_copies = {}
         self.ordered_literals = set()
@@ -2339,6 +2341,11 @@ class _Compiler:
         reviews = {}
         for finding in findings:
             qid, feature = finding.source_id, finding.feature
+            if (feature == "EndSurvey" and finding.category == "deployment_redirect"
+                    and any(exit["flow_id"] == qid for exit in self.flow_endings)):
+                # The stop and its recording policy move with the block. The
+                # unresolved destination stays in the deployment report.
+                continue
             if qid not in mapped:
                 return None
             if feature == "Captcha" and qid in challenges and finding.category == "human_verification":
@@ -3116,6 +3123,10 @@ class _Compiler:
                         skip, _, answer = self.retry_choices[chain[0]][qid]
                         return self.static_choice_display(test, (skip, answer))
             source = self.flow_exposures.get(qid)
+            if not source and flow_branch and raw.get("QuestionType") == "Matrix":
+                local = self.branch_answers.get(qid)
+                if local and local[0] == self.referenced[qid]:
+                    source = (None, local[1])
             # A later reuse cannot affect a decision made after the first
             # placement. Once two placements have run the locator is ambiguous.
             if (
@@ -4411,6 +4422,7 @@ class _Compiler:
                 node.id,
                 "EndSurvey",
                 "Survey ends here. Configure the unsupported redirect destination separately.",
+                category="deployment_redirect",
             )
         text = completion_text(options, self.completion_messages) if message else None
         if message and text is None:
@@ -4664,6 +4676,8 @@ class _Compiler:
                             enclosing.get(name, domain),
                             other_tests_match=True,
                         )
+            if not exit_fields:
+                exit_fields = self.shuffled_exit_checks.get(id(node))
             if not exit_fields and isinstance(self.quotas, EntryQuotaPlan):
                 # Preserve a fixed screening code just like one in a moving
                 # group, unless the ordinary field compiler already binds it.
@@ -6051,7 +6065,9 @@ class _Compiler:
                    or "{" in value for key, value in values.items())
         ):
             return None
-        if self.quotas and not self.quotas.can_record_literal_exit(ending, values):
+        if self.quotas and ending.id not in self.quotas.excluded and not (
+            isinstance(self.quotas, EntryQuotaPlan) and self.quotas.can_record_literal_exit(ending, values)
+        ):
             return None
         return values
 
@@ -6173,6 +6189,10 @@ class _Compiler:
                 allowed = {"Type", "FlowID", "Description", "Flow"}
                 if step.type == "branch":
                     allowed.add("BranchLogic")
+                    if id(step) in self.shuffled_exit_checks:
+                        return True
+                    if id(step) in self.shuffled_field_checks:
+                        return self.shuffled_field_checks[id(step)] <= self.conditional_fields
                     if not self.branch_condition(step.branch_logic) and not (
                         group and group_condition(self, node, group, step, positions)
                     ) and not (
@@ -6648,6 +6668,52 @@ class _Compiler:
                 self.branch_recipients[identity] = keys
                 self.conditional_fields.update(keys)
 
+    def shuffled_checks(self, draw):
+        """Find local checks whose writes commute with every other moved arm."""
+        if (
+            not self.closed_inventory or self.scripted or not self.plain_draw(draw)
+            or draw.randomizer.present != len(draw.children) or len(draw.children) < 2
+            or draw.randomizer.evenly is None or not distinct_draw_visits(draw)
+        ):
+            return
+        writes = writer_counts(draw)
+        if not writes:
+            return
+        reads = {key.casefold() for key in self.arm_field_references(draw)}
+        for arm in draw.children:
+            if arm.type != "branch" or len(arm.children) < 2:
+                continue
+            *pages, check = arm.children
+            if (
+                any(p.type not in ("standard", "block") or _has_jump(self, p) for p in pages)
+                or check.type != "branch" or len(check.children) not in (1, 2)
+                or check.raw.keys() - {"Type", "FlowID", "Description", "Flow", "BranchLogic"}
+                or not group_condition(self, draw, arm, check, None)
+            ):
+                continue
+            if len(check.children) == 2:
+                # Only a reached exit saves these fields. No other arm can
+                # see its values and an excluded exit cannot update quotas.
+                write, stop = check.children
+                if (
+                    stop.type == "end_survey"
+                    and _end_settings(self.source, stop, quotas=bool(self.quotas or self.inactive_quotas))
+                    and (not self.quotas or stop.id in self.quotas.excluded)
+                    and (values := self.exit_row(write, stop))
+                ):
+                    yield check, values
+                continue
+            write, = check.children
+            values = initial_literals(write, branch=True)
+            if (
+                values and self.supports_positioned_literal(write)
+                and len(values) == len(write.raw["EmbeddedData"])
+                and all(writes[key] == 1 and key.casefold() not in reads and "{" not in value
+                        and self.writers[key] == self.writer_spellings[key.casefold()]
+                        for key, value in values.items())
+            ):
+                yield check, values
+
     def conditional_literal_fields(self, children, spellings, mixed_defaults):
         """Only bind fields whose every write has a known position and guard."""
         counts = Counter()
@@ -6680,6 +6746,16 @@ class _Compiler:
             if values and self.supports_positioned_literal(child):
                 counts.update(values.keys())
         root_counts = counts.copy()
+        for draw in children:
+            if draw.type != "randomizer":
+                continue
+            for check, values in self.shuffled_checks(draw):
+                if len(check.children) == 2:
+                    self.shuffled_exit_checks[id(check)] = values
+                else:
+                    self.shuffled_field_checks[id(check)] = set(values)
+                counts.update(values.keys())
+                guarded.update(values)
         while pending:
             node = selected_single_child(pending.pop())
             if node.type == "randomizer":
@@ -11228,6 +11304,7 @@ class _Compiler:
                         len(items) == 1 and items[0].question_type in (
                             "checkbox", "multiple_choice", "linear_scale", "free_text", "numerical",
                             "group_rank", "multiple_choice_with_other", "image_click",
+                            "matrix", "checkbox_matrix",
                         )
                         or self.raw[qid].get("QuestionType") in ("Slider", "CS")
                         and items and all(item.question_type == "numerical" for item in items)

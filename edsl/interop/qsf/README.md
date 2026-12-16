@@ -2112,6 +2112,21 @@ the field resolves to blank. Check `data.shuffled_literal_writes` and run
 `ep skills show edsl-surveys --reference references/shuffled-page-fields.md`.
 Partial draws and reads whose values depend on sibling order require review.
 
+A branch inside a full shuffle can also ask a matrix or choice question
+and then conditionally save a flag. Inspect `data.shuffled_checks` for
+the block, field names and source flow IDs. The check moves with its
+question. A skipped check forwards the previous field value. A write
+that continues the interview needs a single writer within the shuffle
+and no readers there. On a terminal path, only the first reached stop
+saves its own exit fields. A deployment URL can remain unresolved while
+the marker and response flag still move with the block.
+
+A passive completion counter may use a final unconditional field value
+that replaces earlier screening codes. This requires a known last write
+after all pages, no automatic quota stops and explicit quota exclusion
+on every early exit. Verify that the normal path counts once and that
+each excluded path stops before the counter.
+
 For example, suppose two of four arms set a different flag to "1" and the
 next draw requests two branches, one per flag equal to "1". Although any
 one flag can be blank, exactly two branches are eligible. The importer

@@ -161,8 +161,11 @@ def group_condition(compiler, shuffle, group, branch, positions):
         qid = test["QuestionID"]
         if (
             qid in local and compiler.question_placements[qid] == 1
-            and compiler.raw.get(qid, {}).get("QuestionType") == "MC"
-            and test.get("Operator") in ("Selected", "NotSelected")
+            and compiler.raw.get(qid, {}).get("QuestionType") in ("MC", "Matrix")
+            and (test.get("Operator") in ("Selected", "NotSelected") or (
+                compiler.raw[qid]["QuestionType"] == "Matrix"
+                and test.get("Operator") in ("Displayed", "NotDisplayed")
+            ))
         ):
             return True
         return None
