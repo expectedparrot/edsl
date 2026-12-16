@@ -4953,6 +4953,22 @@ class Survey(Base):
     #     return self._exporter.get_description()
 
     # NEW PREFERRED METHOD NAMES
+    def to_pdf(
+        self, filename: Optional[str] = None, *, title: str = "Survey"
+    ) -> FileStore:
+        """Print a local proof with best-effort routing hints (requires edsl[paper]).
+
+        Use Coop.create_paper_form on a human survey to enable scan collection.
+        """
+        import warnings
+
+        from .paper import pdf_file, render_paper
+
+        data, layout = render_paper(self, title)
+        for warning in layout["warnings"]:
+            warnings.warn(warning, UserWarning, stacklevel=2)
+        return pdf_file(data, filename)
+
     def to_docx(
         self,
         filename: Optional[str] = None,

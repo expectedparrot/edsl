@@ -6187,6 +6187,68 @@ class Coop(CoopFunctionsMixin):
                 human_response_scenarios.append(scenario)
             return ScenarioList(human_response_scenarios)
 
+    def create_paper_form(
+        self,
+        human_survey_uuid: str,
+        filename: Optional[str] = None,
+        *,
+        phone_upload: bool = False,
+    ) -> dict:
+        """Register a printable form with Coop. Returns the PDF, form UUID and warnings."""
+        import base64
+        import warnings
+
+        from ..surveys.paper import pdf_file
+
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms",
+            method="POST",
+            payload={"phone_upload": phone_upload},
+            timeout=60,
+        )
+        self._resolve_server_response(response)
+        form = response.json()
+        for warning in form["warnings"]:
+            warnings.warn(warning, UserWarning, stacklevel=2)
+        form["pdf"] = pdf_file(base64.b64decode(form.pop("pdf_base64")), filename)
+        return form
+
+    def upload_paper_scan(
+        self,
+        human_survey_uuid: str,
+        form_uuid: str,
+        filename: str,
+        *,
+        upload_id: Optional[str] = None,
+    ) -> dict:
+        """Submit one PDF stack or photo. Reuse upload_id when retrying a request."""
+        from uuid import uuid4
+
+        url = f"{self.api_url}/api/v0/human-surveys/{human_survey_uuid}/paper-scans"
+        headers = {k: v for k, v in self.headers.items() if k.lower() != "content-type"}
+        with open(filename, "rb") as scan:
+            response = requests.post(
+                url,
+                headers=headers,
+                files={"file": scan},
+                timeout=120,
+                data={
+                    "form_uuid": str(form_uuid),
+                    "upload_id": upload_id or str(uuid4()),
+                },
+            )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def get_paper_batches(self, human_survey_uuid: str, form_uuid: str) -> "list[dict]":
+        """List scan batches, including page status and any outstanding review issues."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}/batches",
+            method="GET",
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
     def get_human_survey_responses(
         self,
         human_survey_uuid: str,

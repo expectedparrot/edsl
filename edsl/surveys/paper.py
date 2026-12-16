@@ -1,0 +1,284 @@
+"""Printable surveys. All coordinates in the layout are points from the top left."""
+
+import ast
+import base64
+import io
+import re
+from pathlib import Path
+
+from .base import EndOfSurvey
+
+CHOICES = {"multiple_choice", "yes_no", "linear_scale", "likert_five", "checkbox"}
+# OpenCV DICT_4X4_50, IDs 0..3. Draw as vectors without a vision dependency.
+MARKERS = (0xB532, 0x0F9A, 0x332D, 0x9946)
+CENTERS = ((32, 32), (580, 32), (580, 760), (32, 760))
+
+
+def pdf_file(data, filename):
+    from ..scenarios.file_store import FileStore
+
+    if filename is not None:
+        Path(filename).write_bytes(data)
+    return FileStore(
+        base64_string=base64.b64encode(data).decode("ascii"),
+        suffix="pdf",
+        binary=True,
+        mime_type="application/pdf",
+        display_name=Path(filename).name if filename else "survey.pdf",
+    )
+
+
+def directions(survey):
+    """Translate only comparisons we can state faithfully. Never evaluate user code."""
+    names = list(survey.question_names)
+    hints = [[] for _ in names]
+    warnings = []
+    rules = sorted(
+        survey.rule_collection.non_default_rules, key=lambda r: r.priority, reverse=True
+    )
+    for rule in rules:
+        i = rule.current_q
+        stop = rule.next_q == EndOfSurvey or rule.next_q == len(names)
+        action = (
+            "stop here and return the form"
+            if stop
+            else f"go to question {rule.next_q + 1}"
+        )
+        expr = re.sub(r"{{\s*(\w+)\.answer\s*}}", r"\1", rule.expression)
+        try:
+            node = ast.parse(expr, mode="eval").body
+            if expr == "True":
+                hint = action.capitalize() + "."
+            elif (
+                isinstance(node, ast.Compare)
+                and isinstance(node.left, ast.Name)
+                and len(node.ops) == 1
+                and isinstance(node.comparators[0], ast.Constant)
+            ):
+                op = {
+                    ast.Eq: "is",
+                    ast.NotEq: "is not",
+                    ast.Lt: "is below",
+                    ast.Gt: "is above",
+                    ast.LtE: "is at most",
+                    ast.GtE: "is at least",
+                }[type(node.ops[0])]
+                ref = names.index(node.left.id)
+                subject = (
+                    "your answer" if ref == i else f"your answer to question {ref+1}"
+                )
+                hint = f"If {subject} {op} {node.comparators[0].value}, {action}."
+            else:
+                raise ValueError
+        except (SyntaxError, KeyError, ValueError):
+            warnings.append(
+                f"Check the skip instructions for question {i+1} ({names[i]})."
+            )
+            hint = "Answer only the questions that apply to you."
+        hints[i].append((rule.before_rule, hint))
+    return hints, warnings
+
+
+def render_paper(survey, title="Survey", *, code=None, phone_upload=False):
+    """Return PDF bytes and a JSON layout. Only Coopr supplies a live form code."""
+    try:
+        from reportlab.graphics import renderPDF
+        from reportlab.graphics.barcode.qr import QrCodeWidget
+        from reportlab.graphics.shapes import Drawing
+        from reportlab.lib.utils import simpleSplit
+        from reportlab.pdfgen.canvas import Canvas
+    except ImportError as exc:
+        raise ImportError("Install edsl[paper] to print surveys.") from exc
+
+    if code and not survey.questions:
+        raise ValueError("Add a question before collecting responses.")
+    hints, warnings = directions(survey)
+    out = io.BytesIO()
+    pdf = Canvas(out, pagesize=(612, 792))
+    pdf.setTitle(title)
+    ink, accent = "#162A38", "#006B63"
+    layout = dict(version=1, markers=CENTERS, fields=[], warnings=warnings)
+    page = 0
+
+    def label(x, y, text, size=11, font="Helvetica", color=ink):
+        pdf.setFillColor(color)
+        pdf.setFont(font, size)
+        pdf.drawString(x, 792 - y, str(text))
+
+    def start_page():
+        nonlocal page
+        if page:
+            pdf.showPage()
+        page += 1
+        label(
+            57,
+            40,
+            (
+                "EXPECTED PARROT    /    PAPER SURVEY"
+                if code
+                else "EXPECTED PARROT    /    PRINT PREVIEW"
+            ),
+            9,
+            "Helvetica-Bold",
+            accent,
+        )
+        lines = split(title, "Times-Bold", 23, 402)
+        if len(lines) > 2 and page == 1:
+            warnings.append("The title was shortened to two lines.")
+        for n, line in enumerate(lines[:2]):
+            label(56, 71 + 25 * n, line, 23, "Times-Bold")
+        y = 94 + 25 * (min(len(lines), 2) - 1)
+        label(
+            57,
+            y,
+            "Fill the circles completely with a dark pen. Follow any skip instructions.",
+            10,
+        )
+        if code:
+            for value, (x, top) in zip(MARKERS, CENTERS):
+                pdf.setFillColor("#000000")
+                pdf.rect(x - 12, 780 - top, 24, 24, fill=1, stroke=0)
+                pdf.setFillColor("#ffffff")
+                for bit in range(16):
+                    if value & (1 << (15 - bit)):
+                        pdf.rect(
+                            x - 8 + 4 * (bit % 4),
+                            796 - top - 4 * (bit // 4),
+                            4,
+                            4,
+                            fill=1,
+                            stroke=0,
+                        )
+            qr = QrCodeWidget(code)
+            _, _, w, h = qr.getBounds()
+            drawing = Drawing(84, 84, transform=[84 / w, 0, 0, 84 / h, 0, 0])
+            drawing.add(qr)
+            renderPDF.draw(drawing, pdf, 472, 686)
+            label(
+                470,
+                114,
+                "Scan to upload" if phone_upload else "Form identifier",
+                9,
+                "Helvetica-Bold",
+                accent,
+            )
+        label(
+            57,
+            763,
+            (
+                "Please return your completed form."
+                if code
+                else "Preview only • Scan collection is off."
+            ),
+            9,
+        )
+        label(512, 763, f"Page {page}", 9)
+        return max(133, y + 24)
+
+    def split(text, font, size, width):
+        # simpleSplit wraps at spaces only. Split oversized tokens such as URLs too.
+        tokens = []
+        for word in text.split(" "):
+            while pdf.stringWidth(word, font, size) > width:
+                end = max(1, int(len(word) * width / pdf.stringWidth(word, font, size)))
+                while end > 1 and pdf.stringWidth(word[:end], font, size) > width:
+                    end -= 1
+                tokens.append(word[:end])
+                word = word[end:]
+            tokens.append(word)
+        return simpleSplit(" ".join(tokens), font, size, width)
+
+    y = start_page()
+    previous_instructions = set()
+    for i, q in enumerate(survey.questions):
+        name, kind = q.question_name, q.question_type
+        options = getattr(q, "question_options", None)
+        choices = kind in CHOICES and isinstance(options, (list, tuple))
+        if choices and kind != "linear_scale":
+            options = [str(option) for option in options]
+        if choices and (not options or any(not str(o).strip() for o in options)):
+            raise ValueError(f"Use non-empty option labels for {name}.")
+        if not choices and kind != "free_text":
+            if code:
+                raise ValueError(f"{name} ({kind}) supports preview only.")
+            warnings.append(f"{name} ({kind}) uses a write-in area in this preview.")
+        rows = []
+
+        def add(text, style, width=460, font="Helvetica", size=11):
+            for line in split(str(text), font, size, width):
+                rows.append((style, line))
+
+        instructions = survey._relevant_instructions(q)
+        for instruction in instructions:
+            if instruction.name not in previous_instructions:
+                add(instruction.text, "hint")
+        previous_instructions = {instruction.name for instruction in instructions}
+        add(q.question_text, "prompt", 460, "Helvetica-Bold", 12)
+        if not choices and kind != "free_text":
+            add(f"Preview only ({kind})", "hint")
+        for before, hint in hints[i]:
+            if before:
+                add(hint, "hint")
+        if choices:
+            if kind == "checkbox":
+                lo, hi = getattr(q, "min_selections", None), getattr(
+                    q, "max_selections", None
+                )
+                add(
+                    (
+                        f"Select {lo or 0} to {hi or len(options)}."
+                        if lo or hi
+                        else "Select all that apply."
+                    ),
+                    "hint",
+                )
+            labels = getattr(q, "option_labels", {}) or {}
+            for j, option in enumerate(options):
+                description = labels.get(option, labels.get(str(option), ""))
+                lines = split(f"{option}  {description}".strip(), "Helvetica", 11, 429)
+                rows.extend(
+                    (j if k == 0 else "continuation", line)
+                    for k, line in enumerate(lines)
+                )
+        else:
+            rows.extend([("write", "")] * 3)
+        for before, hint in hints[i]:
+            if not before:
+                add(hint, "hint")
+        if y + len(rows) * 21 + 26 > 735 and y > 145:
+            y = start_page()
+        field = dict(
+            name=name, kind=kind, options=list(options) if choices else None, bubbles=[]
+        )
+        layout["fields"].append(field)
+        pdf.setStrokeColor("#BCD2CE")
+        pdf.line(56, 792 - y, 556, 792 - y)
+        y += 22
+        label(57, y, f"{i+1:02}", 11, "Helvetica-Bold", accent)
+        for style, line in rows:
+            if y > 735:
+                y = start_page() + 16
+                label(57, y, f"{i+1:02}", 11, "Helvetica-Bold", accent)
+            if isinstance(style, int):
+                field["bubbles"].append((99, y - 4))
+                pdf.setStrokeColor(ink)
+                pdf.circle(99, 796 - y, 6, fill=0)
+                label(115, y, line)
+            elif style == "write":
+                field.setdefault("box", [88, y - 14, 553, y + 5])[3] = y + 5
+                pdf.setStrokeColor("#ADBEBE")
+                pdf.line(88, 790 - y, 553, 790 - y)
+            elif style == "hint":
+                label(88, y, line, 10, "Helvetica-Bold", accent)
+            elif style == "prompt":
+                label(88, y, line, 12, "Helvetica-Bold")
+            else:
+                label(115, y, line)
+            y += 21
+        y += 5
+    if code and page != 1:
+        raise ValueError(
+            "Scan collection requires a single page. Shorten the survey or export a preview."
+        )
+    pdf.save()
+    return out.getvalue(), layout
