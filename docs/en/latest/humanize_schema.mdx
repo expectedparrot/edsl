@@ -118,6 +118,7 @@ ep humanize schema create --survey survey.ep --base-schema pilot.json.gz \
 
 
       Each entry names a rendered page with `page.question` under question presentation or `page.group` under group presentation. Give the timer a unique identifier in `key`.
+      Use `when_served` to measure a group visit only when Coopr serves a particular question on that page. For example, `{"key": "instructions", "page": {"group": "task"}, "when_served": "hint", "show_timer": true}` shows an elapsed clock only on routes that include `hint` when the page opens. An unanswered hint still counts. A visit without it leaves this timer's measurements empty. A second, unconditional timer can measure every visit to the group. Compatible timers share the same start time. Choose a foreground item whose inclusion is decided before the page opens. Omit `slot_question` and `page_submit_field`.
       To move a passive measurement with a fixed-page permutation, set `slot_question` to a member of that pool and `page.group` to its original group. Coopr follows the slot using the saved order. Only a page actually served can record a visit. Keep all possible destination pages free of other timers and question time limits. Omit clocks, deadlines, early stops and `page_submit_field`. Run `ep skills show edsl-surveys --reference references/shuffled-timer-slots.md` to rehearse a two-page example.
 
       By default Coopr records `first_click`, `last_click`, `page_submit` (seconds since the page opened), and `click_count`. Select a subset with `metrics`.

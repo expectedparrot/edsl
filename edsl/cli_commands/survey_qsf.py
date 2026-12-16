@@ -187,6 +187,8 @@ def import_qsf_command(
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
     Inspect data.shuffled_write_ins for text box labels on shuffled questions.
     For deleted empty Hot Spots and group rankings, inspect data.interaction_restoration.
+    Check data.conditional_page_timers for clocks that run only when a
+    specific group member is served. Rehearse both paths through the page.
     Review data.archived_timer_inputs before reusing an unused timed page.
     Check data.timer_visibility_defaults and data.archived_timer_visibility_defaults
     for inferred hidden clocks. Supply clock_direction for data.archived_timer_clocks.
@@ -740,6 +742,12 @@ def import_qsf_command(
             clocks = {qid: t["clock_input"] for qid, t in templates.items() if "clock_input" in t}
             if clocks:
                 summary["archived_timer_clocks"] = clocks
+        conditional = {
+            row["timer"]["key"]: row["timer"]["when_served"]
+            for row in records if row.get("timer", {}).get("when_served")
+        }
+        if conditional:
+            summary[prefix + "conditional_page_timers"] = conditional
         defaults = {row["qid"]: row["visibility_default"] for row in records if "visibility_default" in row}
         if defaults:
             summary[prefix + "timer_visibility_defaults"] = defaults

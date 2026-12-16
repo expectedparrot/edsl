@@ -28,6 +28,8 @@ For [uneven slider answers](references/slider-ticks.md), pair numerical `allowed
 
 For an [unanswered slider](references/slider-starts.md), use `initial_position` to move the thumb or `keyboard_start="midpoint"` to leave the thumb at the minimum and start keyboard input at the midpoint. Use `default_value` only when the brief calls for a preselected answer.
 
+To measure a group visit only on a route that shows a hint, set `when_served="hint"` on the group timer. Use a skip rule based on an earlier page. Check the routes with and without the hint, including a blank answer. The question must be present when Coopr serves the page. A follow-up revealed by typing on that page cannot control a timer.
+
 For a passive timer assigned to a random page slot, run `ep skills show edsl-surveys --reference references/shuffled-timer-slots.md`. Pair `slot_question` with its original group. Test each possible destination.
 
 To show several numerical inputs together with a running total, use group presentation with `format.type="numeric_row"`. Run `ep skills show edsl-surveys --reference references/numeric-rows.md` to shuffle the rows within a moving page. Check units and named answers in both row orders. The total is informational.

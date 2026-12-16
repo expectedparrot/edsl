@@ -2970,3 +2970,38 @@ def test_retry_coverage_keeps_pairs_of_misses_together():
     assert _page_matches_any_member(guard, [retry, misses(("QID3", "QID4"))])
     assert not _page_matches_any_member(guard, [retry, misses(("QID3",)), misses(("QID4",))])
     assert not _page_matches_any_member(guard, [retry, misses(("QID3", "QID2"))])
+
+
+@pytest.mark.parametrize("matched", [True, False])
+def test_shared_timer_follows_member_on_partly_conditional_page(matched):
+    from edsl.coop.coop_humanize_schema import (
+        HumanizeSchemaValidationError, validate_humanize_schema,
+    )
+
+    data, block, timer, feedback = conditional_source()
+    block["BlockElements"].pop(-2)
+    other = deepcopy(timer)
+    other.update(QuestionID="QID5", DataExportTag="Whole")
+    del other["DisplayLogic"]
+    data["SurveyElements"].append(dict(Element="SQ", PrimaryAttribute="QID5", Payload=other))
+    block["BlockElements"].append(dict(Type="Question", QuestionID="QID5"))
+    if not matched:
+        del feedback["DisplayLogic"]
+    report = import_qsf(data)
+    if not matched:
+        assert all("reason" in row for row in report.page_timers)
+        return
+    survey = Survey.from_dict(report.survey.to_dict())
+    schema = report.humanize_schema
+    conditional, whole = schema["survey"]["page_timers"]
+    assert conditional["when_served"] == "feedback"
+    assert "when_served" not in whole
+    assert conditional["page"] == whole["page"]
+    validate_humanize_schema(survey, schema)
+    for answer, expected in [("Oui", True), ("Non", False)]:
+        page = survey.next_group(survey.next_group()["group_name"], {"consent": answer})
+        assert (conditional["when_served"] in page["question_names"]) == expected
+        assert "closing" in page["question_names"]
+    conditional["when_served"] = "consent"
+    with pytest.raises(HumanizeSchemaValidationError):
+        validate_humanize_schema(survey, schema)

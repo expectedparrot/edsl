@@ -351,6 +351,13 @@ requires a full shuffle with known entry conditions, static choices,
 unique placements and no jumps. Partial draws, incomplete reciprocal
 sets, disjunctions and unbound orders stay under review.
 
+When several timers share a fixed page, a conditional timer can follow a
+foreground question with the same display condition. The importer sets
+`when_served` to its EDSL name. Inspect `data.conditional_page_timers`
+in the CLI report. Exercise both paths and check the exported measurements.
+A hidden timer contributes no visit. Compatible timers on a served page
+measure the same interval, even if only one shows a clock.
+
 For a passive Timing item within a full multi-page permutation, a skipped
 message occupies its slot. `timer.slot_question` names that marker and
 `timer.page.group` identifies its original group. Coopr derives the

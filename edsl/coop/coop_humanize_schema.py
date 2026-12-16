@@ -451,6 +451,7 @@ class PageTimer(TimingModel):
     key: TimerKey
     page: QuestionPage | GroupPage
     slot_question: TimingName | None = None
+    when_served: TimingName | None = None
     metrics: list[TimingMetric] = Field(
         default_factory=lambda: list(PAGE_TIMING_METRICS)
     )
@@ -464,6 +465,10 @@ class PageTimer(TimingModel):
 
     @model_validator(mode="after")
     def valid_controls(self):
+        if self.when_served and (
+            not isinstance(self.page, GroupPage) or self.slot_question or self.page_submit_field
+        ):
+            raise ValueError("A conditional timer requires a fixed group and no submit field.")
         if self.slot_question and (
             not isinstance(self.page, GroupPage) or self.page_submit_field
             or self.min_seconds or self.auto_advance_seconds
@@ -2375,6 +2380,16 @@ def _validate_page_timers(survey: Survey, schema: HumanizeSchema) -> None:
                     f"Timer {timer.key!r} requires a rendered question page named {timer.page.question!r}."
                 )
             members = [item]
+        if timer.when_served and (
+            timer.when_served in settings.in_page_conditions
+            or not any(
+                q.question_name == timer.when_served and not _is_background_question(q)
+                for q in members
+            )
+        ):
+            raise HumanizeSchemaValidationError(
+                f"Timer {timer.key!r} requires a foreground member determined at page load."
+            )
         if all(_is_background_question(q) for q in members):
             raise HumanizeSchemaValidationError(
                 f"Timer {timer.key!r} requires a page shown to a respondent."

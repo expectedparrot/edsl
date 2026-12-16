@@ -777,6 +777,7 @@ def check_page_visibility(
     choice_covers_page=False,
     *,
     allow_empty_route=False,
+    matched_member=False,
 ):
     """Validate capture placement and return whether the group may be skipped."""
     guard = timer.get("DisplayLogic") or None
@@ -814,7 +815,7 @@ def check_page_visibility(
                 # when it serves the group. Neither creates a visit.
                 return True
             raise ValueError("Unconditional timer has no always-visible page member")
-    elif (
+    elif not matched_member and (
         any(_page_predicate(condition) != _page_predicate(guard) for condition in member_guards)
         and not _page_matches_any_member(guard, member_guards)
     ):
@@ -984,16 +985,32 @@ def bind_timers(
                 )
                 if standalone:
                     names = (standalone,)
-            # Validate the whole set before binding any source. A shared
-            # measurement cannot represent independently conditional timers.
+            # A conditional source can share a visit if the page has a
+            # foreground member with exactly the same server-side predicate.
+            witnesses = {}
             shared_error = None
             if len(timed) > 1:
                 try:
                     candidates = []
                     for source in timed:
                         raw = raw_questions[source.question_id]
-                        if raw.get("DisplayLogic"):
-                            raise ValueError("conditional timer")
+                        if guard := raw.get("DisplayLogic"):
+                            if not source_order or pages:
+                                raise ValueError("conditional timer on a reordered page")
+                            witness = next((
+                                items[0].question_name
+                                for member in members
+                                if (items := rows.get(member.question_id, (None, []))[1])
+                                and len(items) == 1 and not _is_background_question(items[0])
+                                and items[0].question_name not in in_page_conditions
+                                and not raw_questions[member.question_id].get("InPageDisplayLogic")
+                                and not raw_questions[member.question_id].get("SkipLogic")
+                                and _page_predicate(raw_questions[member.question_id].get("DisplayLogic"))
+                                == _page_predicate(guard)
+                            ), None)
+                            if not witness:
+                                raise ValueError("conditional timer has no matching member")
+                            witnesses[source.question_id] = witness
                         config = controls(raw, source)
                         candidates.append(PageTimer(**config, page={"group": "shared"}))
                     validate_page_bindings(candidates)
@@ -1042,6 +1059,8 @@ def bind_timers(
                     # the clock starts. Only the remaining items establish whether
                     # the page is shown. Keep every item in the group binding.
                     anchors = page_anchors(members, rows, in_page_conditions)
+                    if qid in witnesses:
+                        timer["when_served"] = witnesses[qid]
                     may_skip = not standalone and check_page_visibility(
                         raw,
                         anchors,
@@ -1050,6 +1069,7 @@ def bind_timers(
                         field_domains,
                         choice_covers_page,
                         allow_empty_route=True,
+                        matched_member=qid in witnesses,
                     )
                     if names not in groups:
                         raise ValueError("Native group does not match the source page")
