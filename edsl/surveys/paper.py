@@ -9,6 +9,8 @@ import secrets
 from pathlib import Path
 
 from .base import EndOfSurvey
+from .paper_draw import draw_fields
+from .paper_fields import EXTENDED, supports
 
 CHOICES = {"multiple_choice", "yes_no", "linear_scale", "likert_five", "checkbox"}
 # OpenCV DICT_4X4_50, IDs 0..3. Draw as vectors without a vision dependency.
@@ -41,9 +43,13 @@ def paper_split(survey, schema):
     for q in survey.questions:
         name = q.question_name
         mode = modes.get(name, "auto")
-        printable = q.question_type == "free_text" or (
-            q.question_type in CHOICES
-            and isinstance(getattr(q, "question_options", None), (list, tuple))
+        printable = (
+            supports(q)
+            or q.question_type == "free_text"
+            or (
+                q.question_type in CHOICES
+                and isinstance(getattr(q, "question_options", None), (list, tuple))
+            )
         )
         if mode == "paper" and (not printable or online):
             raise ValueError(
@@ -198,7 +204,7 @@ def render_paper(
     elif phone_upload is not None and phone_upload != (mode != "proctor"):
         raise ValueError("phone_upload conflicts with collection_mode")
     if not code and settings.get("transcribe_handwriting"):
-        transcription_notice = "An AI may transcribe handwritten answers. The organizer checks drafts before accepting them."
+        transcription_notice = "AI may read handwriting and proofreading marks. The organizer checks all drafts."
     online = paper_split(survey, schema)
     if online and len(online) == len(survey.questions):
         if code:
@@ -390,13 +396,17 @@ def _render(
             name, kind = q.question_name, q.question_type
             if name in online:
                 break
+            extended = kind in EXTENDED and supports(q)
+            setting = ((schema.get("questions") or {}).get(name) or {}).get(
+                "paper"
+            ) or {}
             options = getattr(q, "question_options", None)
             choices = kind in CHOICES and isinstance(options, (list, tuple))
             if choices and kind != "linear_scale":
                 options = [str(option) for option in options]
             if choices and (not options or any(not str(o).strip() for o in options)):
                 raise ValueError(f"Use non-empty option labels for {name}.")
-            if not choices and kind != "free_text":
+            if not extended and not choices and kind != "free_text":
                 if code:
                     raise ValueError(f"{name} ({kind}) supports preview only.")
                 warnings.append(
@@ -414,7 +424,7 @@ def _render(
                     add(instruction.text, "hint")
             previous_instructions = {instruction.name for instruction in instructions}
             add(q.question_text, "prompt", 460, "Helvetica-Bold", 12)
-            if not choices and kind != "free_text":
+            if not extended and not choices and kind != "free_text":
                 add(f"Preview only ({kind})", "hint")
             for before, hint in hints[i]:
                 if before:
@@ -442,15 +452,31 @@ def _render(
                         (j if k == 0 else "continuation", line)
                         for k, line in enumerate(lines)
                     )
-            else:
-                setting = (schema.get("questions") or {}).get(name) or {}
-                lines = (setting.get("paper") or {}).get("writing_lines", 3)
+            elif not extended:
+                lines = setting.get("writing_lines", 3)
                 rows.extend([("write", "")] * lines)
+            extra = 0
+            if extended:
+                drawing = dict(
+                    left=88,
+                    right=553,
+                    height=792,
+                    scale=scale,
+                    fillable=fillable,
+                    accent=accent,
+                )
+                extra, _ = draw_fields(pdf, q, setting, 0, measure=True, **drawing)
+                rows.append(("extended", None))
             for before, hint in hints[i]:
                 if not before:
                     add(hint, "hint")
-            if y + len(rows) * 21 + 26 > 735 and fields:
+            required = (len(rows) - int(extended)) * 21 + extra + 26
+            if y + required > 735 and fields:
                 y = start_page()
+            if extended and y + required > 735:
+                raise ValueError(
+                    f"Question {name} must fit on one page. Shorten it before printing."
+                )
             field = dict(
                 name=name,
                 page=page,
@@ -471,6 +497,12 @@ def _render(
                         )
                     y = start_page() + 16
                     label(57, y, f"{i+1:02}", 11, "Helvetica-Bold", accent)
+                if style == "extended":
+                    y, field["parts"] = draw_fields(pdf, q, setting, y - 9, **drawing)
+                    if kind == "top_k":
+                        field["count"] = q.min_selections
+                    y += 9
+                    continue
                 if isinstance(style, int):
                     field["bubbles"].append((99, y - 4))
                     pdf.setStrokeColor(ink)

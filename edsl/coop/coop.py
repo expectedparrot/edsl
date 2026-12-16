@@ -6205,8 +6205,8 @@ class Coop(CoopFunctionsMixin):
         disables participant uploads. Organizer scans are always available.
         Pass packets=N for N unique sets. By default one-page sheets can be
         photocopied and longer forms generate a single unique set. Opting into
-        transcription prints a disclosure. Only request_paper_draft sends an
-        answer crop for transcription and spends the survey owner's credits.
+        transcription prints a disclosure. An explicit upload or draft request
+        can then use the survey owner's EP credits for transcription.
         """
         import base64
         import warnings
@@ -6248,8 +6248,13 @@ class Coop(CoopFunctionsMixin):
         filename: str,
         *,
         upload_id: Optional[str] = None,
+        transcribe: bool = False,
     ) -> dict:
-        """Submit one PDF stack or photo. Reuse upload_id when retrying a request."""
+        """Submit a stack or photo. Reuse upload_id when retrying the same request.
+
+        Set transcribe=True to spend the owner's EP credits on pending drafts
+        for a form printed with disclosure. All drafts require human review.
+        """
         from uuid import uuid4
 
         url = f"{self.api_url}/api/v0/human-surveys/{human_survey_uuid}/paper-scans"
@@ -6263,6 +6268,7 @@ class Coop(CoopFunctionsMixin):
                 data={
                     "form_uuid": str(form_uuid),
                     "upload_id": upload_id or str(uuid4()),
+                    **({"transcribe": "true"} if transcribe else {}),
                 },
             )
         self._resolve_server_response(response)
@@ -6287,6 +6293,20 @@ class Coop(CoopFunctionsMixin):
         )
         self._resolve_server_response(response)
         return response.content
+
+    def request_paper_batch_drafts(
+        self, human_survey_uuid: str, form_uuid: str, batch_uuid: str
+    ) -> dict:
+        """Queue remaining drafts using the owner's credits. Check get_paper_batches."""
+        response = self._send_server_request(
+            uri=(
+                f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/"
+                f"{form_uuid}/batches/{batch_uuid}/transcribe"
+            ),
+            method="POST",
+        )
+        self._resolve_server_response(response)
+        return response.json()
 
     def request_paper_draft(
         self, human_survey_uuid, form_uuid, batch_uuid, index, *, question_name: str

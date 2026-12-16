@@ -66,7 +66,51 @@ results = coop.get_human_survey_responses(uid)
 results.select("agent.collection_interface", "answer.rating", "answer.discussion")
 ```
 
-Live forms support anonymous surveys with fixed options, multiple choice, yes/no, Likert, linear scales, checkboxes and free text. Review warnings before printing. Preserve the four corner marks. Upload a JPEG, PNG, WebP or PDF with one complete sheet per page, up to 50 pages and 32 MB per file. The phone link accepts one image up to 10 MB.
+Live forms require an anonymous survey with fixed wording and option order. The extended fields below require matching EDSL and Coopr versions. Review warnings before printing. Preserve the four corner marks. Upload a JPEG, PNG, WebP or PDF with one complete sheet per page, up to 50 pages and 32 MB per file. The phone link accepts one image up to 10 MB.
+
+## Which questions can go on paper?
+
+Run `python examples/paper_question_gallery.py` from the repository root for a local PDF showing all 30 supported types. The gallery also shows both ways to collect a number.
+
+For a print-and-scan exercise, run `python examples/paper_library_test.py paper-library-test` and print `library-test.pdf`. The script saves the blank survey package and matching layout in the same directory. The form is for offline testing and has no registered upload link.
+
+| Questions | What to print and review |
+| --- | --- |
+| `multiple_choice`, `yes_no`, `likert_five`, `linear_scale`, `dropdown` | Mark one answer. A dropdown expands into a list of up to 20 options. |
+| `checkbox`, `top_k` | Mark several answers. Top K requires exactly K distinct choices. |
+| `matrix`, `checkbox_matrix`, `matrix_with_text` | Mark one or several choices per fixed row. Only the designated text rows have comment lines. |
+| `rank` | Mark each rank once, starting at 1. Leave unranked options blank. Per-choice extra fields need the browser. |
+| `multiple_choice_with_other`, `checkbox_with_other` | Mark the custom choice and write its value. Separate several custom answers with commas. |
+| `free_text`, `markdown`, `list` | Write text, literal Markdown or one item per numbered line. An unbounded list has five lines or its minimum count if higher. |
+| `edit` | Mark the printed passage and use the lines below it for longer revisions. |
+| `numerical`, `numerical_range` | Write a number or both endpoints. For a nonnegative integer you can use the digit grid below. |
+| `date`, `date_time`, `email`, `url` | Use the printed format. For a date and time, supply the local time and UTC offset separately. |
+| `budget`, `distribution`, `demand` | Complete every row, including zeroes. Enter distributions as percentages totaling 100. Results store probabilities totaling 1. |
+| `dict`, `extract`, `pydantic` | Use a flat record of strings, numbers, booleans or simple lists. Nested objects and unsupported schemas need another collection method. |
+| `survey_message` | Read the message and continue. A reached message records `continued` without a mark. |
+
+A grid supports up to 12 columns, a list up to 20 lines and a distribution up to 20 outcomes. Each question must also fit the chosen page. Use Letter or A4 for long prompts or wide grids. Resolve dynamic content before printing. Inspect the proof and check which questions move online. A paper layout does not add a web widget for types that lack one.
+
+### Proofreading a passage
+
+Print `QuestionEdit.text_to_edit` with space above each line. Use a caret for an insertion, strike through a deletion, write replacement text above the line, mark a transposition with “tr” and write “STET” to cancel a correction. Write “OK” for an unchanged passage. The reviewer reads the whole scan and can start with the original text. Save the full revision in the answer, including unchanged words. Proofreading marks require human review, even when handwriting drafts are enabled.
+
+### Reading numbers from bubbles
+
+Set `questions.books.paper.digits` to a width from 1 to 12 for a numerical question named `books`. For example, with three digits, mark 0, 0 and 7 for seven. Use ordinary writing lines for negative numbers or decimals. The question's bounds still apply.
+
+```python
+from edsl import QuestionNumerical, Survey
+
+books = QuestionNumerical(question_name="books", question_text="How many books?",
+                          min_value=0, max_value=999)
+settings = {"questions": {"books": {"paper": {"digits": 3}}}}
+Survey([books]).to_pdf("books.pdf", humanize_schema=settings)
+```
+
+### Reviewing combined answers
+
+The marked-copy filler takes the original question name and a logical answer. For example, supply a ranked list, a matrix object keyed by row, an allocation list in printed order, or a dictionary of probabilities. Review works one physical field at a time. For a multi-part question named `cost`, the form lists `cost.1`, `cost.2` and so on in printed order. Keep those exact keys when resolving a batch. Corrections are combined and validated against the original survey before routing. Results retain the original question name.
 
 ## Multi-page packets and handwriting
 
@@ -81,7 +125,18 @@ Print the PDF once. Give one numbered set to each participant. Sheets can arrive
 
 With the default `packets=0`, a single-page form is reusable and a longer form gets one unique set. Generate a new run for additional sets. Keep sheets from different runs in separate upload batches.
 
-Handwriting drafts are optional. Enable `transcribe_handwriting` before printing to tell respondents that an AI may transcribe handwritten answers. Registration and uploads never request drafts. In **Responses → Review now**, check the marked area and select **Request AI draft** for one answer. The survey owner pays EP credits for that draft. Manual review is always available.
+### Automatic handwriting and proofreading drafts
+
+Enable `transcribe_handwriting=True` or `--transcribe-handwriting` before printing to disclose AI processing. Registration, phone uploads and default organizer uploads spend no transcription credits. In **Upload scans**, the owner can request drafts for the whole batch. Each successful draft costs EP credits. For proofreading, the model receives the printed source and the passage with the respondent’s marks. Other questions send only the relevant answer crop.
+
+```bash
+ep humanize paper upload SURVEY_UUID scans.pdf --form FORM_UUID --transcribe
+ep humanize paper status SURVEY_UUID --form FORM_UUID
+```
+
+For a previously uploaded batch, or to retry remaining fields, use `ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --batch BATCH_UUID --all`. In Python use `coop.upload_paper_scan(uid, form_uuid, "scans.pdf", transcribe=True)` or `coop.request_paper_batch_drafts(uid, form_uuid, batch_uuid)`. Saved drafts are skipped. For packets arriving across uploads, request drafts on the batch that completes the packet.
+
+Wait until `queued` is false and check `draft_error`. In **Responses → Review now**, compare drafts with the scans, correct any errors and accept or discard each response. A draft never counts as an accepted response. You can also request one draft at a time or enter answers manually.
 
 For an authenticated agent, choose a pending review and a question from its `handwriting_fields`. Use the batch UUID and zero-based index from that review.
 

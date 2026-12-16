@@ -6,11 +6,17 @@ import json
 from copy import copy
 from pathlib import Path
 
+from .paper_fields import split_answer
+
 
 def _mark(canvas, field, answer, height):
     from reportlab.lib.utils import simpleSplit
 
     if answer is None:
+        return
+    if "parts" in field:
+        for part, value in zip(field["parts"], split_answer(field, answer)):
+            _mark(canvas, part, value, height)
         return
     name = field["name"]
     canvas.setFillColor("#123968")

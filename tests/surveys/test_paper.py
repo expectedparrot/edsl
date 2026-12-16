@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from edsl import Coop, QuestionFreeText, QuestionNumerical, QuestionYesNo, Survey
+from edsl import Coop, QuestionFreeText, QuestionInterview, QuestionYesNo, Survey
 from edsl.surveys.paper import directions, render_paper
 
 pytest.importorskip("reportlab")
@@ -50,7 +50,7 @@ def test_skip_stop_and_fallback():
 
 
 def test_preview_only_and_page_limit():
-    study = Survey([QuestionNumerical.example()])
+    study = Survey([QuestionInterview.example()])
     with pytest.warns(UserWarning, match="write-in"):
         study.to_pdf()
     with pytest.raises(ValueError, match="preview only"):
@@ -105,13 +105,22 @@ def test_coop_paper_methods(monkeypatch, tmp_path):
     def post(url, files, data, **kwargs):
         assert url.endswith("/human-surveys/survey/paper-scans")
         assert files["file"].read() == pdf
-        assert data == dict(upload_id="retry", form_uuid="form")
+        assert data == expected_data
         return Mock(json=lambda: {"queued": True})
 
+    expected_data = dict(upload_id="retry", form_uuid="form")
     monkeypatch.setattr("requests.post", post)
     assert client.upload_paper_scan("survey", "form", target, upload_id="retry")[
         "queued"
     ]
+    expected_data["transcribe"] = "true"
+    assert client.upload_paper_scan(
+        "survey", "form", target, upload_id="retry", transcribe=True
+    )["queued"]
+    response.json.return_value = {"queued": True}
+    assert client.request_paper_batch_drafts("survey", "form", "batch")["queued"]
+    assert send.call_args.kwargs["method"] == "POST"
+    assert send.call_args.kwargs["uri"].endswith("/paper-forms/form/batches/batch/transcribe")
     response.json.return_value = [{"queued": False}]
     assert client.get_paper_batches("survey", "form") == [{"queued": False}]
     assert send.call_args.kwargs["uri"].endswith("/paper-forms/form/batches")

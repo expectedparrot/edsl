@@ -158,6 +158,10 @@ def test_registered_commands(tmp_path, monkeypatch):
     assert paper("create", "--packets", 3, "-o", pdf)["uuid"] == form
     assert paper("list")["forms"] == [{"uuid": form}]
     assert paper("upload", pdf)["batch"]["uuid"] == batch
+    assert client.upload_paper_scan.call_args.kwargs["transcribe"] is False
+    paper("upload", pdf, "--transcribe", fail=True)
+    paper("upload", pdf, "--form", form, "--transcribe")
+    assert client.upload_paper_scan.call_args.kwargs["transcribe"] is True
     assert paper("status")["batches"][0]["pages"] == [{"status": "review"}]
     assert paper("review")["pending"][0]["answers"] == {"stay": "Yes"}
     selection = ("--batch", batch, "--index", 0)
@@ -167,6 +171,12 @@ def test_registered_commands(tmp_path, monkeypatch):
               "--index", "0", "--question", "why"]
     )
     assert missing.exit_code != 0 and "--form" in missing.output
+    for args in [(), ("--index", 0), ("--question", "why"), ("--all", "--index", 0), ("--all", "--question", "why")]:
+        paper("transcribe", "--form", form, "--batch", batch, *args, fail=True)
+    client.request_paper_batch_drafts.assert_not_called()
+    client.request_paper_batch_drafts.return_value = {"uuid": batch, "queued": True}
+    assert paper("transcribe", "--form", form, "--batch", batch, "--all")["queued"]
+    client.request_paper_batch_drafts.assert_called_once_with(survey, form, batch)
     client.request_paper_draft.assert_not_called()
     assert paper("transcribe", *selection, "--form", form, "--question", "why")["draft"] == "Nice"
     client.request_paper_draft.assert_called_once_with(survey, form, batch, 0, question_name="why")
@@ -184,7 +194,7 @@ def test_registered_commands(tmp_path, monkeypatch):
     assert client.resolve_paper_review.call_count == 1
     client.list_paper_forms.return_value = [{}, {}]
     paper("upload", pdf, fail=True)
-    assert client.upload_paper_scan.call_count == 1
+    assert client.upload_paper_scan.call_count == 2
 
 
 def test_card_cli(tmp_path):

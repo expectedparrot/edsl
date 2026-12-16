@@ -11,6 +11,8 @@ from .paper import (
     draw_qr,
     save_layout,
 )
+from .paper_draw import draw_fields
+from .paper_fields import EXTENDED, supports
 
 INK = "#1C3146"
 ACCENT = "#006D70"
@@ -205,9 +207,10 @@ def render_card(
             name, kind = q.question_name, q.question_type
             if name in online:
                 break
+            extended = kind in EXTENDED and supports(q)
             options = getattr(q, "question_options", None)
             if kind not in CHOICES or not isinstance(options, (tuple, list)):
-                if kind != "free_text":
+                if kind != "free_text" and not extended:
                     raise ValueError(
                         f"{name} needs the online survey. Start with a printable question."
                     )
@@ -278,6 +281,26 @@ def render_card(
                 for j, x in enumerate(xs):
                     bubble(field, j, x, y + 11.5)
                 y += 23
+            elif extended:
+                last_scale = None
+                y = lines(y + 14, prompt, font="Helvetica-Bold", color=INK) - 6
+                setting = ((schema.get("questions") or {}).get(name) or {}).get(
+                    "paper"
+                ) or {}
+                y, field["parts"] = draw_fields(
+                    pdf,
+                    q,
+                    setting,
+                    y,
+                    left=LEFT,
+                    right=right,
+                    height=HEIGHT,
+                    scale=scale,
+                    fillable=fillable,
+                    accent=accent,
+                )
+                if kind == "top_k":
+                    field["count"] = q.min_selections
             elif not options:
                 if last_scale:
                     rule(y + 3)

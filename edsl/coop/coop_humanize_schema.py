@@ -420,6 +420,11 @@ class PaperSurveySettings(HumanizeSchemaBase):
         return self
 
 
+class PaperNumberSettings(HumanizeSchemaBase):
+    """Optional fixed-width, unsigned integer grid in place of a write-in."""
+    digits: int = Field(ge=1, le=12, strict=True)
+
+
 class PaperWritingSettings(HumanizeSchemaBase):
     writing_lines: int = Field(default=3, ge=1, le=20, strict=True)
 
@@ -616,6 +621,7 @@ class DateTimeHumanizeSchema(QuestionHumanizeSchemaBase):
 class EditHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the edit question type."""
 
+    paper: Optional[PaperWritingSettings] = None
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
@@ -1348,6 +1354,7 @@ NumericalFormatSchema = Union[
 class NumericalHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the numerical question type."""
 
+    paper: Optional[PaperNumberSettings] = None
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: NumericalFormatSchema = Field(default_factory=NumericalFormatInputSchema)

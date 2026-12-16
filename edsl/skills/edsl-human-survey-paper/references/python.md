@@ -51,6 +51,7 @@ Check the batch with the matching `batch["uuid"]` again after processing. Use `c
 | --- | --- |
 | `coop.get_paper_preview(uid, fid, batch_uuid, index, sheet=1)` | JPEG bytes of the selected review sheet |
 | `coop.resolve_paper_review(uid, fid, batch_uuid, index, answers=verified)` | Resolution status for a complete, checked answer dictionary |
+| `coop.request_paper_batch_drafts(uid, form, batch)` | Queue remaining paid drafts for human review. Use `transcribe=True` on `upload_paper_scan` to request them at upload. Both require prior disclosure and explicit owner authorization. |
 | `coop.request_paper_draft(uid, form, batch, index, question_name="discussion")` | Explicitly request one AI draft using the owner's EP credits. Check it against the scan before resolving. |
 | `coop.get_human_survey_responses(uid)` | Completed responses, including accepted paper results |
 

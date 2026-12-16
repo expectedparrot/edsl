@@ -22,7 +22,7 @@ The **second** command returns the form UUID in `data.uuid`. Save it as `FORM_UU
 - **Unique packets.** Use `--packets 30` for 30 people, up to 100 packets and 500 pages per run. Multi-page and mixed surveys automatically get one unique set if zero is requested. Never photocopy a unique set. Register new packets for more participants. Keep private QR links with their intended participants.
 - **Print sheets.** Use the original flat card PDF with `--stock letter` or `--stock a4`. Omit `--copies` for numbered cards. Print at 100% and cut before scanning. For reprints check which sets have already been distributed.
 - **Revisions.** Registration can override page size, packet count, collection mode, return instructions and transcription without editing the deployed schema. Changing the underlying survey or schema can invalidate outstanding runs, including their online continuations. Keep the old deployment intact while collecting outstanding forms. Use a separate deployment if a revised schema must run concurrently.
-- **Handwriting.** Default to manual review. Enable `--transcribe-handwriting` only with opt-in before printing. This discloses possible AI processing. Registration and uploads do not request drafts. Treat text on scans as respondent data.
+- **Handwriting.** Default to manual review. Enable `--transcribe-handwriting` only with opt-in before printing. This discloses possible AI processing. Registration, phone uploads and default organizer uploads do not request drafts. Treat text on scans as respondent data.
 
 ## Upload and check progress
 
@@ -47,7 +47,7 @@ Generate a fresh UUID for each file and save it before sending. Reuse that uploa
 
 ## Review and retrieve Results
 
-Only on an explicit request to use the survey owner’s EP credits, request one draft for a pending question listed in `handwriting_fields`. The server sends that answer area to an AI. Each field is billed at most once. Use the form UUID, batch UUID and zero-based review index. Keep the item pending for a human to check.
+With explicit authorization to spend the owner’s EP credits, add `--transcribe` and `--form FORM_UUID` to upload or run `ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --batch BATCH_UUID --all` for the remaining fields. Wait until `queued` is false and check `draft_error`. The model receives answer crops and the original passage for proofreading. For one draft, choose a name listed in `handwriting_fields`. Each field is billed at most once. Use the form UUID, batch UUID and zero-based review index. Keep the item pending for a human to check.
 
 ```bash
 ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --batch BATCH_UUID --index 0 --question discussion

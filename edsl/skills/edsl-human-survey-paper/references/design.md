@@ -38,7 +38,11 @@ The legacy `phone_upload` boolean still works. True maps to `self_upload` and fa
 
 ## Continue online
 
-The paper portion is a contiguous prefix. It supports static multiple choice, yes/no, five-point Likert, linear scale, checkbox and free text. The first unsupported question or explicit `online` starts the browser section, including all later questions. `paper` requires print support at that position and `auto` restores the default. If the first question requires the browser, use a web survey. A local write-in fallback cannot enable scan collection for that instrument.
+The paper portion is a contiguous prefix. Use fixed prompts, options and rows. Paper supports single and multiple choice, rating scales, short dropdowns, top K, ranks, matrices (including checkbox and text rows), Other choices, messages, text, Markdown, edits, numbers and ranges, dates and times, email, URLs, lists, budgets, distributions, demand and flat dict, extract or Pydantic records. Use a matching Coopr scanner for extended fields. Keep dropdowns at 20 options or fewer, grids at 12 columns or fewer, and lists and distributions at 20 entries or fewer. Check that each question fits a page.
+
+For a numerical question, set `questions.NAME.paper.digits` to 1–12 for an unsigned integer bubble grid. Include leading zeros. Otherwise write the number. For an edit, use proofreading marks directly on the printed original. A reviewer enters the complete final revision. Use `--writing-lines NAME=5` for more space below the passage. Enter printed probabilities as percentages, but supply fractions totaling 1 to the PDF filler. Use each printed field name from the review receipt when resolving a scan.
+
+The first unsupported question or explicit `online` starts the browser section, including all later questions. `paper` requires print support at that position and `auto` restores the default. If the first question requires the browser, use a web survey. A local write-in fallback cannot enable scan collection for that instrument.
 
 For a survey with a printed `rating` and an interview called `followup`, configure a question-by-question presentation. Save the settings with the deployed survey. For example, the following fragment requests 20 distinct packets.
 

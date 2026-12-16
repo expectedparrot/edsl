@@ -270,14 +270,22 @@ def _form(client, uuid, form):
     type=click.UUID,
     help="Preserve this UUID when retrying the same file.",
 )
+@click.option(
+    "--transcribe", is_flag=True,
+    help="Queue handwriting and proofreading drafts using the owner's EP credits.",
+)
 @_guard
-def upload(uuid, scan, form, upload_id):
+def upload(uuid, scan, form, upload_id, transcribe):
     """Submit a stack or photo to a registered form for processing."""
+    if transcribe and not form:
+        raise click.UsageError("Specify --form for paid transcription.")
     client = _client()
     form = _form(client, uuid, form)
     key = str(upload_id or uuid4())
     try:
-        batch = client.upload_paper_scan(str(uuid), form, str(scan), upload_id=key)
+        batch = client.upload_paper_scan(
+            str(uuid), form, str(scan), upload_id=key, transcribe=transcribe
+        )
     except Exception as exc:
         error(
             "REMOTE_ERROR",
@@ -342,7 +350,7 @@ def review(uuid, form, batch, index, sheet, destination):
     items = [
         dict(batch=b["uuid"], index=i, **p)
         for b in client.get_paper_batches(str(uuid), form)
-        if not batch or b["uuid"] == str(batch)
+        if not b.get("queued") and (not batch or b["uuid"] == str(batch))
         for i, p in enumerate(b["pages"])
         if p["status"] == "review"
     ]
@@ -353,11 +361,19 @@ def review(uuid, form, batch, index, sheet, destination):
 @click.argument("uuid", type=click.UUID)
 @click.option("--form", required=True, type=click.UUID)
 @click.option("--batch", required=True, type=click.UUID)
-@click.option("--index", required=True, type=click.IntRange(min=0))
-@click.option("--question", required=True, help="One marked write-in question name.")
+@click.option("--index", type=click.IntRange(min=0))
+@click.option("--question", help="One marked field name from handwriting_fields.")
+@click.option("--all", "all_fields", is_flag=True, help="Queue all remaining drafts in this batch.")
 @_guard
-def transcribe(uuid, form, batch, index, question):
-    """Request a draft using the survey owner's EP credits. Leaves the item pending."""
+def transcribe(uuid, form, batch, index, question, all_fields):
+    """Use the survey owner's EP credits for drafts. A human must review them."""
+    if all_fields:
+        if index is not None or question is not None:
+            raise click.UsageError("Use --all without --index or --question.")
+        output(_client().request_paper_batch_drafts(str(uuid), str(form), str(batch)))
+        return
+    if index is None or not question:
+        raise click.UsageError("Specify --all or both --index and --question.")
     output(
         _client().request_paper_draft(
             str(uuid), str(form), str(batch), index, question_name=question
