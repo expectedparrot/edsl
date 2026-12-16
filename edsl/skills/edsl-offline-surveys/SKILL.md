@@ -6,9 +6,36 @@ tags: [edsl, surveys, offline, html, fieldwork, results]
 
 # Collect interviews with an offline survey
 
+## Check the survey runs offline
+
+Both the fieldworker link and the standalone export refuse a survey that can't run entirely offline. Check before deploying a survey meant for offline interviews.
+
+Supported questions: free text, edit, survey message, email, URL, list, numerical, numerical range, date, date/time, yes/no, multiple choice and checkbox (with or without "other"), dropdown, Likert, linear scale, rank, top-k, matrix, checkbox matrix, budget, demand, distribution and dictionary. Other types, such as side by side, drawing, file upload and interview questions, need an online respondent link. Options and matrix rows must be fixed text or numbers. Wording can pipe in one earlier answer such as `{{ age.answer }}`. Each skip or stop rule must be a single comparison or membership test against an earlier answer, such as `{{ age.answer }} < 18` or `{{ region.answer }} in ['North', 'East']`. Option shuffles and question shuffles within a block work, but not together with branching. Pinned options, question sampling, grouped pages, agent lists, scenario lists and survey memory don't. For a fieldworker link, any Humanize setting changed from its default also blocks the link, and the survey must be active.
+
+If the survey depends on an unsupported feature, tell the user and let them choose between changing it and collecting online instead.
+
 ## Publish a hosted offline survey
 
-For an iPhone fieldworker link, use the existing Humanize deployment or create one with `ep humanize create --survey survey.ep --name "Field interviews"`. Pass its UUID to `ep humanize field-link HUMAN_SURVEY_UUID`. Check status and share `data.fieldworker_url` with the interviewers. An incompatible survey returns a validation error explaining which features need changes. Fieldworkers open the URL while connected, wait for **Ready for offline use**, collect interviews in the same browser, then choose **Sync completed interviews** when connected. Read the ordinary Humanize Responses tab at `data.responses_url` or save the results with `ep humanize responses HUMAN_SURVEY_UUID --output responses.ep`. Repeating field-link for the same questionnaire returns the same URL. A changed questionnaire gets its own version and URL. Earlier links still sync to the same deployment.
+For an iPhone fieldworker link, use the existing Humanize deployment or create one with `ep humanize create --survey survey.ep --name "Field interviews"`. Pass its UUID to `ep humanize field-link HUMAN_SURVEY_UUID`. Check status and share `data.fieldworker_url` with the interviewers.
+
+An incompatible survey returns a `VALIDATION_ERROR` that lists every problem, survey-wide settings (`"question": None`) and per question. Pass them on to the user grouped the same way and propose a change for each. Don't change the deployed survey to make the link work without asking. The dashboard's **Participants > Offline access** tab shows the same list.
+
+Fieldworkers open the URL on the phone while connected, in the browser they'll use for fieldwork, bookmark it and wait for **Ready for offline use**. Interviews then work in airplane mode. To continue after closing the tab, they reopen the same link in the same browser and choose **Resume**. Back online, they choose **Sync completed interviews** and check the synced count. Interviews the server didn't accept are listed on the page and stay on the phone. Read the ordinary Humanize Responses tab at `data.responses_url` or save the results with `ep humanize responses HUMAN_SURVEY_UUID --output responses.ep`. Repeating field-link for the same questionnaire returns the same URL. A changed questionnaire gets its own version and URL. Earlier links still sync to the same deployment. Anyone with a fieldworker link can submit interviews, so share it only with interviewers. Pausing the survey doesn't stop offline interviews. To stop a link, or if it reaches someone it shouldn't, the user chooses **Replace link** under **Participants > Offline access**. There is no CLI command for this. The old link stops working and synced responses are kept. Interviewers need the new link, opened in the same browser as before, to sync interviews still on their phones.
+
+Each link accepts up to 5,000 interviews of up to 1 MB each. Interviews over a limit stay on the phone and are listed after a sync.
+
+Unsynced interviews exist only in the phone's browser. Clearing browser data deletes them, and the browser can delete them on its own when the phone runs low on space, or in Safari on iPhone after about 7 days without opening the link. Tell interviewers to sync within a few days. The page warns when the browser may clear them.
+
+Synced interviews are ordinary Humanize responses with these agent fields:
+
+| Field | Meaning |
+|---|---|
+| `agent.collection_interface` | `fieldwork` for an offline interview, `browser` online |
+| `agent.fieldworker_id` | The ID the interviewer entered |
+| `agent.fieldwork_survey_version` | The link version of the questions that was asked |
+| `agent.fieldwork_started_at`, `agent.fieldwork_completed_at` | When the interview ran on the phone (UTC) |
+
+Sync time isn't interview time, so use the fieldwork timestamps for timing. Separate offline and online responses with `agent.collection_interface` when the mode could affect answers. If the survey changed during fieldwork, check `agent.fieldwork_survey_version` before pooling answers to a changed question.
 
 ## Export the survey
 
