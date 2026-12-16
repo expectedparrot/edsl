@@ -30,4 +30,4 @@ To draw a random subset per interview, keep the multiple-choice option list or t
 - [Qualtrics migration](references/qualtrics-migration.md) handles survey URLs and QSFs.
 - [Survey API reference](references/survey-reference.md) gives Python constructors and examples.
 
-Web layout and respondent links use `edsl:edsl-human-survey`. Model execution uses `edsl:edsl-run`.
+Standalone HTML surveys and fieldworker archives use `edsl:edsl-offline-surveys`. Web layout and respondent links use `edsl:edsl-human-survey`. Model execution uses `edsl:edsl-run`.
