@@ -1043,6 +1043,7 @@ class _Compiler:
                     (trash_ids if in_trash else retained_ids).add(element.question_id)
         # A reference to an unused definition or another block is ambiguous.
         self.reserved_question_ids = (set(self.raw) - trash_ids) | retained_ids
+        self.deleted_question_ids = trash_ids - retained_ids
         self.loop_aliases = {}
         self.loop_positions = {}
         self.loop_answers = {}
@@ -2622,6 +2623,31 @@ class _Compiler:
             return choice
         return None
 
+    def deleted_selection(self, test):
+        """A missing question ID and a deleted locator cannot supply a selection."""
+        missing = test.get("QuestionID")
+        locator = test.get("ChoiceLocator")
+        if (
+            test.get("Operator") != "Selected"
+            or not isinstance(missing, str) or not re.fullmatch(r"QID[0-9]+", missing)
+            or test.get("QuestionIDFromLocator") != missing
+            or missing in self.raw or missing in self.question_placements
+            or not isinstance(locator, str)
+            or not (match := re.fullmatch(r"q://(QID[0-9]+)/SelectableChoice/([0-9]+)", locator))
+        ):
+            return None
+        source, choice = match.groups()
+        raw = self.raw.get(source, {})
+        if (
+            source not in self.deleted_question_ids or source in self.duplicate_qids
+            or self.question_placements[source] or raw.get("QuestionType") != "MC"
+            or not isinstance(raw.get("Choices"), dict) or choice not in raw["Choices"]
+            or any(raw.get(k) for k in ("DefaultChoices", "DynamicChoices", "DynamicChoicesData"))
+            or not inactive_question_test(dict(test, QuestionID=source, QuestionIDFromLocator=source))
+        ):
+            return None
+        return missing, source, choice
+
     def before_first_placement(self, branch_id, test, qid):
         position = self.branch_positions.get(branch_id)
         if (
@@ -2644,6 +2670,7 @@ class _Compiler:
         absent = set()
         regions = set()
         later = set()
+        deleted = set()
 
         def compile_test(test):
             # Never infer absence from a missing native answer in a draft.
@@ -2654,6 +2681,9 @@ class _Compiler:
             if branch_id and self.closed_inventory:
                 if qid and not self.question_placements[qid]:
                     inactive.add((qid, test["Operator"]))
+                    return "False"
+                if not qid and (pair := self.deleted_selection(test)):
+                    deleted.add(pair)
                     return "False"
                 if id(test) in self.surplus_regions:
                     source, index = self.surplus_regions[id(test)]
@@ -2682,6 +2712,16 @@ class _Compiler:
                 self.inactive_regions.append(dict(flow_id=branch_id, qid=qid, region_index=index))
             for qid, cid in sorted(absent):
                 self.inactive_choices.append(dict(flow_id=branch_id, qid=qid, choice_id=cid))
+            for missing, source, choice in sorted(deleted):
+                self.inactive_branch_sources.append(dict(
+                    flow_id=branch_id, qid=missing, operator="Selected", definition_present=False,
+                    reason="deleted_choice_locator", locator_qid=source, choice_id=choice,
+                ))
+                self.report(
+                    branch_id, "InactiveSelection",
+                    f"{missing} is absent and {source} is deleted. This selection cannot be made. "
+                    "Check the original branch and any consent requirements before deployment.",
+                )
             for qid, operator in sorted(later):
                 self.inactive_branch_sources.append(dict(
                     flow_id=branch_id, qid=qid, operator=operator,
@@ -10954,6 +10994,9 @@ class _Compiler:
         if (raw.get("QuestionType") == "TE" and raw.get("Selector") == "FORM"
                 and len(items) == 1 and items[0].question_type == "survey_message"):
             return {"form_without_fields": True}
+        if (items and raw.get("QuestionType") == "HeatMap"
+                and str((raw.get("Configuration") or {}).get("TextPosition")).lower() == "inline"):
+            return {"image_text_position": "inline"}
         if items and raw.get("QuestionType") == "HotSpot" and raw.get("Selector") == "LikeDislike":
             item, = items
             return {"region_ratings": {

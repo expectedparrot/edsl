@@ -54,6 +54,30 @@ belong to overlapping regions. Use `min_clicks=2` if you also require
 two clicks. The answer preserves the order of the coordinates.
 `saved["pick"].region_hits(points)` returns a Boolean for each region.
 
+## Inline prompts
+
+For the question named `pick` above, use the following rules in
+`survey.custom_css` in the Humanize configuration.
+
+```css
+.edsl-survey-item[data-question-name="pick"] .edsl-image-click-question {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 1rem;
+}
+.edsl-survey-item[data-question-name="pick"] .edsl-image-click-question > button {
+    max-width: 100%;
+    height: auto;
+    flex: 0 0 auto;
+}
+```
+
+Click once at a known position, narrow the window and check the marker.
+The image can wrap onto a separate line. The same point should trigger
+the same follow-up. For a QSF, check `data.inline_maps` and
+`data.archived_inline_maps` in the import receipt.
+
 For Qualtrics imports, check the source raster version, region order,
 click limits and saved predicates. Rehearse clicks inside each region
 and in the gaps. Inspect missing region references in the report.

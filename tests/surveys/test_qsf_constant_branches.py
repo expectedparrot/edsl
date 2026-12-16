@@ -795,3 +795,73 @@ def test_ambiguous_assignment_keeps_branch_review(issue):
         entries[0]["FlowOnly"] = True
     result = import_qsf(data)
     assert any(d.feature == "BranchLogic" for d in result.diagnostics)
+
+
+def deleted_choice_gate():
+    data, group = _inactive_gate()
+    elements = data["SurveyElements"]
+    elements[2]["Payload"].append({
+        "Type": "Trash", "ID": "BL_trash",
+        "BlockElements": [{"Type": "Question", "QuestionID": "QID45"}],
+    })
+    deleted = deepcopy(elements[1])
+    deleted["PrimaryAttribute"] = deleted["Payload"]["QuestionID"] = "QID45"
+    elements.append(deleted)
+    group["0"].update(ChoiceLocator="q://QID45/SelectableChoice/3",
+                      LeftOperand="q://QID45/SelectableChoice/3")
+    return data, group
+
+
+def test_conflicting_ids_are_inactive_only_when_neither_can_supply_an_answer():
+    data, group = deleted_choice_gate()
+    group["1"] = dict(displayed("QID1", "Selected"), Conjunction="Or",
+                      ChoiceLocator="q://QID1/SelectableChoice/3", LeftOperand="q://QID1/SelectableChoice/3")
+    original = deepcopy(data)
+    report = import_qsf(data, include_archived_questions=True)
+    assert data == original
+    assert report.inactive_branch_sources == [dict(
+        flow_id="FL_gate", qid="QID99", definition_present=False, operator="Selected",
+        reason="deleted_choice_locator", locator_qid="QID45", choice_id="3",
+    )]
+    assert any(d.feature == "InactiveSelection" for d in report.diagnostics)
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    saved = Survey.from_dict(report.survey.to_dict())
+    for value, target in [("Oui", "feedback"), ("Non", report.flow_endings[0]["question"])]:
+        session = saved.start_session()
+        session.answer("consent", value)
+        session.forward()
+        assert session.current_name == target
+
+
+@pytest.mark.parametrize("case", ["negative", "loop", "mismatch", "id_live", "locator_live", "other_block",
+                                  "default", "choice", "duplicate", "script", "missing_block"])
+def test_conflicting_ids_remain_unresolved_with_ambiguous_sources(case):
+    data, group = deleted_choice_gate()
+    test = group["0"]
+    elements = data["SurveyElements"]
+    blocks = elements[2]["Payload"]
+    if case == "negative":
+        test["Operator"] = "NotSelected"
+    elif case == "loop":
+        test["QuestionIsInLoop"] = "yes"
+    elif case == "mismatch":
+        test["LeftOperand"] = "q://QID1/SelectableChoice/3"
+    elif case == "id_live":
+        test["QuestionID"] = test["QuestionIDFromLocator"] = "QID1"
+    elif case == "locator_live":
+        test["LeftOperand"] = test["ChoiceLocator"] = "q://QID1/SelectableChoice/3"
+    elif case == "other_block":
+        blocks[-1]["Type"] = "Standard"
+    elif case == "default":
+        elements[-1]["Payload"]["DefaultChoices"] = {"3": {"Selected": True}}
+    elif case == "choice":
+        test["LeftOperand"] = test["ChoiceLocator"] = "q://QID45/SelectableChoice/8"
+    elif case == "duplicate":
+        elements.append(deepcopy(elements[-1]))
+    elif case == "script":
+        elements[1]["Payload"]["QuestionJS"] = "custom();"
+    else:
+        elements[3]["Payload"]["Flow"].append({"Type": "Block", "ID": "BL_unknown"})
+    report = import_qsf(data)
+    assert not report.inactive_branch_sources
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)

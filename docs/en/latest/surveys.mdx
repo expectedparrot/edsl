@@ -1611,6 +1611,12 @@ fielding.
 and its original coordinate dimensions. Each region has a name and a list of
 polygons. The region index is its position in the list, starting at zero.
 
+For an inline prompt, keep the text and map together when there is room.
+Use a wrapping flex container and constrain the image button to the available
+width. See `ep skills show edsl-surveys --reference references/image-regions.md`
+for the scoped Humanize CSS. A resize changes the displayed size while
+the stored coordinates keep the original scale.
+
 | Respondent task | Settings |
 | --- | --- |
 | Select any one of two regions | `required_region_groups=[[0, 1]], max_clicks=1` |

@@ -152,7 +152,7 @@ def heat_map(q, raw, name, graphics, css, prompts):
     if (
         not isinstance(config, dict)
         or set(config) - {"QuestionDescriptionOption", "TextPosition"}
-        or str(config.get("TextPosition", "above")).lower() not in {"above", "top"}
+        or str(config.get("TextPosition", "above")).lower() not in {"above", "top", "inline"}
     ):
         raise ValueError("Heat Map layout requires review")
     validation = raw.get("Validation") or {}
@@ -219,4 +219,13 @@ def heat_map(q, raw, name, graphics, css, prompts):
     if content is not None:
         css[name] = rules
         prompts[name] = content
+    if str(config.get("TextPosition", "")).lower() == "inline":
+        # Keep the original click surface together with the prompt. If they
+        # cannot share a line, wrap the whole image before scaling it down.
+        root = f'.edsl-survey-item[data-question-name="{name}"] .edsl-image-click-question'
+        css[name] = "\n".join(filter(None, (
+            css.get(name),
+            f"{root} {{ display: flex; flex-wrap: wrap; align-items: center; column-gap: 1rem; }}",
+            f"{root} > button {{ max-width: 100%; height: auto; flex: 0 0 auto; }}",
+        )))
     return question

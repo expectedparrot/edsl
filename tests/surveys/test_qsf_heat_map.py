@@ -350,3 +350,58 @@ def test_unknown_coordinate_slot_order_stays_under_review(case):
         raw["Choices"]["1"]["Display"] = "First"
     report = import_qsf(data, graphics={"IM_map": QuestionImageClick.example().stimulus_file()})
     assert any(d.feature == "Randomization" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("styled", [True, False])
+def test_inline_map_wraps_the_click_surface_and_preserves_region_coordinates(styled):
+    data, raw = instrument()
+    raw["Configuration"] = {"TextPosition": "inline"}
+    if styled:
+        raw["QuestionText"] = '<p><span style="font-size:19px;">Pick a place.</span></p>'
+    report = import_qsf(data, graphics={"IM_map": QuestionImageClick.example().stimulus_file()})
+    row, = [r for r in report.questions if r["qid"] == "QID4"]
+    assert row["image_text_position"] == "inline"
+    name, = row["edsl_names"]
+    css = report.humanize_schema["survey"]["custom_css"]
+    root = f'.edsl-survey-item[data-question-name="{name}"] .edsl-image-click-question'
+    assert root + " { display: flex; flex-wrap: wrap;" in css
+    assert root + " > button { max-width: 100%; height: auto; flex: 0 0 auto; }" in css
+    if styled:
+        assert "font-size: 19px;" in css
+    saved = Survey.from_dict(report.survey.to_dict())[name]
+    assert (saved.image_width, saved.image_height) == (40, 50)
+    assert saved.region_hits([{"x": 10, "y": 10}]) == [True]
+    assert saved.region_hits([{"x": 11, "y": 10}]) == [False]
+
+
+@pytest.mark.parametrize("config", [{"TextPosition": "unknown"}, {"TextPosition": "inline", "Offset": 5}])
+def test_unrecognized_position_settings_stay_under_review(config):
+    data, raw = instrument()
+    raw["Configuration"] = config
+    report = import_qsf(data, graphics={"IM_map": QuestionImageClick.example().stimulus_file()})
+    assert any(d.feature == "HeatMap" for d in report.diagnostics)
+    assert "Location" not in report.survey.question_names
+
+
+def test_cli_lists_inline_maps_and_rehearsal_guide(tmp_path):
+    import base64
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    data, raw = instrument()
+    raw["Configuration"] = {"TextPosition": "inline"}
+    path = tmp_path / "map.qsf"
+    path.write_text(json.dumps(data))
+    image = tmp_path / "stimulus.png"
+    image.write_bytes(base64.b64decode(QuestionImageClick.example().stimulus_file().base64_string))
+    runner = CliRunner()
+    result = runner.invoke(app, [
+        "surveys", "import-qsf", str(path), "--graphic", "IM_map", str(image),
+        "--output", str(tmp_path / "map.ep"),
+    ])
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.output)["data"]
+    assert receipt["inline_maps"] == ["Location"]
+    guide = runner.invoke(app, receipt["image_region_guide"].split()[1:])
+    assert guide.exit_code == 0 and "flex-wrap" in guide.output

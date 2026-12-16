@@ -196,6 +196,10 @@ def import_qsf_command(
     positive test that runs before its source can be shown. Check the flow
     order and any other conditions. Inspect data.empty_branches for root
     branches with no actions.
+    A deleted_choice_locator has conflicting IDs and no possible answer.
+    Review both IDs and restore any required consent step before fielding.
+    Check data.inline_maps and data.archived_inline_maps for the prompt
+    position and verify each map on narrow and wide screens.
     Check data.inactive_field_draws for zero-count draws of unused literals.
     For shared page samples, follow the assignment on the current branch
     when checking Displayed and NotDisplayed rules on subsequent pages.
@@ -792,6 +796,14 @@ def import_qsf_command(
         if codes:
             summary[key] = codes
             summary["slider_value_guide"] = "ep skills show edsl-human-survey --reference references/slider-values.md"
+    for key, bank in (("inline_maps", report), ("archived_inline_maps", report.archived_questions)):
+        if bank is None:
+            continue
+        maps = [name for row in bank.questions if row.get("image_text_position") == "inline"
+                for name in row["edsl_names"]]
+        if maps:
+            summary[key] = maps
+            summary["image_region_guide"] = "ep skills show edsl-surveys --reference references/image-regions.md"
     for key, bank in (("vertical_ratings", report), ("archived_vertical_ratings", report.archived_questions)):
         if bank is None:
             continue

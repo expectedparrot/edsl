@@ -989,6 +989,12 @@ A fire-and-forget service with an explicit empty response map has no field
 outputs. Importing its surrounding survey never calls the service.
 
 Suppose only eligible participants draw a version from 1 through 2.
+Check `data.inline_maps` and `data.archived_inline_maps` at two viewport
+widths. The map can wrap below the text. A click at its center should
+still return half the original width and height. Review both IDs for any
+`deleted_choice_locator` in `data.inactive_branch_sources`. A deleted consent
+choice cannot terminate an attempt. Confirm the consent flow before launch.
+
 A Heat Map can require all configured clicks or a hit in any or every
 listed region. The importer maps a single `ClickedIn` clause with a
 consistent And or Or join. A reference to a missing region or a mixed

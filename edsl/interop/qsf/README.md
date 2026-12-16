@@ -2133,6 +2133,21 @@ A simple All or None order on identical slots leaves the picture, regions
 and click sequence unchanged. The importer keeps subset instructions,
 named slots and custom orders under review.
 
+For `TextPosition=inline`, the prompt and the clickable image share a line
+when space permits. Scoped Humanize CSS wraps the whole image below the
+prompt on smaller screens. Inspect `data.inline_maps` and
+`data.archived_inline_maps` and check the same point at both widths.
+Use the image dimensions from the export for coordinates and polygons.
+
+Check `data.inactive_branch_sources` for `deleted_choice_locator`.
+Sometimes the question IDs in a selection test agree with each other
+but refer to an absent definition, while the locator points to a choice
+found only in the trash. Neither can supply an answer. In a complete,
+script-free export the positive test is false. The report keeps both IDs
+and the choice ID. Other tests in an Or branch can still activate it.
+Review any missing consent step before deployment. A live ID, a default
+selection, missing block content or an ambiguous locator still needs review.
+
 A Heat Map can require all configured clicks or a hit in any or every
 listed region. The importer maps a single `ClickedIn` clause with a
 consistent And or Or join. In validation, a reference to a missing region
