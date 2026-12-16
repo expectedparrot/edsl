@@ -1774,6 +1774,15 @@ the assigned product when balancing. If groups reuse a question, check
 that the follow-up reads its own visit and that an early exit in an
 unselected group cannot end the interview.
 
+A branch may compare two earlier submitted numbers, including prices
+collected in a previous shuffle. Both must come from unique earlier blocks.
+A missing number fails even an inequality test. For a full shuffle, keep
+each qualifying branch together. For a uniform draw of one with different
+conditions, form the pool first and keep the selected group's inner
+shuffle. Inspect `data.uniform_eligible_subsets` for the pool, draw and
+original flow IDs. Test equal prices and an empty pool. To build this
+design from a brief, run `ep skills show edsl-surveys --reference references/numeric-draws.md`.
+
 For a uniform draw of several conditional blocks, put one branch around
 each block directly under the randomizer. For example, ask which products
 a respondent has tried and draw up to three of those products for follow-up.

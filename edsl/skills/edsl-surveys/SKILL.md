@@ -42,6 +42,8 @@ When a brief mentions eligibility, identify what happens to someone who fails th
 
 To [screen before a uniform draw](references/screened-draws.md), check the common entry condition before drawing. Rehearse both orders of a movable section and check that ineligible respondents have no assignment.
 
+To [compare two bids and draw one eligible block](references/numeric-draws.md), filter the alternatives before drawing, then shuffle the chosen pages. Check ties, missing bids and an empty pool.
+
 To [shuffle eligible pages within a selected arm](references/conditional-arm-shuffles.md), sample one outer block and shuffle all its pages. Place the screener before the draw. Check both page orders, both screener answers and the control arm.
 
 To [retain the code of the last section visited](references/last-eligible-page.md), combine the saved block positions with the eligibility rules. Test a skipped final section and an empty path.

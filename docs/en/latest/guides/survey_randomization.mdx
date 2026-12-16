@@ -250,6 +250,17 @@ ep skills show edsl-shared-state --reference references/balanced-arms.md
 ep skills show edsl-shared-state --reference references/eligible-randomizers.md
 ```
 
+## Compare two bids and draw one eligible block
+
+Decide which topics qualify using two submitted numbers. Draw one topic
+from that pool and shuffle its two pages. Try a tie and a missing bid.
+In both cases, this example goes directly to the closing comment.
+
+```sh
+ep surveys randomization-guides --brief "Compare two bids and draw one eligible block"
+ep skills show edsl-surveys --reference references/numeric-draws.md
+```
+
 ## Assign one arm and shuffle its eligible pages
 
 Ask everyone whether they took a bus. Draw one of two arms with
@@ -1179,6 +1190,7 @@ received a reservation and which questions they actually saw.
 | Shuffle sections and ratings while keeping a comment last on each page | `ep skills show edsl-surveys --reference references/fixed-section-endings.md` |
 | Sample one prompt between two shuffled ratings | `ep skills show edsl-surveys --reference references/page-slots.md` |
 | Screen everyone before a uniform draw | `ep skills show edsl-surveys --reference references/screened-draws.md` |
+| Compare two bids and draw one eligible block | `ep skills show edsl-surveys --reference references/numeric-draws.md` |
 | Assign one arm and shuffle its eligible pages | `ep skills show edsl-surveys --reference references/conditional-arm-shuffles.md` |
 | Save the last eligible page in a shuffled survey | `ep skills show edsl-surveys --reference references/last-eligible-page.md` |
 | Follow a timer through shuffled page slots | `ep skills show edsl-surveys --reference references/shuffled-timer-slots.md` |

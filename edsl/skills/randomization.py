@@ -29,6 +29,7 @@ _RANDOMIZATION_GUIDES = {
     "matrix-write-ins": ("edsl-surveys", "Shuffle rating rows with a write-in beside Other"),
     "matrix-rows": ("edsl-surveys", "Shuffle days in an activity grid and keep Tuesday second"),
     "screened-draws": ("edsl-surveys", "Screen respondents before drawing a random arm"),
+    "numeric-draws": ("edsl-surveys", "Compare two bids and draw one eligible block"),
     "conditional-arm-shuffles": ("edsl-surveys", "Assign one arm and shuffle its eligible pages"),
     "nested-shuffles": ("edsl-surveys", "Shuffle sections and the questions inside each section"),
     "nested-randomizers": ("edsl-surveys", "Sample topics and then sample questions inside selected topics"),
@@ -86,6 +87,7 @@ _GUIDE_TERMS = {
     "matrix-write-ins": "matrix writein write text box field other row",
     "matrix-rows": "matrix row grid fixed position pin",
     "screened-draws": "shared same common eligibility condition gate skip assign pick choose block treatment lottery",
+    "numeric-draws": "compare two numerical answer amount bid price draw one eligible block shuffle qualifying section",
     "conditional-arm-shuffles": "conditional gated optional question section block pick choose select random order treatment",
     "nested-shuffles": "shuffle random order group block topic section item question",
     "nested-randomizers": "nested inner outer subblock block section within inside level choose drinks products",
@@ -188,6 +190,12 @@ def _nested_policy(query, terms):
             if count:
                 context.add(count)
             return "sampled-options", terms & context
+    if (terms & (outer | stems("arm")) and terms & sampling and not terms & balance
+            and terms & stems("eligible", "qualifying") and terms & stems("compare", "higher", "lower")
+            and terms & stems("numeric", "numerical", "bid", "amount", "price")):
+        return "numeric-draws", terms & (outer | sampling | stems(
+            "compare", "eligible", "qualifying", "numeric", "numerical", "bid", "amount", "price"
+        ))
     # Several eligible blocks share one reservation. A single eligible arm
     # with a shuffle inside it needs a different design.
     if terms & balance and terms & stems("eligible", "qualifying") and terms & (outer | stems("arm")):
@@ -424,7 +432,7 @@ def guides_for_brief(brief):
         design = guide["design"]
         if design in {
             "sampled-options", "screened-draws", "balanced-arms", "stratified-images", "quota-filtered-draws", "quota-fallback", "eligible-block-samples", "balanced-question-samples",
-            "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "fixed-section-endings", "conditional-arm-shuffles",
+            "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "fixed-section-endings", "conditional-arm-shuffles", "numeric-draws",
         } and design != policy:
             continue
         if design == "picture-options" and not (

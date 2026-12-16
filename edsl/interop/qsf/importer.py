@@ -5055,7 +5055,10 @@ class _Compiler:
             if quota_reads is not None and self.quotas and _uses_quota(child.branch_logic):
                 condition = self.quotas.condition(self, child, quota_reads)
             else:
-                condition = self.branch_condition(child.branch_logic, admission_id=child.id)
+                condition = self.branch_condition(
+                    child.branch_logic, admission_id=child.id,
+                    preceding=self.preceding_blocks.get((child.block_id, child.id), ()),
+                )
             if not condition:
                 return None
             conditions.append(condition)
@@ -6541,7 +6544,12 @@ class _Compiler:
                         return True
                     if id(step) in self.shuffled_field_checks:
                         return self.shuffled_field_checks[id(step)] <= self.conditional_fields
-                    if not self.branch_condition(step.branch_logic) and not (
+                    # Preflight uses the same earlier submissions as visit(). The
+                    # source order proof excludes other arms of this permutation.
+                    if not self.branch_condition(
+                        step.branch_logic,
+                        preceding=self.preceding_blocks.get((step.block_id, step.id), ()),
+                    ) and not (
                         group and group_condition(self, node, group, step, positions)
                     ) and not (
                         top_level and enclosing_branch
@@ -8939,7 +8947,7 @@ class _Compiler:
             )
         if (
             not uncertain and not self.scripted and policy.evenly is False
-            and 1 < (policy.present or 0) < len(node.children)
+            and 1 <= (policy.present or 0) < len(node.children)
             and self.uniform_eligible_blocks(node, guard)
         ):
             return True
@@ -9055,9 +9063,9 @@ class _Compiler:
 
     def uniform_eligible_blocks(self, node, guard):
         """Sample only eligible direct branch alternatives, before visiting their blocks."""
-        if not all(
+        if not distinct_draw_visits(node) or not all(
             arm.type == "branch" and len(arm.children) == 1
-            and arm.children[0].type in ("block", "standard")
+            and full_block_shuffle(arm.children[0])
             and block_arm_steps(arm.children[0], self.blocks, self.allocation_scope, nested=True)
             for arm in node.children
         ):
@@ -9066,6 +9074,9 @@ class _Compiler:
         if not gated:
             return False
         candidate, conditions = gated
+        if node.randomizer.present == 1 and len(set(conditions)) == 1:
+            # Keep the existing single draw and shared entry guard.
+            return False
         pool, empty = self.eligible_pool(node, conditions, guard)
         start = len(self.items)
         draws = []

@@ -316,6 +316,9 @@ def import_qsf_command(
     data.sampled_page_shuffles and match companion_order to the saved shuffle.
     For balanced question banks, sample_size counts reserved questions.
     The companion shuffle permutes the full bank before skip rules apply.
+    For uniform draws with distinct eligibility tests, inspect
+    data.uniform_eligible_subsets. Check the pool, draws and selected
+    alternatives before reviewing the order within a chosen block group.
     For shared-state draws, check data.allocations. Later steps after an
     unconditional root stop appear in data.after_end_flow_ids.
     For nested allocations, check fields_after_blocks on the inner draw.
@@ -766,6 +769,9 @@ def import_qsf_command(
         ],
         "slider_row_pools": [
             a for a in report.assignments if a.get("kind") in ("uniform_slider_subset", "hidden_slider_rows")
+        ],
+        "uniform_eligible_subsets": [
+            a for a in report.assignments if a.get("kind") == "uniform_eligible_subset"
         ],
         "allocations": [
             a
@@ -1345,6 +1351,8 @@ def import_qsf_command(
     guides = _randomization_guides(
         report.survey, summary["allocations"], field_shuffles=summary["field_shuffles"]
     )
+    if summary["uniform_eligible_subsets"]:
+        guides.insert(0, _guide_command("numeric-draws"))
     if counts:
         guides.insert(0, summary["numeric_row_count_guide"])
     if memberships:

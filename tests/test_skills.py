@@ -968,7 +968,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 52
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 53
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -992,6 +992,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     ("Only offer one randomly chosen arm to people who pass the screener", "screened-draws"),
     ("Randomly assign eligible participants to one treatment", "screened-draws"),
     ("Randomize participants to one of two groups then shuffle the eligible questions inside the assigned group", "conditional-arm-shuffles"),
+    ("Compare earlier numerical answers and draw one qualifying section", "numeric-draws"),
     ("Assign one arm before shuffling the eligible pages", "conditional-arm-shuffles"),
     ("Evenly present two of five blocks and randomly show one question from each", "mixed-nested-draws"),
     ("Balance up to four eligible blocks per volunteer", "eligible-block-samples"),
@@ -1474,6 +1475,7 @@ def test_live_loop_guide_import_and_authoring(tmp_path):
     ("edsl-shared-state", "treatment-scales", "checkout.ep"),
     ("edsl-shared-state", "balanced-arms", "offers.ep"),
     ("edsl-shared-state", "independent-samples", "menus.ep"),
+    ("edsl-surveys", "numeric-draws", "bids.ep"),
     ("edsl-surveys", "sampled-options", "menu.ep"),
     ("edsl-surveys", "numeric-row-counts", "ratings.ep"),
     ("edsl-surveys", "shuffled-page-fields", "campaign.ep"),
