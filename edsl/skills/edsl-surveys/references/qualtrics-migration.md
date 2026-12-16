@@ -560,6 +560,13 @@ report for unresolved predicates and other subset shapes.
 
 ## Reuse answers after a shuffle
 
+Check `data.recovered_form_references` for inferred form IDs. Compare the
+original reference, replacement and matching question IDs to the source.
+Run the shuffled blocks with different names in each field and change
+one name before submitting again. For a side-by-side text field, use the
+row, column and field keys with `table_entry` as shown in
+`ep skills show edsl-surveys --reference references/answer-piping.md`.
+
 A completed question shuffle can supply earlier answers to a later block, including individual fields of a shuffled form. Reorder the source forms and check that each reference still uses the same source question and field ID. Keep references between members of the same shuffle under review.
 
 For a single-answer Likert matrix whose piped rows could render with identical text, inspect `ep surveys show`. When `item_labels` is present, a key such as `row_8` corresponds to source choice ID 8. Check the label in both the original and shuffled order. Try entering the same value twice and verify that two different ratings survive a save and reload. Rows with their own display logic and references to unresolved sources still need review.

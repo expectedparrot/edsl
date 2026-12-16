@@ -1659,7 +1659,7 @@ def _answer_piping_guidance(survey):
     """Offer examples for structured filters and direct option piping."""
     import re
     structured = re.compile(
-        r"\{\{(?:(?!\}\}).)*?\|\s*(?:matrix_rows_for|matrix_answer|first_ranked_choice|"
+        r"\{\{(?:(?!\}\}).)*?\|\s*(?:matrix_rows_for|matrix_row_options|table_entry|matrix_answer|first_ranked_choice|"
         r"single_ranked_choice|ranked_selection|selected_choices?|write_in_text|answer_sum|answer_scale)\b", re.S,
     )
     questions = [

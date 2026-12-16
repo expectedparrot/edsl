@@ -2737,6 +2737,26 @@ binds each occurrence in order. A follow-up can use a conditional
 message's visibility on the same page when that visibility is already
 known from earlier submissions.
 
+### Read a submitted table cell or recover a form reference
+
+In a side-by-side table, `${q://QID8%232/ChoiceTextEntryValue/4/1}`
+reads text field 1 of column 2 in row 4. The importer checks the column's
+own ID, `QID8#2`, and looks up the EDSL row key in `report.side_by_side`.
+Piping into a later prompt or an individual slider or form row uses
+`table_entry` and `verbatim`. A skipped cell contributes blank text.
+Numbers, unknown fields and same-page reads remain unresolved.
+
+An invalid form reference in a repeated multiple-choice prompt can
+sometimes be recovered. The importer needs one malformed source token,
+a different valid reference to the same submitted form, at least two
+options using the correct field, and at least two matching prompts with
+the same option references in the block. A missing QID, an existing
+source or a disagreement about the field stays unresolved. Recovery
+changes only the translated prompt. Inspect `RecoveredFormReference`
+and `data.recovered_form_references` before deploying. The original,
+replacement, submitted question name and matching question IDs allow
+a reviewer to check this inference against the QSF.
+
 ### Score fields, visibility and exit destinations
 
 A prompt can display one or more integer category totals from submitted

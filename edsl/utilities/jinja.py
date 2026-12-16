@@ -118,6 +118,15 @@ def preferred_row(rows, ranking=None, excluded=None, ranked=False):
     return "" if chosen == excluded else chosen
 
 
+def table_entry(answer, row, column, field):
+    """Read one submitted side-by-side text field. Skipped cells yield blank text."""
+    for key in (row, column, field):
+        if not isinstance(answer, dict) or not isinstance(key, str):
+            return ""
+        answer = answer.get(key)
+    return answer if isinstance(answer, str) else ""
+
+
 def matrix_answer(answer, row, values):
     """Look up a submitted single-answer cell by row key and scale label."""
     if not isinstance(answer, dict) or not isinstance(row, str) or not isinstance(values, dict):
@@ -253,6 +262,7 @@ _TEXT_FILTERS = {
     "ranked_selection": ranked_selection,
     "first_ranked_choice": first_ranked_choice,
     "matrix_answer": matrix_answer,
+    "table_entry": table_entry,
     "matrix_rows_for": matrix_rows_for,
     "matrix_row_options": matrix_row_options,
     "preferred_row": preferred_row,

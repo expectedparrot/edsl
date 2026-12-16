@@ -66,6 +66,29 @@ which the respondent answered. A text-entry matrix uses two IDs in
 `ChoiceTextEntryValue/4/8`. Look for the free-text cell for row 4, column
 8 in the saved survey. Check both IDs even if the labels repeat.
 
+## Recall a name from a side-by-side table
+
+For “ask about the person named in the second row,” identify the stable
+row key before shuffling the table. Submit the source page first.
+For a table named `team` with the row key `colleague`, column key `details`
+and text field key `name`, construct the follow-up as follows.
+
+```python
+from edsl import QuestionFreeText
+
+follow = QuestionFreeText(
+    question_name="contribution",
+    question_text='What did {{ (team.answer if team is defined else none) | table_entry("colleague", "details", "name") | verbatim }} contribute?',
+)
+answers = {"colleague": {"details": {"name": "Sam {{ 2*3 }}"}}}
+assert follow.render({"team": {"answer": answers}}).question_text == "What did Sam {{ 2*3 }} contribute?"
+```
+
+Use the column and field keys from `question_columns`. Check the prompt
+after an edit and with the source skipped. A skipped or absent field
+contributes an empty string. Add a skip rule if the question would
+make no sense without a name.
+
 ## Recall a rating or a first choice
 
 Put the source on an earlier page. For a single-answer matrix use

@@ -107,6 +107,106 @@ def static_prompt(raw):
 
 
 @dataclass(frozen=True)
+class TableEntry:
+    name: str
+    row: str
+    column: str
+    field: str
+
+
+def table_entry_sources(item, mapping, question_ids):
+    """Address text cells using the original column QID and row/field IDs."""
+    sources = {}
+    for column in item.question_columns:
+        if column["kind"] != "text":
+            continue
+        key = column["key"]
+        bound = mapping["columns"][key]
+        qid = bound["qid"]
+        aliases = (qid, qid.replace("#", "%23"))
+        if any(alias in question_ids for alias in aliases):
+            continue
+        for alias in aliases:
+            for row, label in bound["rows"].items():
+                if re.search(r"[{}<>]", label):
+                    continue
+                for field in column["fields"]:
+                    field_id = field["key"]
+                    sources[alias, "ChoiceTextEntryValue", f"{row}/{field_id}"] = TableEntry(
+                        item.question_name, label, key, field_id
+                    )
+    return sources
+
+
+def recover_form_reference(question, compiler, block, answers):
+    """Repair a malformed form ID only when independent live prompts and choices agree."""
+    text = question.raw_text
+    if (
+        question.type != "single_choice" or not isinstance(text, str)
+        or "/ChoiceTextEntryValue/" not in text or compiler.question_placements[question.id] != 1
+    ):
+        return None
+    tokens = [m for m in _TEXT.finditer(text) if m[1]]
+    missing = [m for m in tokens if m.groups() not in answers]
+    if len(missing) != 1 or len(tokens) < 2 or len(tokens) != text.count("${q://"):
+        return None
+    bad, = missing
+    if (
+        bad[1] in compiler.raw or bad[1].lower().startswith("qid")
+        or not re.fullmatch(r"[a-zA-Z]+", bad[1])
+        or any(m[2] != "ChoiceTextEntryValue" or not (m[3] or "").isdigit() for m in tokens)
+    ):
+        return None
+    parents = {m[1] for m in tokens if m is not bad}
+    if len(parents) != 1:
+        return None
+    parent, = parents
+    definition = compiler.raw.get(parent, {})
+    key = parent, bad[2], bad[3]
+    if (
+        definition.get("QuestionType") != "TE" or definition.get("Selector") != "FORM"
+        or compiler.question_placements[parent] != 1 or parent in compiler.duplicate_qids
+        or question.id in compiler.duplicate_qids or not isinstance(answers.get(key), str)
+        or not re.fullmatch(r"QID[0-9]+", parent)
+        or any(m.groups() == key for m in tokens)
+    ):
+        return None
+
+    def references(item):
+        return [
+            [m.groups() for m in _TEXT.finditer(choice.text or "") if m[1]]
+            for choice in item.choices if isinstance(choice.text, str)
+        ]
+
+    options = references(question)
+    expected = {key if m is bad else m.groups() for m in tokens}
+    if (
+        len(options) != len(question.choices)
+        or sum(key in option for option in options) < 2
+        or {entry for option in options for entry in option} != expected
+    ):
+        return None
+    replacement = "${q://" + "/".join(key) + "}"
+    repaired = text[:bad.start()] + replacement + text[bad.end():]
+    prompt = display(repaired)
+    evidence = set()
+    for element in block.elements:
+        peer = compiler.questions.get(element.question_id)
+        if (
+            peer and peer.id != question.id and peer.type == question.type
+            and peer.id not in compiler.duplicate_qids and compiler.question_placements[peer.id] == 1
+            and display(peer.raw_text) == prompt and references(peer) == options
+        ):
+            evidence.add(peer.id)
+    if len(evidence) < 2:
+        return None
+    return replace(question, raw_text=repaired), dict(
+        original=bad[0], replacement=replacement, source_id=parent,
+        field_id=bad[3], source_name=answers[key], matching_questions=sorted(evidence),
+    )
+
+
+@dataclass(frozen=True)
 class NumericalEntry:
     name: str
 
@@ -521,7 +621,7 @@ def pipe_answer_math(text, answers):
     return _SUM.sub(substitute, text)
 
 
-def pipe_text(text, answers, *, prompt=False):
+def pipe_text(text, answers, *, prompt=False, expanded=False):
     if not isinstance(text, str) or "${q://" not in text:
         return text
 
@@ -530,6 +630,11 @@ def pipe_text(text, answers, *, prompt=False):
         if name is None:
             return match[0]
         # An arbitrary write-in cannot safely become another option's key.
+        if isinstance(name, TableEntry):
+            if not (prompt or expanded):
+                return match[0]
+            expression = _answer_filter(name.name, "table_entry", name.row, name.column, name.field)
+            return "{{ " + expression + " | verbatim }}"
         if isinstance(name, RankedChoices):
             if not prompt:
                 return match[0]
@@ -611,7 +716,7 @@ def distinct_labels(left, right):
     )
 
 
-def pipe_choices(choices, answers, *, used_as_keys):
+def pipe_choices(choices, answers, *, used_as_keys, expanded=False):
     if not any(isinstance(c.text, str) and "${q://" in c.text for c in choices):
         return choices
     # An option can combine pictures with piped prices. Its text representation
@@ -619,7 +724,7 @@ def pipe_choices(choices, answers, *, used_as_keys):
     # display the original media alongside the entered amount.
     if any(re.search(r"<(?:img|iframe|audio|video|object|embed)\b", str(c.text), re.I) for c in choices):
         return choices
-    bound = [replace(choice, text=pipe_text(choice.text, answers)) for choice in choices]
+    bound = [replace(choice, text=pipe_text(choice.text, answers, expanded=expanded)) for choice in choices]
     if used_as_keys:
         # EDSL records these answers by displayed label. A skipped or repeated
         # answer must not collapse two distinct source rows into a single key.

@@ -73,6 +73,7 @@ from .sliders import (
 from .piping import (
     SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, SelectedPictures, RankedChoices, choice_field_values,
     static_choice, write_in_sources, checkbox_sources, matrix_sources, rank_sources,
+    table_entry_sources, recover_form_reference,
     pipe_answer_math, pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
     text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
 )
@@ -9413,6 +9414,11 @@ class _Compiler:
                 if result:
                     row_conditions, empty = result
                     submitted = submitted or bool(controllers & page_answers)
+            recovered_form = None
+            if not (display_unknown or reactive or uncertain):
+                repair = recover_form_reference(q, self, block, submitted_answers)
+                if repair:
+                    q, recovered_form = repair
             matrix_carry = slider_conditions = None
             if (
                 ordered_page and row_block is None and not subset and not reactive
@@ -9478,6 +9484,13 @@ class _Compiler:
                     complement=complement, budget_inputs=budget_inputs and bool(entry_rows)
                 )
             )
+            if recovered_form and items:
+                self.report(
+                    qid, "RecoveredFormReference",
+                    f"Verify {recovered_form['original']} inferred as {recovered_form['replacement']} "
+                    "from the answer choices and matching prompts in this block",
+                    category="question_content",
+                )
             if preference and len(items) == 1 and items[0].question_type == "rank":
                 item = items[0]
                 item.question_options = (
@@ -9604,6 +9617,9 @@ class _Compiler:
                     fields[qid, "ChoiceGroup/SelectedChoices", None] = ranked
                     if cards.write_in_options:
                         fields[qid, "ChoiceGroup/SelectedChoicesTextEntry", None] = ranked
+                elif len(items) == 1 and items[0].question_type == "side_by_side":
+                    table = items[0]
+                    fields = table_entry_sources(table, self.side_by_side[table.question_name], self.raw)
                 elif raw.get("QuestionType") == "RO" and len(items) == 1:
                     fields = rank_sources(q, items[0], raw)
                 elif raw.get("QuestionType") == "Matrix":
@@ -9870,6 +9886,7 @@ class _Compiler:
                     **self.item_mapping(q, items),
                     **({"selected_choice_source": carry} if carry and items else {}),
                     **({"carried_matrix_rows": matrix_carry} if matrix_carry and items else {}),
+                    **({"recovered_form_reference": recovered_form} if recovered_form and items else {}),
                     **({"recovered_page_tests": recovered} if recovered and page_test else {}),
                     **({"row_text_questions": {cid: entry.question_name for cid, entry in companions.items()}}
                        if companions else {}),
@@ -10700,7 +10717,9 @@ class _Compiler:
                 ))
             )
             if expanded or keyed:
-                choices = pipe_choices(q.choices, text_answers, used_as_keys=keyed and not row_conditions)
+                choices = pipe_choices(
+                    q.choices, text_answers, used_as_keys=keyed and not row_conditions, expanded=expanded
+                )
                 # Recalled ratings may change on a backtrack. A row key must
                 # remain stable when its displayed score changes.
                 if keyed and q.type == "matrix_single" and any(

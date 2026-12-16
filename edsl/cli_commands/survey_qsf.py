@@ -134,6 +134,7 @@ def import_qsf_command(
     for deleted or unplaced timers. They remain outside the live survey.
     Check data.spacers and data.archived_spacers for blank display steps.
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
+    Verify data.recovered_form_references against the listed prompts and choices.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
     For deleted and added choices, compare retired_ids and remaining_pool_ids
     with the source. A single surviving choice cannot change position.
@@ -727,6 +728,12 @@ def import_qsf_command(
     if grids:
         summary["rank_grids"] = grids
         summary["rank_grid_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
+    form_references = [
+        {"qid": r["qid"], **r["recovered_form_reference"]}
+        for r in report.questions if r.get("recovered_form_reference")
+    ]
+    if form_references:
+        summary["recovered_form_references"] = form_references
     piped = [name for name, columns in report.rankings.items() if getattr(columns, "expressions", None)]
     if piped:
         summary["piped_rankings"] = piped
