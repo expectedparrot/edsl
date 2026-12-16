@@ -229,6 +229,8 @@ def import_qsf_command(
     Check data.exclusive_matrix_options for columns that must be selected alone in a row.
     Check data.entered_form_rows for submitted text fields used as matrix rows
     and data.required_form_fields for fields required by local validation.
+    Check data.cell_followups for tables filtered by submitted matrix cells.
+    Match source IDs and column IDs before checking shuffled row order.
     For follow-ups on a matrix, check data.carried_matrix_rows for the
     source, scale ID and row keys, rank columns or slider names.
     Check data.piped_rankings for rankings built from earlier preferences.
@@ -483,6 +485,12 @@ def import_qsf_command(
         "required_form_fields": [
             {"qid": row["qid"], "fields": row["required_form_fields"]}
             for row in report.questions if row.get("required_form_fields")
+        ],
+        "cell_followups": [
+            {"qid": row["qid"], "target": row["edsl_names"][0], "archived": archived,
+             **row["cell_followup"]}
+            for archived, package in ((False, report), (True, report.archived_questions))
+            if package for row in package.questions if row.get("cell_followup")
         ],
         "carried_matrix_rows": [
             {"qid": row["qid"], **row["carried_matrix_rows"]}
@@ -1368,6 +1376,7 @@ def import_qsf_command(
         "form_choices": summary["form_choices"],
         "entered_form_rows": summary["entered_form_rows"],
         "required_form_fields": summary["required_form_fields"],
+        "cell_followups": summary["cell_followups"],
         "carried_matrix_rows": summary["carried_matrix_rows"],
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,

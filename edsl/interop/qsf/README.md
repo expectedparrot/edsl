@@ -421,6 +421,29 @@ skips, and diagnostics. Without `--report`, it uses `OUTPUT.qsf-report.json`.
 Existing files are not replaced. With `--strict`, any review finding returns
 exit code 5 and saves only the report. Review the report before running a draft.
 
+### Ask for numbers only on selected rows
+
+A respondent might check which products they tried and then enter prices.
+A submitted matrix cell can control a row in a later numeric entry grid or
+side-by-side table. The source and target may belong to separate full block
+shuffles. A source still waiting in the same shuffle is ineligible.
+
+Inspect `data.cell_followups` from `ep surveys import-qsf`. In each record,
+`sources` maps the source QIDs to native question names. For target row
+`4`, a binding `cells["4"] == ["QID1", "9", "8"]` means that source row 9
+must have answer 8 selected. The destination key is `row_4` regardless of
+where either row appears. Numeric entries use a `side_by_side` question.
+Read a value for field 3 at `answer["row_4"]["entry"]["3"]`. Unconditional
+rows remain visible when all boxes are empty. If every row is conditional,
+the importer installs a skip rule for an empty table.
+
+With `--include-archived-questions`, records marked `archived` describe
+definitions outside the live flow. To restore one, place the named source
+grids first, append the table and install its `skip_if_empty` expression
+with `survey.add_skip_rule(target, expression)` when present. Check the
+response reminder and replay a blank, partial and full selection. The
+rule requires the original native names. Rebind it if you rename a source.
+
 ### Reuse a follow-up after a balanced assignment
 
 A Qualtrics block can ask the same follow-up in several arms. Its display

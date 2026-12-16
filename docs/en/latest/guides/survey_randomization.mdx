@@ -52,6 +52,21 @@ The example reopens the saved survey and checks both orders, including
 a name containing template syntax. For a live follow-up on the same
 page, use a Humanize in-page condition instead.
 
+## Shuffle follow-up rows after a checkbox grid
+
+If a shopper selects the products they tried, ask about prices only for
+those products. Put the checkbox grid in the first section. In a later
+section, use a `QuestionSideBySide` with a numeric field, stable row keys
+and `randomize_items=True`. Filter the keys using the submitted checkbox
+answers, then shuffle the eligible rows. Keep a fixed question like
+“Total spent” outside that condition if everyone should answer it.
+Skip the table when it has no eligible rows.
+
+The two sections can shuffle their pages independently. Finish the first
+section before starting the second. For QSF imports, `data.cell_followups`
+identifies each controlling source cell. Check that selecting the same
+product at a different position still reveals the same price field.
+
 ## Reuse a follow-up across balanced arms
 
 Suppose the tea and coffee arms each ask whether the respondent wants

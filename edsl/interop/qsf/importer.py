@@ -57,6 +57,7 @@ from .display_graphics import attach_picture_form, bound_passage, fixed_graphic_
 from .treatment_prompts import formatted_message, label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .best_worst import best_worst
 from .branch_followups import branch_followup
+from .cell_followups import cell_followup, numeric_table
 from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
 from .highlights import highlight
 from .hot_spots import hot_spot
@@ -1075,7 +1076,7 @@ def import_qsf(
         result.archived_questions = _Compiler(
             parsed, raw_questions, graphics=graphics, duplicate_qids=duplicate_qids
         ).archived_bank(
-            survey_class, compiler.excluded_placements
+            survey_class, compiler.excluded_placements, live=compiler
         )
     return result
 
@@ -2003,7 +2004,8 @@ class _Compiler:
             return None
         return result
 
-    def archived_bank(self, survey_class, excluded_placements=()):
+    def archived_bank(self, survey_class, excluded_placements=(), *, live=None):
+        archived_grids = {}
         active_questions = set()
         locations = defaultdict(list)
         unused = {}
@@ -2142,6 +2144,7 @@ class _Compiler:
                 continue
             raw = self.raw[qid]
             kind = raw.get("QuestionType")
+            grid = None
             rating_source = None
             companions = {}
             source = selected_choice_source(raw) or matrix_rank_source(raw) or grid_source(raw) or form_choice_source(raw)
@@ -2255,6 +2258,8 @@ class _Compiler:
                 )
                 items = []
             else:
+                if live and qid not in self.duplicate_qids and len(locations[qid]) == 1:
+                    grid = cell_followup(live, question, raw, None, archived=archived_grids)
                 question, pins = choice_slot_order(question, raw)
                 entries = budget_entry_choices(question, raw) if kind == "CS" else {}
                 if kind == "Matrix" and raw.get("Selector") == "CS":
@@ -2265,11 +2270,15 @@ class _Compiler:
                     )
                 items = self.question(
                     question, dict(raw, DynamicChoices=None) if rating_source else raw,
+                    row_conditions=grid.conditions if grid else None,
                     archived=True, pinned_choices=pins, budget_inputs=bool(entries),
                     deleted_rating=rating_source,
                 )
                 if entries and items:
                     companions = bind_entries(self, question, raw, entries, items, {}, drawn=False)
+            if (items and len(items) == 1 and items[0].question_type in ("matrix", "checkbox_matrix")
+                    and len(locations[qid]) == 1 and qid not in self.duplicate_qids):
+                archived_grids[qid] = question, items
             self.items.extend(items)
             self.items.extend(companions.values())
             self.crosswalk.append(
@@ -2283,6 +2292,7 @@ class _Compiler:
                     "edsl_names": [item.question_name for item in [*items, *companions.values()]],
                     **({"row_text_questions": {cid: entry.question_name for cid, entry in companions.items()}}
                        if companions else {}),
+                    **({"cell_followup": grid.binding()} if grid and items else {}),
                     **self.item_mapping(question, items),
                 }
             )
@@ -10711,6 +10721,12 @@ class _Compiler:
                 if result:
                     row_conditions, empty = result
                     submitted = submitted or bool(controllers & page_answers)
+            grid = None
+            if (ordered_page and row_block is None and not row_conditions
+                    and not (subset or reactive or display_unknown or uncertain)):
+                grid = cell_followup(self, q, raw, self.preceding_blocks.get((block.id, node.id), ()))
+                if grid:
+                    row_conditions, empty = grid.conditions, grid.empty
             recovered_form = None
             if not (display_unknown or reactive or uncertain):
                 repair = recover_form_reference(q, self, block, submitted_answers)
@@ -11004,7 +11020,8 @@ class _Compiler:
                         fields[qid, "ChoiceGroup/SelectedChoicesTextEntry", None] = ranked
                 elif len(items) == 1 and items[0].question_type == "side_by_side":
                     table = items[0]
-                    fields = table_entry_sources(table, self.side_by_side[table.question_name], self.raw)
+                    if table.question_name in self.side_by_side:
+                        fields = table_entry_sources(table, self.side_by_side[table.question_name], self.raw)
                 elif raw.get("QuestionType") == "RO" and len(items) == 1:
                     fields = rank_sources(q, items[0], raw)
                 elif raw.get("QuestionType") == "Matrix":
@@ -11278,6 +11295,7 @@ class _Compiler:
                     qid=qid,
                     export_tag=q.export_tag,
                     edsl_names=[item.question_name for item in items],
+                    **({"cell_followup": grid.binding()} if grid and items else {}),
                     **self.item_mapping(q, items),
                     **({"selected_choice_source": carry} if carry and items else {}),
                     **({"carried_matrix_rows": matrix_carry} if matrix_carry and items else {}),
@@ -11990,6 +12008,7 @@ class _Compiler:
                     # carried_slider_rows proved that every position trades.
                     raw["Randomization"] = {"Type": "All"}
                 self.carried_sliders[q.id] = inherited
+        numeric_grid = bool(row_conditions and raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "TE")
         if row_conditions and q.type != "side_by_side":
             # Display conditions are now represented on question_items. Let
             # ordinary row-order handling operate on the remaining settings.
@@ -12097,7 +12116,7 @@ class _Compiler:
                 or flip_options or (not row_conditions and matrix_reversal(q, raw) is not None)
                 or matrix_row_layout(q, raw) is not None
                 or (
-                    q.type == "side_by_side"
+                    (q.type == "side_by_side" or numeric_grid)
                     and any(
                         simple_order(raw.get(key), kind) for kind in ("All", "None")
                     )
@@ -12132,7 +12151,7 @@ class _Compiler:
                     "Validation",
                     "Additional source rank validation settings require review",
                 )
-        elif not (bounds or required or required_rows or max_diff) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot", "HL") and q.validation and (
+        elif not (bounds or required or required_rows or max_diff or numeric_grid) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot", "HL") and q.validation and (
             q.validation.force_response
             or (
                 q.validation.type not in (None, "None")
@@ -12803,6 +12822,8 @@ class _Compiler:
                 settings = drag_drop_matrix_settings(raw)
                 items = convert_item(q, raw, name, notes)
                 self.matrix_settings[name] = settings
+            elif numeric_grid:
+                items = [numeric_table(q, raw, name, row_conditions)]
             elif q.type == "side_by_side":
                 item, mapping = side_by_side_question(q, raw, name, notes, compiler=self, row_conditions=row_conditions)
                 self.side_by_side[name] = mapping

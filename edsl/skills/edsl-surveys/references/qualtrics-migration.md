@@ -8,6 +8,15 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
+For a follow-up asking for numbers on selected rows, use a submitted
+matrix followed by a `QuestionSideBySide` with a number column. Give
+each row a stable key and use `item_labels` for its wording. Keep the
+source page before the follow-up even if both sections shuffle. Install
+a skip rule for an empty table unless some rows always appear. On QSF
+imports, check `data.cell_followups` against the source row and answer
+IDs. Resume with no selections, a subset and all rows. Verify that edits
+remove obsolete rows and that hidden rows cannot be submitted.
+
 When a balanced assignment has several copies of a follow-up, give each
 copy a unique name and gate it on its own arm and submitted decision.
 For imports, inspect `data.branch_followups`. Check `source_question`
