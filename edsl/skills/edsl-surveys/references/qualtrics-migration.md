@@ -428,6 +428,20 @@ immediate success survives skipped retries, and that each feedback page
 quotes the latest completed score. Subsets and changes to the graded pool
 need review.
 
+To rate people named on an earlier page, collect each name in a separate
+free-text field. Use a stable matrix key per field, such as `row_3`, and
+pipe the name into its label. Include only fields with nonempty answers.
+Skip the grid when all are blank. Test two identical names and then clear
+one. The remaining row should keep its original key.
+
+On import, `EnteredChoicesTextEntry` can supply a single-answer Likert
+grid or dropdown from a submitted text form in the same fixed sequence.
+Inspect `data.entered_form_rows` for the source question and field IDs.
+A custom validation rule consisting entirely of local `NotEmpty` tests
+joined by AND sets the fields in `data.required_form_fields` as required.
+Coopr uses its standard validation message. Check the original wording
+separately. Mixed predicates and ambiguous references require review.
+
 For “rate only the services used,” require a submitted single-answer
 matrix. Filter a second matrix by each service's answer or use an individual
 skip rule per slider. Inspect `data.carried_matrix_rows` in a QSF import.

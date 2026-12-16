@@ -46,7 +46,7 @@ from .group_rank import GroupRankColumns, group_rank_question
 from .picture_options import picture_options
 from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, independent_scales, numeric_rows
 from .matrix_entries import (
-    bind_entries, budget_entry_choices, carried_matrix_rows, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
+    bind_entries, budget_entry_choices, carried_matrix_rows, entered_form_rows, grid_source, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
 from .display_graphics import attach_picture_form, graphic_message, graphic_prompt, picture_form, reading_passage
 from .treatment_prompts import label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
@@ -1817,8 +1817,20 @@ class _Compiler:
         result = compiler.build(survey_class)
         if (
             result.humanize_schema is None
+            or (grid_source(self.raw[deleted.question_id]) and not any(
+                r["qid"] == deleted.question_id and (r.get("entered_form_rows") or r.get("carried_matrix_rows"))
+                for r in result.questions
+            ))
             or {r["qid"] for r in result.questions} != set(qids)
-            or any(len(r["edsl_names"]) != 1 for r in result.questions)
+            or any(
+                not r["edsl_names"] or (
+                    len(r["edsl_names"]) != 1 and not (
+                        r["qid"] == source_id
+                        and result.questions[-1].get("entered_form_rows", {}).get("source_id") == source_id
+                    )
+                )
+                for r in result.questions
+            )
             or any(d.feature in {
                 "Looping", "LoopingOptions", "PipedText", "Media", "DynamicChoices",
                 "RandomizeQuestions", "DisplayLogic", "InPageDisplayLogic",
@@ -1940,7 +1952,7 @@ class _Compiler:
             raw = self.raw[qid]
             kind = raw.get("QuestionType")
             companions = {}
-            source = selected_choice_source(raw) or matrix_rank_source(raw)
+            source = selected_choice_source(raw) or matrix_rank_source(raw) or grid_source(raw)
             inactive = discarded.get(qid) or unused.get(qid)
             if (
                 source and inactive and len(locations[qid]) == 1
@@ -3094,8 +3106,8 @@ class _Compiler:
             }
         )
 
-    def form_bounds(self, q, raw):
-        """Compile the complete AND of local inclusive FORM bounds, or none of it."""
+    def form_checks(self, q, raw):
+        """Require complete, statically ordered fields for local FORM constraints."""
         if (
             raw.get("QuestionType") != "TE" or raw.get("Selector") != "FORM"
             or not q.validation or q.validation.type != "CustomValidation"
@@ -3117,6 +3129,36 @@ class _Compiler:
                    for c in choices.values())
         ):
             return {}
+
+        return custom, choices
+
+    def form_requirements(self, q, raw):
+        """Only a complete conjunction can require individual text fields."""
+        checks = self.form_checks(q, raw)
+        if not checks or q.validation.raw.get("ForceResponse") != "OFF":
+            return set()
+        custom, choices = checks
+        if any(c.get("TextEntryValidation") or c.get("DisplayLogic") for c in choices.values()):
+            return set()
+
+        def required(test):
+            if test.get("QuestionID") == q.id:
+                key = self.entry_presence_key(test)
+                if key and key[2] in choices:
+                    return {key[2]}
+            return None
+
+        def conjunction(op, parts):
+            return set().union(*parts) if op == "and" else None
+
+        return boolean_expression(custom.get("Logic"), required, combine=conjunction) or set()
+
+    def form_bounds(self, q, raw):
+        """Compile the complete AND of local inclusive FORM bounds, or none of it."""
+        checks = self.form_checks(q, raw)
+        if not checks:
+            return {}
+        custom, choices = checks
 
         def bound(test):
             locator = test.get("ChoiceLocator")
@@ -9671,6 +9713,18 @@ class _Compiler:
                 repair = recover_form_reference(q, self, block, submitted_answers)
                 if repair:
                     q, recovered_form = repair
+            form_rows = None
+            if (
+                ordered_page and row_block is None and not (subset or reactive or display_unknown or uncertain)
+                and self.question_placements[qid] == 1 and raw.get("DynamicChoices")
+            ):
+                entered = entered_form_rows(self, q, raw, rows, fixed_guards, current_guard, text_answers)
+                if entered:
+                    q, raw, row_conditions, empty, form_rows = entered
+                    parent = self.questions[form_rows["source_id"]]
+                    if parent.validation and parent.validation.type in (None, "None") and not parent.validation.force_response:
+                        for field_name in form_rows["fields"].values():
+                            self.response_reminders.setdefault(field_name, False)
             matrix_carry = slider_conditions = None
             if (
                 ordered_page and row_block is None and not subset and not reactive
@@ -10144,6 +10198,7 @@ class _Compiler:
                     **self.item_mapping(q, items),
                     **({"selected_choice_source": carry} if carry and items else {}),
                     **({"carried_matrix_rows": matrix_carry} if matrix_carry and items else {}),
+                    **({"entered_form_rows": form_rows} if form_rows and items else {}),
                     **({"recovered_form_reference": recovered_form} if recovered_form and items else {}),
                     **({"recovered_page_tests": recovered} if recovered and page_test else {}),
                     **({"row_text_questions": {cid: entry.question_name for cid, entry in companions.items()}}
@@ -10721,6 +10776,11 @@ class _Compiler:
             field, file = self.graphic_fields[raw["Files"], ""]
             return {"library_document": {"id": raw["Files"], "field": field, "suffix": file.suffix}}
         if raw.get("QuestionType") == "TE" and raw.get("Selector") == "FORM" and items:
+            required = self.form_requirements(question, raw)
+            if required and len(items) == len(question.choices) and all(i.question_type == "free_text" for i in items):
+                mapping["required_form_fields"] = {
+                    c.id: i.question_name for c, i in zip(question.choices, items) if c.id in required
+                }
             pictures = {
                 c.id: {"name": item.question_name, "field": node["field"]}
                 for c, item in zip(question.choices, items)
@@ -10851,6 +10911,7 @@ class _Compiler:
             if raw.get(key):
                 self.report(q.id, key, "source question setting requires review")
         bounds = self.form_bounds(q, raw)
+        required = self.form_requirements(q, raw)
         if (
             q.type == "rank"
             and q.validation
@@ -10875,7 +10936,7 @@ class _Compiler:
                     "Validation",
                     "Additional source rank validation settings require review",
                 )
-        elif not bounds and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot") and q.validation and (
+        elif not (bounds or required) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot") and q.validation and (
             q.validation.force_response
             or (
                 q.validation.type not in (None, "None")
@@ -11644,6 +11705,14 @@ class _Compiler:
             attach_picture_form(self, q, items, pictures)
             if reminder is not None:
                 self.response_reminders.update({item.question_name: reminder for item in items})
+        if required and len(items) == len(q.choices) and all(item.question_type == "free_text" for item in items):
+            for choice, item in zip(q.choices, items, strict=True):
+                if choice.id in required:
+                    self.response_reminders.pop(item.question_name, None)
+                else:
+                    self.response_reminders[item.question_name] = False
+        elif required:
+            self.report(q.id, "Validation", "Could not bind required fields to plain text entries")
         if number_formats is not None:
             self.numeric_row_settings.update({
                 item.question_name: {"optional": not q.validation.force_response, "format": fmt}

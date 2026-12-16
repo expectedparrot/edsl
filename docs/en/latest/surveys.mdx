@@ -1045,6 +1045,22 @@ Rehearse native order/sampling policies with local model execution and inspect
 `randomization.*` in Results; these mappings do not imply Humanize or full remote
 job-offload support.
 
+### Rate names from an earlier form
+
+To rate people named on an earlier page, collect each name in a separate
+free-text field. Use a stable matrix key per field, such as `row_3`, and
+pipe the name into its label. Include only fields with nonempty answers.
+Skip the grid when all are blank. Test two identical names and then clear
+one. The remaining row should keep its original key.
+
+On import, `EnteredChoicesTextEntry` can supply a single-answer Likert
+grid or dropdown from a submitted text form in the same fixed sequence.
+Inspect `data.entered_form_rows` for the source question and field IDs.
+A custom validation rule consisting entirely of local `NotEmpty` tests
+joined by AND sets the fields in `data.required_form_fields` as required.
+Coopr uses its standard validation message. Check the original wording
+separately. Mixed predicates and ambiguous references require review.
+
 ### Follow up on a matrix column
 
 Suppose a grid asks which services someone used. Ask for a rating of

@@ -157,6 +157,8 @@ def import_qsf_command(
     For assignments at the end of shuffled pages, check data.shuffled_page_writes.
     For grids built from submitted fields, data.matrix_column_keys lists the possible keys.
     Check data.exclusive_matrix_options for columns that must be selected alone in a row.
+    Check data.entered_form_rows for submitted text fields used as matrix rows
+    and data.required_form_fields for fields required by local validation.
     For follow-ups on a matrix, check data.carried_matrix_rows for the
     source, scale ID and row keys, rank columns or slider names.
     Check data.piped_rankings for rankings built from earlier preferences.
@@ -354,6 +356,14 @@ def import_qsf_command(
         diagnostic_count += len(report.archived_questions.diagnostics)
     review_required = bool(diagnostic_count)
     summary = {
+        "entered_form_rows": [
+            {"qid": row["qid"], **row["entered_form_rows"]}
+            for row in report.questions if row.get("entered_form_rows")
+        ],
+        "required_form_fields": [
+            {"qid": row["qid"], "fields": row["required_form_fields"]}
+            for row in report.questions if row.get("required_form_fields")
+        ],
         "carried_matrix_rows": [
             {"qid": row["qid"], **row["carried_matrix_rows"]}
             for row in report.questions if row.get("carried_matrix_rows")
@@ -975,6 +985,8 @@ def import_qsf_command(
         "response_quality_options": summary["response_quality_options"],
         "matrix_column_keys": summary["matrix_column_keys"],
         "exclusive_matrix_options": summary["exclusive_matrix_options"],
+        "entered_form_rows": summary["entered_form_rows"],
+        "required_form_fields": summary["required_form_fields"],
         "carried_matrix_rows": summary["carried_matrix_rows"],
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,

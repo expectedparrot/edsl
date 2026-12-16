@@ -2055,6 +2055,27 @@ after `ep surveys import-qsf`. In Coopr, selecting an exclusive column
 clears other checks on that row. Choosing a regular column clears the
 exclusive answer. Confirm that selections in other rows stay put.
 
+### Carry submitted text into matrix rows
+
+To rate people named on an earlier page, collect each name in a separate
+free-text field. Use a stable matrix key per field, such as `row_3`, and
+pipe the name into its label. Include only fields with nonempty answers.
+Skip the grid when all are blank. Test two identical names and then clear
+one. The remaining row should keep its original key.
+
+On import, `EnteredChoicesTextEntry` can supply a single-answer Likert
+grid or dropdown from a submitted text form in the same fixed sequence.
+Inspect `data.entered_form_rows` for the source question and field IDs.
+A custom validation rule consisting entirely of local `NotEmpty` tests
+joined by AND sets the fields in `data.required_form_fields` as required.
+Coopr uses its standard validation message. Check the original wording
+separately. Mixed predicates and ambiguous references require review.
+
+With archived questions enabled, a deleted grid can be reopened with
+its source as a separate survey in `archived_questions.carry_forward_blocks`.
+This also works for grids filtered by an earlier matrix column. The
+deleted follow-up stays out of the live questionnaire.
+
 ### Carry rows from a matrix column
 
 For a required single-answer Likert matrix, a later grid or horizontal

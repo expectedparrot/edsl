@@ -103,6 +103,83 @@ def matrix_rank_source(raw):
     return match[1] if match else None
 
 
+def grid_source(raw):
+    """Identify a matrix whose rows all come from one submitted source."""
+    dynamic = raw.get("DynamicChoices")
+    if (
+        raw.get("QuestionType") != "Matrix" or raw.get("Selector") != "Likert"
+        or raw.get("SubSelector") not in ("SingleAnswer", "DL")
+        or not isinstance(dynamic, dict) or dynamic.get("Type") != "Dynamic"
+        or dynamic.get("DynamicType") != "ChoiceGroup"
+        or dynamic.keys() - {"Type", "DynamicType", "Locator", "Description"}
+    ):
+        return None
+    match = re.fullmatch(
+        r"q://([^/{}]+)/ChoiceGroup/(?:EnteredChoicesTextEntry|(?:Unselected|Selected)ChoicesForAnswer/[0-9]+)",
+        str(dynamic.get("Locator")),
+    )
+    return match[1] if match else None
+
+
+def entered_form_rows(compiler, question, raw, rows, guards, guard, submitted):
+    """Use the submitted form field ID as the key, even for duplicate labels."""
+    source = grid_source(raw)
+    if (
+        not source or source not in rows or source not in guards or guards[source] != guard
+        or raw["DynamicChoices"]["Locator"] != f"q://{source}/ChoiceGroup/EnteredChoicesTextEntry"
+        or question.type != "matrix_single" or question.choices or not question.scale
+        or any(raw.get(k) for k in (
+            "Choices", "ChoiceOrder", "ChoiceDisplayLogic", "DynamicChoicesData", "Language",
+            "AnswerDisplayLogic", "DynamicAnswers", "DynamicAnswersData", "CarryForwardChoices",
+            "DisplayLogic", "InPageDisplayLogic", "SkipLogic", "DefaultChoices", "Randomization",
+            "ChoiceRandomization", "GradingData", "ChoiceGroups", "ChoiceDataExportTags",
+        ))
+    ):
+        return None
+    parent, items = rows[source]
+    definition = compiler.raw[source]
+    ids = [c.id for c in parent.choices]
+    if (
+        definition.get("QuestionType") != "TE" or definition.get("Selector") != "FORM"
+        or not isinstance(definition.get("Choices"), dict) or not ids
+        or len(ids) != len(set(ids)) or set(ids) != set(definition["Choices"])
+        or not isinstance(definition.get("ChoiceOrder"), list)
+        or list(map(str, definition["ChoiceOrder"])) != ids
+        or len(ids) != len(items) or not all(re.fullmatch(r"[0-9]+", i) for i in ids)
+        or any(definition.get(k) for k in (
+            "DisplayLogic", "InPageDisplayLogic", "SkipLogic", "Randomization", "ChoiceRandomization",
+            "DynamicChoices", "DynamicChoicesData", "DefaultChoices", "Language", "ChoiceDisplayLogic",
+        ))
+        or any(not isinstance(c, dict) or c.get("DisplayLogic") for c in definition["Choices"].values())
+    ):
+        return None
+    choices, conditions, fields = [], {}, {}
+    for choice, item in zip(parent.choices, items, strict=True):
+        name = item.question_name
+        if (
+            item.question_type != "free_text"
+            or submitted.get((source, "ChoiceTextEntryValue", choice.id)) != name
+            or name not in compiler.text_entry_guards or compiler.text_entry_guards[name] != guard
+        ):
+            return None
+        row = "row_" + choice.id
+        fields[choice.id] = name
+        choices.append(replace(
+            choice, text="${q://" + source + "/ChoiceTextEntryValue/" + choice.id + "}",
+            recode=None, export_tag=None,
+        ))
+        conditions[row] = (
+            f"({name} is defined and {name}.answer is string and {name}.answer | length > 0)"
+        )
+    # Rules see quoted strings, while rendered rows see raw values.
+    from .skips import entry_presence
+
+    empty = "not (" + " or ".join(entry_presence(n, "NotEmpty") for n in fields.values()) + ")"
+    local = dict(raw, DynamicChoices=None, ChoiceOrder=ids,
+                 Choices={c.id: {"Display": c.text} for c in choices})
+    return replace(question, choices=choices), local, conditions, empty, dict(source_id=source, fields=fields)
+
+
 def carried_matrix_rows(compiler, question, raw, rows, guards, guard):
     """Select submitted Likert rows by original answer ID within a fixed block."""
     from .piping import matrix_sources
