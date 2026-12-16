@@ -261,6 +261,29 @@ def inactive_choice_order(raw):
     )
 
 
+def carousel_matrix_settings(raw):
+    """Use a single shared scale with one statement on screen at a time."""
+    config = raw.get("Configuration") or {}
+    if (
+        not isinstance(config, dict)
+        or config.keys() - {"QuestionDescriptionOption", "TextPosition", "ChoiceColumnWidth",
+                            "ChoiceColumnWidthPixels", "MobileFirst", "RepeatHeaders",
+                            "ShowProgress", "AutoadvanceStatements"}
+        or config.get("TextPosition", "inline") != "inline"
+        or any(not isinstance(config.get(k, True), bool) for k in ("ShowProgress", "AutoadvanceStatements"))
+        or any(raw.get(k) for k in ("DefaultChoices", "DynamicChoices", "DynamicChoicesData",
+                                    "DynamicAnswers", "DynamicAnswersData", "ChoiceDisplayLogic",
+                                    "AnswerDisplayLogic", "ColumnLabels"))
+        or any(not isinstance(raw.get(k), dict) or not raw[k] or any(
+            not isinstance(c, dict) or c.get("DisplayLogic") or flagged(c.get("TextEntry"))
+            or c.get("Image") or not isinstance(c.get("Display"), str)
+            for c in raw[k].values()
+        ) for k in ("Choices", "Answers"))
+    ):
+        raise ValueError("Unsupported carousel matrix configuration")
+    return {"format": {"type": "carousel", "advance_on_select": config.get("AutoadvanceStatements", True)}}
+
+
 def drag_drop_matrix_settings(raw):
     """One statement per card, one destination per scale point."""
     config = raw.get("Configuration") or {}
@@ -443,7 +466,7 @@ def single_response_matrix(q, raw):
     return (
         q.type == "matrix_single"
         and raw.get("Selector") in ("Likert", "Profile")
-        and raw.get("SubSelector") in ("SingleAnswer", "DL", "DND")
+        and raw.get("SubSelector") in ("SingleAnswer", "DL", "DND", "SACV")
     )
 
 

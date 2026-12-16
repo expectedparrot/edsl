@@ -148,3 +148,47 @@ def test_archived_rows_and_shuffle_remain_in_separate_restoration(style, tmp_pat
 def test_incomplete_or_dynamic_grid_needs_review(changes):
     report = import_qsf(no_columns(**changes), include_archived_questions=True)
     assert not report.archived_questions.scale_templates
+
+
+def test_restore_title_and_endpoint_labels_with_empty_axes():
+    from edsl.interop.qsf import restore_scale_columns
+
+    def captions(*texts):
+        return [{"Display": t, "IsLabelDefault": False} for t in texts]
+
+    for data, restore, expected in [
+        (no_columns(ColumnLabels=captions("Dollars")), restore_scale_columns, ["Dollars"]),
+        (example(True, ColumnLabels=captions("Easy", "Hard")), restore_scale_rows, ["Often — Easy", "Never — Hard"]),
+    ]:
+        template = import_qsf(data, include_archived_questions=True).archived_questions.scale_templates["QIDold"]
+        result = restore(template, {"2": "A", "1": "B"})
+        assert all(t in result.survey.questions[0].question_text for t in expected)
+        assert template == data["SurveyElements"][1]["Payload"]
+    invalid = no_columns(ColumnLabels=captions("${q://QID1/SelectedAnswer}"))
+    assert not import_qsf(invalid, include_archived_questions=True).archived_questions.scale_templates
+
+
+def test_deleted_profile_requires_explicit_bijection(tmp_path):
+    from edsl.interop.qsf import restore_profile_columns
+    from tests.test_cli_qsf import invoke
+
+    data = no_columns(Selector="Profile", AnswerOrder=["2", "7"], AnswerColumns=2,
+                      Answers={r: {"1": {"Display": "Low " + r}, "2": {"Display": "High " + r}}
+                               for r in ("2", "8")})
+    path = tmp_path / "profile.qsf"
+    path.write_text(json.dumps(data))
+    output, receipt = invoke(path, tmp_path / "live.ep", "--include-archived-questions")
+    assert output.exit_code == 0, output.output
+    assert receipt["data"]["scale_restoration"] == {"QIDold": "restore_profile_columns"}
+    report = import_qsf(data, include_archived_questions=True)
+    template = report.archived_questions.scale_templates["QIDold"]
+    original = deepcopy(template)
+    for binding in ({}, {"2": "1", "7": "1"}, {"2": "1", "9": "2"}):
+        with pytest.raises(ValueError):
+            restore_profile_columns(template, binding)
+    matrix, = restore_profile_columns(template, {"7": "1", "2": "2"}).survey.questions
+    assert matrix.question_options == ["[2]", "[7]"]
+    assert matrix.cell_labels["Eight"] == ["High 8", "Low 8"]
+    assert template == original and not report.archived_questions.survey.questions
+    del data["SurveyElements"][1]["Payload"]["Answers"]["2"]["1"]
+    assert not import_qsf(data, include_archived_questions=True).archived_questions.scale_templates

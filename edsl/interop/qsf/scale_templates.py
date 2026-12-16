@@ -12,6 +12,23 @@ def _static(value):
     )
 
 
+def _captions(raw):
+    """A single scale title or two endpoint labels. Never invent a missing response."""
+    captions = raw.get("ColumnLabels") or []
+    if not isinstance(captions, list) or any(not isinstance(c, dict) for c in captions):
+        return None
+    if not captions or all(c.get("IsLabelDefault") is True for c in captions):
+        return []
+    if len(captions) not in (1, 2) or any(
+        c.keys() != {"Display", "IsLabelDefault"} or c["IsLabelDefault"] is not False
+        or not isinstance(c["Display"], str) or not c["Display"].strip()
+        or not _static(c["Display"]) or "<" in unescape(c["Display"])
+        for c in captions
+    ):
+        return None
+    return [c["Display"] for c in captions]
+
+
 def _supported(raw, *, columns=False):
     if (
         not isinstance(raw, dict) or not isinstance(raw.get("QuestionID"), str)
@@ -19,6 +36,8 @@ def _supported(raw, *, columns=False):
     ):
         return False
     kind = raw.get("QuestionType")
+    if kind == "Matrix" and _captions(raw) is None:
+        return False
     if columns:
         choices = raw.get("Choices")
         shuffle = raw.get("Randomization")
@@ -56,7 +75,6 @@ def _supported(raw, *, columns=False):
         or sorted(map(str, raw["AnswerOrder"])) != sorted(raw["Answers"])
         or not isinstance(raw.get("ColumnLabels") or [], list)
         or any(not isinstance(v, dict) or v.keys() != {"Display"} for v in raw["Answers"].values())
-        or any(not isinstance(c, dict) or not c.get("IsLabelDefault") for c in raw.get("ColumnLabels") or [])
     ):
         return False
     allowed = {
@@ -66,7 +84,7 @@ def _supported(raw, *, columns=False):
         "NextChoiceId", "NextAnswerId", "Answers", "AnswerOrder", "ColumnLabels", "Labels",
     }
     if columns:
-        allowed -= {"ColumnLabels", "Labels"}
+        allowed.discard("Labels")
         allowed.update(("Choices", "ChoiceOrder", "Randomization"))
     elif raw.get("Choices") not in ([], {}) or raw.get("ChoiceOrder") != []:
         return False
@@ -86,11 +104,61 @@ def _supported(raw, *, columns=False):
     )
 
 
+def _unbound_profile(raw):
+    """A complete deleted cell bank whose column IDs disagree with AnswerOrder."""
+    if not isinstance(raw, dict) or (
+        raw.get("QuestionType"), raw.get("Selector"), raw.get("SubSelector")
+    ) != ("Matrix", "Profile", "SingleAnswer"):
+        return False
+    rows, cells = raw.get("Choices"), raw.get("Answers")
+    order = raw.get("AnswerOrder")
+    if (not isinstance(order, list) or len(order) < 2
+            or not all(isinstance(k, (str, int)) and str(k).isdigit() for k in order)
+            or len(set(map(str, order))) != len(order)
+            or raw.get("AnswerColumns") != len(order)
+            or not isinstance(rows, dict) or not rows or not isinstance(cells, dict)
+            or cells.keys() != rows.keys() or not _static(cells)):
+        return False
+    expected = {str(i + 1) for i in range(len(order))}
+    if expected == set(map(str, order)) or any(
+        not isinstance(row, dict) or row.keys() != expected or any(
+            not isinstance(cell, dict) or cell.keys() != {"Display"}
+            or not isinstance(cell["Display"], str) or not cell["Display"].strip()
+            for cell in row.values()
+        ) for row in cells.values()
+    ):
+        return False
+    # Reuse the deleted row-bank restrictions on metadata and dynamic behavior.
+    return _supported(dict(raw, Selector="Likert", Answers=[], AnswerOrder=[], AnswerColumns=None),
+                      columns=True)
+
+
+def restore_profile_columns(template, cell_keys):
+    """Map each exported column ID to a saved cell key before reusing a deleted profile."""
+    if not _unbound_profile(template):
+        raise ValueError("Expected an archived profile with conflicting column IDs")
+    order = list(map(str, template["AnswerOrder"]))
+    if (not isinstance(cell_keys, dict) or set(cell_keys) != set(order)
+            or not all(isinstance(v, str) for v in cell_keys.values())
+            or set(cell_keys.values()) != {str(i + 1) for i in range(len(order))}):
+        raise ValueError("Bind each answer ID to a different saved cell key")
+    payload = deepcopy(template)
+    payload["Answers"] = {
+        row: {key: cells[cell_keys[key]] for key in order}
+        for row, cells in payload["Answers"].items()
+    }
+    result = _import_restored(payload)
+    questions = result.survey.questions
+    if len(questions) != 1 or questions[0].question_type != "matrix" or not questions[0].cell_labels:
+        raise ValueError("Cannot restore the profile with these cell bindings")
+    return result
+
+
 def deleted_scale_template(raw, element):
-    """Keep the scale and any ID-specific thumb positions, without inferring rows."""
+    """Keep the scale and its original keys until a missing axis or binding is supplied."""
     if (
         element.raw == {"Type": "Question", "QuestionID": raw.get("QuestionID")}
-        and (_supported(raw) or _supported(raw, columns=True))
+        and (_supported(raw) or _supported(raw, columns=True) or _unbound_profile(raw))
     ):
         return deepcopy(raw)
 
@@ -127,6 +195,17 @@ def _restore_question(template, bindings, axis):
     payload = deepcopy(template)
     payload["Answers" if columns else "Choices"] = {k: {"Display": escape(v)} for k, v in bindings.items()}
     payload["AnswerOrder" if columns else "ChoiceOrder"] = list(bindings)
+    if payload.get("Selector") == "Likert" and (captions := _captions(payload)):
+        # Keep native answer keys untouched. Put the captions beside the
+        # prompt, pairing endpoints with the actual displayed scale order.
+        if len(captions) == 2:
+            order = payload["AnswerOrder"]
+            if len(order) < 2:
+                raise ValueError("Two endpoint labels require two or more scale points")
+            endpoints = [payload["Answers"][str(k)]["Display"] for k in (order[0], order[-1])]
+            captions = [f"{point} — {caption}" for point, caption in zip(endpoints, captions)]
+        payload["QuestionText"] += "<br>" + "<br>".join(captions)
+        del payload["ColumnLabels"]
     return _import_restored(payload)
 
 

@@ -1026,7 +1026,7 @@ def convert_item(
             )
         choices = labels(q.scale)
         cells = profile_cells(q, raw, opts) if raw.get("Selector") == "Profile" else None
-        if not row_conditions and not prompt and len(opts) == 1 and cells is None and raw.get("SubSelector") != "DND":
+        if not row_conditions and not prompt and len(opts) == 1 and cells is None and raw.get("SubSelector") not in ("DND", "SACV"):
             return [
                 QuestionMultipleChoice(
                     question_name=name, question_text=opts[0], question_options=choices

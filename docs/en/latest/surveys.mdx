@@ -177,6 +177,33 @@ question with the same scale, supply ordered row IDs and plain labels to
 separate survey and its Humanize settings. Slider starts follow the row IDs.
 The importer leaves the original survey unchanged and never guesses missing labels.
 
+Use `restore_scale_columns` for the inverse case, a grid with rows and
+no scale. Restored scale titles and endpoint captions appear with the prompt.
+For a deleted Profile grid with conflicting column IDs, check
+`data.scale_restoration`. The helper `restore_profile_columns` requires a
+one-to-one mapping from original answer ID to saved cell key. Verify the
+mapping from study records before reusing the result.
+
+### Display examples and collect ratings
+
+To shuffle examples on one page, use a `SurveyMessage` heading and a
+message for each example. Group them on one page, set Humanize survey
+presentation to `group` and call `survey.randomize_question_order` with
+only the example names and `fixed_page_slots=True`. On a new draw check
+that the heading stays first. Reload the same draw to check the order.
+
+For a rating scale, use `QuestionMatrix`. In the Humanize settings for
+that question, set `format` to
+`{"type": "carousel", "advance_on_select": True}` to show one statement
+at a time. Each answer still belongs to its row. Inspect
+`data.matrix_carousels` after importing a Qualtrics SACV matrix.
+
+Check `data.matrix_displays` for grids used as instructions. The importer
+recognizes optional bulleted lists and timed illustrations with explicitly
+empty axes. When a picture page retains a shuffle from the following
+rating grid, verify the reported `following_grid`, the original picture
+and the timer. This mapping infers that the picture has no answer control.
+
 ### Divide a fixed total between earlier answers
 
 To split 100 points between two projects named on earlier pages, use a

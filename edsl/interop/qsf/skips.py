@@ -415,7 +415,7 @@ def matrix_cell(test, question, item, raw, *, stable_rows=False):
         or test.get("Operator") not in ("Selected", "NotSelected")
         or raw.get("Selector") != "Likert"
         or not (
-            item.question_type == "matrix" and raw.get("SubSelector") in ("SingleAnswer", "DL", "DND")
+            item.question_type == "matrix" and raw.get("SubSelector") in ("SingleAnswer", "DL", "DND", "SACV")
             or item.question_type == "checkbox_matrix" and raw.get("SubSelector") == "MultipleAnswer"
         )
         or any(raw.get(key) for key in (

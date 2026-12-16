@@ -70,6 +70,7 @@ from .timing import (
     bind_timers, deleted_timer_template, page_submit_comparison, standalone_timer_pages,
 )
 from .static_messages import visible_message_html
+from .matrix_displays import display_matrix
 from .prompt_content import styled_prompt
 from .questions import (
     archived_player, bound_choice_passage, choice_spacer, convert_item, display, profile_checkboxes,
@@ -96,6 +97,7 @@ from .choices import (
     copied_choices,
     choice_slot_order,
     choice_subset,
+    carousel_matrix_settings,
     drag_drop_matrix_settings,
     effective_choice_order,
     inactive_essay_orders,
@@ -501,7 +503,11 @@ def _question_schema(
             settings["request_response"] = True
         entries[name] = settings
     schema = {"questions": entries}
-    if any(len(row.get("budget_cells", {})) > 1 or row.get("independent_scales") or row.get("form_images") for row in questions) or any(
+    if any(
+        len(row.get("budget_cells", {})) > 1 or row.get("independent_scales")
+        or row.get("form_images") or row.get("matrix_display")
+        for row in questions
+    ) or any(
         isinstance(entry.get("format"), dict) and entry["format"].get("type") == "numeric_row"
         for entry in choice_settings.values()
     ):
@@ -1208,6 +1214,7 @@ class _Compiler:
         self.drawing_settings = {}
         self.numeric_row_settings = {}
         self.matrix_settings = {}
+        self.matrix_displays = {}
         self.matrix_inputs = {}
         self.response_reminders = {}
         self.optional_budgets = []
@@ -2057,8 +2064,11 @@ class _Compiler:
                 and (template := deleted_scale_template(raw, discarded[qid]))
             ):
                 scale_templates[qid] = template
-                axis = "columns" if template.get("Choices") else "rows"
-                self.report(qid, kind, f"Deleted scale has no {axis}. Supply IDs and labels with restore_scale_{axis}.")
+                if template.get("Selector") == "Profile":
+                    self.report(qid, kind, "Deleted profile column IDs conflict. Bind cell keys with restore_profile_columns.")
+                else:
+                    axis = "columns" if template.get("Choices") else "rows"
+                    self.report(qid, kind, f"Deleted scale has no {axis}. Supply IDs and labels with restore_scale_{axis}.")
                 items = []
             elif kind == "Meta":
                 note = timer_notes.get(
@@ -2374,13 +2384,13 @@ class _Compiler:
             candidate = copy.deepcopy(survey)
             question_names = candidate.question_names
             try:
-                if plan["kind"] in ("slider_row_order", "numeric_row_order"):
+                if plan["kind"] in ("slider_row_order", "numeric_row_order", "display_row_order"):
                     rows = set(plan["rows"])
                     if not any(
                         rows <= set(question_names[a : b + 1])
                         for a, b in candidate.question_groups.values()
                     ):
-                        raise ValueError("Numeric rows require a shared source page")
+                        raise ValueError("Shuffled rows require a shared source page")
                     candidate.randomize_question_order(
                         plan["name"], plan["questions"], fixed_page_slots=True
                     )
@@ -2487,6 +2497,7 @@ class _Compiler:
                         "grouped_question_order": "RandomizeQuestions",
                         "slider_row_order": "Randomization",
                         "numeric_row_order": "Randomization",
+                        "display_row_order": "Randomization",
                     }[plan["kind"]],
                     str(exc),
                 )
@@ -11158,6 +11169,8 @@ class _Compiler:
                 "min_non_neutral": item.min_non_neutral,
                 "max_non_neutral": item.max_non_neutral,
             }}
+        if items and question.id in self.matrix_displays:
+            mapping["matrix_display"] = self.matrix_displays[question.id]
         if items and question.id in self.recovered_entry_pipes:
             mapping["recovered_entry_pipe"] = self.recovered_entry_pipes[question.id]
         if items and question.id in self.copied_banks:
@@ -11235,6 +11248,11 @@ class _Compiler:
         }}
 
     def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None, row_sample=None, complement=None, budget_inputs=False, deleted_rating=None):
+        if (not archived and q.type == "matrix_single" and raw.get("Selector") == "Likert"
+                and not q.scale and not drawn_prompt and q.id not in self.loop_positions):
+            messages = display_matrix(self, q, raw, flow_id)
+            if messages is not None:
+                return messages
         inherited = None
         if raw.get("QuestionType") == "Slider" and raw.get("DynamicChoices"):
             inherited = carried_slider_rows(
@@ -11965,6 +11983,15 @@ class _Compiler:
                 self.message_css[name] = css
                 self.assignments.append(binding)
                 items = [item]
+            elif q.type == "matrix_single" and raw.get("SubSelector") == "SACV":
+                settings = carousel_matrix_settings(raw)
+                items = convert_item(q, raw, name, notes, archived=archived)
+                self.matrix_settings[name] = settings
+                if (raw.get("Configuration") or {}).get("ShowProgress") is False:
+                    self.message_css[name] = (
+                        f'.edsl-survey-item[data-question-name="{name}"] '
+                        '.edsl-matrix-carousel-status { display: none; }'
+                    )
             elif q.type == "matrix_single" and raw.get("SubSelector") == "DND":
                 settings = drag_drop_matrix_settings(raw)
                 items = convert_item(q, raw, name, notes)

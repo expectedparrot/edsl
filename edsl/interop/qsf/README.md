@@ -3156,6 +3156,26 @@ When a full question shuffle
 uses separated positions on one page, the native fixed slots keep the
 intervening prompts and the page timer in place.
 
+### Matrix displays and carousels
+
+`ep surveys import-qsf` lists display-only Likert definitions in
+`data.matrix_displays`. A list has a heading ending in a colon, explicitly
+empty answer columns, optional validation and static bulleted rows. The
+`rows` mapping identifies each message by its Qualtrics row ID. A full
+shuffle uses EDSL fixed page slots and preserves the heading.
+
+A timed picture needs explicitly empty row and column banks and orders,
+a single picture prompt with a page timer and an available raster. Where
+the editor retained a required response or a row shuffle, the next page
+must supply the same full shuffle and all its rows in an actual grid.
+Verify the `following_grid` inference against the original survey. The
+image travels in the ScenarioList and the timer stays on the picture page.
+
+For `Matrix/Likert/SACV`, `data.matrix_carousels` reports the Humanize
+carousel format. `AutoadvanceStatements` sets `advance_on_select`.
+Disabling `ShowProgress` hides only that question's item count. The
+answer remains a matrix of statements and selected scale points.
+
 ### Best and worst choices
 
 For a forced `Matrix/MaxDiff` task, the importer requires two fixed
@@ -3542,6 +3562,16 @@ receipt for the right helper. For a single-answer or dropdown grid use
 `edsl.interop.qsf` with your own ordered answer IDs and labels. The
 separate matrix preserves the row order and any full row shuffle. Dropdown
 rows render as single-choice rows. The importer never invents a missing scale.
+
+One non-default column caption becomes a scale title on restoration. Two
+captions accompany the first and last displayed options in the prompt.
+
+A deleted Profile grid may retain numbered cells in every row while
+`AnswerOrder` contains different IDs. Its template keeps both inventories.
+Use `restore_profile_columns(template, {"2": "1", "7": "2"})` when study
+records confirm that answer 2 belongs to the first stored cell and answer 7
+to the second. Each cell key must be used once. The helper builds a
+separate matrix and leaves the deleted source unchanged.
 
 ### Survey library references and nearby fields
 

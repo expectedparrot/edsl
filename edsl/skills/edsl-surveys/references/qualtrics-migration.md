@@ -40,8 +40,22 @@ labels require source evidence. Never add the test rows to the live import.
 If the deleted grid has rows but no answer columns, `data.scale_restoration`
 points to `restore_scale_columns` in the same module. Supply ordered answer IDs
 and labels, then verify the row order and any shuffle in the separate result.
-Use study records for historical labels. Keep live grids with missing columns
-under review.
+Use study records for historical labels. Check any title and both endpoint
+captions on the restored prompt. For a deleted Profile grid with conflicting
+IDs, `restore_profile_columns` requires every answer ID mapped to a distinct
+saved cell key. Keep the original template until that mapping is verified.
+
+Inspect `data.matrix_displays` before interpreting a missing scale. A bulleted
+list can be an instruction. When building from a brief, group a heading and
+one SurveyMessage per example on the same page. Shuffle just the example
+names with `fixed_page_slots=True`. For a timed illustration check the image
+file and timer together. If `following_grid` is present, verify the next
+page owns the shuffled response rows. Keep ambiguous cases under review.
+
+Use `QuestionMatrix` and Humanize `format={"type": "carousel",
+"advance_on_select": True}` for one statement at a time. Check
+`data.matrix_carousels` for SACV imports. Test navigation, whether choosing
+an answer advances the item, progress visibility and stored row keys.
 
 Check `data.forms_without_fields` for optional forms imported as messages.
 Make sure the text can stand alone without an answer. If the brief asks for

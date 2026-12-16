@@ -43,7 +43,7 @@ def _terms(raw, mapped, grades, *, domains=None):
         if (
             raw.get("QuestionType") != "Matrix"
             or raw.get("Selector") != "Likert"
-            or raw.get("SubSelector") not in ("SingleAnswer", "DL", "DND")
+            or raw.get("SubSelector") not in ("SingleAnswer", "DL", "DND", "SACV")
         ):
             return None
         rows = sampled_matrix_keys(question, raw, item)

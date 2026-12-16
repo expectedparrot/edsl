@@ -152,6 +152,9 @@ def import_qsf_command(
     Review data.dependent_shuffles for submission boundaries and appended warnings.
     Inspect data.score_draw_steps for scores saved alongside independent draws.
     Test ties and missing answers when comparing two submitted numbers.
+    Inspect data.matrix_displays for shuffled lists and timed pictures with no
+    response cells. Verify following_grid when an empty picture has a saved shuffle.
+    Inspect data.matrix_carousels for one-row-at-a-time rating controls.
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
     Verify data.recovered_form_references against the listed prompts and choices.
     Inspect data.recovered_entry_pipes for inferred text answers in alternative blocks.
@@ -404,6 +407,16 @@ def import_qsf_command(
             for row in report.questions if row.get("carried_matrix_rows")
         ],
         "question_count": len(report.survey.questions),
+        "matrix_displays": [
+            {"qid": row["qid"], "flow_id": row["flow_id"], "heading": row["edsl_names"][0],
+             **row["matrix_display"]}
+            for row in report.questions if row.get("matrix_display")
+        ],
+        "matrix_carousels": [
+            {"qid": row["qid"], "question": name, **report.matrix_settings[name]["format"]}
+            for row in report.questions for name in row["edsl_names"]
+            if report.matrix_settings.get(name, {}).get("format", {}).get("type") == "carousel"
+        ],
         "recovered_entry_pipes": [
             {"flow_id": row["flow_id"], "qid": row["qid"], **row["recovered_entry_pipe"]}
             for row in report.questions if row.get("recovered_entry_pipe")
@@ -1178,7 +1191,8 @@ def import_qsf_command(
             )
         if archive.scale_templates:
             summary["scale_restoration"] = {
-                qid: "restore_scale_columns" if template.get("Choices") else "restore_scale_rows"
+                qid: ("restore_profile_columns" if template.get("Selector") == "Profile"
+                      else "restore_scale_columns" if template.get("Choices") else "restore_scale_rows")
                 for qid, template in archive.scale_templates.items()
             }
             summary["scale_restoration_guide"] = (
