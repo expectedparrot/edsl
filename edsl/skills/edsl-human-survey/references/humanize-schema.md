@@ -341,6 +341,7 @@ Supported on every question type except `compute` and `image_generation` (both a
 | `numerical` | yes | input/slider | — |
 | `numerical_range` | yes | input | — |
 | `rank` | yes | — | — |
+| `side_by_side` | no (set `required` on its columns) | — | — |
 | `top_k` | yes | — | — |
 | `url` | yes | — | — |
 | `yes_no` | yes | radio/dropdown | — |

@@ -129,6 +129,7 @@ from .question_functional import QuestionFunctional
 from .question_compute import QuestionCompute
 from .question_detect_ai import QuestionDetectAI, DetectAI
 from .question_list import QuestionList
+from .question_side_by_side import QuestionSideBySide
 from .question_matrix import QuestionMatrix
 from .question_matrix_with_text import QuestionMatrixWithText
 from .question_dict import QuestionDict
@@ -204,6 +205,7 @@ __all__ = [
     "DetectAI",
     "QuestionList",
     "QuestionMatrix",
+    "QuestionSideBySide",
     "QuestionMatrixWithText",
     "QuestionNumerical",
     "QuestionNumericalRange",

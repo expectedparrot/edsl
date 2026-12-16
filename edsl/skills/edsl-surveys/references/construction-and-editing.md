@@ -18,7 +18,7 @@ For optional settings, read `constructor_parameters` in `ep schema show --questi
 
 ## Constraints, dynamic choices and rehearsal
 
-For one choice per grid row use `matrix`. For multiple choices per fixed row use `checkbox_matrix`. To generate matrix rows from a checkbox, pass `--param 'question_items={{ used.answer }}'` as the complete row list. A `NESTED_MATRIX_ROWS` warning supplies a patch. To restrict a follow-up menu to earlier selections, pass `--question-json '{"question_options":"{{ priorities.answer }}"}'` to `add-question`.
+For one choice per grid row use `matrix`. For multiple choices per fixed row use `checkbox_matrix`. When each column needs its own kind of input use `side_by_side`. To generate matrix rows from a checkbox, pass `--param 'question_items={{ used.answer }}'` as the complete row list. A `NESTED_MATRIX_ROWS` warning supplies a patch. To restrict a follow-up menu to earlier selections, pass `--question-json '{"question_options":"{{ priorities.answer }}"}'` to `add-question`.
 
 Hard checkbox limits require `min_selections`, `max_selections` and `permissive=false`. With permissive mode the count is advisory but choices must still come from the menu. Test saved constraints offline:
 
