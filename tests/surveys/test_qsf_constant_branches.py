@@ -416,8 +416,19 @@ def test_sibling_proof_requires_unique_placement_and_valid_positive_test(case):
         group["0"]["QuestionIDFromLocator"] = "QID2"
     report = import_qsf(data)
     assert not report.inactive_display_sources
-    expected = "Randomizer" if case == "shuffle" else "DisplayLogic"
-    assert any(d.feature == expected for d in report.diagnostics)
+    if case == "shuffle":
+        # A full shuffle can observe a prior answer, unlike the pick-one
+        # above. A saved later answer cannot reveal the first page.
+        from edsl.surveys.ordered_route import OrderedRoute
+
+        assert not report.diagnostics
+        saved = Survey.from_dict(report.survey.to_dict())
+        assert saved.question_order["block_order"]
+        assert OrderedRoute(saved).next("consent", {"consent": "Oui"}) == "feedback"
+        assert OrderedRoute(saved).next("consent", {"consent": "Non"}) is None
+        assert OrderedRoute(saved, ["feedback", "consent"]).first({"consent": "Oui"}) == "consent"
+    else:
+        assert any(d.feature == "DisplayLogic" for d in report.diagnostics)
 
 
 def test_sibling_inside_a_shuffle_keeps_an_independent_or_condition():
