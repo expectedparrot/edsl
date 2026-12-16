@@ -91,17 +91,43 @@ VisibilityType = Literal["private", "public", "unlisted"]
 # even if present here, so a stored job cannot write files or exfiltrate.
 _POST_RUN_ALLOWED_METHODS = frozenset(
     {
-        "to_pandas", "to_dict", "to_csv", "to_json", "to_list", "select",
-        "filter", "sort_values", "head", "tail", "groupby", "pivot", "melt",
-        "drop", "rename", "to_scenario_list", "to_agent_list", "to_survey",
-        "concatenate", "collapse", "expand", "first", "last",
-        "len", "str", "repr", "bool", "int", "float", "hash", "iter",
-        "next", "reversed",
+        "to_pandas",
+        "to_dict",
+        "to_csv",
+        "to_json",
+        "to_list",
+        "select",
+        "filter",
+        "sort_values",
+        "head",
+        "tail",
+        "groupby",
+        "pivot",
+        "melt",
+        "drop",
+        "rename",
+        "to_scenario_list",
+        "to_agent_list",
+        "to_survey",
+        "concatenate",
+        "collapse",
+        "expand",
+        "first",
+        "last",
+        "len",
+        "str",
+        "repr",
+        "bool",
+        "int",
+        "float",
+        "hash",
+        "iter",
+        "next",
+        "reversed",
     }
 )
 _POST_RUN_DISALLOWED_METHODS = frozenset(
-    {"to_csv", "to_json", "to_excel", "to_docx", "to_sqlite", "to_pdf",
-     "save", "push"}
+    {"to_csv", "to_json", "to_excel", "to_docx", "to_sqlite", "to_pdf", "save", "push"}
 )
 
 
@@ -776,10 +802,14 @@ class Jobs(MarkdownPreviewMixin, Base):
             or self.treatment_assignment is not None
             or getattr(self, "_interviews", None)
         ):
-            raise JobsValueError("Crossing models with assigned pairs requires explicit or zipped assignments.")
+            raise JobsValueError(
+                "Crossing models with assigned pairs requires explicit or zipped assignments."
+            )
         panel = ModelList(models)
         if not panel:
-            raise JobsValueError("Supply at least one model to cross with the assigned pairs.")
+            raise JobsValueError(
+                "Supply at least one model to cross with the assigned pairs."
+            )
         pairs = dict.fromkeys((a, s) for a, s, _ in self.assignment_plan.iter_indices())
         rows = ((a, s, m) for a, s in pairs for m in range(len(panel)))
         plan = AssignmentPlan.from_explicit(rows, self.agents, self.scenarios, panel)
@@ -845,7 +875,9 @@ class Jobs(MarkdownPreviewMixin, Base):
             mode, count = "cross", len(self)
         summary = {"assignment_mode": mode, "interviews_per_iteration": count}
         if mode == "zip":
-            comparisons = self._assignment_plan.paired_identifier_counts(self.agents, self.scenarios)
+            comparisons = self._assignment_plan.paired_identifier_counts(
+                self.agents, self.scenarios
+            )
             if comparisons:
                 summary["paired_identifier_counts"] = comparisons
         return summary
@@ -2125,24 +2157,6 @@ class Jobs(MarkdownPreviewMixin, Base):
             converted_object._associated_results = results
 
         return converted_object
-
-    def pseudo_run(self) -> Optional["Results"]:
-        """Used to create a results object with the survey, agents and scenarios but with no answers.
-
-        This is a method used by Macros.
-        """
-        from ..results import Result, Results
-
-        results = []
-        for agent in self.agents or []:
-            for scenario in self.scenarios or [None]:
-                for model in self.models or [None]:
-                    r = Result.example()
-                    r.agent = agent
-                    r.scenario = scenario
-                    r.model = model
-                    results.append(r)
-        return Results(survey=self.survey, data=results)
 
     @staticmethod
     def _cleanup_async_clients() -> None:
