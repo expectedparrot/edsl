@@ -469,6 +469,11 @@ For a timer between a stimulus and a question, verify that the clock
 ends on submission, before any feedback based on the submitted answer.
 A live reveal remains in the same group.
 
+For repeated trials, keep each stimulus and decision on the same page.
+Test a stop on the decision and a skip within the page. If Back is
+enabled, change an earlier answer to bypass a completed trial. Check
+that its old decision can no longer end the survey.
+
 For a decision with a conditional follow-up, open both routes and inspect
 `browser_metadata`. When `submitted_before` names the follow-up, the capture
 belongs on the controller group before the submit. A live reveal stays

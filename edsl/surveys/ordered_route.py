@@ -294,15 +294,31 @@ class RespondentSequence:
 
         return members, group_of
 
+    def _must_reach_last(self, page):
+        """From any entry on this page, does the route run through its last item?"""
+        route = self.route
+        for left, right in zip(page, page[1:]):
+            if route.position[right] != route.position[left] + 1:
+                return False
+            if route.rules.applicable_rules(route.written[right], before_rule=True):
+                return False
+            if any(
+                rule.priority > -1 or rule.expression != "True"
+                for rule in route.rules.applicable_rules(route.written[left])
+            ):
+                return False
+        return bool(page)
+
     def next_page(
         self, current_group, answers, include_instructions=True, *, current_group_reached=False
     ):
         """Return the next page in this attempt's order.
 
         A forward walk can set current_group_reached when this sequence
-        just returned that page with the same answers. For a single question
-        that establishes the last reachable item without replaying the prefix.
-        An arbitrary resume or a change of answers needs the ordinary check.
+        just returned that page with the same answers. A page without
+        internal branches must reach its last question regardless of where
+        it was entered. Still evaluate the exit from that question. An
+        arbitrary resume or a change of answers needs the ordinary check.
         """
         from .exceptions import SurveyError
 
@@ -316,7 +332,7 @@ class RespondentSequence:
                 raise SurveyError(f"Group name {current_group!r} not found in survey.")
             page = members[current_group]
             reached = (
-                page if current_group_reached and len(page) == 1
+                page if current_group_reached and self._must_reach_last(page)
                 else [n for n in page if self.route.reaches(n, answers)]
             )
             last = reached[-1] if reached else (page[-1] if page else None)

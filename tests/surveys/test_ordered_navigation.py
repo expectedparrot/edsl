@@ -364,3 +364,53 @@ def test_known_group_still_checks_multi_item_pages():
     page = sequence.next_page(None, answers)
     assert page["question_names"] == ["first"]
     assert sequence.next_page("start", answers, current_group_reached=True)["question_names"] == ["last"]
+
+
+@pytest.mark.parametrize("decision", ["stop", "go"])
+def test_forward_walk_reuses_multi_item_page_and_checks_exit(monkeypatch, decision):
+    from edsl.surveys.ordered_route import RespondentSequence
+
+    survey = Survey([q("gate"), q("picture"), q("decision"), q("feedback")])
+    survey.add_question_group("gate", "gate", "screen")
+    survey.add_question_group("picture", "decision", "task")
+    survey.add_question_group("feedback", "feedback", "result")
+    survey.add_rule("gate", "{{ gate.answer }} == 'skip'", "feedback")
+    survey.add_stop_rule("decision", "{{ decision.answer }} == 'stop'")
+    sequence = RespondentSequence(survey, survey.question_names)
+    answers = {"gate": "ask", "decision": decision}
+    expected = sequence.next_page("task", answers)
+    assert expected["is_end"] == (decision == "stop")
+    if decision == "go":
+        assert expected["question_names"] == ["feedback"]
+
+    calls = []
+    reaches = sequence.route.reaches
+
+    def track(name, answers):
+        calls.append(name)
+        return reaches(name, answers)
+
+    monkeypatch.setattr(sequence.route, "reaches", track)
+    screen = sequence.next_page(None, answers)
+    task = sequence.next_page(screen["group_name"], answers, current_group_reached=True)
+    assert task["question_names"] == ["picture", "decision"]
+    assert sequence.next_page("task", answers, current_group_reached=True) == expected
+    assert not calls
+
+    # After Back the answer on the skipped page must no longer end the survey.
+    answers["gate"] = "skip"
+    assert sequence.next_page("task", answers)["question_names"] == ["feedback"]
+    assert calls == ["picture", "decision"]
+
+
+def test_forward_walk_honors_stop_before_last_item_in_shuffled_page():
+    from edsl.surveys.ordered_route import RespondentSequence
+
+    survey = Survey([q("one"), q("two"), q("last")])
+    survey.add_question_group("one", "two", "pair")
+    survey.add_question_group("last", "last", "finish")
+    survey.add_stop_rule("two", "{{ two.answer }} == 'stop'")
+    sequence = RespondentSequence(survey, ["two", "one", "last"])
+    answers = {"two": "stop"}
+    assert sequence.next_page(None, answers)["question_names"] == ["two", "one"]
+    assert sequence.next_page("pair", answers, current_group_reached=True)["is_end"]
