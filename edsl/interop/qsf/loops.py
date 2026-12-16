@@ -17,7 +17,7 @@ from .logic import boolean_expression
 from .choices import selected_choice_source
 from .piping import PROMPT_FIELD, pipe_choices
 from .questions import display, labels, make_name
-from .randomization import question_layout, uses_source_order
+from .randomization import compact_question_layout, position_list, question_layout, uses_source_order
 from .skips import entry_presence
 from .treatment import exclude_when
 
@@ -818,6 +818,98 @@ def _visit_prompts(raw, submitted):
     }, answers
 
 
+def _matching_tables(source, target, language):
+    """Match every static row by ID. Never match on a label alone."""
+    if not isinstance(source, dict) or source.keys() != target.keys():
+        return False
+    if source == target:
+        return True
+    # Some English copies insert an article before every object name.
+    # Require the same edit direction throughout the column, no other
+    # differences, and distinct names before permitting this inference.
+    if language != "EN" or len(source) < 2:
+        return False
+    for left, right in ((source, target), (target, source)):
+        names = set()
+        for key, cells in left.items():
+            other = right[key]
+            if not isinstance(cells, dict) or not isinstance(other, dict):
+                return False
+            name = cells.get("1")
+            if (not isinstance(name, str) or not name.strip() or name in names
+                    or other.get("1") not in ("a " + name, "an " + name)
+                    or other != {**cells, "1": other["1"]}):
+                break
+            names.add(name)
+        else:
+            return True
+    return False
+
+
+def _copied_loop_test(compiler, block, qid, raw, spec):
+    """Recognize a current-row condition copied from a mutually exclusive arm."""
+    logic = raw.get("DisplayLogic")
+    if not isinstance(logic, dict) or logic.get("inPage") not in (None, False, "false"):
+        return
+    group = logic.get("0")
+    test = group.get("0") if isinstance(group, dict) else None
+    if (not isinstance(test, dict) or test.get("LogicType") != "LoopAndMerge"
+            or test.get("RightOperand") != "lm://CurrentLoop"
+            or not isinstance(test.get("LeftOperand"), str)
+            or any(str(k).isdigit() and k != "0" for obj in (logic, group) for k in obj)):
+        return
+    source_id, _, row = test["LeftOperand"].partition(",")
+    if (not source_id or source_id == block.id or row not in spec["Static"] or not compiler.closed_inventory
+            or compiler.duplicate_qids or not raw.get("QuestionText")
+            or any(compiler.block_placements[k] != 1 for k in (block.id, source_id))):
+        return
+    source = compiler.blocks.get(source_id)
+    if not source:
+        return
+    options = source.raw.get("Options") or {}
+    original = options.get("LoopingOptions")
+    if (options.get("Looping") != "Static" or not isinstance(original, dict)
+            or original != {**spec, "Static": original.get("Static")}
+            or not _matching_tables(original.get("Static"), spec["Static"], compiler.source.language)):
+        return
+
+    def signature_of(candidate):
+        # An editor may add an explicit visibility default or change the
+        # placement of text. Compare the full condition and answer domain.
+        if candidate.get("DataVisibility") not in (None, {"Hidden": False, "Private": False}):
+            return None
+        config = candidate.get("Configuration", {})
+        if not isinstance(config, dict) or config.get("TextPosition") not in (None, "inline"):
+            return None
+        return ({k: v for k, v in candidate.items()
+                 if k not in ("QuestionID", "DataExportTag", "DataVisibility", "Configuration")},
+                {k: v for k, v in config.items() if k != "TextPosition"})
+
+    signature = signature_of(raw)
+    if signature is None:
+        return
+
+    def copies(b):
+        return [e.question_id for e in b.elements if e.kind == "question"
+                and signature_of(compiler.raw.get(e.question_id, {})) == signature]
+
+    witnesses = copies(source)
+    if (len(witnesses) != 1 or copies(block) != [qid]
+            or any(compiler.question_placements[k] != 1 for k in (witnesses[0], qid))):
+        return
+    pending = [compiler.source.flow]
+    while pending:
+        node = pending.pop()
+        pending.extend(node.children)
+        if (node.type == "randomizer" and node.id and node.randomizer.present == 1
+                and node.randomizer.evenly is not None and compiler.plain_draw(node)
+                and all(c.type in ("block", "standard") and c.id and not c.children for c in node.children)
+                and len({c.id for c in node.children}) == len(node.children)
+                and {source_id, block.id} <= {c.block_id for c in node.children}):
+            return dict(source_id=qid, witness_id=witnesses[0], referenced_block=source_id,
+                        row_id=row, draw_id=node.id, article_change=original["Static"] != spec["Static"])
+
+
 def prepare_rows(compiler, block, prior_answers, prefix):
     options = block.raw.get("Options") or {}
     spec = options.get("LoopingOptions")
@@ -828,7 +920,7 @@ def prepare_rows(compiler, block, prior_answers, prefix):
         or compiler.scripted
     ):
         return None
-    row_draw = None
+    row_draw = layout = None
     if not uses_source_order(block):
         try:
             resolved, row_draw = question_layout(block, compiler.raw)
@@ -839,14 +931,21 @@ def prepare_rows(compiler, block, prior_answers, prefix):
             and row_draw.single_page
             and not row_draw.balanced
             and row_draw.count == len(row_draw.qids)
-            and resolved.elements == block.elements
-            and options.get("RandomizeQuestions") == "Advanced"
-            and all(
-                isinstance(options["Randomization"]["Advanced"].get(k), list)
-                for k in ("FixedOrder", "RandomizeAll")
-            )
+            and options.get("RandomizeQuestions") in ("Advanced", "RandomWithXPerPage")
+            and all(e.kind == "question" for e in block.elements)
+            and len(resolved.elements) == len(block.elements)
+            and {e.question_id for e in resolved.elements} == {e.question_id for e in block.elements}
         ):
             return None
+        # The same validated full-page draw runs on each visit. Basic mode
+        # can retain stale Advanced IDs. Only current questions participate.
+        mode = options["RandomizeQuestions"]
+        layout = options["Randomization"]["Advanced"]
+        if mode == "RandomWithXPerPage":
+            layout = compact_question_layout(block, mode, layout)
+        if not all(isinstance(position_list(layout.get(k)), list) for k in ("FixedOrder", "RandomizeAll")):
+            return None
+        block = resolved
     driven = options["Looping"] == "Question"
     allowed = {"Static", "Randomization", "TotalRandSubset"}
     if driven:
@@ -922,6 +1021,7 @@ def prepare_rows(compiler, block, prior_answers, prefix):
             page += 1
         else:
             pages[element.question_id] = page
+    recovered = []
     payloads = {}
     for qid in qids:
         raw = compiler.raw.get(qid, {})
@@ -1006,6 +1106,11 @@ def prepare_rows(compiler, block, prior_answers, prefix):
             and re.search(r"\$\{lm://(?:CurrentLoopNumber|TotalLoops)\}", str(raw))
         ):
             return None
+        if not driven and (repair := _copied_loop_test(compiler, block, qid, raw, spec)):
+            logic = deepcopy(raw["DisplayLogic"])
+            logic["0"]["0"]["LeftOperand"] = block.id + "," + repair["row_id"]
+            raw = dict(raw, DisplayLogic=logic)
+            recovered.append(repair)
         payloads[qid] = raw
     # Preserve the original QID, export tag and row in the crosswalk. Only
     # native questions and current-row references need the visit prefix.
@@ -1128,7 +1233,7 @@ def prepare_rows(compiler, block, prior_answers, prefix):
             rows[row_id] = row
     except ValueError:
         return None
-    return policy, rows, conditions, row_draw
+    return policy, rows, conditions, layout, recovered
 
 
 def select_eligible_rows(compiler, node, order, names, conditions, count, guard):
@@ -1169,7 +1274,7 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
     prepared = prepare_rows(compiler, block, compiler.prior_answer_pipes(node), prefix)
     if prepared is None:
         return False
-    policy, rows, conditions, row_draw = prepared
+    policy, rows, conditions, row_layout, recovered = prepared
     parser = QSFParser({})
     options = {
         k: v
@@ -1179,6 +1284,14 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
     plan = dict(
         kind="loop_rows", block_id=block.id, flow_id=node.id, policy=policy, rows={}
     )
+    if recovered:
+        plan["recovered_loop_tests"] = recovered
+        for repair in recovered:
+            compiler.report(
+                repair["source_id"], "LoopReference",
+                f"Inferred current row {repair['row_id']} in {block.id} from matching question "
+                f"{repair['witness_id']} in alternative {repair['referenced_block']}. Verify before launch.",
+            )
     if guard:
         plan["guarded"] = True
     if conditions:
@@ -1244,17 +1357,17 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
                 replace(e, question_id=virtual, raw={**e.raw, "QuestionID": virtual})
             )
         row_options = dict(options)
-        if row_draw:
-            # Each row owns an independent native within-page shuffle.
-            randomization = deepcopy(block.raw["Options"]["Randomization"])
-            layout = randomization["Advanced"]
+        if row_layout:
+            # Remap positions independently of the outer loop order.
+            layout = dict(row_layout)
             for key in ("RandomizeAll", "FixedOrder"):
                 layout[key] = [
                     payloads[q]["QuestionID"] if q in payloads else q
-                    for q in layout[key]
+                    for q in position_list(layout[key])
                 ]
             row_options.update(
-                RandomizeQuestions="Advanced", Randomization=randomization
+                RandomizeQuestions="Advanced",
+                Randomization={**block.raw["Options"]["Randomization"], "Advanced": layout},
             )
         row_block = replace(
             block, elements=elements, raw={**block.raw, "Options": row_options}

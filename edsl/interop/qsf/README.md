@@ -957,8 +957,23 @@ before applying the limit. A subset with a conditional source that
 could retain stale text still requires review.
 
 A check such as `BL_drinks,2 EqualTo lm://CurrentLoop` applies to the
-source row with ID `2`, wherever it appears in the draw. A reference to
-another block or a missing ID requires review. A same-page choice test
+source row with ID `2`, wherever it appears in the draw. Inspect
+`data.loop_rows[].recovered_loop_tests` after `ep surveys import-qsf`.
+When two static loops are direct alternatives in a pick-one draw, a copied
+question can still name its original block. EDSL infers the local row only
+with a matching question, condition and row table in the named alternative.
+It allows a consistent English article change across all first-column
+labels and records `article_change` in that case. Verify the inference
+against the study design before launch. Missing IDs, conflicting cells and
+blocks that can both run still require review.
+
+A one-page full shuffle within a loop gets its own question order per row.
+In basic mode, the current questions define the pool. In advanced mode,
+numeric position keys preserve the relative order of the saved slots even
+when the keys have gaps. Reopen the survey and check the order within
+each row as well as the order of the rows themselves.
+
+A same-page choice test
 uses the answer from its own row and visit. Check that changing Yes to
 No hides the follow-up before advancing.
 
