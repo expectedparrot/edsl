@@ -19,6 +19,9 @@ Columns:
     {% endfor %}
 
 
+{% if unique_columns is defined and unique_columns %}
+Use each column at most once across all rows.
+{% endif %}
 {% if allow_partial %}
 Select one column option for each row you answer. Omit unanswered rows. Return {} if you leave all rows unanswered.
 {% else %}

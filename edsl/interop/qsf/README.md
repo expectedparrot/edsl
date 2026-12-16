@@ -2650,6 +2650,23 @@ When a full question shuffle
 uses separated positions on one page, the native fixed slots keep the
 intervening prompts and the page timer in place.
 
+### Radio rankings and quiz feedback
+
+For static radio rankings (`RO`, `RB`, `TX`) with validation type `None`,
+`QuestionMatrix(unique_columns=True)` keeps one column per rank and
+one key per source choice. The `rank_grid` assignment maps each original
+ID to a key such as `row_8`. The answer `{"row_8": "3"}` assigns third
+place even if both earlier ranks are blank. Optional grids allow partial
+submissions. Required grids need a value for every row. A full shuffle
+randomizes rows while preserving the column values.
+
+A submitted `ChoiceNumericEntryValue` test compares the rank of the
+named row. An omitted row satisfies neither equality nor inequality.
+A later `QuestionDisplayed` condition can use that feedback message's
+visibility to decide whether to offer another attempt. Check the
+`data.rank_grids` mapping and re-run both quiz paths. Custom rank domains
+and dynamic row lists still require separate translation.
+
 ### Card sorting and placement rules
 
 For Pick, Group, & Rank, shuffle only the initial card pool. Keep unique

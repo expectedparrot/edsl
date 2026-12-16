@@ -774,6 +774,19 @@ An end inside a branch still lets respondents on other paths continue.
 
 To keep unused source definitions for analysis, call `import_qsf(path, include_archived_questions=True)` or pass `--include-archived-questions` to `ep surveys import-qsf`. The live survey still follows its source flow. The report's `archived_questions.survey` is a separate EDSL question bank that you can save as its own `.ep` file. Its crosswalk records the original question ID, export tag, native names, and locations in unused blocks or trash. An unplaced definition has no block ID. The CLI includes this bank and its conversion findings under `archived_questions` in the JSON report. Supported archived CAPTCHA steps have their own `archived_questions.humanize_schema`. Use that companion when publishing the archive on its own. An archived page timer still needs a known page placement.
 
+To let respondents assign ranks with radio buttons, use a `QuestionMatrix`
+with `unique_columns=True`. For example, give three projects the columns
+`["1", "2", "3"]`. Selecting a rank for a second project clears the earlier
+selection in Coopr. Use `allow_partial=True` and set the Humanize question
+to `optional=True` to allow gaps. A single project assigned rank 3 keeps
+that rank even if nobody chose ranks 1 and 2. Use `randomize_items=True`
+to shuffle the projects while keeping the rank columns in order.
+
+For imported radio rankings, check `data.rank_grids` in the CLI output.
+It maps each source ID to a row key. Compare the value of that key with
+the one-based rank before showing feedback. Test a wrong answer followed
+by a correct retry, then verify a correct initial answer skips the retry.
+
 For a Likert matrix with one answer per row, distinguish statement order
 from answer column order. Set `randomize_items=True` on `QuestionMatrix`
 to shuffle rows. Put the question name in the survey’s `questions_to_randomize` list

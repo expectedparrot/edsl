@@ -679,6 +679,45 @@ def convert_item(
                     budget_sum=int(total),
                 )
             ]
+    if (
+        qtype == "RO" and raw.get("Selector") == "RB"
+        and raw.get("SubSelector") == "TX" and validation.get("Type") == "None"
+    ):
+        # The position is a column value, so an unanswered row must not
+        # compress the remaining ranks into a shorter ordered list.
+        ids = [c.id for c in q.choices]
+        definitions = raw.get("Choices")
+        if (
+            not prompt or len(opts) < 2
+            or not isinstance(definitions, dict)
+            or not isinstance(raw.get("ChoiceOrder"), list)
+            or ids != list(map(str, raw["ChoiceOrder"]))
+            or len(ids) != len(definitions) or set(ids) != set(definitions)
+            or any(not re.fullmatch(r"[1-9][0-9]*", key) for key in ids)
+            or any(
+                not isinstance(row, dict) or row.keys() != {"Display"}
+                or not isinstance(row["Display"], str) or not display(row["Display"])
+                or re.search(r"<(?:img|audio|video|iframe|script)\b", row["Display"], re.I)
+                or any(token in row["Display"] for token in ("${", "$e{", "{{", "{%"))
+                for row in definitions.values()
+            )
+            or set(validation) - {"Type", "ForceResponse", "ForceResponseType"}
+            or validation.get("ForceResponse") not in (None, "ON", "OFF")
+            or any(raw.get(k) for k in (
+                "Answers", "AnswerOrder", "ChoiceDisplayLogic", "ChoiceGroups", "DefaultChoices",
+                "DynamicChoices", "DynamicChoicesData", "ChoiceDataExportTags", "CarryForwardChoices",
+                "AnswerRandomization", "ChoiceRandomization", "RecodeValues", "QuestionJS",
+            ))
+            or (raw.get("Randomization") and not shuffles_all_choices(raw))
+        ):
+            raise ValueError("Customized radio ranking needs review")
+        rows = ["row_" + key for key in ids]
+        return [QuestionMatrix(
+            question_name=name, question_text=prompt, question_items=rows,
+            item_labels=dict(zip(rows, opts)), question_options=[str(i + 1) for i in range(len(ids))],
+            allow_partial=not q.validation.force_response,
+            unique_columns=True, randomize_items=shuffles_all_choices(raw),
+        )]
     rank_all = (
         qtype == "RO"
         and validation.get("Type") == "Consecutive"

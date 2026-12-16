@@ -368,3 +368,58 @@ def test_identical_rendered_matrix_labels_keep_distinct_answers(partial, tmp_pat
     prompt = results[0]["prompt"]["m_user_prompt"].text
     assert "0: Paris" in prompt and "1: Paris" in prompt
     assert results[0].answer["m"] == {"first": "Low", "second": "High"}
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_unique_columns_are_checked_after_save_and_code_translation(partial):
+    from edsl import Survey
+
+    grid = QuestionMatrix(
+        "order", "Rank the projects.", ["canal", "road", "park"], ["1", "2", "3"],
+        unique_columns=True, allow_partial=partial, randomize_items=True,
+    )
+    saved = Survey.from_dict(Survey([grid]).to_dict())["order"]
+    assert saved.unique_columns and saved.allow_partial == partial
+    assert "each column at most once" in str(saved.question_presentation)
+    valid = {"canal": "3", "park": "1", "road": "2"}
+    assert saved._validate_answer({"answer": valid})["answer"] == valid
+    assert saved._validate_answer(saved._simulate_answer())["answer"].keys() == valid.keys()
+    for invalid in (dict(valid, road="3"), dict(valid, extra="1")):
+        with pytest.raises(QuestionAnswerValidationError):
+            saved._validate_answer({"answer": invalid})
+    if partial:
+        assert saved._validate_answer({"answer": {"1": 2}})["answer"] == {"road": "3"}
+        with pytest.raises(QuestionAnswerValidationError):
+            saved._validate_answer({"answer": {"1": 2, "0": 2}})
+    else:
+        with pytest.raises(QuestionAnswerValidationError):
+            saved._validate_answer({"answer": {"road": "3"}})
+
+
+def test_unique_columns_cannot_require_more_rows_than_options():
+    with pytest.raises(QuestionCreationValidationError):
+        QuestionMatrix("rank_grid", "Rank these.", ["a", "b", "c"], [1, 2], unique_columns=True)
+    ordinary = QuestionMatrix("regular", "Rate each.", ["a", "b", "c"], [1, 2])
+    assert "unique_columns" not in ordinary.to_dict()
+    assert ordinary._validate_answer({"answer": dict.fromkeys("abc", 2)})["answer"]["c"] == 2
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_rank_grid_model_uses_zero_based_codes_and_one_based_column_values(partial):
+    from edsl import Model, Survey
+
+    q = QuestionMatrix(
+        "rank_grid", "Rank the projects.", ["r7", "r4", "r1"], ["1", "2", "3"],
+        item_labels={"r7": "Library", "r4": "School", "r1": "Park"},
+        unique_columns=True, allow_partial=partial,
+    )
+    response = '{"1":2}' if partial else '{"0":1,"1":2,"2":0}'
+    results = Survey([q]).by(Model("test", canned_response={"rank_grid": response})).run(
+        disable_remote_cache=True, disable_remote_inference=True, cache=False,
+        progress_bar=False, stop_on_exceptions=True,
+    )
+    prompt = results[0]["prompt"]["rank_grid_user_prompt"].text
+    assert "each column at most once" in prompt and "1: School" in prompt
+    assert results[0].answer["rank_grid"] == (
+        {"r4": "3"} if partial else {"r7": "2", "r4": "3", "r1": "1"}
+    )

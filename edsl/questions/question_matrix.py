@@ -78,6 +78,7 @@ def create_matrix_response(
     permissive: bool = False,
     items_with_text: Optional[List[str]] = None,
     allow_partial: bool = False,
+    unique_columns: bool = False,
 ) -> Type[BaseModel]:
     """
     Create a dynamic Pydantic model for matrix questions with appropriate validation.
@@ -134,6 +135,12 @@ def create_matrix_response(
         # Permissive => let each item be anything
         AllowedOptions = Any
 
+    def check_columns(answer):
+        if unique_columns:
+            selected = [v.get("choice") if isinstance(v, dict) else v for v in answer.values()]
+            if len(set(selected)) != len(selected):
+                raise ValueError("Choose each matrix column at most once")
+
     if allow_partial:
         row_labels = Literal[tuple(question_items)]
         row_codes = {str(i): row for i, row in enumerate(question_items)}
@@ -170,6 +177,11 @@ def create_matrix_response(
                     raise ValueError("Duplicate matrix row code")
                 return {**data, "answer": decoded}
 
+            @model_validator(mode="after")
+            def validate_column_use(self):
+                check_columns(self.answer)
+                return self
+
         return PartialMatrixResponse
 
     # Build field definitions for the answer submodel
@@ -199,6 +211,14 @@ def create_matrix_response(
 
         answer: MatrixAnswerSubModel  # Use the dynamically created submodel
 
+        @model_validator(mode="before")
+        @classmethod
+        def check_rank_rows(cls, data):
+            if unique_columns and isinstance(data, dict) and isinstance(data.get("answer"), dict):
+                if data["answer"].keys() - set(question_items):
+                    raise ValueError("Unknown matrix row")
+            return data
+
         @model_validator(mode="after")
         def validate_matrix_constraints(self):
             """
@@ -208,6 +228,7 @@ def create_matrix_response(
             3. No unexpected items are included (unless permissive)
             """
             matrix_answer = self.answer.model_dump()
+            check_columns(matrix_answer)
 
             # Check that all required items have responses
             missing_items = [
@@ -871,6 +892,7 @@ class QuestionMatrix(QuestionBase):
         item_labels: Optional[Dict[str, str]] = None,
         items_to_reverse: Optional[List[str]] = None,
         consistent_item_reversal: bool = False,
+        unique_columns: bool = False,
     ):
         """
         Initialize a matrix question.
@@ -895,6 +917,7 @@ class QuestionMatrix(QuestionBase):
                 supply labels for all possible keys. Only visible labels are served.
             cell_labels: Text for each cell, keyed by row with a list in column order.
             allow_partial: Accept any subset of rows, including an empty answer.
+            unique_columns: Limit each column to one selected row, as in a rank grid.
         """
         self.question_name = question_name
 
@@ -907,6 +930,19 @@ class QuestionMatrix(QuestionBase):
 
         self.question_items = question_items
         self.question_options = question_options
+        if not isinstance(unique_columns, bool):
+            raise QuestionCreationValidationError("unique_columns must be boolean")
+        if unique_columns:
+            if (
+                permissive or not isinstance(question_items, list)
+                or not isinstance(question_options, list)
+                or len(set(map(str, question_options))) != len(question_options)
+                or (not allow_partial and len(question_items) > len(question_options))
+            ):
+                raise QuestionCreationValidationError(
+                    "Unique columns require a fixed, unambiguous grid with enough available options"
+                )
+            self._unique_columns = True
         self.option_labels = option_labels or {}
         if item_labels is not None:
             if (
@@ -987,6 +1023,11 @@ class QuestionMatrix(QuestionBase):
         return getattr(self, "_cell_labels", None)
 
     @property
+    def unique_columns(self) -> bool:
+        """Each option can be assigned to at most one row."""
+        return getattr(self, "_unique_columns", False)
+
+    @property
     def allow_partial(self) -> bool:
         """Whether the respondent can leave matrix rows unanswered."""
         return getattr(self, "_allow_partial", False)
@@ -1012,6 +1053,7 @@ class QuestionMatrix(QuestionBase):
             self.question_items, self.question_options, self.permissive,
             getattr(self, "items_with_text", None),
             allow_partial=self.allow_partial,
+            unique_columns=self.unique_columns,
         )
 
     def _simulate_answer(self) -> dict:
@@ -1021,6 +1063,12 @@ class QuestionMatrix(QuestionBase):
         Returns:
             A valid simulated response with random selections
         """
+        if self.unique_columns:
+            n = min(len(self.question_items), len(self.question_options))
+            return {
+                "answer": dict(zip(self.question_items[:n], random.sample(self.question_options, n))),
+                "comment": "Sample matrix response",
+            }
         return {
             "answer": {
                 item: random.choice(self.question_options)
@@ -1033,6 +1081,8 @@ class QuestionMatrix(QuestionBase):
         instruction = "Choose one option per row."
         if self.allow_partial:
             instruction += " You may leave rows unanswered."
+        if self.unique_columns:
+            instruction += " Use each column at most once."
         return md.matrix(self, instruction)
 
     @property

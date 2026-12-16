@@ -269,6 +269,14 @@ Check empty randomizers in context. A zero-of-zero step in a full permutation co
 
 Test screening exits in both directions. A rejected respondent must stop. For a continuing respondent, check whether the follow-up reacts to a choice on the same page or reads an answer already submitted on an earlier page. A post-answer end-of-survey skip adds a page break even when the QSF has no explicit break element.
 
+For a radio ranking, inspect `data.rank_grids`. Build an equivalent
+`QuestionMatrix` with stable row IDs, labels in `item_labels`, one-based
+string options and `unique_columns=True`. To permit gaps, set
+`allow_partial=True` and mark the Humanize question optional. To shuffle
+only the rows, set `randomize_items=True`. Try assigning rank 3 by itself
+and moving it to another row. Check that the first row clears. Reopen the
+survey and exercise correct, wrong and incomplete answers before a retry.
+
 For a drag-and-drop Likert matrix, use `QuestionMatrix` and Humanize `format={"type": "drag_drop", "stack": True, "columns": 2}`. Keep one scale value per statement. Use native row randomization for shuffled cards. Confirm the source layout, then move two statements into the same option, reassign one, clear the other and reload. Check the saved row keys and any follow-up testing that cell. Use a group ranking question only when order within destinations matters.
 
 For a display condition after a sampled block, check the source and follow-up cannot swap order. Save and reload three routes with the choice selected, left blank and omitted from the sample. For a message, confirm that only continuing past it counts as `Displayed`. Check `NotDisplayed` on the omitted route.

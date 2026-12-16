@@ -3179,7 +3179,7 @@ class _Compiler:
         qid = test.get("QuestionID")
         locator = test.get("ChoiceLocator")
         return (
-            self.raw.get(qid, {}).get("QuestionType") in ("Slider", "CS")
+            self.raw.get(qid, {}).get("QuestionType") in ("Slider", "CS", "RO")
             and isinstance(locator, str)
             and locator.startswith(f"q://{qid}/ChoiceNumericEntryValue/")
         )
@@ -3211,6 +3211,29 @@ class _Compiler:
         return item
 
     def numeric_row_condition(self, test, answer):
+        question, items = answer
+        if self.raw[question.id].get("QuestionType") == "RO":
+            from ...surveys.in_page_conditions import MatrixCellSelected
+
+            locator = test.get("ChoiceLocator")
+            if (
+                question.id != test.get("QuestionID") or not isinstance(locator, str)
+                or not self.valid_entry_locator(test, question.id, locator)
+                or len(items) != 1 or not getattr(items[0], "unique_columns", False)
+                or test.get("Operator") not in ("EqualTo", "NotEqualTo")
+            ):
+                return None
+            item = items[0]
+            row = locator.rsplit("/", 1)[-1]
+            rank = test.get("RightOperand")
+            if (
+                locator != f"q://{question.id}/ChoiceNumericEntryValue/{row}"
+                or "row_" + row not in item.question_items or rank not in item.question_options
+            ):
+                return None
+            return MatrixCellSelected(
+                source=item.question_name, row="row_" + row, option=rank
+            ).expression(selected=test["Operator"] == "EqualTo")
         item = self.numeric_row_item(test, answer)
         if item is None:
             return None
@@ -9697,6 +9720,8 @@ class _Compiler:
                     raw.get("QuestionType") == "TE" and len(items) == 1
                     or raw.get("QuestionType") == "HeatMap" and len(items) == 1 and unique_for_visit
                     or raw.get("QuestionType") in ("Slider", "CS") and unique_for_visit
+                    or raw.get("QuestionType") == "RO" and unique_for_visit
+                    and len(items) == 1 and getattr(items[0], "unique_columns", False)
                 )
             ):
                 entry_visits[qid] = current_guard, (q, items)
@@ -11208,6 +11233,14 @@ class _Compiler:
                     ),
                     write_in_options=getattr(item, "write_in_options", None),
                 )
+            if raw.get("QuestionType") == "RO" and getattr(item, "unique_columns", False):
+                if item.allow_partial:
+                    self.response_reminders[item.question_name] = False
+                self.assignments.append(dict(
+                    kind="rank_grid", source_id=q.id, target=item.question_name,
+                    rows={c.id: "row_" + c.id for c in q.choices},
+                    allow_partial=item.allow_partial, randomize_items=item.randomize_items,
+                ))
             if item.question_type == "rank":
                 self.rankings[name] = RankColumns(
                     {"x" + cid: label for cid, label in self.checkboxes[carry].choices.items()}

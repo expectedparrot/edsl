@@ -127,6 +127,7 @@ def import_qsf_command(
     humanize_schema.questions in the saved report. Each label starts checked.
     For budgets with keyed labels, follow data.budget_label_guide and check data.choice_keys.
     For budget write-ins, map data.budget_row_inputs to the saved free-text answers.
+    Check data.rank_grids for one-based radio ranks and optional unanswered rows.
     For repeated budgets, trace each field version in data.budget_calculations.
     For fixed-total matrices, data.budget_cells maps budget options to row and column IDs.
     With --include-archived-questions, inspect data.timer_restoration_guide
@@ -721,6 +722,10 @@ def import_qsf_command(
     if budgets:
         summary["budget_guide"] = "ep skills show edsl-surveys --reference references/matrix-budgets.md"
         summary["budget_cells"] = budgets
+    grids = [a for a in report.assignments if a.get("kind") == "rank_grid"]
+    if grids:
+        summary["rank_grids"] = grids
+        summary["rank_grid_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
     calculations = [a for a in report.assignments if a.get("kind") == "budget_calculation"]
     if calculations:
         summary["budget_calculations"] = calculations
