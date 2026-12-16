@@ -651,3 +651,62 @@ def test_uncertain_capitalization_retains_display_review(change):
     report = import_qsf(data)
     assert not any(a.get("distinct_spellings") for a in report.assignments)
     assert any(d.feature == "DisplayLogic" for d in report.diagnostics)
+
+
+def spaced_branch_fields(space="site "):
+    data, flow, test = contact_source()
+    data["SurveyElements"][0]["Payload"]["QuestionText"] = "Entry"
+    second = dict(test, LeftOperand=space, RightOperand="west", Conjunction="Or")
+    flow[1]["BranchLogic"]["0"]["1"] = second
+    field = {"Field": "site", "Type": "Custom", "Value": "north"}
+    flow.insert(0, {"Type": "EmbeddedData", "FlowID": "FL_site", "EmbeddedData": [field]})
+    return data, test, second, field
+
+
+@pytest.mark.parametrize("space", ["site ", " site"])
+def test_branch_uses_exact_spaced_input_independently_of_literal(space):
+    data, _, _, _ = spaced_branch_fields(space)
+    report = import_qsf(data)
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    plan, = [a for a in report.assignments if a["kind"] == "contact_scenario_input"]
+    assert plan["distinct_spellings"] == {space: "site"}
+    reader = plan["fields"][space]
+    site, = [a["fields"]["site"] for a in report.assignments if "site" in a.get("fields", {})]
+    survey = Survey.from_dict(report.survey.to_dict())
+    for value, row, destination in [
+        ("east", {}, "followup"), ("west", {"site": "west"}, "end"),
+        ("north", {space: "west"}, "followup"), ("north", {space: "east"}, "end"),
+    ]:
+        answer = survey[reader].answer_question_directly({"scenario": Scenario(row)})["answer"]
+        assert answer == row.get(space, "")
+        assert survey.next_question("entry", {site: value, reader: answer}).question_name == destination
+
+
+@pytest.mark.parametrize("variant", ["undeclared", "only", "negative", "empty", "prompt",
+                                     "alias", "tab", "recipient", "conflict"])
+def test_unconfirmed_spaced_operands_retain_branch_review(variant):
+    data, first, second, field = spaced_branch_fields()
+    if variant == "undeclared":
+        data["SurveyElements"][-1]["Payload"]["Flow"].pop(0)
+    elif variant == "only":
+        first["LeftOperand"] = second["LeftOperand"]
+    elif variant == "negative":
+        second["Operator"] = "NotEqualTo"
+    elif variant == "empty":
+        second["RightOperand"] = ""
+    elif variant == "prompt":
+        data["SurveyElements"][0]["Payload"]["QuestionText"] = "From ${e://Field/site }"
+    elif variant == "alias":
+        second["LeftOperand"] = "Site "
+    elif variant == "tab":
+        second["LeftOperand"] = "site\t"
+    elif variant == "recipient":
+        field["Type"] = "Recipient"
+        field.pop("Value")
+    else:
+        data["SurveyElements"][-1]["Payload"]["Flow"][0]["EmbeddedData"].append(
+            dict(field, Field="SITE")
+        )
+    report = import_qsf(data)
+    assert not any(a.get("distinct_spellings") for a in report.assignments)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)

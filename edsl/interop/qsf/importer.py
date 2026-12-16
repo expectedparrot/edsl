@@ -176,7 +176,7 @@ from .treatment import (
     known_field_writers,
     contact_fields,
     confirmed_quota_labels,
-    distinct_display_inputs,
+    distinct_routing_inputs,
     panel_steps,
     panel_section,
     recipient_label,
@@ -4826,8 +4826,8 @@ class _Compiler:
                     if draw.randomizer.evenly and not last_field
                     else "randomize"
                 )
-        routing, quality_reads, display_inputs = (
-            self.routing_fields(root) if self.literal_writes else (set(), {}, set())
+        routing, quality_reads, display_inputs, branch_inputs = (
+            self.routing_fields(root) if self.literal_writes else (set(), {}, set(), set())
         )
         service_inputs = service_routing_inputs(
             root, routing - quality_reads.keys(), self.writer_spellings, prompt_keys=self.prompt_keys
@@ -4871,8 +4871,8 @@ class _Compiler:
             external = contact_fields(
                 self.source.flow, routing | prompts, quota_labels=labels_from_quotas - prompts
             )
-            distinct = distinct_display_inputs(
-                self.source.flow, routing | prompts, display_inputs - prompts
+            distinct = distinct_routing_inputs(
+                self.source.flow, routing | prompts, display_inputs - prompts, branch_inputs - prompts
             )
             external.extend(sorted(distinct))
             if external:
@@ -4882,7 +4882,7 @@ class _Compiler:
                 if distinct:
                     self.assignments[-1]["distinct_spellings"] = distinct
                     self.report(
-                        root.id, "EmbeddedData", "Display tests read differently capitalized fields "
+                        root.id, "EmbeddedData", "Routing tests read different field spellings "
                         "separately. The undeclared spelling is blank unless supplied by scenario. "
                         "Check distinct_spellings before deployment.",
                     )
@@ -7108,7 +7108,7 @@ class _Compiler:
             ):
                 conditions.append(logic)
         display_count = len(conditions)
-        positive, other = set(), set(fields)
+        display, branch, other = set(), set(), set(fields)
         nodes = [root]
         while nodes:
             node = nodes.pop()
@@ -7130,11 +7130,11 @@ class _Compiler:
                     if isinstance(key, str):
                         fields.add(key)
                         if (
-                            index < display_count and test.get("Operator") == "EqualTo"
+                            test.get("Operator") == "EqualTo"
                             and isinstance(test.get("RightOperand"), str) and test["RightOperand"].strip()
                             and "$" not in test["RightOperand"]
                         ):
-                            positive.add(key)
+                            (display if index < display_count else branch).add(key)
                         else:
                             other.add(key)
                         if canonical := quality_key(key):
@@ -7148,7 +7148,7 @@ class _Compiler:
                         if ref:
                             fields.add(ref[1])
                             other.add(ref[1])
-        return fields, quality_reads, positive - other
+        return fields, quality_reads, display - other - branch, branch - other - display
 
     def prompt_keys(self, steps):
         """Only consider prompts reachable in the supplied part of the flow."""

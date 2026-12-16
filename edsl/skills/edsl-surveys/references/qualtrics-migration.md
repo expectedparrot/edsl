@@ -140,6 +140,11 @@ Check `data.distinct_spellings` on randomized pages. If a draw assigns
 `Arm` and another display test reads `arm`, leave the latter blank unless
 an exact scenario column supplies it. Rehearse both arms and a separate
 scenario with `arm` filled. Verify the visible questions and page timer.
+For branch conditions, preserve spaces in scenario keys. A draw setting
+`"group"` leaves `"group "` blank. Check each draw with the separate input
+omitted, then supply its exact key. If response data exists, compare
+display indicators by draw before deciding whether to correct a typo.
+
 For a full slider shuffle, a retained consistency switch is harmless only
 when the advanced layout explicitly lists an empty reversal pool.
 

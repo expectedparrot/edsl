@@ -232,7 +232,7 @@ def import_qsf_command(
     current request_fields. Only allow_empty columns accept explicit blanks.
     Check requires_session_ip_provider before deployment. No requests are sent.
     Check data.contact_inputs for undeclared fields that need scenario columns.
-    Keep data.distinct_spellings separate when display tests use different capitalization.
+    Preserve exact case and spaces in data.distinct_spellings for display and branch tests.
     Check data.completion_quotas[].contact_inputs for counters that depend on them.
     Check recipient_versions for updates and checks[].display_page for page visibility reads.
     For an entry quota, question_exit_record identifies the count reached

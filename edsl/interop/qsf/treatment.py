@@ -132,14 +132,20 @@ def contact_fields(flow, candidates, *, quota_labels=()):
     return [key for key in keys if known_field_writers(flow, protected={key.casefold()})]
 
 
-def distinct_display_inputs(flow, candidates, positive_tests):
-    """Preserve exact case when two display fields have different sources.
+def distinct_routing_inputs(flow, candidates, display_tests, branch_tests):
+    """Preserve case in display tests and literal spaces in branch operands.
 
     Require the authored spelling to be assigned explicitly. A second,
     undeclared spelling can only enable a question on a positive match
     with a nonempty incoming value. Never substitute the assigned value.
     """
-    if not positive_tests:
+    # Branch operands are literal field names. Never trim the scenario
+    # lookup or infer an input solely from an apparent typing mistake.
+    padded = {
+        key for key in branch_tests
+        if key != key.strip(" ") and key.strip(" ") in branch_tests
+    }
+    if not display_tests and not padded:
         return {}
     declared = writer_counts(flow)
     nonliteral = set()
@@ -154,23 +160,29 @@ def distinct_display_inputs(flow, candidates, positive_tests):
                     item.get("Type") != "Custom" or not isinstance(value, str)
                     or any(token in value for token in ("${", "$e{", "{{", "{%"))
                 ):
-                    nonliteral.add(item["Field"].casefold())
+                    nonliteral.add(item["Field"].strip().casefold())
     pairs = {}
-    for key in positive_tests - declared.keys():
-        folded = key.casefold()
+    for key in (display_tests | padded) - declared.keys():
+        name = key.strip(" ") if key in padded else key
+        folded = name.casefold()
         if (
-            not key.isascii() or not key.isidentifier()
+            not name.isascii() or not name.isidentifier()
             or folded in nonliteral or folded in _SYSTEM_FIELDS
             or folded.startswith(("_", "q_", "qsf_"))
             or folded in {"scenario", "agent", "model", "shared_state"}
         ):
             continue
         writers = [field for field in declared if field.strip().casefold() == folded]
-        if len(writers) != 1 or writers[0] not in positive_tests:
+        if len(writers) != 1:
             continue
-        if {name for name in candidates if name.casefold() == folded} == {key, writers[0]}:
+        if key in padded:
+            if writers[0] != name:
+                continue
+        elif writers[0] not in display_tests:
+            continue
+        if {k for k in candidates if k.strip().casefold() == folded} == {key, writers[0]}:
             pairs[key] = writers[0]
-    if pairs and known_field_writers(flow, protected={key.casefold() for key in pairs}):
+    if pairs and known_field_writers(flow, protected={key.strip().casefold() for key in pairs}):
         return pairs
     return {}
 

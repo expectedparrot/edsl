@@ -2090,7 +2090,15 @@ like `Arm` and `arm`. When only `Arm` is assigned by literal writes,
 an undeclared `arm` used for positive comparisons with nonempty values
 reads the exact scenario column. Without that column the test fails.
 The report flags this distinction. Verify both spellings before supplying
-a value. Ambiguous names in prompts or branch rules still need review.
+a value.
+
+The same report covers branch tests on names with leading or trailing
+spaces. For example, a draw assigns `"group"`. A branch tests
+`"group" == "2"` or `"group " == "3"`. With no separate `"group "`
+scenario column, only draw 2 passes. Trimming the name would also admit
+draw 3. Both names must occur in positive equality tests against nonempty
+literals. The unpadded name must have literal assignments. A lone padded
+operand, a competing writer or ambiguous prompt use still needs review.
 
 If a participant's site controls a question directly, look for a
 `recipient_scenario_input` assignment even when no flow branch mentions

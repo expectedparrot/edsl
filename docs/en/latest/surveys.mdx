@@ -677,6 +677,11 @@ undeclared `arm` empty unless the scenario supplies that exact column.
 Compare the questions shown with and without the column and verify that
 the page timer covers the same group in both runs.
 
+Branch conditions also distinguish `"group"` from `"group "`. Keep leading
+and trailing spaces in scenario keys when the import reports both names.
+For a new survey, give independent inputs clearly different names and
+test each branch with one input blank.
+
 For a balanced matrix sample, check `fixed_export_ids` in `data.allocations`.
 The keys are fixed export numbers and the values are current row IDs.
 Verify the pinned positions across draws and check that sampled rows
