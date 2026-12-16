@@ -726,6 +726,7 @@ class ChoiceSubset:
     count: int
     balanced: bool
     slots: tuple[str, ...] = ()
+    fixed_export_ids: tuple[tuple[str, str], ...] = ()
 
 
 def choice_subset(q, raw):
@@ -758,6 +759,37 @@ def row_subset(q, raw):
     ):
         return sample
     return None
+
+
+def _fixed_export_ids(raw, source, ids, fixed):
+    """Trace stale fixed slots through a complete, numbered row export schema."""
+    tags = raw.get("ChoiceDataExportTags")
+    label = raw.get("DataExportTag")
+    if (
+        not isinstance(tags, dict) or set(tags) != set(source)
+        or not isinstance(label, str) or not re.fullmatch(r"[A-Za-z][\w-]*", label, re.ASCII)
+        or not fixed or not (set(fixed) - set(source))
+        or not isinstance(raw.get("ChoiceOrder"), list)
+        or list(map(str, raw["ChoiceOrder"])) != source
+        or set(choice_definitions(raw)) != set(source)
+        or len(set(source)) != len(source)
+    ):
+        return None
+    prefix = label.replace("-", "_") + "_"
+    by_export = {}
+    for cid in source:
+        tag = tags[cid]
+        if not isinstance(tag, str) or not tag.startswith(prefix):
+            return None
+        identifier = tag[len(prefix):]
+        if not re.fullmatch(r"[1-9][0-9]*", identifier) or identifier in by_export:
+            return None
+        by_export[identifier] = cid
+    # A partial match could move a sampled row to an always-visible slot.
+    # Every pool member must retain its exact ID and every slot a unique tag.
+    if sorted([*ids, *fixed]) != sorted(by_export) or any(by_export[k] != k for k in ids):
+        return None
+    return {key: by_export[key] for key in fixed}
 
 
 def static_subset(q, raw, *, allow_fixed=False):
@@ -803,6 +835,13 @@ def static_subset(q, raw, *, allow_fixed=False):
     source = [c.id for c in q.choices]
     count = slots.count("{~SubSet~}")
     fixed = [str(cid) for cid in slots if cid != "{~SubSet~}"]
+    aliases = {}
+    if allow_fixed and not hidden and even in (True, "true") and set(fixed) - set(source):
+        aliases = _fixed_export_ids(raw, source, ids, fixed)
+        if not aliases:
+            return None
+        slots = [aliases.get(str(cid), cid) for cid in slots]
+        fixed = list(aliases.values())
     if (
         not 1 <= count <= len(ids)
         or (fixed and not allow_fixed)
@@ -814,7 +853,9 @@ def static_subset(q, raw, *, allow_fixed=False):
     balanced = even in (True, "true") and count < len(ids)
     if balanced and any(not cid.isascii() or not cid.isdecimal() for cid in ids):
         return None
-    return ChoiceSubset(ids, count, balanced, tuple(map(str, slots)) if allow_fixed else ())
+    return ChoiceSubset(
+        ids, count, balanced, tuple(map(str, slots)) if allow_fixed else (), tuple(aliases.items())
+    )
 
 
 def shuffles_budget(raw):

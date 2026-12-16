@@ -1220,6 +1220,13 @@ requires a complete, disjoint inventory. Missing IDs, active scale
 reversal, conditional rows and mixed fixed and sampled slider slots
 still need review.
 
+When an edited Likert grid has a retired fixed ID, the importer checks
+the complete numbered `ChoiceDataExportTags` mapping. Every pool ID must
+still match its export number. Only a unique mapping covering every row
+and every slot can recover the fixed rows. Inspect `fixed_export_ids` in
+the allocation entry and compare both the order and the row labels with
+the original questionnaire. A complete live layout takes precedence.
+
 Several fixed timers can refer to the same randomized page. The advanced
 layout overrides manual breaks. Each timer retains its key and source ID.
 Conflicting controls or clocks still require review.
@@ -1833,6 +1840,13 @@ routing and piping. Review any additional writers, validation or conditions
 on the prompt separately.
 
 ### Display conditions that read embedded fields
+
+Check `data.distinct_spellings` for separate display tests using names
+like `Arm` and `arm`. When only `Arm` is assigned by literal writes,
+an undeclared `arm` used for positive comparisons with nonempty values
+reads the exact scenario column. Without that column the test fails.
+The report flags this distinction. Verify both spellings before supplying
+a value. Ambiguous names in prompts or branch rules still need review.
 
 If a participant's site controls a question directly, look for a
 `recipient_scenario_input` assignment even when no flow branch mentions

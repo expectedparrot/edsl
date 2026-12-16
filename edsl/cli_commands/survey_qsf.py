@@ -157,6 +157,7 @@ def import_qsf_command(
     Match data.shuffled_treatments[].treatment_sections to the draw flow IDs.
     For balanced slider and matrix samples, check data.allocations[].rows
     against source row IDs. Run data.row_sample_guide to check the draw.
+    Review fixed_export_ids in data.allocations for recovered fixed matrix slots.
     Inspect data.pre_branch_inputs when a draw reads an incoming scenario
     value before a later branch can overwrite it.
     Match separate balanced samples in data.allocations by parent_flow_id.
@@ -205,6 +206,7 @@ def import_qsf_command(
     current request_fields. Only allow_empty columns accept explicit blanks.
     Check requires_session_ip_provider before deployment. No requests are sent.
     Check data.contact_inputs for undeclared fields that need scenario columns.
+    Keep data.distinct_spellings separate when display tests use different capitalization.
     Check data.completion_quotas[].contact_inputs for counters that depend on them.
     Review data.location_maps for US region and metro selections. Supply Boolean
     membership in each field for simulations. Humanize requires a trusted provider.
@@ -435,6 +437,10 @@ def import_qsf_command(
             key: name for a in report.assignments
             if a.get("kind") == "contact_scenario_input"
             for key, name in a["fields"].items()
+        },
+        "distinct_spellings": {
+            key: assigned for a in report.assignments
+            for key, assigned in a.get("distinct_spellings", {}).items()
         },
         "panel_lookups": [a for a in report.assignments if a.get("kind") == "panel_lookup"],
         "panel_sections": [a for a in report.assignments if a.get("kind") == "panel_section"],

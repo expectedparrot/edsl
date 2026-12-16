@@ -128,6 +128,15 @@ required. Check the two fixed positions after changing the row seed. For
 nine sliders drawn from sixteen, each respondent sees nine. Run sixteen
 distinct respondents and check that each slider appears nine times. Resume
 one attempt and verify identical row IDs, order and reservation counts.
+
+For an edited matrix, inspect `fixed_export_ids` in the allocation.
+Compare each recovered row ID to the numbered export tag and check the
+fixed position after a second draw. Avoid matching rows by label or index.
+
+Check `data.distinct_spellings` on randomized pages. If a draw assigns
+`Arm` and another display test reads `arm`, leave the latter blank unless
+an exact scenario column supplies it. Rehearse both arms and a separate
+scenario with `arm` filled. Verify the visible questions and page timer.
 For a full slider shuffle, a retained consistency switch is harmless only
 when the advanced layout explicitly lists an empty reversal pool.
 

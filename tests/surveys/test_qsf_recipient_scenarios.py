@@ -604,3 +604,50 @@ def test_panel_copy_uses_earlier_input_as_verbatim_text():
         assert saved["entry"].render({alias: result}).question_text.strip() == ("From " + (code or "")).strip()
     flow[0], flow[1] = flow[1], flow[0]
     assert not any(a["kind"] == "recipient_copy" for a in import_qsf(data).assignments)
+
+
+def different_display_fields():
+    data, flow, test = contact_source()
+    data["SurveyElements"][0]["Payload"]["QuestionText"] = "Entry"
+    logic = flow[1]["BranchLogic"]
+    flow[1] = flow[1]["Flow"][0]
+    flow.insert(0, {"Type": "EmbeddedData", "FlowID": "FL_site",
+                    "EmbeddedData": [{"Field": "Site", "Type": "Custom", "Value": "east"}]})
+    data["SurveyElements"][1]["Payload"]["DisplayLogic"] = logic
+    data["SurveyElements"][2]["Payload"]["DisplayLogic"] = {
+        "Type": "BooleanExpression", "0": {"Type": "If", "0": dict(test, LeftOperand="Site")}
+    }
+    return data, test
+
+
+def test_display_only_contact_is_distinct_from_assigned_spelling():
+    data, test = different_display_fields()
+    report = import_qsf(data)
+    plan, = [a for a in report.assignments if a["kind"] == "contact_scenario_input"]
+    assert plan["distinct_spellings"] == {"site": "Site"}
+    survey = Survey.from_dict(report.survey.to_dict())
+    reader = plan["fields"]["site"]
+    for column, expected in [({}, ""), ({"Site": "east"}, ""), ({"site": "west"}, "west")]:
+        assert survey[reader].answer_question_directly({"scenario": column})["answer"] == expected
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    assert any("distinct_spellings" in d.message for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("change", ["empty", "negative", "typo", "recipient", "other_reader"])
+def test_uncertain_capitalization_retains_display_review(change):
+    data, test = different_display_fields()
+    if change == "empty":
+        test["RightOperand"] = ""
+    elif change == "negative":
+        test["Operator"] = "NotEqualTo"
+    elif change == "typo":
+        data["SurveyElements"][2]["Payload"].pop("DisplayLogic")
+    elif change == "recipient":
+        field = data["SurveyElements"][-1]["Payload"]["Flow"][0]["EmbeddedData"][0]
+        field.pop("Value")
+        field["Type"] = "Recipient"
+    else:
+        data["SurveyElements"][0]["Payload"]["QuestionText"] = "Which ${e://Field/site}?"
+    report = import_qsf(data)
+    assert not any(a.get("distinct_spellings") for a in report.assignments)
+    assert any(d.feature == "DisplayLogic" for d in report.diagnostics)

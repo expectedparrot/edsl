@@ -104,6 +104,49 @@ def contact_fields(flow, candidates):
     return []
 
 
+def distinct_display_inputs(flow, candidates, positive_tests):
+    """Preserve exact case when two display fields have different sources.
+
+    Require the authored spelling to be assigned explicitly. A second,
+    undeclared spelling can only enable a question on a positive match
+    with a nonempty incoming value. Never substitute the assigned value.
+    """
+    if not positive_tests:
+        return {}
+    declared = writer_counts(flow)
+    nonliteral = set()
+    pending = [flow]
+    while pending:
+        node = pending.pop()
+        pending.extend(node.children)
+        for item in node.raw.get("EmbeddedData") or []:
+            if isinstance(item, dict) and isinstance(item.get("Field"), str):
+                value = item.get("Value")
+                if (
+                    item.get("Type") != "Custom" or not isinstance(value, str)
+                    or any(token in value for token in ("${", "$e{", "{{", "{%"))
+                ):
+                    nonliteral.add(item["Field"].casefold())
+    pairs = {}
+    for key in positive_tests - declared.keys():
+        folded = key.casefold()
+        if (
+            not key.isascii() or not key.isidentifier()
+            or folded in nonliteral or folded in _SYSTEM_FIELDS
+            or folded.startswith(("_", "q_", "qsf_"))
+            or folded in {"scenario", "agent", "model", "shared_state"}
+        ):
+            continue
+        writers = [field for field in declared if field.strip().casefold() == folded]
+        if len(writers) != 1 or writers[0] not in positive_tests:
+            continue
+        if {name for name in candidates if name.casefold() == folded} == {key, writers[0]}:
+            pairs[key] = writers[0]
+    if pairs and known_field_writers(flow, protected={key.casefold() for key in pairs}):
+        return pairs
+    return {}
+
+
 def supported_field_metadata(field):
     """Recognize ordinary exported fields, including an explicit disabled FlowOnly flag."""
     return field.get("FlowOnly") in (None, False) and not field.keys() - {

@@ -167,6 +167,7 @@ from .treatment import (
     initial_literals,
     known_field_writers,
     contact_fields,
+    distinct_display_inputs,
     panel_steps,
     panel_section,
     recipient_label,
@@ -4494,7 +4495,9 @@ class _Compiler:
                     if draw.randomizer.evenly and not last_field
                     else "randomize"
                 )
-        routing, quality_reads = self.routing_fields(root) if self.literal_writes else (set(), {})
+        routing, quality_reads, display_inputs = (
+            self.routing_fields(root) if self.literal_writes else (set(), {}, set())
+        )
         service_inputs = service_routing_inputs(
             root, routing - quality_reads.keys(), self.writer_spellings, prompt_keys=self.prompt_keys
         ) if routing else {}
@@ -4531,10 +4534,21 @@ class _Compiler:
                 if match[1] and (key := prompt_field_key(match[1]))
             }
             external = contact_fields(self.source.flow, routing | prompts)
+            distinct = distinct_display_inputs(
+                self.source.flow, routing | prompts, display_inputs - prompts
+            )
+            external.extend(sorted(distinct))
             if external:
                 self.scenario_field_names.update(external)
                 self.names.update(external)
                 self.bind_recipient_fields(root, external, inferred=True)
+                if distinct:
+                    self.assignments[-1]["distinct_spellings"] = distinct
+                    self.report(
+                        root.id, "EmbeddedData", "Display tests read differently capitalized fields "
+                        "separately. The undeclared spelling is blank unless supplied by scenario. "
+                        "Check distinct_spellings before deployment.",
+                    )
                 self.report(
                     root.id, "PipedText" if prompts.intersection(external) else "EmbeddedData",
                     "Undeclared embedded fields use contact-list scenario columns. "
@@ -6614,12 +6628,14 @@ class _Compiler:
                 and logic.get("inPage") in (None, False, "false", "False")
             ):
                 conditions.append(logic)
+        display_count = len(conditions)
+        positive, other = set(), set(fields)
         nodes = [root]
         while nodes:
             node = nodes.pop()
             nodes.extend(node.children)
             conditions.append(node.branch_logic)
-        for logic in conditions:
+        for index, logic in enumerate(conditions):
             if not isinstance(logic, dict):
                 continue
             for group in logic.values():
@@ -6634,6 +6650,14 @@ class _Compiler:
                     key = test.get("LeftOperand")
                     if isinstance(key, str):
                         fields.add(key)
+                        if (
+                            index < display_count and test.get("Operator") == "EqualTo"
+                            and isinstance(test.get("RightOperand"), str) and test["RightOperand"].strip()
+                            and "$" not in test["RightOperand"]
+                        ):
+                            positive.add(key)
+                        else:
+                            other.add(key)
                         if canonical := quality_key(key):
                             quality_reads.setdefault(canonical, []).append(test)
                             fields.add(canonical)
@@ -6644,7 +6668,8 @@ class _Compiler:
                         ref = re.fullmatch(r"\$\{e://Field/([^/{}]+)\}", right)
                         if ref:
                             fields.add(ref[1])
-        return fields, quality_reads
+                            other.add(ref[1])
+        return fields, quality_reads, positive - other
 
     def prompt_keys(self, steps):
         """Only consider prompts reachable in the supplied part of the flow."""
@@ -10172,6 +10197,12 @@ class _Compiler:
             kind="balanced_matrix_subset", source_id=q.id, target=item.question_name,
             rows=rows, sample_size=sample.count, count_basis="allocation_at_page_entry",
         )
+        if sample.fixed_export_ids:
+            plan["fixed_export_ids"] = dict(sample.fixed_export_ids)
+            self.report(
+                q.id, "Matrix", "Saved fixed slots use row export numbers. "
+                "Verify the recovered positions against the original questionnaire.",
+            )
         self.assignments.append(plan)
         return type(item)(**{
             **item.data, "question_items": "{{ [" + ", ".join(entries) + "] }}",

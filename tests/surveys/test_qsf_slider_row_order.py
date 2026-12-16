@@ -416,3 +416,48 @@ def test_uniform_slot_preserves_fixed_neighbors_and_moves_all_rows_together():
             rule, = rules
             for draw in (0.25, 0.75):
                 assert rule.evaluate({plan["draw"] + ".answer": draw}) == ((draw < .5) != (qid == "QIDa"))
+
+
+def edited_sample():
+    data = row_sample(fixed=True)
+    raw = data["SurveyElements"][1]["Payload"]
+    raw["DataExportTag"] = "item-bank"
+    raw["Choices"]["5"] = raw["Choices"].pop("4")
+    raw["Choices"]["6"] = {"Display": "Another fixed row"}
+    raw["ChoiceOrder"][-1:] = [6, 5]
+    raw["Randomization"]["Advanced"]["FixedOrder"].append("5")
+    raw["ChoiceDataExportTags"] = {
+        "1": "item_bank_1", "2": "item_bank_2", "3": "item_bank_3",
+        "5": "item_bank_4", "6": "item_bank_5",
+    }
+    return data, raw
+
+
+def test_fixed_rows_use_a_complete_export_mapping_independent_of_choice_order():
+    data, _ = edited_sample()
+    report = import_qsf(data, allocation_scope="ratings")
+    plan, = report.assignments
+    assert plan["fixed_export_ids"] == {"4": "5", "5": "6"}
+    grid = Survey.from_dict(report.survey.to_dict())[plan["target"]]
+    assert grid.items_to_pin == ["row_5", "row_6"]
+    assert grid.item_labels["row_5"] == "Overall"
+    assert any("export numbers" in d.message for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("change", ["missing", "duplicate", "wrong_bank", "pool", "bad_order"])
+def test_partial_or_inconsistent_tags_cannot_resolve_retired_rows(change):
+    data, raw = edited_sample()
+    tags = raw["ChoiceDataExportTags"]
+    if change == "missing":
+        del tags["6"]
+    elif change == "duplicate":
+        tags["5"] = tags["6"]
+    elif change == "wrong_bank":
+        tags["6"] = "other_5"
+    elif change == "pool":
+        tags["1"], tags["5"] = tags["5"], tags["1"]
+    else:
+        raw["ChoiceOrder"].pop()
+    report = import_qsf(data, allocation_scope="ratings")
+    assert not any(a["kind"] == "balanced_matrix_subset" for a in report.assignments)
+    assert any(d.feature == "Randomization" for d in report.diagnostics)
