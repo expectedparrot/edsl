@@ -121,6 +121,8 @@ def import_qsf_command(
     See data.shuffled_tables and data.archived_shuffled_tables for tables
     that shuffle whole rows using the same draw across every column.
     Check data.slider_ticks for the answer at each rounded slider position.
+    Inspect data.slider_captions and data.archived_slider_captions for
+    piped text and picture bindings on the scale.
     Check data.star_ratings for the maximum whole stars on each numerical row.
     Check data.vertical_ratings for vertical bar styles and bounds.
     For incomplete slider position tables, data.midpoint_keyboard_starts lists
@@ -701,6 +703,22 @@ def import_qsf_command(
     for key, bank in (("slider_ticks", report), ("archived_slider_ticks", report.archived_questions)):
         if bank is None:
             continue
+        captions = {}
+        for name, control in bank.slider_settings.items():
+            labels = control["format"].get("labels", [])
+            files = {
+                str(i): label[0]["field"] for i, label in enumerate(labels, start=1)
+                if isinstance(label, list) and len(label) == 1 and isinstance(label[0], dict)
+                and label[0].get("tag") == "img"
+            }
+            question = bank.survey[name]
+            if files or getattr(question, "scale_labels", None):
+                captions[name] = {
+                    "positions": len(labels), "pictures": files,
+                    "inputs": sorted(question.detailed_parameters),
+                }
+        if captions:
+            summary[key.replace("_ticks", "_captions")] = captions
         ticks = {
             name: control["format"]["tick_values"]
             for name, control in bank.slider_settings.items()

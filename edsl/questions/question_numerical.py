@@ -531,6 +531,7 @@ class QuestionNumerical(QuestionBase):
         step: Optional[Union[int, float]] = None,
         not_applicable_label: Optional[str] = None,
         allowed_values: Optional[list[Union[int, float]]] = None,
+        scale_labels: Optional[list[Union[str, list[str]]]] = None,
     ):
         """
         Initialize a new numerical question.
@@ -544,6 +545,8 @@ class QuestionNumerical(QuestionBase):
             max_decimal_places: Maximum fractional digits in the numeric value. Zero requires a whole number.
             step: Positive increment from min_value, or from zero when no minimum is set.
             allowed_values: Increasing list of selectable numbers for a discrete scale.
+            scale_labels: Ordered slider captions. Each is plain text or the text
+                fragments of a formatted caption in reading order.
             not_applicable_label: Display text for an explicit "NA" answer. Omit for numbers only.
             include_comment: Whether to allow comments with the answer.
             question_presentation: Optional custom presentation template.
@@ -574,12 +577,30 @@ class QuestionNumerical(QuestionBase):
         self.max_decimal_places = max_decimal_places
         self.step = step
         self.allowed_values = allowed_values
+        self.scale_labels = scale_labels
         self.not_applicable_label = not_applicable_label
 
         self.include_comment = include_comment
         self.question_presentation = question_presentation
         self.answering_instructions = answering_instructions
         self.permissive = permissive
+
+    @property
+    def scale_labels(self):
+        return getattr(self, "_scale_labels", None)
+
+    @scale_labels.setter
+    def scale_labels(self, value):
+        if value is None:
+            self.__dict__.pop("_scale_labels", None)
+        elif isinstance(value, list) and value and all(
+            isinstance(label, str)
+            or (isinstance(label, list) and all(isinstance(part, str) for part in label))
+            for label in value
+        ):
+            self._scale_labels = value
+        else:
+            raise QuestionCreationValidationError("Expected an ordered list of scale captions")
 
     @property
     def max_decimal_places(self):

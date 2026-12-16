@@ -55,6 +55,9 @@ class QuestionBasePromptsMixin:
         for key, value in self.data.items():
             if isinstance(value, str):
                 txt += value
+            elif key == "scale_labels" and isinstance(value, list):
+                for label in value:
+                    txt += "\n" + (label if isinstance(label, str) else "\n".join(label))
             elif isinstance(value, list):
                 # Parse templates as written. Python's list repr adds
                 # backslashes to quoted strings inside Jinja expressions.

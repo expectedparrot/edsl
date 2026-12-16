@@ -40,11 +40,131 @@ def archived_slider_label(choice):
     ))
 
 
-def slider_labels(captions, name):
+_CAPTION_PIPE = re.compile(
+    r"\$\{(?:e://Field/([a-zA-Z_][a-zA-Z_0-9]*)|q://(QID[0-9]+)/ChoiceTextEntryValue)\}"
+)
+_SLOT = re.compile(r"QsfScaleSlot([0-9]+)Z")
+
+
+def bind_scale_text(captions, compiler, answers, archived):
+    """Compile only whole, proven references. Keep templates out of the HTML parser."""
+    from html import unescape
+    from .piping import NumericalEntry, pipe_text
+
+    slots = []
+
+    def slot(match):
+        key, qid = match.groups()
+        if qid and archived:
+            # The archive has no submitted answers. Require an explicit
+            # input for the original text instead of borrowing a live visit.
+            raw = compiler.raw.get(qid, {})
+            if (
+                qid in compiler.duplicate_qids or raw.get("QuestionType") != "TE"
+                or raw.get("Selector") != "SL" or raw.get("QuestionJS")
+                or f"qsf_{qid}_entry" in compiler.writers
+            ):
+                raise ValueError("Unknown archived entry")
+            value = "{{ scenario.qsf_" + qid + "_entry | verbatim }}"
+        elif qid:
+            source = answers.get((qid, "ChoiceTextEntryValue", None))
+            if not isinstance(source, (NumericalEntry, str)):
+                raise ValueError("Scale label needs a preceding submitted entry")
+            value = pipe_text(match[0], answers, prompt=True)
+            if not value.endswith(" | verbatim }}"):
+                raise ValueError("Unresolved scale entry")
+        elif archived:
+            value = "{{ scenario[" + repr(key) + "] | verbatim }}"
+        else:
+            key = compiler.field_key(key)
+            field = compiler.positioned_fields.get(key)
+            if field and key not in compiler.stimulus_fields:
+                value = (
+                    "{{ (" + field + ".answer if " + field + " is defined and "
+                    + field + ".answer is not none else '') | verbatim }}"
+                )
+            elif compiler.scenario_list and key in compiler.fields and key in compiler.scenario_list[0]:
+                value = "{{ scenario[" + repr(key) + "] | verbatim }}"
+            else:
+                raise ValueError("Unbound slider field")
+        slots.append(value)
+        return f"QsfScaleSlot{len(slots) - 1}Z"
+
+    masked = []
+    for text in captions:
+        if (
+            not isinstance(text, str) or re.search(r"<[^>]*\$\{", text)
+            or any(mark in unescape(text) for mark in ("QsfScaleSlot", "{{", "{%", "{#"))
+        ):
+            raise ValueError("Invalid dynamic caption")
+        masked.append(_CAPTION_PIPE.sub(slot, text))
+    return masked, slots
+
+
+def caption_text(labels, slots):
+    """Pair native text runs with the same passive HTML structure in Humanize."""
+    used = []
+
+    def restore(match):
+        index = int(match[1])
+        used.append(index)
+        return slots[index]
+
+    native = []
+    for index, label in enumerate(labels):
+        if isinstance(label, str):
+            native.append(_SLOT.sub(restore, label))
+            labels[index] = ""
+            continue
+        parts = []
+
+        def visit(nodes):
+            for i, node in enumerate(nodes):
+                if isinstance(node, str):
+                    parts.append(_SLOT.sub(restore, re.sub(r"[ \t\r\n]+", " ", node)))
+                    nodes[i] = ""
+                elif node["tag"] == "br":
+                    parts.append("\n")
+                else:
+                    visit(node["children"])
+
+        visit(label)
+        native.append(parts)
+    if used != list(range(len(slots))):
+        raise ValueError("Unmatched slider caption slots")
+    return native
+
+
+def picture_scale(compiler, captions):
+    """Bind picture-only ticks once, then reuse their scenario fields across all rows."""
+    from .display_graphics import graphic_prompt
+
+    fields = compiler.graphic_fields.copy()
+    used = compiler.scenario_field_names | compiler.names
+    pictures = {}
+    for index, caption in enumerate(captions, start=1):
+        if not re.search(r"<img\b", caption, re.I):
+            continue
+        body, nodes, rules, _ = graphic_prompt(
+            caption.strip(), "tick", compiler.graphics, fields, used, passage=True,
+            container=f".edsl-slider-caption-{index}",
+        )
+        if len(nodes) != 1 or not isinstance(nodes[0], dict) or nodes[0]["tag"] != "img":
+            raise ValueError("Expected one raster for a picture tick")
+        pictures[index] = body, nodes, rules
+    return pictures, fields
+
+
+def slider_labels(captions, name, pictures=None):
     labels, rules = [], []
     for index, caption in enumerate(captions, start=1):
         if not isinstance(caption, str) or any(mark in caption for mark in ("${", "{{", "{%", "{#")):
             raise ValueError("Dynamic slider label requires review")
+        if pictures and index in pictures:
+            _, nodes, css = pictures[index]
+            labels.append(nodes)
+            rules.append(css.replace('data-question-name="tick"', f'data-question-name="{name}"'))
+            continue
         lines = re.split(r"<br\s*/?>", caption, flags=re.I)
         if any("<" in line for line in lines):
             nodes, css = styled_prompt(caption, name, caption_index=index)
@@ -129,7 +249,9 @@ def rounded_slider_ticks(low, high, grid, unit):
     return ticks
 
 
-def slider_settings(raw, question, items, message_css, *, row_pool=None):
+def slider_settings(
+    raw, question, items, message_css, *, row_pool=None, compiler=None, answers=None, archived=False,
+):
     if (
         raw.get("Selector") not in ("HSLIDER", "HBAR", "STAR")
         or not items
@@ -169,6 +291,16 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
     labels = {k: v for k, v in labels.items() if k != "NA"}
     try:
         captions = [labels[k]["Display"] for k in sorted(labels, key=int)]
+        pictures = {}
+        if compiler is not None and any(re.search(r"<img\b", str(c), re.I) for c in captions):
+            if not all(isinstance(c, str) for c in captions) or any(
+                item.question_name in compiler.message_prompts or "{{" in item.question_text for item in items
+            ):
+                return {}
+            pictures, picture_fields = picture_scale(compiler, captions)
+        slots = []
+        if compiler is not None and not pictures and any("${" in str(c) for c in captions):
+            captions, slots = bind_scale_text(captions, compiler, answers or {}, archived)
         low, high = (Decimal(str(config[k])) for k in ("CSSliderMin", "CSSliderMax"))
         decimals = int(str(config.get("NumDecimals", 0)))
         grid = int(str(config.get("GridLines", 0)))
@@ -266,10 +398,13 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
                     return {}
                 fmt["default_value"] = float(value)
             if captions:
-                fmt["labels"], rules = slider_labels(captions, item.question_name)
+                fmt["labels"], rules = slider_labels(captions, item.question_name, pictures)
                 if rules:
                     styles[item.question_name] = rules
             result[item.question_name] = {"format": fmt, "optional": not required}
+        if slots:
+            for item in items:
+                item.scale_labels = caption_text(result[item.question_name]["format"]["labels"], slots)
         for item in items:
             item.max_decimal_places = decimals
             if na_label is not None:
@@ -283,6 +418,20 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
                 item.question_presentation = (
                     str(item.question_presentation) + f"\nThe initially selected value is {value}."
                 )
+        if pictures:
+            # Humanize shows the files at the ticks. Native interviews
+            # receive the same references in numeric label order.
+            legend = "\n".join(
+                pictures[i][0] if i in pictures else display(c)
+                for i, c in enumerate(captions, start=1)
+            )
+            for item in items:
+                result[item.question_name]["prompt_content"] = [item.question_text]
+                item.question_text += "\n\n" + legend
+            compiler.graphic_fields.update(picture_fields)
+            columns = {field for field, _ in picture_fields.values()}
+            compiler.scenario_field_names.update(columns)
+            compiler.names.update(columns)
         message_css.update(styles)
         return result
     except (KeyError, TypeError, ValueError, InvalidOperation):

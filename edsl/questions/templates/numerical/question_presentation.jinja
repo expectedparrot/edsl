@@ -1,4 +1,8 @@
 {{question_text}}
+{% if scale_labels is defined and scale_labels %}
+    Scale labels from minimum to maximum
+    {% for label in scale_labels %}{{ label if label is string else label | join }}{% if not loop.last %} | {% endif %}{% endfor %}
+{% endif %}
 {% if min_value is not none %}
     Minimum answer value: {{min_value}}
 {% endif %}

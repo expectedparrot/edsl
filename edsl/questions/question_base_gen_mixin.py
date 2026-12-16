@@ -605,6 +605,12 @@ class QuestionBaseGenMixin:
         for key, value in d.items():
             if key in exclude_components or key in ("permissive", "choice_fields"):
                 continue
+            if key == "scale_labels" and isinstance(value, list):
+                d[key] = [
+                    func(label) if isinstance(label, str) else [func(part) for part in label]
+                    for label in value
+                ]
+                continue
             if isinstance(value, dict):
                 for k, v in value.items():
                     value[k] = func(v)

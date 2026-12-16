@@ -38,6 +38,29 @@ A declared panel value may control a branch before a later, unconditional
 literal overwrites it. Match each assignment to its own answer name. For
 a substring test, include a longer code that contains the target.
 
+## Put submitted text and pictures on a scale
+
+Use `QuestionNumerical.scale_labels` to put an earlier response or a
+scenario value at a slider endpoint. Ask the source on an earlier page.
+Keep the numeric bounds fixed when the captions change. For example,
+`scale_labels=["Never", "{{ scenario.often | verbatim }}"]` gives the
+model the same two anchors as the respondent. Configure the Humanize
+slider with the question's minimum, maximum and step.
+
+After `ep surveys import-qsf`, inspect `data.slider_captions` for
+dependencies and picture fields by position. A formatted caption keeps
+its text fragments in `scale_labels` in reading order. Humanize stores
+the matching layout and CSS. Save the schema with the survey. A line
+break consumes one fragment. For pictures, include the scenario files
+and check that each image stays above the right tick after a row shuffle.
+The question text includes the files for model interviews.
+
+Test zero, an entry like `003.50` and a revision on the preceding page.
+For a reused item, inspect `data.archived_slider_captions`. Supply the
+original embedded fields and use `scenario.qsf_QID5_entry` for a caption
+that previously read the submitted text of QID5. An archived control
+has no previous visit to read.
+
 ## Check choice items with no response slots
 
 When a multiple-choice item has an explicit empty list and order, check

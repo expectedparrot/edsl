@@ -10687,6 +10687,11 @@ class _Compiler:
                 mapping["independent_scales"] = {
                     choice.id: item.question_name for choice, item in zip(question.choices, items, strict=True)
                 }
+            captions = [
+                item.question_name for item in items if getattr(item, "scale_labels", None)
+            ]
+            if captions:
+                mapping["scale_labels"] = captions
             starts = {
                 c.id: item.question_name for c, item in zip(question.choices, items)
                 if self.slider_settings.get(item.question_name, {}).get("format", {}).get("keyboard_start")
@@ -11631,7 +11636,14 @@ class _Compiler:
             if numeric_prompt:
                 self.numeric_row_settings[name]["prompt_content"] = self.message_prompts[name]
         if raw.get("QuestionType") == "Slider" or separate_scales:
-            settings = slider_settings(raw, q, items, self.message_css, row_pool=row_pool)
+            settings = slider_settings(
+                raw, q, items, self.message_css, row_pool=row_pool, compiler=self,
+                answers=text_answers, archived=archived,
+            )
+            if not settings and raw.get("Labels") and any(
+                token in str(raw["Labels"]).lower() for token in ("<img", "${")
+            ):
+                self.report(q.id, "Slider", "Scale label needs a supplied picture or an earlier value")
             if separate_scales and not settings:
                 self.report(q.id, "CS", "Cannot preserve independent scale settings")
                 return []
