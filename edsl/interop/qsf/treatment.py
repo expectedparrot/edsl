@@ -88,20 +88,48 @@ _SYSTEM_FIELDS = {
 }
 
 
-def contact_fields(flow, candidates):
+def confirmed_quota_labels(definitions):
+    """A positive quota comparison can identify a literal, spaced contact key.
+
+    Require independent evidence from the editor label. Never parse a pipe,
+    normalize spaces, or use display text as executable code.
+    """
+    labels = set()
+    for definition in definitions.values():
+        for group in definition["Logic"].values():
+            if not isinstance(group, dict):
+                continue
+            for term in group.values():
+                if not isinstance(term, dict) or term.get("LogicType") != "EmbeddedField":
+                    continue
+                key = term.get("LeftOperand")
+                description = term.get("Description")
+                if (term.get("Operator") == "EqualTo" and isinstance(term.get("RightOperand"), str)
+                        and term["RightOperand"] and isinstance(key, str)
+                        and re.fullmatch(r"[A-Za-z0-9]+(?: [A-Za-z0-9]+)+", key)
+                        and isinstance(description, str)
+                        and re.findall(r'<span class="LeftOpDesc">([^<>]*)</span>', description) == [key]):
+                    labels.add(key)
+    return labels
+
+
+def contact_fields(flow, candidates, *, quota_labels=()):
     """Identify external text inputs without guessing aliases or shadowing writers."""
     declared = {key.strip().casefold() for key in writer_counts(flow)}
     spellings = Counter(key.casefold() for key in candidates)
     keys = sorted(
         key for key in candidates
-        if key.isidentifier() and not key.casefold().startswith(("_", "q_", "qsf_"))
+        if (key.isidentifier() or key in quota_labels)
+        and not key.casefold().startswith(("_", "q_", "qsf_"))
         and key.casefold() not in _SYSTEM_FIELDS | declared
         and key not in {"scenario", "agent", "model", "shared_state"}
         and spellings[key.casefold()] == 1
     )
-    if keys and known_field_writers(flow, protected={key.casefold() for key in keys}):
+    # A mapped service response can shadow one input without writing the
+    # others. Opaque actions still fail the proof for every candidate.
+    if len(keys) > 1 and known_field_writers(flow, protected={key.casefold() for key in keys}):
         return keys
-    return []
+    return [key for key in keys if known_field_writers(flow, protected={key.casefold()})]
 
 
 def distinct_display_inputs(flow, candidates, positive_tests):

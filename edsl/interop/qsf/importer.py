@@ -173,6 +173,7 @@ from .treatment import (
     initial_literals,
     known_field_writers,
     contact_fields,
+    confirmed_quota_labels,
     distinct_display_inputs,
     panel_steps,
     panel_section,
@@ -4850,7 +4851,13 @@ class _Compiler:
                 for match in PROMPT_FIELD.finditer(str(self.raw.get(qid, {}).get("QuestionText") or ""))
                 if match[1] and (key := prompt_field_key(match[1]))
             }
-            external = contact_fields(self.source.flow, routing | prompts)
+            labels_from_quotas = (
+                confirmed_quota_labels(self.quotas.definitions)
+                if isinstance(self.quotas, (DirectQuotaPlan, EntryQuotaPlan)) else set()
+            )
+            external = contact_fields(
+                self.source.flow, routing | prompts, quota_labels=labels_from_quotas - prompts
+            )
             distinct = distinct_display_inputs(
                 self.source.flow, routing | prompts, display_inputs - prompts
             )
@@ -9239,7 +9246,28 @@ class _Compiler:
         entry_visits = {}
         group_prefix = group_sources is not None and fixed_within_block and row_block is None
 
+        def quota_controller(source):
+            return _uses_quota(self.raw.get(source, {}).get("DisplayLogic"))
+
         def display_test(test):
+            if test.get("LogicType") == "Quota":
+                if isinstance(test.get("QuotaID"), str) and test["QuotaID"] in page_reads:
+                    return self.quotas.quota_test(self, test, page_reads)
+                return None
+            source = test.get("QuestionID")
+            if (ordered_page and source in rows and source not in eligibility and quota_controller(source)
+                    and test.get("LogicType") == "Question" and test.get("Type") == "Expression"):
+                # A new observation can hide the prior controller. Its old
+                # answer must not enable a dependent question.
+                if test.get("Operator") == "Selected" and source in local_visibility:
+                    return visible_selection(test)
+                if (source in entry_visits and test.get("Operator") in ("Empty", "NotEmpty")
+                        and self.valid_entry_locator(test, source, f"q://{source}/ChoiceTextEntryValue")):
+                    skip, (_, entries) = entry_visits[source]
+                    if len(entries) == 1 and skip and entries[0].question_type == "free_text":
+                        match = entry_comparison(entries[0], test)
+                        if match:
+                            return f"not ({skip}) and ({match})"
             if test.get("QuestionIsInLoop") == "yes":
                 current = None
                 if row_block is not None:
@@ -9559,6 +9587,12 @@ class _Compiler:
         quota_pages = {}
         if isinstance(self.quotas, QuestionQuotaPlan) and fixed_within_block and row_block is None:
             quota_pages = self.quotas.page_targets(self, node, block, per_page)
+        page_reads = {}
+        display_reads = {}
+        if (isinstance(self.quotas, DirectQuotaPlan) and not isinstance(self.quotas, QuestionQuotaPlan)
+                and ordered_page and fixed_display_pages and row_block is None
+                and any(n is node for n in self.execution_flow.children)):
+            display_reads = self.quotas.display_reads(self, block, per_page)
         quota_guards = {}
         for page_number, element in source_page_elements(block, self.raw, per_page):
             qid = element.question_id
@@ -9567,11 +9601,18 @@ class _Compiler:
                 page_start = len(self.items)
                 current_page = page_number
                 page_answers.clear()
+                page_reads = {}
                 followup_page.clear()
                 text_answers.update(page_text_answers)
                 page_text_answers.clear()
                 local_prior_pipes.update(local_page_pipes)
                 local_page_pipes.clear()
+            if page_number in display_reads:
+                page_reads = display_reads.pop(page_number)
+                self.quotas.install_reads(self, node, guard, page_reads)
+                for key in page_reads:
+                    self.quotas.audit[key]["checks"][-1]["display_page"] = page_number
+                page_start = len(self.items)
             if page_number in quota_pages:
                 quota_guards = self.quotas.visibility_reads(self, quota_pages.pop(page_number), guard)
                 page_start = len(self.items)

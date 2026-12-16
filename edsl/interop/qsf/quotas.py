@@ -327,38 +327,42 @@ class QuotaPlan:
         def translate(test):
             if test.get("LogicType") != "Quota":
                 return compiler.condition_test(test, flow_branch=True)
-            key, op = test.get("QuotaID"), test.get("Operator")
-            if (
-                test.get("Type") != "Expression"
-                or not isinstance(key, str)
-                or key not in self.handles
-                or op not in ("QuotaMet", "QuotaNotMet")
-                or test.get("QuotaType", "Simple") != "Simple"
-                or test.get("LeftOperand") != f"qo://{key}/{op}"
-                or test.keys()
-                - {
-                    "Type",
-                    "LogicType",
-                    "QuotaID",
-                    "QuotaType",
-                    "Operator",
-                    "LeftOperand",
-                    "QuotaName",
-                    "Description",
-                    "Conjunction",
-                    "Conjuction",
-                }
-            ):
-                return None
-            if key not in reads:
-                reads[key] = make_name("qsf_quota_check", key, compiler.names)
-            value = "met" if op == "QuotaMet" else "open"
-            # An enclosing branch can skip this read. Rule templates
-            # render every operand before the boolean expression runs.
-            name = reads[key]
-            return "{{ " + name + ".answer if " + name + " else None }} == " + repr(value)
+            return self.quota_test(compiler, test, reads)
 
         return boolean_expression(node.branch_logic, translate)
+
+    def quota_test(self, compiler, test, reads):
+        """Compile a validated quota predicate against a shared snapshot."""
+        key, op = test.get("QuotaID"), test.get("Operator")
+        if (
+            test.get("Type") != "Expression"
+            or not isinstance(key, str)
+            or key not in self.handles
+            or op not in ("QuotaMet", "QuotaNotMet")
+            or test.get("QuotaType", "Simple") != "Simple"
+            or test.get("LeftOperand") != f"qo://{key}/{op}"
+            or test.keys()
+            - {
+                "Type",
+                "LogicType",
+                "QuotaID",
+                "QuotaType",
+                "Operator",
+                "LeftOperand",
+                "QuotaName",
+                "Description",
+                "Conjunction",
+                "Conjuction",
+            }
+        ):
+            return None
+        if key not in reads:
+            reads[key] = make_name("qsf_quota_check", key, compiler.names)
+        value = "met" if op == "QuotaMet" else "open"
+        # An enclosing branch can skip this read. Rule templates
+        # render every operand before the boolean expression runs.
+        name = reads[key]
+        return "{{ " + name + ".answer if " + name + " else None }} == " + repr(value)
 
     def install_reads(self, compiler, node, guard, reads):
         for key, name in reads.items():

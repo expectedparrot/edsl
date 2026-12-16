@@ -356,6 +356,31 @@ For a flow branch testing whether a repeated message appeared, exercise each pos
 
 Inspect `data.inactive_choices` after `ep surveys import-qsf`. Match each `qid` and `choice_id` against the authored list and its order. For a display rule, `display_qid` identifies the follow-up. Check any remaining OR term with `ep surveys check-paths` and verify that a removed option alone cannot cause an exit. When a prior choice can be hidden, test the hidden route separately from a visible blank response. Change the route after answering to catch stale selections. For timed follow-ups, verify that each remaining choice reaches the correct page and leaving the choice blank skips the follow-up clock.
 
+For a brief such as “hide registration when the group is full”, use one
+completion counter per group. Read it once before the registration page.
+Use the same observation for both the closed message and the questions
+shown while open. On the next page, read again. If a visible text entry
+triggers the quota, test that it was shown as well as filled. Hide it after
+an edit and verify that the saved text cannot trigger an exit.
+
+For a group code supplied with the invitation, start with a ScenarioList
+column. If a branch can replace the code, save a new value that falls back
+to the previous one on the other route. Read the relevant counter again
+only when the code changes. At a counting exit, use the latest matching
+code. A participant who moved from East to West should count in West
+alone. Also test a blank replacement, an unchanged code and a full group
+at each check. End the interview immediately on a full automatic quota
+and respect the exit's counting policy.
+
+After import, inspect `data.completion_quotas` in the CLI result. In
+`checks`, `display_page` identifies a visibility read within the named
+flow visit. A check with `after` tests for a match and can trigger its own
+`exit_question`. The ordered names in `recipient_versions` identify the
+incoming code and subsequent replacements. For an undeclared contact
+field, supply the exact key listed in `contact_inputs`, including spaces.
+Check that the editor and the quota condition agree on the spelling.
+A missing value cannot match a nonempty code.
+
 An export can retain quotas tied to questions outside the live flow.
 Inspect `data.inactive_quotas` for the source IDs, thresholds, unplaced
 questions and dependencies. For a fresh study, a positive counter cannot

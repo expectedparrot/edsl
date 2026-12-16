@@ -11,7 +11,7 @@ from .questions import make_name
 from .quotas import QuotaPlan, _endings
 from .randomization import uses_source_order
 from .skips import entry_comparison, skip_predicate, skip_statements, source_page_elements
-from .treatment import initial_literals, recipient_inputs
+from .treatment import field_predicate, initial_literals, recipient_inputs
 
 
 def _inactive(logic, placements):
@@ -393,6 +393,10 @@ class DirectQuotaPlan(QuotaPlan):
                     return None
             else:
                 return None
+            if (kind == "Question" and qid in pages and compiler.raw[qid].get("DisplayLogic")
+                    and term["Operator"] == "NotEmpty"):
+                expr = self._visible_entry(compiler, term, qid)
+                return (first, last, expr) if expr else None
             expr = compiler.condition_test(term, flow_branch=True)
             if expr and kind == "EmbeddedField" and key in self.contact_inputs:
                 self.audit[data["ID"]].setdefault("contact_inputs", {})[key] = self.contact_inputs[key]
@@ -409,6 +413,63 @@ class DirectQuotaPlan(QuotaPlan):
         point = boolean_expression(data["Logic"], test, combine)
         if point and point[0] == point[1]:
             return point[1], point[2]
+
+    def _recipient_points(self, compiler, data, positions):
+        """Resolve one incoming column followed by ordered, guarded replacements.
+
+        Each assignment computes a value even on the skipped branch. An unchanged
+        code retains its observation. Changing the code retires the old match,
+        including when the new code does not qualify for any counter.
+        """
+        fields = set()
+
+        def column(term):
+            field = term.get("LeftOperand")
+            if (term.get("Type") != "Expression" or term.get("LogicType") != "EmbeddedField"
+                    or not isinstance(field, str) or field not in compiler.recipient_fields
+                    or term.get("Operator") != "EqualTo"
+                    or term.keys() - {"Type", "LogicType", "LeftOperand", "RightOperand", "Operator",
+                                     "Description", "Conjunction", "Conjuction"}):
+                return None
+            fields.add(field)
+            return True
+
+        if not boolean_expression(data["Logic"], column, lambda _, xs: all(xs)) or len(fields) != 1:
+            return {}
+        field, = fields
+        writes = [a for a in compiler.assignments if isinstance(a.get("fields"), dict) and field in a["fields"]]
+        if (len(writes) < 2 or len(writes) != compiler.writer_spellings[field.casefold()]
+                or writes[0]["kind"] != "recipient_scenario_input"):
+            return {}
+        # Do not place checks in a moving arm or after a partially mapped write.
+        roots = compiler.execution_flow.children
+        inputs = {n.id for n in roots if field in recipient_inputs(n)}
+        updates = {(n.id, child.id) for n in roots if n.type == "branch" for child in n.children}
+        if writes[0]["flow_id"] not in inputs or any(
+            a["kind"] not in ("conditional_literal_write", "conditional_piped_write")
+            or (a["branch_flow_id"], a["flow_id"]) not in updates for a in writes[1:]
+        ):
+            return {}
+        names = [a["fields"][field] for a in writes]
+        windows = {i: b + 1 for a, b in compiler.field_windows for i in range(a, b + 1)}
+        guarded = {name for name, _ in compiler.rules}
+        if (compiler.fields.get(field, (None,))[0] != names[-1] or guarded.intersection(names)
+                or any(positions.get(name) not in windows for name in names)):
+            return {}
+        points = {}
+        for name in names:
+            end = windows[positions[name]]
+            if points and end <= next(reversed(points)):
+                return {}
+            condition = boolean_expression(
+                data["Logic"],
+                lambda t: field_predicate(t, {field: (name, set())}, {}, recipient_fields={field}),
+            )
+            if not condition:
+                return {}
+            points[end] = (name, condition)
+        self.audit[data["ID"]]["recipient_versions"] = {field: names}
+        return points
 
     def _choice_points(self, compiler, data, pages):
         """Split an OR of stationary choice and number tests at the actual submit boundaries.
@@ -449,6 +510,42 @@ class DirectQuotaPlan(QuotaPlan):
         ) or len(groups) < 2:
             return {}
         return groups
+
+    def display_reads(self, compiler, block, per_page):
+        """Plan one quota observation per counter per stationary source page."""
+        pages = defaultdict(dict)
+        for page, element in source_page_elements(block, compiler.raw, per_page):
+            raw = compiler.raw.get(element.question_id, {})
+            logic = raw.get("DisplayLogic")
+            if not isinstance(logic, dict) or raw.get("InPageDisplayLogic"):
+                continue
+            for group in logic.values():
+                if not isinstance(group, dict):
+                    continue
+                for test in group.values():
+                    if isinstance(test, dict) and test.get("LogicType") == "Quota":
+                        self.quota_test(compiler, test, pages[page])
+        return {page: reads for page, reads in pages.items() if reads}
+
+    def _visible_entry(self, compiler, term, qid):
+        """Only a visible, submitted scalar can trigger a NotEmpty quota."""
+        raw = compiler.raw.get(qid, {})
+        if (term.get("Operator") != "NotEmpty" or not raw.get("DisplayLogic")
+                or raw.get("InPageDisplayLogic") or raw.get("QuestionType") != "TE"
+                or raw.get("Selector") not in ("SL", "ML", "ESTB")
+                or not compiler.valid_entry_locator(term, qid, f"q://{qid}/ChoiceTextEntryValue")):
+            return None
+        for block, _, _, rows, issues, _ in compiler.occurrences:
+            if qid not in rows:
+                continue
+            if qid in issues or any(skip_statements(e) for e in block.elements):
+                return None
+            item, = rows[qid][1]
+            guards = [skip for target, skip in compiler.rules if target == item.question_name]
+            present = entry_comparison(item, term)
+            if len(guards) == 1 and present:
+                return f"not ({guards[0]}) and ({present})"
+        return None
 
     def _pages(self, compiler):
         # A single named question must be submitted in a stationary source page.
@@ -880,6 +977,17 @@ class DirectQuotaPlan(QuotaPlan):
                 "resolve branches before counting completions",
             )
             return
+        # A submitted follow-up can split a source page even without an
+        # explicit page break. Place the exit before that follow-up and keep
+        # hidden observations outside the respondent's question groups.
+        if compiler.display_page_breaks and any(
+            "display_page" in check for plan in self.audit.values() for check in plan["checks"]
+        ):
+            windows = []
+            for block, start, end in compiler.pages:
+                cuts = [start, *sorted(i for i in compiler.display_page_breaks if start < i < end), end]
+                windows.extend((block, a, b) for a, b in zip(cuts, cuts[1:]))
+            compiler.pages = windows
         pages = self._pages(compiler)
         checkpoints = defaultdict(dict)
         positions = {item.question_name: i for i, item in enumerate(compiler.items)}
@@ -899,6 +1007,8 @@ class DirectQuotaPlan(QuotaPlan):
         }
         moving = {}
         self.choice_stages = {}
+        versions = {}
+        self.multiple_checks = set()
         for key, data in self.definitions.items():
             point = self._checkpoint(compiler, data, pages, field_points, submitted)
             if not point and key in automatic:
@@ -913,7 +1023,10 @@ class DirectQuotaPlan(QuotaPlan):
                 alternatives = self._choice_points(compiler, data, pages)
             if not point and not alternatives and key in automatic:
                 alternatives = self._visit_points(compiler, data)
-            if not point and not alternatives:
+            replacements = {}
+            if not point and not alternatives and key in automatic:
+                replacements = self._recipient_points(compiler, data, positions)
+            if not point and not alternatives and not replacements:
                 compiler.report(
                     key, "Quota", "no single safe checkpoint for the quota condition"
                 )
@@ -926,7 +1039,16 @@ class DirectQuotaPlan(QuotaPlan):
                     key, "Quota", "unresolved automatic quota exit settings"
                 )
                 return
-            if alternatives:
+            if replacements or alternatives:
+                self.multiple_checks.add(key)
+            if replacements:
+                previous = None
+                for end, (name, condition) in replacements.items():
+                    checkpoints[end][key] = condition
+                    if previous:
+                        versions[key, end] = (previous, name)
+                    previous = name
+            elif alternatives:
                 for end, pairs in alternatives.items():
                     checkpoints[end][key] = " or ".join(f"({expr})" for _, expr in pairs)
                     self.choice_stages[key, end] = [term for term, _ in pairs]
@@ -983,6 +1105,7 @@ class DirectQuotaPlan(QuotaPlan):
                 by_position[positions[ending["question"]]].append(ending)
         checks = {}
         starts, ends = {}, {}
+        observations = {}
         for index in range(len(original) + 1):
             ends[index] = len(compiler.items)
             if index in checkpoints:
@@ -991,13 +1114,26 @@ class DirectQuotaPlan(QuotaPlan):
                     name = make_name("qsf_quota_check", key, compiler.names)
                     skip = f"not ({condition})"
                     prior = checks.get(key)
-                    if prior:
+                    version = versions.get((key, index))
+                    if version:
+                        before, after = version
+                        same = f"{before}.answer == {after}.answer"
+                        skip = "{{ " + same + " }} or (" + skip + ")"
+                    elif prior:
                         skip = f"({prior} in ['met', 'open']) or ({skip})"
                     self._gate(compiler, key, name, skip, record=False)
-                    observed = "{{ " + name + ".answer if " + name + " else 'None' }}"
-                    checks[key] = f"({prior} or {observed})" if prior else observed
-                    if prior:
-                        condition = f"({self.audit[key]['condition']}) or ({condition})"
+                    value = f"{name}.answer if {name} else 'None'"
+                    if version:
+                        # Select only the observation for the current code.
+                        value = f"({observations[key]}) if {same} else ({value})"
+                    observations[key] = value
+                    observed = "{{ " + value + " }}"
+                    if version:
+                        checks[key] = observed
+                    else:
+                        checks[key] = f"({prior} or {observed})" if prior else observed
+                        if prior:
+                            condition = f"({self.audit[key]['condition']}) or ({condition})"
                     self.audit[key].update(action=self.definitions[key]["QuotaAction"], condition=condition)
                     if key not in automatic and not self.audit[key]["checks"]:
                         self.audit[key]["record_only"] = True
@@ -1052,7 +1188,7 @@ class DirectQuotaPlan(QuotaPlan):
         if counts:
             self._record(compiler, checks, skip, node.id)
         compiler.end_survey(node, skip, False)
-        if counts and any(k in stops for k, _ in self.choice_stages):
+        if counts and self.multiple_checks.intersection(stops):
             # Several checkpoints can lead to the same source quota ID.
             # Identify the exact exit associated with each record operation.
             for key in checks:
@@ -1061,7 +1197,7 @@ class DirectQuotaPlan(QuotaPlan):
             plan = self.audit[key]
             marker = compiler.flow_endings[-1]["question"]
             plan.setdefault("exit_question", marker)
-            if any(k == key for k, _ in self.choice_stages):
+            if key in self.multiple_checks:
                 plan["checks"][-1]["exit_question"] = marker
 
     def _record(self, compiler, checks, skip, exit_id):

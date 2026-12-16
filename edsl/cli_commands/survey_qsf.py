@@ -230,6 +230,7 @@ def import_qsf_command(
     Check data.contact_inputs for undeclared fields that need scenario columns.
     Keep data.distinct_spellings separate when display tests use different capitalization.
     Check data.completion_quotas[].contact_inputs for counters that depend on them.
+    Check recipient_versions for updates and checks[].display_page for page visibility reads.
     For an entry quota, question_exit_record identifies the count reached
     by an end-of-survey question skip. Verify both exit paths with a matching row.
     Review data.location_maps for US region and metro selections. Supply Boolean
@@ -936,14 +937,15 @@ def import_qsf_command(
         summary["completion_quotas"] = [
             {key: plan[key] for key in (
                 "quota_id", "action", "machine", "limit", "initial_count", "checks",
-                "source_public_dashboard", "contact_inputs", "hidden_qid", "counted_qid",
+                "source_public_dashboard", "contact_inputs", "recipient_versions", "hidden_qid", "counted_qid",
                 "nonmatching_endings", "record_only", "review_redirect", "question_exit_record",
                 "exit_records", "moving_check", "exit_question", "question", "excluded_endings",
             ) if key in plan}
             for plan in report.quotas
         ]
         summary["quota_guide"] = QUOTA_GUIDE
-        if any("exit_question" in check for p in report.quotas for check in p.get("checks", [])):
+        if any("exit_question" in check or "display_page" in check
+               for p in report.quotas for check in p.get("checks", [])):
             summary["multi_page_quota_guide"] = (
                 "ep skills show edsl-shared-state --reference references/multi-page-quotas.md"
             )
