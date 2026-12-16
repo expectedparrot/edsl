@@ -398,6 +398,44 @@ callback = handler.create_transcript_callback(
 print(callback["callback_uuid"])
 ```
 
+AI summaries are a separate opt-in, available only for owner callback emails on
+a server that supports `include_summary`. Requesting a transcript alone leaves
+summary generation disabled:
+
+```python
+# Only after the researcher chooses AI summaries and understands billing.
+callback = handler.create_transcript_callback(
+    name="Owner transcript with AI summary",
+    recipient="owner",
+    include_summary=True,
+)
+```
+
+Generation uses the survey owner's normal EDSL key settings. Provider keys are
+billed by their provider; when EP credits are selected, a positive balance is
+required and normal job charges apply. Email permissions are still required.
+EP waits up to five minutes, checking every 30 seconds; if the summary is still
+pending, it sends the transcript first and emails the summary when the same job
+finishes. Failed or cancelled jobs receive an unavailable-summary notice.
+
+For custom owner templates, pass `include_summary=True` to
+`OwnerEmailRouteConfig` and include `{{ transcript_summary }}` in the template.
+The field must be a boolean; a template placeholder alone does not enable AI
+generation. CLI callers can use the existing `ep humanize callbacks create
+<human_survey_uuid> --name "Owner summary" --type human_survey.response_submitted
+--routes routes.json` command with this route file:
+
+```json
+[
+  {
+    "channel": "email",
+    "subtype": "owner",
+    "delivery_template": {"source": "expected_parrot", "name": "owner_transcript"},
+    "include_summary": true
+  }
+]
+```
+
 Activate and deactivate:
 
 ```python

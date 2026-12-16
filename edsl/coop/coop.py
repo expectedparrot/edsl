@@ -2077,6 +2077,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
                 - version: EDSL version used to create the job
 
         Raises:
+            CoopJobSubmissionError: If creation or upload fails before execution
+                is requested. Its job_uuid is set if a job row was created.
             CoopServerResponseError: If there's an error communicating with the server
 
         Notes:
@@ -2109,34 +2111,45 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
                 alert_on_completion_config
             )
             payload["alert_on_completion_config"] = validated.model_dump()
-        response = self._send_server_request(
-            uri="api/v0/new-remote-inference",
-            method="POST",
-            payload=payload,
-        )
-        self._resolve_server_response(response)
-        response_json = response.json()
-        upload_signed_url = response_json.get("upload_signed_url")
-        if not upload_signed_url:
-            from .exceptions import CoopResponseError
+        job_uuid = None
+        try:
+            response = self._send_server_request(
+                uri="api/v0/new-remote-inference",
+                method="POST",
+                payload=payload,
+            )
+            self._resolve_server_response(response)
+            response_json = response.json()
+            job_uuid = response_json.get("job_uuid")
+            upload_signed_url = response_json.get("upload_signed_url")
+            if not upload_signed_url:
+                from .exceptions import CoopResponseError
 
-            raise CoopResponseError("No signed url was provided.")
+                raise CoopResponseError("No signed url was provided.")
 
-        # Serialize job and offload any FileStores to GCS
-        job_dict = job.to_dict()
-        job_dict = self._process_filestores_for_push(job_dict, original_object=job)
+            # Serialize job and offload any FileStores to GCS
+            job_dict = job.to_dict()
+            job_dict = self._process_filestores_for_push(job_dict, original_object=job)
 
-        response = requests.put(
-            upload_signed_url,
-            data=json.dumps(
-                job_dict,
-                default=self._json_handle_none,
-            ).encode(),
-            headers={"Content-Type": "application/json"},
-        )
-        self._resolve_gcs_response(response)
+            response = requests.put(
+                upload_signed_url,
+                data=json.dumps(
+                    job_dict,
+                    default=self._json_handle_none,
+                ).encode(),
+                headers={"Content-Type": "application/json"},
+                timeout=60,
+            )
+            self._resolve_gcs_response(response)
+        except Exception as exc:
+            from .exceptions import CoopJobSubmissionError
 
-        job_uuid = response_json.get("job_uuid")
+            # No execution request has been made. A created job row alone does
+            # not mean the upload succeeded or that the job can run.
+            raise CoopJobSubmissionError(
+                "Remote job submission failed before execution was requested.",
+                job_uuid=job_uuid,
+            ) from exc
 
         response = self._send_server_request(
             uri="api/v0/new-remote-inference/uploaded",
