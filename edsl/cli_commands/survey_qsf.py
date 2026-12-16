@@ -126,6 +126,7 @@ def import_qsf_command(
     For On/Off regions check preselected_options under
     humanize_schema.questions in the saved report. Each label starts checked.
     For budgets with keyed labels, follow data.budget_label_guide and check data.choice_keys.
+    For budget write-ins, map data.budget_row_inputs to the saved free-text answers.
     For fixed-total matrices, data.budget_cells maps budget options to row and column IDs.
     With --include-archived-questions, inspect data.timer_restoration_guide
     for deleted or unplaced timers. They remain outside the live survey.
@@ -734,9 +735,14 @@ def import_qsf_command(
         {key: record[key] for key in ("qid", "flow_id", "edsl_names", "row_text_questions")}
         for record in report.questions if record.get("row_text_questions")
     ]
-    if entries:
-        summary["matrix_row_inputs"] = entries
-        summary["matrix_row_guide"] = "ep skills show edsl-surveys --reference references/matrix-write-ins.md"
+    for kind in ("budget", "matrix"):
+        matches = [
+            row for row in entries
+            if (report.survey[row["edsl_names"][0]].question_type == "budget") == (kind == "budget")
+        ]
+        if matches:
+            summary[f"{kind}_row_inputs"] = matches
+            summary[f"{kind}_row_guide"] = "ep skills show edsl-surveys --reference references/matrix-write-ins.md"
     loops = [a for a in report.assignments if a.get("kind") == "loop_rows"]
     if loops:
         summary["loop_rows"] = [

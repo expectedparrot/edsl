@@ -2225,6 +2225,19 @@ the authored order by default, marks optional budgets in the Humanize settings a
 percentage units in the prompt. A positive lower bound or a cap below the
 total can exclude otherwise valid allocations and still requires review.
 
+An optional single-line write-in on a fixed-total budget becomes a separate
+free-text answer on the same page. The CLI lists the source choice IDs in
+`data.budget_row_inputs`. Humanize uses `row_text_questions` keyed by the
+actual option, including the stable `choice_<id>` key on shuffled rows.
+Archived write-ins stay with the archived budget. Required write-ins,
+custom text constraints and ambiguous row mappings need review.
+
+A saved `Randomization.Type` of `None` leaves the author’s order intact.
+If validation type is `ChoicesTotal`, a leftover `CustomValidation` object
+does not replace the active total. The importer reports the saved setting
+so a reviewer can compare the rule with the source. Active custom rules
+require separate translation.
+
 A text box can retain fractions from an earlier slider configuration.
 These have no effect on the typed starting value. A bounded, fixed-total
 text grid with an explicit spacer and complete row labels uses the required

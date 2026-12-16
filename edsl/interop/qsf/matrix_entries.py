@@ -1,4 +1,4 @@
-"""Bind matrix write-ins and carry submitted rows into follow-up questions."""
+"""Bind row write-ins and carry submitted matrix rows into follow-up questions."""
 
 import json
 import re
@@ -170,8 +170,33 @@ def matrix_default(question, raw):
     return None
 
 
+def budget_entry_choices(q, raw):
+    """Only pair optional single-line inputs on fixed, fully identified budgets."""
+    settings = q.validation.raw if q.validation else None
+    if (
+        raw.get("QuestionType") != "CS" or raw.get("SubSelector") != "TX"
+        or not isinstance(settings, dict) or settings.get("Type") != "ChoicesTotal"
+        or not isinstance(raw.get("Choices"), dict)
+        or {c.id for c in q.choices} != set(raw["Choices"])
+        or len(q.choices) != len(raw["Choices"])
+        or any(token in str(c.text) for c in q.choices for token in ("${", "$e{", "{{", "{%", "{#"))
+        or any(re.search(r"<(?:img|video|audio|script|iframe)\b", str(c.text), re.I) for c in q.choices)
+    ):
+        return {}
+    rows = entry_choices(q, raw)
+    return rows if all(simple_write_in(r) for r in rows.values()) else {}
+
+
+def simple_write_in(row):
+    return (
+        not flagged(row.get("TextEntryForceResponse"))
+        and row.get("TextEntryValidation") in (None, "", "None")
+        and row.get("TextEntryType") in (None, "", "SingleLine")
+    )
+
+
 def entry_choices(q, raw):
-    if raw.get("QuestionType") != "Matrix" or not isinstance(raw.get("Choices"), dict):
+    if raw.get("QuestionType") not in ("Matrix", "CS") or not isinstance(raw.get("Choices"), dict):
         return {}
     return {
         choice.id: row
@@ -249,12 +274,16 @@ def bind_entries(compiler, q, raw, rows, items, visibility, *, drawn):
     """Return source ID -> native text question. Leave ambiguous bindings visible for review."""
     if not rows:
         return {}
+    budget = len(items) == 1 and items[0].question_type == "budget"
+    feature = "BudgetTextEntry" if budget else "MatrixTextEntry"
     if (
         drawn
         or len(items) != 1
-        or items[0].question_type not in ("matrix", "checkbox_matrix")
-        or raw.get("Selector") != "Likert"
-        or raw.get("SubSelector") not in ("SingleAnswer", "MultipleAnswer", "DL")
+        or not (budget or (
+            items[0].question_type in ("matrix", "checkbox_matrix")
+            and raw.get("Selector") == "Likert"
+            and raw.get("SubSelector") in ("SingleAnswer", "MultipleAnswer", "DL")
+        ))
         or any(
             raw.get(k)
             for k in ("DynamicChoices", "DynamicChoicesData", "ChoiceDisplayLogic")
@@ -266,19 +295,19 @@ def bind_entries(compiler, q, raw, rows, items, visibility, *, drawn):
                 for c in raw["Choices"].values()
             )
         )
-        or any(
-            flagged(row.get("TextEntryForceResponse"))
-            or row.get("TextEntryValidation") not in (None, "", "None")
-            or row.get("TextEntryType") not in (None, "", "SingleLine")
-            for row in rows.values()
-        )
+        or not all(simple_write_in(row) for row in rows.values())
     ):
-        compiler.report(q.id, "MatrixTextEntry", "matrix row inputs require review")
+        compiler.report(q.id, feature, "row inputs require review")
         return {}
-    matrix = items[0]
+    owner = items[0]
     names = labels(q.choices)
     keys = ["row_" + c.id for c in q.choices] if visibility else names
-    actual = matrix.item_labels if visibility else matrix.question_items
+    if budget:
+        if owner.option_labels:
+            keys = ["choice_" + c.id for c in q.choices]
+        actual = owner.question_options
+    else:
+        actual = owner.item_labels if visibility else owner.question_items
     if (
         not isinstance(actual, (list, dict))
         or set(actual) != set(keys)
@@ -288,8 +317,8 @@ def bind_entries(compiler, q, raw, rows, items, visibility, *, drawn):
     ):
         compiler.report(
             q.id,
-            "MatrixTextEntry",
-            "could not identify the matrix row for each text input",
+            feature,
+            "could not identify the row for each text input",
         )
         return {}
     inputs = {}
@@ -298,7 +327,7 @@ def bind_entries(compiler, q, raw, rows, items, visibility, *, drawn):
         if choice.id not in rows:
             continue
         name = make_name(
-            f"{matrix.question_name}_text_{choice.id}", q.id, compiler.names
+            f"{owner.question_name}_text_{choice.id}", q.id, compiler.names
         )
         inputs[choice.id] = QuestionFreeText(
             question_name=name, question_text=f"Text entry for {label}"
@@ -307,9 +336,11 @@ def bind_entries(compiler, q, raw, rows, items, visibility, *, drawn):
         compiler.matrix_settings[name] = {"optional": True}
         if choice.id in visibility:
             compiler.rules.append((name, f"not ({visibility[choice.id]})"))
-    settings = compiler.matrix_settings.setdefault(matrix.question_name, {})
+    settings = compiler.matrix_settings.setdefault(owner.question_name, {})
     settings["row_text_questions"] = mapping
-    if q.validation and (q.validation.raw or {}).get("ForceResponse") == "OFF":
+    if (budget and owner.question_name in compiler.optional_budgets) or (
+        q.validation and (q.validation.raw or {}).get("ForceResponse") == "OFF"
+    ):
         settings["optional"] = True
-    compiler.matrix_inputs[matrix.question_name] = inputs
+    compiler.matrix_inputs[owner.question_name] = inputs
     return inputs

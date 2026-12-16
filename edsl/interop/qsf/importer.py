@@ -45,7 +45,7 @@ from .group_rank import GroupRankColumns, group_rank_question
 from .picture_options import picture_options
 from .numeric_rows import budget_cells, constant_sum_matrix, fixed_matrix_order, independent_numbers, independent_scales, numeric_rows
 from .matrix_entries import (
-    bind_entries, carried_matrix_rows, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
+    bind_entries, budget_entry_choices, carried_matrix_rows, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
 from .display_graphics import graphic_message, graphic_prompt, reading_passage
 from .treatment_prompts import label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
@@ -1914,6 +1914,7 @@ class _Compiler:
                 continue
             raw = self.raw[qid]
             kind = raw.get("QuestionType")
+            companions = {}
             source = selected_choice_source(raw)
             inactive = discarded.get(qid) or unused.get(qid)
             if (
@@ -1997,8 +1998,14 @@ class _Compiler:
                 items = []
             else:
                 question, pins = choice_slot_order(question, raw)
-                items = self.question(question, raw, archived=True, pinned_choices=pins)
+                entries = budget_entry_choices(question, raw) if kind == "CS" else {}
+                items = self.question(
+                    question, raw, archived=True, pinned_choices=pins, budget_inputs=bool(entries)
+                )
+                if entries and items:
+                    companions = bind_entries(self, question, raw, entries, items, {}, drawn=False)
             self.items.extend(items)
+            self.items.extend(companions.values())
             self.crosswalk.append(
                 {
                     "qid": qid,
@@ -2007,7 +2014,9 @@ class _Compiler:
                     "locations": locations.get(
                         qid, [{"scope": "unplaced", "block_id": None}]
                     ),
-                    "edsl_names": [item.question_name for item in items],
+                    "edsl_names": [item.question_name for item in [*items, *companions.values()]],
+                    **({"row_text_questions": {cid: entry.question_name for cid, entry in companions.items()}}
+                       if companions else {}),
                     **self.item_mapping(question, items),
                 }
             )
@@ -2026,7 +2035,9 @@ class _Compiler:
         slider_pages = {p["source_id"] for p in self.question_plans if p["kind"] == "slider_row_order"}
         slider_pages.update(self.carried_sliders)
         slider_pages.update(row["qid"] for row in self.crosswalk if row.get("independent_scales"))
-        if slider_pages or self.numeric_row_settings or any(len(r.get("budget_cells", {})) > 1 for r in self.crosswalk):
+        if slider_pages or self.numeric_row_settings or self.matrix_inputs or any(
+            len(r.get("budget_cells", {})) > 1 for r in self.crosswalk
+        ):
             # An archive normally serves one item at a time. Keep the
             # individual fields of a single numeric prompt on one page.
             # The archive is already in crosswalk order. Construct the
@@ -2039,7 +2050,7 @@ class _Compiler:
                 if not names:
                     continue
                 grouped = (
-                    row["qid"] in slider_pages or row.get("budget_cells")
+                    row["qid"] in slider_pages or row.get("budget_cells") or row.get("row_text_questions")
                     or names[0] in self.numeric_row_settings
                 )
                 pages = [names] if grouped else [[n] for n in names]
@@ -9351,7 +9362,11 @@ class _Compiler:
             complement = None
             if ordered_page and row_block is None and not (display or reactive or display_unknown or uncertain or matrix_carry):
                 complement = self.adjacent_slider_sample(node, q, raw)
-            entry_rows = entry_choices(q, raw)
+            budget_inputs = raw.get("QuestionType") == "CS"
+            if budget_inputs:
+                entry_rows = budget_entry_choices(q, raw) if draw is None and not subset else {}
+            else:
+                entry_rows = entry_choices(q, raw)
             visibility = {}
             if entry_rows and not row_conditions and draw is None and not subset:
                 row_conditions, visibility = entry_visibility(self, q, raw)
@@ -9375,7 +9390,7 @@ class _Compiler:
                         if key in rows and key not in page_answers
                     } if fixed_within_block and not draw and "${gr://" in q.raw_text else None,
                     pinned_choices=pins, subset=subset, carry=carry, row_sample=row_sample,
-                    complement=complement
+                    complement=complement, budget_inputs=budget_inputs and bool(entry_rows)
                 )
             )
             if slider_conditions and (
@@ -10306,7 +10321,7 @@ class _Compiler:
             c.id: item.question_name for c, item in zip(question.choices, items, strict=True)
         }}
 
-    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None, row_sample=None, complement=None):
+    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None, row_sample=None, complement=None, budget_inputs=False):
         inherited = None
         if raw.get("QuestionType") == "Slider" and raw.get("DynamicChoices"):
             inherited = carried_slider_rows(
@@ -10400,7 +10415,7 @@ class _Compiler:
                 ))
                 or row_pool is not None
                 or row_sample is not None
-                or (independent_numbers(raw) and simple_order(raw.get(key), "None"))
+                or (raw.get("QuestionType") == "CS" and simple_order(raw.get(key), "None"))
                 or (sum_matrix and fixed_matrix_order(q, raw))
                 or flip_options or (not row_conditions and matrix_reversal(q, raw) is not None)
                 or matrix_row_layout(q, raw) is not None
@@ -10666,7 +10681,8 @@ class _Compiler:
                 and all(isinstance(v, str) and not re.search(r"[{}<>]", v) for v in domain)
             }
             choice_labels = stable_choice_labels(
-                replace(q, choices=original_choices), raw, text_answers, self.fields, eligible
+                replace(q, choices=original_choices), raw, text_answers, self.fields, eligible,
+                budget_inputs=budget_inputs,
             )
             if choice_labels:
                 content = " ".join([q.raw_text, *choice_labels.values(), *(str(c.text) for c in q.scale)])
@@ -10911,7 +10927,7 @@ class _Compiler:
                     message_prompts=self.message_prompts,
                     column_bank=column_bank,
                     stable_matrix_rows=stable_matrix_rows, row_conditions=row_conditions,
-                    choice_labels=choice_labels,
+                    choice_labels=choice_labels, budget_inputs=budget_inputs,
                     option_content=option_content,
                     option_sample_size=sample_size,
                     archived=archived,

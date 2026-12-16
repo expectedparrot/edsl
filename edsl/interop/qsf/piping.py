@@ -633,7 +633,7 @@ def pipe_choices(choices, answers, *, used_as_keys):
 _FIELD = re.compile(r"\$\{e://Field/([^{}]+)\}")
 
 
-def stable_choice_labels(q, raw, answers, fields, eligible_fields):
+def stable_choice_labels(q, raw, answers, fields, eligible_fields, *, budget_inputs=False):
     """Translate text-only labels while keeping a fixed inventory of answer keys."""
     definitions = raw.get("Choices")
     single_choice = (
@@ -651,8 +651,8 @@ def stable_choice_labels(q, raw, answers, fields, eligible_fields):
         or not isinstance(definitions, dict) or len(definitions) != len(q.choices)
         or set(definitions) != {c.id for c in q.choices}
         or any(not re.fullmatch(r"[0-9]+", c.id) for c in q.choices)
-        or any(not isinstance(v, dict) or v.get("TextEntry") or v.get("DisplayLogic")
-               or v.get("Image") for v in definitions.values())
+        or any(not isinstance(v, dict) or (v.get("TextEntry") and not (budget and budget_inputs))
+               or v.get("DisplayLogic") or v.get("Image") for v in definitions.values())
         or any(raw.get(k) for k in (
             "DefaultChoices", "ChoiceDisplayLogic", "DynamicChoices", "DynamicChoicesData",
             "ChoiceRandomization", "GradingData", "DynamicAnswers", "DynamicAnswersData",

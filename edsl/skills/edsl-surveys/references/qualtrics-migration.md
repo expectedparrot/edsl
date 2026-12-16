@@ -149,6 +149,11 @@ Inspect `data.independent_scales` and `data.archived_independent_scales`
 for the imported row keys. Try two values that exceed the nominal sum
 together. Check the thumb positions before submitting either value.
 
+For a budget with a write-in, follow `data.budget_row_guide` and match
+`data.budget_row_inputs` to the source choice IDs. Put the amount and
+text on the same page and check that changing the text leaves the sum
+unchanged. Test the branch that hides the budget as well.
+
 For `data.numerical_pictures`, check each arm with its original scenario
 file. Keep the picture in `prompt_content` and its file reference in the
 numerical question text. Verify the row label, unit and bounds after an edit.

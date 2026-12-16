@@ -30,7 +30,7 @@ from .static_messages import (
     styled_passage,
     supported_markup,
 )
-from .choices import shuffles_budget, choice_definitions, flagged, matrix_row_layout, matrix_reversal, single_response_matrix
+from .choices import simple_order, shuffles_budget, choice_definitions, flagged, matrix_row_layout, matrix_reversal, single_response_matrix
 from .rankings import fixed_rank_count, rank_choice_fields, shuffles_all_choices
 
 
@@ -437,7 +437,7 @@ def text_box_config(raw):
     return {k: v for k, v in config.items() if k != "SliderStartPositions"}
 
 
-def bounded_budget_prompt(raw, validation, total, prompt):
+def bounded_budget_prompt(raw, validation, total, prompt, *, row_inputs=False):
     """A nonnegative fixed-total vector already bounds each entry by its total."""
     config = text_box_config(raw)
     visibility = raw.get("DataVisibility") or {}
@@ -451,11 +451,16 @@ def bounded_budget_prompt(raw, validation, total, prompt):
         or not str(config.get("GridLines", 0)).isdigit()
         or config.get("TextPosition") not in (None, "inline")
         or (raw.get("Labels") and not _numeric_budget_labels(raw["Labels"], total))
-        or (raw.get("Randomization") and not shuffles_budget(raw))
-        or source_number(config.get("CSSliderMin")) != 0
-        or source_number(config.get("CSSliderMax")) < total
+        or (raw.get("Randomization") and not (
+            simple_order(raw["Randomization"], "None") or shuffles_budget(raw)
+        ))
+        or (validation.get("EnforceRange") == "ON" and (
+            source_number(config.get("CSSliderMin")) != 0
+            or source_number(config.get("CSSliderMax")) < total
+        ))
         or set(validation)
-        - {"EnforceRange", "Type", "ForceResponse", "ForceResponseType", "ChoiceTotal"}
+        - {"EnforceRange", "Type", "ForceResponse", "ForceResponseType", "ChoiceTotal",
+           "CustomValidation"}
         or validation.get("ForceResponse", "OFF") not in ("ON", "OFF")
         or validation.get("ForceResponseType", "ON") not in ("ON", "OFF")
         or any(
@@ -475,7 +480,7 @@ def bounded_budget_prompt(raw, validation, total, prompt):
         or any(
             not isinstance(c, dict)
             or c.get("DisplayLogic")
-            or flagged(c.get("TextEntry"))
+            or (not row_inputs and flagged(c.get("TextEntry")))
             for c in choice_definitions(raw).values()
         )
     ):
@@ -524,7 +529,7 @@ def _blank_slider_text(value):
 def convert_item(
     q, raw, name, notes, *, option_sample_size=None, archived=False, message_css=None, message_prompts=None,
     stable_matrix_rows=False, choice_labels=None, row_conditions=None, option_content=None,
-    column_bank=None,
+    column_bank=None, budget_inputs=False,
 ):
     prompt = display(q.raw_text)
     opts = labels(q.choices)
@@ -636,8 +641,18 @@ def convert_item(
                     raise ValueError("Constant-sum question needs a prompt or complete row labels")
                 prompt = f"Allocate a total of {int(total)} across these items."
                 notes.append("Unlabelled total uses its required sum as the allocation instruction")
-            if enforce_range == "ON":
-                prompt = bounded_budget_prompt(raw, validation, int(total), prompt)
+            if enforce_range == "ON" or any(
+                isinstance(c, dict) and flagged(c.get("TextEntry"))
+                for c in choice_definitions(raw).values()
+            ):
+                prompt = bounded_budget_prompt(
+                    raw, validation, int(total), prompt, row_inputs=budget_inputs
+                )
+            if validation.get("CustomValidation"):
+                notes.append(
+                    "ChoicesTotal is the active validation. Review the inactive "
+                    "CustomValidation saved alongside the required sum."
+                )
             notes.append(
                 "Fixed total retained as an EDSL budget; review any browser input constraints"
             )

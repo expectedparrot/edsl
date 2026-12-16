@@ -117,6 +117,10 @@ A rating row can also have a text box. Put a free-text question named
 settings. The box follows the row when shuffled. The rating and name
 are separate answers. This works for table layouts of `matrix` and
 `checkbox_matrix`. Set `optional` separately on the text question.
+For a `QuestionBudget`, use the same setting with the budget option key.
+For example, pair the option `other` with `other_name` by setting
+`"row_text_questions": {"other": "other_name"}`. The amount counts toward
+the budget and the explanation is recorded in its own answer.
 For a runnable example, use
 `ep skills show edsl-surveys --reference references/matrix-write-ins.md`.
 

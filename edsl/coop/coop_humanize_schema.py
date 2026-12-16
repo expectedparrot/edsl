@@ -808,6 +808,8 @@ class EmailHumanizeSchema(OptionalQuestionHumanizeSchema):
 class BudgetHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the budget question type."""
 
+    row_text_questions: Optional[dict[str, str]] = None
+
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
@@ -2047,22 +2049,23 @@ def validate_matrix_row_text_questions(questions, groups, configs, presentation)
             continue
         rows = config["row_text_questions"]
         if name not in items or not rows or presentation != "group":
-            raise ValueError(f"Matrix {name!r} needs row inputs and group presentation.")
+            raise ValueError(f"Question {name!r} needs row inputs and group presentation.")
         index, matrix = items[name]
         if (
-            matrix.get("question_type") not in ("matrix", "checkbox_matrix")
+            matrix.get("question_type") not in ("matrix", "checkbox_matrix", "budget")
             or (config.get("format") or {}).get("type", "table") != "table"
         ):
-            raise ValueError(f"Matrix {name!r} needs a table for row text questions.")
-        keys = matrix.get("question_items")
-        if isinstance(keys, str):
+            raise ValueError(f"Question {name!r} needs a matrix table or budget for row text questions.")
+        budget = matrix.get("question_type") == "budget"
+        keys = matrix.get("question_options" if budget else "question_items")
+        if isinstance(keys, str) and not budget:
             keys = matrix.get("item_labels")
         pages = [bounds for bounds in groups.values() if bounds[0] <= index <= bounds[1]]
         if len(pages) != 1 or not isinstance(keys, (list, dict)):
-            raise ValueError(f"Matrix {name!r} needs a single page and stable row keys.")
+            raise ValueError(f"Question {name!r} needs a single page and stable row keys.")
         for key, target in rows.items():
             if key not in keys or isinstance(keys, list) and keys.count(key) != 1:
-                raise ValueError(f"Unknown or ambiguous row {key!r} in matrix {name!r}.")
+                raise ValueError(f"Unknown or ambiguous row {key!r} in question {name!r}.")
             other, question = items.get(target, (-1, {}))
             if (
                 target in paired or question.get("question_type") != "free_text"

@@ -103,7 +103,7 @@ def test_unsupported_budget_draw_is_never_silently_a_permutation(case):
     elif case == "filter":
         raw["Choices"]["9"]["DisplayLogic"] = {"Type": "BooleanExpression"}
     elif case == "entry":
-        raw["Choices"]["2"]["TextEntry"] = "true"
+        raw["Choices"]["2"].update(TextEntry="true", TextEntryForceResponse="ON")
     elif case == "axis":
         raw["Labels"] = {"1": {"Display": "Unknown"}}
     else:
@@ -125,3 +125,75 @@ def test_exact_axis_on_text_entry_is_compatible_with_a_total():
     assert not report.survey.questions_to_randomize
     raw["Labels"]["3"]["Display"] = "3"
     assert "allocate" not in import_qsf(data).survey.question_names
+
+
+@pytest.mark.parametrize("shuffle", [True, False])
+@pytest.mark.parametrize("force", ["OFF", "ON"])
+def test_budget_row_text_is_a_separate_answer_on_the_same_page(tmp_path, shuffle, force):
+    import json
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+    from tests.test_cli_qsf import invoke
+
+    data, raw = shuffled_budget()
+    if not shuffle:
+        raw["Randomization"]["Type"] = "None"
+    raw["Choices"]["2"]["TextEntry"] = "true"
+    raw["Validation"]["Settings"]["ForceResponse"] = force
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    schema = report.humanize_schema
+    validate_humanize_schema(survey, schema)
+    row = report.questions[-1]
+    assert row["edsl_names"] == ["allocate"]
+    assert row["row_text_questions"] == {"2": "allocate_text_2"}
+    owner = schema["questions"]["allocate"]
+    assert owner.get("optional", False) == (force == "OFF")
+    key = "choice_2" if shuffle else "Library"
+    assert owner["row_text_questions"] == {key: "allocate_text_2"}
+    assert survey["allocate_text_2"].question_type == "free_text"
+    assert schema["questions"]["allocate_text_2"]["optional"]
+    assert survey["allocate"].create_response_model()(answer=[70, 30]).answer == [70, 30]
+    assert ("allocate" in survey.questions_to_randomize) == shuffle
+    source = tmp_path / "input.qsf"
+    source.write_text(json.dumps(data))
+    result, receipt = invoke(source, tmp_path / "saved.ep")
+    assert result.exit_code == 0, result.output
+    assert receipt["data"]["budget_row_inputs"][0]["row_text_questions"] == row["row_text_questions"]
+    assert "matrix_row_inputs" not in receipt["data"]
+
+
+def test_archived_budget_keeps_unlabelled_write_ins_out_of_live_questions():
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+
+    data, raw = shuffled_budget()
+    raw.pop("Randomization")
+    raw["Validation"]["Settings"]["EnforceRange"] = "OFF"
+    for option in raw["Choices"].values():
+        option.update(Display="&nbsp;", TextEntry=True)
+    data["SurveyElements"][-1]["Payload"]["Flow"].pop()
+    data["SurveyElements"][-2]["Payload"][-1]["Type"] = "Trash"
+    report = import_qsf(data, include_archived_questions=True)
+    assert "allocate" not in report.survey.question_names
+    archive = report.archived_questions
+    validate_humanize_schema(archive.survey, archive.humanize_schema)
+    assert archive.survey.question_names == ["allocate", "allocate_text_9", "allocate_text_2"]
+    assert archive.humanize_schema["questions"]["allocate"]["row_text_questions"] == {
+        "[9]": "allocate_text_9", "[2]": "allocate_text_2",
+    }
+
+
+def test_only_active_choices_total_controls_the_budget():
+    from edsl.questions.exceptions import QuestionAnswerValidationError
+
+    data, raw = shuffled_budget()
+    raw["Randomization"] = {"Type": "None", "Advanced": None, "TotalRandSubset": ""}
+    settings = raw["Validation"]["Settings"]
+    settings["CustomValidation"] = {"Logic": {"Type": "BooleanExpression"}}
+    report = import_qsf(data)
+    model = report.survey["allocate"].create_response_model()
+    assert model(answer=[65, 35]).answer == [65, 35]
+    with pytest.raises(QuestionAnswerValidationError):
+        model(answer=[55, 35])
+    assert any("inactive CustomValidation" in d.message for d in report.diagnostics)
+    settings["Type"] = "CustomValidation"
+    assert not import_qsf(data).questions[-1]["edsl_names"]
