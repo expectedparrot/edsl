@@ -705,6 +705,31 @@ def pipe_text(text, answers, *, prompt=False, expanded=False, keyed_label=False)
     return _TEXT.sub(substitute, text)
 
 
+def unsubmitted_entry_text(text, pending, submitted):
+    """Preserve empty same-page substitutions in visible message text."""
+    if (
+        not isinstance(text, str) or "${q://" not in text or _ACTIVE.search(text)
+        or any(token in text for token in ("$e{", "{{", "{%", "{#"))
+    ):
+        return text, []
+    sources = []
+
+    def blank(match):
+        key = match.groups()
+        if (
+            match[2] == "ChoiceTextEntryValue" and match[3] is None
+            and isinstance(pending.get(key), str) and key not in submitted
+        ):
+            sources.append(match[1])
+            return ""
+        return match[0]
+
+    result = _TEXT.sub(blank, text)
+    if "${" in result or not re.sub(r"<[^>]*>", "", result).strip():
+        return text, []
+    return result, sources
+
+
 def _single_entry(text):
     """One literal text-entry reference in visible text, never an HTML attribute."""
     if not isinstance(text, str) or text.count("${") != 1:

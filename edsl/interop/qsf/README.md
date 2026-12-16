@@ -2139,6 +2139,19 @@ allocator. In a two-of-four Humanize survey, each completed respondent's export
 contained the eight page times for their assigned blocks. Leaving at consent
 consumed no reservation.
 
+A pick-one draw can wrap a single embedded-data write in each group. The
+same group can assign several related values. A balanced draw at entry can
+use a balanced ScenarioList. After a respondent page, supply an allocation
+scope and inspect the shared-state allocation. It lists the original group
+IDs and the complete field tuple for each arm. Field spellings such as
+`time` and `TIME` can refer to different values. Test them together.
+
+For a fixed-page message with a plain text entry on that page, inspect
+`data.blank_entry_pipes`. [Qualtrics page breaks](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/add-page-break/)
+determine when the entry is available. The importer preserves a blank in
+the message and records an `UnsubmittedEntry` finding. Move the message to
+a later page in the source to show the submitted value.
+
 A balanced draw can mix a group that sets fields with a control block that
 leaves them unchanged. For example, if a treatment group starts by assigning
 `Person A`, its prompts can use `${e://Field/Person%20A}`. An alternative

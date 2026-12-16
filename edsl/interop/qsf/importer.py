@@ -91,6 +91,7 @@ from .piping import (
     static_choice, write_in_sources, checkbox_sources, matrix_sources, rank_sources,
     table_entry_sources, recover_form_reference,
     copied_entry_pipe,
+    unsubmitted_entry_text,
     pipe_answer_math, pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
     text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
 )
@@ -4861,10 +4862,10 @@ class _Compiler:
                 return child
         return node
 
-    def uniform_field_draw(self, node):
-        """Read through plain groups only when validating a uniform pick-one."""
+    def pick_one_field_draw(self, node):
+        """Validate the single write in each plain group, retaining the original arm IDs."""
         if (
-            node.randomizer.evenly is not False
+            node.randomizer.evenly is None
             or node.randomizer.present != 1
             or not self.plain_draw(node)
             or not any(arm.type == "group" for arm in node.children)
@@ -4982,7 +4983,7 @@ class _Compiler:
         ):
             try:
                 rows = treatment_rows(
-                    self.uniform_field_draw(draw),
+                    self.pick_one_field_draw(draw),
                     self.draw_writers(draw, writers),
                     target="scenario",
                     allow_sparse=self.literal_writes,
@@ -8256,12 +8257,13 @@ class _Compiler:
                     return self.balanced_randomizer(
                         candidate, arms, eligible, conditions=conditions, quota_reads=reads
                     )
+            fields = self.pick_one_field_draw(node)
             if not (uncertain or node.raw.get("BranchLogic")) and all(
-                child.type == "embedded_data" for child in node.children
+                child.type == "embedded_data" for child in fields.children
             ):
                 try:
                     rows = treatment_rows(
-                        node,
+                        fields,
                         writers,
                         target="balanced",
                         allow_sparse=self.literal_writes,
@@ -8413,7 +8415,7 @@ class _Compiler:
             if uncertain:
                 raise ValueError("assignment depends on earlier eligibility")
             rows = treatment_rows(
-                self.uniform_field_draw(node), writers, allow_sparse=self.literal_writes,
+                self.pick_one_field_draw(node), writers, allow_sparse=self.literal_writes,
                 sources=self.draw_sources(node, guard),
             )
         except ValueError as exc:
@@ -10257,6 +10259,31 @@ class _Compiler:
             complement = None
             if ordered_page and row_block is None and not (display or reactive or display_unknown or uncertain or matrix_carry):
                 complement = self.adjacent_slider_sample(node, q, raw)
+            # A message on the entry page cannot see the pending answer.
+            # Preserve the original page, including any automatic page limit.
+            blank_entries = []
+            if (
+                fixed_pages and ordered_page and page_text_answers and not followup_page
+                and not (display or submitted or reactive or display_unknown or prior_exit)
+                and qid not in self.loop_positions and self.question_placements[qid] == 1
+                and raw.get("QuestionType") == "DB" and raw.get("Selector") == "TB"
+                and automatic_page_size(self.source.options.raw) is not None
+                and q.raw_text == raw.get("QuestionText")
+                and all(raw.get(k, q.raw_text) == q.raw_text
+                        for k in ("QuestionText_Safe", "QuestionText_Unsafe"))
+            ):
+                text, blank_entries = unsubmitted_entry_text(
+                    q.raw_text, page_text_answers, text_answers
+                )
+                if blank_entries:
+                    self.report(
+                        qid, "UnsubmittedEntry",
+                        "Text entry on the same page appears blank. Insert a page break "
+                        "before this message to show the submitted answer.",
+                        category="question_content",
+                    )
+                    q = replace(q, raw_text=text)
+                    raw = {**raw, "QuestionText": text}
             budget_inputs = raw.get("QuestionType") == "CS"
             if budget_inputs:
                 entry_rows = budget_entry_choices(q, raw) if draw is None and not subset else {}
@@ -10718,6 +10745,7 @@ class _Compiler:
                     **({"entered_form_rows": form_rows} if form_rows and items else {}),
                     **({"form_choices": form_choices} if form_choices and items else {}),
                     **({"recovered_form_reference": recovered_form} if recovered_form and items else {}),
+                    **({"blank_entry_pipes": blank_entries} if blank_entries else {}),
                     **({"recovered_page_tests": recovered} if recovered and page_test else {}),
                     **({"row_text_questions": {cid: entry.question_name for cid, entry in companions.items()}}
                        if companions else {}),

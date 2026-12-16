@@ -564,6 +564,19 @@ For example, suppose both routes sample one of two messages, A or B, then ask a 
 
 Inspect `data.inactive_field_draws` for top-level randomizers explicitly set to select zero alternatives. The importer preserves the original draw in the source report and creates no assignment when every alternative contains only unused literal embedded data. A live field reference, unknown action or inconsistent count keeps the draw under review. To build a new survey with a disabled treatment, omit that allocation until you intend to collect it.
 
+When a brief asks for one of two sets of wording after consent, use one
+balanced allocation after the consent gate. Reuse its selected index for
+every field. For imported groups with a single embedded-data declaration,
+check the group IDs and values in `data.allocations`. Compare all the assigned
+values against the same source row, including keys differing only in case.
+Rehearse a refusal and verify that it takes no allocation. For a draw at
+entry, check the attached balanced ScenarioList instead.
+
+Inspect `data.blank_entry_pipes` after import. A message sharing the text
+entry's page shows a blank where the answer would go. When building a
+survey that repeats an answer, put the message in the next question group.
+Test both the visible wording and the answer stored on submission.
+
 For a balanced sample of groups, inspect `data.group_membership_fields` by flow ID. In the matching `balanced_block_subset` allocation, each alternative lists the EDSL questions and the field values for that group. A downstream debrief can read those fields. An unselected group keeps its earlier literal default or a blank value. The importer requires separate fields, a leading literal assignment in every group and no reads of those fields inside the sample.
 
 For a full shuffle of tasks, a task may itself choose one set of pages and record a condition. Keep the assignment with its task. Every alternative must write the same private fields at the same boundary, before or after its pages. Test both task orders, then verify the condition used by the debrief. A sibling task that reads the condition could run first and still needs review.

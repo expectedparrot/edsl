@@ -1975,3 +1975,59 @@ def test_answer_pipe_split_across_inert_editor_spans():
         "<img alt='" + split + "'>",
     ]:
         assert pipe_text(untouched, binding, prompt=True) == untouched
+
+
+@pytest.mark.parametrize("at_entry", [True, False])
+def test_balanced_grouped_fields_keep_arm_ids_and_case_sensitive_tuple(at_entry):
+    data, flow, arms = grouped_fields()
+    flow[0]["EvenPresentation"] = True
+    if not at_entry:
+        flow[0], flow[1] = flow[1], flow[0]
+    for i, arm in enumerate(arms):
+        arm["Flow"][0]["EmbeddedData"].append({"Field": "PHRASE", "Value": str(i)})
+    data["SurveyElements"][1]["Payload"]["QuestionText"] += " / ${e://Field/PHRASE}"
+    result = import_qsf(data, allocation_scope="experiment")
+    assert not result.diagnostics
+    plan, order = result.assignments
+    assert order["kind"] == "block_order"
+    if at_entry:
+        assert result.scenario_list_method == "balanced"
+        assert [(r["phrase"], r["PHRASE"]) for r in result.scenario_list] == [
+            ("first", "0"), ("second", "1"),
+        ]
+        return
+    assert result.scenario_list is None
+    assert plan["kind"] == "balanced_allocation"
+    assert [arm["flow_id"] for arm in plan["alternatives"]] == ["FL_arm_0", "FL_arm_1"]
+    survey = Survey.from_dict(result.survey.to_dict())
+    assert survey.question_names.index(plan["question"]) == 1
+    for i, phrase in enumerate(("first", "second")):
+        context = {plan["question"]: {"answer": str(i)}}
+        for key, name in plan["fields"].items():
+            context[name] = survey[name].answer_question_directly(context)
+            assert context[name]["answer"] == plan["alternatives"][i]["values"][key]
+        assert survey["left"].render(context).question_text.endswith(f"{phrase} / {i}")
+
+
+@pytest.mark.parametrize("unsupported", ["branch", "extra", "no_scope", "writer", "count"])
+def test_balanced_grouped_fields_preserve_additional_actions_or_require_review(unsupported):
+    data, flow, arms = grouped_fields()
+    flow[0]["EvenPresentation"] = True
+    flow[0], flow[1] = flow[1], flow[0]
+    if unsupported == "branch":
+        arms[0]["BranchLogic"] = {"Type": "BooleanExpression"}
+    elif unsupported == "extra":
+        arms[0]["Flow"].append({"Type": "EndSurvey", "FlowID": "FL_end"})
+    elif unsupported == "writer":
+        flow.append(dict(arms[0]["Flow"][0], FlowID="FL_other"))
+    elif unsupported == "count":
+        flow[1]["Count"] = 2
+    result = import_qsf(data, allocation_scope=None if unsupported == "no_scope" else "experiment")
+    if unsupported == "extra":
+        # The general arm compiler must retain the exit after the write.
+        first, second = result.assignments[0]["alternatives"]
+        assert first["questions"] == ["qsf_end_survey"] and second["questions"] == []
+        assert first["fields_flow_ids"] == ["FL_fields_0"]
+        return
+    assert not any(plan.get("flow_id") == "FL_fields" for plan in result.assignments)
+    assert any(d.feature == "Randomizer" and d.source_id == "FL_fields" for d in result.diagnostics)

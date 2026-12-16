@@ -504,6 +504,16 @@ to rehearse the branch and replay each draw.
 
 A branch after a sampled or conditional block can check whether a respondent selected a specific option. If the question was skipped, the positive test is false. For a negative test, EDSL also needs to know that the question appeared. Try both skipping the question and leaving it blank on a visible page. For a descriptive message with a single placement, EDSL can use its saved `continued` acknowledgement to determine whether the respondent advanced past it. Check the report for any remaining issues with the original draw or display settings.
 
+To assign several fields together, use one draw and read every value from
+the selected row. The importer recognizes a group containing one field
+declaration for each alternative. At entry, check the balanced ScenarioList.
+After a consent page, supply an allocation scope so the draw runs only
+when reached. Inspect `report.assignments` for the group IDs and values.
+
+A text entry must be submitted before a message can repeat it. Check
+`data.blank_entry_pipes` for same-page messages that reproduce the blank
+shown by Qualtrics. To display the answer, place the message on a later page.
+
 Suppose a balanced draw picks one of two topics and routes on the respondent's earlier rating of the selected topic. Import the QSF with an `allocation_scope` and inspect the draw's `field_inputs` in `report.assignments`. EDSL uses the same allocation to choose the topic and copy its rating. A single-choice answer can supply either the displayed label or an explicit integer recode. For instance, selecting “No opinion” can write `"4"` when the QSF requests the recode. An omitted answer writes blank text. Check any separate web service findings before launch.
 
 A branch can search embedded text for a prior free-text answer or a declared recipient field. For example, to search a list for `${e://Field/tag}`, include `tag` in the respondent's scenario. Try `Scenario({"tag": "001"})` and a blank value. A blank or missing search term makes both `Contains` and `DoesNotContain` false. Matching preserves capitalization and leading zeros.

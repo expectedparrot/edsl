@@ -1121,3 +1121,53 @@ def test_numeric_feedback_rejects_malformed_operands_and_rounds_ties_away_from_z
         assert answer_scale(value, "1.2") == ""
     assert answer_scale(1, 1, divisor=0, places=1) == ""
     assert answer_scale(1, 1, divisor=3) == ""
+
+
+def message_on_entry_page():
+    data, block, follow = source()
+    block["BlockElements"].pop(1)
+    follow.update(QuestionType="DB", Selector="TB", QuestionText=f"Now <b>{PIPE}</b> [{PIPE}].")
+    return data, block, follow
+
+
+def test_same_page_entry_message_is_blank_and_reported(tmp_path):
+    import json
+    from tests.test_cli_qsf import invoke
+
+    data, block, follow = message_on_entry_page()
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    entry, message = survey.question_names
+    assert survey.get_question_group(entry) == survey.get_question_group(message)
+    assert survey[message].render({entry: {"answer": "draft"}}).question_text == "Now []."
+    assert any(d.feature == "UnsubmittedEntry" for d in report.diagnostics)
+    path = tmp_path / "survey.qsf"
+    path.write_text(json.dumps(data))
+    result, payload = invoke(path, tmp_path / "blank.ep")
+    assert result.exit_code == 0, result.output
+    row, = payload["data"]["blank_entry_pipes"]
+    assert row["sources"] == ["QID1", "QID1"] and row["qid"] == "QID2"
+    block["BlockElements"].insert(1, {"Type": "Page Break"})
+    report = import_qsf(data)
+    assert not any(d.feature == "UnsubmittedEntry" for d in report.diagnostics)
+    assert "[sent]" in report.survey[message].render({entry: {"answer": "sent"}}).question_text
+
+
+@pytest.mark.parametrize("variant", ["attribute", "mixed", "empty", "future", "repeat", "script"])
+def test_same_page_message_keeps_unproven_references_for_review(variant):
+    data, block, follow = message_on_entry_page()
+    if variant == "attribute":
+        follow["QuestionText"] = f"<span title='{PIPE}'>Intro</span>"
+    elif variant == "mixed":
+        follow["QuestionText"] += " ${q://QID3/ChoiceTextEntryValue}"
+    elif variant == "empty":
+        follow["QuestionText"] = PIPE
+    elif variant == "future":
+        block["BlockElements"].reverse()
+    elif variant == "repeat":
+        block["BlockElements"].append(block["BlockElements"][0].copy())
+    else:
+        follow["QuestionJS"] = "alterMessage()"
+    report = import_qsf(data)
+    assert not any(d.feature == "UnsubmittedEntry" for d in report.diagnostics)
+    assert any(d.feature == "PipedText" for d in report.diagnostics)

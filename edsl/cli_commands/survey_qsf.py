@@ -193,6 +193,7 @@ def import_qsf_command(
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
     Verify data.recovered_form_references against the listed prompts and choices.
     Inspect data.recovered_entry_pipes for inferred text answers in alternative blocks.
+    Review data.blank_entry_pipes for messages that share the entry page.
     Confirm the local_id and witness_entry against the two original prompts.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
     Inspect data.shuffled_write_ins for text box labels on shuffled questions.
@@ -463,6 +464,10 @@ def import_qsf_command(
             {"qid": row["qid"], "question": name, **report.matrix_settings[name]["format"]}
             for row in report.questions for name in row["edsl_names"]
             if report.matrix_settings.get(name, {}).get("format", {}).get("type") == "carousel"
+        ],
+        "blank_entry_pipes": [
+            {"flow_id": row["flow_id"], "qid": row["qid"], "sources": row["blank_entry_pipes"]}
+            for row in report.questions if row.get("blank_entry_pipes")
         ],
         "recovered_entry_pipes": [
             {"flow_id": row["flow_id"], "qid": row["qid"], **row["recovered_entry_pipe"]}
