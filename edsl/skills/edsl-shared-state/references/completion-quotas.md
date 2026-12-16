@@ -149,7 +149,7 @@ no response. For a QSF import, inspect `data.entry_quota` and
 `data.completion_quotas`. Restore a missing inactive message with the same
 library mapping used for completion text.
 
-## Balance assignments among blocks with capacity
+## Close admission when every treatment fills
 
 For “show one available treatment and close when both are full”, create
 one fixed-scope `completion_quota` per treatment. Put their reads on the
