@@ -1186,6 +1186,25 @@ Check `report.inactive_display_sources` for follow-ups that depend on a differen
 
 A deliberately empty local block can be a control group. A balanced draw still reserves that alternative and the respondent moves on to the next shared page. In the allocation report, check for an empty `questions` list and compare reservation counts across all alternatives. A reference to an unavailable library block still needs its source content.
 
+**Review screening questions before opening a study.** A stale reference can
+exclude eligible respondents or keep a quota from filling. Check the output
+of `ep surveys import-qsf` for three cases.
+
+- In `data.inactive_branch_sources`, `deleted_radio` means the respondent
+  could never visit a radio question in the trash. EDSL requires a visit
+  for “not selected.” With `missing_entry`, a missing answer cannot supply
+  a nonempty search string for an exclusion list. These terms evaluate
+  to false. Other conditions in the same branch still apply.
+- In `data.renumbered_radios`, compare `choice_id` with `resolved_choice_id`.
+  If a required radio menu changed from IDs 1–3 to 4–6, a stale check for
+  option 2 can refer to option 5. EDSL makes this inference only when the
+  editor's question description, unique option label, order and recodes
+  agree. Check both answers against the original screening instructions.
+- In `data.completion_quotas`, `display_only_selections` lists text pages
+  referenced as selectable options. They cannot supply selections. The
+  entry check still runs. A fresh positive limit cannot fill from that
+  term alone, and a zero limit closes the survey immediately.
+
 Examine `report.inactive_branch_sources` for branches that refer to a question with no placement in the survey flow. For example, after a consent item is removed, a condition testing whether the respondent selected “Decline” on that item can never match. EDSL keeps the exit guarded and records the inactive test. Verify that the author intended to remove the question, especially for consent or screening. In an OR condition the other terms can still trigger the exit.
 
 This check also applies to branches directly inside a randomizer. Match an

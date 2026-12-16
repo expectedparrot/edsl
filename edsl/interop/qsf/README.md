@@ -2,6 +2,26 @@
 
 The importer follows block references in the survey flow, retains original choice IDs and recodes in the normalized source, and records a question mapping per visit to a block. Inspect the import report before executing a draft. A survey with unresolved flow, media or input validation can still contain useful individual questions. The migration checklist tracks the outstanding cases. [EDSL #2842](https://github.com/expectedparrot/edsl/issues/2842)
 
+## Screening references
+
+Use the complete block inventory to distinguish an impossible screening
+term from a failed conversion. A trash-only single-answer item with no
+default cannot supply a visit for `NotSelected` (`deleted_radio`). A
+`Contains` test piping a missing text-entry ID has no nonempty needle
+(`missing_entry`). Check `inactive_branch_sources` and rehearse the other
+terms of the branch. Unresolved definitions and external blocks can
+invalidate these conclusions.
+
+A `renumbered_radio` assignment records a reviewable inference. A required
+menu now has IDs N+1 through 2N with matching recodes. The old ID from
+1 through N names the position whose unique label matches the editor
+description. Verify the prompt, both locators and the respondent paths.
+Never use a label alone to rewrite an exclusion.
+
+For entry quotas, inspect `display_only_selections` alongside the saved
+`condition`. The obsolete selection is false. The gate, other tests and
+counting rules remain in force. Check the fresh limit before launch.
+
 ## Admission to a conditional draw
 
 A branch may test whether a question was displayed or an option selected.

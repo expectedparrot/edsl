@@ -8,6 +8,17 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
+Before using a screening rule, inspect `data.inactive_branch_sources`
+for `deleted_radio` and `missing_entry`. Confirm the absent question was
+intentionally removed. Rehearse each remaining OR condition. For
+`data.renumbered_radios`, compare the inferred option with the original
+editor label and test one accepted and one rejected answer. Inspect
+`data.completion_quotas[].display_only_selections` for counters referring
+to static text. Confirm which real answer should count with the author.
+For a new design, put a required radio question before the exit, explicitly
+choose whether exclusions count and run an eligible respondent again
+after the limit is met.
+
 For a bounded retry, use separate question names per attempt. Check the
 prior attempt was reached and its follow-up was visible before reading
 its selection. Repeat the same test on each successive branch. Rehearse

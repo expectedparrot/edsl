@@ -209,6 +209,11 @@ def import_qsf_command(
     Inspect data.excluded_question_placements for questions hidden by
     Advanced block randomization. Check always_hidden before assuming
     the same question cannot be shown elsewhere in the survey.
+    Check data.renumbered_radios for inferred choice IDs. Confirm each
+    screening rule before launch. In data.inactive_branch_sources,
+    deleted_radio and missing_entry identify tests without a submitted answer.
+    A completion quota with display_only_selections has a selection test
+    on a text page. Inspect the saved report before starting a fresh count.
     In data.inactive_branch_sources, reason=before_first_placement marks a
     positive test that runs before its source can be shown. Check the flow
     order and any other conditions. Inspect data.empty_branches for root
@@ -432,6 +437,7 @@ def import_qsf_command(
         "diagnostic_count": diagnostic_count,
         "requires_review": review_required,
         "inactive_branch_sources": report.inactive_branch_sources,
+        "renumbered_radios": [a for a in report.assignments if a.get("kind") == "renumbered_radio"],
         "empty_branches": [a["flow_id"] for a in report.assignments if a.get("kind") == "empty_branch"],
         "inactive_field_draws": report.inactive_field_draws,
         "inactive_display_sources": report.inactive_display_sources,
@@ -1055,6 +1061,7 @@ def import_qsf_command(
                 "quota_id", "action", "machine", "limit", "initial_count", "checks",
                 "source_public_dashboard", "contact_inputs", "recipient_versions", "hidden_qid", "counted_qid",
                 "nonmatching_endings", "record_only", "review_redirect", "question_exit_record",
+                "display_only_selections",
                 "exit_records", "moving_check", "exit_question", "question", "excluded_endings",
             ) if key in plan}
             for plan in report.quotas
@@ -1140,6 +1147,7 @@ def import_qsf_command(
         "flow_endings": report.flow_endings,
         "inactive_branch_sources": report.inactive_branch_sources,
         "quotas": report.quotas,
+        "renumbered_radios": summary["renumbered_radios"],
         "empty_branches": summary["empty_branches"],
         "browser_metadata": report.browser_metadata,
         "questions": report.questions,

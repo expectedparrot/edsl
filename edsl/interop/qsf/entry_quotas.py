@@ -3,6 +3,7 @@
 from .logic import boolean_expression
 from .questions import make_name
 from .quotas import QuotaPlan, _before_any_match
+from .screening import display_only_selection
 from .skips import skip_statements
 from .treatment import initial_literals
 
@@ -210,6 +211,11 @@ class EntryQuotaPlan(QuotaPlan):
             kind = test.get("LogicType")
             if kind == "Question":
                 qid = test.get("QuestionID")
+                if display_only_selection(compiler, test):
+                    # Keep the entry gate, including a zero limit. Only
+                    # this term of the completion expression is impossible.
+                    stale.add(qid)
+                    return "False"
                 # A positive test whose page has not been reached cannot count
                 # a respondent stopped before the page.
                 if (
@@ -232,10 +238,17 @@ class EntryQuotaPlan(QuotaPlan):
             if not final and _before_any_match(compiler, {key: data}, {node.id}):
                 self.audit[key].setdefault("nonmatching_endings", []).append(node.id)
                 continue
+            stale = set()
             condition = boolean_expression(data["Logic"], matches)
             if not condition:
                 compiler.report(key, "Quota", "unresolved entry quota completion condition")
                 return
+            if stale and final:
+                self.audit[key]["display_only_selections"] = sorted(stale)
+                compiler.report(
+                    key, "InactiveSelection",
+                    "A display-only page has no selectable answers. Review this quota before deployment.",
+                )
             if condition != "False" or final:
                 conditions[key] = condition
 

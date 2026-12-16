@@ -112,6 +112,7 @@ from .choices import (
     simple_order,
 )
 from .quotas import QuotaPlan
+from .screening import screening_test
 from .inactive_quotas import inactive_quotas
 from .direct_quotas import DirectQuotaPlan, QuestionQuotaPlan, direct_quota_plan
 from .entry_quotas import EntryQuotaPlan, entry_quota_plan
@@ -2726,9 +2727,16 @@ class _Compiler:
         absent = set()
         regions = set()
         later = set()
+        screens = set()
         deleted = set()
 
         def compile_test(test):
+            if branch_id and self.closed_inventory:
+                resolved = screening_test(self, test, preceding)
+                if resolved:
+                    match, evidence = resolved
+                    screens.add(evidence)
+                    return match
             # Never infer absence from a missing native answer in a draft.
             qid = inactive_question_test(test) if branch_id or admission_id else None
             if branch_id and self.before_first_placement(branch_id, test, qid):
@@ -2768,6 +2776,27 @@ class _Compiler:
             return "False"
         expr = constant_display_condition(logic, self.raw) or boolean_expression(logic, compile_test)
         if expr:
+            for source, reason, old, new in sorted(screens):
+                if new:
+                    self.assignments.append(dict(
+                        kind=reason, flow_id=branch_id, qid=source, choice_id=old, resolved_choice_id=new,
+                    ))
+                    self.report(
+                        branch_id, "RecoveredSelection",
+                        f"{source} option {old} is absent. Its position and editor label agree on "
+                        f"option {new}. Verify this screening rule before deployment.",
+                    )
+                else:
+                    self.inactive_branch_sources.append(dict(
+                        flow_id=branch_id, qid=source, reason=reason,
+                        definition_present=bool(old), operator="NotSelected" if old else "Contains",
+                        **({"choice_id": old} if old else {}),
+                    ))
+                    self.report(
+                        branch_id, "InactiveSelection",
+                        f"{source} has no submitted answer. This screening test is false. "
+                        "Review the exclusion rule before deployment.",
+                    )
             for qid, index in sorted(regions):
                 self.inactive_regions.append(dict(flow_id=branch_id, qid=qid, region_index=index))
             for qid, cid in sorted(absent):
