@@ -100,3 +100,17 @@ def test_numeric_start_is_a_decimal_string(value):
     entry["value"] = value
     with pytest.raises(HumanizeSchemaValidationError):
         validate_humanize_schema(survey, schema)
+
+
+def test_generated_integer_start_survives_omitted_auto_result_type():
+    from edsl import QuestionCompute, QuestionFreeText
+
+    survey = Survey([
+        QuestionCompute(question_name="code", question_text="12345"),
+        QuestionFreeText(question_name="confirm", question_text="Check your code"),
+    ])
+    survey = Survey.from_dict(survey.to_dict())
+    assert "result_type" not in survey["code"].to_dict()
+    validate_humanize_schema(survey, {
+        "questions": {"confirm": {"initial_text": {"source": "answer", "value": "code"}}}
+    })

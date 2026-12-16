@@ -2178,7 +2178,7 @@ def validate_text_prefill(name, prefill, questions):
             break
         if item.get("question_name") == prefill.value and (
             item.get("question_type") == "free_text"
-            or (item.get("question_type") == "compute" and item.get("result_type") in ("text", "auto"))
+            or (item.get("question_type") == "compute" and item.get("result_type", "auto") in ("text", "auto"))
         ):
             return
     raise ValueError(f"{name}: initial_text requires an earlier free-text answer or scalar compute")
