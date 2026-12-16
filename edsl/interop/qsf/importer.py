@@ -56,6 +56,7 @@ from .matrix_entries import (
 from .display_graphics import attach_picture_form, bound_passage, fixed_graphic_text, editor_passage, graphic_message, graphic_prompt, picture_form, reading_passage
 from .treatment_prompts import formatted_message, label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .best_worst import best_worst
+from .branch_followups import branch_followup
 from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
 from .highlights import highlight
 from .hot_spots import hot_spot
@@ -1450,6 +1451,7 @@ class _Compiler:
         self.prior_choice_pages = {}
         self.active_answer_branch = None
         self.branch_answers = {}
+        self.followup_messages = {}
         self.preceding_blocks = preceding_flow_blocks(order_root)
         self.preceding_visits = (
             preceding_flow_blocks(order_root, by_visit=True) if self.has_repeats else {}
@@ -1743,6 +1745,8 @@ class _Compiler:
             self.occurrences,
             self.raw,
             self.source.options.raw,
+            terminal_flow=self.execution_flow if self.closed_inventory and not self.scripted else None,
+            endings={end["flow_id"] for end in self.flow_endings},
             layout_blocks=self.layout_blocks,
             user_agent_fields=self.user_agent_fields,
             sampled_pages={
@@ -2742,6 +2746,11 @@ class _Compiler:
         if not branch or not guard or not self.has_repeats:
             return None
 
+        arm = self.literal_partition(branch)
+        if arm and guard == f"not ({arm[3]})":
+            return arm
+
+    def literal_partition(self, branch):
         def arm(test):
             key, value = test.get("LeftOperand"), test.get("RightOperand")
             if (test.get("LogicType") != "EmbeddedField" or test.get("Operator") != "EqualTo"
@@ -2751,7 +2760,7 @@ class _Compiler:
             if not domain or self.guaranteed_field_domains.get(key) != domain or value not in domain:
                 return None
             expr = field_predicate(test, self.fields, self.guaranteed_field_domains)
-            if expr and guard == f"not ({expr})":
+            if expr:
                 return name, frozenset(domain), value, expr
 
         return boolean_expression(branch.branch_logic, arm, combine=lambda *_: None)
@@ -3167,6 +3176,10 @@ class _Compiler:
             if qid in self.round_exposures and question_exposure(test, self.questions):
                 seen = self.round_exposures[qid]
                 return seen if operator == "Displayed" else f"not ({seen})"
+            if flow_branch and question_exposure(test, self.questions):
+                visit = self.followup_messages.get((id(self.active_answer_branch), qid))
+                if visit and visit[0] == self.referenced[qid]:
+                    return self.static_choice_display(test, visit[1])
             # A message has a deterministic response on each served visit.
             # A later display rule can read all copies only after every
             # possible source visit. Authored order alone is insufficient
@@ -10472,6 +10485,7 @@ class _Compiler:
             prior_reads = set()
             recovered = []
             page_test = None
+            followup = None
             if reactive:
                 show = None
                 if (
@@ -10501,7 +10515,13 @@ class _Compiler:
                 absent = set()
                 excluded_sources = set()
                 unplaced_sources = set()
-                show = self.first_display_rules.get(qid) or boolean_expression(display, display_test)
+                if ordered_page and row_block is None and qid not in self.first_display_rules:
+                    followup = branch_followup(self, node, guard, qid, display)
+                if followup:
+                    show, binding = followup
+                    self.assignments.append(binding)
+                else:
+                    show = self.first_display_rules.get(qid) or boolean_expression(display, display_test)
                 if show:
                     for source, operator in sorted(unplaced_sources):
                         self.inactive_display_sources.append(dict(
@@ -11171,6 +11191,10 @@ class _Compiler:
             ):
                 if show:
                     local_messages[qid] = (current_guard, (q, items))
+                    if followup:
+                        self.followup_messages[id(self.active_answer_branch), qid] = (
+                            self.referenced[qid], local_messages[qid]
+                        )
                 if ordered_page and current_guard and block.id in self.fixed_visits:
                     self.message_visits[qid].append((current_guard, (q, items)))
             if (

@@ -52,6 +52,22 @@ The example reopens the saved survey and checks both orders, including
 a name containing template syntax. For a live follow-up on the same
 page, use a Humanize in-page condition instead.
 
+## Reuse a follow-up across balanced arms
+
+Suppose the tea and coffee arms each ask whether the respondent wants
+another sample. Give the two decisions distinct names. Gate each copy of
+the follow-up on the assigned arm and the decision submitted in that arm.
+For example, only a tea assignment with a yes to the tea question should
+show the tea follow-up. A respondent who skipped the coffee question has
+given no answer about coffee.
+
+For a QSF import, inspect `data.branch_followups` in the output of
+`ep surveys import-qsf`. For each assignment value, check the source
+question, test both answers and reopen the page. If the survey ends early
+after displaying a message, confirm that the current copy controls the
+exit. A shared browser capture on alternative exit pages should export
+one set of columns.
+
 ## Compare a bid with a sampled price
 
 Collect the bid in cents. Draw one price, save it and use that same price

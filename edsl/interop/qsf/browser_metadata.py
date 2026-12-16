@@ -1,6 +1,6 @@
 """Translate Qualtrics Meta Info into a capture on its authored Humanize page."""
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 import re
 
 from ...coop.coop_humanize_schema import (
@@ -124,9 +124,47 @@ def user_agent_comparison(test, compiler, preceding):
     return None
 
 
+def _terminal_captures(records, root, endings):
+    """A reused closing block has one logical observation across its exits."""
+    if not root or len(records) < 2 or any("capture" not in r for r in records):
+        return {}
+    first = records[0]
+    block = first["block_id"]
+    pages = set()
+    for r in records:
+        capture = r["capture"]
+        if (r["qid"] != first["qid"] or r["block_id"] != block
+                or r["source_page"] != first["source_page"] or capture.get("user_agent_field")
+                or capture["fields"] != first["capture"]["fields"] or capture["page"] in pages):
+            return {}
+        pages.add(capture["page"])
+
+    # Count every occurrence, even under unsupported containers. Only plain
+    # root and branch sequences have a guaranteed immediate successor here.
+    visits = {}
+    pending = [(root, True)]
+    while pending:
+        parent, ordered = pending.pop()
+        for i, child in enumerate(parent.children):
+            pending.append((child, ordered and child.type == "branch"))
+            if child.type not in ("standard", "block") or child.block_id != block:
+                continue
+            if not ordered or child.id in visits or i + 1 == len(parent.children):
+                return {}
+            end = parent.children[i + 1]
+            if (end.type != "end_survey" or not end.id
+                    or (end.id not in endings and end is not root.children[-1])):
+                return {}
+            visits[child.id] = end.id
+    if len(visits) == len(records) and visits.keys() == {r["flow_id"] for r in records}:
+        return visits
+    return {}
+
+
 def bind_browser_metadata(
     survey, occurrences, raw_questions, options, *, in_page_conditions=(), submitted_followups=(),
     layout_blocks=(), user_agent_fields=None, sampled_pages=None,
+    terminal_flow=None, endings=(),
 ):
     if not any(q.get("QuestionType") == "Meta" for q in raw_questions.values()):
         return []
@@ -213,9 +251,20 @@ def bind_browser_metadata(
                         record["capture"]["user_agent_field"] = user_agent_fields[qid]
                 except (ValueError, TypeError) as exc:
                     record["reason"] = str(exc)
-    counts = Counter(r["export_tag"] for r in records)
+    by_tag = defaultdict(list)
     for r in records:
-        if ("capture" in r or "inactive_template" in r) and counts[r["export_tag"]] > 1:
+        by_tag[r["export_tag"]].append(r)
+    for group in by_tag.values():
+        if len(group) == 1:
+            continue
+        terminal = _terminal_captures(group, terminal_flow, endings)
+        for r in group:
+            if terminal:
+                r["capture"]["shared_across_pages"] = True
+                r["end_flow_id"] = terminal[r["flow_id"]]
+                continue
+            if "capture" not in r and "inactive_template" not in r:
+                continue
             r.pop("capture", None)
             r.pop("inactive_template", None)
             r["reason"] = "Export tag or source placement is repeated"

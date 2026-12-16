@@ -8,6 +8,13 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
+When a balanced assignment has several copies of a follow-up, give each
+copy a unique name and gate it on its own arm and submitted decision.
+For imports, inspect `data.branch_followups`. Check `source_question`
+against `sources[value]` and test each choice in every arm. For a shared
+browser observation, confirm every closing page has its own `end_flow_id`
+and the same export columns. Resume before submitting each exit.
+
 For a human verification step, attach
 `{"human_verification": "turnstile"}` to the message in the Humanize
 schema's `questions` mapping and use a configured Coopr deployment.

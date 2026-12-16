@@ -239,6 +239,8 @@ def import_qsf_command(
     Check data.sequential_writes when one element assigns the same field
     repeatedly. Each entry has its own compute question in source order.
     For a field moving alongside pages, inspect data.shuffled_literal_writes.
+    For data.branch_followups, match source_question to the choice
+    submitted in the assigned branch before the repeated page.
     For data.grouped_integers, check that the draw and computation precede
     their group's first page in each saved order.
     Check data.shuffled_checks for conditional writes that move with a page.
@@ -592,6 +594,9 @@ def import_qsf_command(
         "score_fields": [
             {"flow_id": a["flow_id"], "fields": a["fields"]}
             for a in report.assignments if a.get("kind") == "score_field_write"
+        ],
+        "branch_followups": [
+            a for a in report.assignments if a.get("kind") == "branch_followup"
         ],
         "grouped_integers": [
             a for a in report.assignments if a.get("kind") == "random_integer" and "group_flow_id" in a
@@ -1332,6 +1337,7 @@ def import_qsf_command(
         "quotas": report.quotas,
         "choice_layouts": report.choice_layouts,
         "repeated_choice_ids": report.repeated_choice_ids,
+        "branch_followups": summary["branch_followups"],
         "grouped_integers": summary["grouped_integers"],
         "rotation_scores": summary["rotation_scores"],
         "sequential_writes": summary["sequential_writes"],

@@ -421,6 +421,28 @@ skips, and diagnostics. Without `--report`, it uses `OUTPUT.qsf-report.json`.
 Existing files are not replaced. With `--strict`, any review finding returns
 exit code 5 and saves only the report. Review the report before running a draft.
 
+### Reuse a follow-up after a balanced assignment
+
+A Qualtrics block can ask the same follow-up in several arms. Its display
+condition may list all the earlier choices joined by OR. The importer can
+use the submitted choice in the current arm when one balanced field selects
+exactly one arm, each arm has one distinct source and the alternatives
+cover the full field domain. A nested branch testing whether a message
+appeared then uses that visit's display rule. A negative selection, a
+conflicting locator or an extra field write requires separate review.
+
+Run `ep surveys import-qsf study.qsf --allocation-scope study --output study.ep`.
+In `data.branch_followups`, match `value` to `sources[value]` and compare
+`source_question` with the respondent's submitted answer for `choice_id`.
+Exercise both outcomes in every arm and resume on the follow-up.
+
+A reused closing page can collect a single logical browser observation.
+Each declaration has the same key and fields, a distinct page and
+`shared_across_pages: true`. The receipt's `end_flow_id` identifies the
+immediately following stop. The importer requires this on every visit.
+Use this setting only for alternative pages, since the latest submission
+writes the shared value. Routing on a shared user agent is unsupported.
+
 ### Random integer requests inside groups
 
 For an ordered group containing a Qualtrics `randomNumGen.php` request
