@@ -1661,10 +1661,13 @@ def test_image_region_recipe_reopens_and_routes(tmp_path):
     result = runner.invoke(app, guide.split()[1:])
     assert result.exit_code == 0, result.output
     content = json.loads(result.output)["data"]["files"][0]["content"]
-    code, = re.findall(r"```python\n(.*?)\n```", content, re.S)
+    region, distance = re.findall(r"```python\n(.*?)\n```", content, re.S)
     with runner.isolated_filesystem(temp_dir=tmp_path):
-        Path("image.py").write_text(code)
+        Path("image.py").write_text(region)
         runpy.run_path("image.py")
+        Path("distance.py").write_text(distance)
+        measurement = runpy.run_path("distance.py")
+        assert measurement["survey"].question_names == ["points", "distance"]
         shown = runner.invoke(app, ["surveys", "show", "sides.ep"])
         assert shown.exit_code == 0, shown.output
         data = json.loads(shown.output)["data"]
