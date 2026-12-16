@@ -203,8 +203,8 @@ paper.add_command(fill_pdf_command)
 @click.argument("uuid", type=click.UUID)
 @click.option(
     "--packets",
-    type=click.IntRange(0, 100),
-    help="Number of unique sets. 0 allows single-page photocopies on paper-only forms.",
+    type=click.IntRange(0, 500),
+    help="Unique sets, up to 500 printed pages total. 0 allows single-page photocopies on paper-only forms.",
 )
 @click.option("--page-size", type=PAGE_SIZE)
 @click.option("--phone-upload/--no-phone-upload", default=None)

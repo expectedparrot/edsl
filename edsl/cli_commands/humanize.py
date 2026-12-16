@@ -923,7 +923,7 @@ def register(humanize: click.Group) -> None:
     @click.option("--card-instructions", help="Short submission instructions for a paper-only card.")
     @click.option("--card-label", help="Small heading above the card title.")
     @click.option("--card-note", help="Short note under the card instructions.")
-    @click.option("--packets", type=click.IntRange(0, 100), help="Default number of unique paper packets.")
+    @click.option("--packets", type=click.IntRange(0, 500), help="Default number of unique paper packets.")
     @click.option("--paper-mode", multiple=True, metavar="QUESTION=MODE", help="Choose auto, paper or online for a question. Repeatable.")
     @click.option("--allow-online-first/--wait-for-paper", default=None, help="Allow independent online answers before a staff scan.")
     @click.option("--writing-lines", multiple=True, metavar="QUESTION=N", help="Set 1 to 20 lines for a free-text question. Repeatable.")

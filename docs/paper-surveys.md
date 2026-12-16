@@ -121,7 +121,9 @@ run = coop.create_paper_form(
 print(run["packets"], run["page_count"])  # Number of sets, sheets per set
 ```
 
-Print the PDF once. Give one numbered set to each participant. Sheets can arrive out of order and in separate uploads. The scanner checks each page identifier, rejects repeats and waits for every sheet before applying skip rules. Each question must fit on one sheet. Request up to 100 sets, with at most 50 sheets per set and 500 total.
+Print the PDF once. Give one numbered set to each participant. Sheets can arrive out of order and in separate uploads. The scanner checks each page identifier, rejects repeats and waits for every sheet before applying skip rules. Each question must fit on one sheet. Request up to 500 sets, with at most 50 sheets per set and 500 total. For a two-page exam with 300 people, create two runs of 150 and keep the scans for each run separate.
+
+For a group uploading together, issue one numbered packet per person. Have participants open the QR link on their own sheet. Each numbered link has room for the pages in its packet. Reusable forms allow 60 phone photos per minute. A busy form asks the participant to keep the photo and retry.
 
 With the default `packets=0`, a single-page form is reusable and a longer form gets one unique set. Generate a new run for additional sets. Keep sheets from different runs in separate upload batches.
 

@@ -195,3 +195,13 @@ def test_card_and_packet(tmp_path):
             Survey([example("list"), example("rank"), example("budget")]),
             humanize_schema={"survey": {"paper": {"page_size": "4x6"}}},
         )
+
+
+def test_dropdown_rejects_indistinguishable_printed_labels():
+    q = QuestionDropdown(
+        question_name="city",
+        question_text="Where?",
+        question_options=["Montréal", "Montre\u0301al"],
+    )
+    with pytest.raises(ValueError, match="Two options in city look identical"):
+        render_paper(Survey([q]), code="EP1:example")

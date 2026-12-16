@@ -9,9 +9,11 @@ from .paper import (
     directions,
     draw_markers,
     draw_qr,
+    question_label,
+    selection_hint,
     save_layout,
 )
-from .paper_draw import draw_fields
+from .paper_draw import draw_fields, option_captions, print_text
 from .paper_fields import EXTENDED, supports
 
 INK = "#1C3146"
@@ -83,7 +85,7 @@ def render_card(
             if paper.get("allow_online_first")
             else f"{body} {continuation}"
         )
-    hints, warnings = directions(survey, online)
+    hints, warnings = directions(survey, online, mode=mode)
     layout = dict(
         version=1,
         markers=centers,
@@ -110,7 +112,7 @@ def render_card(
     def label(
         x, y, text, font="Helvetica", pt=9.5, color=TEXT, center=False, limit=None
     ):
-        value = str(text)
+        value = print_text(text)
         if limit is not None and pdf.stringWidth(value, font, pt) > limit:
             raise ValueError(f"Shorten the card text: {value[:60]}")
         pdf.setFillColor(color)
@@ -151,7 +153,7 @@ def render_card(
         from reportlab.lib.utils import simpleSplit
 
         available = available or right - LEFT
-        for line in simpleSplit(str(text), font, pt, available):
+        for line in simpleSplit(print_text(text), font, pt, available):
             label(LEFT, y, line, font, pt, color, limit=available)
             y += leading
         return y
@@ -163,7 +165,7 @@ def render_card(
         pdf.setFillColor(accent)
         pdf.rect(0, HEIGHT - 4, width, 4, fill=1, stroke=0)
         draw_markers(pdf, centers, HEIGHT, 17)
-        subtitle = paper.get("card_label", "Feedback").upper()
+        subtitle = print_text(paper.get("card_label", "Feedback"), "card label").upper()
         label_text = " ".join(subtitle)
         label_width = pdf.stringWidth(label_text, "Helvetica-Bold", 7.2)
         logo_width = 0
@@ -232,7 +234,9 @@ def render_card(
                 y = lines(y + 10, text, font="Helvetica-Bold", pt=8.5, color=accent) - 8
                 last_scale = None
             labels = getattr(q, "option_labels", None) or {}
-            prompt = f"{i+1}. {q.question_text}" if any(hints) else q.question_text
+            prompt = question_label(q, schema)
+            if any(hints):
+                prompt = f"{i+1}. {prompt}"
             # Share a numbered header only when the scale and its anchors match.
             grid = (
                 kind == "linear_scale"
@@ -342,10 +346,7 @@ def render_card(
                     y += 4
                     rule(y)
                 last_scale = None
-                captions = [
-                    f"{v} {labels.get(v,labels.get(str(v),''))}".strip()
-                    for v in options
-                ]
+                captions = option_captions(name, options, labels)
                 widths = [pdf.stringWidth(t, "Helvetica", 9) for t in captions]
                 available = (
                     right
@@ -369,17 +370,29 @@ def render_card(
                 else:
                     y = lines(y + 13, prompt, font="Helvetica-Bold", color=INK)
                     if kind == "checkbox":
-                        lo = getattr(q, "min_selections", None) or 0
-                        hi = getattr(q, "max_selections", None) or len(options)
-                        y = lines(y, f"Select {lo} to {hi}.", pt=8.5, color=accent)
+                        y = lines(y, selection_hint(q, schema), pt=8.5, color=accent)
+                    # Long prompts can use a full line while short choices
+                    # still fit side by side. Keep checklists in one column.
+                    x = LEFT
                     for j, t in enumerate(captions):
-                        bubble(field, j, LEFT + 7, y + 2)
-                        label(LEFT + 18, y + 5, t, pt=9, limit=right - LEFT - 18)
-                        y += 18
-                rule(y, True)
+                        if j and (kind == "checkbox" or x + 18 + widths[j] > right):
+                            x = LEFT
+                            y += 18
+                        bubble(field, j, x + 7, y + 2)
+                        label(x + 18, y + 5, t, pt=9, limit=right - x - 18)
+                        if kind == "checkbox":
+                            field.setdefault("label_boxes", []).append(
+                                [x + 18, y - 6, x + 18 + widths[j], y + 10]
+                            )
+                        x += 30 + widths[j]
+                    y += 18
+                if not after:
+                    rule(y, True)
             for text in after:
-                y = lines(y + 11, text, font="Helvetica-Bold", pt=8.5, color=accent) - 8
+                y = lines(y + 9, text, font="Helvetica-Bold", pt=8.5, color=accent) - 6
                 last_scale = None
+            if after:
+                rule(y, True)
             if y > 326:
                 raise ValueError(
                     f"Question {name} exceeds this card. Shorten it, use fewer writing lines or choose Letter or A4."

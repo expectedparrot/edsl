@@ -405,7 +405,7 @@ class PaperSurveySettings(HumanizeSchemaBase):
     card_instructions: str = Field(default="", max_length=100)
     modes: dict[str, Literal["auto", "paper", "online"]] = Field(default_factory=dict)
     allow_online_first: bool = Field(default=False, strict=True)
-    packets: int = Field(default=0, ge=0, le=100, strict=True)
+    packets: int = Field(default=0, ge=0, le=500, strict=True)
 
     @model_validator(mode="after")
     def resolve_collection_mode(self):

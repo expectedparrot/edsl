@@ -69,8 +69,10 @@ def test_preview_only_and_page_limit():
     _, multiple = render_paper(long, code="mock", packets=3)
     assert len(set(multiple["packet_tokens"])) == 3
     assert layout["fields"] == multiple["fields"]
-    with pytest.raises(ValueError, match="100 packets"):
-        render_paper(long, code="mock", packets=101)
+    with pytest.raises(ValueError, match="500 packets"):
+        render_paper(long, code="mock", packets=501)
+    with pytest.raises(ValueError, match="500 printed pages"):
+        render_paper(long, code="mock", packets=300)
     with pytest.raises(ValueError, match="must fit"):
         render_paper(
             Survey([QuestionYesNo(question_name="big", question_text="Huge " * 2000)]),
@@ -120,7 +122,9 @@ def test_coop_paper_methods(monkeypatch, tmp_path):
     response.json.return_value = {"queued": True}
     assert client.request_paper_batch_drafts("survey", "form", "batch")["queued"]
     assert send.call_args.kwargs["method"] == "POST"
-    assert send.call_args.kwargs["uri"].endswith("/paper-forms/form/batches/batch/transcribe")
+    assert send.call_args.kwargs["uri"].endswith(
+        "/paper-forms/form/batches/batch/transcribe"
+    )
     response.json.return_value = [{"queued": False}]
     assert client.get_paper_batches("survey", "form") == [{"queued": False}]
     assert send.call_args.kwargs["uri"].endswith("/paper-forms/form/batches")
@@ -278,3 +282,121 @@ def test_collection_mode_compatibility_and_hybrid():
         text = " ".join(reader(io.BytesIO(data)).pages[0].extract_text().split())
         assert "Hand it in at the door." in text and "Save the QR link" in text
         assert "upload" not in text.lower()
+
+
+def test_checkbox_geometry_includes_wrapped_lines():
+    from edsl import QuestionCheckBox
+
+    check = QuestionCheckBox(
+        question_name="travel",
+        question_text="How did you travel?",
+        question_options=[("Local train " * 20).strip(), "Bike"],
+    )
+    _, layout = render_paper(Survey([check]), code="mock", packets=2)
+    field = layout["fields"][0]
+    boxes = field["label_boxes"]
+    assert len(boxes) > len(field["bubbles"]) == 2
+    for left, top, right, bottom in boxes:
+        assert 105 < left < right <= 556 and 0 < top < bottom < 735
+    assert boxes[0][3] < boxes[1][1]
+
+
+@pytest.mark.parametrize("size", ["4x6", "letter"])
+def test_legible_print_and_unambiguous_choices(size):
+    import io
+
+    from edsl import QuestionMultipleChoice
+
+    reader = pytest.importorskip("PyPDF2").PdfReader
+    schema = {"survey": {"paper": {"page_size": size}}}
+
+    def render(text, options):
+        question = QuestionMultipleChoice(
+            question_name="menu", question_text=text, question_options=options
+        )
+        return render_paper(Survey([question]), code="EP1:mock", humanize_schema=schema)
+
+    data, layout = render("Cafe\u0301\u202fmenu?", ["Sí", "No"])
+    assert "Café menu?" in reader(io.BytesIO(data)).pages[0].extract_text()
+    assert layout["fields"][0]["options"] == ["Sí", "No"]
+    with pytest.raises(ValueError, match="look identical"):
+        render("Choose one", ["Café", "Cafe\u0301"])
+    with pytest.raises(ValueError, match="cannot print.*menu"):
+        render("Choose one", ["😃", "😞"])
+
+
+@pytest.mark.parametrize("size", ["4x6", "a4"])
+@pytest.mark.parametrize(
+    "mode,action",
+    [
+        ("proctor", "return the form"),
+        ("self_upload", "upload your answers"),
+        ("either", "upload or return the form"),
+    ],
+)
+def test_checkbox_instructions_and_collection_aware_stop(size, mode, action):
+    import io
+
+    from edsl import QuestionCheckBox
+
+    reader = pytest.importorskip("PyPDF2").PdfReader
+    study = Survey(
+        [
+            QuestionCheckBox(
+                question_name="places",
+                question_text="Where?",
+                question_options=["East", "West", "None"],
+            ),
+            QuestionFreeText(question_name="note", question_text="Details?"),
+        ]
+    ).add_stop_rule("places", "'None' in {{ places.answer }}")
+    data, _ = render_paper(
+        study,
+        code="https://example.org/paper",
+        humanize_schema={
+            "survey": {"paper": {"page_size": size, "collection_mode": mode}},
+            "questions": {
+                "places": {"exclusive_options": ["None"]},
+                "note": {"optional": True},
+            },
+        },
+    )
+    text = " ".join(reader(io.BytesIO(data)).pages[0].extract_text().split())
+    assert "only on its own" in text and "Details? (optional)" in text
+    assert "If you selected" in text and f"stop here and {action}" in text
+    if mode == "self_upload":
+        assert "return the form" not in text
+
+
+def test_card_fits_long_prompt_and_scale_without_smaller_bubbles():
+    from edsl import QuestionLikertFive, QuestionLinearScale
+
+    study = Survey(
+        [
+            QuestionYesNo(
+                question_name="attend", question_text="Did you attend the seminar?"
+            ),
+            QuestionLinearScale(
+                question_name="clarity",
+                question_text="How clearly did the speaker explain the main finding about data privacy?",
+                question_options=[1, 2, 3],
+                option_labels={1: "Low", 3: "High"},
+            ),
+            QuestionLikertFive(
+                question_name="examples", question_text="The examples were useful."
+            ),
+            QuestionYesNo(
+                question_name="repeat", question_text="Should we repeat this session?"
+            ),
+        ]
+    )
+    study.add_rule("attend", "{{ attend.answer }} == 'No'", "repeat")
+    _, layout = render_paper(
+        study,
+        code="EP1:mock",
+        humanize_schema={"survey": {"paper": {"page_size": "4x6"}}},
+    )
+    fields = layout["fields"]
+    assert len(fields) == 4 and layout["page_count"] == 1
+    assert len({y for _, y in fields[1]["bubbles"]}) == 1
+    assert len({y for _, y in fields[2]["bubbles"]}) == 2

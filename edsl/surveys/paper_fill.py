@@ -6,6 +6,7 @@ import json
 from copy import copy
 from pathlib import Path
 
+from .paper_draw import print_text
 from .paper_fields import split_answer
 
 
@@ -26,7 +27,9 @@ def _mark(canvas, field, answer, height):
         left, top, right, bottom = field["box"]
         step = field.get("line_height", 21)
         font_size = 10 if height == 432 else 13
-        lines = simpleSplit(answer, "Times-Italic", font_size, right - left - 10)
+        lines = simpleSplit(
+            print_text(answer, name), "Times-Italic", font_size, right - left - 10
+        )
         if len(lines) > round((bottom - top) / step):
             raise ValueError(
                 f"Text exceeds the space for {name}. Use more writing lines."

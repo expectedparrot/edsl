@@ -9,7 +9,7 @@ import secrets
 from pathlib import Path
 
 from .base import EndOfSurvey
-from .paper_draw import draw_fields
+from .paper_draw import draw_fields, option_captions, print_text
 from .paper_fields import EXTENDED, supports
 
 CHOICES = {"multiple_choice", "yes_no", "linear_scale", "likert_five", "checkbox"}
@@ -70,7 +70,35 @@ def paper_split(survey, schema):
     return online
 
 
-def directions(survey, online=()):
+def question_label(question, schema):
+    name = question.question_name
+    config = (schema.get("questions") or {}).get(name) or {}
+    text = print_text(question.question_text, name)
+    if config.get("optional") and not re.search(r"\boptional\b", text, re.I):
+        return f"{text} (optional)"
+    return text
+
+
+def selection_hint(question, schema):
+    config = (schema.get("questions") or {}).get(question.question_name) or {}
+    lo = getattr(question, "min_selections", None) or 0
+    hi = getattr(question, "max_selections", None)
+    if hi is None:
+        hi = len(question.question_options)
+    if lo == hi:
+        hint = f"Select exactly {lo}."
+    elif lo:
+        hint = f"Select {lo} to {hi}."
+    elif hi < len(question.question_options):
+        hint = f"Select up to {hi}."
+    else:
+        hint = "Select all that apply."
+    for option in config.get("exclusive_options", []):
+        hint += f" Choose “{option}” only on its own."
+    return hint
+
+
+def directions(survey, online=(), *, mode="proctor"):
     """Translate only comparisons we can state faithfully. Never evaluate user code."""
     names = list(survey.question_names)
     hints = [[] for _ in names]
@@ -84,17 +112,37 @@ def directions(survey, online=()):
             continue
         stop = rule.next_q == EndOfSurvey or rule.next_q == len(names)
         action = (
-            "stop here and return the form"
+            {
+                "proctor": "stop here and return the form",
+                "self_upload": "stop here and upload your answers",
+                "either": "stop here and upload or return the form",
+            }[mode]
             if stop
             else f"go to question {rule.next_q + 1}"
         )
         if not stop and names[rule.next_q] in online:
-            action = "finish this sheet and continue online"
+            action = "skip the remaining paper questions and continue online"
         expr = re.sub(r"{{\s*(\w+)\.answer\s*}}", r"\1", rule.expression)
         try:
             node = ast.parse(expr, mode="eval").body
             if expr == "True":
                 hint = action.capitalize() + "."
+            elif (
+                isinstance(node, ast.Compare)
+                and len(node.ops) == 1
+                and isinstance(node.ops[0], (ast.In, ast.NotIn))
+                and isinstance(node.left, ast.Constant)
+                and isinstance(node.left.value, str)
+                and isinstance(node.comparators[0], ast.Name)
+            ):
+                ref = names.index(node.comparators[0].id)
+                if survey.questions[ref].question_type != "checkbox":
+                    raise ValueError
+                verb = (
+                    "selected" if isinstance(node.ops[0], ast.In) else "did not select"
+                )
+                where = "" if ref == i else f" in question {ref + 1}"
+                hint = f"If you {verb} “{node.left.value}”{where}, {action}."
             elif (
                 isinstance(node, ast.Compare)
                 and isinstance(node.left, ast.Name)
@@ -179,8 +227,8 @@ def render_paper(
     The URL fragment identifies each sheet to the scanner without changing the
     phone upload endpoint. A printed packet must only be handed to one person.
     """
-    if not 0 <= packets <= 100:
-        raise ValueError("Choose up to 100 packets.")
+    if type(packets) is not int or not 0 <= packets <= 500:
+        raise ValueError("Choose a whole number from 0 to 500 packets.")
     if code and fillable:
         raise ValueError("Interactive fields are for local proofs only.")
     schema = humanize_schema or {}
@@ -216,7 +264,7 @@ def render_paper(
         packets = packets or 1
     args = (
         survey,
-        title,
+        print_text(title, "the survey title"),
         code,
         mode,
         transcription_notice,
@@ -234,9 +282,14 @@ def render_paper(
     if not code or (count == 1 and not packets):
         return pdf, layout
     packets = packets or 1
-    if count > 50 or count * packets > 500:
+    if count > 50:
         raise ValueError(
-            "Use at most 50 pages per packet and 500 printed pages per run."
+            f"This survey needs {count} pages. Use at most 50 pages per packet."
+        )
+    if count * packets > 500:
+        raise ValueError(
+            f"Each packet needs {count} pages. Choose at most {500 // count} packets "
+            "to stay within 500 printed pages per run. Register another run for the rest."
         )
     tokens = [secrets.token_urlsafe(12) for _ in range(packets)]
     return renderer(*args, tokens, count)
@@ -263,7 +316,7 @@ def _render(
 
     if code and not survey.questions:
         raise ValueError("Add a question before collecting responses.")
-    hints, warnings = directions(survey, online)
+    hints, warnings = directions(survey, online, mode=mode)
     if online:
         warnings.append(
             "Print one packet per person. Continue online from "
@@ -300,7 +353,7 @@ def _render(
     def label(x, y, text, size=11, font="Helvetica", color=ink):
         pdf.setFillColor(color)
         pdf.setFont(font, size)
-        pdf.drawString(x, 792 - y, str(text))
+        pdf.drawString(x, 792 - y, print_text(text))
 
     def start_page():
         nonlocal page
@@ -377,7 +430,7 @@ def _render(
     def split(text, font, size, width):
         # simpleSplit wraps at spaces only. Split oversized tokens such as URLs too.
         tokens = []
-        for word in text.split(" "):
+        for word in print_text(text).split(" "):
             while pdf.stringWidth(word, font, size) > width:
                 end = max(1, int(len(word) * width / pdf.stringWidth(word, font, size)))
                 while end > 1 and pdf.stringWidth(word[:end], font, size) > width:
@@ -423,7 +476,7 @@ def _render(
                 if instruction.name not in previous_instructions:
                     add(instruction.text, "hint")
             previous_instructions = {instruction.name for instruction in instructions}
-            add(q.question_text, "prompt", 460, "Helvetica-Bold", 12)
+            add(question_label(q, schema), "prompt", 460, "Helvetica-Bold", 12)
             if not extended and not choices and kind != "free_text":
                 add(f"Preview only ({kind})", "hint")
             for before, hint in hints[i]:
@@ -431,23 +484,10 @@ def _render(
                     add(hint, "hint")
             if choices:
                 if kind == "checkbox":
-                    lo, hi = getattr(q, "min_selections", None), getattr(
-                        q, "max_selections", None
-                    )
-                    add(
-                        (
-                            f"Select {lo or 0} to {hi or len(options)}."
-                            if lo or hi
-                            else "Select all that apply."
-                        ),
-                        "hint",
-                    )
+                    add(selection_hint(q, schema), "hint")
                 labels = getattr(q, "option_labels", {}) or {}
-                for j, option in enumerate(options):
-                    description = labels.get(option, labels.get(str(option), ""))
-                    lines = split(
-                        f"{option}  {description}".strip(), "Helvetica", 11, 429
-                    )
+                for j, caption in enumerate(option_captions(name, options, labels)):
+                    lines = split(caption, "Helvetica", 11, 429)
                     rows.extend(
                         (j if k == 0 else "continuation", line)
                         for k, line in enumerate(lines)
@@ -503,6 +543,14 @@ def _render(
                         field["count"] = q.min_selections
                     y += 9
                     continue
+                if kind == "checkbox" and (
+                    isinstance(style, int) or style == "continuation"
+                ):
+                    # Include every wrapped line, in scanner coordinates.
+                    width = pdf.stringWidth(line, "Helvetica", 11)
+                    field.setdefault("label_boxes", []).append(
+                        [115, y - 13.4, 115 + width, y + 6.3]
+                    )
                 if isinstance(style, int):
                     field["bubbles"].append((99, y - 4))
                     pdf.setStrokeColor(ink)

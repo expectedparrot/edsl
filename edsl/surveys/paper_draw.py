@@ -1,6 +1,50 @@
 """Measure and render a compound question in the sheet or card coordinate system."""
 
+import re
+import unicodedata
+
 from .paper_fields import GRIDS, plan
+
+
+def print_text(value, where="paper survey"):
+    """Avoid printing a fallback square for a missing glyph in the built-in fonts."""
+    text = unicodedata.normalize("NFC", str(value))
+    text = re.sub(r"[^\S\n]", " ", text)
+    if text.isascii() and (text.isprintable() or text.replace("\n", "").isprintable()):
+        return text
+    from reportlab.pdfbase.pdfmetrics import getFont
+
+    base = getFont("Helvetica")
+    fonts = [base, *base.substitutionFonts]
+    for char in dict.fromkeys(text):
+        if char == "\n" or " " <= char <= "~":
+            continue
+        for font in fonts:
+            try:
+                char.encode(font.encName)
+            except UnicodeEncodeError:
+                continue
+            break
+        else:
+            raise ValueError(
+                f"The PDF fonts cannot print {char!r} (U+{ord(char):04X}) in {where}. "
+                "Change the wording or collect this part online."
+            )
+    return text
+
+
+def option_captions(name, options, labels):
+    """Check the words the respondent actually sees. Keep answer values intact."""
+    captions = []
+    for option in options:
+        description = labels.get(option, labels.get(str(option), ""))
+        value = print_text(f"{option} {description}", name)
+        captions.append(" ".join(value.split()))
+    if len(set(captions)) != len(captions):
+        raise ValueError(
+            f"Two options in {name} look identical in print. Give each a distinct label."
+        )
+    return captions
 
 
 def draw_fields(
@@ -21,7 +65,7 @@ def draw_fields(
     bold = "Helvetica-Bold"
 
     def wrap(value, available, face=font, pt=size):
-        lines = simpleSplit(str(value), face, pt, available)
+        lines = simpleSplit(print_text(value, q.question_name), face, pt, available)
         if any(pdf.stringWidth(line, face, pt) > available + 0.01 for line in lines):
             raise ValueError(
                 f"Shorten the labels for {q.question_name} or choose larger paper."
@@ -33,7 +77,7 @@ def draw_fields(
             pdf.setFillColor(color)
             pdf.setFont(face, pt)
             (pdf.drawCentredString if center else pdf.drawString)(
-                x, height - top, str(value)
+                x, height - top, print_text(value, q.question_name)
             )
 
     def mark(p, i, x, top):
@@ -83,11 +127,7 @@ def draw_fields(
         xs = [edge + col * (i + 0.5) for i in range(len(options))]
         header_size = 8 if card else 9
         heads = []
-        for o in options:
-            caption = str(o)
-            desc = labels.get(o, labels.get(str(o), ""))
-            if desc:
-                caption += f" {desc}"
+        for caption in option_captions(q.question_name, options, labels):
             heads.append(wrap(caption, col - 3, bold, header_size))
         y += max(map(len, heads)) * (header_size + 2)
         for x, lines in zip(xs, heads):
@@ -113,11 +153,23 @@ def draw_fields(
                 mark(p, i, x, mid)
             y += row_height
         elif p["options"]:
-            for i, option in enumerate(p["options"]):
+            captions = option_captions(q.question_name, p["options"], {})
+            for i, option in enumerate(captions):
                 lines = wrap(option, width - 22)
                 mark(p, i, left + 8, y + 9)
                 for j, line in enumerate(lines):
-                    text(left + 21, y + 12 + leading * j, line)
+                    baseline = y + 12 + leading * j
+                    text(left + 21, baseline, line)
+                    if p["kind"] == "checkbox" and not measure:
+                        x = left + 21
+                        p.setdefault("label_boxes", []).append(
+                            [
+                                x,
+                                baseline - 1.22 * size,
+                                x + pdf.stringWidth(line, font, size),
+                                baseline + 0.57 * size,
+                            ]
+                        )
                 y += max(step, len(lines) * leading + 5)
         else:
             label = p["label"]

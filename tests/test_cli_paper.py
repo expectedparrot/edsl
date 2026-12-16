@@ -48,7 +48,7 @@ def test_schema_and_pdf(tmp_path):
     run(
         *cmd,
         "--packets",
-        3,
+        300,
         "--phone-upload",
         "--page-size",
         "a4",
@@ -60,7 +60,9 @@ def test_schema_and_pdf(tmp_path):
         conf
     )
     settings = json.loads(conf.read_text())
-    assert settings["survey"]["paper"]["packets"] == 3
+    assert settings["survey"]["paper"]["packets"] == 300
+    invalid = CliRunner().invoke(app, [*map(str, cmd), "--packets", "501"])
+    assert invalid.exit_code == 2 and "500" in invalid.output
     assert settings["questions"]["why"]["paper"]["writing_lines"] == 6
     run(*cmd, "--paper-mode", "missing=online", fail=True)
     run(*cmd, "--writing-lines", "why=0", fail=True)
