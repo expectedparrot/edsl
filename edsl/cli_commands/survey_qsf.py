@@ -188,6 +188,9 @@ def import_qsf_command(
     Match data.shuffled_treatments[].treatment_sections to the draw flow IDs.
     For gated sections, inspect allocations[].section_flow_id and verify
     alternatives[].integer_fields against the saved random_integer draws.
+    A balanced_slot_sample in data.allocations uses one reservation across
+    several runs. Compare runs[].offset and count to the authored slots,
+    then use runs[].members to recover the displayed copy for each source ID.
     For uniform matrix samples, check data.matrix_row_pools and the saved draw IDs.
     For balanced slider and matrix samples, check data.allocations[].rows
     against source row IDs. Run data.row_sample_guide to check the draw.
@@ -1079,7 +1082,8 @@ def import_qsf_command(
         if command not in guides:
             guides.append(command)
     slots = "ep skills show edsl-surveys --reference references/page-slots.md"
-    if summary["placement_shuffles"] and slots not in guides:
+    split_sample = any(a["kind"] == "balanced_slot_sample" for a in summary["allocations"])
+    if (summary["placement_shuffles"] or split_sample) and slots not in guides:
         guides.append(slots)
     if report.start_date:
         summary["start_date_guide"] = "ep skills show edsl-human-survey --reference references/start-date.md"

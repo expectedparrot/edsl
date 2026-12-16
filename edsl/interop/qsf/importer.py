@@ -1646,6 +1646,10 @@ class _Compiler:
             layout_blocks=self.layout_blocks,
             submitted_followups=self.submitted_followups,
             standalone_pages=self.standalone_timer_pages,
+            sample_pages={
+                (a["flow_id"], a["source_id"]): a["slot_pages"]
+                for a in self.assignments if a["kind"] == "balanced_slot_sample"
+            },
         )
         cutoffs = {
             (r["flow_id"], r["qid"])
@@ -10580,7 +10584,16 @@ class _Compiler:
             )
         windows.append((page_start, len(self.items)))
         full_order = draw is None
-        if draw is not None:
+        if draw is not None and draw.sample_runs:
+            from .balanced_slots import emit_balanced_slots
+
+            if not known_placement or row_block is not None or self.block_placements[block.id] != 1:
+                self.report(block.id, "RandomizeQuestions", "Sample runs require a unique placement")
+            else:
+                windows = emit_balanced_slots(
+                    self, node, block, draw, windows, guard, eligibility
+                ) or windows
+        elif draw is not None:
             # One authored slot can hold several numerical rows. Keep
             # the fixed prompts on the same page and gate each row of a
             # selected alternative together, just as for a full-page draw.
@@ -10732,6 +10745,13 @@ class _Compiler:
                     alternatives=alternatives,
                     page_questions=names,
                 )
+                if block.id in self.layout_repairs:
+                    audit["recovered_slots"] = self.layout_repairs[block.id]
+                    self.report(
+                        block.id, "RecoveredPageSlot",
+                        "Verify the final fixed question inferred from a parallel sample page",
+                        category="question_content",
+                    )
                 if draw.count > 1:
                     order = make_name("qsf_questions", block.id, self.names)
                     audit.update(sample_size=draw.count, companion_order=order)

@@ -163,6 +163,7 @@ Check `data.recovered_question_orders` even after a strict import. For each
 - `empty_subset_slots` counts unused placeholders on a single page. Verify that the subset list is empty, no positive count is requested and every question is already fixed or in the full shuffle.
 - A `removed_fixed_id` no longer occupies a fixed slot. A `removed_subset_id` leaves one live candidate for a draw of one.
 - A `trashed_pool_id` was replaced by `replacement_id` in a full shuffle. The pair shares one export tag and question type. Compare their wording before combining historical responses.
+- An `appended_sample_tail` is a final fixed question inferred from a parallel one-page sample. Verify the `witness_block`, the matching prompt, the response options and the suffix beginning at the sample slot. The reservation still chooses one of the original candidates.
 - An `appended_fixed_id` was placed last using a parallel page in `witness_block`. Check its prompt, options and position. This placement is inferred.
 
 When a screener gates each shuffled section, keep the section's integer
@@ -1447,8 +1448,19 @@ entire bank with one question per page. Each candidate needs one native
 question. The reservation at entry chooses the IDs. A full permutation
 orders them. Skip rules remove the unreserved IDs. A section shuffle moves
 the gate with its bank. Inspect `sample_size` and `companion_order` in
-`balanced_page_sample`. Splitting a partial sample across multi-question
-pages needs a separate layout check because filtering could move a boundary.
+`balanced_page_sample`.
+
+If fixed questions or page breaks interrupt a balanced sample, the importer
+can reserve once at the first page and use a different slice in each run
+of consecutive slots. Check `balanced_slot_sample` in `data.allocations`.
+Each run has a zero-based `offset`, a `count`, a permutation name and a
+`members` mapping from source IDs to question names. The native bank has
+one copy per run. Only the assigned copy can display. Use the saved IDs
+and the run mapping to recover answers, including optional blanks.
+Test that the same question never appears twice, that the fixed items
+retain their authored positions and that timers follow source slots.
+The first page must contain a sample slot. Eligibility filters, mixed
+pools and sampled timers require review.
 
 For a single-answer Likert grid with `EvenPresentation=false`, EDSL can
 sample rows without replacement. For example, a respondent can rate ten

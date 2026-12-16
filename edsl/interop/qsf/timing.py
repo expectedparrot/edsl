@@ -932,6 +932,7 @@ def bind_timers(
     layout_blocks=(),
     submitted_followups=(),
     standalone_pages=None,
+    sample_pages=None,
 ):
     if not any(q.get("QuestionType") == "Timing" for q in raw_questions.values()):
         return []
@@ -969,6 +970,11 @@ def bind_timers(
                 item.question_name for e in page if e.question_id not in bound_metadata
                 for item in rows.get(e.question_id, (None, []))[1]
             )
+            # One source ID can have distinct guarded copies on several
+            # pages. Look up this visit's exact native names in slot order.
+            pages = (sample_pages or {}).get((flow_id, block.id))
+            if pages and 1 <= page_number <= len(pages) and len(pages[page_number - 1]) == len(names):
+                names = tuple(pages[page_number - 1])
             # Only an originally isolated timer can have a blank message.
             # Never treat a failed conversion as an intentionally empty page.
             standalone = None

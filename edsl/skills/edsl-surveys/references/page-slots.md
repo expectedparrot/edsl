@@ -121,3 +121,61 @@ This path check supplies each allocation outcome directly. For live runs
 use one stable `agent.respondent_id` per person and keep the saved survey
 and shared-state backend. Run `ep surveys show service.ep` and check
 `data.balanced_allocations` and `data.question_order.blocks` separately.
+
+## Split a balanced sample around a fixed check
+
+Reserve four of five service ratings. Show two on the first page and
+two on the second page with an attention check between them. A run is
+an uninterrupted set of slots on one page. Each run uses a separate
+slice of the same reservation. Keep all candidates in each run. Match
+IDs against the slice to decide which copies appear.
+
+```python
+from edsl import QuestionCompute, QuestionFreeText, Survey
+from edsl.sharedstate import SharedState, SharedStateMap, balanced_allocator, current
+from edsl.sharedstate.balanced_allocation import allocation_answer_template
+
+bank = ["delivery", "support", "price", "returns", "quality"]
+state = SharedStateMap(SharedState(ratings=balanced_allocator(bank, sample_size=4)))
+book = state.by("service-study").ratings
+items = [
+    book.allocate(respondent_id=current.agent.respondent_id),
+    book.read(),
+    QuestionCompute(question_name="pick", result_type="text",
+                    question_text=allocation_answer_template("ratings", 4)),
+]
+groups, rules = [], []
+for i, (start, stop) in enumerate([(1, 3), (3, 4), (4, 5)]):
+    if i == 2:
+        items.append(QuestionFreeText(question_name="check", question_text="Please enter OK."))
+    names = []
+    for key in bank:
+        name = f"rating_{i}_{key}"
+        names.append(name)
+        items.append(QuestionFreeText(question_name=name, question_text=f"How was {key}?"))
+        # The leading pipe creates an empty element at index zero.
+        test = '{{ "' + key + '" in pick.answer.split("|")[' + str(start) + ':' + str(stop) + '] }}'
+        rules.append((name, "'" + test + "' != 'True'"))
+    groups.append(names)
+survey = Survey(items)
+survey.add_stop_rule("pick", "not {{ pick.answer }} or {{ pick.answer }}[:1] != '|'")
+survey.add_question_group("pick", "pick", "reservation")
+survey.add_question_group(groups[0][0], groups[0][-1], "first")
+survey.add_question_group(groups[1][0], groups[2][-1], "second")
+for name, rule in rules:
+    survey.add_skip_rule(name, rule)
+for i, names in enumerate(groups):
+    survey.randomize_question_order(f"run_{i}", names, fixed_page_slots=True)
+order = survey.draw_question_plan(order_seed=4)["order"]
+answers = {"pick": "|delivery|quality|returns|price|"}
+one = survey.next_group("reservation", answers, order=order)
+assert set(one["question_names"]) == {"rating_0_delivery", "rating_0_quality"}
+answers.update(dict.fromkeys(one["question_names"], "good"))
+two = survey.next_group("first", answers, order=order)
+assert two["question_names"] == ["rating_1_returns", "check", "rating_2_price"]
+```
+
+For a QSF import, find `balanced_slot_sample` in `data.allocations`.
+Its offsets start at zero in the list of nonempty IDs. Check each run's
+`members` by source ID and compare the visible names on resume. Keep
+the same respondent ID and state backend throughout the interview.

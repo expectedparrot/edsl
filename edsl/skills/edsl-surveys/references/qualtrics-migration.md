@@ -1241,7 +1241,14 @@ Check `data.recovered_question_orders` even after a strict import. For each
 - `empty_subset_slots` counts unused placeholders on a single page. Verify that the subset list is empty, no positive count is requested and every question is already fixed or in the full shuffle.
 - A `removed_fixed_id` no longer occupies a fixed slot. A `removed_subset_id` leaves one live candidate for a draw of one.
 - A `trashed_pool_id` was replaced by `replacement_id` in a full shuffle. The pair shares one export tag and question type. Compare their wording before combining historical responses.
+- An `appended_sample_tail` is a final fixed question inferred from a parallel one-page sample. Verify the `witness_block`, the matching prompt, the response options and the suffix beginning at the sample slot. The reservation still chooses one of the original candidates.
 - An `appended_fixed_id` was placed last using a parallel page in `witness_block`. Check its prompt, options and position. This placement is inferred.
+
+For a `balanced_slot_sample` in `data.allocations`, inspect the ordered
+reservation and the `offset`, `count`, `members` and `order` of each run.
+Use `ep skills show edsl-surveys --reference references/page-slots.md`
+for a worked split. Reopen both pages. A source ID should be visible
+once at most. Count a reserved blank separately from a skipped copy.
 
 When a screener gates each shuffled section, keep the section's integer
 draws, balanced assignment and pages together. Match `shuffled_in` and

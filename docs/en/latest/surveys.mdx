@@ -2114,6 +2114,20 @@ the section's block and page group. Give only the other questions to
 [worked example](/en/latest/guides/survey_randomization#keep-a-comment-last-on-each-shuffled-page)
 checks both the page order and the positions within each page.
 
+When respondents see a balanced sample on several pages, reserve the
+whole sample once. For example, draw four of five questions and show
+two on the first page. On the second page, put a fixed attention check
+between the last two questions. Use three copies of the candidate bank.
+Give the first copy the first two reserved IDs, the second copy the third
+ID and the third copy the fourth ID. Use separate skip rules and question
+orders for each copy. This preserves the check's position even when
+different respondents see different questions.
+
+For a QSF import, look for `balanced_slot_sample` under `data.allocations`.
+Use each run's `members` to match the saved ID to the answer name. Run
+`ep skills show edsl-surveys --reference references/page-slots.md` for
+the allocation and skip-rule example.
+
 To shuffle sections that depend on earlier screening answers, put the
 screeners first. Give each section its own shared-state allocator if
 treatments must balance across respondents. Include the reservation,

@@ -17,6 +17,7 @@ class QuestionDraw:
     sample_page: int | None = None
     by_placement: bool = False
     timer_slot: str | None = None
+    sample_runs: list[tuple[int, int]] | None = None
     dependent_pages: dict | None = None
 
 
@@ -760,8 +761,71 @@ def compact_question_layout(block, mode, layout):
     }
 
 
+def matching_sample_tail(block, raw, peers, slots, subset):
+    """Check a fixed final question against a complete parallel sample page."""
+    marker = "{~SubSet~}"
+    ids = [e.question_id for e in block.elements]
+    target = ids[-1]
+
+    def suffix(order, candidates):
+        start = order.index(marker)
+        keys = ("QuestionType", "Selector", "SubSelector", "Choices", "ChoiceOrder", "Validation")
+        return order[start:], [
+            tuple(raw[k].get(field) for field in keys) for k in candidates + order[start + 1:]
+        ]
+
+    def definition(qid):
+        return {k: v for k, v in raw[qid].items() if k not in ("QuestionID", "DataExportTag")}
+
+    if (
+        len(subset) < 2 or slots.count(marker) != 1
+        or sorted([k for k in slots if k != marker] + subset) != sorted(ids[:-1])
+        or raw[target].get("QuestionType") != "MC" or not raw[target].get("QuestionText")
+        or any(raw[target].get(k) for k in (
+            "DisplayLogic", "InPageDisplayLogic", "DynamicChoices", "SkipLogic", "QuestionJS"
+        ))
+    ):
+        return None
+    expected, types = suffix(slots + [target], subset)
+    if len(expected) < 3:
+        return None
+    witness = None
+    for peer in peers:
+        if peer.id == block.id or any(e.kind != "question" for e in peer.elements):
+            continue
+        other = [e.question_id for e in peer.elements]
+        if not other or not all(q in raw for q in other) or definition(other[-1]) != definition(target):
+            continue
+        options = peer.raw.get("Options") or {}
+        config = options.get("Randomization") if isinstance(options, dict) else None
+        layout = config.get("Advanced") if isinstance(config, dict) else None
+        if (
+            not isinstance(layout, dict) or options.get("RandomizeQuestions") != "Advanced"
+            or layout.get("Undisplayed") or layout.get("RandomizeAll")
+            or str(layout.get("QuestionsPerPage")) != "0"
+            or config.get("EvenPresentation") not in (True, "true")
+            or str(layout.get("TotalRandSubset")) != "1"
+        ):
+            continue
+        order = position_list(layout.get("FixedOrder"))
+        pool = position_list(layout.get("RandomSubSet"))
+        if (
+            not isinstance(order, list) or not isinstance(pool, list)
+            or not all(isinstance(k, str) for k in order + pool)
+            or len(set(other)) != len(other) or order.count(marker) != 1
+            or len(pool) != len(subset)
+            or sorted([q for q in order if q != marker] + pool) != sorted(other)
+        ):
+            continue
+        positions, kinds = suffix(order, pool)
+        if len(positions) != len(expected) or types != kinds or positions[-1] != other[-1]:
+            return None
+        witness = peer.id
+    return witness
+
+
 def edited_question_layout(block, layout, raw, reserved, peers):
-    """Recover stale slots in a full permutation without reallocating a subset.
+    """Recover stale fixed slots without reallocating a subset.
 
     Return a copy and evidence for the import report. The normal layout
     compiler must still prove page coverage and eligibility.
@@ -797,6 +861,16 @@ def edited_question_layout(block, layout, raw, reserved, peers):
     ):
         return {**layout, "FixedOrder": [s for s in slots if s != "{~SubSet~}"]}, {
             "empty_subset_slots": empty_slots,
+        }
+    if (
+        not pool and subset and str(layout.get("TotalRandSubset")) == "1"
+        and block.raw["Options"]["Randomization"].get("EvenPresentation") in (True, "true")
+        and not slots.count(marker)
+        and str(layout.get("QuestionsPerPage")) == "0"
+        and (witness := matching_sample_tail(block, raw, peers, slots, subset))
+    ):
+        return {**layout, "FixedOrder": [*slots, ids[-1]]}, {
+            "appended_sample_tail": ids[-1], "witness_block": witness,
         }
     # With one surviving alternative, a draw of one is deterministic.
     # Do not transfer this inference to a larger pool or change its quota.
@@ -1056,6 +1130,10 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False, reserved
         reservation = balanced_question_sample(block, advanced, raw_questions)
         if reservation:
             return reservation
+        from .balanced_slots import balanced_slots
+        expanded = balanced_slots(block, advanced, raw_questions)
+        if expanded:
+            return expanded
     if evenly not in (False, "false"):
         if (
             allow_balanced
