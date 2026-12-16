@@ -98,7 +98,12 @@ def test_ambiguous_repair_is_rejected(case):
     assert not any(a["kind"] == "renumbered_radio" for a in report.assignments)
 
 
-@pytest.mark.parametrize("kind", ["missing_entry", "deleted_radio"])
+def numeric_test(test):
+    path = "q://QID99/ChoiceNumericEntryValue/1"
+    test.update(ChoiceLocator=path, LeftOperand=path, Operator="EqualTo", RightOperand="5")
+
+
+@pytest.mark.parametrize("kind", ["missing_entry", "missing_numeric_entry", "deleted_radio"])
 def test_impossible_term_preserves_live_or_sibling(kind):
     data, group = _inactive_gate()
     elements = data["SurveyElements"]
@@ -122,6 +127,8 @@ def test_impossible_term_preserves_live_or_sibling(kind):
             }
         )
         group["0"]["Operator"] = "NotSelected"
+    elif kind == "missing_numeric_entry":
+        numeric_test(group["0"])
     else:
         group["0"] = dict(
             Type="Expression",
@@ -136,9 +143,13 @@ def test_impossible_term_preserves_live_or_sibling(kind):
         for d in report.diagnostics
         if d.feature not in ("Validation", "EmbeddedData", "StimulusContext")
     ] == ["InactiveSelection"]
-    assert report.inactive_branch_sources[0]["reason"] == kind
+    (proof,) = report.inactive_branch_sources
+    assert proof["reason"] == kind
+    assert proof["operator"] == group["0"]["Operator"]
+    assert proof["definition_present"] is (kind == "deleted_radio")
+    restored = Survey.from_dict(report.survey.to_dict())
     for answer, expected in [("Oui", "feedback"), ("Non", report.flow_endings[0]["question"])]:
-        session = report.survey.start_session()
+        session = restored.start_session()
         if kind == "missing_entry":
             assert session.current().question_type == "compute"
             session.answer(session.current_name, "codes")
@@ -150,6 +161,49 @@ def test_impossible_term_preserves_live_or_sibling(kind):
     draft = import_qsf(data)
     assert not draft.inactive_branch_sources
     assert any(d.feature == "BranchLogic" for d in draft.diagnostics)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"RightOperand": "0"},
+        {"RightOperand": "${e://Field/Coin}"},
+        {"Operator": "NotEqualTo"},
+        {"Operator": "GreaterThanOrEqual"},
+        {"QuestionIDFromLocator": "QID1"},
+        {"ChoiceLocator": "q://QID1/ChoiceNumericEntryValue/1"},
+        {"LeftOperand": "q://QID99/ChoiceNumericEntryValue/2"},
+        {"QuestionIsInLoop": "yes"},
+        {"_HiddenExpression": True},
+        {"Extension": "unknown"},
+    ],
+)
+def test_missing_numeric_answer_leaves_uncertain_comparisons_unresolved(change):
+    data, group = _inactive_gate()
+    numeric_test(group["0"])
+    group["0"].update(change)
+    report = import_qsf(data)
+    assert not report.inactive_branch_sources
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+def test_numeric_definition_in_trash_is_not_proof_of_a_missing_question():
+    data, group = _inactive_gate()
+    numeric_test(group["0"])
+    elements = data["SurveyElements"]
+    deleted = deepcopy(elements[1])
+    deleted["PrimaryAttribute"] = deleted["Payload"]["QuestionID"] = "QID99"
+    elements.append(deleted)
+    elements[2]["Payload"].append(
+        {
+            "Type": "Trash",
+            "ID": "BL_trash",
+            "BlockElements": [{"Type": "Question", "QuestionID": "QID99"}],
+        }
+    )
+    report = import_qsf(data)
+    assert not report.inactive_branch_sources
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
 
 
 @pytest.mark.parametrize("limit", [0, 1])

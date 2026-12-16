@@ -2958,7 +2958,7 @@ class _Compiler:
                 resolved = screening_test(self, test, preceding)
                 if resolved:
                     match, evidence = resolved
-                    screens.add(evidence)
+                    screens.add((*evidence, test["Operator"]))
                     return match
             # Never infer absence from a missing native answer in a draft.
             qid = inactive_question_test(test) if branch_id or admission_id else None
@@ -2999,7 +2999,7 @@ class _Compiler:
             return "False"
         expr = constant_display_condition(logic, self.raw) or boolean_expression(logic, compile_test)
         if expr:
-            for source, reason, old, new in sorted(screens):
+            for source, reason, old, new, operator in sorted(screens):
                 if new:
                     self.assignments.append(dict(
                         kind=reason, flow_id=branch_id, qid=source, choice_id=old, resolved_choice_id=new,
@@ -3012,7 +3012,7 @@ class _Compiler:
                 else:
                     self.inactive_branch_sources.append(dict(
                         flow_id=branch_id, qid=source, reason=reason,
-                        definition_present=bool(old), operator="NotSelected" if old else "Contains",
+                        definition_present=bool(old), operator=operator,
                         **({"choice_id": old} if old else {}),
                     ))
                     self.report(

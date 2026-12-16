@@ -87,7 +87,9 @@ answer codes and any enclosing block draw. Use the native option or row
 shuffle for new designs. Never treat a test layout as recovered evidence.
 
 Before using a screening rule, inspect `data.inactive_branch_sources`
-for `deleted_radio` and `missing_entry`. Confirm the absent question was
+for `deleted_radio`, `missing_entry` and `missing_numeric_entry`. For a
+numeric attention check, verify the required value and any conditional
+write. An absent answer cannot match a positive integer. Confirm the absent question was
 intentionally removed. Rehearse each remaining OR condition. For
 `data.renumbered_radios`, compare the inferred option with the original
 editor label and test one accepted and one rejected answer. Inspect

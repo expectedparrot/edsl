@@ -281,6 +281,8 @@ def import_qsf_command(
     Check data.renumbered_radios for inferred choice IDs. Confirm each
     screening rule before launch. In data.inactive_branch_sources,
     deleted_radio and missing_entry identify tests without a submitted answer.
+    For missing_numeric_entry, verify the missing question and any field
+    write guarded by equality to a positive integer.
     A completion quota with display_only_selections has a selection test
     on a text page. Inspect the saved report before starting a fresh count.
     In data.inactive_branch_sources, reason=before_first_placement marks a

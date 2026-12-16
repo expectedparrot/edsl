@@ -1475,7 +1475,10 @@ of `ep surveys import-qsf` for three cases.
 - In `data.inactive_branch_sources`, `deleted_radio` means the respondent
   could never visit a radio question in the trash. EDSL requires a visit
   for “not selected.” With `missing_entry`, a missing answer cannot supply
-  a nonempty search string for an exclusion list. These terms evaluate
+  a nonempty search string for an exclusion list. With `missing_numeric_entry`,
+  a question absent from the entire export cannot supply a numeric answer
+  such as 5 for an attention check. Check any field this rule would set.
+  Zero and comparisons to other fields need review. These three cases evaluate
   to false. Other conditions in the same branch still apply.
 - In `data.renumbered_radios`, compare `choice_id` with `resolved_choice_id`.
   If a required radio menu changed from IDs 1–3 to 4–6, a stale check for

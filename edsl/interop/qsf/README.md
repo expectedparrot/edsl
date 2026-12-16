@@ -57,7 +57,11 @@ Use the complete block inventory to distinguish an impossible screening
 term from a failed conversion. A trash-only single-answer item with no
 default cannot supply a visit for `NotSelected` (`deleted_radio`). A
 `Contains` test piping a missing text-entry ID has no nonempty needle
-(`missing_entry`). Check `inactive_branch_sources` and rehearse the other
+(`missing_entry`). For `missing_numeric_entry`, both numeric row locators
+and both question IDs agree, but the source has no definition or placement.
+An absent answer cannot equal a positive integer literal. Zero, field
+comparisons and negative tests still need review.
+Check `inactive_branch_sources` and rehearse the other
 terms of the branch. Unresolved definitions and external blocks can
 invalidate these conclusions.
 

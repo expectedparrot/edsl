@@ -34,6 +34,29 @@ def missing_entry(test):
         return match[1] if match else None
 
 
+def numeric_equality(test, compiler):
+    """A missing answer cannot equal a positive integer, even with blank-to-zero coercion."""
+    source = test.get("QuestionID")
+    locator = test.get("ChoiceLocator")
+    value = test.get("RightOperand")
+    if (
+        test.get("Type") == "Expression"
+        and test.get("LogicType") == "Question"
+        and test.get("Operator") == "EqualTo"
+        and isinstance(source, str)
+        and re.fullmatch(r"QID[0-9]+", source)
+        and test.get("QuestionIDFromLocator") == source
+        and isinstance(locator, str)
+        and re.fullmatch(rf"q://{source}/ChoiceNumericEntryValue/[1-9][0-9]*", locator)
+        and test.get("LeftOperand") == locator
+        and test.get("_HiddenExpression", False) is False
+        and compiler.valid_entry_locator(test, source, locator)
+        and isinstance(value, str)
+        and re.fullmatch(r"[1-9][0-9]*", value)
+    ):
+        return source
+
+
 def radio_source(test, compiler):
     """Require an ordinary single-answer menu and two identical locators."""
     if test.get("Operator") != "NotSelected":
@@ -116,7 +139,8 @@ def screening_test(compiler, test, preceding):
     """Return a predicate and its evidence for a closed question inventory."""
     # A missing string cannot pass the nonempty needle check
     # in piped_contains. Do not infer this from a failed import.
-    source = missing_entry(test)
+    numeric = numeric_equality(test, compiler)
+    source = numeric or missing_entry(test)
     if (
         source
         and source not in compiler.raw
@@ -124,7 +148,8 @@ def screening_test(compiler, test, preceding):
         and source not in compiler.duplicate_qids
         and not compiler.question_placements[source]
     ):
-        return "False", (source, "missing_entry", None, None)
+        reason = "missing_numeric_entry" if numeric else "missing_entry"
+        return "False", (source, reason, None, None)
     radio = radio_source(test, compiler)
     if radio:
         source, old = radio
