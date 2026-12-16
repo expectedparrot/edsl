@@ -77,7 +77,7 @@ from .matrix_displays import display_matrix, video_matrix
 from .counter_pages import compile_counter_pages
 from .prompt_content import styled_prompt
 from .text_prefills import text_prefills
-from .video import archived_embed, responsive_frame, youtube_message
+from .video import archived_embed, choice_video, responsive_frame, youtube_message
 from .questions import (
     archived_player, bound_choice_passage, budget_slider_positions, choice_spacer, convert_item, display, profile_checkboxes,
     has_numeric_validation, labels, make_name, source_number,
@@ -12211,6 +12211,8 @@ class _Compiler:
                 video = youtube_message(q.raw_text, {} if archived else text_answers or {})
                 if archived and not video:
                     player = archived_embed(q.raw_text)
+            elif not archived and not carry and not q.choices and not q.scale:
+                video = choice_video(raw)
             if video or player or missing_player:
                 content = ""
         if raw.get("QuestionType") == "MC" and not q.choices and not q.scale and not carry:

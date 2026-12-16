@@ -190,6 +190,8 @@ def import_qsf_command(
     Review data.dependent_shuffles for submission boundaries and appended warnings.
     Inspect data.score_draw_steps for scores saved alongside independent draws.
     Test ties and missing answers when comparing two submitted numbers.
+    Check data.youtube_videos for timed clips in optional zero-choice items.
+    Edit a prior matrix response and verify its selected-row recap.
     Check data.counter_pages for each visit's row ID and stopping column.
     Test an early exit, a segment boundary and the final counter value.
     Inspect data.matrix_displays for shuffled lists, video and timed pictures with no

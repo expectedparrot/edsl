@@ -1233,3 +1233,46 @@ def test_same_page_message_keeps_unproven_references_for_review(variant):
     report = import_qsf(data)
     assert not any(d.feature == "UnsubmittedEntry" for d in report.diagnostics)
     assert any(d.feature == "PipedText" for d in report.diagnostics)
+
+
+def matrix_feedback():
+    data, block, follow = source()
+    grid = data["SurveyElements"][1]["Payload"]
+    grid.update(QuestionType="Matrix", Selector="Likert", SubSelector="SingleAnswer",
+                Choices={"8": {"Display": "Oak"}, "2": {"Display": "Pine"}},
+                Answers={"7": {"Display": "Keep"}, "3": {"Display": "Drop"}},
+                ChoiceOrder=[8, 2], AnswerOrder=[7, 3],
+                Validation={"Settings": {"ForceResponse": "ON"}})
+    follow.update(QuestionType="MC", Selector="SAVR", Choices=[], ChoiceOrder=[],
+                  QuestionText="Keep<div>&nbsp;</div><div>${q://QID1/ChoiceGroup/SelectedChoicesForAnswer/7}</div>",
+                  Validation={"Settings": {"ForceResponse": "OFF"}})
+    return data, block, follow
+
+
+def test_choice_free_matrix_recap_tracks_edits_and_empty_selection():
+    data, _, _ = matrix_feedback()
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    name, recap = survey.question_names
+    assert survey[recap].question_type == "survey_message"
+    for oak, pine in (("Keep", "Drop"), ("Drop", "Keep"), ("Keep", "Keep"), ("Drop", "Drop")):
+        answer = {"Oak": oak, "Pine": pine}
+        text = survey[recap].render({name: {"answer": answer}}).question_text
+        assert ("Oak" in text) == (oak == "Keep")
+        assert ("Pine" in text) == (pine == "Keep")
+        assert "matrix_rows_for" not in text
+
+
+@pytest.mark.parametrize("problem", ["unsubmitted", "missing_column", "attribute", "required"])
+def test_unresolved_matrix_recap_stays_under_review(problem):
+    data, block, follow = matrix_feedback()
+    if problem == "unsubmitted":
+        block["BlockElements"].pop(1)
+    elif problem == "missing_column":
+        follow["QuestionText"] = follow["QuestionText"].replace("Answer/7", "Answer/5")
+    elif problem == "attribute":
+        follow["QuestionText"] = '<span title="${q://QID1/ChoiceGroup/SelectedChoicesForAnswer/7}">Keep</span>'
+    else:
+        follow["Validation"]["Settings"]["ForceResponse"] = "ON"
+    report = import_qsf(data)
+    assert any(d.feature == "MC" and "omitted" in d.message for d in report.diagnostics)

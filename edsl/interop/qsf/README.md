@@ -218,6 +218,21 @@ display item can use a fixed ID or pipe a submitted text answer into the
 ID slot of a supported embed. Coopr checks the resolved ID before loading
 the player. A missing or invalid ID shows a message. Preview both routes
 and confirm playback and third-party data sharing before fielding.
+An optional multiple-choice item with zero choices can hold a single
+`qmedia` YouTube embed. Check `data.youtube_videos` for autoplay, related
+video and fullscreen settings. The imported message contains a YouTube
+privacy-enhanced embed URL. The original plug-in markup is discarded.
+Confirm that the page timer still applies to that message. A timer
+measures time on the page and cannot establish how much video played.
+
+A similar empty item can show a matrix recap. A
+`ChoiceGroup/SelectedChoicesForAnswer` pipe lists row labels for the
+specified column ID from a previously submitted matrix. To build one
+directly, put a SurveyMessage on a later page and use
+`{{ ratings.answer | matrix_rows_for("Keep", ["Oak", "Pine"]) | verbatim }}`
+with the matrix name, column label and authored rows. Check the empty
+list and change an earlier answer to verify that the list updates.
+
 For legacy Flash players, the two video references must agree. The importer
 discards the plugin markup. Mixed captions and unsupported parameters need
 manual review.

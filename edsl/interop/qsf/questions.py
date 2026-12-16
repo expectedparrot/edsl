@@ -233,7 +233,7 @@ def is_static_choice_message(raw):
 
 
 _PASSAGE_PIPE = re.compile(
-    r"\$\{(?:e://Field/([a-zA-Z_][a-zA-Z_0-9]*)|q://QID[0-9]+/ChoiceTextEntryValue)\}"
+    r"\$\{(?:e://Field/([a-zA-Z_][a-zA-Z_0-9]*)|q://QID[0-9]+/(?:ChoiceTextEntryValue|ChoiceGroup/SelectedChoicesForAnswer/[0-9]+))\}"
 )
 
 
@@ -264,7 +264,7 @@ def bound_choice_passage(raw, bound, name, *, archived):
     if _PASSAGE_PIPE.sub(lambda _: next(values), source) != bound:
         return None
     # Accept only whole field lookups and previously compiled, literal
-    # text-entry answers. Never turn an unresolved pipe into an empty label.
+    # answer pipes. Never turn an unresolved pipe into an empty label.
     for match, slot in zip(pipes, slots):
         if match[1]:
             field = "scenario[" + repr(match[1]) + "]"
@@ -287,6 +287,14 @@ def bound_choice_passage(raw, bound, name, *, archived):
         masked = re.sub(runs, lambda m: "<strong>" + (m[1] or m[2]) + "</strong>", masked)
     if re.fullmatch(r"(?:\s*<p>(?:(?!</?p>).)*</p>)+\s*", masked, re.S):
         masked = re.sub(r"</p>\s*<p>", "<br><br>", masked.strip()[3:-4])
+    # Plain editor divs start new lines. Keep explicit breaks inside them.
+    if "<div>" in masked:
+        prefix, *lines = masked.split("<div>")
+        if "</div>" in prefix or any(
+            line.count("</div>") != 1 or not line.rstrip().endswith("</div>") for line in lines
+        ):
+            return None
+        masked = "<br>".join([prefix.rstrip(), *(line.rstrip()[:-6] for line in lines)])
     markdown, css = styled or (markdown_passage(masked), None)
     if not markdown:
         return None

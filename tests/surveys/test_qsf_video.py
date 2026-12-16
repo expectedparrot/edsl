@@ -184,3 +184,49 @@ def test_old_single_embed_only_becomes_an_archived_link():
     name, = record["edsl_names"]
     assert report.archived_questions.survey[name].question_text == URL
     assert not report.video_settings
+
+
+def choice_player():
+    data, _, follow = source()
+    text = (
+        '<embed class="qmedia" height="300" pluginspage="http://adobe.com/flashplayer/" '
+        'quality="best" src="https://www.youtube.com/v/' + VIDEO + '&amp;autoplay=1&amp;rel=0" '
+        'width="480" wmode="transparent"></embed>'
+    )
+    follow.update(QuestionType="MC", Selector="SAVR", Choices=[], ChoiceOrder=[],
+                  QuestionText=text, QuestionText_Unsafe=text,
+                  Validation={"Settings": {"ForceResponse": "OFF"}})
+    return data, follow
+
+
+def test_optional_choice_video_retains_only_id_and_flags():
+    data, _ = choice_player()
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    validate_humanize_schema(survey, report.humanize_schema)
+    assert survey["feedback"].question_type == "survey_message"
+    assert survey["feedback"].question_text == URL
+    assert report.video_settings["feedback"]["youtube_video"] == dict(
+        autoplay=True, rel=False, allow_fullscreen=False
+    )
+
+
+@pytest.mark.parametrize("problem", ["required", "mixed", "unsafe", "host", "attribute", "dynamic", "option"])
+def test_choice_video_rejects_other_content_and_response_settings(problem):
+    data, raw = choice_player()
+    if problem == "required":
+        raw["Validation"]["Settings"]["ForceResponse"] = "ON"
+    elif problem == "unsafe":
+        raw["QuestionText_Unsafe"] = "other content"
+    elif problem == "dynamic":
+        raw["DynamicChoices"] = {"Source": "QID1"}
+    elif problem == "option":
+        raw.update(Choices={"1": {"Display": "OK"}}, ChoiceOrder=["1"])
+    else:
+        old, new = {
+            "mixed": ("</embed>", "</embed> more"),
+            "host": ("www.youtube.com", "example.org"),
+            "attribute": ("<embed ", '<embed onload="x" '),
+        }[problem]
+        raw["QuestionText"] = raw["QuestionText_Unsafe"] = raw["QuestionText"].replace(old, new)
+    assert not import_qsf(data).video_settings

@@ -144,6 +144,28 @@ def responsive_frame(text):
     return match["frame"]
 
 
+def choice_video(raw):
+    """Translate a single legacy YouTube player in a zero-choice passage."""
+    from .questions import is_static_choice_message
+
+    text = raw.get("QuestionText")
+    if (not isinstance(text, str) or raw.get("QuestionType") != "MC"
+            or raw.get("Choices") not in ([], {}) or raw.get("ChoiceOrder") != []
+            or any(raw.get(k, text) != text for k in ("QuestionText_Unsafe", "QuestionText_Safe"))):
+        return None
+    match = re.fullmatch(
+        r'<embed class="qmedia" height="[1-9][0-9]*" pluginspage="https?://adobe\.com/flashplayer/" '
+        rf'quality="best" src="https://www\.youtube\.com/v/({_ID})[?&]autoplay=([01])&rel=([01])" '
+        r'width="[1-9][0-9]*" wmode="transparent"></embed>',
+        unescape(text.strip()),
+    )
+    if not match or not is_static_choice_message(dict(
+        raw, QuestionText="video", QuestionText_Unsafe="video", QuestionText_Safe="video"
+    )):
+        return None
+    return _BASE + match[1], dict(autoplay=match[2] == "1", rel=match[3] == "1", allow_fullscreen=False)
+
+
 def archived_embed(text):
     """Keep a legacy qmedia reference as an inert link only."""
     if not isinstance(text, str):
