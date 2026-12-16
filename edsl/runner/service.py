@@ -893,7 +893,8 @@ class JobService:
                         scale_directions[name] = direction
                         scale_direction_seeds[name] = seed
                         question_option_permutations[name] = present_scale(
-                            questions_by_name[name].question_options, direction, survey.options_to_pin.get(name, [])
+                            questions_by_name[name].question_options, direction, survey.options_to_pin.get(name, []),
+                            groups=getattr(questions_by_name[name], "option_groups", None),
                         )
                 if assignment_key not in shared_row_directions:
                     if consistent_scales and scale_directions:

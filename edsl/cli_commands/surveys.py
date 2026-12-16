@@ -1104,7 +1104,7 @@ def register(surveys_group: click.Group) -> None:
         "--question",
         "question_names",
         multiple=True,
-        help="Linear scale, fixed multiple choice or matrix columns. Repeat for multiple questions.",
+        help="Linear scale, fixed multiple choice, checkbox groups or matrix columns. Repeat for multiple questions.",
     )
     @click.option("--consistent", is_flag=True, help="Share one direction across the named questions.")
     @click.option(
@@ -1123,7 +1123,7 @@ def register(surveys_group: click.Group) -> None:
         clear_policy: bool,
         output_path: str | None,
     ):
-        """Present choices or matrix columns forward or in reverse, keeping their labels.
+        """Present choices, checkbox groups or matrix columns forward or in reverse.
 
         In Humanize each web response gets its own draw. In model jobs the draw
         is shared across models for each agent, scenario, and iteration.

@@ -92,7 +92,7 @@ from .sliders import (
     slider_row_pool, slider_settings, star_slider,
 )
 from .piping import (
-    SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, SelectedPictures, RankedChoices, choice_field_values,
+    SliderValues, NumericalEntry, budget_entries, ChoiceRecode, SelectedLabel, SelectedPictures, RankedChoices, choice_field_values,
     static_choice, write_in_sources, checkbox_sources, matrix_sources, rank_sources,
     table_entry_sources, recover_form_reference,
     copied_entry_pipe,
@@ -116,7 +116,7 @@ from .choices import (
     inactive_essay_orders,
     inactive_choice_order,
     matrix_column_order,
-    matrix_reversal, choice_reversal,
+    matrix_reversal, choice_reversal, checkbox_group_reversal,
     matrix_row_layout,
     shuffles_budget,
     simple_choice_draw,
@@ -11049,6 +11049,12 @@ class _Compiler:
                         (qid, "ChoiceTextEntryValue", cid): entry.question_name
                         for cid, entry in companions.items() if cid not in visibility
                     })
+                elif (
+                    raw.get("QuestionType") == "CS" and len(items) == 1
+                    and items[0].question_type == "budget" and not (page_test or show or prior_exit)
+                    and not self.scripted
+                ):
+                    fields = budget_entries(q, items[0], raw)
                 elif raw.get("QuestionType") == "CS" and all(
                     item.question_name in self.numeric_row_settings for item in items
                 ):
@@ -12094,6 +12100,7 @@ class _Compiler:
             row_pool = [choice.id for choice in q.choices]
         shuffle, sample_size = simple_choice_draw(q, raw)
         flip_options = choice_reversal(q, raw) if not carry else None
+        group_flip = checkbox_group_reversal(q, raw) if not (carry or subset or shuffle or sample_size) else None
         budget_shuffle = raw.get("QuestionType") == "CS" and shuffles_budget(raw)
         if carry or form_choices:
             shuffle = simple_order(raw.get("Randomization"), "All")
@@ -12135,7 +12142,7 @@ class _Compiler:
                 or row_sample is not None
                 or (raw.get("QuestionType") == "CS" and simple_order(raw.get(key), "None"))
                 or (sum_matrix and (fixed_matrix_order(q, raw) or shuffled_matrix_budget(q, raw)))
-                or flip_options or (not row_conditions and matrix_reversal(q, raw) is not None)
+                or flip_options or group_flip or (not row_conditions and matrix_reversal(q, raw) is not None)
                 or matrix_row_layout(q, raw) is not None
                 or (
                     (q.type == "side_by_side" or numeric_grid)
@@ -12860,6 +12867,12 @@ class _Compiler:
                 pictures = picture_form(self, q, raw)
                 if pictures:
                     q = pictures[0]
+                option_groups = None
+                if group_flip:
+                    choice_labels = {"choice_" + c.id: display(c.text) for c in q.choices}
+                    option_groups = {
+                        "choice_" + cid: group["label"] for group in group_flip for cid in group["choices"]
+                    }
                 items = convert_item(
                     q,
                     raw,
@@ -12870,6 +12883,7 @@ class _Compiler:
                     column_bank=column_bank,
                     stable_matrix_rows=stable_matrix_rows, row_conditions=row_conditions,
                     choice_labels=choice_labels, budget_inputs=budget_inputs, form_bounds=bounds,
+                    option_groups=option_groups,
                     option_content=option_content,
                     option_sample_size=sample_size,
                     archived=archived,
@@ -12901,6 +12915,15 @@ class _Compiler:
             else:
                 self.message_prompts[name] = nodes
                 self.message_css[name] = css
+        if group_flip:
+            if len(items) == 1 and getattr(items[0], "option_groups", None):
+                self.reversed_scales.append(items[0].question_name)
+                self.assignments.append(dict(
+                    kind="choice_group_reversal", source_id=q.id,
+                    target=items[0].question_name, groups=group_flip,
+                ))
+            else:
+                self.report(q.id, "Randomization", "choice group reversal requires a grouped checkbox")
         if flip_options:
             if len(items) == 1 and items[0].question_type in ("multiple_choice", "linear_scale"):
                 self.reversed_scales.append(items[0].question_name)

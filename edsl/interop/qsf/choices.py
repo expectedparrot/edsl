@@ -404,6 +404,77 @@ def matrix_column_order(q, raw):
     return scale["Type"]
 
 
+def checkbox_group_reversal(q, raw):
+    """Read a shared reversal of complete choice groups, keyed by source ID."""
+    from .questions import display
+
+    groups = raw.get("ChoiceGroups")
+    policy = _row_policy(raw.get("Randomization"))
+    if (
+        q.type != "multi_choice" or raw.get("QuestionType") != "MC"
+        or raw.get("Selector") != "MAVR" or not isinstance(groups, dict) or len(groups) < 2
+        or not isinstance(policy, dict) or policy.get("Type") != "Advanced"
+        or policy.get("ConsistentScaleReversal") not in (True, "true")
+        or policy.keys() - {"Type", "Advanced", "ConsistentScaleReversal", "TotalRandSubset"}
+        or policy.get("TotalRandSubset") not in (None, "")
+        or any(raw.get(k) for k in (
+            "ChoiceDisplayLogic", "DynamicChoices", "DynamicChoicesData", "CarryForwardChoices",
+            "DefaultChoices", "QuestionJS",
+        ))
+    ):
+        return None
+    layout = policy.get("Advanced")
+    if (
+        not isinstance(layout, dict) or layout.keys() - {
+            "FixedOrder", "ScaleReversal", "RandomizeAll", "RandomSubSet", "Undisplayed", "TotalRandSubset",
+        }
+        or any(layout.get(k) for k in ("RandomizeAll", "RandomSubSet", "Undisplayed"))
+        or layout.get("TotalRandSubset") not in (None, 0, "0", "")
+        or position_list(layout.get("FixedOrder")) != ["{~ScaleReversal~}"] * len(groups)
+    ):
+        return None
+    order = position_list(layout.get("ScaleReversal"))
+    original = position_list(raw.get("ChoiceGroupOrder"))
+    for ids in (order, original):
+        if (not isinstance(ids, list) or not all(isinstance(v, str) for v in ids)
+                or Counter(ids) != Counter(groups.keys())):
+            return None
+
+    # ChoiceOrder can be the old flat list from before grouping. Group order
+    # comes from the reversal pool and member order from each group itself.
+    result, ids, headings = [], [], set()
+    for gid in order:
+        group = groups[gid]
+        if (
+            not isinstance(group, dict) or set(group) != {"GroupLabel", "ChoiceGroupOrder", "Options"}
+            or group["Options"] != {"Selection": "MAWithinQuestion"}
+            or not isinstance(group["GroupLabel"], str)
+            or re.search(r"<(?!/?(?:strong|b|span)\b)|[{}]", group["GroupLabel"], re.I)
+        ):
+            return None
+        label = display(group["GroupLabel"])
+        members = position_list(group["ChoiceGroupOrder"])
+        if (not label or label in headings or not isinstance(members, list) or not members
+                or not all(re.fullmatch("[1-9][0-9]*", str(cid)) for cid in members)):
+            return None
+        headings.add(label)
+        keys = list(map(str, members))
+        ids.extend(keys)
+        result.append(dict(id=gid, label=label, choices=keys))
+    choices = raw.get("Choices")
+    if (
+        not isinstance(choices, dict) or Counter(ids) != Counter(choices.keys())
+        or Counter(ids) != Counter(c.id for c in q.choices)
+        or not isinstance(raw.get("ChoiceOrder"), list)
+        or Counter(ids) != Counter(map(str, raw["ChoiceOrder"]))
+        or any(not isinstance(c, dict) or set(c) != {"Display"} or not isinstance(c["Display"], str)
+               or not display(c["Display"]) or re.search(r"[{}]|<(?:img|iframe|video|audio|script)\b", c["Display"], re.I)
+               for c in choices.values())
+    ):
+        return None
+    return result
+
+
 def choice_reversal(q, raw):
     """One fixed list of labels, flipped as a unit with the other scales."""
     policy = _row_policy(raw.get("Randomization"))
@@ -827,6 +898,9 @@ def conditional_checkbox_slots(compiler, q, raw):
 
 def choice_slot_order(q, raw):
     """Arrange the source choices in their authored slots and retain the fixed IDs."""
+    if groups := checkbox_group_reversal(q, raw):
+        by_id = {c.id: c for c in q.choices}
+        return replace(q, choices=[by_id[cid] for group in groups for cid in group["choices"]]), None
     policy = raw.get("Randomization")
     if (
         raw.get("QuestionType") != "MC"

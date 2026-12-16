@@ -200,8 +200,18 @@ def draw_scale_directions(
 
 def present_scale(
     options: Sequence[T], direction: ScaleDirection, pins: Collection[Any] = (),
+    *, groups: Mapping[T, str] | None = None,
 ) -> list[T]:
-    """A scale's options in the order ``direction`` shows them."""
+    """Apply a saved direction, preserving the order within each heading."""
+    if groups:
+        from itertools import groupby
+
+        if pins:
+            raise ValueError("Grouped reversal cannot pin individual options.")
+        runs = [list(run) for _, run in groupby(options, groups.__getitem__)]
+        if direction == "reverse":
+            runs.reverse()
+        return [key for run in runs for key in run]
     if direction == "forward":
         return list(options)
     choices = iter(v for v in reversed(options) if v not in pins)

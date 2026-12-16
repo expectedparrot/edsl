@@ -3163,13 +3163,16 @@ class Survey(Base):
         non_scales = [
             name
             for name in names
-            if getattr(question_by_name[name], "question_type", None) not in ("linear_scale", "matrix", "multiple_choice")
+            if (
+                getattr(question_by_name[name], "question_type", None) not in ("linear_scale", "matrix", "multiple_choice")
+                and not (question_by_name[name].question_type == "checkbox" and question_by_name[name].option_groups)
+            )
             or getattr(question_by_name[name], "cell_labels", None) is not None
             or getattr(question_by_name[name], "option_sample_size", None) is not None
         ]
         if non_scales:
             raise SurveyError(
-                "Scale-direction randomization only supports QuestionLinearScale, unsampled QuestionMultipleChoice or QuestionMatrix without cell labels; "
+                "Scale-direction randomization only supports QuestionLinearScale, unsampled QuestionMultipleChoice, grouped QuestionCheckBox or QuestionMatrix without cell labels; "
                 f"unsupported question(s): {non_scales}."
             )
         conflicts = set(names).intersection(self.questions_to_randomize or [])
@@ -3186,11 +3189,14 @@ class Survey(Base):
                 )
 
             pins = self.options_to_pin.get(name, [])
+            groups = getattr(question_by_name[name], "option_groups", None)
+            if groups and (pins or len(set(groups.values())) < 2):
+                raise SurveyError("Group reversal needs two or more groups and no pinned options.")
             if any(options.count(p) != 1 for p in pins) or sum(o not in pins for o in options) < 2:
                 raise SurveyError("A reversible scale needs valid pins and two or more movable choices.")
 
     def randomize_scale_direction(self, *question_names, consistent: bool = False) -> "Survey":
-        """Flip fixed choices, linear scales or matrix answer columns.
+        """Flip fixed choices, checkbox groups, linear scales or matrix answer columns.
 
         One direction is assigned per agent/scenario/iteration and shared across
         model variants. Set consistent=True for one direction across all

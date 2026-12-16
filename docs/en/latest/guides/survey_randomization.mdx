@@ -52,6 +52,34 @@ The example reopens the saved survey and checks both orders, including
 a name containing template syntax. For a live follow-up on the same
 page, use a Humanize in-page condition instead.
 
+## Reverse groups of choices
+
+To show two categories in either order, give each checkbox option a
+heading. Keep members of the same group adjacent. Here the two train
+options stay in order even when the bus group appears first.
+
+```python
+from edsl import QuestionCheckBox, Survey
+
+travel = QuestionCheckBox(
+    question_name="travel",
+    question_text="Which services have you used?",
+    question_options=["Local", "Express", "Shuttle", "Night bus"],
+    option_groups={
+        "Local": "Train", "Express": "Train",
+        "Shuttle": "Bus", "Night bus": "Bus",
+    },
+    min_selections=1, max_selections=3,
+)
+survey = Survey([travel]).randomize_scale_direction("travel", consistent=True)
+```
+
+Selection limits apply across the question. Headings have no answer
+value. Use `option_labels` for longer descriptions keyed by stable option
+IDs. Pass several question names with `consistent=True` to give them
+one direction draw per respondent. Reopening the attempt preserves it.
+Individual pins and ordinary option shuffling would break these groups.
+
 ## Repeat a task for the option shown on a timed page
 
 Suppose a respondent sees one of three descriptions for a fraction of a

@@ -115,7 +115,10 @@ def options(question, marker, notes=None):
         values.append(other)
     labels = getattr(question, "option_labels", None) or {}
     rows = []
+    groups = getattr(question, "option_groups", None)
     for index, value in enumerate(values):
+        if groups and (index == 0 or groups[value] != groups[values[index - 1]]):
+            rows.append(f"**{text(groups[value])}**")
         row = f"{marker} {option_text(value, labels)}"
         if other is not None and value == other:
             row += " ______"

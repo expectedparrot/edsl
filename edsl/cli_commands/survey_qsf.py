@@ -229,6 +229,7 @@ def import_qsf_command(
     Check data.exclusive_matrix_options for columns that must be selected alone in a row.
     Check data.entered_form_rows for submitted text fields used as matrix rows
     and data.required_form_fields for fields required by local validation.
+    Check data.choice_group_reversals for shared direction and source group membership.
     Check data.displayed_choice_loops for loops driven by one saved option draw.
     Check data.cell_followups for tables filtered by submitted matrix cells.
     Match source IDs and column IDs before checking shuffled row order.
@@ -486,6 +487,9 @@ def import_qsf_command(
         "required_form_fields": [
             {"qid": row["qid"], "fields": row["required_form_fields"]}
             for row in report.questions if row.get("required_form_fields")
+        ],
+        "choice_group_reversals": [
+            p for p in report.assignments if p.get("kind") == "choice_group_reversal"
         ],
         "displayed_choice_loops": [
             {"block_id": p["block_id"], "flow_id": p["flow_id"],
@@ -1382,6 +1386,7 @@ def import_qsf_command(
         "form_choices": summary["form_choices"],
         "entered_form_rows": summary["entered_form_rows"],
         "required_form_fields": summary["required_form_fields"],
+        "choice_group_reversals": summary["choice_group_reversals"],
         "displayed_choice_loops": summary["displayed_choice_loops"],
         "cell_followups": summary["cell_followups"],
         "carried_matrix_rows": summary["carried_matrix_rows"],

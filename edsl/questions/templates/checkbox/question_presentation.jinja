@@ -1,5 +1,13 @@
 {{question_text}}
-{% if option_content is defined and option_content %}
+{% if option_groups is defined and option_groups %}
+    {% for option in question_options %}
+{% if loop.first or option_groups[option] != option_groups[question_options[loop.index0 - 1]] %}
+Group: {{ option_groups[option] }}
+{% endif %}
+{{ option }}{% if option_labels is defined and option_labels %}: {{ option_labels[option] }}{% endif %}
+    {% endfor %}
+Answer with option keys. Group headings are not selectable.
+{% elif option_content is defined and option_content %}
     {%- for option in question_options %}
 {{ option }}: {% for part in option_content[option] %}{% if part is string %}{{ part }}{% else %}{{ scenario[part["field"]] }}{% endif %}{% endfor %}
     {% endfor %}

@@ -759,14 +759,41 @@ def _blank_slider_text(value):
     ))
 
 
+def budget_summary_table(text):
+    """Preserve blank cells and the text after a rectangular allocation summary."""
+    table = re.fullmatch(r"(.*?)<table[^>]*>(.*?)</table>(.*)", text, re.I | re.S)
+    if not table or re.search(r"<table|rowspan|colspan|<th\b", table[2], re.I):
+        return None
+    body = re.sub(r"</?tbody>", "", table[2], flags=re.I)
+    parts = re.split(r"<tr>(.*?)</tr>", body, flags=re.I | re.S)
+    if len(parts) < 5 or any(t.strip() for t in parts[::2]):
+        return None
+    rows = []
+    for part in parts[1::2]:
+        pieces = re.split(r"<td(?:\s[^>]*)?>(.*?)</td>", part, flags=re.I | re.S)
+        cells = [display(t) for t in pieces[1::2]]
+        if (
+            len(cells) < 2 or any(t.strip() for t in pieces[::2])
+            or (rows and len(cells) != len(rows[0]))
+            or any(re.search(r"[|\n]", re.sub(r"{{.*?}}", "", c)) for c in cells)
+        ):
+            return None
+        rows.append(cells)
+    rows.insert(1, ["---"] * len(rows[0]))
+    grid = "\n".join("| " + " | ".join(row) + " |" for row in rows)
+    return "\n\n".join(filter(None, (display(table[1]), grid, display(table[3]))))
+
+
 def convert_item(
     q, raw, name, notes, *, option_sample_size=None, archived=False, message_css=None, message_prompts=None,
     stable_matrix_rows=False, choice_labels=None, row_conditions=None, option_content=None,
-    column_bank=None, budget_inputs=False, form_bounds=None,
+    column_bank=None, budget_inputs=False, form_bounds=None, option_groups=None,
 ):
     prompt = display(q.raw_text)
     opts = labels(q.choices)
     qtype = raw.get("QuestionType")
+    if qtype == "MC" and "| budget_amount(" in q.raw_text and "<table" in q.raw_text:
+        prompt = budget_summary_table(q.raw_text) or prompt
     validation = (
         q.validation.raw if q.validation and isinstance(q.validation.raw, dict) else {}
     )
@@ -1221,6 +1248,12 @@ def convert_item(
         kwargs = (
             {"option_sample_size": option_sample_size} if option_sample_size else {}
         )
+        if option_groups:
+            kwargs["option_groups"] = option_groups
+            # The active mode is ChoiceRange. Qualtrics can retain a
+            # separate draft predicate from the inactive custom mode.
+            if validation.get("Type") == "ChoiceRange":
+                validation = {k: v for k, v in validation.items() if k != "CustomValidation"}
         if choice_labels is not None:
             opts = list(choice_labels)
             kwargs["option_labels"] = choice_labels

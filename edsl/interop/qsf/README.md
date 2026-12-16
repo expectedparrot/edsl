@@ -421,6 +421,28 @@ skips, and diagnostics. Without `--report`, it uses `OUTPUT.qsf-report.json`.
 Existing files are not replaced. With `--strict`, any review finding returns
 exit code 5 and saves only the report. Review the report before running a draft.
 
+### Reverse whole checkbox groups
+
+When an advanced reversal lists group IDs, inspect
+`data.choice_group_reversals` in the CLI or saved report. The reversal
+pool defines forward group order. Each group supplies its own member
+IDs. The importer retains the heading as `option_groups`, captions as
+`option_labels` and stable answer keys in `question_options`. Consistent
+reversals share the same direction with other participating questions.
+Check both directions after saving and reopening. Incomplete groups,
+mixed fixed slots and group-specific selection limits require review.
+
+### Show amounts from a submitted allocation
+
+A later confirmation can read a fixed-total row through
+`ChoiceNumericEntryValue`. The importer resolves the original ID to a
+keyed amount or a position in a fixed answer vector. A product can
+combine submitted amounts and decimal constants, with exact division by
+powers of ten. For example, 25 percent of a 63 percent share of $200 is
+$31.50. Verify the summary table with a blank cell and with an explicit
+zero. Same-page reads, shuffled rows and ambiguous arithmetic remain
+unresolved.
+
 ### Repeat a task for the displayed choice
 
 A timed page can display one option and advance before anyone clicks it.

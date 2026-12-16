@@ -736,6 +736,7 @@ class QuestionCheckBox(OptionContentMixin, QuestionBase):
         exclusive_options: Optional[list[str]] = None,
         option_content: dict[str, list[str | dict]] | None = None,
         option_labels: dict[str, str] | None = None,
+        option_groups: dict[str, str] | None = None,
     ):
         """
         Initialize a new checkbox question.
@@ -750,6 +751,7 @@ class QuestionCheckBox(OptionContentMixin, QuestionBase):
             include_comment: Whether to allow comments with the answer.
             use_code: If True, use indices (0,1,2...) instead of option text values.
             option_labels: Text to display for each answer key when use_code is False.
+            option_groups: Map every option to its contiguous group heading.
             question_presentation: Optional custom presentation template.
             answering_instructions: Optional additional instructions.
             permissive: If True, ignore selection count constraints during validation.
@@ -801,6 +803,22 @@ class QuestionCheckBox(OptionContentMixin, QuestionBase):
                 question_options, option_labels,
                 incompatible=use_code or option_content is not None,
             )
+        if option_groups is not None:
+            from itertools import groupby
+
+            if (
+                not isinstance(question_options, list) or not isinstance(option_groups, dict)
+                or not all(isinstance(k, str) and k.strip() for k in question_options)
+                or set(option_groups) != set(question_options)
+                or not all(isinstance(v, str) and v.strip() for v in option_groups.values())
+                or any("{" in v or "}" in v for v in [*option_groups, *option_groups.values()])
+                or option_content is not None or use_code
+            ):
+                raise QuestionValueError("option_groups requires one literal heading per fixed answer key.")
+            runs = [heading for heading, _ in groupby(question_options, option_groups.__getitem__)]
+            if len(runs) != len(set(runs)):
+                raise QuestionValueError("Each option group must be contiguous.")
+            self._option_groups = dict(option_groups)
         if exclusive_options is not None and (
             not isinstance(exclusive_options, list)
             or not all(isinstance(label, str) for label in exclusive_options)
@@ -996,6 +1014,11 @@ class QuestionCheckBox(OptionContentMixin, QuestionBase):
         return f"{instruction}\n\n" + md.options(self, "☐")
 
     @property
+    def option_groups(self) -> dict[str, str] | None:
+        """Heading by answer key, independent of the direction drawn."""
+        return getattr(self, "_option_groups", None)
+
+    @property
     def option_labels(self) -> dict[str, str] | None:
         """Display text by stable answer key."""
         return getattr(self, "_option_labels", None)
@@ -1021,7 +1044,10 @@ class QuestionCheckBox(OptionContentMixin, QuestionBase):
         question_html_content = Template(
             """
         <p>{{ instructions }}</p>
-        {% for option in question_options %} 
+        {% for option in question_options %}
+        {% if option_groups and (loop.first or option_groups[option] != option_groups[question_options[loop.index0 - 1]]) %}
+        <strong>{{ option_groups[option] | e }}</strong>
+        {% endif %}
         <div>
         <input type="checkbox" id="{{ option | e }}" name="{{ question_name | e }}" value="{{ option | e }}">
         <label for="{{ option | e }}">{{ option_labels.get(option, option) | e }}</label>
@@ -1031,6 +1057,7 @@ class QuestionCheckBox(OptionContentMixin, QuestionBase):
         ).render(
             instructions=instructions,
             option_labels=self.option_labels or {},
+            option_groups=self.option_groups,
             question_name=self.question_name,
             question_options=self.question_options,
         )

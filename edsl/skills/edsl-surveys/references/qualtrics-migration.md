@@ -8,6 +8,18 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
+To reverse whole categories, construct a `QuestionCheckBox` with
+`option_groups` mapping each answer key to its heading. Keep groups
+contiguous. Set the selection limits once across the question. Apply
+`ep surveys set-scale-direction-randomization survey.ep --question products --consistent`
+and repeat `--question` for each linked list. Inspect
+`data.choice_group_reversals` after import. Reverse the heading sequence
+and verify that choices within each heading stay in source order.
+
+For a summary of a submitted budget, match the source choice IDs before
+calculating amounts. Test a zero, a fractional share and a missing
+answer. A blank row must never shift the following amounts up a row.
+
 When a task follows the single option a participant saw, save the
 allocator's source ID at page entry. Use the ID for both the label and
 the follow-up skip rules. For imports, inspect `data.displayed_choice_loops`.

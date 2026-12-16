@@ -212,6 +212,40 @@ class NumericalEntry:
 
 
 @dataclass(frozen=True)
+class BudgetEntry:
+    """A fixed-total row, addressed by answer key or original vector index."""
+
+    name: str
+    option: str
+    index: int
+
+    def expression(self):
+        return "(" + _answer_filter(self.name, "budget_amount", self.option, self.index) + ")"
+
+
+def budget_entries(q, item, raw):
+    from .questions import labels
+
+    ids = [c.id for c in q.choices]
+    options = item.question_options
+    if (
+        not isinstance(raw.get("ChoiceOrder"), list)
+        or raw.get("Randomization") or raw.get("ChoiceRandomization") or raw.get("AnswerRandomization")
+        or not isinstance(raw.get("Choices"), dict)
+        or ids != list(map(str, raw.get("ChoiceOrder") or []))
+        or set(ids) != set(raw["Choices"]) or len(ids) != len(set(ids))
+        or not isinstance(options, list) or len(options) != len(ids)
+        or (options != labels(q.choices) and options != ["choice_" + cid for cid in ids])
+        or any(not isinstance(k, str) or re.search(r"[<>{}]", k) for k in options)
+    ):
+        return {}
+    return {
+        (q.id, "ChoiceNumericEntryValue", cid): BudgetEntry(item.question_name, options[i], i)
+        for i, cid in enumerate(ids)
+    }
+
+
+@dataclass(frozen=True)
 class SliderValues:
     names: tuple[str, ...]
     decimals: int
@@ -569,6 +603,44 @@ _SUM_OPERAND = re.compile(r"q://([^/{}\s]+)/(ChoiceTextEntryValue|SelectedChoice
 _DECIMAL = r"[0-9]{1,12}(?:\.[0-9]{1,8})?"
 
 
+_BUDGET_OPERAND = r"q://QID[0-9]+/ChoiceNumericEntryValue/[0-9]+"
+
+
+def _budget_product(body, answers):
+    """Multiply submitted amounts and constants, dividing only by powers of ten."""
+    if len(body) > 512:
+        return None
+    # Keep slashes inside q:// locators separate from division operators.
+    tokens = re.split(rf"({_BUDGET_OPERAND}|{_DECIMAL}|[*/])", body)
+    if any(t.strip() for t in tokens[::2]):
+        return None
+    parts = tokens[1::2]
+    if not 3 <= len(parts) <= 11 or not all(op in ("*", "/") for op in parts[1::2]):
+        return None
+
+    def amount(term):
+        if not re.fullmatch(_BUDGET_OPERAND, term):
+            return None
+        source = answers.get(tuple(term.removeprefix("q://").split("/")))
+        return source.expression() if isinstance(source, BudgetEntry) else None
+
+    value = amount(parts[0])
+    if not value:
+        return None
+    for op, term in zip(parts[1::2], parts[2::2]):
+        if op == "/":
+            if not re.fullmatch("10{1,8}", term):
+                return None
+            # Exact decimal multiplication keeps fractional percentages.
+            factor = repr("0." + "0" * (len(term) - 2) + "1")
+        else:
+            factor = repr(term) if re.fullmatch(_DECIMAL, term) else amount(term)
+            if not factor:
+                return None
+        value = f"({value} | answer_scale({factor}))"
+    return "{{ " + value + " }}"
+
+
 def _scaled_answer(body, answers):
     """Parse a single submitted value times a constant, with optional units and baseline."""
     if len(body) > 512:
@@ -610,7 +682,7 @@ def pipe_answer_math(text, answers):
         if not match[1]:
             return match[0]
         if "*" in match[1]:
-            return _scaled_answer(match[1], answers) or match[0]
+            return _scaled_answer(match[1], answers) or _budget_product(match[1], answers) or match[0]
         terms = match[1].split("+")
         if len(terms) > 128:
             return match[0]
@@ -643,6 +715,8 @@ def pipe_text(text, answers, *, prompt=False, expanded=False, keyed_label=False)
         if name is None:
             return match[0]
         # An arbitrary write-in cannot safely become another option's key.
+        if isinstance(name, BudgetEntry):
+            return "{{ " + name.expression() + " }}" if prompt else match[0]
         if isinstance(name, TableEntry):
             if not (prompt or expanded):
                 return match[0]
