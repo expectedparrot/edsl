@@ -44,3 +44,7 @@ ep humanize responses UUID
 ```
 
 Generate a fresh upload UUID per file and preserve it for retries. Omit `--form` only when exactly one form exists. Review indexes start at zero and sheet numbers at one. Corrected JSON must contain all printed names, including nulls for skipped questions. Use `--discard --yes` only with authorization. Keep review images, answer files and QR codes private. Anyone with a packet code can resume its online portion until submission. Never photocopy a numbered packet. Give each person one set and ask them to save the link before returning their sheets.
+
+## Feedback cards
+
+Use `--page-size 4x6`, `5x7`, `half-letter` or `a5` for a single-sided card. Group matching short linear scales together. Each write-in has two lines by default. Set `--card-label "A note to the speaker"` and an optional `--card-note` via schema create. These set `survey.paper.card_label` and `card_note`. Include anonymity claims only when accurate. Use `--page-size` and `--phone-upload` on both `ep surveys export-pdf` and `ep humanize paper create` to override defaults. Phone-enabled cards and sheets say **Scan to submit**. Staff-only cards ask for their return. Only a registered form can accept uploads. Proof QR codes are placeholders. Print at actual size and scan one card per page.

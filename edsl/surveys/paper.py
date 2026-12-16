@@ -151,6 +151,11 @@ def render_paper(
             validate_humanize_schema(survey, schema)
         except HumanizeSchemaValidationError as exc:
             raise ValueError(str(exc)) from exc
+    settings = (schema.get("survey") or {}).get("paper") or {}
+    if not code:
+        phone_upload = settings.get("phone_upload", phone_upload)
+        if settings.get("transcribe_handwriting"):
+            transcription_notice = "Handwritten answers will be sent to OpenAI for transcription and checked by the organizer."
     online = paper_split(survey, schema)
     if online and len(online) == len(survey.questions):
         if code:
@@ -170,7 +175,12 @@ def render_paper(
         fillable,
         online,
     )
-    pdf, layout = _render(*args)
+    renderer = _render
+    if settings.get("page_size", "letter") not in ("letter", "a4"):
+        from .paper_card import render_card
+
+        renderer = render_card
+    pdf, layout = renderer(*args)
     count = layout["page_count"]
     if not code or (count == 1 and not packets):
         return pdf, layout
@@ -180,7 +190,7 @@ def render_paper(
             "Use at most 50 pages per packet and 500 printed pages per run."
         )
     tokens = [secrets.token_urlsafe(12) for _ in range(packets)]
-    return _render(*args, tokens, count)
+    return renderer(*args, tokens, count)
 
 
 def _render(
@@ -197,9 +207,6 @@ def _render(
 ):
     """Return PDF bytes and a JSON layout. Only Coopr supplies a live form code."""
     try:
-        from reportlab.graphics import renderPDF
-        from reportlab.graphics.barcode.qr import QrCodeWidget
-        from reportlab.graphics.shapes import Drawing
         from reportlab.lib.utils import simpleSplit
         from reportlab.pdfgen.canvas import Canvas
     except ImportError as exc:
@@ -274,39 +281,24 @@ def _render(
             "Fill the circles completely with a dark pen. Follow any skip instructions.",
             10,
         )
-        if code:
-            for value, (x, top) in zip(MARKERS, CENTERS):
-                pdf.setFillColor("#000000")
-                pdf.rect(x - 12, 780 - top, 24, 24, fill=1, stroke=0)
-                pdf.setFillColor("#ffffff")
-                for bit in range(16):
-                    if value & (1 << (15 - bit)):
-                        pdf.rect(
-                            x - 8 + 4 * (bit % 4),
-                            796 - top - 4 * (bit // 4),
-                            4,
-                            4,
-                            fill=1,
-                            stroke=0,
-                        )
+        if code or phone_upload or online:
+            draw_markers(pdf, CENTERS, 792, 24)
             value = f"{code}#{tokens[packet_index]}.{page}" if tokens else code
-            qr = QrCodeWidget(value)
-            _, _, w, h = qr.getBounds()
-            drawing = Drawing(84, 84, transform=[84 / w, 0, 0, 84 / h, 0, 0])
-            drawing.add(qr)
-            renderPDF.draw(drawing, pdf, 472, 686)
+            draw_qr(pdf, value, 472, 686, 84)
             label(
                 470,
                 114,
                 (
-                    "Continue online"
-                    if online
-                    else "Scan to upload" if phone_upload else "Form identifier"
+                    "Scan to submit"
+                    if phone_upload
+                    else "Continue online" if online else "Form identifier"
                 ),
                 9,
                 "Helvetica-Bold",
                 accent,
             )
+            if not code:
+                label(472, 126, "PREVIEW ONLY", 8, "Helvetica-Bold", accent)
         if online:
             action = (
                 "Upload your sheets, then continue online."
@@ -515,11 +507,43 @@ def _render(
             layout.update(fields=fields, page_count=page)
         if count and (page != count or fields != layout["fields"]):
             raise ValueError("The packet layout changed while printing.")
+    save_layout(pdf, layout, fillable, code)
+    return out.getvalue(), layout
+
+
+def draw_markers(pdf, centers, height, size):
+    for value, (x, y) in zip(MARKERS, centers):
+        pdf.saveState()
+        pdf.translate(x - size / 2, height - y - size / 2)
+        pdf.scale(size / 6, size / 6)
+        pdf.setFillColor("#000000")
+        pdf.rect(0, 0, 6, 6, stroke=0, fill=1)
+        pdf.setFillColor("#ffffff")
+        for bit in range(16):
+            if value & (1 << (15 - bit)):
+                pdf.rect(1 + bit % 4, 4 - bit // 4, 1, 1, stroke=0, fill=1)
+        pdf.restoreState()
+
+
+def draw_qr(pdf, value, x, y, size):
+    from reportlab.graphics import renderPDF
+    from reportlab.graphics.barcode.qr import QrCodeWidget
+    from reportlab.graphics.shapes import Drawing
+
+    qr = QrCodeWidget(value or "https://example.invalid/preview-only")
+    _, _, w, h = qr.getBounds()
+    drawing = Drawing(size, size, transform=[size / w, 0, 0, size / h, 0, 0])
+    drawing.add(qr)
+    renderPDF.draw(drawing, pdf, x, y)
+
+
+def save_layout(pdf, layout, fillable, code):
     # Include coordinates for the local test filler, never a key or response.
     manifest = dict(
-        fields=fields,
-        pages=page,
-        packets=len(tokens or []),
+        fields=layout["fields"],
+        pages=layout["page_count"],
+        packets=len(layout.get("packet_tokens", [])),
+        canvas_size=layout.get("canvas_size", [612, 792]),
         live=bool(code),
         fillable=fillable,
     )
@@ -530,4 +554,3 @@ def _render(
         ).decode()
     )
     pdf.save()
-    return out.getvalue(), layout

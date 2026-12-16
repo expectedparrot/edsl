@@ -20,6 +20,7 @@ from edsl.cli_shared import (
     private_output,
 )
 
+PAGE_SIZE = click.Choice(["letter", "a4", "4x6", "5x7", "half-letter", "a5"])
 FILE = click.Path(exists=True, dir_okay=False, path_type=Path)
 DEST = click.Path(dir_okay=False, path_type=Path)
 
@@ -57,13 +58,19 @@ def _different(destination, *sources):
 @click.command("export-pdf")
 @click.argument("survey", type=click.Path(exists=True))
 @click.option("--schema", type=FILE, help="Optional Humanize JSON or JSON.gz.")
+@click.option("--page-size", type=PAGE_SIZE)
+@click.option(
+    "--phone-upload/--no-phone-upload",
+    default=None,
+    help="Preview the upload notice with a non-working QR.",
+)
 @click.option("--title", default="Survey", show_default=True)
 @click.option(
     "--fillable", is_flag=True, help="Add interactive PDF fields for manual testing."
 )
 @click.option("-o", "--output", "destination", type=DEST, required=True)
 @_guard
-def export_pdf(survey, schema, title, fillable, destination):
+def export_pdf(survey, schema, title, fillable, destination, page_size, phone_upload):
     """Render a local proof without registering a live collection."""
     from edsl.surveys.paper import render_paper
 
@@ -76,7 +83,14 @@ def export_pdf(survey, schema, title, fillable, destination):
     _different(destination, survey, schema)
     study = _load_survey_object(survey, local=True)
     settings = _read_json_or_gzip(schema) if schema else {}
-    if schema:
+    if page_size or phone_upload is not None:
+        survey_settings = settings["survey"] = settings.get("survey") or {}
+        opts = survey_settings["paper"] = survey_settings.get("paper") or {}
+        if page_size:
+            opts["page_size"] = page_size
+        if phone_upload is not None:
+            opts["phone_upload"] = phone_upload
+    if settings:
         _validate_humanize_schema(study, settings, survey)
     pdf, layout = render_paper(
         study, title, humanize_schema=settings, fillable=fillable
@@ -147,6 +161,7 @@ paper.add_command(fill_pdf_command)
     type=click.IntRange(0, 100),
     help="Number of unique sets. 0 allows single-page photocopies on paper-only forms.",
 )
+@click.option("--page-size", type=PAGE_SIZE)
 @click.option("--phone-upload/--no-phone-upload", default=None)
 @click.option(
     "--transcribe-handwriting/--no-transcribe-handwriting",
@@ -155,7 +170,7 @@ paper.add_command(fill_pdf_command)
 )
 @click.option("-o", "--output", "destination", required=True, type=DEST)
 @_guard
-def create(uuid, packets, phone_upload, transcribe_handwriting, destination):
+def create(uuid, packets, phone_upload, transcribe_handwriting, destination, page_size):
     """Register a form using the deployed defaults and save the printable PDF."""
     with private_output(destination) as target, warnings.catch_warnings(record=True):
         details = _client().create_paper_form(
@@ -163,6 +178,7 @@ def create(uuid, packets, phone_upload, transcribe_handwriting, destination):
             str(target),
             phone_upload=phone_upload,
             packets=packets,
+            page_size=page_size,
             transcribe_handwriting=transcribe_handwriting,
         )
     details.pop("pdf")

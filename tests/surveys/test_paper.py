@@ -115,3 +115,92 @@ def test_coop_paper_methods(monkeypatch, tmp_path):
     response.json.return_value = [{"queued": False}]
     assert client.get_paper_batches("survey", "form") == [{"queued": False}]
     assert send.call_args.kwargs["uri"].endswith("/paper-forms/form/batches")
+
+
+@pytest.mark.parametrize(
+    "size,dimensions",
+    [
+        ("4x6", (288, 432)),
+        ("5x7", (360, 504)),
+        ("half-letter", (396, 612)),
+        ("a5", (419.53, 595.28)),
+    ],
+)
+def test_feedback_cards(size, dimensions):
+    import io
+
+    from edsl import QuestionLinearScale
+
+    pdf_reader = pytest.importorskip("PyPDF2").PdfReader
+    study = Survey(
+        [
+            QuestionLinearScale(
+                question_name=f"q{i}",
+                question_text=text,
+                question_options=[1, 2, 3, 4, 5],
+                option_labels={1: "Disagree", 5: "Agree"},
+            )
+            for i, text in enumerate(("Clear.", "Well argued.", "Relevant."))
+        ]
+        + [QuestionFreeText(question_name="notes", question_text="What could improve?")]
+    )
+    settings = {
+        "survey": {
+            "paper": {
+                "page_size": size,
+                "phone_upload": True,
+                "card_label": "Your feedback",
+                "card_note": "No name needed.",
+            }
+        }
+    }
+    pdf, layout = render_paper(
+        study, "Post-talk feedback", humanize_schema=settings, fillable=True
+    )
+    doc = pdf_reader(io.BytesIO(pdf))
+    box = doc.pages[0].mediabox
+    assert (float(box.width), float(box.height)) == pytest.approx(dimensions, abs=0.02)
+    text = doc.pages[0].extract_text()
+    assert (
+        "Scan to submit" in text
+        and "PREVIEW ONLY" in text
+        and "No name needed." in text
+    )
+    assert text.count("DISAGREE") == 1
+    assert set(doc.get_fields()) == set(study.question_names)
+    assert layout["fields"][0]["bubbles"][2][0] == layout["fields"][2]["bubbles"][2][0]
+    assert layout["qr_box"][1] > layout["fields"][-1]["box"][-1]
+    pdf, _ = render_paper(study, code="EP1:mock", humanize_schema=settings)
+    text = pdf_reader(io.BytesIO(pdf)).pages[0].extract_text()
+    assert "Return your card" in text and "Scan to submit" not in text
+    settings["questions"] = {"notes": {"paper": {"writing_lines": 20}}}
+    with pytest.raises(ValueError, match="exceeds this card"):
+        render_paper(study, humanize_schema=settings)
+
+
+def test_scan_notice_requires_phone_upload():
+    import io
+
+    reader = pytest.importorskip("PyPDF2").PdfReader
+    for size in ("letter", "a4", "4x6"):
+        settings = {"survey": {"paper": {"page_size": size}}}
+        for phone in (True, False):
+            pdf, _ = render_paper(
+                survey(), code="mock", phone_upload=phone, humanize_schema=settings
+            )
+            assert all(
+                ("Scan to submit" in page.extract_text()) == phone
+                for page in reader(io.BytesIO(pdf)).pages
+            )
+
+
+def test_direct_card_size_leaves_schema_unchanged(tmp_path):
+    import copy
+
+    schema = {"survey": {"paper": {"page_size": "letter", "phone_upload": True}}}
+    original = copy.deepcopy(schema)
+    dest = tmp_path / "card.pdf"
+    survey().to_pdf(dest, page_size="4x6", humanize_schema=schema)
+    assert schema == original
+    box = pytest.importorskip("PyPDF2").PdfReader(str(dest)).pages[0].mediabox
+    assert (box.width, box.height) == (288, 432)

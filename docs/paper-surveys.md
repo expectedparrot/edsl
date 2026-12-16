@@ -79,3 +79,18 @@ ep humanize paper create UUID --packets 30 --phone-upload -o forms.pdf
 ```
 
 A fillable proof is for testing in a PDF viewer. The filler makes a separate marked PDF from a JSON object or array of objects. It preserves registered QR codes, so use a separate test survey for scan tests.
+
+## Feedback cards
+
+Use `survey.to_pdf("card.pdf", page_size="4x6", humanize_schema=settings)` for a local card proof. The four portrait sizes are `4x6`, `5x7`, `half-letter` and `a5`. Letter and A4 use the longer survey layout. Select the size in Humanize under **Responses → Paper surveys** or set it from the CLI.
+
+```bash
+ep humanize schema create --survey talk.ep --paper --page-size 4x6 --phone-upload \
+  --card-label "A note to the speaker" --card-note "No name needed." -o settings.json
+ep surveys export-pdf talk.ep --schema settings.json --title "Post-talk feedback" -o proof.pdf
+ep humanize paper create UUID --page-size 4x6 --phone-upload -o cards.pdf
+```
+
+Deploy the settings on the Humanize survey before registering cards. Confirm the note is appropriate for your questions. Matching short linear scales with two to five points share a header. Short single-choice options can appear in a row. Free text defaults to two writing lines. Each card fits on one side. If it overflows, shorten the questions or use sheet mode.
+
+Every phone-enabled page says **Scan to submit**. The card footer includes photo instructions and the QR. A staff-only card asks for its return. A mixed survey without phone uploads directs respondents to the online section. Mock codes on proofs are labeled **PREVIEW ONLY**. Print registered forms at actual size, keeping the four corner marks intact. Scan one cut card per photo or PDF page.

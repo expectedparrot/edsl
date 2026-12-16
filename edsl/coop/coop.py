@@ -6194,6 +6194,7 @@ class Coop(CoopFunctionsMixin):
         *,
         phone_upload: Optional[bool] = None,
         packets: Optional[int] = None,
+        page_size: Optional[str] = None,
         transcribe_handwriting: Optional[bool] = None,
     ) -> dict:
         """Register a paper form and return its PDF, UUID and layout summary.
@@ -6211,6 +6212,7 @@ class Coop(CoopFunctionsMixin):
         options = dict(
             phone_upload=phone_upload,
             packets=packets,
+            page_size=page_size,
             transcribe_handwriting=transcribe_handwriting,
         )
         response = self._send_server_request(

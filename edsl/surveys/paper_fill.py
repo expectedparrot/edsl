@@ -7,7 +7,7 @@ from copy import copy
 from pathlib import Path
 
 
-def _mark(canvas, field, answer):
+def _mark(canvas, field, answer, height):
     from reportlab.lib.utils import simpleSplit
 
     if answer is None:
@@ -18,16 +18,18 @@ def _mark(canvas, field, answer):
         if not isinstance(answer, str):
             raise ValueError(f"{name} expects text.")
         left, top, right, bottom = field["box"]
-        lines = simpleSplit(answer, "Times-Italic", 13, right - left - 10)
-        if len(lines) > round((bottom - top) / 21):
+        step = field.get("line_height", 21)
+        font_size = 10 if height == 432 else 13
+        lines = simpleSplit(answer, "Times-Italic", font_size, right - left - 10)
+        if len(lines) > round((bottom - top) / step):
             raise ValueError(
                 f"Text exceeds the space for {name}. Use more writing lines."
             )
-        canvas.setFont("Times-Italic", 13)
+        canvas.setFont("Times-Italic", font_size)
         for n, line in enumerate(lines):
-            if canvas.stringWidth(line, "Times-Italic", 13) > right - left - 10:
+            if canvas.stringWidth(line, "Times-Italic", font_size) > right - left - 10:
                 raise ValueError(f"Text exceeds the width of {name}.")
-            canvas.drawString(left + 5, 792 - top - 13 - n * 21, line)
+            canvas.drawString(left + 5, height - top - font_size - n * step, line)
         return
     # Arrays also allow an intentional double mark on a single-choice item.
     choices = answer if isinstance(answer, list) else [answer]
@@ -42,7 +44,7 @@ def _mark(canvas, field, answer):
                 f"Unknown or ambiguous option {choice!r} for {name}. Expected {field['options']}."
             )
         x, y = field["bubbles"][matches[0]]
-        canvas.circle(x, 792 - y, 5.4, stroke=0, fill=1)
+        canvas.circle(x, height - y, 5.4, stroke=0, fill=1)
 
 
 def fill_pdf(source, answers, destination):
@@ -90,15 +92,20 @@ def fill_pdf(source, answers, destination):
             width, height = float(page.mediabox.width), float(page.mediabox.height)
             buf = io.BytesIO()
             overlay = Canvas(buf, pagesize=(width, height))
-            scale = min(width / 612, height / 792)
-            overlay.translate((width - 612 * scale) / 2, (height - 792 * scale) / 2)
+            w, h = manifest.get("canvas_size", [612, 792])
+            scale = min(width / w, height / h)
+            overlay.translate((width - w * scale) / 2, (height - h * scale) / 2)
             overlay.scale(scale, scale)
             overlay.setFont("Helvetica-Bold", 9)
             overlay.setFillColor("#8C361A")
-            overlay.drawString(324, 752, "TEST COPY")
+            if h == 432:
+                overlay.setFont("Helvetica-Bold", 6)
+                overlay.drawCentredString(w / 2, h - 13, "TEST COPY")
+            else:
+                overlay.drawString(324, 752, "TEST COPY")
             for field in fields:
                 if field["page"] == i + 1:
-                    _mark(overlay, field, row.get(field["name"]))
+                    _mark(overlay, field, row.get(field["name"]), h)
             overlay.save()
             layer = PdfReader(io.BytesIO(buf.getvalue())).pages[0]
             page.merge_page(layer)

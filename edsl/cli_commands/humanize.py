@@ -217,7 +217,7 @@ def _check_expected_pages(layout, page_count, page_specs):
 
 def register(humanize: click.Group) -> None:
     from .humanize_contacts import check_contacts
-    from .paper import paper
+    from .paper import PAGE_SIZE, paper
 
     humanize.add_command(paper)
 
@@ -915,7 +915,9 @@ def register(humanize: click.Group) -> None:
     @click.option("--paper/--no-paper", default=None, help="Allow or disable paper collection.")
     @click.option("--phone-upload/--no-phone-upload", default=None, help="Use a phone upload QR by default.")
     @click.option("--transcribe-handwriting/--no-transcribe-handwriting", default=None, help="Send detected write-ins to OpenAI for reviewed drafts.")
-    @click.option("--page-size", type=click.Choice(["letter", "a4"]), help="Printed page size.")
+    @click.option("--page-size", type=PAGE_SIZE, help="Printed sheet or card size.")
+    @click.option("--card-label", help="Small heading above the card title.")
+    @click.option("--card-note", help="Short note under the card instructions.")
     @click.option("--packets", type=click.IntRange(0, 100), help="Default number of unique paper packets.")
     @click.option("--paper-mode", multiple=True, metavar="QUESTION=MODE", help="Choose auto, paper or online for a question. Repeatable.")
     @click.option("--allow-online-first/--wait-for-paper", default=None, help="Allow independent online answers before a staff scan.")
@@ -925,6 +927,8 @@ def register(humanize: click.Group) -> None:
         phone_upload,
         transcribe_handwriting,
         page_size,
+        card_label,
+        card_note,
         packets,
         writing_lines,
         paper_mode,
@@ -1029,6 +1033,8 @@ def register(humanize: click.Group) -> None:
                 packets=packets,
                 transcribe_handwriting=transcribe_handwriting,
                 page_size=page_size,
+                card_label=card_label,
+                card_note=card_note,
             )
             for key, value in settings.items():
                 if value is not None:

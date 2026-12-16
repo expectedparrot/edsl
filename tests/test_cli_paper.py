@@ -175,3 +175,46 @@ def test_registered_commands(tmp_path, monkeypatch):
     client.list_paper_forms.return_value = [{}, {}]
     paper("upload", pdf, fail=True)
     assert client.upload_paper_scan.call_count == 1
+
+
+def test_card_cli(tmp_path):
+    src = tmp_path / "talk.json"
+    src.write_text(
+        json.dumps(
+            Survey(
+                [QuestionYesNo(question_name="clear", question_text="Was it clear?")]
+            ).to_dict()
+        )
+    )
+    conf = tmp_path / "paper.json"
+    run(
+        "humanize",
+        "schema",
+        "create",
+        "--survey",
+        src,
+        "--page-size",
+        "4x6",
+        "--card-label",
+        "Your opinion",
+        "--card-note",
+        "Thank you.",
+        "-o",
+        conf,
+    )
+    assert json.loads(conf.read_text())["survey"]["paper"]["page_size"] == "4x6"
+    dest = tmp_path / "card.pdf"
+    info = run(
+        "surveys",
+        "export-pdf",
+        src,
+        "--schema",
+        conf,
+        "--page-size",
+        "5x7",
+        "--phone-upload",
+        "-o",
+        dest,
+    )
+    assert info["page_size"] == "5x7" and not info["registered"]
+    assert "Scan to submit" in pypdf.PdfReader(str(dest)).pages[0].extract_text()

@@ -384,13 +384,18 @@ class SurveyAssistantSchema(HumanizeSchemaBase):
     question_overrides: Dict[str, AssistantQuestionOverride] = {}
 
 
+PaperPageSize = Literal["letter", "a4", "4x6", "5x7", "half-letter", "a5"]
+
+
 class PaperSurveySettings(HumanizeSchemaBase):
     """Defaults for future paper forms. Registration remains an explicit action."""
 
     enabled: bool = Field(default=True, strict=True)
     phone_upload: bool = Field(default=False, strict=True)
     transcribe_handwriting: bool = Field(default=False, strict=True)
-    page_size: Literal["letter", "a4"] = "letter"
+    page_size: PaperPageSize = "letter"
+    card_label: str = Field(default="Feedback", max_length=42)
+    card_note: str = Field(default="", max_length=50)
     modes: dict[str, Literal["auto", "paper", "online"]] = Field(default_factory=dict)
     allow_online_first: bool = Field(default=False, strict=True)
     packets: int = Field(default=0, ge=0, le=100, strict=True)

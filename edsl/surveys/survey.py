@@ -4959,6 +4959,7 @@ class Survey(Base):
         *,
         title: str = "Survey",
         humanize_schema: Optional[dict] = None,
+        page_size: Optional[str] = None,
         fillable: bool = False,
     ) -> FileStore:
         """Print a local proof with best-effort routing hints (requires edsl[paper]).
@@ -4969,6 +4970,13 @@ class Survey(Base):
 
         from .paper import pdf_file, render_paper
 
+        if page_size is not None:
+            humanize_schema = dict(humanize_schema or {})
+            settings = humanize_schema.get("survey") or {}
+            paper = settings.get("paper") or {}
+            humanize_schema["survey"] = {
+                **settings, "paper": {**paper, "page_size": page_size}
+            }
         data, layout = render_paper(
             self, title, humanize_schema=humanize_schema, fillable=fillable
         )
