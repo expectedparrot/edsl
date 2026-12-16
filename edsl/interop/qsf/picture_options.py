@@ -54,6 +54,14 @@ class _Label(HTMLParser):
             raise ValueError("Unsupported picture option markup")
 
 
+def bind_picture(key, file, fields, used):
+    if not (isinstance(file, FileStore) and file.base64_string and file.mime_type in (
+        "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"
+    )):
+        raise ValueError(f"Supply a raster FileStore for choice picture {key[0]!r}")
+    return bind_graphic(key, file, fields, used)
+
+
 def picture_options(compiler, raw, choices):
     """Stage the whole pool before committing any new scenario file fields."""
     fields = compiler.graphic_fields.copy()
@@ -61,11 +69,7 @@ def picture_options(compiler, raw, choices):
     definitions = choice_definitions(raw)
 
     def bind(key, file):
-        if not (isinstance(file, FileStore) and file.base64_string and file.mime_type in (
-            "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"
-        )):
-            raise ValueError(f"Supply a raster FileStore for choice picture {key[0]!r}")
-        return bind_graphic(key, file, fields, used)
+        return bind_picture(key, file, fields, used)
 
     content = {}
     styles = []

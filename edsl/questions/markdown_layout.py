@@ -185,6 +185,15 @@ def matrix(question, instruction, marker="○"):
                 marker + " " + " ".join(value.splitlines()).replace("|", r"\|")
                 for value in question.cell_labels[row]
             ]
+        if getattr(question, "cell_content", None):
+            response_cells = [
+                marker + " " + "".join(
+                    text(" ".join(part.splitlines())) if isinstance(part, str)
+                    else text(part.get("alt") or part["field"])
+                    for part in question.cell_content[row][choice]
+                )
+                for choice in choices
+            ]
         label = question.item_labels[row] if getattr(question, "item_labels", None) else row
         cells_for_row = [" ".join(text(label).splitlines())] + response_cells
         if with_text:

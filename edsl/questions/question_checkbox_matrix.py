@@ -18,6 +18,7 @@ from .descriptors import (
 from .exceptions import QuestionCreationValidationError
 from . import markdown_layout as md
 from .question_base import QuestionBase
+from .option_content import OptionContentMixin, _checked_option_content
 from .response_validator_abc import ResponseValidatorABC
 
 
@@ -133,7 +134,7 @@ def resolve_column_bank(data):
         data["max_selections"] = min(data["max_selections"], len(keys))
 
 
-class QuestionCheckboxMatrix(QuestionBase):
+class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
     """A checkbox grid with fixed row labels and multiple selections per row.
 
     Answers are dictionaries mapping each row label to a list of selected option
@@ -189,6 +190,8 @@ class QuestionCheckboxMatrix(QuestionBase):
         items_to_pin: Optional[List[str]] = None,
         exclusive_options: Optional[List[str]] = None,
         column_labels: Optional[Dict[str, str]] = None,
+        item_labels: Optional[Dict[str, str]] = None,
+        cell_content: Optional[dict] = None,
     ):
         self.question_name = question_name
         self.question_text = question_text
@@ -219,6 +222,23 @@ class QuestionCheckboxMatrix(QuestionBase):
             )
         self.question_items = question_items
         self.question_options = question_options
+        if item_labels is not None:
+            if (not isinstance(item_labels, dict) or item_labels.keys() != set(question_items)
+                    or not all(isinstance(label, str) for label in item_labels.values())):
+                raise QuestionCreationValidationError("Supply one string label per matrix row.")
+            self._item_labels = dict(item_labels)
+        if cell_content is not None:
+            if (not isinstance(cell_content, dict) or cell_content.keys() != set(question_items)
+                    or any(mark in row for row in question_items for mark in ("{{", "{%", "{#"))
+                    or not isinstance(question_options, list)
+                    or any(not isinstance(row, dict) or row.keys() != set(question_options)
+                           for row in cell_content.values())):
+                raise QuestionCreationValidationError("Supply every cell of a static checkbox matrix.")
+            self._cell_content = {
+                item: _checked_option_content(question_options, row)
+                for item, row in cell_content.items()
+            }
+
         if exclusive_options is not None and (
             not isinstance(exclusive_options, list)
             or not isinstance(bank, list)
@@ -259,6 +279,23 @@ class QuestionCheckboxMatrix(QuestionBase):
     def items_to_pin(self) -> List[str]:
         """Labels that stay at their authored positions."""
         return getattr(self, "_items_to_pin", [])
+
+    @property
+    def cell_content(self):
+        """Literal text and scenario pictures keyed by row, then column."""
+        return getattr(self, "_cell_content", None)
+
+    @property
+    def item_labels(self):
+        return getattr(self, "_item_labels", None)
+
+    def option_image_fields(self, options=None):
+        if self.cell_content:
+            for item in self.question_items:
+                for option in self.question_options if options is None else options:
+                    for part in self.cell_content[item][option]:
+                        if isinstance(part, dict):
+                            yield part["field"]
 
     @property
     def column_labels(self) -> Optional[Dict[str, str]]:
@@ -317,9 +354,9 @@ class QuestionCheckboxMatrix(QuestionBase):
               </tr></thead>
               <tbody>
                 {% for item in question_items %}
-                <tr><th>{{ item }}</th>
+                <tr><th>{{ item_labels.get(item, item) }}</th>
                   {% for option in question_options %}
-                  <td><input type="checkbox" name="{{ question_name }}_{{ item }}"
+                  <td>{% if cells %}{{ cells[item][option] }} {% endif %}<input type="checkbox" name="{{ question_name }}_{{ item }}"
                              value="{{ option }}"></td>
                   {% endfor %}
                 </tr>
@@ -329,6 +366,17 @@ class QuestionCheckboxMatrix(QuestionBase):
             """
         ).render(
             question_name=escape(self.question_name, quote=True),
+            item_labels={escape(k): escape(v) for k, v in (self.item_labels or {}).items()},
+            cells={
+                escape(item): {
+                    column: escape("".join(
+                        part if isinstance(part, str) else part.get("alt") or f"[{part['field']}]"
+                        for part in parts
+                    ))
+                    for column, parts in row.items()
+                }
+                for item, row in (self.cell_content or {}).items()
+            },
             question_items=[escape(item, quote=True) for item in self.question_items],
             question_options=[escape(str(option), quote=True) for option in self.question_options],
             option_labels={

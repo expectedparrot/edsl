@@ -1661,6 +1661,36 @@ record. The flag itself provides no identity verification. Review the
 `Authenticator` diagnostic and any remaining choice-label pipes before
 fielding.
 
+## Put a picture or text in each checkbox cell
+
+Suppose participants mark every matching symbol. Use stable keys for the
+answers so two copies of the same symbol can be selected independently.
+Each cell contains a list of text fragments or references to scenario files.
+
+```python
+from edsl import FileStore, QuestionCheckboxMatrix, Scenario, Survey
+
+symbol = {"field": "symbol", "alt": "Striped circle", "width": 32}
+marks = QuestionCheckboxMatrix(
+    question_name="marks",
+    question_text="Select every striped circle.",
+    question_items=["top", "bottom"],
+    question_options=["a", "b"],
+    column_labels={"a": "", "b": ""},
+    cell_content={
+        "top": {"a": [symbol], "b": ["12"]},
+        "bottom": {"a": ["23"], "b": [symbol]},
+    },
+)
+study = Survey([marks]).by(Scenario({"symbol": FileStore("circle.png")}))
+```
+
+Selecting both circles yields `{"top": ["a"], "bottom": ["b"]}`. Set
+`randomize_items=True` on the question to shuffle rows. To shuffle columns,
+use `Survey([marks], questions_to_randomize=["marks"])`. Use neutral row
+names when shuffling. For Qualtrics Profile imports, check
+`data.profile_checkboxes` for the keys and required files.
+
 ## Validate image regions and route on clicks
 
 `QuestionImageClick` stores an ordered list of coordinates. Supply a raster

@@ -70,7 +70,7 @@ from .timing import (
 from .static_messages import visible_message_html
 from .prompt_content import styled_prompt
 from .questions import (
-    archived_player, bound_choice_passage, choice_spacer, convert_item, display,
+    archived_player, bound_choice_passage, choice_spacer, convert_item, display, profile_checkboxes,
     has_numeric_validation, labels, make_name, source_number,
 )
 from .capabilities import QSFDiagnostic
@@ -11838,6 +11838,8 @@ class _Compiler:
                 self.names.update(field for field, _ in self.graphic_fields.values())
                 self.hot_spot_settings[name] = settings
                 items = [item]
+            elif q.type == "matrix_multi" and raw.get("Selector") == "Profile":
+                items = [profile_checkboxes(self, q, raw, name)]
             elif sum_matrix:
                 items, number_formats = constant_sum_matrix(q, raw, name)
             elif numeric_prompt:
@@ -11946,7 +11948,10 @@ class _Compiler:
         columns = raw.get("AnswerRandomization")
         if raw.get("QuestionType") == "Matrix" and columns and columns != {"TotalRandSubset": ""}:
             mode = matrix_column_order(q, raw)
-            if len(items) != 1 or items[0].question_type != "matrix":
+            if len(items) != 1 or not (
+                items[0].question_type == "matrix" or
+                (items[0].question_type == "checkbox_matrix" and items[0].cell_content)
+            ):
                 mode = None
             if mode == "All":
                 self.shuffled_questions.append(items[0].question_name)

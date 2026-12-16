@@ -308,8 +308,13 @@ def drag_drop_matrix_settings(raw):
 
 
 def matrix_column_order(q, raw):
-    """A static Likert scale can draw columns independently from its rows."""
+    """A static scale can draw columns independently from its rows."""
     scale = _row_policy(raw.get("AnswerRandomization"))
+    if (raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "Profile"
+            and raw.get("SubSelector") == "MultipleAnswer" and q.type == "matrix_multi"
+            and simple_order(scale, "All") and len(q.scale) >= 2):
+        # profile_checkboxes validates the nested bank before enabling either shuffle.
+        return "All"
     if (
         raw.get("QuestionType") != "Matrix" or raw.get("Selector") != "Likert"
         or raw.get("SubSelector") != "SingleAnswer" or q.type != "matrix_single"
@@ -425,7 +430,7 @@ def reversal_slots(q, raw):
 def matrix_row_layout(q, raw):
     """Return the visible row IDs in slot order and the IDs fixed in place."""
     if single_response_matrix(q, raw) or (
-        q.type == "matrix_multi" and raw.get("Selector") == "Likert"
+        q.type == "matrix_multi" and raw.get("Selector") in ("Likert", "Profile")
         and raw.get("SubSelector") == "MultipleAnswer"
     ):
         return static_row_layout(q, raw, allow_write_in=raw.get("Selector") == "Likert")

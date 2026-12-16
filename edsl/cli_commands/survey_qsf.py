@@ -167,6 +167,8 @@ def import_qsf_command(
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For branches based on relative group order, check data.block_precedence.
     For assignments at the end of shuffled pages, check data.shuffled_page_writes.
+    For checkbox grids with cell labels, data.profile_checkboxes and
+    data.archived_profile_checkboxes list rows, columns and file fields.
     For grids built from submitted fields, data.matrix_column_keys lists the possible keys.
     Check data.exclusive_matrix_options for columns that must be selected alone in a row.
     Check data.entered_form_rows for submitted text fields used as matrix rows
@@ -761,6 +763,13 @@ def import_qsf_command(
     for key, bank in (("picture_tables", report), ("archived_picture_tables", report.archived_questions)):
         if bank is None:
             continue
+        summary[key.replace("picture_tables", "profile_checkboxes")] = {
+            q.question_name: {
+                "rows": q.question_items, "columns": q.question_options,
+                "image_fields": sorted(set(q.option_image_fields())),
+            } for q in bank.survey.questions
+            if q.question_type == "checkbox_matrix" and q.cell_content
+        }
         conditional = {
             name: list(bank.survey[name].item_labels) for name in bank.side_by_side
             if bank.survey[name].question_type == "side_by_side"
@@ -1117,6 +1126,7 @@ def import_qsf_command(
         "slider_alternatives": report.slider_alternatives,
         "response_quality_fields": report.response_quality_fields,
         "response_quality_options": summary["response_quality_options"],
+        "profile_checkboxes": summary["profile_checkboxes"],
         "matrix_column_keys": summary["matrix_column_keys"],
         "exclusive_matrix_options": summary["exclusive_matrix_options"],
         "entered_form_rows": summary["entered_form_rows"],

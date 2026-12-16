@@ -562,6 +562,84 @@ def bounded_budget_prompt(raw, validation, total, prompt, *, row_inputs=False):
     return prompt
 
 
+def profile_checkboxes(compiler, q, raw, name):
+    """Preserve the two source axes even when many cells share one picture."""
+    from .picture_options import _Label, bind_picture
+
+    rows = [r.id for r in q.choices]
+    columns = [c.id for c in q.scale]
+    answers = raw.get("Answers")
+    choices = raw.get("Choices")
+    validation = q.validation.raw if q.validation else {}
+    policy = raw.get("Randomization") or {}
+    if (raw.get("SubSelector") != "MultipleAnswer"
+            or not rows or not columns or any(not re.fullmatch(r"[0-9]+", k) for k in rows + columns)
+            or not isinstance(answers, dict) or answers.keys() != set(rows)
+            or not isinstance(choices, dict) or choices.keys() != set(rows)
+            or [str(k) for k in raw["ChoiceOrder"]] != rows
+            or [str(k) for k in raw["AnswerOrder"]] != columns
+            or str(raw.get("AnswerColumns", len(columns))) != str(len(columns))
+            or len(set(rows)) != len(rows) or len(set(columns)) != len(columns)):
+        raise ValueError("Expected a rectangular multiple-answer Profile matrix")
+    if (not isinstance(validation, dict)
+            or validation.keys() - {"ForceResponse", "ForceResponseType", "Type"}
+            or validation.get("Type") not in (None, "None")
+            or validation.get("ForceResponse") not in (None, "OFF", "ON")
+            or validation.get("ForceResponseType") not in (None, "ON")
+            or any(raw.get(k) for k in ("DefaultChoices", "DynamicChoices", "DynamicChoicesData",
+                   "DynamicAnswers", "DynamicAnswersData", "ChoiceDisplayLogic", "AnswerDisplayLogic"))
+            or (raw.get("AnswerRandomization") and raw["AnswerRandomization"] != {"TotalRandSubset": ""}
+                and not simple_order(raw["AnswerRandomization"], "All"))
+            or (policy not in ({}, {"TotalRandSubset": ""}) and (
+                not any(simple_order(policy, k) for k in ("All", "None")) or matrix_row_layout(q, raw) is None
+            ))):
+        raise ValueError("Unsupported Profile validation, defaults or order")
+
+    fields = compiler.graphic_fields.copy()
+    used = compiler.scenario_field_names | compiler.names
+
+    def bind(key, file):
+        return bind_picture(key, file, fields, used)
+
+    content = {}
+    headings = {}
+    for key in rows:
+        choice = choices[key]
+        cells = answers[key]
+        if (not isinstance(choice, dict) or choice.keys() != {"Display"}
+                or not isinstance(choice["Display"], str)
+                or re.search(r"<|\$\{|\{[{%#]", choice["Display"])
+                or not isinstance(cells, dict) or cells.keys() != set(columns)):
+            raise ValueError("Expected static Profile rows with every column present")
+        row = "row_" + key
+        headings[row] = display(choice["Display"])
+        content[row] = {}
+        for column in columns:
+            cell = cells[column]
+            if (not isinstance(cell, dict) or cell.keys() != {"Display"}
+                    or not isinstance(cell["Display"], str)):
+                raise ValueError("Expected a static Profile cell")
+            label = _Label(bind, compiler.graphics)
+            label.feed(cell["Display"].strip())
+            label.close()
+            if label.styles or not any(isinstance(p, dict) or p.strip() for p in label.parts):
+                raise ValueError("Expected literal text or a picture in each Profile cell")
+            content[row]["column_" + column] = label.parts
+    items, shuffle, pins = ordered_matrix_items(q, raw, list(headings))
+    options = ["column_" + key for key in columns]
+    item = QuestionCheckboxMatrix(
+        question_name=name, question_text=display(q.raw_text) or "\u00a0",
+        question_items=items, question_options=options, item_labels=headings,
+        column_labels=dict.fromkeys(options, ""), cell_content=content,
+        min_selections=int(validation.get("ForceResponse") == "ON"),
+        randomize_items=shuffle, items_to_pin=pins,
+    )
+    compiler.graphic_fields.update(fields)
+    compiler.scenario_field_names.update(used)
+    compiler.names.update(field for field, _ in fields.values())
+    return item
+
+
 def profile_cells(q, raw, row_names):
     """Profile matrices store a separate option label under each row ID."""
     answers = raw.get("Answers")

@@ -2,8 +2,9 @@
 
 Rows:
 {% for item in question_items %}
-- {{ item }}
-{% endfor %}
+- {{ item }}{% if item_labels %}: {{ item_labels[item] }}{% endif %}
+{% if cell_content %}{% for option in question_options %}  {{ option }}: {% for part in cell_content[item][option] %}{% if part is string %}{{ part }}{% else %}{{ scenario[part["field"]] }}{% endif %}{% endfor %}
+{% endfor %}{% endif %}{% endfor %}
 
 Options (select all that apply):
 {% for option in question_options %}

@@ -2,6 +2,15 @@
 
 The importer follows block references in the survey flow, retains original choice IDs and recodes in the normalized source, and records a question mapping per visit to a block. Inspect the import report before executing a draft. A survey with unresolved flow, media or input validation can still contain useful individual questions. The migration checklist tracks the outstanding cases. [EDSL #2842](https://github.com/expectedparrot/edsl/issues/2842)
 
+## Multiple-answer Profile matrices
+
+Each nested answer belongs to a row and column. Static text and supplied
+raster images become `QuestionCheckboxMatrix.cell_content`. Source IDs
+become `row_<id>` and `column_<id>` even when labels are blank or repeated.
+The importer checks every cell before attaching the scenario files. Full
+row and column shuffles use independent EDSL ordering settings. Review
+ragged banks, missing pictures, custom validation and partial draws.
+
 ## Shuffled quiz retries
 
 For a shuffled quiz with retries, use a full shuffle of the same blocks on

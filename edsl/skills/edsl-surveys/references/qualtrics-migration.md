@@ -1578,6 +1578,23 @@ For automatic quota exits, check `EndCurrentSurvey` even when Survey Flow has no
 - For quota reassignment, compare the original reservation with the final field used for routing and completion. In `data.completion_quotas`, check `nonmatching_endings` for stops before a match is possible and `record_only` for a counter that no branch reads. Run `ep skills show edsl-shared-state --reference references/quota-fallback.md` for a rehearsal.
 - For a completion quota, opt into `allocation_scope` and inspect `report.quotas`. Verify the branch checks and the final recording step, including which early exits are excluded. Reuse the saved survey and storage with stable respondent IDs. The count starts at zero. Concurrent participants can pass the last check together. Use an atomic admission quota when a hard cap at entry is required.
 
+## Checkbox grids with pictures or text in individual cells
+
+For a Profile matrix, compare `data.profile_checkboxes` and
+`data.archived_profile_checkboxes` to the QSF row and column IDs. Supply
+each original raster once with `--graphic ID FILE`. Keep its ScenarioList
+with the corresponding survey. Check a repeated picture in two locations,
+clear one and reopen the page. The other selection should remain on the
+same source row and column even if both axes shuffle.
+
+From a brief, build a `QuestionCheckboxMatrix` with unique row and column
+keys. In `cell_content[row][column]` put a list of literal strings and
+picture references such as `{"field": "symbol", "width": 18, "height": 55}`.
+Use blank `column_labels` for an unheaded grid and attach a scenario with
+the symbol FileStore. Use `randomize_items=True` for rows and
+`Survey(..., questions_to_randomize=["marks"])` for columns. Check custom
+practice rules separately before treating a draft as complete.
+
 ## Pick, Group, & Rank with library pictures
 
 Supply the original files with repeated `--graphic IM_id@version path`
