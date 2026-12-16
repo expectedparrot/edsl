@@ -101,6 +101,24 @@ choice questions, inspect `data.input_templates` and call
 `edsl.interop.qsf` with the supplied IDs and labels. Review required status
 and the restored prompt separately before adding it to a new survey.
 
+### Grade a counterbalanced quiz
+
+When a brief calls for balanced presentation of several quiz orders,
+build one ordered block list per arm, with unique answer names for each
+copy. Use a shared-state balanced allocator to choose an order once.
+Gate each arm on its assignment. A `QuestionCompute` after the arms
+should select the sum for the allocated order, even when a replay
+contains answers from other orders. Use stable keys for picture options.
+For optional training, put the second assignment and score inside the
+training gate. Control respondents must leave its counts unchanged.
+
+For a QSF, inspect `data.rotation_scores`. Match the allocation answer
+to the corresponding `rotation_inputs` map and calculate the expected
+integer total from the source grading rows. Compare `score_question`
+with the displayed total and any stated payment. Recheck after resuming.
+A repeated score pipe can create a text field such as `33` from a score
+of 3. Confirm the author's intent before using that field.
+
 ### Read successive values of one field
 
 Inspect `data.sequential_writes` after `ep surveys import-qsf`. Group by

@@ -56,7 +56,7 @@ def _terms(raw, mapped, grades, *, domains=None):
         keys = {c.id: "choice_" + c.id for c in question.choices}
         # Piped radio captions can coincide. A keyed question submits the
         # stable choice ID even if the respondent sees identical captions.
-        if set(item.data.get("option_labels") or {}) == set(keys.values()):
+        if set(item.data.get("option_labels") or item.data.get("option_content") or {}) == set(keys.values()):
             options = keys
         else:
             options = _label_map(question.choices)
@@ -191,7 +191,7 @@ def _category_terms(category, sources, earlier, placements, referenced, *, domai
                 grades.append((cell, scores[category]))
         if not grades:
             continue
-        if placements[qid] != 1 or qid not in earlier:
+        if qid not in earlier or placements[qid] != 1:
             return None
         contributions = _terms(raw, earlier[qid], grades, domains=domains)
         if not contributions:
@@ -227,6 +227,127 @@ def integer_score_condition(logic, score_fields, *, negate=False):
         return op, tuple(sorted(terms))
 
     return boolean_expression(logic, cutoff, combine)
+
+
+def rotation_scores(compiler, root):
+    """Find an immediate score read after choosing one complete block order."""
+    from .randomization import distinct_draw_visits, uses_source_order
+    from .treatment import numeric_field_values
+
+    found = {}
+    if not compiler.literal_writes or not compiler.allocation_scope or root.type != "root":
+        return found
+
+    def balanced(node):
+        return (
+            node.type == "randomizer" and node.randomizer and node.randomizer.evenly
+            and node.randomizer.present == 1 and len(node.children) > 1
+            and compiler.plain_draw(node) and distinct_draw_visits(node)
+        )
+
+    containers = [root]
+    for parent in root.children:
+        if balanced(parent):
+            containers.extend(c for c in parent.children if c.type == "group")
+    for container in containers:
+        for draw, write in zip(container.children, container.children[1:]):
+            if (
+                write.type != "embedded_data" or not balanced(draw)
+                or not isinstance(write.raw.get("EmbeddedData"), list)
+                or len(write.raw["EmbeddedData"]) != 1
+                or not (values := numeric_field_values(write, compiler.writers))
+                or not compiler.supports_positioned_literal(write)
+            ):
+                continue
+            key, value = next(iter(values.items()))
+            match = _SCORE.match(value)
+            if not match or value not in (match[0], match[0] * 2):
+                continue
+            token = match[0]
+            if compiler.writer_spellings[key.casefold()] != 1 or write.raw.get("BranchLogic"):
+                continue
+            orders = []
+            for arm in draw.children:
+                if arm.type != "group" or not arm.children or any(
+                    step.type not in ("block", "standard") or step.block_id not in compiler.blocks
+                    for step in arm.children
+                ):
+                    break
+                orders.append([step.block_id for step in arm.children])
+            if len(orders) != len(draw.children):
+                continue
+            blocks = set(orders[0])
+            if not all(len(ids) == len(blocks) and set(ids) == blocks for ids in orders):
+                continue
+            if any(
+                compiler.block_placements[b] != len(orders) or not uses_source_order(compiler.blocks[b])
+                for b in blocks
+            ):
+                continue
+            found[id(write)] = draw, key, token, value != token
+    return found
+
+
+def rotation_prompt(text, bindings):
+    """Resolve a saved score and direct integer multiples in visible text."""
+    if not bindings or "gr://" not in text or re.search(r"<[^>]*\$e?\{", text):
+        return text
+    for token, name in bindings.items():
+        product = re.compile(r"\$e\{\s*" + re.escape(token[2:-1]) + r"\s*\*\s*([1-9][0-9]{0,8})\s*\}")
+        text = product.sub(lambda m: "{{ (" + name + ".answer | int) * " + m[1] + " }}", text)
+    if "$e{" in text:
+        return text
+    for token, name in bindings.items():
+        text = text.replace(token, "{{ " + name + ".answer }}")
+    return text
+
+
+def rotation_expression(compiler, draw, token):
+    """Select the grade from the allocated copy, even on a replay with stale answers."""
+    if not compiler.assignments:
+        return None
+    plan = compiler.assignments[-1]
+    if plan.get("kind") != "balanced_allocation" or plan.get("flow_id") != draw.id:
+        return None
+    allocator = plan["question"]
+    visits = {fid: (rows, errors) for _, fid, _, rows, errors, _ in compiler.occurrences}
+    category = _SCORE.fullmatch(token)[1]
+    inputs, terms = {}, []
+    for index, arm in enumerate(draw.children):
+        rows = {}
+        for step in arm.children:
+            if step.id not in visits:
+                return None
+            answers, errors = visits[step.id]
+            for qid, pair in answers.items():
+                raw = compiler.raw[qid]
+                cells = raw.get("GradingData") or []
+                if not isinstance(cells, list):
+                    return None
+                if not any(
+                    isinstance(cell, dict) and isinstance(cell.get("Grades"), dict)
+                    and category in cell["Grades"] for cell in cells
+                ):
+                    continue
+                if (
+                    qid in errors or qid in rows or compiler.question_placements[qid] != len(draw.children)
+                    or raw.get("DisplayLogic") or raw.get("InPageDisplayLogic")
+                    or len(pair[1]) != 1 or pair[1][0].question_type != "multiple_choice"
+                ):
+                    return None
+                rows[qid] = pair
+        # Check all graded questions reached to this point. An earlier,
+        # unrelated contribution to this category must prevent partial scoring.
+        expression = score_expression(
+            token, compiler.raw, rows, {qid: 1 for qid in rows}, compiler.referenced
+        )
+        if not expression:
+            return None
+        inputs[str(index)] = {qid: items[0].question_name for qid, (_, items) in rows.items()}
+        terms.append(f"({expression[2:-2]}) if {allocator} is defined and {allocator}.answer == '{index}' else 0")
+    return "{{ [" + ", ".join(terms) + "] | sum }}", dict(
+        rotation_flow_id=draw.id, allocation_question=allocator, rotation_inputs=inputs,
+    )
 
 
 def shuffled_quizzes(compiler, children):

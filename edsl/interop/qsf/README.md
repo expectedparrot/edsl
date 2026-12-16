@@ -100,6 +100,29 @@ The importer checks every cell before attaching the scenario files. Full
 row and column shuffles use independent EDSL ordering settings. Review
 ragged banks, missing pictures, custom validation and partial draws.
 
+## Counterbalanced quizzes with scores
+
+A balanced pick-one draw can offer several orders of the same fixed
+blocks. Put a direct category score write immediately after the draw.
+The importer records `rotation_scores` in the CLI output and report.
+Use `allocation_question` to select the map of original IDs to answer
+names in `rotation_inputs`. Only answers from that order can contribute
+to `score_question`. Picture choices use their stable choice IDs.
+
+When a training arm contains its own draw, the outer assignment gates
+both that draw and its score. A control respondent receives neither.
+Verify every order, a blank answer and a replay with stale answers for
+another order. Direct score displays and multiplication by a positive
+integer can use the saved total until another graded question changes
+the category. Two adjacent copies of a score token in a string field
+produce concatenated text, so 3 points yield `33` in that field. The
+category score stays numeric. Confirm such repetitions before launch.
+
+For ordinary display logic, submitting the controller and answering its
+follow-up are separate visits. If further unconditional prompts precede
+a final page timer, the timer belongs to those prompts. Confirm the
+same timer binding when the follow-up is skipped.
+
 ## Shuffled quiz retries
 
 For a shuffled quiz with retries, use a full shuffle of the same blocks on

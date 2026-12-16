@@ -339,6 +339,8 @@ def import_qsf_command(
     flag, declaration_placement and recipient columns for each lookup.
     For data.panel_sections, supply a trusted Boolean verified_field.
     False skips protected pages. Missing outcomes stop the interview.
+    Inspect data.rotation_scores for the allocation question and the answer
+    keys used to grade each complete order of a counterbalanced quiz.
     Check data.score_visits for quiz attempts and their source questions.
     A shuffled retry lists condition_question and the previous_score to keep if skipped.
     Inspect data.choice_keys for source choice IDs mapped to stable answer keys.
@@ -586,6 +588,9 @@ def import_qsf_command(
         "score_fields": [
             {"flow_id": a["flow_id"], "fields": a["fields"]}
             for a in report.assignments if a.get("kind") == "score_field_write"
+        ],
+        "rotation_scores": [
+            a for a in report.assignments if a.get("kind") == "score_field_write" and "rotation_inputs" in a
         ],
         "score_visits": [
             a for a in report.assignments if a.get("kind") == "score_field_write" and "visit_flow_id" in a
@@ -1320,6 +1325,7 @@ def import_qsf_command(
         "quotas": report.quotas,
         "choice_layouts": report.choice_layouts,
         "repeated_choice_ids": report.repeated_choice_ids,
+        "rotation_scores": summary["rotation_scores"],
         "sequential_writes": summary["sequential_writes"],
         "renumbered_radios": summary["renumbered_radios"],
         "empty_branches": summary["empty_branches"],

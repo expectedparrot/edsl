@@ -150,6 +150,7 @@ from .conditional_math import (
     compile_calculations, formula, grouped_row_count, integer_totals, score_percentages,
 )
 from .scoring import arithmetic_field, integer_score_condition, score_expression, score_prompt, scored_visits, shuffled_quizzes, visit_scores
+from .scoring import rotation_expression, rotation_prompt, rotation_scores
 from .side_by_side import side_by_side_question, table_visibility
 from .skips import (
     after_jump_guards,
@@ -1427,6 +1428,7 @@ class _Compiler:
         self.score_predecessors = scored_visits(self.execution_flow)
         self.quiz_attempts = {}
         self.quiz_scores = {}
+        self.rotation_bindings = {}
         # A supported whole-survey panel has a fixed body after its gate.
         # Keep the original nesting for unresolved providers.
         order_root = execution if self.literal_writes and (self.panel_inputs or self.panel_sections) else parsed.flow
@@ -1442,6 +1444,7 @@ class _Compiler:
         self.retry_chains = {}
         self.branch_samples = {}
         self.has_repeats = any(n > 1 for n in self.question_placements.values())
+        self.rotation_scores = rotation_scores(self, self.execution_flow) if self.has_repeats else {}
         self.prior_choice_pages = {}
         self.active_answer_branch = None
         self.branch_answers = {}
@@ -4954,6 +4957,8 @@ class _Compiler:
             and self.full_draw_with_conditional_arms(node, [])
         ):
             return [node]
+        if inside_group and id(node) in self.rotation_scores:
+            return [node]
         decision = inside_group and node.type == "branch"
         if node.type != "group" and not decision:
             return block_arm_steps(
@@ -4981,12 +4986,16 @@ class _Compiler:
         self, arm, steps, guard, exposure_skip, plans=None, *, exit_fields=None, position_tests=()
     ):
         """Keep answers local to an ordered alternative or a shuffled group."""
+        prior_scores = self.rotation_bindings.copy()
         outer, answers = self.active_answer_branch, self.branch_answers
         self.active_answer_branch, self.branch_answers = replace(arm, children=steps), {}
         try:
             for step in steps:
                 if plans and step.id in plans and step is plans[step.id][0]:
                     self.emit_treatment_draw(step, guard, plans)
+                elif id(step) in self.rotation_scores:
+                    if not self.bind_rotation_score(step, guard):
+                        self.report(step.id, "EmbeddedData", "Unable to establish the selected score inputs")
                 elif exit_fields and id(step) in exit_fields:
                     condition = next((expr for branch, expr in position_tests if branch is step), None)
                     self.visit_branch(step, guard, False, condition, exit_fields=exit_fields[id(step)])
@@ -5000,6 +5009,11 @@ class _Compiler:
                                 assignment["arm_flow_id"] = arm.id
         finally:
             self.active_answer_branch, self.branch_answers = outer, answers
+            if any(id(step) in self.rotation_scores for step in steps):
+                self.rotation_bindings = {
+                    token: name for token, name in prior_scores.items()
+                    if self.rotation_bindings.get(token) == name
+                }
 
     def treatment_group_arms(self, node, writers, *, target):
         """Recognize one literal row at the beginning of each ordered block arm."""
@@ -5542,6 +5556,8 @@ class _Compiler:
                     kind="numeric_row_count", flow_id=child.id, fields={key: name},
                     field_inputs={key: previous}, checks=checks,
                 ))
+                continue
+            if id(child) in self.rotation_scores and self.bind_rotation_score(child, None):
                 continue
             if index in score_defaults:
                 values = score_defaults[index]
@@ -7468,6 +7484,36 @@ class _Compiler:
             {"QuestionID": qid, "ChoiceLocator": f"q://{qid}/ChoiceNumericEntryValue/{row}"},
             self.earlier_answers[qid],
         )
+
+    def bind_rotation_score(self, node, guard):
+        draw, key, token, repeat = self.rotation_scores[id(node)]
+        result = rotation_expression(self, draw, token)
+        if not result:
+            return False
+        expression, extra = result
+        name = make_name(f"qsf_{key}", node.id, self.names)
+        total = make_name(f"{name}_points", node.id, self.names) if repeat else name
+        self.field_windows.append((len(self.items), len(self.items)))
+        self.items.append(QuestionCompute(question_name=total, question_text=expression))
+        if repeat:
+            # Adjacent pipes concatenate as text. The category itself remains
+            # numeric for any subsequent prompt or incentive calculation.
+            self.field_windows.append((len(self.items), len(self.items)))
+            text = "{{ " + total + ".answer }}"
+            self.items.append(QuestionCompute(question_name=name, question_text=text * 2, result_type="text"))
+        if guard:
+            self.rules.append((total, guard))
+            if repeat:
+                self.rules.append((name, guard))
+        else:
+            self.fields[key] = name, set()
+            self.positioned_fields[key] = name
+            if not repeat:
+                self.numeric_fields[key] = name
+        self.rotation_bindings[token] = total
+        extra["score_question"] = total
+        self.assignments.append(dict(kind="score_field_write", flow_id=node.id, fields={key: name}, **extra))
+        return True
 
     def bind_quiz_attempt(self, node, marker=None, branch_id=None):
         draw, key, token, retry = self.quiz_attempts[id(node)]
@@ -12153,6 +12199,17 @@ class _Compiler:
             q = replace(q, raw_text=text)
             raw = {**raw, "QuestionText": text}
             content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
+        if self.rotation_bindings and not archived and not drawn_prompt:
+            cells = raw.get("GradingData")
+            for cell in cells if isinstance(cells, list) else ():
+                grades = cell.get("Grades") if isinstance(cell, dict) else None
+                if isinstance(grades, dict):
+                    for category in grades:
+                        self.rotation_bindings.pop("${gr://" + category + "/Score}", None)
+            text = rotation_prompt(q.raw_text, self.rotation_bindings)
+            if text != q.raw_text:
+                q = replace(q, raw_text=text)
+                content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
         if self.quiz_scores and not archived and not drawn_prompt and "${gr://" in q.raw_text:
             text = q.raw_text
             if "$e{" not in text and not re.search(r"<[^>]*\$\{gr:", text):
@@ -12464,7 +12521,7 @@ class _Compiler:
         )
         if (
             q.type == "single_choice" and raw.get("QuestionType") == "MC"
-            and raw.get("Selector") == "SAVR" and q.choices and not q.scale
+            and raw.get("Selector") in ("SAVR", "SAHR", "SACOL") and q.choices and not q.scale
             and not carry and not choice_labels and not option_content and not drawn_prompt
             and q.id not in self.loop_positions and q.raw_text == raw.get("QuestionText")
             and self.graphics and has_graphic(self.graphics, q.raw_text)

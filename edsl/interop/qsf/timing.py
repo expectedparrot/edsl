@@ -889,6 +889,15 @@ def submitted_timer_pages(block, raw_questions, rows, submitted_followups, page_
             # boundary needs the additional placement checks below.
             yield number, page[:cuts[0]], covered
         elif (
+            cuts and cuts[0] > 0 and timed == [len(page) - 1]
+            and timed[0] > cuts[-1] + 1
+            and all(map(independent_prompt, page[cuts[-1] + 1:timed[0]]))
+        ):
+            # A submitted follow-up has its own page. A trailing timer after
+            # fresh, unconditional prompts belongs to that final group. The
+            # group name lookup still requires an exact native page match.
+            yield number, page[cuts[-1] + 1:], False
+        elif (
             cuts and cuts[0] > 0
             and (timed[0] >= cuts[0] or cuts[0] - 1 in timed)
             and all(not raw_questions[page[i].question_id].get("DisplayLogic") for i in timed)

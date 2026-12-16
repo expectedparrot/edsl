@@ -77,8 +77,10 @@ def picture_options(compiler, raw, choices):
         item = definitions.get(choice.id)
         if (not isinstance(item, dict) or not re.fullmatch(r"[0-9]+", choice.id)
                 or any(v for k, v in item.items() if k not in (
+                    "ExpandedGraphicSize",
                     "Display", "Image", "GraphicSize", "TextEntry", "TextEntryForceResponse"
                 ))
+                or item.get("ExpandedGraphicSize") not in (None, [None, None])
                 or any(item.get(k) not in (None, True, False, "true", "false") for k in (
                     "TextEntry", "TextEntryForceResponse"
                 ))
