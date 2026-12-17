@@ -19,6 +19,13 @@ and verify that choices within each heading stay in source order.
 For a summary of a submitted budget, match the source choice IDs before
 calculating amounts. Test a zero, a fractional share and a missing
 answer. A blank row must never shift the following amounts up a row.
+For a comparison table, put a Markdown table in a `SurveyMessage` after
+the budget page. Use `{{ share.answer | budget_amount('schools', 1) }}`
+for the second fixed option when its key is `schools`. Check each cell in
+`data.budget_recaps`, including branches with a different budget order
+and paths that skip the comparison. For `data.archived_budget_recaps`,
+supply the original source IDs as scenario fields with keyed allocations.
+Check the active question text if an older editor copy names other inputs.
 
 When a task follows the single option a participant saw, save the
 allocator's source ID at page entry. Use the ID for both the label and

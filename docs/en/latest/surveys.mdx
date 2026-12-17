@@ -438,6 +438,38 @@ An omitted entry returns an empty string. An explicit zero returns
 answer in the next round's label. For QSF imports, check each version
 in \`data.budget_calculations\` and compare the balances after every page.
 
+### Show the allocation beside a reference amount
+
+After a fixed-order budget, put a `SurveyMessage` on a new page. Use a
+Markdown table and read each amount by option key and vector position.
+For example, the school option below comes second in the budget even
+though it appears first in the recap.
+
+```python
+from edsl import QuestionBudget, Survey, SurveyMessage
+
+budget = QuestionBudget(question_name="share", question_text="Divide 100 points.",
+                        question_options=["parks", "schools"], budget_sum=100)
+recap = SurveyMessage(
+    question_name="recap",
+    question_text=(
+        "| Service | Your share | Reference |\n"
+        "| --- | --- | --- |\n"
+        "| Schools | {{ share.answer | budget_amount('schools', 1) }} | 60 |\n"
+        "| Parks | {{ share.answer | budget_amount('parks', 0) }} | 40 |"
+    ),
+)
+survey = Survey([budget, recap])
+for answer in ([100, 0], {"schools": 0, "parks": 100}):
+    text = recap.render({"share": {"answer": answer}}).question_text
+    assert "| Schools | 0 | 60 |" in text
+```
+
+For QSF imports, compare the row and column numbers in `data.budget_recaps`
+with the source table. The row count starts at one below the header.
+Run `ep skills show edsl-surveys --reference references/qualtrics-migration.md`
+for archived inputs and branch checks.
+
 ### Allocate a separate total for each row or column
 
 Suppose respondents divide five workdays between Home and Office for

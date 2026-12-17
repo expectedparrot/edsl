@@ -1436,6 +1436,8 @@ class _Compiler:
                 self.copied_banks[qid] = source
         self.carried_sliders = {}
         self.passage_fields = {}
+        self.budget_recaps = {}
+        self.recap_sources = {}
         self.archived_video_urls = {}
         self.layout_repairs = {}
         self.items = []
@@ -2268,6 +2270,8 @@ class _Compiler:
 
     def archived_bank(self, survey_class, excluded_placements=(), *, live=None):
         archived_grids = {}
+        if live:
+            self.recap_sources = live.recap_sources.copy()
         active_questions = set()
         locations = defaultdict(list)
         unused = {}
@@ -12069,6 +12073,8 @@ class _Compiler:
                     and not self.scripted
                 ):
                     fields = budget_entries(q, items[0], raw)
+                    if self.question_placements[qid] == 1 and qid not in self.duplicate_qids:
+                        self.recap_sources.update(fields)
                 elif raw.get("QuestionType") == "CS" and all(
                     item.question_name in self.numeric_row_settings for item in items
                 ):
@@ -13060,6 +13066,8 @@ class _Compiler:
             return {"spacer": True}
         if items and items[0].question_name in self.archived_video_urls:
             return {"archived_video_url": self.archived_video_urls[items[0].question_name]}
+        if items and items[0].question_name in self.budget_recaps:
+            return {"budget_recap": self.budget_recaps[items[0].question_name]}
         if items and items[0].question_name in self.passage_fields:
             return {"passage_fields": self.passage_fields[items[0].question_name]}
         if items and question.id in self.carried_sliders:
@@ -13772,9 +13780,17 @@ class _Compiler:
                 video = choice_video(raw)
             if video or player or missing_player or code_message:
                 content = ""
+        recap = None
         if raw.get("QuestionType") == "MC" and not q.choices and not q.scale and not carry:
             if archived:
                 player = archived_player(raw)
+            if not drawn_prompt and q.id not in self.loop_positions and "<table" in q.raw_text:
+                from .budget_recaps import budget_recap
+
+                recap = budget_recap(raw, q.raw_text, name, self.recap_sources if archived else text_answers or {},
+                                     archived=archived)
+                if recap:
+                    content = recap[0]
             passage = bound_choice_passage(raw, q.raw_text, name, archived=archived)
             if passage:
                 content = passage[0]
@@ -13972,6 +13988,15 @@ class _Compiler:
                 self.message_prompts[name] = [dict(tag="a", href=player, children=[player])]
                 self.archived_video_urls[name] = player
                 notes.append("Archived video URL retained. Review playback before reuse.")
+            elif recap:
+                body, css, cells = recap
+                items = [SurveyMessage(question_name=name, question_text=body)]
+                self.budget_recaps[name] = cells
+                if css:
+                    self.message_css[name] = css
+                notes.append("Optional choice-free table displays prior budget amounts")
+                if raw.get("QuestionText_Unsafe", raw["QuestionText"]) != raw["QuestionText"]:
+                    notes.append("The editor draft differs. Check the active table and source budget IDs.")
             elif passage:
                 body, underline, columns, css = passage
                 if css:

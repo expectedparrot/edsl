@@ -3867,6 +3867,29 @@ draw. The selected tuple stays together, including numeric-looking text. When
 the branch is skipped, the fields have blank values for subsequent piping,
 equality and emptiness tests. Each field must have a single source of values.
 
+### Display submitted budgets in a table
+
+An optional multiple-choice stem with an explicit empty option bank can
+contain a comparison table. The importer turns a rectangular header and
+data rows into a Markdown `SurveyMessage` when every numeric pipe occupies
+a whole cell and resolves to a fixed-order budget. The active
+`QuestionText` supplies the displayed labels and source IDs. Check any
+editor draft warning before reuse. Humanize scopes the supported font,
+alignment and color rules to this message. Coopr supplies the grid and
+horizontal scrolling. Merged cells, unknown styles, required responses
+and unbound sources need review.
+
+Check `data.budget_recaps` in the CLI output. Each record maps the
+one-based body row and column to a QSF source and choice, the EDSL
+question and option, and the zero-based model vector index. For example,
+a second option displayed in the first row still reads index one.
+
+An archived copy has no previous submissions. Inspect
+`data.archived_budget_recaps` and supply a scenario field for each
+source QID, for example `{"QID12": {"schools": 60, "parks": 40}}`.
+Only unambiguous budget definitions in the live survey supply these
+bindings. The archive never reads the respondent's live answers.
+
 ### Constant-sum sliders
 
 For a horizontal fixed-total slider with whole units and a zero-to-total

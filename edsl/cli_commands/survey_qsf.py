@@ -178,6 +178,9 @@ def import_qsf_command(
     Review default_recodes in data.field_calculations against the source codes.
     Check data.anonymous_link_only before distributing a survey. It requires
     a public browser link without login, invitations or Prolific attribution.
+    In data.budget_recaps, inspect each cell's source question, choice
+    and option. For data.archived_budget_recaps supply a keyed budget per
+    source QID in the scenario before reusing the message.
     Inspect data.passage_fields for scenario inputs to display-only choice
     stems and data.archived_passage_fields before reusing old messages.
     Check data.reading_passages and data.archived_reading_passages for
@@ -1286,6 +1289,13 @@ def import_qsf_command(
     for key, bank in (("passage_fields", report), ("archived_passage_fields", report.archived_questions)):
         if bank is None:
             continue
+        recaps = {
+            name: row["budget_recap"] for row in bank.questions
+            if row.get("budget_recap") for name in row["edsl_names"]
+        }
+        if recaps:
+            summary["budget_recaps" if bank is report else "archived_budget_recaps"] = recaps
+            summary["passage_guide"] = "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
         columns = {
             name: row["passage_fields"] for row in bank.questions
             if row.get("passage_fields") for name in row["edsl_names"]
