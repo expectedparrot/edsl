@@ -11,6 +11,7 @@ from .interaction_templates import restore_group_rank, restore_hot_spot
 from .input_templates import restore_input_rows
 from .choice_copy_templates import restore_choice_copy
 from .scale_templates import restore_profile_columns, restore_scale_columns, restore_scale_rows
+from .matrix_carry_templates import restore_matrix_carry
 from .total_confirmations import restore_total_confirmation
 from .timing import bind_timer_to_group, restore_timer_page
 
@@ -22,6 +23,7 @@ __all__ = [
     "restore_group_rank",
     "restore_hot_spot",
     "restore_input_rows",
+    "restore_matrix_carry",
     "restore_total_confirmation",
     "restore_choice_copy",
     "restore_drill_down",

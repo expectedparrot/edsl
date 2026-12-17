@@ -547,6 +547,13 @@ class QuestionBaseGenMixin:
                     raise QuestionValueError("A displayed option is missing its label.")
                 rendered_dict["option_labels"] = {key: labels[key] for key in keys}
 
+        if self.question_type == "matrix" and rendered_dict.get("column_labels"):
+            from .question_matrix import visible_column_labels
+
+            rendered_dict["column_labels"] = visible_column_labels(
+                rendered_dict["question_options"], rendered_dict["column_labels"]
+            )
+
         if self.question_type == "checkbox_matrix" and rendered_dict.get("column_labels"):
             from .question_checkbox_matrix import resolve_column_bank
 

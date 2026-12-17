@@ -43,6 +43,17 @@ def visible_item_labels(rows, labels):
     return {row: labels[row] for row in rows}
 
 
+def visible_column_labels(keys, labels):
+    """Return only the headings for distinct, resolved answer keys."""
+    if (not isinstance(keys, list) or not keys
+            or any(not isinstance(key, str) or key not in labels for key in keys)
+            or len(set(keys)) != len(keys)):
+        from .exceptions import QuestionValueError
+
+        raise QuestionValueError("Expected distinct matrix column keys with headings.")
+    return {key: labels[key] for key in keys}
+
+
 class MatrixResponseBase(BaseModel):
     """
     Base model for matrix question responses.
@@ -916,6 +927,7 @@ class QuestionMatrix(QuestionBase):
         max_non_neutral: Optional[int] = None,
         require_all_columns: bool = False,
         item_content: Optional[dict] = None,
+        column_labels: Optional[Dict[str, str]] = None,
     ):
         """
         Initialize a matrix question.
@@ -938,6 +950,8 @@ class QuestionMatrix(QuestionBase):
             items_to_pin: Row values that should remain in their declared positions
             item_content: Literal text and scenario image parts by static row key.
                 Each row must have content. Use this in place of item_labels.
+            column_labels: Headings by stable text key, including the full bank
+                of potential keys for templated question_options. Headings can repeat.
             item_labels: Display text by stable row key. With templated question_items,
                 supply labels for all possible keys. Only visible labels are served.
             cell_labels: Text for each cell, keyed by row with a list in column order.
@@ -1000,6 +1014,15 @@ class QuestionMatrix(QuestionBase):
                     "and enough distinct rows for every column"
                 )
             self._require_all_columns = True
+        if column_labels is not None:
+            if (not isinstance(column_labels, dict) or not column_labels or option_labels
+                    or any(not isinstance(k, str) or not k or not isinstance(v, str) or not v.strip()
+                           for k, v in column_labels.items())
+                    or (isinstance(question_options, list) and set(question_options) != set(column_labels))):
+                raise QuestionCreationValidationError(
+                    "column_labels must supply one heading per text key without option_labels."
+                )
+            self._column_labels = dict(column_labels)
         self.option_labels = option_labels or {}
         if item_content is not None:
             from .option_content import _checked_option_content
@@ -1099,6 +1122,11 @@ class QuestionMatrix(QuestionBase):
         return super()._all_text() + "".join(
             "{{ scenario." + field + " }}" for field in self.option_image_fields()
         )
+
+    @property
+    def column_labels(self) -> Optional[Dict[str, str]]:
+        """Heading text for each stored column key."""
+        return getattr(self, "_column_labels", None)
 
     @property
     def item_labels(self) -> Optional[Dict[str, str]]:
@@ -1218,7 +1246,7 @@ class QuestionMatrix(QuestionBase):
                 <th></th>
                 {% for option in question_options %}
                 <th>
-                    {{ option }}
+                    {{ (column_labels[option] if column_labels else option) | e }}
                     {% if option in option_labels %}
                     <br>
                     <small>{{ option_labels[option] }}</small>
@@ -1250,6 +1278,7 @@ class QuestionMatrix(QuestionBase):
             question_items=self.question_items,
             question_options=self.question_options,
             option_labels=self.option_labels,
+            column_labels=self.column_labels,
             cell_labels=self.cell_labels,
             item_labels=self.item_labels,
         )

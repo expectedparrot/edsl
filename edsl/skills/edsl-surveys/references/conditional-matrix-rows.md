@@ -85,3 +85,34 @@ assert both.column_labels["a"] == both.column_labels["b"] == "Lee"
 assert tasks.render({"second": {"answer": "Lee"}}).question_options == ["b", "neither", "unsure"]
 assert tasks.render({}).question_options == ["neither", "unsure"]
 ```
+
+## Carry selected ratings into a second grid
+
+Use a distinct key for each column. Two columns can show the same text
+and still produce different answers. The second grid below always offers
+a fresh Yes and No. It also offers a previous Yes if either source row
+received that rating. Edit the earlier answer and verify that the extra
+column disappears when neither row has a Yes.
+
+```python
+from edsl import QuestionMatrix, Survey
+
+first = QuestionMatrix(
+    question_name="first", question_text="Would you use these services?",
+    question_items=["Bus", "Train"], question_options=["Yes", "No"],
+)
+second = QuestionMatrix(
+    question_name="again", question_text="Choose a rating for each route.",
+    question_items=["North", "South"], randomize_items=True,
+    question_options="{{ ['yes', 'no'] + (['previous'] if 'Yes' in (first.answer or {}).values() else []) }}",
+    column_labels={"yes": "Yes", "no": "No", "previous": "Yes"},
+)
+survey = Survey([first, second])
+survey.add_question_group("first", "first", "initial_page")
+survey.add_question_group("again", "again", "rating_page")
+assert second.render({"first": {"answer": {"Bus": "Yes"}}}).question_options == ["yes", "no", "previous"]
+```
+
+For a new design, give respondents enough context to distinguish the
+headings, for example by calling the carried rating “Yes from the first
+grid”. Use the keys in answers, validation and analysis.

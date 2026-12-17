@@ -22,11 +22,17 @@ def _is_template(value: Any) -> bool:
 
 
 def _has_piped_headings(data):
-    return data.get("question_type") == "side_by_side" and any(
+    # Legacy matrix rows can already contain literal respondent text.
+    if data.get("question_type") != "side_by_side" and not (
+        data.get("question_type") == "matrix" and data.get("column_labels")
+    ):
+        return False
+    return any(
         token in text
         for text in [
             *(c["label"] for c in data.get("question_columns", ())),
             *(data.get("item_labels") or {}).values(),
+            *(data.get("column_labels") or {}).values(),
         ]
         for token in ("{{", "{%", "{#")
     )
@@ -105,6 +111,13 @@ def resolve_question_data(
             resolved["question_options"], answer_dict, scenario
         )
 
+    if resolved.get("question_type") == "matrix" and resolved.get("column_labels"):
+        from ..questions.question_matrix import visible_column_labels
+
+        resolved["column_labels"] = visible_column_labels(
+            resolved["question_options"], resolved["column_labels"]
+        )
+
     if resolved.get("question_type") == "checkbox_matrix" and resolved.get("column_labels"):
         from ..questions.question_checkbox_matrix import resolve_column_bank
 
@@ -130,9 +143,14 @@ def resolve_question_data(
             resolved["item_labels"] = resolve_table_labels(
                 resolved["item_labels"], answer_dict, scenario
             )
-        resolved["question_columns"] = resolve_table_headings(
-            resolved["question_columns"], answer_dict, scenario
-        )
+        if resolved.get("column_labels"):
+            resolved["column_labels"] = resolve_table_labels(
+                resolved["column_labels"], answer_dict, scenario
+            )
+        if resolved.get("question_columns"):
+            resolved["question_columns"] = resolve_table_headings(
+                resolved["question_columns"], answer_dict, scenario
+            )
 
     if _is_template(resolved.get("prices")):
         resolved["prices"] = _as_prices(

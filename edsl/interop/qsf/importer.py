@@ -74,6 +74,7 @@ from .logic import (
 )
 from .archived_timing import archived_choice_history, external_choice_pipes, timer_context
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template, user_agent_comparison
+from .matrix_carry_templates import deleted_matrix_carry
 from .total_confirmations import deleted_total_confirmations
 from .interaction_templates import deleted_interaction_template
 from .input_templates import deleted_input_template
@@ -700,6 +701,7 @@ class QSFArchivedQuestions(_GraphicCaptions):
     matrix_followup_templates: dict[str, dict] = field(default_factory=dict)
     rank_threshold_templates: dict[str, dict] = field(default_factory=dict)
     choice_copy_templates: dict[str, dict] = field(default_factory=dict)
+    matrix_carry_templates: dict[str, dict] = field(default_factory=dict)
     total_confirmation_templates: dict[str, dict] = field(default_factory=dict)
     interaction_templates: dict[str, dict] = field(default_factory=dict)
     input_templates: dict[str, dict] = field(default_factory=dict)
@@ -2581,6 +2583,7 @@ class _Compiler:
         matrix_followup_templates = {}
         rank_threshold_templates = {}
         choice_copy_templates = {}
+        matrix_carry_templates = {}
         total_templates = deleted_total_confirmations(self, discarded, locations, active_questions)
         paired = {t["confirmation"]["QuestionID"] for t in total_templates.values()}
         interaction_templates = {}
@@ -2627,6 +2630,13 @@ class _Compiler:
                     items = []
                 else:
                     self.report(qid, "EditorPassage", "The deleted prompt is blank. Review the alternate editor text before reuse.")
+            elif (kind == "Matrix" and qid in discarded and len(locations[qid]) == 1
+                  and qid not in self.duplicate_qids and live
+                  and (template := deleted_matrix_carry(live, raw, discarded[qid]))):
+                matrix_carry_templates[qid] = template
+                self.report(qid, "Matrix", "Deleted follow-up needs an explicit source or axis. "
+                            "Use restore_matrix_carry in a separate survey.")
+                items = []
             elif qid in total_templates or qid in paired:
                 self.report(qid, "Validation", "Deleted allocation needs a corrected numeric reference and "
                             "two reviewed prompts. Use restore_total_confirmation.")
@@ -2888,6 +2898,7 @@ class _Compiler:
             matrix_followup_templates=matrix_followup_templates,
             rank_threshold_templates=rank_threshold_templates,
             choice_copy_templates=choice_copy_templates,
+            matrix_carry_templates=matrix_carry_templates,
             total_confirmation_templates=total_templates,
             interaction_templates=interaction_templates,
             input_templates=input_templates,

@@ -414,6 +414,8 @@ def import_qsf_command(
     A balanced_slot_sample in data.allocations uses one reservation across
     several runs. Compare runs[].offset and count to the authored slots,
     then use runs[].members to recover the displayed copy for each source ID.
+    Inspect data.matrix_carry_restoration for missing row sources, scale
+    points or column orders in deleted Likert follow-ups.
     With --include-archived-questions, inspect data.total_confirmation_restoration
     for deleted allocations needing a reviewed numeric source and two prompts.
     With --include-archived-questions, data.matrix_followup_restoration lists
@@ -927,7 +929,7 @@ def import_qsf_command(
         },
         "matrix_column_keys": {
             q.question_name: list(q.column_labels) for q in report.survey.questions
-            if q.question_type == "checkbox_matrix" and q.column_labels
+            if q.question_type in ("matrix", "checkbox_matrix") and q.column_labels
         },
         "matrix_column_limits": {
             q.question_name: q.column_limits for q in report.survey.questions
@@ -1948,6 +1950,13 @@ def import_qsf_command(
                           helper="restore_rank_threshold")
                 for qid, t in archive.rank_threshold_templates.items()
             }
+        if archive.matrix_carry_templates:
+            from edsl.interop.qsf.matrix_carry_templates import carry_inputs
+
+            summary["matrix_carry_restoration"] = {
+                qid: dict(carry_inputs(t), helper="restore_matrix_carry")
+                for qid, t in archive.matrix_carry_templates.items()
+            }
         if archive.total_confirmation_templates:
             from edsl.interop.qsf.total_confirmations import confirmation_inputs
 
@@ -2009,6 +2018,7 @@ def import_qsf_command(
             "metadata_templates": archive.metadata_templates,
             "scale_templates": archive.scale_templates,
             "matrix_slider_templates": archive.matrix_slider_templates,
+            "matrix_carry_templates": archive.matrix_carry_templates,
             "total_confirmation_templates": archive.total_confirmation_templates,
             "matrix_followup_templates": archive.matrix_followup_templates,
             "rank_threshold_templates": archive.rank_threshold_templates,

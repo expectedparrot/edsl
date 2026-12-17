@@ -13,7 +13,9 @@ Rows:
 Columns:
     {% for option in question_options %}
 {{ loop.index0 }}: {{option}}
-        {%- if option in option_labels %}
+        {%- if column_labels is defined and column_labels %}
+ ({{ column_labels[option] }})
+        {%- elif option in option_labels %}
  ({{option_labels[option]}})
         {%- endif %}
     {% endfor %}

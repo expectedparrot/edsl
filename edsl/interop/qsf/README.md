@@ -4991,6 +4991,25 @@ answer remains a matrix of statements and selected scale points.
 
 ### Restoring a deleted allocation with confirmation
 
+For deleted Likert follow-ups with a missing axis, run
+`ep surveys import-qsf survey.qsf --include-archived-questions` and inspect
+`data.matrix_carry_restoration`. Retrieve the template by ID from
+`report.archived_questions.matrix_carry_templates` in Python. Pass it to
+`edsl.interop.qsf.restore_matrix_carry` with the reviewed inputs for its mode.
+
+- For `missing_row_source`, pass the confirmed source matrix payload as
+  `displayed_rows_from`. Matching export IDs alone cannot establish the link.
+- For `selected_columns`, supply `rows` as an ordered ID-to-label mapping and
+  `column_order` with every fixed and carried ID. Each selected scale point
+  appears once, even if several rows received it.
+- For `piped_rows`, provide `columns` in display order keyed by the surviving
+  recode IDs. An unanswered source row contributes an empty string.
+
+The result contains a separate two-page `survey`, its `humanize_schema`,
+`row_keys`, `column_keys` and `recodes`. Use the keys to distinguish
+identical captions. The live survey stays unchanged. Keep the template
+archived whenever the missing inputs cannot be confirmed.
+
 With `--include-archived-questions`, inspect
 `data.total_confirmation_restoration` for deleted three-row allocations
 with a broken numeric reference. The importer preserves the two validation

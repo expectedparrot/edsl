@@ -232,7 +232,18 @@ class DirectAnswerRegistry:
                 from ..questions.question_matrix import visible_item_labels
 
                 question._item_labels = visible_item_labels(items, question.item_labels)
-        if question.question_type == "side_by_side" and question.item_labels:
+        if question.question_type == "matrix" and question.column_labels:
+            from ..questions.question_matrix import visible_column_labels
+            from .question_resolution import resolve_table_labels
+
+            question._column_labels = resolve_table_labels(
+                visible_column_labels(question.question_options, question.column_labels),
+                current_answers, entry.scenario,
+            )
+        if getattr(question, "item_labels", None) and (
+            question.question_type == "side_by_side"
+            or (question.question_type == "matrix" and question.column_labels)
+        ):
             from .question_resolution import resolve_table_labels
 
             question._item_labels = resolve_table_labels(

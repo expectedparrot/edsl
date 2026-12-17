@@ -2184,7 +2184,7 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         if q.question_type in ("checkbox", "multiple_choice", "matrix", "checkbox_matrix")
     }
     if any(
-        q.question_type == "checkbox_matrix" and q.column_labels and isinstance(q.question_options, str)
+        q.question_type in ("matrix", "checkbox_matrix") and q.column_labels and isinstance(q.question_options, str)
         for q in survey.questions
     ):
         guides.append(_guide_command("conditional-matrix-rows"))
@@ -2341,6 +2341,8 @@ def _question_summary(question) -> dict:
         data["not_applicable_label"] = question.not_applicable_label
     if question.question_type == "matrix" and question.item_content:
         data["item_content"] = question.item_content
+    if question.question_type in ("matrix", "checkbox_matrix") and question.column_labels:
+        data["column_labels"] = question.column_labels
     if question.question_type == "matrix" and question.item_labels:
         data["item_labels"] = question.item_labels
     if getattr(question, "randomize_items", False):
