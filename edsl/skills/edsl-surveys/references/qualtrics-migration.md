@@ -771,6 +771,17 @@ Inspect `data.allocations[].alternatives[].implicit_empty_blocks` for local Stan
 
 Check `data.inactive_branch_sources` for `before_first_placement`. A positive test before its source cannot trigger on a fresh response. Keep the later question in place, try both answers to any earlier OR term and check that the saved survey takes the correct path. If building from a brief, put the controller before the branch on every route. Check `data.empty_branches` for top-level branches without actions. An empty predicate above an actual stop needs review.
 
+For `data.empty_branch_conditions`, identify which actions run when
+every parent condition passes. Ask for evidence of a constant decision
+at that point. Copy only confirmed entries into a JSON object keyed by
+flow ID. Keep all IDs and set `take_branch` to JSON `true` or `false`.
+Pass the file with `--empty-branch-conditions decisions.json`. Omit
+unresolved entries. A missing respondent-dependent test requires the
+original rule. Never infer a decision from a stop label or the number
+of completed responses. Reopen the saved survey, test both sides of the
+parent and verify each nested condition and the exact exit flag. For a
+new design, express the intended conditions directly in skip rules.
+
 For an `InactiveAdmission` finding, match `data.inactive_branch_sources[].flow_id`
 to an alternative in `data.allocations`. Check the full predicate, including
 any OR terms. An unplaced question cannot supply a positive display or

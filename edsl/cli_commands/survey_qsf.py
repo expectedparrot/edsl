@@ -24,16 +24,16 @@ from edsl.cli_shared import (
 )
 
 
-def _read_choice_layouts(path):
+def _read_mapping(path, description):
     def unique_pairs(pairs):
         record = dict(pairs)
         if len(record) != len(pairs):
-            raise ValueError("Duplicate key in choice layouts")
+            raise ValueError(f"Duplicate key in {description}")
         return record
 
     data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_pairs)
     if not isinstance(data, dict):
-        raise ValueError("Expected a JSON object mapping QIDs to choice layouts")
+        raise ValueError(f"Expected a JSON object mapping {description}")
     return data
 
 
@@ -99,6 +99,10 @@ def _scenario_attachment(package):
     help="Map a library image ID, exact image URL or standalone F_ document ID (DOCX or PDF) to a local file. No URLs are fetched. Use IM_id@version for each Heat Map revision and inspect data.field_calculations for coordinate operands. For loop prompts ending in ?IM=${lm://Field/1}, supply each row's image ID and file. For picture cards inspect choice_images by answer key. Standalone graphics accept PNG, JPEG, GIF, WebP and BMP. Repeat for caption pictures, the trailing graphic and every arm of a balanced draw. Check archived graphic_source for file references and visibility. Inspect allocations[].prompt_fields for selected stimuli and field_inputs for earlier draws. Supply every fixed and assigned image in a single-row table.",
 )
 @click.option(
+    "--empty-branch-conditions", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="JSON from data.empty_branch_conditions with a confirmed Boolean take_branch per supplied flow ID.",
+)
+@click.option(
     "--choice-layouts", type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="JSON mapping QIDs to confirmed choice_ids and randomization for missing advanced layouts. Start with data.choice_layouts.",
 )
@@ -124,6 +128,7 @@ def import_qsf_command(
     graphic_paths,
     completion_messages,
     choice_layouts,
+    empty_branch_conditions,
 ):
     """Convert a local QSF or HTTP(S) QSF URL into a reviewable Survey draft.
 
@@ -132,6 +137,9 @@ def import_qsf_command(
     Review data.choice_layouts for missing choice or row orders. Keep
     choice_ids intact and fill randomization only from confirmed settings.
     Omit unresolved questions from the --choice-layouts file.
+    For data.empty_branch_conditions, keep the survey and flow IDs and
+    set take_branch only for confirmed conditions. A true value still
+    requires every parent condition. Omit unresolved entries.
     Check data.discard_on_exit for server stops that remove the human response.
     Check data.numeric_entry_searches for numeric answers used as text in
     a Contains branch. Test the original spelling, including leading zeros.
@@ -494,7 +502,11 @@ def import_qsf_command(
             source,
             encoding=encoding,
             graphics=graphics,
-            choice_layouts=_read_choice_layouts(choice_layouts) if choice_layouts else None,
+            choice_layouts=_read_mapping(choice_layouts, "QIDs to choice layouts") if choice_layouts else None,
+            empty_branch_conditions=(
+                _read_mapping(empty_branch_conditions, "flow IDs to empty branch conditions")
+                if empty_branch_conditions else None
+            ),
             completion_messages=json.loads(completion_messages.read_text(encoding="utf-8")) if completion_messages else None,
             allocation_scope=allocation_scope,
             quota_exit_priority=quota_exit_priority or None,
@@ -614,6 +626,7 @@ def import_qsf_command(
         "requires_review": review_required,
         "inactive_branch_sources": report.inactive_branch_sources,
         "choice_layouts": report.choice_layouts,
+        "empty_branch_conditions": report.empty_branch_conditions,
         "text_prefills": {
             name: entry["initial_text"] for name, entry in report.preselected_choices.items()
             if "initial_text" in entry
@@ -1525,6 +1538,7 @@ def import_qsf_command(
         "inactive_branch_sources": report.inactive_branch_sources,
         "quotas": report.quotas,
         "choice_layouts": report.choice_layouts,
+        "empty_branch_conditions": report.empty_branch_conditions,
         "repeated_choice_ids": report.repeated_choice_ids,
         "branch_followups": summary["branch_followups"],
         "grouped_integers": summary["grouped_integers"],

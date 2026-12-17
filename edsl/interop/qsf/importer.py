@@ -65,7 +65,7 @@ from .hot_spots import hot_spot, trailing_region_labels
 from .loops import LOOP_PROMPTS, compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
 from .logic import (
     absent_selection, boolean_expression, constant_display_condition, contradictory_selection,
-    device_category, inactive_question_test, legacy_page_selection, question_exposure,
+    device_category, empty_branch_inputs, inactive_question_test, legacy_page_selection, question_exposure,
 )
 from .archived_timing import archived_choice_history, timer_context
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template, user_agent_comparison
@@ -752,6 +752,7 @@ class QSFImportResult:
     drill_down_settings: dict[str, dict] = field(default_factory=dict)
     hot_spot_settings: dict[str, dict] = field(default_factory=dict)
     choice_layouts: dict[str, dict] = field(default_factory=dict)
+    empty_branch_conditions: dict[str, dict] = field(default_factory=dict)
     repeated_choice_ids: dict[str, dict] = field(default_factory=dict)
 
     @property
@@ -1031,6 +1032,7 @@ def import_qsf(
     graphics=None,
     completion_messages=None,
     choice_layouts=None,
+    empty_branch_conditions=None,
     quota_exit_priority=None,
     time_zone="UTC",
 ) -> QSFImportResult:
@@ -1057,6 +1059,8 @@ def import_qsf(
     For an absent advanced choice or row layout, fill the randomization
     policy in the returned choice_layouts entry and pass the confirmed
     mapping as choice_layouts. The original source stays unchanged.
+    For an empty branch predicate, pass the corresponding empty_branch_conditions
+    entry with take_branch set to the confirmed Boolean. Parent guards still apply.
     When simultaneous automatic exits disagree, pass quota_exit_priority
     as a confirmed list of quota IDs, highest priority first. Check
     quota_exit_conflicts on the draft for the IDs at each unresolved page.
@@ -1087,6 +1091,7 @@ def import_qsf(
     parsed, after_end = _reachable_root(
         QSFParser(data).parse() if choice_layouts or repeats else original
     )
+    conditions = empty_branch_inputs(original, parsed.flow, empty_branch_conditions)
     raw_questions = {}
     duplicate_qids = set()
     for element in data["SurveyElements"]:
@@ -1116,6 +1121,10 @@ def import_qsf(
     rejected = set()
     while True:
         compiler = _Compiler(parsed, raw_questions, **settings)
+        compiler.branch_decisions = {
+            key: entry["take_branch"] for key, entry in conditions.items()
+            if entry["take_branch"] is not None
+        }
         compiler.keep_terminal_marker = bool(after_end)
         compiler.rejected_display_orders = rejected
         result = compiler.build(survey_class)
@@ -1131,6 +1140,9 @@ def import_qsf(
             break
         rejected.update(failed)
     result.source = original
+    if compiler.branch_decisions:
+        raise ValueError(f"Could not apply empty branch conditions for {sorted(compiler.branch_decisions)}")
+    result.empty_branch_conditions = conditions
     result.choice_layouts = layouts
     result.repeated_choice_ids = repeats
     for qid in repeats:
@@ -1543,6 +1555,7 @@ class _Compiler:
         self.has_repeats = any(n > 1 for n in self.question_placements.values())
         self.rotation_scores = rotation_scores(self, self.execution_flow) if self.has_repeats else {}
         self.prior_choice_pages = {}
+        self.branch_decisions = {}
         self.active_answer_branch = None
         self.branch_answers = {}
         self.followup_messages = {}
@@ -5083,7 +5096,10 @@ class _Compiler:
         ):
             self.assignments.append(dict(kind="empty_branch", flow_id=node.id))
             return
-        if position_test:
+        if (self.branch_decisions and node.id in self.branch_decisions and not position_test and not uncertain
+                and node.branch_logic == {"Type": "BooleanExpression"}):
+            expr = str(self.branch_decisions.pop(node.id))
+        elif position_test:
             expr = position_test
         elif self.quotas and not uncertain and _uses_quota(node.branch_logic):
             expr = self.quotas.branch(self, node, guard)

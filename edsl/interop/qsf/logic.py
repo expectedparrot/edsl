@@ -1,6 +1,65 @@
 """Compile grouped display and branch conditions from a Qualtrics BooleanExpression."""
 
+from collections import Counter
 import re
+
+
+def empty_branch_inputs(source, reachable, supplied):
+    """Bind a confirmed constant only to an empty condition in a fixed flow.
+
+    Empty actions, incomplete terms and randomizer admission have different
+    semantics. Keep those out of the manifest. Flow IDs repeat across QSFs,
+    so require the original survey and enclosing path with each decision.
+    """
+    if supplied is None:
+        supplied = {}
+    if not isinstance(supplied, dict) or not all(isinstance(k, str) for k in supplied):
+        raise ValueError("empty_branch_conditions must map flow IDs to confirmed conditions")
+
+    def walk(node):
+        yield node
+        for child in node.children:
+            yield from walk(child)
+
+    if not supplied and not any(
+        node.type == "branch" and node.branch_logic == {"Type": "BooleanExpression"}
+        for node in walk(reachable)
+    ):
+        return {}
+    counts = Counter(node.id for node in walk(source.flow) if isinstance(node.id, str))
+    manifest = {}
+
+    def unique(node):
+        return isinstance(node.id, str) and node.id.strip() and counts[node.id] == 1
+
+    def consider(node, parents):
+        if node.type not in ("root", "branch") or not unique(node):
+            return
+        if (node.type == "branch" and node.children
+                and node.branch_logic == {"Type": "BooleanExpression"}
+                and not node.raw.keys() - {"Type", "FlowID", "Description", "BranchLogic", "Flow"}
+                and all(step.type in ("branch", "block", "standard", "end_survey")
+                        and unique(step)
+                        for step in walk(node))):
+            manifest[node.id] = {
+                "survey_id": source.id,
+                "parent_flow_ids": parents,
+                "child_flow_ids": [child.id for child in node.children],
+                "take_branch": None,
+            }
+        for child in node.children:
+            consider(child, [*parents, node.id])
+
+    if isinstance(source.id, str) and source.id.strip():
+        consider(reachable, [])
+    for key, entry in supplied.items():
+        if key not in manifest:
+            raise ValueError(f"No unique empty branch condition for {key}")
+        if (not isinstance(entry, dict) or type(entry.get("take_branch")) is not bool
+                or dict(entry, take_branch=None) != manifest[key]):
+            raise ValueError(f"{key} needs the original survey and flow IDs and a Boolean take_branch")
+        manifest[key]["take_branch"] = entry["take_branch"]
+    return manifest
 
 
 def _numbered(node, metadata):

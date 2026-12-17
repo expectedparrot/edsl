@@ -749,6 +749,31 @@ A branch containing a stop still has an action even when its condition
 is blank. A branch inside a draw may affect eligibility. Both require
 their own routing checks.
 
+For a blank Boolean expression with actions in a fixed path, inspect
+`report.empty_branch_conditions`. The QSF doesn't say whether the
+branch runs. Confirm the intended behavior with the author or a
+reference run where all enclosing conditions pass. If the branch should
+always run at that point, use the following pattern.
+
+```python
+from edsl.interop.qsf import import_qsf
+
+draft = import_qsf("study.qsf")
+entry = draft.empty_branch_conditions["FL_47"]
+confirmed = {"FL_47": dict(entry, take_branch=True)}
+report = import_qsf("study.qsf", empty_branch_conditions=confirmed)
+```
+
+Use `False` to skip the branch. Either value leaves parent conditions
+and nested tests in force. Leave unconfirmed entries out of the mapping
+so the import still flags them. If a condition depends on an answer
+missing from the export, recover the rule from the author. A constant
+would change that survey. The importer checks the survey ID, enclosing
+path and ordered child IDs. Recheck the decision after any source edit,
+even when IDs stay the same. The original document remains unchanged.
+The mapping also works with `Survey.from_qsf` and the CLI option
+`--empty-branch-conditions decisions.json`.
+
 For a supported ending with a `Screened` or `QuotaMet` response flag,
 `report.flow_endings` identifies the hidden compute question and its
 `response_flag`. The question records that value only when the exit is

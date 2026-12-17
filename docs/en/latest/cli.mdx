@@ -272,6 +272,15 @@ export lacks a column layout. Confirm the intended order before calling
 `restore_scale_rows`. See the
 [shuffled grid example](https://github.com/expectedparrot/edsl/blob/qsf/edsl/interop/qsf/README.md#restore-a-deleted-grid-with-shuffled-rows).
 
+If `data.empty_branch_conditions` lists a branch with actions and a
+blank test, confirm whether it always runs or always skips when reached.
+Copy the confirmed entries into `decisions.json`, retaining the flow ID
+keys and survey, parent and child IDs. Set `take_branch` to a JSON
+Boolean. Omit unresolved entries. Run
+`ep surveys import-qsf study.qsf -o study.ep --empty-branch-conditions decisions.json`.
+The report records the decisions. Parent and child conditions still apply.
+If the missing test varies by respondent, recover the original logic.
+
 With `ep surveys import-qsf --include-archived-questions`, inspect
 `data.archived_timer_inputs`. For an entry with `choice_history`, the
 separate archived survey assumes no earlier visits. Supply the previously
