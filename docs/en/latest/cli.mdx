@@ -320,6 +320,25 @@ export lacks a column layout. Confirm the intended order before calling
 `restore_scale_rows`. See the
 [shuffled grid example](https://github.com/expectedparrot/edsl/blob/qsf/edsl/interop/qsf/README.md#restore-a-deleted-grid-with-shuffled-rows).
 
+**Country screens with a blank inner test.** Check
+`data.inferred_country_screens` after `ep surveys import-qsf`. In an
+entry sequence with two separate single-choice screens and distinct
+screened messages from the same library, a blank branch can wrap the
+only exit under a country mismatch test. The draft keeps the outer
+test and treats the inner branch as an extra level of nesting. This is
+an inference about eligibility. Verify the exact exit ID with the author
+before fielding. The CLI warns and `--strict` stops before saving.
+
+For example, if the test excludes countries other than FR, check that
+BE reaches the screened message while FR and a blank country continue.
+Test any earlier device gate first. To confirm or override the draft,
+copy the corresponding entry from `data.empty_branch_conditions` to a
+JSON mapping keyed by its flow ID, preserving the hash and examples.
+Set `take_branch` to `true` to retain the exit when the country test
+matches or `false` to skip it. Pass the file with
+`--empty-branch-conditions decisions.json`. If another condition was
+intended, recover it before launch.
+
 If `data.empty_branch_conditions` lists a branch with actions and a
 blank test, confirm whether it always runs or always skips when reached.
 Copy the confirmed entries into `decisions.json`, retaining the flow ID

@@ -60,6 +60,7 @@ from .best_worst import best_worst
 from .branch_followups import branch_followup
 from .duration_screen import CLOCK, inferred_clock
 from .repeated_followups import repeated_followups
+from .country_screens import entry_country_screens
 from .cell_followups import cell_followup, entry_table
 from .displayed_choices import field_sample, option_lookup
 from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
@@ -826,6 +827,7 @@ class QSFImportResult(_GraphicCaptions):
     slider_sources: dict[str, dict] = field(default_factory=dict)
     country_code_replacements: dict[str, dict] = field(default_factory=dict)
     empty_branch_conditions: dict[str, dict] = field(default_factory=dict)
+    inferred_country_screens: list[dict] = field(default_factory=list)
     repeated_choice_ids: dict[str, dict] = field(default_factory=dict)
 
     @property
@@ -1322,6 +1324,7 @@ def import_qsf(
             key: entry for key, entry in bindings.items() if entry["replacement_qid"] is None
         }
         compiler.repeated_followups = repeated_followups(compiler, conditions)
+        compiler.entry_country_screens = entry_country_screens(compiler, conditions, _end_settings)
         if not compiler.scripted:
             compiler.country_exits = exits.copy()
         compiler.branch_decisions = {
@@ -1374,6 +1377,7 @@ def import_qsf(
         raise ValueError(f"Could not apply country_code_replacements for {sorted(unused)}")
     result.country_code_replacements = {k: v for k, v in exits.items() if k in applied}
     result.empty_branch_conditions = conditions
+    result.inferred_country_screens = compiler.inferred_country_screens
     result.scale_totals = totals
     result.scale_total_evidence = total_evidence
     for qid, entry in totals.items():
@@ -1860,6 +1864,8 @@ class _Compiler:
         self.country_exits = {}
         self.branch_decisions = {}
         self.repeated_followups = {}
+        self.entry_country_screens = {}
+        self.inferred_country_screens = []
         self.active_answer_branch = None
         self.branch_choice_pipes = {}
         self.branch_answers = {}
@@ -5703,6 +5709,20 @@ class _Compiler:
         elif (self.branch_decisions and node.id in self.branch_decisions and not position_test and not uncertain
                 and node.branch_logic == {"Type": "BooleanExpression"}):
             expr = str(self.branch_decisions.pop(node.id))
+        elif (self.entry_country_screens and node.id in self.entry_country_screens
+              and guard and not uncertain and not position_test
+              and self.active_answer_branch is not None
+              and self.active_answer_branch.id == self.entry_country_screens[node.id]["parent_flow_id"]):
+            plan = self.entry_country_screens[node.id]
+            # The length of assignments determines later draw names.
+            self.inferred_country_screens.append(plan)
+            self.report(
+                node.id, "InferredCountryScreen",
+                f"The draft applies the enclosing country test to {plan['exit_flow_id']} "
+                f"despite the blank inner test. Known countries other than {plan['country_code']} "
+                "are screened out. Confirm this before fielding with empty_branch_conditions.",
+            )
+            expr = "True"
         elif (self.repeated_followups and node.id in self.repeated_followups
               and guard and not uncertain and not position_test):
             plan = self.repeated_followups[node.id]

@@ -2238,6 +2238,25 @@ Check `data.allocations[].alternatives[].implicit_empty_blocks` when a local Sta
 
 **Review repeated option IDs.** If a fixed radio order lists IDs 5, 8, 8 and 12, the importer can offer three choices when each ID has one label and a distinct response code. Check `data.repeated_choice_ids` in the CLI output. It shows both orders and the original response codes. A gap in those codes does not establish that an option is missing. Confirm the labels and codes against the study codebook.
 
+**Country screens with a blank inner test.** Check
+`data.inferred_country_screens` after `ep surveys import-qsf`. In an
+entry sequence with two separate single-choice screens and distinct
+screened messages from the same library, a blank branch can wrap the
+only exit under a country mismatch test. The draft keeps the outer
+test and treats the inner branch as an extra level of nesting. This is
+an inference about eligibility. Verify the exact exit ID with the author
+before fielding. The CLI warns and `--strict` stops before saving.
+
+For example, if the test excludes countries other than FR, check that
+BE reaches the screened message while FR and a blank country continue.
+Test any earlier device gate first. To confirm or override the draft,
+copy the corresponding entry from `data.empty_branch_conditions` to a
+JSON mapping keyed by its flow ID, preserving the hash and examples.
+Set `take_branch` to `true` to retain the exit when the country test
+matches or `false` to skip it. Pass the file with
+`--empty-branch-conditions decisions.json`. If another condition was
+intended, recover it before launch.
+
 **Duration screens.** Check `data.inferred_duration_screens` for a
 transposed letter pair in a declared survey clock. The draft uses
 `Q_TotalDuration` for these screens. Confirm the original operand and

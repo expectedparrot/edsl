@@ -993,6 +993,25 @@ original document remains unchanged.
 The mapping also works with `Survey.from_qsf` and the CLI option
 `--empty-branch-conditions decisions.json`.
 
+**Country screens with a blank inner test.** Check
+`data.inferred_country_screens` after `ep surveys import-qsf`. In an
+entry sequence with two separate single-choice screens and distinct
+screened messages from the same library, a blank branch can wrap the
+only exit under a country mismatch test. The draft keeps the outer
+test and treats the inner branch as an extra level of nesting. This is
+an inference about eligibility. Verify the exact exit ID with the author
+before fielding. The CLI warns and `--strict` stops before saving.
+
+For example, if the test excludes countries other than FR, check that
+BE reaches the screened message while FR and a blank country continue.
+Test any earlier device gate first. To confirm or override the draft,
+copy the corresponding entry from `data.empty_branch_conditions` to a
+JSON mapping keyed by its flow ID, preserving the hash and examples.
+Set `take_branch` to `true` to retain the exit when the country test
+matches or `false` to skip it. Pass the file with
+`--empty-branch-conditions decisions.json`. If another condition was
+intended, recover it before launch.
+
 For an empty branch inside a country check leading to a screened message,
 inspect `country_screen.when_parent_reached` in the decision entry. Each
 example lists a country code and the exit flow ID for each value of

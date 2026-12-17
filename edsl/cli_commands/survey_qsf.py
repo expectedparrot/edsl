@@ -232,6 +232,8 @@ def import_qsf_command(
     effect of each decision on a screened exit. Keep the complete entry,
     including flow_sha256. Set only take_branch. A true value still
     requires every parent condition. Omit unresolved entries.
+    Review data.inferred_country_screens for country exits with a blank
+    inner test. Confirm or disable one with --empty-branch-conditions.
     Inspect data.inferred_quota_references for an inferred overall limit.
     Confirm the completion counter with --quota-references before launch.
     Check data.inferred_duration_screens before launch. A transposed
@@ -940,6 +942,7 @@ def import_qsf_command(
         "inferred_duration_screens": [
             a for a in report.assignments if a.get("kind") == "inferred_duration_screen"
         ],
+        "inferred_country_screens": report.inferred_country_screens,
         "repeated_followups": [a for a in report.assignments if a.get("kind") == "repeated_followup"],
         "branch_followups": [
             a for a in report.assignments if a.get("kind") == "branch_followup"
@@ -1904,6 +1907,7 @@ def import_qsf_command(
         "empty_branch_conditions": report.empty_branch_conditions,
         "repeated_choice_ids": report.repeated_choice_ids,
         "inferred_duration_screens": summary["inferred_duration_screens"],
+        "inferred_country_screens": summary["inferred_country_screens"],
         "repeated_followups": summary["repeated_followups"],
         "branch_followups": summary["branch_followups"],
         "grouped_integers": summary["grouped_integers"],
@@ -2150,6 +2154,12 @@ def import_qsf_command(
     except Exception as exc:
         error("QSF_WRITE_ERROR", str(exc), details=[summary], exit_code=EXIT_ERROR)
     warnings = []
+    if summary["inferred_country_screens"]:
+        warnings.append({
+            "code": "QSF_INFERRED_COUNTRY_SCREEN",
+            "message": "An entry screen applies the country test across a blank inner branch. "
+                       "Check inferred_country_screens and confirm eligibility before fielding.",
+        })
     if summary["inferred_quota_references"]:
         warnings.append({
             "code": "QSF_INFERRED_OVERALL_QUOTA",
