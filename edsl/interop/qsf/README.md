@@ -2655,6 +2655,14 @@ location and browser metadata for identifiers. Earlier records are unchanged.
 A request made only at an exit still needs review. See
 `ep skills show edsl-human-survey --reference references/anonymous-links.md`.
 
+[Qualtrics disables thank-you emails](https://www.qualtrics.com/support/survey-platform/distributions-module/email-distribution/reminder-thank-emails/)
+when survey-wide anonymization is on. The source can still have
+`EmailThankYou` enabled on an ending. Inspect
+`data.inactive_thank_you_emails` for the affected flow IDs. Keep the
+on-screen closing message and test each path with an anonymous link.
+Do not create an email callback for that switch. An exit-only request
+to anonymize answers cannot establish this policy.
+
 A multiple-choice item with no options can contain instructions. If the
 stem is optional and has no dynamic choices, the importer can preserve a
 scenario field or a submitted text answer in a `SurveyMessage`. The respondent

@@ -464,6 +464,11 @@ def _ending_options(source, options, *, quotas=False):
         del options["AnonymizeResponse"]
     if options.get("IgnoreResponse") == "No":
         del options["IgnoreResponse"]
+    # Qualtrics disables respondent thank-you email under survey-wide
+    # anonymization. A public URL or an exit-only flag is insufficient.
+    if (source.options.raw.get("AnonymizeResponse") == "Yes"
+            and options.get("EmailThankYou") in ("true", "Yes")):
+        del options["EmailThankYou"]
     if (
         quotas
         and options.get("ResponseFlag") in ("QuotaMet", "Screened")
@@ -5172,6 +5177,10 @@ class _Compiler:
             )
             return
         options, flag, advanced, redirect_mode, redirect, message = settings
+        inactive_email = (
+            advanced and (node.raw.get("Options") or {}).get("EmailThankYou") in ("true", "Yes")
+            and "EmailThankYou" not in options
+        )
         review_redirect = (
             advanced and options == {"Advanced": "true"}
             and self.source.options.raw.get("SurveyTermination") == "Redirect"
@@ -5249,7 +5258,7 @@ class _Compiler:
         elif isinstance(self.quotas, (EntryQuotaPlan, ExitDrawPlan)):
             self.quotas.at_exit(self, node, guard)
         if (
-            not self.keep_terminal_marker and not summary and not flag and not marker_redirect
+            not self.keep_terminal_marker and not inactive_email and not summary and not flag and not marker_redirect
             and not marker_text and not review_redirect and not review_message and not scope
             and self.execution_flow.children
             and node is selected_single_child(self.execution_flow.children[-1])
@@ -5263,6 +5272,8 @@ class _Compiler:
             self.rules.append((name, guard))
         ending = {"flow_id": node.id, "question": name, "skip_if": guard}
         ending.update(review)
+        if inactive_email:
+            ending["inactive_thank_you_email"] = True
         if scope:
             ending["completion_scope"] = scope
         if flag:

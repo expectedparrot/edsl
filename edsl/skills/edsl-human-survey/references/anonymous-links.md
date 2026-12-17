@@ -19,6 +19,14 @@ applies from opening, including when a stop repeats the option. A request
 confined to one exit needs review. A separate discard rule deletes a
 response on the specified exit.
 
+[Qualtrics disables thank-you emails](https://www.qualtrics.com/support/survey-platform/distributions-module/email-distribution/reminder-thank-emails/)
+when survey-wide anonymization is on. The source can still have
+`EmailThankYou` enabled on an ending. Inspect
+`data.inactive_thank_you_emails` for the affected flow IDs. Keep the
+on-screen closing message and test each path with an anonymous link.
+Do not create an email callback for that switch. An exit-only request
+to anonymize answers cannot establish this policy.
+
 Share a public browser link. Login requirements conflict with this setting.
 Coopr refuses invitations, agent attempts, handoffs and Prolific attribution
 before opening. A signed-in browser can answer without its account being

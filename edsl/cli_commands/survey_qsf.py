@@ -185,6 +185,8 @@ def import_qsf_command(
     Review default_recodes in data.field_calculations against the source codes.
     Check data.anonymous_link_only before distributing a survey. It requires
     a public browser link without login, invitations or Prolific attribution.
+    Check data.inactive_thank_you_emails for exits where survey-wide
+    anonymization prevents respondent email. Keep the browser message.
     In data.budget_recaps, inspect each cell's source question, choice
     and option. For data.archived_budget_recaps supply a keyed budget per
     source QID in the scenario before reusing the message.
@@ -1258,6 +1260,9 @@ def import_qsf_command(
         summary["missing_confirmation_messages"] = missing
     if report.source.options.raw.get("AnonymizeResponse") == "Yes":
         summary["anonymous_link_only"] = True
+        inactive = [step["flow_id"] for step in report.flow_endings if step.get("inactive_thank_you_email")]
+        if inactive:
+            summary["inactive_thank_you_emails"] = inactive
         summary["anonymous_link_guide"] = "ep skills show edsl-human-survey --reference references/anonymous-links.md"
     for key, bank in (("picture_tables", report), ("archived_picture_tables", report.archived_questions)):
         if bank is None:
@@ -1978,6 +1983,12 @@ def import_qsf_command(
         warnings.append({
             "code": "QSF_RESPONSE_SUMMARY",
             "message": "The completing browser can print the submitted answers. Check both early and normal exits.",
+        })
+    if summary.get("inactive_thank_you_emails"):
+        warnings.append({
+            "code": "QSF_INACTIVE_THANK_YOU_EMAIL",
+            "message": "Survey-wide anonymization disables respondent thank-you email. "
+                       "Check the on-screen message at each listed exit.",
         })
     if summary.get("anonymous_link_only"):
         warnings.append({

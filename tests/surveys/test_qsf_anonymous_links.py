@@ -52,6 +52,45 @@ def test_anonymous_link_preserves_repeated_stop_and_notice(tmp_path):
     assert guide.exit_code == 0 and "anonymous_link_only" in guide.output
 
 
+@pytest.mark.parametrize("switch", ["true", "Yes"])
+def test_thank_you_is_inactive_only_for_a_survey_wide_anonymous_link(tmp_path, switch):
+    data = redirect_survey()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    early, final = flow[1]["Flow"][0], flow[-1]
+    early["Options"].update(EmailThankYou=switch, AnonymizeResponse="Yes")
+    final["Options"].update(EmailThankYou=switch, SurveyTermination="DisplayMessage",
+                            EOSMessageLibrary="lib", EOSMessage="finish")
+    library = {"lib": {"finish": "Thank you for your time."}}
+    identified = import_qsf(data, allocation_scope="study", completion_messages=library)
+    assert {"FL_out", "FL_complete"} <= {
+        d.source_id for d in identified.diagnostics if d.feature == "EndSurvey"
+    }
+    anonymous(data)
+    original = deepcopy(data)
+    report = import_qsf(data, allocation_scope="study", completion_messages=library)
+    assert data == original
+    assert not any(d.feature == "EndSurvey" for d in report.diagnostics)
+    first, last = report.flow_endings
+    assert first["inactive_thank_you_email"] and last["inactive_thank_you_email"]
+    assert first["redirect_url"] == early["Options"]["EOSRedirectURL"]
+    settings = report.humanize_schema["survey"]
+    assert settings["anonymous_link_only"]
+    assert settings["completion_messages"]["by_question"][last["question"]] == library["lib"]["finish"]
+    assert not any("email" in key for key in settings)
+    validate_humanize_schema(report.survey, report.humanize_schema)
+
+    src = tmp_path / "anonymous.qsf"
+    src.write_text(json.dumps(data))
+    output = CliRunner().invoke(app, ["surveys", "import-qsf", str(src),
+        "--allocation-scope", "study", "--output", str(tmp_path / "study.ep")])
+    assert output.exit_code == 0, output.output
+    result = json.loads(output.output)
+    assert result["data"]["inactive_thank_you_emails"] == ["FL_out", "FL_complete"]
+    assert "QSF_INACTIVE_THANK_YOU_EMAIL" in {w["code"] for w in result["warnings"]}
+    missing = import_qsf(data, allocation_scope="study")
+    assert any(d.feature == "EndSurvey" and d.source_id == "FL_complete" for d in missing.diagnostics)
+
+
 def test_anonymous_link_keeps_explicit_discard_markers():
     data, _ = screening()
     report = import_qsf(anonymous(data), allocation_scope="study")
@@ -63,7 +102,7 @@ def test_anonymous_link_keeps_explicit_discard_markers():
     assert len(settings["discard_on_exit"]) == 2
 
 
-@pytest.mark.parametrize("change", [{"AnonymizeResponse": "No"}, {"EmailThankYou": "Yes"},
+@pytest.mark.parametrize("change", [{"AnonymizeResponse": "No"}, {"EmailThankYou": "unknown"},
                                     {"IgnoreResponse": "Yes"}])
 def test_other_exit_effects_stay_in_review(change):
     data = redirect_survey()
