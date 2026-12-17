@@ -5,6 +5,7 @@ import io
 
 from .paper import (
     CHOICES,
+    LOCAL_FORM_PREFIX,
     collection_copy,
     directions,
     draw_markers,
@@ -424,7 +425,11 @@ def render_card(
                 limit=qr_left - LEFT,
             )
         caption = (
-            "PREVIEW ONLY" if not code else f"PACKET {index+1:03}" if tokens else ""
+            "PREVIEW ONLY"
+            if not code
+            else f"VERSION {tokens[index]}"
+            if tokens and code.startswith(LOCAL_FORM_PREFIX)
+            else f"PACKET {index+1:03}" if tokens else ""
         )
         label(
             qr_left + qr_size / 2,

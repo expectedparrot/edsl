@@ -448,3 +448,240 @@ def print_sheets_command(pdf, stock, copies, destination):
 
 
 paper.add_command(print_sheets_command)
+
+
+def _job_settings(schema, page_size):
+    from .humanize import _read_json_or_gzip
+
+    settings = _read_json_or_gzip(schema) if schema else {}
+    if page_size:
+        survey_settings = settings["survey"] = settings.get("survey") or {}
+        opts = survey_settings["paper"] = survey_settings.get("paper") or {}
+        opts["page_size"] = page_size
+    return settings
+
+
+def _load_job(path):
+    from edsl.jobs import Jobs
+    from edsl.surveys import Survey
+
+    from .humanize import _load_costable_object
+
+    obj = _load_costable_object(Path(path), local=True)
+    if not isinstance(obj, (Jobs, Survey)):
+        raise ValueError(f"Expected a Jobs or Survey object, got {type(obj).__name__}.")
+    return obj
+
+
+@click.command("export-pdf")
+@click.argument("job", type=click.Path(exists=True))
+@click.option("--title", default="Survey", show_default=True)
+@click.option("--schema", type=FILE, help="Optional Humanize JSON with paper settings.")
+@click.option("--page-size", type=PAGE_SIZE)
+@click.option(
+    "--transcribe-model",
+    help="Vision model that will read handwriting and unclear marks, such as gpt-4o. "
+    "Prints an AI notice; read-scans --form uses it by default.",
+)
+@click.option("-o", "--output", "destination", type=DEST, required=True)
+@_guard
+def export_job_pdf(job, title, schema, page_size, transcribe_model, destination):
+    """Print one scannable version per scenario, to photocopy and read locally.
+
+    JOB is a Jobs or Survey file without agents. Read the scans with
+    ep jobs read-scans JOB SCANS --form PDF, passing this blank PDF.
+    """
+    from edsl.surveys.paper_local import build_forms
+
+    _different(destination, job, schema)
+    settings = _job_settings(schema, page_size)
+    pdf, form = build_forms(
+        _load_job(job), title, humanize_schema=settings, transcribe_model=transcribe_model
+    )
+    with private_output(destination) as target:
+        target.write_bytes(pdf)
+    output(
+        dict(
+            saved=str(destination),
+            form_id=form["form_id"],
+            versions=form["versions"],
+            pages_per_version=form["pages"],
+            reusable=True,
+            transcribe_model=transcribe_model,
+        ),
+        warnings=form["warnings"],
+    )
+
+
+@click.command("read-scans")
+@click.argument("job", type=click.Path(exists=True))
+@click.argument("scans", nargs=-1, required=True, type=FILE)
+@click.option(
+    "--form",
+    "form_pdf",
+    type=FILE,
+    help="The blank PDF from export-pdf. Supplies the title, schema and page size.",
+)
+@click.option("--title", default=None, help="The title used when printing (default Survey).")
+@click.option("--schema", type=FILE, help="The Humanize JSON used when printing.")
+@click.option("--page-size", type=PAGE_SIZE, help="The page size used when printing.")
+@click.option(
+    "--corrections",
+    type=FILE,
+    help='JSON of reviewed values by copy and field, e.g. {"copy-0001": {"why": "text"}}.',
+)
+@click.option(
+    "--review-job",
+    "review_job_path",
+    type=DEST,
+    help="Save an EDSL Job that asks a vision model to read each flagged field. Run it with ep run.",
+)
+@click.option(
+    "--readings",
+    type=click.Path(exists=True, path_type=Path),
+    help="Results of running the --review-job Job. Applied before --corrections.",
+)
+@click.option(
+    "--transcribe-model",
+    help="Vision model for what the scanner cannot settle, such as gpt-4o. "
+    "Defaults to the model saved with --form. Calls the provider.",
+)
+@click.option("--no-transcribe", is_flag=True, help="Do not call a model, even one saved with the form.")
+@click.option(
+    "--review-survey",
+    "review_survey_path",
+    type=DEST,
+    help="Save a Job for people to settle what remains, for ep humanize create --scenario_method single_scenario.",
+)
+@click.option(
+    "--review-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Save each handwriting or flagged crop as copy-NNNN.FIELD.png.",
+)
+@click.option("--report", "report_path", type=DEST, help="Save the full review report as JSON.")
+@click.option(
+    "--revise",
+    is_flag=True,
+    help="Save a new revision of an existing Results .ep, keeping its Expected Parrot link.",
+)
+@click.option("-o", "--output", "destination", type=DEST, required=True)
+@_guard
+def read_scans_command(
+    job, scans, form_pdf, title, schema, page_size, corrections, review_job_path,
+    readings, transcribe_model, no_transcribe, review_survey_path, review_dir,
+    report_path, revise, destination,
+):
+    """Turn scanned paper copies into Results. Each complete copy is one Result.
+
+    SCANS are PDFs or images with one sheet per page, in any number. Keep each
+    copy's pages together and in order. Photocopies of the same version count
+    separately. Unclear marks and handwriting are None and listed for review.
+    """
+    from edsl.cli_shared import save_edsl_object
+    from edsl.surveys.paper_local import form_settings, read_paper_results
+
+    _different(destination, job, *scans)
+    if form_pdf:
+        if title is not None or schema or page_size:
+            raise click.UsageError("--form already supplies --title, --schema and --page-size.")
+        printed = form_settings(form_pdf)
+        title, settings = printed["title"], printed["humanize_schema"]
+        transcribe_model = transcribe_model or printed.get("transcribe_model")
+    else:
+        title = "Survey" if title is None else title
+        settings = _job_settings(schema, page_size)
+    fixes = json.loads(corrections.read_text(encoding="utf8")) if corrections else None
+    if fixes is not None and not isinstance(fixes, dict):
+        raise ValueError("Corrections must be a JSON object keyed by copy.")
+    if no_transcribe or readings:
+        transcribe_model = None
+    loaded = None
+    if readings:
+        from edsl.results import Results
+
+        from .humanize import _load_costable_object
+
+        loaded = _load_costable_object(readings, local=True)
+        if not isinstance(loaded, Results):
+            raise ValueError("--readings expects the Results of running the review Job.")
+    import contextlib
+    import sys
+
+    # Remote inference prints progress; stdout must stay one JSON document.
+    with contextlib.redirect_stdout(sys.stderr):
+        results, report = read_paper_results(
+            _load_job(job),
+            scans,
+            title=title,
+            humanize_schema=settings,
+            corrections=fixes,
+            readings=loaded,
+            transcribe_model=transcribe_model,
+            review_dir=review_dir,
+            make_review_job=bool(review_job_path),
+            make_review_survey=bool(review_survey_path),
+        )
+    pending = report.pop("review_job", None)
+    people = report.pop("review_survey", None)
+    if not report["copies"]:
+        raise ValueError(
+            "No complete copies were read. "
+            + "; ".join(f"{r['file']} page {r['page']}: {r['reason']}" for r in report["rejected"][:5])
+        )
+    if revise:
+        if destination.suffix != ".ep" or not destination.exists():
+            raise click.UsageError("--revise updates an existing Results .ep package.")
+        info = results.git.save(destination, allow_new_commit=True, sync_coop=False)
+        saved = dict(path=str(destination), format="ep", object_type="Results", commit=info.get("commit"))
+    else:
+        saved = save_edsl_object(results, str(destination), sync_coop=False)
+    review_survey_saved = None
+    if review_survey_path and people is not None:
+        _different(review_survey_path, destination, job, *scans)
+        review_survey_saved = save_edsl_object(people, str(review_survey_path), sync_coop=False)
+    review_job_saved = None
+    if review_job_path and pending is not None:
+        _different(review_job_path, destination, job, *scans)
+        review_job_saved = save_edsl_object(pending, str(review_job_path), sync_coop=False)
+    if report_path:
+        _different(report_path, destination, job, *scans)
+        with private_output(report_path) as target:
+            target.write_text(json.dumps(report, indent=2), encoding="utf8")
+    notes = []
+    if report["rejected"]:
+        notes.append(f"{len(report['rejected'])} page(s) were not read. See data.rejected.")
+    commands = []
+    if review_job_saved:
+        commands.append(f"ep run {review_job_path} --model gpt-4o --output readings.ep")
+    if review_survey_saved:
+        commands.append(
+            f"ep humanize create --jobs {review_survey_path} --scenario_method single_scenario "
+            '--name "Review paper scans"'
+        )
+    if report["needs_people"]:
+        notes.append(
+            f"{report['needs_people']} answer(s) need a person. "
+            + (
+                "Take the review survey in Humanize, then pass its responses as --readings."
+                if review_survey_saved
+                else "Add --review-survey to review them in Humanize, or supply --corrections."
+            )
+        )
+    needs_people = [item for item in report["review"] if item["issues"]]
+    output(
+        dict(
+            saved=saved,
+            form_id=report["form_id"],
+            copies=report["copies"],
+            transcribe_model=transcribe_model,
+            needs_people=report["needs_people"],
+            rejected=report["rejected"][:50],
+            review=needs_people[:50],
+            review_truncated=len(needs_people) > 50,
+            decided=sum(len(item["notes"]) for item in report["review"]),
+            review_job=review_job_saved,
+            review_survey=review_survey_saved,
+            next_commands=commands,
+        ),
+        warnings=notes,
+    )

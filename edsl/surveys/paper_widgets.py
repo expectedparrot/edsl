@@ -248,6 +248,28 @@ def draw_widget(
             cells = 1 if q.background == "blank" else 10
             p["grid_pitch"] = side / cells
             grid(x, top, cells, cells, side / cells)
+            if q.initial_lines and not measure:
+                # Locked starting lines. Only readers that subtract the blank form
+                # (edsl.surveys.paper_local) allow them on paper.
+                (x0, x1), (y0, y1) = q.x_range, q.y_range
+                pdf.saveState()
+                pdf.setStrokeColor("#5B6B73")
+                pdf.setLineWidth(1.2)
+                pdf.setDash(4, 2)
+                for item in q.initial_lines:
+                    points = [
+                        (
+                            x + (px - x0) / (x1 - x0) * side,
+                            height - (top + side - (py - y0) / (y1 - y0) * side),
+                        )
+                        for px, py in item["points"]
+                    ]
+                    path = pdf.beginPath()
+                    path.moveTo(*points[0])
+                    for point in points[1:]:
+                        path.lineTo(*point)
+                    pdf.drawPath(path)
+                pdf.restoreState()
             if axes:
                 for j in (0, 2, 4, 5, 6, 8, 10):
                     for a, b, horiz in [(*q.x_range, True), (*q.y_range, False)]:

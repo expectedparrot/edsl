@@ -18,6 +18,16 @@ MARKERS = (0xB532, 0x0F9A, 0x332D, 0x9946)
 CENTERS = ((32, 32), (580, 32), (580, 760), (32, 760))
 
 
+def _logo():
+    from pathlib import Path
+
+    from reportlab.lib.utils import ImageReader
+
+    return ImageReader(str(Path(__file__).parent / "assets" / "expected_parrot_logo.png"))
+# Forms printed from a Job and read locally. Copies are reusable, so no packet number.
+LOCAL_FORM_PREFIX = "edsl-paper:"
+
+
 def pdf_file(data, filename):
     from ..scenarios.file_store import FileStore
 
@@ -332,6 +342,8 @@ def _render(
     pdf = Canvas(out, pagesize=dimensions)
     pdf.setTitle(title)
     ink, accent = "#162A38", "#006B63"
+    name_label = paper.get("name_label") or ""
+    LOGO = _logo()
     layout = dict(
         page_size=size, version=1, markers=CENTERS, fields=[], warnings=warnings
     )
@@ -365,18 +377,18 @@ def _render(
             (dimensions[0] - 612 * scale) / 2, (dimensions[1] - 792 * scale) / 2
         )
         pdf.scale(scale, scale)
-        label(
-            57,
-            40,
-            (
-                "EXPECTED PARROT    /    PAPER SURVEY"
-                if code
-                else "EXPECTED PARROT    /    PRINT PREVIEW"
-            ),
-            9,
-            "Helvetica-Bold",
-            accent,
-        )
+        # Brand mark: the E[parrot] logo and the site, small and out of the way.
+        pdf.drawImage(LOGO, 57, 792 - 44, width=25, height=14, mask="auto")
+        label(86, 40, "expectedparrot.com" if code else "expectedparrot.com  /  PRINT PREVIEW", 8, "Helvetica", accent)
+        if name_label:
+            # A write-in line on every page, so a loose sheet can be matched to its taker.
+            text = print_text(name_label)
+            label(250, 40, text, 9, "Helvetica-Bold")
+            start = 254 + pdf.stringWidth(text, "Helvetica-Bold", 9)
+            pdf.setStrokeColor(ink)
+            pdf.setLineWidth(0.6)
+            pdf.line(start, 792 - 42, 470, 792 - 42)
+            layout["name_box"] = [start, 22, 470, 46]
         lines = split(title, "Times-Bold", 23, 402)
         if len(lines) > 2 and page == 1 and not packet_index:
             warnings.append("The title was shortened to two lines.")
@@ -419,7 +431,11 @@ def _render(
             label(
                 348,
                 763,
-                f"Packet {packet_index+1:03}    /    {tokens[packet_index][:5]}",
+                (
+                    f"Version {tokens[packet_index]}"
+                    if code.startswith(LOCAL_FORM_PREFIX)
+                    else f"Packet {packet_index+1:03}    /    {tokens[packet_index][:5]}"
+                ),
                 9,
                 "Helvetica-Bold",
                 accent,

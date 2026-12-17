@@ -396,6 +396,8 @@ class PaperSurveySettings(HumanizeSchemaBase):
     collection_instructions: str = Field(default="", max_length=100)
     phone_upload: bool = Field(default=False, strict=True)
     transcribe_handwriting: bool = Field(default=False, strict=True)
+    # Prints a write-in line in the header of every page, such as "Student name".
+    name_label: str = Field(default="", max_length=30)
     page_size: PaperPageSize = "letter"
     card_label: str = Field(default="Feedback", max_length=42)
     card_note: str = Field(default="", max_length=50)

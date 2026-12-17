@@ -15,6 +15,7 @@ Choose the operation the user needs. A request to see a card or try a layout onl
 | Register a QR code, print copies, collect a stack, review or get Results | [Registration, uploads and review](references/collection.md) |
 | Finish on a phone or add an AI interviewer | [Paper-to-online continuation](references/design.md#continue-online) |
 | Use the paper survey API from Python | [Survey and Coop API](references/python.md) |
+| Print a quiz or one version per scenario and read scans locally, without Coop | `edsl:edsl-paper-scans` |
 
 For an existing survey, use the `paper` extra to make a local proof. Choose settings from the brief. Ask only about decisions that change the study or what happens to respondent data.
 

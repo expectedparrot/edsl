@@ -38,6 +38,17 @@ ep humanize paper create UUID --collection-mode either --packets 30 -o forms.pdf
 
 Use `survey.paper.collection_instructions` for up to 100 characters of custom return text. Check the fit and wording on a proof. This overrides the body on cards and sheets, while preserving the heading and any required continuation directions. The legacy `phone_upload` alone selects `self_upload` when true and `proctor` when false. Conflicting settings are rejected. Prefer just the mode for new forms.
 
+## Print and read scans locally from a Job
+
+To get Results from paper without Coop, print a Job with `ep jobs export-pdf` and read the scans with `ep jobs read-scans`. Install the `paper` extra. Each scenario becomes one printed version. The forms are reusable, so 20 photocopies of one version scanned give 20 Results. The Job must not contain agents.
+
+```bash
+ep jobs export-pdf quiz.ep --title "Unit 3 quiz" --schema paper.json --transcribe-model gpt-4o -o quiz.pdf
+ep jobs read-scans quiz.ep scans.pdf --form quiz.pdf --review-survey review-survey.ep -o results.ep
+```
+
+Set `survey.paper.name_label` (such as "Student name") in `paper.json` to print a name line on every page. Circles, X marks on scales and brackets are read automatically, and drawings are digitized into strokes. Clear but imperfect marks are decided and explained in each answer's comment. With `--transcribe-model`, which prints an AI notice on the form, a vision model reads handwriting and the name (`agent.paper_name`). Only real conflicts stay `None` and are counted in `data.needs_people`; `--review-survey` saves a Job that people can take in Humanize, and its responses go back in with `--readings`. `--corrections` overrides everything. In Python use `job.to_pdf(...)` and `job.read_scans(...)`. See `ep skills show edsl-paper-scans`.
+
 ## Collect paper and web responses together
 
 Use a running Coop server with paper collection enabled. Creating a live form stores a fixed layout for an existing Humanize survey. Use the registered PDF when collecting responses.
@@ -120,13 +131,13 @@ The Python and HTTP interfaces use the same Humanize schema. Include only names 
 
 - Free text supports `grid`, `lines`, `boxes` for one character per box, and `phone` for an international number with a leading plus. Phone numbers remain text. Reviewers transcribe math and handwriting from the scan.
 - Email, URL, date and budget default to boxes. Choose `lines` for long amounts or addresses. Email and URL use two rows by default. Increase `writing_lines` for more characters. Review punctuation and replace any `[unclear]` markers in requested AI drafts.
-- Numerical sliders print a line by default. Draw one X with its center at the answer. Coopr uses the nearest allowed step, starting at the minimum. The last tick is the largest selectable value. Multiple marks and crossings near a rounding boundary go to review. For very fine steps, choose `--paper-layout score=lines` to write the exact value. Use `--paper-layout score=bubbles` for up to 120 selectable circles when space permits. A digit grid takes precedence.
+- Numerical sliders print a line by default. Draw one X with its center at the answer. Locally read forms use the nearest allowed step, starting at the minimum. The last tick is the largest selectable value. The Coopr scanner does not yet read X marks on scales (expectedparrot/coopr#4908). For very fine steps, choose `--paper-layout score=lines` to write the exact value. Use `--paper-layout score=bubbles` for up to 120 selectable circles when space permits. A digit grid takes precedence.
 - To collect a range with one mark, use `--paper-layout window=bracket` on a bounded `QuestionNumericalRange`. Draw a bracket above the scale with each leg touching an endpoint. A single X means equal endpoints. The two review fields are minimum and maximum. The answer remains `{"min": 9.5, "max": 12.5}`. For half-hour steps on a 24-hour clock, set `questions.window.paper` to `{"layout":"bracket","min":8,"max":20,"step":0.5}`. Both bounds must be provided by the question or paper settings. Use a single-day window in increasing order.
 - A numerical range with a slider under `paper` prints separate minimum and maximum lines. Add `"layout": "bubbles"` within that object for two bubble scales. Linear scales and five-point Likert questions retain bubbles by default. Choose `--paper-layout rating=x` to use the nearest labeled rating instead.
 - Rank uses bubbles by default. With `boxes`, write the rank beside each selected item. Each rank must appear once.
 - Distribution uses written percentages by default. The optional histogram uses one bubble per column in 10 percentage point steps. Include zeros. The total must be 100%. The filler and Results use fractions totaling 1.
 - A side-by-side table mixes choice groups with text and number cells. Wide tables may need a larger page or online collection.
-- Use a drawing question for coordinates. Each named curve gets its own plot. Locked reference lines require online collection. Coopr estimates simple paths locally and sends drawings for review. Compare the trace with the scan and redraw ambiguous paths, especially crossings and loops. Stroke order is an estimate.
+- Use a drawing question for coordinates. Each named curve gets its own plot. Locked reference lines (`initial_lines`) print as dashed lines on forms read with `ep jobs read-scans`, which subtracts the printed form; Coopr forms still require online collection for them (expectedparrot/coopr#4910). The local reader digitizes drawings into strokes in plot units, ordered left to right. Coopr sends drawings for review (expectedparrot/coopr#4911). Give a plotting question `background="cartesian"` with ranges and labels so the axes are printed.
 
 ### Proofreading a passage
 

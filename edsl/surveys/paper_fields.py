@@ -6,6 +6,8 @@ from a PDF. The collector validates against the original, registered survey.
 
 import csv
 import io
+from contextlib import contextmanager
+from contextvars import ContextVar
 import math
 import json
 from fractions import Fraction
@@ -24,6 +26,20 @@ EXTENDED = (
     | WRITING
     | {"survey_message", "top_k", "dropdown", "list", "side_by_side", "drawing"}
 )
+
+
+
+_PRINTED_GEOMETRY = ContextVar("paper_printed_geometry", default=False)
+
+
+@contextmanager
+def printed_geometry():
+    """Allow locked drawing lines on paper, for readers that subtract the blank form."""
+    token = _PRINTED_GEOMETRY.set(True)
+    try:
+        yield
+    finally:
+        _PRINTED_GEOMETRY.reset(token)
 
 
 def _record_columns(q):
@@ -82,8 +98,9 @@ def supports(q, settings=None):
     data = q.to_dict(add_edsl_version=False)
     if "{{" in str(data) or "{%" in str(data):
         return False
-    if k == "drawing" and q.initial_lines:
-        # Locked geometry must never be read as respondent ink.
+    if k == "drawing" and q.initial_lines and not _PRINTED_GEOMETRY.get():
+        # Locked geometry must never be read as respondent ink. Only a reader that
+        # subtracts the blank form (paper_local) can print it.
         return False
     if k in GRIDS | OTHER | {"dropdown", "top_k", "budget"}:
         if not _static(q.question_options):
