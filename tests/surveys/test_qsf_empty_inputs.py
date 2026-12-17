@@ -100,3 +100,21 @@ def test_deleted_dynamic_inputs_need_review(change):
     data, raw = deleted()
     raw.update(change)
     assert not import_qsf(data, include_archived_questions=True).archived_questions.input_templates
+
+
+def test_empty_deleted_dropdown_retains_only_the_template():
+    data, raw = deleted(False)
+    raw.pop("SubSelector")
+    raw.update(Selector="DL", ChoiceGroupOrder=["cg_1"], ChoiceGroups={
+        "cg_1": {"GroupLabel": "Group", "ChoiceGroupOrder": None, "Options": []}
+    }, Validation={"Settings": {"Type": "None", "ForceResponse": "OFF", "ForceResponseType": "ON"}})
+    result = import_qsf(data, include_archived_questions=True)
+    assert result.survey.question_names == ["intro"]
+    template = result.archived_questions.input_templates["QIDold"]
+    assert template == raw
+    restored = restore_input_rows(template, {"3": "Blue", "7": "Red"})
+    item, = restored.survey.questions
+    assert item.question_options == ["Blue", "Red"]
+    assert restored.humanize_schema["questions"][item.question_name]["optional"]
+    raw["ChoiceGroups"]["cg_1"]["Options"].append("7")
+    assert not import_qsf(data, include_archived_questions=True).archived_questions.input_templates

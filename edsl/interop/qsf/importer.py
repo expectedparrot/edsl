@@ -62,7 +62,7 @@ from .cell_followups import cell_followup, entry_table
 from .displayed_choices import field_sample, option_lookup
 from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
 from .highlights import highlight
-from .hot_spots import hot_spot, trailing_region_labels
+from .hot_spots import exact_region_count, hot_spot, prior_region_count, region_selected, trailing_region_labels
 from .loop_feedback import numbered_feedback, save_visit_prompts
 from .loop_retries import install_retry_exits
 from .loops import LOOP_PROMPTS, compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
@@ -2385,6 +2385,9 @@ class _Compiler:
             if (qid in discarded and qid not in self.duplicate_qids
                     and (locator := matrix_slider_locator(raw)) and locator[1] not in self.duplicate_qids):
                 source = locator[1]
+            count_rule = exact_region_count(raw)
+            if count_rule and count_rule["source_id"] != qid and qid in discarded:
+                source = count_rule["source_id"]
             inactive = discarded.get(qid) or unused.get(qid)
             draft = (
                 editor_passage(raw) if qid in discarded and len(locations[qid]) == 1
@@ -10931,6 +10934,12 @@ class _Compiler:
             # A page break establishes that the answer has been submitted.
             # Same-page reactions require a separate Humanize condition.
             source = test.get("QuestionID")
+            if self.raw.get(source, {}).get("QuestionType") == "HotSpot" and source in rows:
+                if (not ordered_page or source in page_answers or source in eligibility
+                        or source not in fixed_guards or fixed_guards[source] or len(rows[source][1]) != 1):
+                    return None
+                question, items = rows[source]
+                return region_selected(test, source, question, items[0])
             if self.raw.get(source, {}).get("QuestionType") == "HeatMap" and source in rows:
                 if not ordered_page or source in page_answers or source in eligibility:
                     return None
@@ -12893,6 +12902,11 @@ class _Compiler:
                 "unmarked": item.neutral_option,
                 "minimum": item.min_non_neutral, "maximum": item.max_non_neutral,
             }}
+        if items and (count := exact_region_count(raw)):
+            mapping["hot_spot_count"] = count
+            if count["message"] and count["message"].get("messageID"):
+                self.report(question.id, "HotSpotMessage", "The count rule uses standard validation feedback. "
+                            "Review the library reference in hot_spot_count before deployment.")
         if items and raw.get("QuestionType") == "HotSpot" and raw.get("Selector") == "LikeDislike":
             item, = items
             return {"region_ratings": {
@@ -13907,8 +13921,14 @@ class _Compiler:
                     raw = dict(raw, Choices={c.id: raw["Choices"][c.id] for c in q.choices},
                                ChoiceOrder=[c.id for c in q.choices])
                 self.scenario_field_names.update(self.names)
+                exact = exact_region_count(raw)
+                if exact and exact["source_id"] != q.id and (
+                    archived or not prior_region_count(self, exact["source_id"], q.id, exact["count"])
+                ):
+                    raise ValueError("Hot Spot count depends on an unverified earlier answer")
                 item, settings = hot_spot(
                     q, raw, name, self.graphics, self.graphic_fields, self.scenario_field_names, self.message_css,
+                    exact=exact,
                 )
                 self.names.update(field for field, _ in self.graphic_fields.values())
                 self.hot_spot_settings[name] = settings

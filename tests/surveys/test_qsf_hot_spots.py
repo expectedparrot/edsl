@@ -305,3 +305,106 @@ def test_unresolved_hot_spot_regions_stay_under_review(source, fault):
     report = import_qsf(data, graphics=files)
     assert "feedback" not in report.survey.question_names
     assert not any(a.get("kind") == "hot_spot_labels" for a in report.assignments)
+
+
+def counted_pair(source, *, separate=False, archived=False):
+    from copy import deepcopy
+
+    data, raw, files = source
+    locator = "q://QID2/SelectedAnswerCount/2"
+    test = dict(QuestionID="QID2", QuestionIsInLoop="no", QuestionIDFromLocator="QID2",
+                ChoiceLocator=locator, LeftOperand=locator, Operator="EqualTo",
+                RightOperand="1", LogicType="Question", Type="Expression")
+    raw["Validation"] = {"Settings": {"Type": "CustomValidation", "CustomValidation": {
+        "Logic": {"Type": "BooleanExpression", "0": {"Type": "If", "0": test}},
+        "Message": {"subMessageID": "VE_ERROR", "messageID": "MS_hint"},
+    }}}
+    follow = dict(deepcopy(raw), QuestionID="QID3", DataExportTag="second")
+    elements = data["SurveyElements"]
+    blocks = elements[2]["Payload"]
+    block = blocks[0]["BlockElements"]
+    block[0].pop("SkipLogic")
+    entry = {"Type": "Question", "QuestionID": "QID3"}
+    if separate or archived:
+        blocks.append({"ID": "BL_2", "Type": "Trash" if archived else "Standard", "BlockElements": [entry]})
+        if not archived:
+            elements[3]["Payload"]["Flow"].append({"Type": "Standard", "ID": "BL_2", "FlowID": "FL_3"})
+    else:
+        block.extend([{"Type": "Page Break"}, entry])
+    elements.append(dict(Element="SQ", PrimaryAttribute="QID3", Payload=follow))
+    return data, raw, follow, files
+
+
+@pytest.mark.parametrize("mode", ["page", "block", "trash"])
+def test_later_count_checks_the_owner_only(source, mode):
+    data, raw, follow, files = counted_pair(source, separate=mode == "block", archived=mode == "trash")
+    report = import_qsf(data, graphics=files, include_archived_questions=True)
+    if mode == "trash":
+        assert "second" not in report.survey.question_names
+        report = report.archived_questions.carry_forward_blocks["QID3"]
+    saved = Survey.from_dict(report.survey.to_dict())
+    validate_humanize_schema(saved, report.humanize_schema)
+    assert (saved["feedback"].min_selections, saved["feedback"].max_selections) == (1, 1)
+    assert (saved["second"].min_selections, saved["second"].max_selections) == (0, 2)
+    assert report.humanize_schema["questions"]["second"]["optional"]
+    assert report.questions[-1]["hot_spot_count"] == {
+        "source_id": "QID2", "count": 1, "message": {"subMessageID": "VE_ERROR", "messageID": "MS_hint"},
+    }
+
+
+@pytest.mark.parametrize("fault", ["different", "later", "hidden", "skip", "duplicate", "mismatch", "invalid", "extra"])
+def test_unproved_prior_count_stays_unmapped(source, fault):
+    data, raw, follow, files = counted_pair(source)
+    block = data["SurveyElements"][2]["Payload"][0]["BlockElements"]
+    group = follow["Validation"]["Settings"]["CustomValidation"]["Logic"]["0"]
+    if fault == "different":
+        group["0"]["RightOperand"] = "2"
+    elif fault == "later":
+        block[2], block[4] = block[4], block[2]
+    elif fault == "hidden":
+        raw["DisplayLogic"] = {"Type": "BooleanExpression"}
+    elif fault == "skip":
+        block[0]["SkipLogic"] = [dict(Condition="Selected", ChoiceLocator="q://QID1/SelectableChoice/3",
+                                      SkipToDestination="QID3")]
+    elif fault == "duplicate":
+        block.append(dict(block[2]))
+    elif fault == "mismatch":
+        group["0"]["QuestionIDFromLocator"] = "QID3"
+    elif fault == "invalid":
+        group["0"]["RightOperand"] = "0"
+    else:
+        group["1"] = dict(group["0"], Conjunction="And")
+    report = import_qsf(data, graphics=files)
+    assert not next(r for r in report.questions if r["qid"] == "QID3")["edsl_names"]
+
+
+@pytest.mark.parametrize("operator", ["Selected", "NotSelected"])
+def test_hot_spot_feedback_uses_region_id(source, operator):
+    data, raw, follow, files = counted_pair(source)
+    locator = "q://QID2/SelectableChoice/3/2"
+    follow["Validation"] = {"Settings": {"Type": "None"}}
+    follow["DisplayLogic"] = {"Type": "BooleanExpression", "0": {"Type": "If", "0": dict(
+        QuestionID="QID2", QuestionIsInLoop="no", ChoiceLocator=locator, LeftOperand=locator,
+        LogicType="Question", Type="Expression", Operator=operator,
+    )}}
+    report = import_qsf(data, graphics=files)
+    saved = Survey.from_dict(report.survey.to_dict())
+    rule, = saved.rule_collection.applicable_rules(saved.question_names.index("second"), before_rule=True)
+    assert rule.evaluate({"feedback": ["West"]}) == (operator == "NotSelected")
+    assert rule.evaluate({"feedback": ["East"]}) == (operator == "Selected")
+
+
+def test_cli_shows_region_count_owner(source, tmp_path):
+    from tests.test_cli_qsf import invoke
+
+    data, *_ = counted_pair(source, archived=True)
+    path = tmp_path / "count.qsf"
+    path.write_text(json.dumps(data))
+    result, receipt = invoke(path, tmp_path / "count.ep", "--include-archived-questions",
+                             "--graphic", "IM_map@2", str(tmp_path / "map.png"))
+    assert result.exit_code == 0, result.output
+    rows = receipt["data"]["hot_spot_counts"]
+    assert {(r["archive_block"], r["qid"]) for r in rows} == {
+        (None, "QID2"), ("QID3", "QID2"), ("QID3", "QID3"),
+    }
+    assert all(r["source_id"] == "QID2" and r["count"] == 1 for r in rows)

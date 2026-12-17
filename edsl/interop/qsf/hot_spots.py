@@ -55,6 +55,105 @@ def _coordinate(value, bound):
     return min(bound, max(0, value))
 
 
+def exact_region_count(raw):
+    """Recognize a single equality on the On column of a Hot Spot."""
+    if raw.get("QuestionType") != "HotSpot" or raw.get("Selector") != "OnOff":
+        return None
+    validation = raw.get("Validation")
+    settings = validation.get("Settings") if isinstance(validation, dict) else None
+    if not isinstance(settings, dict) or settings.get("Type") != "CustomValidation":
+        return None
+    custom = settings.get("CustomValidation")
+    if not isinstance(custom, dict) or custom.keys() - {"Logic", "Message"}:
+        return None
+    message = custom.get("Message")
+    if message is not None and (
+        not isinstance(message, dict) or message.get("subMessageID") not in ("VE_ERROR", "VE_FORCE_RESPONSE")
+        or message.keys() - {"subMessageID", "libraryID", "messageID", "description"}
+        or not all(isinstance(v, str) for v in message.values())
+    ):
+        return None
+    logic = custom.get("Logic")
+    if not isinstance(logic, dict) or set(logic) != {"Type", "0"} or logic["Type"] != "BooleanExpression":
+        return None
+    group = logic["0"]
+    if not isinstance(group, dict) or set(group) != {"Type", "0"} or group["Type"] != "If":
+        return None
+    test = group["0"]
+    if not isinstance(test, dict):
+        return None
+    source = test.get("QuestionID")
+    count = test.get("RightOperand")
+    if (not isinstance(source, str) or not re.fullmatch(r"[A-Za-z0-9_]+", source)
+            or not isinstance(count, str) or not re.fullmatch(r"[1-9][0-9]{0,5}", count)):
+        return None
+    locator = f"q://{source}/SelectedAnswerCount/2"
+    if {k: v for k, v in test.items() if k != "Description"} != {
+        "QuestionID": source, "QuestionIsInLoop": "no", "QuestionIDFromLocator": source,
+        "LogicType": "Question", "Type": "Expression", "ChoiceLocator": locator,
+        "LeftOperand": locator, "Operator": "EqualTo", "RightOperand": count,
+    }:
+        return None
+    return dict(source_id=source, count=int(count), message=message)
+
+
+def prior_region_count(compiler, source, target, count):
+    """Prove the count at its owner. Do not impose it again on the later image."""
+    from .randomization import uses_source_order
+
+    if (compiler.scripted or source not in compiler.earlier_answers
+            or any(compiler.question_placements[k] != 1 or k in compiler.duplicate_qids
+                   for k in (source, target))):
+        return False
+    _, items = compiler.earlier_answers[source]
+    if (len(items) != 1 or items[0].question_type != "checkbox"
+            or items[0].question_name not in compiler.hot_spot_settings
+            or items[0].min_selections != count or items[0].max_selections != count
+            or compiler.hot_spot_settings[items[0].question_name]["optional"]):
+        return False
+    # Direct, fixed root blocks only. An intervening draw cannot change
+    # the source answer. A conditional or skipped source is not proof.
+    blocks = {b.id: b for b in compiler.source.blocks}
+    seen = False
+    for node in compiler.source.flow.children:
+        if node.type not in ("block", "standard") or node.block_id not in blocks:
+            continue
+        block = blocks[node.block_id]
+        ids = [e.question_id for e in block.elements]
+        if source not in ids and target not in ids:
+            continue
+        if (not uses_source_order(block) or (block.raw.get("Options") or {}).get("Looping")
+                or any(e.raw.get("SkipLogic") or compiler.raw.get(e.question_id, {}).get("SkipLogic")
+                       for e in block.elements)):
+            return False
+        for qid in ids:
+            if qid == source:
+                seen = True
+            if qid == target:
+                return seen
+    return False
+
+
+def region_selected(test, source, question, item):
+    """Resolve the On cell by source ID, independent of the polygon order."""
+    from ...surveys.in_page_conditions import literal
+
+    if (test.get("Type") != "Expression" or test.get("LogicType") != "Question"
+            or test.get("QuestionIDFromLocator", source) != source
+            or test.get("QuestionIsInLoop") not in (None, "no")
+            or test.get("Operator") not in ("Selected", "NotSelected")
+            or test.get("RightOperand") not in (None, "")
+            or not test.get("ChoiceLocator") or test.get("ChoiceLocator") != test.get("LeftOperand")
+            or item.question_type != "checkbox" or item.question_options != labels(question.choices)):
+        return None
+    for choice, label in zip(question.choices, item.question_options):
+        if test["ChoiceLocator"] == f"q://{source}/SelectableChoice/{choice.id}/2":
+            op = "in" if test["Operator"] == "Selected" else "not in"
+            name = item.question_name
+            return "'{{ " + f"{literal(label)} {op} ({name}.answer or [])" + " }}' == 'True'"
+    return None
+
+
 def _requires_region(custom, qid):
     """Recognize the native require-response rule encoded in the custom editor."""
     if not isinstance(custom, dict) or custom.keys() - {"Logic", "Message"}:
@@ -98,7 +197,7 @@ def _preselected(defaults, by_id, high):
     return selected
 
 
-def _limits(validation, count, qid, ratings):
+def _limits(validation, count, qid, ratings, exact=None):
     if not isinstance(validation, dict) or not isinstance(validation.get("Settings", {}), dict):
         raise ValueError("Invalid Hot Spot validation")
     settings = validation.get("Settings") or {}
@@ -108,7 +207,7 @@ def _limits(validation, count, qid, ratings):
         raise ValueError("Unsupported Hot Spot validation")
     mode = settings.get("Type")
     required = not ratings and mode == "CustomValidation" and _requires_region(settings.get("CustomValidation"), qid)
-    if required:
+    if required or exact:
         mode = "None"
     if (
         mode not in (None, "None", "MinChoices", "MaxChoices", "ChoiceRange")
@@ -122,6 +221,8 @@ def _limits(validation, count, qid, ratings):
         if not (mode == "ChoiceRange" and settings["MinChoices"] == ""):
             low = int(str(settings["MinChoices"]))
     high = int(str(settings["MaxChoices"])) if mode in ("MaxChoices", "ChoiceRange") else count
+    if exact and exact["source_id"] == qid:
+        low = high = exact["count"]
     if required or settings.get("ForceResponse") == "ON":
         low = max(low, 1)
     if not 0 <= low <= high <= count or high == 0:
@@ -129,7 +230,7 @@ def _limits(validation, count, qid, ratings):
     return low, high
 
 
-def hot_spot(q, raw, name, graphics, fields, used, css):
+def hot_spot(q, raw, name, graphics, fields, used, css, *, exact=None):
     ratings = raw.get("Selector") == "LikeDislike"
     states = ["Dislike", "Neutral", "Like"] if ratings else ["Off", "On"]
     if (
@@ -177,7 +278,7 @@ def hot_spot(q, raw, name, graphics, fields, used, css):
             [_coordinate(p["X"], raw["Width"]), _coordinate(p["Y"], raw["Height"])]
             for p in region["Shapes"][0]
         ]
-    low, high = _limits(raw.get("Validation") or {}, len(options), q.id, ratings)
+    low, high = _limits(raw.get("Validation") or {}, len(options), q.id, ratings, exact)
     selected = _preselected(raw.get("DefaultChoices"), by_id, high)
     rules = {}
     caption = static_message_text(raw, display(q.raw_text), name, rules)

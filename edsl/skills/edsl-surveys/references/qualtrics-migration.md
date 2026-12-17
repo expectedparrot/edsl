@@ -2257,6 +2257,28 @@ to a numeric cutoff, use the same ordered comparison as a flow branch.
 Check the boundary and both neighbors. Blank or nonnumeric responses fail
 the comparison. Equality still compares text, so \`001\` differs from \`1\`.
 
+For a practice image that requires exactly one click, use
+`QuestionCheckBox` with `min_selections=1` and `max_selections=1`.
+Attach the polygons in the question's Humanize `hot_spot` settings.
+On the next page, test membership of the correct region label in the
+submitted list. Try both a correct click and a wrong click. Exactly
+one feedback message should appear.
+
+On import, inspect `data.hot_spot_counts`. Qualtrics can store a rule
+on a later picture that checks the count on an earlier one.
+`source_id` names the picture being counted. EDSL accepts the reference
+when a required earlier Hot Spot in a fixed sequence already enforces
+that exact count. The later picture keeps its own limits. Check that
+a multiple-selection task still allows several clicks. An ambiguous
+source needs review. A library error message is preserved by ID and
+Coopr uses its standard validation feedback.
+
+With archived questions enabled, inspect `carry_forward_blocks` for
+a deleted picture and its validation source. An empty deleted drop-down
+can also appear in `input_templates`. Use `restore_input_rows` with
+author-supplied option IDs and labels to build a separate question.
+The importer leaves both deleted items out of the live flow.
+
 For [Hot Spot](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/specialty-questions/hot-spot/)
 items with on/off regions, supply the versioned raster in `graphics`. EDSL
 uses a `QuestionCheckBox` with the source selection limits. Coopr overlays

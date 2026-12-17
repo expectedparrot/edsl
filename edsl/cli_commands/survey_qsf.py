@@ -186,6 +186,8 @@ def import_qsf_command(
     Inspect data.matrix_row_content and data.archived_matrix_row_content for picture rows.
     Review data.navigation_messages for choice-free instructions and their original response settings.
     Check data.hot_spot_labels for trailing labels with no selectable polygon.
+    Match data.hot_spot_counts to the source_id that owns each exact count.
+    A library error message is retained as a reference for review.
     Inspect data.best_worst for MaxDiff row keys, column labels and export tags.
     For repeated budgets, trace each field version in data.budget_calculations.
     Review blank_thresholds before launch. Those comparisons evaluate to false.
@@ -1421,6 +1423,13 @@ def import_qsf_command(
     if rank_boxes:
         summary["rank_text_boxes"] = rank_boxes
     pairs = report.archived_questions.carry_forward_blocks if report.archived_questions else {}
+    region_counts = [
+        dict(qid=row["qid"], archive_block=key, **row["hot_spot_count"])
+        for key, package in [(None, report), *pairs.items()]
+        for row in package.questions if row.get("hot_spot_count")
+    ]
+    if region_counts:
+        summary["hot_spot_counts"] = region_counts
     selected_entries = [
         dict(qid=r["qid"], source_question=r["selected_choice_source"], archive_block=key,
              rows=r["selected_rank_entries"])

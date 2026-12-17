@@ -16,7 +16,20 @@ def _supported(raw):
         or not isinstance(raw.get("QuestionText"), str) or not display(raw["QuestionText"])
     ):
         return False
-    if raw.get("QuestionType") == "TE" and raw.get("Selector") == "FORM" and not raw.get("SubSelector"):
+    dropdown = raw.get("QuestionType") == "MC" and raw.get("Selector") == "DL"
+    if dropdown:
+        # A new drop-down can retain one empty editor group. Keep that
+        # metadata in the template and reject any actual group membership.
+        clean = dict(raw)
+        if raw.get("SubSelector"):
+            return False
+        if "ChoiceGroups" in raw or "ChoiceGroupOrder" in raw:
+            groups = clean.pop("ChoiceGroups", None)
+            order = clean.pop("ChoiceGroupOrder", None)
+            if (not isinstance(groups, dict) or len(groups) != 1 or order != list(groups)
+                    or groups[order[0]] != {"ChoiceGroupOrder": None, "GroupLabel": "Group", "Options": []}):
+                return False
+    elif raw.get("QuestionType") == "TE" and raw.get("Selector") == "FORM" and not raw.get("SubSelector"):
         clean = form_metadata(raw)
         if not clean:
             return False
@@ -35,7 +48,7 @@ def _supported(raw):
         return False
     settings = validation["Settings"]
     force = settings.get("ForceResponse")
-    if force not in ("ON", "OFF") or (raw["QuestionType"] == "MC" and force != "ON"):
+    if force not in ("ON", "OFF") or (raw["QuestionType"] == "MC" and not dropdown and force != "ON"):
         return False
     # Required inputs can be restored with supplied options. They must never
     # be presented to a respondent as a display-only passage.
@@ -62,7 +75,7 @@ def deleted_input_template(raw, element):
 def restore_input_rows(template, rows):
     """Create a separate multiple-choice question or form with supplied labels."""
     if not _supported(template):
-        raise ValueError("Expected a deleted empty form or required single-choice question")
+        raise ValueError("Expected a deleted empty form, drop-down or required single-choice question")
     result = _restore_question(template, rows, "row")
     items = result.survey.questions
     if template["QuestionType"] == "MC":
