@@ -266,6 +266,12 @@ ep surveys show rating.ep
 
 Check `data.questions[].question_items` for the answer keys and `item_labels` for the displayed text templates.
 
+Check `data.shuffled_scale_rows` when reusing a deleted Likert grid.
+Match the pool IDs to row labels. If `column_order_required` is true, the
+export lacks a column layout. Confirm the intended order before calling
+`restore_scale_rows`. See the
+[shuffled grid example](https://github.com/expectedparrot/edsl/blob/qsf/edsl/interop/qsf/README.md#restore-a-deleted-grid-with-shuffled-rows).
+
 With `ep surveys import-qsf --include-archived-questions`, inspect
 `data.archived_timer_inputs`. For an entry with `choice_history`, the
 separate archived survey assumes no earlier visits. Supply the previously

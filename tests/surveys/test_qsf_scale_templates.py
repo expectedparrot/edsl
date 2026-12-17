@@ -220,3 +220,95 @@ def test_incomplete_or_dynamic_bipolar_is_not_restorable(changes):
     data = example(matrix=True, Selector="Bipolar", **changes)
     report = import_qsf(data, include_archived_questions=True)
     assert not report.archived_questions.scale_templates
+
+
+def missing_shuffled_rows():
+    return example(
+        True,
+        Randomization={
+            "Type": "Advanced", "EvenPresentation": False, "ConsistentScaleReversal": False,
+            "Advanced": {
+                "RandomizeAll": [4, "17", "9"], "FixedOrder": ["{~Randomized~}"] * 8,
+                "Undisplayed": [], "RandomSubSet": [], "ScaleReversal": [], "TotalRandSubset": 0,
+            },
+        },
+        AnswerRandomization={"Type": "Advanced", "Advanced": None, "ConsistentScaleReversal": True},
+        Validation={"Settings": {"Type": "None", "ForceResponse": "ON"}},
+        ChoiceDataExportTags={"19": "old"}, VariableNaming={"2": "2", "9": "9"},
+    )
+
+
+def test_restore_shuffled_deleted_matrix_requires_pool_and_column_order(tmp_path):
+    from edsl import Survey
+    from tests.test_cli_qsf import invoke
+
+    data = missing_shuffled_rows()
+    path = tmp_path / "grid.qsf"
+    path.write_text(json.dumps(data))
+    result, receipt = invoke(path, tmp_path / "live.ep", "--include-archived-questions")
+    assert result.exit_code == 0, result.output
+    assert receipt["data"]["shuffled_scale_rows"] == {"QIDold": {
+        "row_ids": ["4", "17", "9"], "column_order_required": True, "unbound_export_tags": ["19"],
+    }}
+    doc = json.loads((tmp_path / "live.ep.qsf-report.json").read_text())
+    template = doc["archived_questions"]["scale_templates"]["QIDold"]
+    labels = {"17": "Middle", "4": "First", "9": "Last"}
+    for bad in ({"17": "Middle"}, {**labels, "19": "Extra"}, {"4": "A", "17": "B", "19": "C"}):
+        with pytest.raises(ValueError, match="row IDs"):
+            restore_scale_rows(template, bad, column_order="fixed")
+    with pytest.raises(ValueError, match="column_order"):
+        restore_scale_rows(template, labels)
+    with pytest.raises(ValueError, match="column_order"):
+        restore_scale_rows(template, labels, column_order="guess")
+    for mode in ("fixed", "shuffle", "random_direction"):
+        restored = restore_scale_rows(template, labels, column_order=mode)
+        survey = Survey.from_dict(restored.survey.to_dict())
+        matrix, = survey.questions
+        assert matrix.randomize_items and not matrix.allow_partial
+        assert matrix.question_items == list(labels.values())
+        assert matrix.question_options == ["Often", "Never"]
+        assert bool(survey.questions_to_randomize) == (mode == "shuffle")
+        assert bool(survey.scale_direction_randomization) == (mode == "random_direction")
+        if mode == "random_direction":
+            assert survey.scale_direction_randomization["method"] == "shared_forward_reverse"
+        assert template == data["SurveyElements"][1]["Payload"]
+    assert import_qsf(data, include_archived_questions=True).survey.question_names == ["intro"]
+
+
+def test_simple_shuffle_with_identity_recodes_keeps_original_scale():
+    data = example(True, Randomization={"Type": "All"}, RecodeValues={"9": "9", "2": "2"})
+    template = import_qsf(data, include_archived_questions=True).archived_questions.scale_templates["QIDold"]
+    matrix, = restore_scale_rows(template, {"a": "Earlier", "b": "Later"}).survey.questions
+    assert matrix.randomize_items and matrix.question_options == ["Often", "Never"]
+    with pytest.raises(ValueError, match="missing column"):
+        restore_scale_rows(template, {"a": "Earlier", "b": "Later"}, column_order="shuffle")
+
+
+@pytest.mark.parametrize("problem", ["subset", "pin", "hidden", "duplicate", "short", "balanced",
+                                    "dynamic", "answer", "coding", "stale_columns"])
+def test_ambiguous_shuffle_and_dynamic_axes_stay_under_review(problem):
+    data = missing_shuffled_rows()
+    raw = data["SurveyElements"][1]["Payload"]
+    policy = raw["Randomization"]
+    layout = policy["Advanced"]
+    if problem == "subset":
+        layout["RandomSubSet"] = ["8"]
+    elif problem == "pin":
+        layout["FixedOrder"][0] = "3"
+    elif problem == "hidden":
+        layout["Undisplayed"] = ["8"]
+    elif problem == "duplicate":
+        layout["RandomizeAll"].append("4")
+    elif problem == "short":
+        layout["FixedOrder"] = layout["FixedOrder"][:2]
+    elif problem == "balanced":
+        policy["EvenPresentation"] = True
+    elif problem == "dynamic":
+        raw["DynamicChoices"] = {"Locator": "q://undefined/ChoiceGroup/undefined"}
+    elif problem == "answer":
+        raw["DynamicAnswers"] = {"Locator": "q://QID1/ChoiceGroup/SelectedAnswers"}
+    elif problem == "coding":
+        raw["RecodeValues"] = {"2": "5"}
+    else:
+        raw["AnswerRandomization"]["Advanced"] = {"ScaleReversal": ["1"]}
+    assert not import_qsf(data, include_archived_questions=True).archived_questions.scale_templates

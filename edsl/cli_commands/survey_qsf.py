@@ -1598,6 +1598,14 @@ def import_qsf_command(
                 "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
             )
         if archive.scale_templates:
+            from edsl.interop.qsf.scale_templates import shuffled_scale_inputs
+
+            shuffled = {
+                qid: fields for qid, template in archive.scale_templates.items()
+                if (fields := shuffled_scale_inputs(template))
+            }
+            if shuffled:
+                summary["shuffled_scale_rows"] = shuffled
             summary["scale_restoration"] = {
                 qid: ("restore_profile_columns" if template.get("Selector") == "Profile"
                       else "restore_scale_columns" if template.get("Choices") else "restore_scale_rows")

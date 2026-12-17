@@ -131,6 +131,15 @@ Check the returned survey and Humanize settings separately. Match the
 slider thumb position to each ID, including after swapping rows. Historical
 labels require source evidence. Never add the test rows to the live import.
 
+For a deleted Likert grid with a shuffle, inspect `data.shuffled_scale_rows`.
+Bind every saved `row_ids` entry exactly once. If the list is empty, use
+the row IDs from the brief. Never create rows from surplus slots or
+`unbound_export_tags`. When `column_order_required` is true, pass the
+confirmed `column_order` to `restore_scale_rows`. Use `"fixed"`, `"shuffle"`
+or `"random_direction"`. Otherwise omit it. Reopen the same attempt and
+check the positions and answer keys. Try new attempts to check the draw.
+Keep the original template and any unknown historical layout unchanged.
+
 If a deleted slider uses selected or unselected matrix rows, look in
 `archived_questions.carry_forward_blocks` for its runnable pair. If
 `data.matrix_slider_restoration` reports a missing answer ID, inspect

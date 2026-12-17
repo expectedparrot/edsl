@@ -29,6 +29,65 @@ def _captions(raw):
     return [c["Display"] for c in captions]
 
 
+def shuffled_scale_inputs(raw):
+    """Read a complete shuffle on the missing row axis of a deleted Likert grid."""
+    if (raw.get("QuestionType") != "Matrix" or raw.get("Selector") != "Likert"
+            or raw.get("SubSelector") != "SingleAnswer" or raw.get("Choices") not in ([], {})
+            or raw.get("ChoiceOrder") != []):
+        return None
+    policy = raw.get("Randomization")
+    if (
+        not isinstance(policy, dict) or policy.get("Type") not in ("All", "Advanced")
+        or policy.keys() - {"Type", "Advanced", "ConsistentScaleReversal", "EvenPresentation", "TotalRandSubset"}
+        or policy.get("TotalRandSubset") not in (None, "")
+        or any(policy.get(k) not in (None, False, "false") for k in ("EvenPresentation", "ConsistentScaleReversal"))
+    ):
+        return None
+    layout = policy.get("Advanced")
+    ids = []
+    if policy["Type"] == "All":
+        if layout is not None:
+            return None
+    else:
+        if not isinstance(layout, dict) or layout.keys() - {
+            "FixedOrder", "RandomizeAll", "RandomSubSet", "ScaleReversal", "TotalRandSubset", "Undisplayed"
+        }:
+            return None
+        pool, slots = layout.get("RandomizeAll"), layout.get("FixedOrder")
+        # The same all-random run can retain surplus placeholders after
+        # deletion. Only the recorded IDs can be supplied on restoration.
+        if (not isinstance(pool, list) or len(pool) < 2
+                or not all(type(k) in (str, int) and re.fullmatch("[0-9]+", str(k)) for k in pool)
+                or len(set(map(str, pool))) != len(pool)
+                or not isinstance(slots, list) or len(slots) < len(pool)
+                or any(slot != "{~Randomized~}" for slot in slots)
+                or any(layout.get(k) for k in ("RandomSubSet", "ScaleReversal", "Undisplayed"))
+                or layout.get("TotalRandSubset") not in (None, 0, "0", "")):
+            return None
+        ids = list(map(str, pool))
+    columns = raw.get("AnswerRandomization")
+    if columns and (
+        not isinstance(columns, dict) or columns.get("Type") != "Advanced"
+        or "Advanced" not in columns or columns["Advanced"] is not None
+        or columns.keys() - {"Type", "Advanced", "TotalRandSubset", "ConsistentScaleReversal"}
+        or columns.get("ConsistentScaleReversal") not in (None, True, False, "true", "false")
+        or columns.get("TotalRandSubset") not in (None, "")
+    ):
+        return None
+    tags = raw.get("ChoiceDataExportTags") or {}
+    if not isinstance(tags, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) and _static(v) for k, v in tags.items()
+    ):
+        return None
+    for key in ("RecodeValues", "VariableNaming"):
+        values = raw.get(key) or {}
+        if (not isinstance(values, dict) or not isinstance(raw.get("Answers"), dict)
+                or any(k not in raw["Answers"] or str(v) != k for k, v in values.items())):
+            return None
+    return dict(row_ids=ids, column_order_required=bool(columns),
+                unbound_export_tags=[k for k in tags if k not in ids])
+
+
 def _supported(raw, *, columns=False):
     if (
         not isinstance(raw, dict) or not isinstance(raw.get("QuestionID"), str)
@@ -102,6 +161,9 @@ def _supported(raw, *, columns=False):
         ):
             return False
         allowed.add("AnswerColumns")
+    if shuffled_scale_inputs(raw):
+        allowed.update(("Randomization", "AnswerRandomization", "VariableNaming",
+                        "RecodeValues", "ChoiceDataExportTags"))
     if columns:
         allowed.discard("Labels")
         allowed.update(("Choices", "ChoiceOrder", "Randomization"))
@@ -182,12 +244,14 @@ def deleted_scale_template(raw, element):
         return deepcopy(raw)
 
 
-def restore_scale_rows(template, rows):
+def restore_scale_rows(template, rows, *, column_order=None):
     """Bind ordered source IDs to plain row labels and return a separate QSFImportResult.
 
     For bipolar scales, supply each pair in left:right order, e.g. Cold:Hot.
     A start position belongs only to the ID that originally carried it. Supplying
     labels never restores the question to the live survey or submits a response.
+    If the shuffled grid lacks its column layout, supply the confirmed
+    column_order ("fixed", "shuffle" or "random_direction") for this reuse.
     """
     if not _supported(template):
         raise ValueError("Expected an empty archived slider, Likert or bipolar scale")
@@ -196,7 +260,29 @@ def restore_scale_rows(template, rows):
             if (not isinstance(label, str) or label.count(":") != 1
                     or not all(part.strip() for part in label.split(":"))):
                 raise ValueError("Provide both endpoints as a left:right label for each bipolar row")
-    return _restore(template, rows, columns=False)
+    inputs = shuffled_scale_inputs(template)
+    if inputs and inputs["row_ids"] and (
+        not isinstance(rows, dict) or set(rows) != set(inputs["row_ids"])
+    ):
+        raise ValueError("Supply exactly the row IDs in the archived shuffle pool")
+    if inputs and inputs["column_order_required"]:
+        modes = {"fixed": "None", "shuffle": "All", "random_direction": "ScaleReversal"}
+        if not isinstance(column_order, str) or column_order not in modes:
+            raise ValueError("Confirm column_order as fixed, shuffle or random_direction")
+        policy = {"Type": modes[column_order]}
+        if (column_order == "random_direction"
+                and template["AnswerRandomization"].get("ConsistentScaleReversal") in (True, "true")):
+            policy["ConsistentScaleReversal"] = True
+        template = dict(template, AnswerRandomization=policy)
+    elif column_order is not None:
+        raise ValueError("Only a missing column layout can be supplied")
+    result = _restore(template, rows, columns=False)
+    if inputs:
+        matrix, = result.survey.questions
+        if (bool(matrix.randomize_items) != (len(rows) > 1)
+                or any(d.feature in ("Randomization", "AnswerRandomization") for d in result.diagnostics)):
+            raise ValueError("The supplied rows or columns could not retain the shuffle")
+    return result
 
 
 def restore_scale_columns(template, columns):

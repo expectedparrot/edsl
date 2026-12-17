@@ -72,7 +72,7 @@ from .browser_metadata import bind_browser_metadata, deleted_metadata_template, 
 from .interaction_templates import deleted_interaction_template
 from .input_templates import deleted_input_template
 from .matrix_sliders import deleted_matrix_sliders, matrix_slider_locator
-from .scale_templates import deleted_scale_template
+from .scale_templates import deleted_scale_template, shuffled_scale_inputs
 from .timing import (
     bind_timers, deleted_timer_template, page_submit_comparison, standalone_timer_pages, submitted_timer_metric,
 )
@@ -2349,10 +2349,20 @@ class _Compiler:
             elif (
                 kind in ("Slider", "Matrix") and qid not in self.duplicate_qids
                 and qid in discarded and len(locations[qid]) == 1
-                and (template := deleted_scale_template(raw, discarded[qid]))
+                and (template := deleted_scale_template(
+                    # Keep the exported flags in a shuffle template even if
+                    # the compiler normalized an inactive switch.
+                    dict(raw, Randomization=question.randomization) if shuffled_scale_inputs(raw) else raw,
+                    discarded[qid],
+                ))
             ):
                 scale_templates[qid] = template
-                if template.get("Selector") == "Profile":
+                if inputs := shuffled_scale_inputs(template):
+                    note = "Deleted grid retains a row shuffle. Supply row IDs and labels with restore_scale_rows."
+                    if inputs["column_order_required"]:
+                        note += " The column layout is missing. Confirm column_order before reuse."
+                    self.report(qid, kind, note)
+                elif template.get("Selector") == "Profile":
                     self.report(qid, kind, "Deleted profile column IDs conflict. Bind cell keys with restore_profile_columns.")
                 else:
                     axis = "columns" if template.get("Choices") else "rows"

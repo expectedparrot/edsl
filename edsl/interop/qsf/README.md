@@ -4609,6 +4609,35 @@ settings together. The original survey and the archive retain zero rows
 for that definition. Verify any historical row labels against study records
 before trying to reproduce the old instrument.
 
+### Restore a deleted grid with shuffled rows
+
+For a single-answer Likert grid, inspect `data.shuffled_scale_rows` after
+`ep surveys import-qsf --include-archived-questions`. The separate
+`archived_questions.scale_templates` record retains the original shuffle
+and response scale. Supply each ID in `row_ids` exactly once. An empty
+list means the grid shuffled all rows without saving a pool. Supply the
+row IDs and labels for your new use. Surplus shuffle slots do not create
+extra rows. Keep `unbound_export_tags` for comparison with the source.
+Those tags alone cannot establish that a row belonged to the pool.
+
+When `column_order_required` is true the grid's advanced column layout
+is absent. Confirm the policy for reuse. For example, suppose the pool
+contains IDs 2 and 7 and the author confirms a fixed scale.
+
+```python
+from edsl.interop.qsf import restore_scale_rows
+
+grid = restore_scale_rows(template, {"2": "Accuracy", "7": "Clarity"}, column_order="fixed")
+```
+
+Use `"shuffle"` for shuffled scale points or `"random_direction"` to draw
+the forward or reversed scale. Random direction keeps the exported
+consistency setting. Omit `column_order` when the scale already has an
+order. Reload the survey and verify that rows shuffle, the chosen column
+policy holds and required answers stay attached to their row labels.
+These choices apply only to the new survey. The archive preserves the
+missing layout. Dynamic rows and columns need their own source bindings.
+
 For a deleted bipolar grid, check `data.bipolar_row_templates` in the CLI
 output. Supply both endpoints for each row in their original left-to-right
 order. For example, `restore_scale_rows(template, {"7": "Cold:Hot"})` keeps
