@@ -1017,7 +1017,17 @@ def test_shared_entry_block_pipes_only_its_own_branch(tmp_path, numeric):
         assert q.render(context).question_text == f"Recall [{value}]"
         other = {k: v for k, v in context.items() if k != "entry" + suffix}
         assert q.render(other).question_text == "Recall []"
-    assert "${q://" in survey["after"].question_text
+    after = survey["after"]
+    if numeric:
+        # Entered numeric formatting still needs an explicit route binding.
+        assert "${q://" in after.question_text
+    else:
+        assert after.render(context).question_text == "Recall []"
+        for route, value in [("First", "{{ literal }}"), ("Second", "two")]:
+            context["route"] = {"answer": route}
+            assert after.render(context).question_text == f"Recall [{value}]"
+        del context["entry_2"]
+        assert after.render(context).question_text == "Recall []"
 
 
 @pytest.mark.parametrize("case", ["later", "twice", "unknown", "duplicate_flow_id", "form"])
