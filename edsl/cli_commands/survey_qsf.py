@@ -212,7 +212,9 @@ def import_qsf_command(
     Check the matching question IDs in data.order_evidence before using
     data.proposed_choice_layouts. For full shuffles compare witnesses to
     fixed_controls in graded quizzes or shuffled_controls in parallel grids.
-    The import never applies a proposal. Check data.inferred_card_shuffles
+    The import never applies a proposal. For parallel blocks in one draw,
+    check data.inferred_matrix_orders for fixed or independently shuffled
+    rows in the draft. Check data.inferred_card_shuffles
     and data.inferred_slider_shuffles for draft full shuffles in balanced
     picture and two-row slider tasks. Confirm or override
     these with --choice-layouts before launch.
@@ -846,6 +848,7 @@ def import_qsf_command(
         "order_evidence": report.order_evidence,
         "proposed_choice_layouts": report.proposed_choice_layouts,
         "inferred_card_shuffles": report.inferred_card_shuffles,
+        "inferred_matrix_orders": report.inferred_matrix_orders,
         "inferred_slider_shuffles": report.inferred_slider_shuffles,
         "scale_totals": report.scale_totals,
         "scale_total_evidence": report.scale_total_evidence,
@@ -1905,6 +1908,7 @@ def import_qsf_command(
         "order_evidence": report.order_evidence,
         "proposed_choice_layouts": report.proposed_choice_layouts,
         "inferred_card_shuffles": report.inferred_card_shuffles,
+        "inferred_matrix_orders": report.inferred_matrix_orders,
         "inferred_slider_shuffles": report.inferred_slider_shuffles,
         "scale_totals": report.scale_totals,
         "scale_total_evidence": report.scale_total_evidence,
@@ -2165,6 +2169,12 @@ def import_qsf_command(
     except Exception as exc:
         error("QSF_WRITE_ERROR", str(exc), details=[summary], exit_code=EXIT_ERROR)
     warnings = []
+    if summary["inferred_matrix_orders"]:
+        warnings.append({
+            "code": "QSF_INFERRED_MATRIX_ORDER",
+            "message": "The draft follows the row order of matching matrices in one draw. "
+                       "Review inferred_matrix_orders and confirm fixed or independent row order before launch.",
+        })
     if summary["inferred_slider_shuffles"]:
         warnings.append({
             "code": "QSF_INFERRED_SLIDER_SHUFFLE",

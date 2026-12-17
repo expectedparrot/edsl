@@ -822,6 +822,7 @@ class QSFImportResult(_GraphicCaptions):
     choice_layouts: dict[str, dict] = field(default_factory=dict)
     order_evidence: dict[str, dict] = field(default_factory=dict)
     proposed_choice_layouts: dict[str, dict] = field(default_factory=dict)
+    inferred_matrix_orders: dict[str, dict] = field(default_factory=dict)
     inferred_slider_shuffles: dict[str, dict] = field(default_factory=dict)
     inferred_card_shuffles: dict[str, dict] = field(default_factory=dict)
     scale_totals: dict[str, dict] = field(default_factory=dict)
@@ -1174,6 +1175,7 @@ def import_qsf(
     full shuffles in parallel grids or graded quizzes. Pass order_evidence
     to review a local Qualtrics CSV with ranks, display orders or matrix
     responses, or a legacy SPSS .sav with numbered display order parts.
+    Check inferred_matrix_orders for fixed or shuffled rows in repeated blocks.
     Order evidence never applies proposals. Check inferred_card_shuffles
     and inferred_slider_shuffles for draft shuffles in balanced arms. Supply
     choice_layouts to confirm or override it before fielding.
@@ -1269,12 +1271,14 @@ def import_qsf(
         ):
             raise ValueError("quota_exit_priority needs distinct EndCurrentSurvey quota IDs")
     data, layouts = restore_choice_layouts(data, choice_layouts)
-    evidence, proposed, card_shuffles, slider_shuffles = {}, {}, {}, {}
+    evidence, proposed, inferred_layouts = {}, {}, {}
+    card_shuffles, slider_shuffles, matrix_orders = {}, {}, {}
     if order_evidence is not None:
         from .order_evidence import review_choice_orders
 
         evidence, proposed = review_choice_orders(data, layouts, order_evidence)
     elif layouts and not choice_layouts:
+        from .matrix_orders import infer_matrix_orders
         from .peer_orders import propose_peer_orders
 
         reachable, _ = _reachable_root(original)
@@ -1282,22 +1286,24 @@ def import_qsf(
         evidence, proposed = propose_peer_orders(
             data, placements, layouts, questions={q.id: q for q in original.questions}
         )
+        matrix_orders = infer_matrix_orders(reachable, data, placements, layouts, evidence)
+        if matrix_orders:
+            proposed = {}
         if allocation_scope:
             from .card_shuffles import infer_card_shuffles
-
             from .slider_shuffles import infer_slider_shuffles
 
             card_shuffles = infer_card_shuffles(reachable, data, placements, layouts)
             slider_shuffles = infer_slider_shuffles(reachable, data, placements, layouts)
-            inferred_layouts = {**card_shuffles, **slider_shuffles}
-            if inferred_layouts:
-                data, _ = restore_choice_layouts(data, {
-                    key: dict(choice_ids=row["choice_ids"], randomization=row["randomization"])
-                    for key, row in inferred_layouts.items()
-                })
+        inferred_layouts = {**card_shuffles, **slider_shuffles, **matrix_orders}
+        if inferred_layouts:
+            data, _ = restore_choice_layouts(data, {
+                key: dict(choice_ids=row["choice_ids"], randomization=row["randomization"])
+                for key, row in inferred_layouts.items()
+            })
     data, repeats = collapse_adjacent_choice_ids(data)
     revised = (
-        choice_layouts or card_shuffles or slider_shuffles or repeats or slider_sources or scale_totals or inferred or inferred_membership
+        choice_layouts or inferred_layouts or repeats or slider_sources or scale_totals or inferred or inferred_membership
         or restored_screens is not None or quota_membership is not None or quota_references is not None
     )
     parsed, after_end = _reachable_root(QSFParser(data).parse() if revised else original)
@@ -1450,6 +1456,14 @@ def import_qsf(
                 raise ValueError("The replacement slider did not bind every branch and prompt")
     result.library_blocks = supplied_blocks
     result.choice_layouts = layouts
+    for key, info in matrix_orders.items():
+        result.inferred_matrix_orders[key] = info
+        order = "shuffles rows independently" if info["randomization"]["Type"] == "All" else "keeps rows fixed"
+        result.diagnostics.append(QSFDiagnostic(
+            key, "InferredMatrixOrder",
+            f"Missing matrix row layout in {info['flow_id']}. The draft {order} like the matching grids. "
+            "Confirm the row order separately from the surrounding draw before launch.",
+        ))
     for key, info in card_shuffles.items():
         result.inferred_card_shuffles[key] = info
         result.diagnostics.append(QSFDiagnostic(

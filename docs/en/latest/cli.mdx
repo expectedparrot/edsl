@@ -348,6 +348,29 @@ Boolean. Omit unresolved entries. Run
 The report records the decisions. Parent and child conditions still apply.
 If the missing test varies by respondent, recover the original logic.
 
+**Check repeated matrices inside one flow draw.** The order of blocks,
+the order of whole grids inside a block and the order of rows inside a grid
+are separate decisions. Inspect `data.inferred_matrix_orders` first. The
+draft can infer a missing row policy when parallel blocks in one randomizer
+match in structure and the intact grids agree. Only aligned questions at the
+same position may be missing a policy. A missing entry cannot be a witness.
+
+- For fixed rows, at least three matching copies of the grid occur in
+  matching pools of shuffled questions. The draft keeps the row IDs in
+  source order while the surrounding questions move.
+- For shuffled rows, at least three blocks share a sequence of rating
+  grids. A single intact copy requires at least two more shuffled grids
+  in every block. For a new survey, set `randomize_items=True` on each
+  `QuestionMatrix` to give it an independent shuffle.
+
+Inspect `flow_id`, `block_ids`, `witnesses` and `controls` before launch.
+The CLI warns with `QSF_INFERRED_MATRIX_ORDER`. Strict mode requires
+confirmation. Check for hidden rows, pinned items or a shared permutation.
+Only copy `choice_ids` and the verified `randomization` under each source
+ID into `--choice-layouts`. The original entry in `data.choice_layouts`
+stays null until confirmed. Supplying `--order-evidence` disables inference.
+Weaker matches remain in `data.proposed_choice_layouts` for manual review.
+
 **Check two-row sliders in balanced variants.** With `--allocation-scope`,
 inspect `data.inferred_slider_shuffles`. A balanced draw may choose one of at
 least three parallel blocks, even within a larger randomizer. If the blocks
@@ -448,7 +471,7 @@ and `items_to_pin=[items[-1]]`, where `items` lists the row keys and the
 last key identifies the write-in row. Configure the text input separately
 with Humanize `row_text_questions`.
 
-These suggestions leave the original diagnostic in place. Pass only
+Entries in `proposed_choice_layouts` retain the diagnostic. Pass only
 confirmed entries to `--choice-layouts`. Test that rows or choices move
 as intended, scale points and fixed controls stay in order, and reloading
 the attempt restores the same draw.
