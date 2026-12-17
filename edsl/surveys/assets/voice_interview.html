@@ -26,7 +26,7 @@ button { font:inherit; font-weight:600; padding:14px 28px; border-radius:60px; b
 button:focus-visible { outline:3px solid #1880b2; outline-offset:5px }
 button:hover { background:#0a4b39 }
 button:disabled { opacity:.7; cursor:wait }
-#alternate { display:block; margin:12px auto; color:#12624c; background:transparent; text-decoration:underline; font-size:15px }
+#alternate, #changeNumber { display:block; margin:12px auto; color:#12624c; background:transparent; text-decoration:underline; font-size:15px }
 #alternate[hidden] { display:none }
 #phoneBox { max-width:350px; margin:auto }
 #phoneBox input:not([type=checkbox]) { width:100%; margin:6px 0 14px; padding:11px; font:inherit; border:1px solid #637f73; background:white; border-radius:10px }
@@ -47,6 +47,7 @@ footer { color:#4d655a; font-size:14px; max-width:625px; margin:auto; text-align
 <label>Phone number including country code<input type="tel" id="number" placeholder="+1 555 010 1234" autocomplete="tel"></label>
 <p id="smsNotice">We’ll text a verification code. Message rates may apply. We’ll call only when you request it.</p>
 <div id="challenge" hidden>
+<button id="changeNumber">Change number or request a new code</button>
 <label>Verification code<input id="code" autocomplete="one-time-code" inputmode="numeric"></label>
 <label><input type="checkbox" id="permission"> I request one interview call now.</label>
 </div>
@@ -108,7 +109,7 @@ async function launch(action, fields){
   const result=await fetch(location.pathname+"/"+action,{
     method:"POST",credentials:"omit",cache:"no-store",
     headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({collector,days:Number(days),consent:days!=="0",...fields})
+    body:JSON.stringify({collector,days:Number(days),consent:action!=="verify" && days!=="0",...fields})
   });
   const data=await result.json().catch(()=>({}));
   if(!result.ok)throw Error(typeof data.detail==="string"?data.detail:"Check your details and try again.");
@@ -117,10 +118,25 @@ async function launch(action, fields){
 const alternate=el("alternate"), phoneBox=el("phoneBox"), request=el("request");
 const canCall=managed && collector && params.get("callback")==="1" && supported();
 const browserCopy=copy.textContent;
+const smsCopy=el("smsNotice").textContent;
 let challenge;
+el("changeNumber").onclick=()=>{
+  if(request.disabled)return;
+  challenge=undefined;
+  el("code").value="";
+  el("permission").checked=false;
+  el("error").textContent="";
+  el("number").disabled=false;
+  el("challenge").hidden=true;
+  el("smsNotice").textContent=smsCopy;
+  request.textContent="Text me a code";
+  el("number").focus();
+};
 alternate.hidden=!canCall;
 alternate.onclick=()=>{
   phoneBox.hidden=!phoneBox.hidden;
+  statusLine.textContent=phoneBox.hidden?"Voice interview":"Phone interview";
+  el("permission").checked=false;
   start.hidden=!phoneBox.hidden;
   copy.textContent=phoneBox.hidden?browserCopy:(days==="0"?"Answer by phone without a microphone in your browser.":browserCopy);
   alternate.textContent=phoneBox.hidden?"Use my phone instead":"Use my browser instead";
@@ -133,26 +149,33 @@ request.onclick=async()=>{
     error.textContent="Include + and your country code."; return;
   }
   if(challenge && !permission){error.textContent="Confirm you would like a call now.";return;}
+  const code=el("code").value.trim();
+  if(challenge && !/^[0-9]{4,10}$/.test(code)){error.textContent="Enter the verification code.";return;}
   error.textContent="";
-  request.disabled=alternate.disabled=true;
+  el("number").disabled=el("code").disabled=el("permission").disabled=true;
+  el("changeNumber").disabled=request.disabled=alternate.disabled=true;
   try{
     if(!challenge){
       const data=await launch("verify",{destination});
       if(!data.challenge)throw Error("Could not send a code. Please try again.");
       challenge=data.challenge;
-      el("number").disabled=true;
       el("challenge").hidden=false;
       el("smsNotice").textContent="Enter the code we just texted you.";
       request.textContent=days==="0"?"Call me now":"Agree to recording and call me now";
+      el("code").disabled=false;
       el("code").focus();
     }else{
-      const result=await launch("callback",{challenge,destination,permission,code:el("code").value.trim()});
+      const result=await launch("callback",{challenge,destination,permission,code});
       if(!result.accepted)throw Error("Could not confirm the call.");
       finish("Please answer the incoming call. You can close this page.");
       el("title").textContent="Calling you now";
     }
   }catch(e){error.textContent=e.message;}
-  finally{request.disabled=alternate.disabled=false;}
+  finally{
+    el("number").disabled=!!challenge;
+    el("code").disabled=el("permission").disabled=el("changeNumber").disabled=false;
+    request.disabled=alternate.disabled=false;
+  }
 };
 function browserUnavailable(message){
   if(!canCall)return finish(message);
@@ -187,12 +210,21 @@ async function microphoneWorklet(){
 start.onclick=async()=>{
   start.disabled=true;
   alternate.hidden=true;
+  copy.textContent=browserCopy;
   statusLine.textContent="Preparing audio…";
   let libsampleratePath, audioReady=false;
   try {
     libsampleratePath=await microphoneWorklet();
     audioReady=true;
     if(done)return;
+    // Check permission before spending the invitation or starting its timeout.
+    // Stop the probe immediately. Only the SDK owns audio during the interview.
+    if(managed && !signedUrl){
+      statusLine.textContent="Checking microphone…";
+      const probe=await navigator.mediaDevices.getUserMedia({audio:true});
+      probe.getTracks().forEach(track=>track.stop());
+      if(done)return;
+    }
     statusLine.textContent="Connecting…";
     if(managed && !signedUrl){
       let data;
@@ -230,11 +262,11 @@ start.onclick=async()=>{
   }catch(error){
     if(!done && !audioReady){
       statusLine.textContent="Audio setup failed";
-      copy.textContent="The browser couldn’t load the audio converter. Check your connection and try again.";
+      copy.textContent="The browser couldn’t load the audio converter. Check your connection and try again. "+browserCopy;
       start.disabled=false;alternate.hidden=!canCall;
-    }else if(!done && !connected && ["NotAllowedError","NotFoundError","NotReadableError"].includes(error?.name)){
+    }else if(!done && !connected && ["NotAllowedError","NotFoundError","NotReadableError","AbortError","OverconstrainedError"].includes(error?.name)){
       statusLine.textContent="Microphone unavailable";
-      copy.textContent="Check your microphone and allow this site to use it, then try again.";
+      copy.textContent="Check your microphone and allow this site to use it, then try again. "+browserCopy;
       start.disabled=false;alternate.hidden=!canCall;
     }else finish("Check microphone access and your connection. If the link has expired or was already used, ask for a new one.");
   }finally{
