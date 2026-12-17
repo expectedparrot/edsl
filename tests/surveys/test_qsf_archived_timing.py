@@ -179,9 +179,11 @@ def test_shuffled_history_round_trip(tmp_path):
     ]:
         bound = with_choice_history(package, displayed=shown, selected={"QIDA": ids})
         row, = bound.scenario_list
-        env = {"scenario." + k: v for k, v in row.items()}
+        prior = survey.questions[0]
+        env = {prior.question_name: prior.answer_question_directly({"scenario": row})["answer"]}
+        assert env[prior.question_name] == dict(row)
         assert [name for i, name in enumerate(survey.question_names)
-                if not survey.rule_collection.skip_question_before_running(i, env)] == expected
+                if i and not survey.rule_collection.skip_question_before_running(i, env)] == expected
     assert not any(package.scenario_list[0].values())
     for shown, ids in [([], ["1"]), (["QIDA"], ["missing"]), (["QIDA"], "1"), (["QIDA"], ["1", "2"])]:
         with pytest.raises(ValueError):

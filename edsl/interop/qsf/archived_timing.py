@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from ...questions import QuestionCompute
 from ...scenarios import Scenario, ScenarioList
 from ...surveys.qsf_parser import FlowNode
 from .first_display import static_choice_menu
@@ -237,6 +238,7 @@ def archived_choice_history(compiler, local, locations, active):
             or any(e.raw.get("SkipLogic") for e in block.elements)):
         return None
     inputs, rules = {}, {}
+    name = make_name("qsf_prior_choices", block.id, local.names.copy())
 
     def check(test):
         qid = test.get("QuestionID")
@@ -280,7 +282,7 @@ def archived_choice_history(compiler, local, locations, active):
         if cid not in fields:
             fields[cid] = make_name("qsf_history", qid, local.scenario_field_names)
         expected = "false" if op == "NotDisplayed" else "true"
-        return "'{{ scenario." + fields[cid] + " is " + expected + " }}' == 'True'"
+        return "'{{ " + name + ".answer." + fields[cid] + " is " + expected + " }}' == 'True'"
 
     for qid, raw in local.raw.items():
         if raw.get("InPageDisplayLogic") or raw.get("SkipLogic"):
@@ -292,7 +294,16 @@ def archived_choice_history(compiler, local, locations, active):
     if not any(entry["displayed"] for entry in inputs.values()):
         return None
     local.first_display_rules.update(rules)
-    local.scenario_list = ScenarioList([Scenario(_history_fields(inputs, set(), {}))])
+    # The navigator passes submitted and computed answers into ordinary
+    # skip rules. Read only the declared scenario keys once before the draw.
+    fields = _history_fields(inputs, set(), {})
+    values = ", ".join(repr(key) + ": scenario." + key for key in fields)
+    local.names.add(name)
+    local.items.append(QuestionCompute(
+        question_name=name, question_text="{{ {" + values + "} | tojson }}", result_type="json"
+    ))
+    local.field_windows.append((0, 0))
+    local.scenario_list = ScenarioList([Scenario(fields)])
     local.scenario_list_method = "single_scenario"
     return inputs
 
