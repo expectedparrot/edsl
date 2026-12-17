@@ -4989,6 +4989,37 @@ carousel format. `AutoadvanceStatements` sets `advance_on_select`.
 Disabling `ShowProgress` hides only that question's item count. The
 answer remains a matrix of statements and selected scale points.
 
+### Restoring a deleted allocation with confirmation
+
+With `--include-archived-questions`, inspect
+`data.total_confirmation_restoration` for deleted three-row allocations
+with a broken numeric reference. The importer preserves the two validation
+rules, their original prompts and the invalid source. Confirm the intended
+row and both prompts before reusing the pair. When the intended row is
+the remaining local slider, use `restore_total_confirmation` with an explicit
+locator mapping. The resulting page requires all three entries and asks
+for approval when the sum differs. It uses reviewed static prompts in
+place of same-page text pipes and Coopr's standard validation feedback.
+The original survey stays unchanged.
+
+
+```python
+from edsl.interop.qsf import restore_total_confirmation
+
+template = report.archived_questions.total_confirmation_templates["QID8"]
+page = restore_total_confirmation(
+    template,
+    replacement={"q://QID5/ChoiceNumericEntryValue/3": "q://QID8/ChoiceNumericEntryValue/3"},
+    slider_prompt="Allocate your spending",
+    confirmation_prompt="Keep these amounts even though the total differs?",
+)
+```
+
+Use the source IDs from your export. Review `page.row_questions` and
+validate `page.survey` with `page.humanize_schema`. The EDSL skip rule
+controls the follow-up in sequential interviews. Coopr enforces approval
+on the grouped page.
+
 ### Best and worst choices
 
 For a forced `Matrix/MaxDiff` task, the importer requires two fixed

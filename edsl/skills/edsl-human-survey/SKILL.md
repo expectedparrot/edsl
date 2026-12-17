@@ -49,6 +49,15 @@ To show several numerical inputs together with a running total, use group presen
 
 For an inline text box in a matrix or checkbox matrix, set `row_text_questions` on the table. Map each row key to a separate free-text question later on the same group page. Use `ep skills show edsl-surveys --reference references/matrix-write-ins.md` for a saved example and a follow-up rule.
 
+For a same-page total, use bounded `QuestionNumerical` entries with
+`max_decimal_places=0`. Group them before the follow-up in fixed order.
+In Humanize group presentation, set `survey.in_page_conditions` to
+`{"confirm":{"operator":"sum_not_equal","sources":["rent","food","other"],"total":100}}`.
+Use `sum_equal` for the opposite test. Both wait for every amount.
+Zero is a completed entry. Test 99, 100 and 101, then clear one field.
+Use `custom_validation.select_exact_answer` on the confirmation if only
+one choice permits submission.
+
 To reveal a follow-up while someone types, put both questions on the same page in group presentation. Set `in_page_conditions` to `{"detail": {"source": "city", "operator": "text_not_empty"}}` for a free-text field named `city`. Test blank, filled and cleared values. Confirm the hidden detail is absent on submission. For comparisons with a particular string, submit the page first and use a routing rule.
 
 When the brief offers a numerical rating or “No opinion”, create a numerical question with `--param 'not_applicable_label=No opinion'` and check `ep surveys show`. The checkbox saves `"NA"`. Give the question a slider format if requested. Allow a separate blank only if the brief makes the question optional.

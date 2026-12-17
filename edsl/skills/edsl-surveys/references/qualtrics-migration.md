@@ -207,6 +207,17 @@ to `restore_choice_copy(template, questions=recovered)` with the saved
 when the controllers were displayed but left blank. Keep missing sources
 unresolved until confirmed.
 
+With `--include-archived-questions`, inspect
+`data.total_confirmation_restoration` for deleted three-row allocations
+with a broken numeric reference. The importer preserves the two validation
+rules, their original prompts and the invalid source. Confirm the intended
+row and both prompts before reusing the pair. When the intended row is
+the remaining local slider, use `restore_total_confirmation` with an explicit
+locator mapping. The resulting page requires all three entries and asks
+for approval when the sum differs. It uses reviewed static prompts in
+place of same-page text pipes and Coopr's standard validation feedback.
+The original survey stays unchanged.
+
 For a deleted checkbox listing unanswered matrix rows, inspect
 `data.matrix_followup_restoration` with `--include-archived-questions`.
 Ask the author to match each retired row ID to a distinct unassigned ID.

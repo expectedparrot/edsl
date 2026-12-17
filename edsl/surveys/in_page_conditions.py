@@ -5,7 +5,7 @@ from copy import copy
 import json
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class TextNotEmpty(BaseModel):
@@ -82,21 +82,45 @@ class MatrixCellSelected(ChoiceSelected):
         )
 
 
+class IntegerTotal(BaseModel):
+    """Compare completed whole-number entries on the same page."""
+
+    model_config = ConfigDict(extra="forbid")
+    operator: Literal["sum_equal", "sum_not_equal"]
+    sources: list[Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]] = Field(min_length=2)
+    total: int = Field(strict=True, ge=-(2**53 - 1), le=2**53 - 1)
+
+    @field_validator("sources")
+    @classmethod
+    def distinct_sources(cls, sources):
+        if len(set(sources)) != len(sources):
+            raise ValueError("List each numerical source only once.")
+        return sources
+
+
 class ChoiceGroup(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operator: Literal["all", "any"]
-    terms: list[MatrixCellSelected | WriteInChoice | ChoiceSelected | ChoiceNotSelected | TextNotEmpty | ChoiceGroup] = Field(min_length=1)
+    terms: list[MatrixCellSelected | WriteInChoice | ChoiceSelected | ChoiceNotSelected | TextNotEmpty | IntegerTotal | ChoiceGroup] = Field(min_length=1)
 
 
-ChoiceCondition = MatrixCellSelected | WriteInChoice | ChoiceSelected | ChoiceNotSelected | TextNotEmpty | ChoiceGroup
+ChoiceCondition = MatrixCellSelected | WriteInChoice | ChoiceSelected | ChoiceNotSelected | TextNotEmpty | IntegerTotal | ChoiceGroup
 
 
 def choice_tests(condition):
-    if isinstance(condition, (ChoiceSelected, TextNotEmpty)):
+    if isinstance(condition, (ChoiceSelected, TextNotEmpty, IntegerTotal)):
         yield condition
     else:
         for term in condition.terms:
             yield from choice_tests(term)
+
+
+def choice_sources(condition):
+    for term in choice_tests(condition):
+        if isinstance(term, IntegerTotal):
+            yield from term.sources
+        else:
+            yield term.source
 
 
 def negative(term):
@@ -106,6 +130,16 @@ def negative(term):
 
 
 def is_visible(condition: ChoiceCondition, answers: dict) -> bool:
+    if isinstance(condition, IntegerTotal):
+        values = [answers.get(name) for name in condition.sources]
+        try:
+            values = [float(v) if isinstance(v, str) else v for v in values]
+        except ValueError:
+            return False
+        if any(type(value) not in (int, float) or not (-2**53 < value < 2**53)
+               or int(value) != value for value in values):
+            return False
+        return (sum(map(int, values)) == condition.total) == (condition.operator == "sum_equal")
     if isinstance(condition, TextNotEmpty):
         value = answers.get(condition.source)
         return isinstance(value, str) and len(value) > 0
@@ -135,6 +169,16 @@ def choice_skip_expression(condition: ChoiceCondition, survey) -> str:
         if isinstance(term, ChoiceGroup):
             join = " and " if term.operator == "all" else " or "
             return "(" + join.join(positive(child) for child in term.terms) + ")"
+        if isinstance(term, IntegerTotal):
+            # Rule.evaluate wraps strings in repr(). Convert only numbers and
+            # propagate missing entries instead of adding them as zeros.
+            answers = [
+                "{{ " + name + ".answer | trim(\"'\") | float(None) if " + name + " else None }}"
+                for name in term.sources
+            ]
+            guards = " and ".join(f"{answer} != None" for answer in answers)
+            comparison = "==" if term.operator == "sum_equal" else "!="
+            return f"({guards} and ({' + '.join(answers)}) {comparison} {term.total})"
         if isinstance(term, TextNotEmpty):
             name = term.source
             # Rule.evaluate renders string answers with repr(), so even
@@ -213,17 +257,32 @@ def validate_in_page_conditions(survey, conditions, presentation):
         if _is_background_question(survey[name]) or name in shuffled:
             raise ValueError(f"{name!r} needs a fixed position on a respondent page.")
         group = survey.get_question_group(name)
-        for term in choice_tests(condition):
+        for source in choice_sources(condition):
             if (
                 group is None
-                or term.source not in positions
-                or term.source in shuffled
-                or survey.get_question_group(term.source) != group
-                or positions[term.source] >= positions[name]
+                or source not in positions
+                or source in shuffled
+                or survey.get_question_group(source) != group
+                or positions[source] >= positions[name]
             ):
                 raise ValueError(
-                    f"{name!r} needs an earlier source on its page: {term.source!r}."
+                    f"{name!r} needs an earlier source on its page: {source!r}."
                 )
+        for term in choice_tests(condition):
+            if isinstance(term, IntegerTotal):
+                # JavaScript, Python and EDSL must agree even when large values cancel.
+                magnitude = 0
+                for source in term.sources:
+                    q = survey[source]
+                    if (q.question_type != "numerical" or q.max_decimal_places != 0
+                            or q.permissive or source in conditions or _is_background_question(q)
+                            or not all(type(n) in (int, float) and abs(n) < 2**53
+                                       for n in (q.min_value, q.max_value))):
+                        raise ValueError(f"{source!r} must be a visible, bounded whole-number question.")
+                    magnitude += max(abs(q.min_value), abs(q.max_value))
+                if magnitude >= 2**53:
+                    raise ValueError("Page total exceeds the exact integer range.")
+                continue
             if negative(term) and term.source in conditions:
                 raise ValueError("Negative choices need a source visible throughout the page.")
             q = survey[term.source]

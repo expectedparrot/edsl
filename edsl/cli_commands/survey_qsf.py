@@ -414,6 +414,8 @@ def import_qsf_command(
     A balanced_slot_sample in data.allocations uses one reservation across
     several runs. Compare runs[].offset and count to the authored slots,
     then use runs[].members to recover the displayed copy for each source ID.
+    With --include-archived-questions, inspect data.total_confirmation_restoration
+    for deleted allocations needing a reviewed numeric source and two prompts.
     With --include-archived-questions, data.matrix_followup_restoration lists
     retired row IDs and unassigned rows for deleted matrix follow-ups.
     With --include-archived-questions, data.matrix_slider_restoration lists
@@ -693,7 +695,7 @@ def import_qsf_command(
             exit_code=EXIT_VALIDATION,
         )
 
-    from edsl.surveys.in_page_conditions import choice_tests
+    from edsl.surveys.in_page_conditions import choice_sources
 
     diagnostic_count = len(report.diagnostics)
     if report.archived_questions is not None:
@@ -789,7 +791,7 @@ def import_qsf_command(
             for row in report.questions for test in row.get("recovered_page_tests", ())
         ],
         "in_page_sources": {
-            name: list(dict.fromkeys(term.source for term in choice_tests(test)))
+            name: list(dict.fromkeys(choice_sources(test)))
             for name, test in report.in_page_conditions.items()
         },
         "diagnostic_count": diagnostic_count,
@@ -1946,6 +1948,14 @@ def import_qsf_command(
                           helper="restore_rank_threshold")
                 for qid, t in archive.rank_threshold_templates.items()
             }
+        if archive.total_confirmation_templates:
+            from edsl.interop.qsf.total_confirmations import confirmation_inputs
+
+            summary["total_confirmation_restoration"] = {
+                qid: dict(confirmation_inputs(t), confirmation_id=t["confirmation"]["QuestionID"],
+                          helper="restore_total_confirmation")
+                for qid, t in archive.total_confirmation_templates.items()
+            }
         if archive.matrix_followup_templates:
             from edsl.interop.qsf.matrix_followups import row_changes
 
@@ -1999,6 +2009,7 @@ def import_qsf_command(
             "metadata_templates": archive.metadata_templates,
             "scale_templates": archive.scale_templates,
             "matrix_slider_templates": archive.matrix_slider_templates,
+            "total_confirmation_templates": archive.total_confirmation_templates,
             "matrix_followup_templates": archive.matrix_followup_templates,
             "rank_threshold_templates": archive.rank_threshold_templates,
             "choice_copy_templates": archive.choice_copy_templates,

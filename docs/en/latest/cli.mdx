@@ -482,6 +482,17 @@ same underlying item order. After a QSF import, compare each entry in
 `ep skills show edsl-surveys --reference references/matched-rows.md`
 for a worked example.
 
+With `--include-archived-questions`, inspect
+`data.total_confirmation_restoration` for deleted three-row allocations
+with a broken numeric reference. The importer preserves the two validation
+rules, their original prompts and the invalid source. Confirm the intended
+row and both prompts before reusing the pair. When the intended row is
+the remaining local slider, use `restore_total_confirmation` with an explicit
+locator mapping. The resulting page requires all three entries and asks
+for approval when the sum differs. It uses reviewed static prompts in
+place of same-page text pipes and Coopr's standard validation feedback.
+The original survey stays unchanged.
+
 With `--include-archived-questions`, check `data.matrix_slider_restoration`
 for deleted follow-ups that refer to a missing scale point. The CLI lists
 the original locator and the surviving answer IDs. Follow
