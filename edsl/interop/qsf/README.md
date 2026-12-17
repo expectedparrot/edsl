@@ -426,6 +426,24 @@ or pass that dictionary as `media_urls` to `import_qsf`. Import does not
 fetch clips or run scripts. Review `data.video_editor_drafts` when the
 saved draft differs. Test each playback URL in the participant browser.
 
+For a standalone third-party player, first import without replacements.
+Check each entry in `data.unresolved_video_players` against the active
+question in the original QSF. Eligible responsive frames have explicit
+controls and autoplay settings. For each approved replacement, copy
+`data.video_bindings[QID].key` into `clips.json` as a property name and use
+the direct HTTPS URL of a public MP4, WebM or OGV as its value. Omit query
+strings and fragments. Reimport with `--media-urls clips.json`. Each key
+identifies a question and its exact iframe. A changed frame needs a fresh
+review. Keep the original QSF private. The saved report masks the raw frame.
+
+Check `applied` for each binding and inspect `data.media_players`. Coopr
+uses native video with a responsive 16:9 layout. It preserves autoplay,
+controls and pointer restrictions. If the browser blocks autoplay on a
+pointer-disabled clip, a separate Play video button starts it. Confirm
+the clip, audio, captions and minimum page time on every shuffled visit.
+Provider scripts, quality menus and tracking are omitted. An applied
+binding confirms the substitution only. Playback still needs testing.
+
 ### Standalone video messages
 
 For a standalone YouTube clip, use a `SurveyMessage` whose entire

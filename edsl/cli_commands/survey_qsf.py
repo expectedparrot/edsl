@@ -150,7 +150,7 @@ def _scenario_attachment(package):
 )
 @click.option(
     "--media-urls", type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    help="JSON mapping original HTTPS clip URLs to verified playback URLs. No media is fetched.",
+    help="JSON mapping original HTTPS clips or video_bindings keys to verified playback URLs. No media is fetched.",
 )
 @click.option(
     "--completion-messages", type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -311,7 +311,9 @@ def import_qsf_command(
     Inspect data.youtube_videos and preview live players with representative
     answers. Check third-party playback, autoplay and privacy before launch.
     Check data.video_editor_drafts against QuestionText and resolve every
-    data.unresolved_video_players entry before fielding.
+    data.unresolved_video_players entry before fielding. For eligible third-party
+    frames, map data.video_bindings keys to public HTTPS video files without
+    query strings and check autoplay, controls and pointer behavior.
     Replace data.archived_flash_objects before reusing an unused block.
     Only the file reference and dimensions survive. No plugin runs.
     Review data.archived_video_urls before restoring an archived player.
@@ -793,6 +795,7 @@ def import_qsf_command(
         "proposed_choice_layouts": report.proposed_choice_layouts,
         "scale_totals": report.scale_totals,
         "scale_total_evidence": report.scale_total_evidence,
+        "video_bindings": report.video_bindings,
         "slider_sources": report.slider_sources,
         "country_code_replacements": report.country_code_replacements,
         "empty_branch_conditions": report.empty_branch_conditions,
@@ -1810,9 +1813,15 @@ def import_qsf_command(
             if assignment.get("kind") == "scenario_list" and assignment.get("randomizer"):
                 summary["scenario_attachment"]["randomizer_flow_id"] = assignment["flow_id"]
                 break
+    # Embed URLs can contain signed credentials. Leave them in the input QSF only.
+    source = report.source.to_dict()
+    private_frames = set(summary["unresolved_video_players"]) | report.video_bindings.keys()
+    for question in source["questions"]:
+        if question["id"] in private_frames:
+            question["raw_text"] = "[External video player]"
     document = {
         "format": "edsl-qsf-import-report-v1",
-        "source": report.source.to_dict(),
+        "source": source,
         "survey": report.survey.to_dict(),
         **_scenario_attachment(report),
         "humanize_schema": report.humanize_schema,
@@ -1826,6 +1835,7 @@ def import_qsf_command(
         "proposed_choice_layouts": report.proposed_choice_layouts,
         "scale_totals": report.scale_totals,
         "scale_total_evidence": report.scale_total_evidence,
+        "video_bindings": report.video_bindings,
         "slider_sources": report.slider_sources,
         "country_code_replacements": report.country_code_replacements,
         "empty_branch_conditions": report.empty_branch_conditions,

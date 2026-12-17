@@ -92,7 +92,10 @@ from .counter_pages import compile_counter_pages
 from .prompt_content import styled_prompt
 from .text_prefills import text_prefills
 from .moderated_text import bind_moderated_text
-from .video import archived_embed, archived_flash_object, choice_video, legacy_youtube, native_player, responsive_frame, youtube_message
+from .video import (
+    archived_embed, archived_flash_object, choice_video, legacy_youtube, media_mapping,
+    native_player, replacement_video, responsive_frame, youtube_message,
+)
 from .questions import (
     archived_player, bound_choice_passage, budget_slider_positions, choice_spacer, convert_item, display, profile_checkboxes,
     checkbox_column_limits, has_numeric_validation, labels, make_name, navigation_messages, source_number, transcription_prompt,
@@ -807,6 +810,7 @@ class QSFImportResult(_GraphicCaptions):
     proposed_choice_layouts: dict[str, dict] = field(default_factory=dict)
     scale_totals: dict[str, dict] = field(default_factory=dict)
     scale_total_evidence: dict[str, dict] = field(default_factory=dict)
+    video_bindings: dict[str, dict] = field(default_factory=dict)
     slider_sources: dict[str, dict] = field(default_factory=dict)
     country_code_replacements: dict[str, dict] = field(default_factory=dict)
     empty_branch_conditions: dict[str, dict] = field(default_factory=dict)
@@ -1126,7 +1130,7 @@ def import_qsf(
     For an empty library reference, pass library_blocks={local_block_id:
     (source_qsf, source_block_id)}. Only the selected questions and layout
     are imported. Original IDs must agree with the parent survey's references.
-    Map original HTTPS clips to verified playback URLs with ``media_urls``.
+    Map original HTTPS clips or reviewed video_bindings keys to verified playback URLs with ``media_urls``.
     Set ``completion_model`` only after approving a replacement OpenAI model
     for moderated Humanize text. The retired source model cannot run.
     Set ``time_zone`` to the source account's IANA zone for start-date routing.
@@ -1237,10 +1241,7 @@ def import_qsf(
         raise ValueError("media_urls must map original media URLs to replacement URLs")
     if any(not isinstance(k, str) or not isinstance(v, str) for k, v in (media_urls or {}).items()):
         raise ValueError("media_urls must contain HTTPS URL strings")
-    media_urls = {
-        static_https_url(original_url): static_https_url(replacement)
-        for original_url, replacement in (media_urls or {}).items()
-    }
+    media_urls = dict(media_mapping(k, v) for k, v in (media_urls or {}).items())
     if completion_model is not None and (
         not isinstance(completion_model, str)
         or not re.fullmatch(r"gpt-[A-Za-z0-9._-]+", completion_model)
@@ -1315,6 +1316,10 @@ def import_qsf(
                 f"Multiple totals in {entry['source_total']!r}. Check scale_totals with the author. "
                 "Only confirm independent controls if no total should be enforced.",
             ))
+    result.video_bindings = compiler.video_bindings
+    applied_video_keys = {v["key"] for v in result.video_bindings.values() if v["applied"]}
+    if any(k.startswith("video:") and k not in applied_video_keys for k in media_urls):
+        raise ValueError("A video key is stale or could not be applied. Check video_bindings.")
     result.slider_sources = bindings
     for entry in bindings.values():
         if target := entry["replacement_qid"]:
@@ -1614,6 +1619,7 @@ class _Compiler:
         self.drawing_settings = {}
         self.completion_code_providers = {}
         self.video_settings = {}
+        self.video_bindings = {}
         self.numeric_row_settings = {}
         self.matrix_settings = {}
         self.matrix_displays = {}
@@ -14042,6 +14048,7 @@ class _Compiler:
         passage = player = code_message = None
         video = None
         missing_player = False
+        direct_video = None
         descriptive = (
             q.type == "descriptive" and raw.get("QuestionType") == "DB"
             and raw.get("Selector") == "TB" and not q.choices and not q.scale
@@ -14058,13 +14065,18 @@ class _Compiler:
                 video = youtube_message(frame, {}, responsive=True)
                 if video and not descriptive:
                     self.matrix_displays[q.id] = dict(kind="video", rows={})
-                if video and raw.get("QuestionText_Unsafe", q.raw_text) != q.raw_text:
+                if not video and descriptive and q.id not in self.duplicate_qids:
+                    binding = replacement_video(frame, q.id)
+                    if binding:
+                        direct_video = self.media_urls.get(binding["key"])
+                        self.video_bindings[q.id] = dict(binding, applied=bool(direct_video))
+                if (video or direct_video) and raw.get("QuestionText_Unsafe", q.raw_text) != q.raw_text:
                     self.report(
                         q.id, "VideoEditorDraft",
                         "The saved editor draft differs from QuestionText. Verify the active clip and playback settings.",
                         category="question_content",
                     )
-                if not video and descriptive:
+                if not video and not direct_video and descriptive:
                     missing_player = True
                     self.report(
                         q.id, "UnresolvedVideoPlayer",
@@ -14079,7 +14091,7 @@ class _Compiler:
                     video = legacy, dict(allow_fullscreen=False)
             elif not archived and not carry and not q.choices and not q.scale:
                 video = choice_video(raw)
-            if flash or video or player or missing_player or code_message:
+            if flash or video or direct_video or player or missing_player or code_message:
                 content = ""
         recap = None
         if raw.get("QuestionType") == "MC" and not q.choices and not q.scale and not carry:
@@ -14298,6 +14310,12 @@ class _Compiler:
                     "Replace this object before using the block."
                 ))]
                 self.report(q.id, "ArchivedFlashObject", "Library reference only. Playback requires replacement.")
+            elif direct_video:
+                items = [SurveyMessage(question_name=name, question_text=f"[video] [{direct_video}]")]
+                self.video_settings[name] = {"media_player": dict(
+                    kind="video", src=direct_video, responsive=True, preload="none", **binding["settings"]
+                )}
+                notes.append("Author-supplied video. Check the clip, player controls and timing before deployment.")
             elif missing_player:
                 items = [SurveyMessage(question_name=name, question_text="[Video unavailable]")]
                 notes.append("Unresolved video player. Replace this message before deployment.")

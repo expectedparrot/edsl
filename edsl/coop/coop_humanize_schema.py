@@ -1707,12 +1707,18 @@ class MediaPlayer(HumanizeSchemaBase):
     src: StaticHttpsUrl
     autoplay: StrictBool = False
     controls: StrictBool = True
+    disable_pointer: StrictBool = False
+    responsive: StrictBool = False
     preload: Literal["none", "metadata", "auto"] = "metadata"
     width: Optional[int] = Field(default=None, strict=True, ge=1, le=8192)
     height: Optional[int] = Field(default=None, strict=True, ge=1, le=8192)
 
     @model_validator(mode="after")
     def require_playback(self):
+        if self.responsive and (self.kind != "video" or self.width or self.height):
+            raise ValueError("Responsive video requires automatic dimensions")
+        if self.disable_pointer and (self.kind != "video" or not self.autoplay):
+            raise ValueError("Disabling pointer input requires an autoplay video")
         if not self.controls and not self.autoplay:
             raise ValueError("Media needs controls or autoplay")
         return self

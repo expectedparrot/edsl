@@ -304,3 +304,74 @@ def test_archived_quicktime_is_an_inert_link_with_an_optional_replacement():
         name, = record["edsl_names"]
         assert bank.survey[name].question_text == record["archived_video_url"] == urls.get(url, url)
         assert not bank.video_settings
+
+
+EXTERNAL = (
+    '<div class="video-container"><iframe allowfullscreen style="pointer-events: none;" '
+    'src="https://provider.invalid/view?sig=private-value&amp;controls=false&amp;autoplay=true">'
+    '</iframe></div>'
+)
+REPLACEMENT = "https://media.example.org/clip.mp4"
+
+
+def test_external_video_binding_and_report_redaction(tmp_path):
+    data, _ = study(EXTERNAL)
+    path = tmp_path / "study.qsf"
+    path.write_text(json.dumps(data))
+    urls = tmp_path / "urls.json"
+
+    def run(target, *extra):
+        package = tmp_path / target
+        result = CliRunner().invoke(app, [
+            "surveys", "import-qsf", str(path), "-o", str(package), *extra,
+        ])
+        assert result.exit_code == 0, result.output
+        doc = (tmp_path / (target + ".qsf-report.json")).read_text()
+        assert "private-value" not in doc + result.output
+        assert "provider.invalid" not in doc + result.output
+        summary = json.loads(result.output)["data"]
+        assert summary["video_bindings"] == json.loads(doc)["video_bindings"]
+        return summary, Survey.git.load(package, sync_coop=False)
+
+    pending, survey = run("pending.ep")
+    binding = pending["video_bindings"]["QID2"]
+    assert not binding["applied"] and binding["key"].startswith("video:QID2:")
+    assert pending["unresolved_video_players"] == ["QID2"]
+    assert survey["feedback"].question_text == "[Video unavailable]"
+    urls.write_text(json.dumps({binding["key"]: REPLACEMENT}))
+    applied, survey = run("ready.ep", "--media-urls", str(urls))
+    assert applied["video_bindings"]["QID2"]["applied"]
+    assert not applied["unresolved_video_players"]
+    assert survey["feedback"].question_text == f"[video] [{REPLACEMENT}]"
+    assert applied["media_players"]["feedback"] == dict(
+        kind="video", controls=False, autoplay=True, disable_pointer=True,
+        src=REPLACEMENT, responsive=True, preload="none",
+    )
+
+
+def test_binding_is_specific_to_active_frame_and_only_accepts_public_video_files():
+    data, _ = study(EXTERNAL)
+    key = import_qsf(data).video_bindings["QID2"]["key"]
+    for url in ["http://bad.invalid/v.mp4", REPLACEMENT + "?sig=secret",
+                REPLACEMENT + "#fragment", "https://example.org/player", "https://me@x.org/v.mp4"]:
+        with pytest.raises(ValueError, match="public HTTPS"):
+            import_qsf(data, media_urls={key: url})
+    changed, _ = study(EXTERNAL.replace(' style="pointer-events: none;"', ''))
+    with pytest.raises(ValueError, match="stale"):
+        import_qsf(changed, media_urls={key: REPLACEMENT})
+    current = import_qsf(changed).video_bindings["QID2"]["key"]
+    report = import_qsf(changed, media_urls={current: REPLACEMENT})
+    validate_humanize_schema(report.survey, report.humanize_schema)
+    assert "disable_pointer" not in report.video_settings["feedback"]["media_player"]
+
+
+@pytest.mark.parametrize("change", [
+    ("autoplay=true", "autoplay=0"), ("autoplay=true", "autoplay=true&autoplay=true"),
+    ("autoplay=true", "start=5"), ("sig=private-value", "start=5"),
+    ("allowfullscreen", 'onload="bad"'), ("allowfullscreen", ""),
+    ("https:", "http:"), ("private-value", PIPE),
+])
+def test_uncertain_external_settings_do_not_offer_a_replacement(change):
+    data, _ = study(EXTERNAL.replace(*change))
+    report = import_qsf(data)
+    assert not report.video_bindings and not report.video_settings

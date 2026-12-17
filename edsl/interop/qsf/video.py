@@ -1,6 +1,8 @@
 """Translate static HTML media and YouTube players to typed Humanize settings."""
 
 import re
+from hashlib import sha256
+from urllib.parse import parse_qsl, urlsplit
 from html import unescape
 
 from .piping import pipe_text
@@ -23,21 +25,7 @@ _FLASH = re.compile(
 _ATTRIBUTE = re.compile(r'\s+([a-z]+)="([^"<>]*)"')
 
 
-def youtube_message(text, answers, *, responsive=False):
-    """Require one player, no other content, and a known submitted text source."""
-    if not isinstance(text, str):
-        return None
-    text = text.strip()
-    if text.startswith("<div>") and text.endswith("</div>"):
-        text = text[5:-6].strip()
-    if text.startswith("<object"):
-        movie = _FLASH.fullmatch(unescape(text))
-        if movie:
-            return _BASE + movie[1], dict(autoplay=True, rel=False)
-        return None
-    # A muted video tag without a source inside an iframe is inert fallback text.
-    if not responsive and text.endswith("><video muted></iframe>"):
-        return youtube_message(text.replace("><video muted></iframe>", "></iframe>"), {}, responsive=True)
+def _frame_attributes(text, responsive):
     frame = re.fullmatch(r"<iframe([^<>]+)>\s*</iframe>", text)
     if not frame:
         return None
@@ -73,6 +61,78 @@ def youtube_message(text, answers, *, responsive=False):
                for k, v in attrs.items())
     ):
         return None
+    return url, settings
+
+
+def replacement_video(frame, qid):
+    """Describe an eligible third-party frame without retaining its URL or markup."""
+    from ...coop.completion_redirects import static_https_url
+
+    parsed = _frame_attributes(frame, True)
+    if not parsed or not re.fullmatch(r"QID[0-9]+", qid):
+        return None
+    url, settings = parsed
+    # A native video has no cross-origin fullscreen permission to withhold.
+    if "allow_fullscreen" in settings:
+        return None
+    try:
+        parts = urlsplit(static_https_url(url))
+        pairs = parse_qsl(parts.query, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        return None
+    flags = dict(pairs)
+    if (parts.fragment or len(flags) != len(pairs)
+            or parts.hostname in ("www.youtube.com", "www.youtube-nocookie.com")
+            or set(flags) - {"autoplay", "controls", "type", "width", "height", "enablejsapi",
+                             "site", "key", "sig", "timestamp", "ua", "qualitySwitcher"}):
+        return None
+    for key in ("autoplay", "controls"):
+        if flags.get(key) not in ("true", "false", "1", "0"):
+            return None
+        settings[key] = flags[key] in ("true", "1")
+    if not settings["autoplay"] and (not settings["controls"] or settings.get("disable_pointer")):
+        return None
+    digest = sha256(frame.encode()).hexdigest()
+    return dict(key=f"video:{qid}:{digest}", settings=settings)
+
+
+def media_mapping(original, replacement):
+    """Accept existing native URLs or a frame key and a public direct video URL."""
+    from ...coop.completion_redirects import static_https_url
+
+    if original.startswith("video:"):
+        if not re.fullmatch(r"video:QID[0-9]+:[a-f0-9]{64}", original):
+            raise ValueError("Expected the exact key from video_bindings")
+        try:
+            path = urlsplit(static_https_url(replacement)).path
+            if ("?" in replacement or "#" in replacement
+                    or not path.lower().endswith((".mp4", ".webm", ".ogv"))):
+                raise ValueError
+        except ValueError:
+            raise ValueError("Supply a public HTTPS .mp4, .webm or .ogv URL without query or fragment") from None
+        return original, replacement
+    return static_https_url(original), static_https_url(replacement)
+
+
+def youtube_message(text, answers, *, responsive=False):
+    """Require one player, no other content, and a known submitted text source."""
+    if not isinstance(text, str):
+        return None
+    text = text.strip()
+    if text.startswith("<div>") and text.endswith("</div>"):
+        text = text[5:-6].strip()
+    if text.startswith("<object"):
+        movie = _FLASH.fullmatch(unescape(text))
+        if movie:
+            return _BASE + movie[1], dict(autoplay=True, rel=False)
+        return None
+    # A muted video tag without a source inside an iframe is inert fallback text.
+    if not responsive and text.endswith("><video muted></iframe>"):
+        return youtube_message(text.replace("><video muted></iframe>", "></iframe>"), {}, responsive=True)
+    parsed = _frame_attributes(text, responsive)
+    if not parsed:
+        return None
+    url, settings = parsed
     link = re.fullmatch(
         rf"https://www\.youtube(?:-nocookie)?\.com/embed/({_ID}|{_PIPE})(?:\?(.+))?", url
     )

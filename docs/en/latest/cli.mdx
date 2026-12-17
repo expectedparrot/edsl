@@ -293,7 +293,10 @@ single-column score categories against row and option IDs. Review
 
 Use `ep surveys import-qsf study.qsf -o study.ep --media-urls clips.json`
 to substitute verified HTTPS playback URLs for old audio and video links.
-The JSON object maps exact original URLs to their replacements. Inspect
+For native media, map exact original URLs to replacements. For supported
+third-party frames, map each reviewed `data.video_bindings[QID].key` to a
+public HTTPS MP4, WebM or OGV URL without a query or fragment. Reimport and
+check `applied` and `data.unresolved_video_players` before launch. Inspect
 `data.media_players` for controls and autoplay, then test the clips in Coopr.
 For Loop & Merge, use `data.loop_media_players` to find the source row,
 flow visit and generated question name for each clip. Compare the same
