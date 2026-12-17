@@ -2322,6 +2322,10 @@ def _validate_preselection_targets(
             except ValueError as exc:
                 raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
         selected = question_schema.preselected_options
+        if getattr(question, "option_sample_size", None) is not None and (selected or question_schema.hot_spot):
+            raise HumanizeSchemaValidationError(
+                f"{question_name}: checkbox sampling cannot guarantee preselected options or hot spot regions."
+            )
         if selected:
             if not isinstance(options, list) or any(options.count(label) != 1 for label in selected):
                 raise HumanizeSchemaValidationError(

@@ -1385,7 +1385,7 @@ def convert_item(
                 if flagged(values.get(choice.id, {}).get("ExclusiveAnswer"))
             ]
         if (
-            q.type == "multi_choice" and not entry and not option_sample_size
+            q.type == "multi_choice" and not entry
             and not kwargs["exclusive_options"]
             and validation.get("ForceResponse") == "ON"
             and validation.get("Type") == "ChoiceRange"

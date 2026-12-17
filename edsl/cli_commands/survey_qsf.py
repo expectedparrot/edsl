@@ -148,6 +148,7 @@ def import_qsf_command(
     Check data.discard_on_exit for server stops that remove the human response.
     Check data.numeric_entry_searches for numeric answers used as text in
     a Contains branch. Test the original spelling, including leading zeros.
+    Inspect data.selected_rank_entries for required number boxes fed by a checkbox selection.
     Inspect data.rank_text_boxes for optional, independent rank entries.
     Look for ties, gaps and shuffled row IDs. A select box uses a rank list.
     For independent numeric boxes, data.numeric_rows maps original choice IDs
@@ -1389,6 +1390,16 @@ def import_qsf_command(
     ]
     if rank_boxes:
         summary["rank_text_boxes"] = rank_boxes
+    pairs = report.archived_questions.carry_forward_blocks if report.archived_questions else {}
+    selected_entries = [
+        dict(qid=r["qid"], source_question=r["selected_choice_source"], archive_block=key,
+             rows=r["selected_rank_entries"])
+        for key, package in [(None, report), *pairs.items()]
+        for r in package.questions if r.get("selected_rank_entries")
+    ]
+    if selected_entries:
+        summary["selected_rank_entries"] = selected_entries
+        summary["selected_rank_guide"] = "ep skills show edsl-surveys --reference references/sampled-options.md"
     numeric_rows = [
         {key: record[key] for key in ("qid", "flow_id", "numeric_rows")}
         for record in report.questions if record.get("numeric_rows")

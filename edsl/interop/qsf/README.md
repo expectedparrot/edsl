@@ -4291,6 +4291,22 @@ flow.
 
 For a full shuffle of tasks, a task may itself choose one set of pages and record a condition. Keep the assignment with its task. Every alternative must write the same private fields at the same boundary, before or after its pages. Test both task orders, then verify the condition used by the debrief. A sibling task that reads the condition could run first and still needs review.
 
+For a required Rank Order text box page (`RO/VR` or `RO/HR`, `TX`)
+fed by `ChoiceGroup/SelectedChoices`, check `selected_rank_entries`.
+Each source choice ID has an answer key and a numerical question name.
+Supply every picture with `--graphic IM_id path`, including photos that
+might fall outside a sample. The source checkbox must require a fixed
+number of selections. Only selected keys get inputs, in source order.
+With validation set to None, repeated numbers and gaps are allowed.
+Custom constraints and balanced draws require separate review.
+
+In the CLI summary, `archive_block` is null for live pages. With
+`--include-archived-questions`, use the named `carry_forward_blocks`
+entry to inspect a restored pair separately. If a CAPTCHA stops export,
+read `error.details[0].selected_rank_entries` and the saved report.
+Run `ep skills show edsl-surveys --reference references/sampled-options.md`
+for a construction example.
+
 For optional rank text boxes with validation set to None, use one
 `QuestionNumerical` per row on the same page. In Humanize, group the
 rows with `numeric_row` formatting and turn off the total. Keep answers

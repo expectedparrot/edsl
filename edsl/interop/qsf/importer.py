@@ -124,6 +124,7 @@ from .choices import (
     shuffles_budget,
     simple_choice_draw,
     selected_choice_source,
+    selected_rank_source,
     form_choice_source,
     selected_options, selection_identity,
     simple_order,
@@ -2145,6 +2146,7 @@ class _Compiler:
                             result.questions[-1].get(kind, {}).get("source_id") == source_id
                             for kind in ("entered_form_rows", "form_choices")
                         ))
+                        or (r["qid"] == deleted.question_id and r.get("selected_rank_entries"))
                         or (r["qid"] == deleted.question_id and r.get("carried_matrix_rows")
                             and matrix_slider_locator(self.raw[deleted.question_id]))
                     )
@@ -2323,7 +2325,8 @@ class _Compiler:
             rating_source = None
             companions = {}
             translations = None
-            source = selected_choice_source(raw) or matrix_rank_source(raw) or grid_source(raw) or form_choice_source(raw)
+            source = (selected_choice_source(raw) or selected_rank_source(raw) or matrix_rank_source(raw)
+                      or grid_source(raw) or form_choice_source(raw))
             if (qid in discarded and qid not in self.duplicate_qids
                     and (locator := matrix_slider_locator(raw)) and locator[1] not in self.duplicate_qids):
                 source = locator[1]
@@ -11245,7 +11248,8 @@ class _Compiler:
             ):
                 subset = row_sample = None
             carry = None
-            source_id = selected_choice_source(raw)
+            rank_entries = selected_rank_source(raw)
+            source_id = selected_choice_source(raw) or rank_entries
             source_answer = None
             source_skip = None
             if (
@@ -11302,6 +11306,23 @@ class _Compiler:
                     and len(set(parent_options)) == len(parent_options)
                     and not getattr(previous, "option_labels", None)
                     and not getattr(previous, "write_in_options", None)
+                    and (not rank_entries or (
+                        previous.question_type == "checkbox" and not uncertain and not row_block
+                        and not self.raw[source_id].get("DynamicChoices")
+                        and not self.raw[source_id].get("DisplayLogic")
+                        and not self.raw[source_id].get("ChoiceDisplayLogic")
+                        and not self.raw[source_id].get("DefaultChoices")
+                        and (previous.option_content or all(
+                            isinstance(c, dict) and not c.get("Image")
+                            and isinstance(c.get("Display"), str) and c["Display"].strip()
+                            and not re.search(r"<img\b", c["Display"], re.I)
+                            for c in choice_definitions(self.raw[source_id]).values()
+                        ))
+                        and self.question_placements[qid] == 1 and not self.scripted
+                        and (not self.raw[source_id].get("Randomization")
+                             or simple_order(self.raw[source_id]["Randomization"], "None")
+                             or previous.option_sample_size or previous.question_name in self.shuffled_questions)
+                    ))
                     and selection_identity(previous, self.raw[source_id], raw, q.type)
                     and (q.type != "rank" or (
                         previous.min_selections and previous.min_selections == previous.max_selections
@@ -11855,9 +11876,23 @@ class _Compiler:
                         self.block_answer_pipes.setdefault(block.id, {}).update(fields)
             if items:
                 page_answers.add(qid)
+            selected_rows = {}
+            selected_keys = {}
+            if rank_entries and carry and items:
+                from ...surveys.in_page_conditions import literal
+
+                selected_rows = {
+                    cid: dict(option=key, question=item.question_name)
+                    for (cid, key), item in zip(self.checkboxes[carry].choices.items(), items, strict=True)
+                }
+                selected_keys = {r["question"]: r["option"] for r in selected_rows.values()}
             for item_index, item in enumerate(rendered_items):
                 self.items.append(item)
                 item_guard = current_guard
+                if selected_rows:
+                    key = selected_keys[item.question_name]
+                    condition = f"{carry} is defined and {literal(key)} in ({carry}.answer or [])"
+                    item_guard = exclude_when(item_guard, "'{{ " + condition + " }}' != 'True'")
                 if slider_conditions:
                     condition = slider_conditions[q.choices[item_index].id]
                     item_guard = exclude_when(item_guard, "'{{ " + condition + " }}' != 'True'")
@@ -12024,6 +12059,7 @@ class _Compiler:
                     **({"cell_followup": grid.binding()} if grid and items else {}),
                     **self.item_mapping(q, items),
                     **({"selected_choice_source": carry} if carry and items else {}),
+                    **({"selected_rank_entries": selected_rows} if selected_rows else {}),
                     **({"carried_matrix_rows": matrix_carry} if matrix_carry and items else {}),
                     **({"entered_form_rows": form_rows} if form_rows and items else {}),
                     **({"selected_checkbox_rows": checkbox_rows} if checkbox_rows and items else {}),
@@ -12764,6 +12800,8 @@ class _Compiler:
                 item.question_name: {"choice_id": cid, "answer_id": aid}
                 for item, (cid, aid) in zip(items, cells, strict=True)
             }}
+        if selected_rank_source(raw):
+            return mapping
         if open_rank_entries(raw):
             mapping["rank_text_boxes"] = raw["Selector"]
         return {**mapping, "numeric_rows": {
@@ -12846,6 +12884,7 @@ class _Compiler:
         if row_sample and q.type == "slider":
             row_pool = row_sample.ids
         number_formats = None
+        rank_pictures = None
         required_numbers = False
         required_rows = self.required_numeric_rows(q, raw)
         if required_rows:
@@ -13564,6 +13603,14 @@ class _Compiler:
                     question_name=name, question_text=display(q.raw_text), use_code=False,
                     **form_option_params(form_choices),
                 )]
+            elif carry and selected_rank_source(raw):
+                from .numeric_rows import selected_rank_entries
+
+                parent = next(item for item in self.items if item.question_name == carry)
+                items, number_formats, rank_pictures = selected_rank_entries(
+                    q, raw, name, parent, self.checkboxes[carry].choices
+                )
+                notes.append("Each selected option takes a required number. No consecutive-rank rule was specified.")
             elif carry:
                 parent = next(item for item in self.items if item.question_name == carry)
                 scalar = parent.question_type in ("multiple_choice", "multiple_choice_with_other")
@@ -14085,6 +14132,10 @@ class _Compiler:
             if required_rows:
                 for choice, item in zip(q.choices, items, strict=True):
                     self.numeric_row_settings[item.question_name]["optional"] = choice.id not in required_rows
+            if rank_pictures:
+                for item, nodes in zip(items, rank_pictures, strict=True):
+                    if nodes:
+                        self.numeric_row_settings[item.question_name]["prompt_content"] = nodes
             if numeric_prompt:
                 self.numeric_row_settings[name]["prompt_content"] = self.message_prompts[name]
         if raw.get("QuestionType") == "Slider" or separate_scales:

@@ -122,7 +122,7 @@ def test_add_sampled_options_and_reject_invalid_sizes_before_saving(tmp_path):
            "--question-text", "Which one?", "--option", "Mint", "--option", "Ginger",
            "--option", "Lemon", "--option-sample-size"]
     original = path.read_bytes()
-    for size, kind in [("0", "multiple_choice"), ("4", "multiple_choice"), ("2", "checkbox")]:
+    for size, kind in [("0", "multiple_choice"), ("4", "multiple_choice"), ("4", "checkbox"), ("2", "rank")]:
         result = runner.invoke(app, [*add, size, "--question-type", kind])
         assert result.exit_code != 0
         assert json.loads(result.stdout)["status"] == "error"

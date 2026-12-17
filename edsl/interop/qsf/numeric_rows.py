@@ -55,6 +55,40 @@ def independent_scales(raw):
     )
 
 
+def selected_rank_entries(q, raw, name, parent, keys):
+    """Reuse each selected option's key and picture on an independent numeric input."""
+    if (parent.question_type != "checkbox" or not parent.min_selections
+            or parent.min_selections != parent.max_selections
+            or parent.question_options != list(keys.values()) or parent.exclusive_options
+            or not keys or not all(re.fullmatch(r"[0-9]+", cid) for cid in keys)
+            or not isinstance(raw.get("Configuration", {}), dict)
+            or raw.get("Configuration", {}).keys() - {"QuestionDescriptionOption"}
+            or re.search(r"\$\{|\{[{%#]|<(?:img|video|audio|iframe|script|object)\b", q.raw_text, re.I)):
+        raise ValueError("Selected rank entries need a fixed-size checkbox answer and static prompt")
+    heading = display(q.raw_text)
+    if not heading:
+        raise ValueError("Missing rank entry prompt")
+    items, formats, pictures = [], [], []
+    for cid, key in keys.items():
+        label, marker, nodes = key, "", []
+        if parent.option_content:
+            parts = parent.option_content[key]
+            if len(parts) != 1 or not isinstance(parts[0], dict) or "field" not in parts[0]:
+                raise ValueError("Selected rank entries need one picture per option")
+            marker = "![]({{ scenario." + parts[0]["field"] + " }})"
+            nodes = [{"tag": "img", "alt": "", **parts[0]}]
+            label = "Rank"
+        items.append(QuestionNumerical(
+            question_name=f"{name}_{cid}",
+            question_text="\n".join(t for t in (heading, marker, label) if t),
+        ))
+        pictures.append(nodes)
+        formats.append(dict(type="numeric_row", group=name, heading=heading, label=label,
+                            layout="horizontal" if raw["Selector"] == "HR" else "vertical",
+                            prefix="", suffix="", show_total=False))
+    return items, formats, pictures
+
+
 def numeric_rows(q, raw, name, *, prompt=None):
     """Preserve the row ID as the answer key even when the rows shuffle."""
     config = text_box_config(raw)

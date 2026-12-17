@@ -387,6 +387,18 @@ many options appear. Check the full pool and `option_sample_size` in
 `data.questions`. After an interview, inspect `randomization.option_orders`
 to see which options the respondent received.
 
+For a checkbox, set the number shown separately from the number selected.
+This command shows three names and requires two selections.
+
+```sh
+ep surveys create --question-type checkbox --question-name photos --question-text "Choose two" --option dawn --option noon --option dusk --option night --option-sample-size 3 --min-selections 2 --max-selections 2 --output photos.ep
+```
+
+See `ep skills show edsl-surveys --reference references/sampled-options.md`
+to attach images and ask for a number beside each selected picture.
+After importing a QSF, inspect `data.selected_rank_entries` for the
+mapping from source IDs to the saved answer columns.
+
 For pictures, run `ep skills show edsl-surveys --reference references/picture-options.md`.
 The QSF import response includes `data.option_content` for converted pictures.
 Compare the source IDs in `data.choice_keys` with the saved question in

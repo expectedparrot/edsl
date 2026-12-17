@@ -1122,7 +1122,7 @@ def shuffles_budget(raw):
 
 
 def simple_choice_draw(q, raw):
-    """Return the full shuffle or single-answer subset size for a static MC."""
+    """Return the full shuffle or subset size for a static MC."""
     policy = _row_policy(raw.get("Randomization"))
     if (
         q.type not in ("single_choice", "multi_choice")
@@ -1136,7 +1136,19 @@ def simple_choice_draw(q, raw):
     ):
         return False, None
     if q.type == "multi_choice":
-        return simple_order(policy, "All"), None
+        if simple_order(policy, "All"):
+            return True, None
+        validation = raw.get("Validation")
+        settings = validation.get("Settings") if isinstance(validation, dict) else None
+        if (not isinstance(settings, dict) or settings.get("Type") != "ChoiceRange" or settings.get("ForceResponse") != "ON"
+                or settings.get("ForceResponseType") not in (None, "ON")
+                or settings.keys() - {"Type", "ForceResponse", "ForceResponseType", "MinChoices", "MaxChoices"}
+                or not all(re.fullmatch(r"[0-9]{1,6}", str(settings.get(k))) for k in ("MinChoices", "MaxChoices"))
+                or not 1 <= int(settings["MinChoices"]) <= int(settings["MaxChoices"])
+                or any(raw.get(k) for k in ("ChoiceGroups", "DefaultChoices", "ChoiceRandomization"))
+                or any(flagged(c.get("ExclusiveAnswer")) or c.get("DisplayLogic")
+                       for c in choice_definitions(raw).values())):
+            return False, None
     advanced = policy.get("Advanced")
     if advanced:
         if (
@@ -1242,6 +1254,17 @@ def selection_identity(parent, source, target, kind):
     )
 
 
+def selected_rank_source(raw):
+    """A required set of number boxes fed solely by a submitted checkbox."""
+    if (raw.get("QuestionType") != "RO" or raw.get("Selector") not in ("VR", "HR")
+            or raw.get("SubSelector") != "TX" or any(raw.get(k) for k in (
+                "RecodeValues", "VariableNaming", "ChoiceDataExportTags", "CarryForwardChoices",
+                "DisplayLogic", "AnswerRandomization", "ClarifyingSymbol", "Labels",
+            ))):
+        return None
+    return _choice_group_source(raw, "SelectedChoices", rank_boxes=True)
+
+
 def selected_choice_source(raw):
     """A follow-up fed exclusively by a submitted selection."""
     return _choice_group_source(raw, "SelectedChoices")
@@ -1275,8 +1298,8 @@ def form_choice_source(raw):
     return _choice_group_source(raw, "(?:All|Entered)ChoicesTextEntry", form=True)
 
 
-def _choice_group_source(raw, group, *, form=False):
-    rank = raw.get("QuestionType") == "RO" and raw.get("Selector") == "DND"
+def _choice_group_source(raw, group, *, form=False, rank_boxes=False):
+    rank = rank_boxes or (raw.get("QuestionType") == "RO" and raw.get("Selector") == "DND")
     dynamic = raw.get("DynamicChoices")
     if (
         not (rank or (

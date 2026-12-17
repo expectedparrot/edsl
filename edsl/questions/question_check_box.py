@@ -737,6 +737,7 @@ class QuestionCheckBox(OptionContentMixin, QuestionBase):
         option_content: dict[str, list[str | dict]] | None = None,
         option_labels: dict[str, str] | None = None,
         option_groups: dict[str, str] | None = None,
+        option_sample_size: int | None = None,
     ):
         """
         Initialize a new checkbox question.
@@ -752,6 +753,7 @@ class QuestionCheckBox(OptionContentMixin, QuestionBase):
             use_code: If True, use indices (0,1,2...) instead of option text values.
             option_labels: Text to display for each answer key when use_code is False.
             option_groups: Map every option to its contiguous group heading.
+            option_sample_size: Number of choices to draw without replacement for each interview.
             question_presentation: Optional custom presentation template.
             answering_instructions: Optional additional instructions.
             permissive: If True, ignore selection count constraints during validation.
@@ -792,6 +794,20 @@ class QuestionCheckBox(OptionContentMixin, QuestionBase):
         self.min_selections = min_selections
         self.max_selections = max_selections
         self.question_options = question_options
+        if option_sample_size is not None:
+            if (type(option_sample_size) is not int or not isinstance(question_options, list)
+                    or not 1 <= option_sample_size <= len(question_options)
+                    or any(n is not None and (type(n) is not int or n > option_sample_size)
+                           for n in (min_selections, max_selections))
+                    or (min_selections is not None and max_selections is not None and min_selections > max_selections)
+                    or any(not isinstance(k, str) or "{{" in k or "{%" in k for k in question_options)
+                    or len(set(question_options)) != len(question_options)
+                    or use_code or exclusive_options or probabilistic_response
+                    or option_groups is not None or option_labels is not None):
+                raise QuestionValueError(
+                    "Checkbox samples need distinct fixed options and selection limits within the sample."
+                )
+            self._option_sample_size = option_sample_size
         if option_content is not None:
             if use_code:
                 raise QuestionValueError("option_content uses answer keys without enumeration.")
@@ -1012,6 +1028,11 @@ class QuestionCheckBox(OptionContentMixin, QuestionBase):
             )
         instruction = md.select_count(self.min_selections, self.max_selections)
         return f"{instruction}\n\n" + md.options(self, "☐")
+
+    @property
+    def option_sample_size(self) -> int | None:
+        """Number of options sampled once by the interview's option draw."""
+        return getattr(self, "_option_sample_size", None)
 
     @property
     def option_groups(self) -> dict[str, str] | None:

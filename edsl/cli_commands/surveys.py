@@ -246,7 +246,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--value-type", "value_types", multiple=True, help="Value type for dict answer keys. Repeat in answer-key order.")
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
     @click.option("--answer-template", default=None, help="Answer template JSON string or path for extract questions.")
-    @click.option("--option-sample-size", type=int, help="Draw this many multiple-choice options without replacement when the question is reached.")
+    @click.option("--option-sample-size", type=int, help="Draw this many multiple_choice or checkbox options without replacement when the question is reached.")
     @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix or every fixed multiple-choice or budget key.")
     @click.option("--min-value", default=None, type=float, help="Minimum numeric answer or per-option budget amount.")
     @click.option("--max-value", default=None, type=float, help="Maximum numeric answer or per-option budget amount.")
@@ -338,7 +338,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--value-type", "value_types", multiple=True, help="Value type for dict answer keys. Repeat in answer-key order.")
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
     @click.option("--answer-template", default=None, help="Answer template JSON string or path for extract questions.")
-    @click.option("--option-sample-size", type=int, help="Draw this many multiple-choice options without replacement when the question is reached.")
+    @click.option("--option-sample-size", type=int, help="Draw this many multiple_choice or checkbox options without replacement when the question is reached.")
     @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix or every fixed multiple-choice or budget key.")
     @click.option("--min-value", default=None, type=float, help="Minimum numeric answer or per-option budget amount.")
     @click.option("--max-value", default=None, type=float, help="Maximum numeric answer or per-option budget amount.")
@@ -1479,8 +1479,8 @@ def _build_question_from_fields(
     if question_json:
         spec.update(load_json_object(question_json))
     apply_interview_options(spec, spec.get("type") or spec["question_type"], interview_guide_file, max_turns)
-    if option_sample_size is not None and (spec.get("type") or spec["question_type"]) != "multiple_choice":
-        error("USAGE_ERROR", "--option-sample-size requires a multiple_choice question.", exit_code=EXIT_USAGE)
+    if option_sample_size is not None and (spec.get("type") or spec["question_type"]) not in ("multiple_choice", "checkbox"):
+        error("USAGE_ERROR", "--option-sample-size requires a multiple_choice or checkbox question.", exit_code=EXIT_USAGE)
     return _build_question(spec)
 
 

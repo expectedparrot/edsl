@@ -64,3 +64,42 @@ In a Humanize preview, refresh the question before answering and confirm
 that the same three options remain in the same order. A missing Mint
 answer cannot tell you whether Mint appeared. Check the recorded choices
 before interpreting a selection rate.
+
+## Number the selected pictures
+
+Show three photos drawn from four. Ask the respondent to pick two and
+enter a number beside each of those two on the next page. Allow ties.
+Use a checkbox for the draw and one guarded numerical question per key.
+The draw controls which photos appear. The selection limits control how
+many answers to accept.
+
+```python
+from edsl import QuestionCheckBox, QuestionNumerical, Survey
+
+keys = ["dawn", "noon", "dusk", "night"]
+photos = QuestionCheckBox(
+    "photos", "Choose two photos", keys,
+    option_sample_size=3, min_selections=2, max_selections=2,
+    option_content={key: [{"field": key}] for key in keys},
+)
+entries = [
+    QuestionNumerical("rank_" + key, "Enter a number for ![]({{ scenario." + key + " }})")
+    for key in keys
+]
+survey = Survey([photos, *entries])
+survey.add_question_group("rank_dawn", "rank_night", "numbers")
+for key in keys:
+    survey.add_skip_rule("rank_" + key, repr(key) + " not in {{ photos.answer }}")
+
+saved = Survey.from_dict(survey.to_dict())
+answers = {"photos.answer": ["night", "noon"]}
+assert saved.next_question("photos", answers).question_name == "rank_noon"
+assert saved.next_question("rank_noon", answers).question_name == "rank_night"
+```
+
+Attach a scenario with one image `FileStore` per key using
+`survey.by(scenario)`. The same field supplies both appearances of each
+photo. Keep the keys fixed and distinct, use uncoded answers, and omit
+exclusive options, groups, custom labels and defaults. When testing, save
+the draw, resume it and check that unselected keys have no number.
+Use a rank question when the task requires a strict ordering.
