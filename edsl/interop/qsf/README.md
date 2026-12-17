@@ -2154,6 +2154,22 @@ name in `data.numeric_row_counts`. A sum such as
 value. The [construction example](../../skills/edsl-surveys/references/numeric-row-counts.md)
 checks every order of three ratings and a threshold follow-up.
 
+### Set an embedded field inside a single-option draw
+
+A randomizer that always selects its only child has no allocation
+decision to make. If that child sets embedded data inside a branch,
+EDSL applies the write at its original position and keeps the branch
+condition. Check the `conditional_literal_write` entry in the import
+report. Its `branch_flow_id` identifies the gate and its `flow_id`
+identifies the assignment. A skipped branch preserves the earlier field
+value or leaves an unset field blank.
+
+When building this design, use one conditional `QuestionCompute`
+before the dependent questions. Compare its saved value in their skip
+rules. Exercise both branch outcomes, including the path where the
+write never runs. Keep a real randomizer when several outcomes can
+occur.
+
 ### Reuse a display condition within a block
 
 If a follow-up tests whether an earlier input or message appeared,

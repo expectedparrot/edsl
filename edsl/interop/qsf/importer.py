@@ -8165,6 +8165,13 @@ class _Compiler:
             return values
         return None
 
+    @staticmethod
+    def branch_write_steps(branch):
+        """Expose a mandatory one-of-one write at its original branch position."""
+        for child in branch.children:
+            effective = selected_single_child(child)
+            yield effective if effective.type == "embedded_data" else child
+
     def branch_literals(self, child):
         if self.conditional_panel and id(child) in self.conditional_panel.writes:
             return self.conditional_panel.writes[id(child)]
@@ -8329,7 +8336,7 @@ class _Compiler:
                 extra.discard("Options")
             if node.type != "branch" or extra - {"BranchLogic"}:
                 continue
-            for child in node.children:
+            for child in self.branch_write_steps(node):
                 if child.type == "end_survey":
                     break
                 if child.type in ("branch", "group", "randomizer"):
@@ -8370,8 +8377,9 @@ class _Compiler:
             self.guaranteed_field_domains.pop(field, None)
 
     def visit_literal_branch(self, branch, condition, parent_guard, local_draws):
+        steps = list(self.branch_write_steps(branch))
         writes = []
-        for child in branch.children:
+        for child in steps:
             recipients = self.branch_recipients.get(id(child))
             if recipients:
                 writes.append({k: None for k in recipients if k in self.conditional_fields})
@@ -8405,7 +8413,7 @@ class _Compiler:
         )
         self.rules.append((marker, skip))
         self.field_windows.append((index, index))
-        for child, values in zip(branch.children, writes):
+        for child, values in zip(steps, writes, strict=True):
             if id(child) in self.quiz_attempts and self.bind_quiz_attempt(child, marker, branch.id):
                 continue
             if id(child) in self.score_predecessors and self.bind_computed_fields(

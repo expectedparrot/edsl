@@ -1097,6 +1097,12 @@ one source write in order. Every later branch that reads the field accepts
 all its declared values. A branch distinguishing two of the values, or
 a prompt displaying the field, still requires review.
 
+If a branch always selects one embedded-data row from a pool of one,
+preserve the branch and use a conditional `QuestionCompute` for the field.
+Look for `conditional_literal_write` with the original inner flow ID.
+Check the assigned value, the skipped path and every question that reads
+the field. Multiple alternatives still need their allocation policy.
+
 For a follow-up about a visible box or message, reuse the earlier
 question's skip rule. Test a visible blank separately from an input
 that was never shown. For a dependent choice, change the first answer
