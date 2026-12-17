@@ -659,7 +659,7 @@ class QuestionMultipleChoice(OptionContentMixin, QuestionBase):
                 from .exceptions import QuestionValueError
 
                 raise QuestionValueError("option_content uses answer keys without enumeration or option_labels.")
-            self._option_content = _checked_option_content(question_options, option_content)
+            self._option_content = _checked_option_content(question_options, option_content, allow_template=True)
         if option_labels is not None:
             from .option_content import checked_option_labels
 

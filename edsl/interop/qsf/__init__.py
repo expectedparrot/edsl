@@ -8,6 +8,7 @@ from .matrix_sliders import restore_matrix_sliders
 from .matrix_followups import restore_matrix_followup
 from .interaction_templates import restore_group_rank, restore_hot_spot
 from .input_templates import restore_input_rows
+from .choice_copy_templates import restore_choice_copy
 from .scale_templates import restore_profile_columns, restore_scale_columns, restore_scale_rows
 from .timing import bind_timer_to_group, restore_timer_page
 
@@ -19,6 +20,7 @@ __all__ = [
     "restore_group_rank",
     "restore_hot_spot",
     "restore_input_rows",
+    "restore_choice_copy",
     "restore_drill_down",
     "restore_profile_columns",
     "restore_scale_columns",

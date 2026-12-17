@@ -76,6 +76,7 @@ from .interaction_templates import deleted_interaction_template
 from .input_templates import deleted_input_template
 from .matrix_sliders import deleted_matrix_sliders, matrix_slider_locator
 from .matrix_followups import deleted_matrix_followup
+from .choice_copy_templates import deleted_choice_copy
 from .scale_templates import deleted_scale_template, shuffled_scale_inputs
 from .timing import (
     bind_timers, deleted_timer_template, page_submit_comparison, standalone_timer_pages, submitted_timer_metric,
@@ -139,7 +140,7 @@ from .inactive_quotas import inactive_quotas
 from .direct_quotas import DirectQuotaPlan, QuestionQuotaPlan, direct_quota_plan
 from .entry_quotas import EntryQuotaPlan, entry_quota_plan
 from .exit_draws import ExitDrawPlan
-from .rank_followups import preference_ranking
+from .rank_followups import preference_ranking, extreme_source, extreme_choices
 from .rankings import RankColumns, open_rank_entries, shuffle_rank_entries, shuffles_all_choices
 from .randomization import (
     position_list,
@@ -681,6 +682,7 @@ class QSFArchivedQuestions(_GraphicCaptions):
     scale_templates: dict[str, dict] = field(default_factory=dict)
     matrix_slider_templates: dict[str, dict] = field(default_factory=dict)
     matrix_followup_templates: dict[str, dict] = field(default_factory=dict)
+    choice_copy_templates: dict[str, dict] = field(default_factory=dict)
     interaction_templates: dict[str, dict] = field(default_factory=dict)
     input_templates: dict[str, dict] = field(default_factory=dict)
     drill_down_templates: dict[str, dict] = field(default_factory=dict)
@@ -1033,6 +1035,14 @@ def _end_settings(source, node, *, quotas=False):
     ):
         return None
     return options, flag, advanced, redirect_mode, redirect, message
+
+
+def hidden_prompt_css(name):
+    return (
+        f'.edsl-survey-item[data-question-name="{name}"] .edsl-question-text '
+        '{ position: absolute; width: 1px; height: 1px; padding: 0; '
+        'margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }'
+    )
 
 
 def _reachable_root(source):
@@ -2134,8 +2144,10 @@ class _Compiler:
         boundary = BlockElement("page_break", None, {"Type": "Page Break"})
         elements = [source, boundary, deleted]
         form_id = None
-        if entered_rank_source(self.raw[deleted.question_id], filtered=True):
-            form_id = grid_source(self.raw[source_id])
+        extreme = extreme_source(self.raw[deleted.question_id])
+        if extreme or entered_rank_source(self.raw[deleted.question_id], filtered=True):
+            form_id = (selected_rank_source(self.raw[source_id]) if extreme
+                       else grid_source(self.raw[source_id]))
             if (not form_id or form_id not in self.questions or form_id in self.duplicate_qids
                     or form_id in (source_id, deleted.question_id) or self.question_placements[form_id]
                     or active or block.type != "trash"):
@@ -2193,6 +2205,7 @@ class _Compiler:
         result = compiler.build(survey_class)
         if (
             result.humanize_schema is None
+            or (extreme and not (result.questions and result.questions[-1].get("rank_extreme")))
             or (matrix_complement_source(self.raw[deleted.question_id]) and not (
                 result.questions and result.questions[-1].get("unselected_matrix_rows")
             ))
@@ -2219,6 +2232,7 @@ class _Compiler:
                             result.questions[-1].get(kind, {}).get("source_id") == source_id
                             for kind in ("entered_form_rows", "form_choices")
                         ))
+                        or (extreme and r["qid"] == source_id and r.get("selected_rank_entries"))
                         or (r["qid"] == deleted.question_id and r.get("selected_rank_entries"))
                         or (r["qid"] == deleted.question_id and r.get("carried_matrix_rows")
                             and matrix_slider_locator(self.raw[deleted.question_id]))
@@ -2387,6 +2401,7 @@ class _Compiler:
         scale_templates = {}
         matrix_slider_templates = {}
         matrix_followup_templates = {}
+        choice_copy_templates = {}
         interaction_templates = {}
         input_templates = {}
         drill_down_templates = {}
@@ -2399,7 +2414,7 @@ class _Compiler:
             rating_source = None
             companions = {}
             translations = None
-            source = (selected_choice_source(raw) or selected_rank_source(raw) or matrix_rank_source(raw)
+            source = (selected_choice_source(raw) or selected_rank_source(raw) or extreme_source(raw) or matrix_rank_source(raw)
                       or matrix_complement_source(raw) or grid_source(raw) or form_choice_source(raw) or entered_rank_source(raw, filtered=True))
             if (qid in discarded and qid not in self.duplicate_qids
                     and (locator := matrix_slider_locator(raw)) and locator[1] not in self.duplicate_qids):
@@ -2468,6 +2483,14 @@ class _Compiler:
                 interaction_templates[qid] = template
                 helper = "restore_hot_spot" if kind == "HotSpot" else "restore_group_rank"
                 self.report(qid, kind, f"Deleted question has no targets. Supply the original inputs to {helper}.")
+                items = []
+            elif (
+                kind == "MC" and qid in discarded and live and raw.get("DynamicChoices")
+                and (template := deleted_choice_copy(live, raw, discarded, locations))
+            ):
+                choice_copy_templates[qid] = template
+                self.report(qid, "DynamicChoices", "Deleted copy references a display or timer. "
+                            "Supply the original choice definitions with restore_choice_copy.")
                 items = []
             elif (
                 kind in ("MC", "TE") and qid not in self.duplicate_qids
@@ -2672,6 +2695,7 @@ class _Compiler:
             scale_templates=scale_templates,
             matrix_slider_templates=matrix_slider_templates,
             matrix_followup_templates=matrix_followup_templates,
+            choice_copy_templates=choice_copy_templates,
             interaction_templates=interaction_templates,
             input_templates=input_templates,
             drill_down_templates=drill_down_templates,
@@ -11010,6 +11034,19 @@ class _Compiler:
                     visible = self.static_choice_display(test, (skipped, prior))
                     if visible:
                         return visible
+            if (
+                ordered_page and not prior_exit and source in fixed_guards
+                and source not in page_answers and source not in eligibility
+                and source in rows and len(rows[source][1]) == 1
+                and test.get("Type") == "Expression" and test.get("LogicType") == "Question"
+                and test.get("Operator") in ("Displayed", "NotDisplayed")
+                and test.get("RightOperand") in (None, "")
+                and self.raw[source].get("QuestionType") == "MC"
+                and str(test.get("ChoiceLocator")).startswith(f"q://{source}/SelectableChoice/")
+            ):
+                # A submitted, unsampled option is visible whenever its page
+                # and question are visible, including after a blank response.
+                return self.static_choice_display(test, (fixed_guards[source], rows[source]))
             prior_entry = (
                 fixed_pages and ordered_page
                 and source in rows and source not in page_answers
@@ -11392,9 +11429,10 @@ class _Compiler:
                         self.inactive_choices.append(dict(
                             flow_id=node.id, display_qid=qid, qid=source, choice_id=cid,
                         ))
-            complement = None
+            complement = extreme = None
             if (ordered_page and row_block is None and not (reactive or uncertain or prior_exit)
                     and self.question_placements[qid] == 1 and raw.get("DynamicChoices")):
+                extreme = extreme_choices(self, raw, rows, fixed_guards, guard, page_answers)
                 complement = matrix_complement(self, raw, rows, fixed_guards, guard, page_answers)
                 if complement:
                     show = complement[2]
@@ -11781,7 +11819,7 @@ class _Compiler:
                         key: answer for key, answer in self.earlier_answers.items()
                         if key in rows and key not in page_answers
                     } if fixed_within_block and not draw and "${gr://" in q.raw_text else None,
-                    pinned_choices=pins, subset=subset, label_fields=label_fields, carry=carry, row_sample=row_sample, form_choices=form_choices, complement=complement,
+                    pinned_choices=pins, subset=subset, label_fields=label_fields, carry=carry, row_sample=row_sample, form_choices=form_choices, complement=complement, extreme=extreme,
                     required_cells=(
                         required_page_cells
                         if raw.get("Selector") == "CS" and fixed_pages and source_reachable
@@ -12299,6 +12337,7 @@ class _Compiler:
                     })} if matrix_form and items else {}),
                     **({"entered_form_rows": form_rows} if form_rows and items else {}),
                     **({"selected_checkbox_rows": checkbox_rows} if checkbox_rows and items else {}),
+                    **({"rank_extreme": extreme[0]} if extreme and items else {}),
                     **({"unselected_matrix_rows": complement[0]} if complement and items else {}),
                     **({"form_choices": form_choices} if form_choices and items else {}),
                     **({"recovered_form_reference": recovered_form} if recovered_form and items else {}),
@@ -13070,7 +13109,7 @@ class _Compiler:
             c.id: item.question_name for c, item in zip(question.choices, items, strict=True)
         }}
 
-    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, label_fields=None, carry=None, row_conditions=None, row_sample=None, slider_sample=None, budget_inputs=False, deleted_rating=None, form_choices=None, complement=None, required_cells=()):
+    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, label_fields=None, carry=None, row_conditions=None, row_sample=None, slider_sample=None, budget_inputs=False, deleted_rating=None, form_choices=None, complement=None, extreme=None, required_cells=()):
         if (not archived and q.type == "matrix_single" and raw.get("Selector") == "Likert"
                 and not q.scale and not drawn_prompt and q.id not in self.loop_positions):
             messages = display_matrix(self, q, raw, flow_id)
@@ -13178,7 +13217,7 @@ class _Compiler:
             "Language",
             "ChoiceDisplayLogic",
         ):
-            if (carry or form_choices or complement) and key in ("DynamicChoices", "Randomization"):
+            if (carry or form_choices or complement or extreme) and key in ("DynamicChoices", "Randomization"):
                 continue
             if key == "Randomization" and (
                 subset is not None
@@ -13886,6 +13925,14 @@ class _Compiler:
             elif reading:
                 items = [reading_passage(self, raw, name)]
                 notes.append("Optional choice-free passage preserves its pictures and links")
+            elif extreme:
+                items = [QuestionMultipleChoice(
+                    question_name=name, question_text=display(q.raw_text) or "Ranked choice",
+                    use_code=False, **extreme[1],
+                )]
+                if not display(q.raw_text):
+                    self.message_css[name] = hidden_prompt_css(name)
+                notes.append("All checked items tied at the requested numeric value are offered. Review ties before reuse.")
             elif complement:
                 items = [QuestionCheckBox(
                     question_name=name, question_text=display(q.raw_text), use_code=False, **complement[1]
@@ -13927,11 +13974,7 @@ class _Compiler:
                 elif q.type == "single_choice":
                     items = [QuestionMultipleChoice(**params)]
                     if blank:
-                        self.message_css[name] = (
-                            f'.edsl-survey-item[data-question-name="{name}"] .edsl-question-text '
-                            '{ position: absolute; width: 1px; height: 1px; padding: 0; '
-                            'margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }'
-                        )
+                        self.message_css[name] = hidden_prompt_css(name)
                 elif q.type == "multi_choice":
                     items = [QuestionCheckBox(**params)]
                 else:
@@ -14187,7 +14230,7 @@ class _Compiler:
             else:
                 self.report(q.id, "AnswerRandomization", "matrix column order requires review")
         reminder = response_reminder(q.validation.raw) if q.validation else None
-        if (carry or form_choices or complement or bounds or pictures) and reminder is None and not (q.validation and q.validation.force_response):
+        if (carry or form_choices or complement or extreme or bounds or pictures) and reminder is None and not (q.validation and q.validation.force_response):
             reminder = False
         if raw.get("QuestionType") == "SBS" and items and raw.get("AdditionalQuestions"):
             # One reminder for the entire table is faithful only when all

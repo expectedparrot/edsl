@@ -140,6 +140,18 @@ or `"random_direction"`. Otherwise omit it. Reopen the same attempt and
 check the positions and answer keys. Try new attempts to check the draw.
 Keep the original template and any unknown historical layout unchanged.
 
+Inspect `data.rank_extremes` after a checkbox and a page of numeric ranks.
+EDSL offers all selected items tied for the highest or lowest number.
+Confirm ties before reuse. To build one from a brief see
+`references/sampled-options.md`. Keep the follow-up on a separate page.
+
+If `data.choice_copy_restoration` lists an archived copy, obtain the
+original multiple-choice SQ payloads for every referenced ID. Pass them
+to `restore_choice_copy(template, questions=recovered)` with the saved
+`archived_questions.choice_copy_templates[qid]`. Check the tested choices
+when the controllers were displayed but left blank. Keep missing sources
+unresolved until confirmed.
+
 For a deleted checkbox listing unanswered matrix rows, inspect
 `data.matrix_followup_restoration` with `--include-archived-questions`.
 Ask the author to match each retired row ID to a distinct unassigned ID.

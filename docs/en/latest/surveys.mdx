@@ -223,6 +223,49 @@ pair on separate pages. Answer enough rows to show the follow-up and check
 that only unanswered rows remain. Repeat with a fixed row answered and
 with all rows answered. The original archive and live survey stay unchanged.
 
+### Follow up on the highest or lowest entered number
+
+A respondent selects a fixed number of choices, enters a number for each
+on a separate page and sees the lowest or highest entries on the next
+page. The QSF importer keeps each picture attached to its answer key.
+It compares numbers among the current selections. Zero is a number.
+A previously rated choice drops out if the respondent deselects it.
+Repeated ranks are allowed when the source has no rank validation.
+EDSL offers all ties in source order. Confirm that tie policy with the
+author before fielding an imported design.
+
+Check `data.rank_extremes` for the source checkbox, number boxes,
+direction and recodes. A choice ID of `7` becomes `xx7` after the two
+carry-forward steps. For an archived chain, use the named entry in
+`report.archived_questions.carry_forward_blocks` with its own ScenarioList
+and Humanize settings. Run
+`ep skills show edsl-surveys --reference references/sampled-options.md`
+for a construction example.
+
+### Recover a deleted copy with broken references
+
+A deleted question can request all choices from an ID that now names a
+graphic or timer. Timing columns are measurements, so they cannot supply
+answer labels. With `--include-archived-questions`, inspect
+`data.choice_copy_restoration`. The entry with an empty list of tested IDs
+supplies the bank. Each other entry names a question and its option IDs
+used in a display test. The saved template keeps the old questions intact.
+
+```python
+from edsl.interop.qsf import restore_choice_copy
+
+template = report.archived_questions.choice_copy_templates["QID12"]
+# recovered maps original question IDs to confirmed multiple-choice SQ payloads.
+pair = restore_choice_copy(template, questions=recovered)
+print(pair.questions[-1]["copied_choices"])
+```
+
+Use complete payloads from the source study. The helper builds a separate
+survey with the source first, then the display controllers and finally the
+copy. Check the order of the options. Exercise each display condition with
+the controlling question skipped, shown and left blank, and answered.
+If the original sources are unknown, retain the template for later review.
+
 ### Reuse a deleted scale
 
 When a deleted slider, single-answer Likert grid or bipolar grid has no rows left, look in

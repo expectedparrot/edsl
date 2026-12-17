@@ -147,3 +147,58 @@ def preference_ranking(compiler, question, raw, page_answers):
     local = dict(raw, Choices={c.id: {"Display": c.text} for c in choices})
     mapping = PipedRankColumns({cid: fixed.get(cid) for cid in ids}, None, expressions=expressions)
     return replace(question, choices=choices), local, mapping
+
+
+def extreme_source(raw):
+    """Single choice drawn from the lowest or highest entered rank."""
+    from .choices import _choice_group_source
+
+    if (raw.get("Selector") not in ("SAVR", "SAHR", "SACOL")
+            or any(raw.get(k) for k in (
+                "Randomization", "ChoiceDataExportTags", "VariableNaming", "DisplayLogic",
+            ))
+            or re.search(r"\$e?\{|\{[{%#]|<(?:img|video|audio|iframe|script|object)\b",
+                         str(raw.get("QuestionText", "")), re.I)):
+        return None
+    return _choice_group_source(raw, r"ChoiceWith(?:Lowest|Highest)Value")
+
+
+def extreme_choices(compiler, raw, rows, guards, guard, page):
+    """Follow the checkbox to its number boxes and then to one or more tied keys."""
+    from .choices import selected_rank_source
+
+    rank = extreme_source(raw)
+    if not rank or rank not in rows or rank in page or compiler.question_placements[rank] != 1:
+        return None
+    source = selected_rank_source(compiler.raw[rank])
+    if (not source or source not in rows or source not in guards or guards[source] != guard
+            or compiler.question_placements[source] != 1 or len(rows[source][1]) != 1):
+        return None
+    parent = rows[source][1][0]
+    record = next((r for r in reversed(compiler.crosswalk) if r["qid"] == rank), None)
+    if (not record or not record.get("selected_rank_entries")
+            or record["selected_choice_source"] != parent.question_name
+            or not compiler.questions[source].validation or not compiler.questions[source].validation.force_response):
+        return None
+    entries = record["selected_rank_entries"]
+    codes = raw.get("RecodeValues") or {}
+    if not isinstance(codes, dict) or codes.keys() - {"xx" + cid for cid in entries}:
+        return None
+    lowest = raw["DynamicChoices"]["Locator"].endswith("/ChoiceWithLowestValue")
+    values, parts, labels = [], {}, {}
+    for cid, row in entries.items():
+        key = "xx" + cid
+        option = row["option"]
+        if parent.option_content:
+            parts[key] = parent.option_content[option]
+        else:
+            labels[key] = option
+        # Ignore any retained numbers belonging to an earlier selection.
+        value = f'({row["question"]}.answer | default(none)) if {literal(option)} in {parent.question_name}.answer else none'
+        values.append(f'[{value}, "{key}"]')
+    end = "first" if lowest else "last"
+    expression = ("{{ [" + ", ".join(values) + '] | selectattr(0, "number") | groupby(0) | '
+                  + end + " | last | map(attribute=1) | list }}")
+    binding = dict(source_id=rank, checkbox_id=source, direction="lowest" if lowest else "highest",
+                   ties="all", recodes=dict(codes))
+    return binding, dict(question_options=expression, option_content=parts or None, option_labels=labels or None)

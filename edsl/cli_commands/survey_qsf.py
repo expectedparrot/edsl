@@ -156,6 +156,8 @@ def import_qsf_command(
     Check data.numeric_entry_searches for numeric answers used as text in
     a Contains branch. Test the original spelling, including leading zeros.
     Inspect data.selected_rank_entries for required number boxes fed by a checkbox selection.
+    Check data.rank_extremes for lowest or highest values and review ties.
+    Check data.choice_copy_restoration for missing choice sources and display tests.
     Inspect data.rank_text_boxes for optional, independent rank entries.
     Look for ties, gaps and shuffled row IDs. A select box uses a rank list.
     For independent numeric boxes, data.numeric_rows maps original choice IDs
@@ -1457,6 +1459,13 @@ def import_qsf_command(
     ]
     if region_counts:
         summary["hot_spot_counts"] = region_counts
+    extremes = [
+        dict(qid=r["qid"], archive_block=key, **r["rank_extreme"])
+        for key, package in [(None, report), *pairs.items()]
+        for r in package.questions if r.get("rank_extreme")
+    ]
+    if extremes:
+        summary["rank_extremes"] = extremes
     selected_entries = [
         dict(qid=r["qid"], source_question=r["selected_choice_source"], archive_block=key,
              rows=r["selected_rank_entries"])
@@ -1738,6 +1747,13 @@ def import_qsf_command(
             summary["input_restoration_guide"] = (
                 "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
             )
+        if archive.choice_copy_templates:
+            from edsl.interop.qsf.choice_copy_templates import copy_inputs
+
+            summary["choice_copy_restoration"] = {
+                qid: dict(required=copy_inputs(t["followup"]), helper="restore_choice_copy")
+                for qid, t in archive.choice_copy_templates.items()
+            }
         if archive.matrix_followup_templates:
             from edsl.interop.qsf.matrix_followups import row_changes
 
@@ -1792,6 +1808,7 @@ def import_qsf_command(
             "scale_templates": archive.scale_templates,
             "matrix_slider_templates": archive.matrix_slider_templates,
             "matrix_followup_templates": archive.matrix_followup_templates,
+            "choice_copy_templates": archive.choice_copy_templates,
             "interaction_templates": archive.interaction_templates,
             "input_templates": archive.input_templates,
             "drill_down_templates": archive.drill_down_templates,

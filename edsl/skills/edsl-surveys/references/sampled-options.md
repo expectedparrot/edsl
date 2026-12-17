@@ -103,3 +103,36 @@ photo. Keep the keys fixed and distinct, use uncoded answers, and omit
 exclusive options, groups, custom labels and defaults. When testing, save
 the draw, resume it and check that unselected keys have no number.
 Use a rank question when the task requires a strict ordering.
+
+## Confirm a lowest or highest number
+
+Continue the photo example on a separate page. Use the same picture bank.
+Restrict comparisons to the current selection even if earlier answers are
+still available. Group by numeric value and keep all pictures in the
+first group for the lowest number. For the highest, replace
+`groupby(0) | first` with `groupby(0) | last`. Require each selected
+number before showing this page.
+
+```python
+from edsl import QuestionMultipleChoice
+
+rows = [
+    f'[(rank_{key}.answer | default(none)) if "{key}" in photos.answer else none, "{key}"]'
+    for key in keys
+]
+lowest = QuestionMultipleChoice(
+    question_name="favorite", question_text="Confirm your first choice",
+    question_options="{{ [" + ", ".join(rows) +
+        '] | selectattr(0, "number") | groupby(0) | first | last | map(attribute=1) | list }}',
+    option_content=photos.option_content, use_code=False,
+)
+survey.add_question(lowest)
+context = {"photos": {"answer": ["night", "noon"]},
+           "rank_night": {"answer": 1}, "rank_noon": {"answer": 1},
+           "rank_dawn": {"answer": 0}}
+assert lowest.render(context).question_options == ["noon", "night"]
+```
+
+Here the earlier zero for dawn is ignored because dawn is no longer
+selected. For a QSF import check `data.rank_extremes` and confirm the
+study's tie policy. The output includes all ties in source order.

@@ -510,6 +510,18 @@ class QuestionBaseGenMixin:
             except Exception:
                 pass
 
+        if (self.question_type == "multiple_choice" and isinstance(original_question_options, str)
+                and rendered_dict.get("option_content")):
+            from .exceptions import QuestionValueError
+
+            keys = rendered_dict["question_options"]
+            content = rendered_dict["option_content"]
+            if (not isinstance(keys, list) or not keys
+                    or any(not isinstance(key, str) or key not in content for key in keys)
+                    or len(set(keys)) != len(keys)):
+                raise QuestionValueError("Expected a nonempty selection of distinct option_content keys.")
+            rendered_dict["option_content"] = {key: content[key] for key in keys}
+
         if self.question_type == "checkbox_with_other" and self.inline_other and isinstance(original_question_options, str):
             # A raw serving dictionary bypasses constructor validation too.
             resolved = rendered_dict.get("question_options")

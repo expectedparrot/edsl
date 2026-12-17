@@ -63,11 +63,15 @@ def checked_option_labels(options, labels, *, incompatible):
     return dict(labels)
 
 
-def _checked_option_content(options, content, *, allow_numbers=True):
+def _checked_option_content(options, content, *, allow_numbers=True, allow_template=False):
     """Each static answer key owns a sequence of literal text and scenario pictures."""
     from copy import deepcopy
     from .exceptions import QuestionValueError
 
+    dynamic = allow_template and isinstance(options, str) and "{{" in options and "}}" in options
+    if dynamic and isinstance(content, dict) and content:
+        # Validate the whole bank now. Rendering checks the selected subset.
+        options = list(content)
     if (not isinstance(options, list) or not isinstance(content, dict)
             or not all(isinstance(k, str) and k.isascii() and k.isidentifier() for k in content)
             or not all(isinstance(k, str) for k in options)
