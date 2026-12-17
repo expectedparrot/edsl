@@ -234,7 +234,7 @@ def import_qsf_command(
     For device branches and question visibility, data.device_types_field
     names the scenario field for replaying mobile, desktop and unknown devices.
     Check fields_outside_order in data.browser_metadata before publishing a Meta capture.
-    For skip_if_empty in data.browser_metadata or data.page_timers, replay
+    For skip_if_empty in browser_metadata or page_timers in the saved report, replay
     a route with no visible prompts and verify that its export cells stay blank.
     Match repeated page timers by qid and flow_id. A reason on any visit
     blocks the companion even when another visit has a valid timer.

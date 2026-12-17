@@ -1204,7 +1204,8 @@ A missing predicate on one visit blocks deployment even if the other
 has a timer. Replace any `data.archived_flash_objects` before restoring
 a block. Their file references preserve the source without playing it.
 
-Look for `skip_if_empty` in `data.browser_metadata` and `data.page_timers`.
+Open the JSON file at `data.report.path`. Look for `skip_if_empty` in
+`browser_metadata` and `page_timers` in that file.
 Try one assignment that reveals a prompt and one that hides the whole page.
 Only the visible route should have a visit and values in the export.
 For a timer between a stimulus and a question, verify that the clock

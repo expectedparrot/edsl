@@ -2543,8 +2543,9 @@ timing measurements. An unresolved placement has a `reason` and the report's
 companion schema is `None`; resolve the source layout or controls before deployment.
 Unplaced timing definitions do not create a page.
 
-For a reused block, check every pair of `qid` and `flow_id` in
-`data.page_timers`. Resolved visits keep their own group, timer key and
+For a reused block, open the JSON file at `data.report.path` and check
+every pair of `qid` and `flow_id` in `page_timers`. Resolved visits keep
+their own group, timer key and
 `timer.source.placement` even if a sibling depends on an unresolved branch.
 A valid timer at one visit does not make the complete schema available.
 Resolve the branch, import again and verify both visits. Duplicate flow
