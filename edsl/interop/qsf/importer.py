@@ -1479,6 +1479,8 @@ class _Compiler:
         # provider outcome can be checked before binding the returned fields.
         self.panel_inputs = {}
         self.panel_sections = {}
+        self.conditional_panel = None
+        self.panel_recipient_columns = {}
         self.panel_prompts = {}
         self.panel_inputs_for_prompts = []
         execution = self.execution_flow
@@ -1487,9 +1489,17 @@ class _Compiler:
             if not self.panel_inputs and (section := panel_section(execution, self.writer_spellings)):
                 execution, gate, prior, terminal, late = section
                 self.panel_sections[id(gate)] = prior, terminal, late
+            if not self.panel_inputs and not self.panel_sections:
+                from .conditional_panel import conditional_panel
+
+                if candidate := conditional_panel(self, execution):
+                    self.conditional_panel = candidate
+                    self.panel_sections[id(candidate.gate)] = candidate.prior, False, None
         self.literal_writes = not self.scripted and known_field_writers(
             execution, protected=set(self.writer_spellings), panels=self.panel_inputs | self.panel_sections
         )
+        if not self.literal_writes:
+            self.conditional_panel = None
         if self.literal_writes:
             self.execution_flow = self.coalesce_field_arms(execution)
         self.stratified_fields = (
@@ -4571,6 +4581,12 @@ class _Compiler:
                 if node.randomizer.evenly
                 else "Unresolved flow randomizer"
             )
+        elif self.conditional_panel and node is self.conditional_panel.gate:
+            if uncertain or not guard:
+                self.report(node.id, "Authenticator", "Resolve the enclosing branch before importing protected pages")
+                return
+            self.bind_panel_section(node, guard)
+            return
         elif node.type == "branch":
             condition = next((expr for branch, expr in position_tests if branch is node), None)
             self.visit_branch(node, guard, uncertain, condition)
@@ -5572,6 +5588,8 @@ class _Compiler:
             key for key in routing | prompts
             if key.isidentifier() and not key.startswith(("_", "Q_"))
         }
+        if self.conditional_panel:
+            inputs.update(self.conditional_panel.inputs)
         # Only resolve spaced names against exact declarations. In particular
         # do not invent a contact column from an encoded prompt token.
         spaced_inputs = {
@@ -5663,6 +5681,9 @@ class _Compiler:
                 children, spellings, mixed_defaults
             )
             self.prepare_branch_recipients(children)
+            if self.conditional_panel:
+                self.conditional_fields.update(self.conditional_panel.targets)
+                self.branch_recipients.update(self.conditional_panel.recipients)
             self.conditional_fields.update(fallback_keys)
             if self.has_repeats:
                 self.quiz_attempts = shuffled_quizzes(self, children)
@@ -7073,6 +7094,8 @@ class _Compiler:
         return None
 
     def branch_literals(self, child):
+        if self.conditional_panel and id(child) in self.conditional_panel.writes:
+            return self.conditional_panel.writes[id(child)]
         row = initial_literals(
             child, branch=True, calculations=True, written_choices=True,
             allow_label=lambda key, value: (
@@ -7319,7 +7342,10 @@ class _Compiler:
                 continue
             if values and self.conditional_fields.issuperset(values):
                 if id(child) in self.branch_recipients:
-                    self.bind_recipient_fields(child, values, marker=marker, branch_id=branch.id)
+                    self.bind_recipient_fields(
+                        child, values, marker=marker, branch_id=branch.id,
+                        location_columns=self.panel_recipient_columns.get(id(child)),
+                    )
                     continue
                 compiled = self.branch_values(branch, child, values)
                 if compiled is not None:
@@ -8201,7 +8227,7 @@ class _Compiler:
         ))
         self.report(node.id, "ResponseQuality", "A trusted provider must supply the required flags and scores at survey entry")
 
-    def bind_panel_section(self, node):
+    def bind_panel_section(self, node, guard=None):
         """Read a trusted outcome at the authenticator and guard only its subtree."""
         prior, terminal, late = self.panel_sections[id(node)]
         flag = make_name("qsf_panel_verified", node.id, self.scenario_field_names)
@@ -8213,6 +8239,8 @@ class _Compiler:
                 "{{ 1 if ok is true else (0 if ok is false else -1) }}"
             ),
         ))
+        if guard:
+            self.rules.append((name, guard))
         self.allocation_gates.append((name, "{{ " + name + ".answer }} " + ("!= 1" if terminal else "< 0")))
         fields, columns, previous = {}, {}, {}
         start = len(self.items)
@@ -8236,13 +8264,16 @@ class _Compiler:
                 question_name=reader, result_type="text",
                 question_text=(
                     "{% set row = scenario | default({}) %}"
-                    "{% set v = row[" + repr(column) + "] if " + name + ".answer == 1 and "
+                    "{% set v = row[" + repr(column) + "] if " + name + " is defined and "
+                    + name + ".answer == 1 and "
                     + supplied + " else " + fallback + " %}"
                     "{{ (v if v is not none else '') | verbatim }}"
                 ),
             ))
             self.fields[key] = reader, set()
             self.positioned_fields[key] = reader
+            if guard:
+                self.piped_text_fields.add(key)
         if fields:
             self.field_windows.append((start, len(self.items) - 1))
         plan = dict(
@@ -8263,8 +8294,25 @@ class _Compiler:
         self.report(node.id, "Authenticator",
                     "Supply a trusted panel outcome and matching contact values. The external provider handles retries and retakes.")
         first = len(self.items)
-        for child in node.children:
-            self.visit(child, "{{ " + name + ".answer }} != 1")
+        # A skipped gate has no answer. Render the absence explicitly so
+        # later rules never depend on a missing value during substitution.
+        condition = "'{{ " + name + " is defined and " + name + ".answer == 1 }}' == 'True'"
+        if guard:
+            nested = self.conditional_panel
+            plan["branch_flow_id"] = nested.branch_id
+            plan["skip_if"] = guard
+            contact = {}
+            for identity, keys in nested.recipients.items():
+                for key in keys:
+                    if key not in contact:
+                        contact[key] = make_name("qsf_panel_" + key, node.id, self.scenario_field_names)
+                self.panel_recipient_columns[identity] = {k: contact[k] for k in keys}
+                self.piped_text_fields.update(keys)
+            plan["conditional_columns"] = contact
+        if not guard or not self.visit_literal_branch(node, condition, guard, set()):
+            skip = exclude_when(guard, f"not ({condition})") if guard else "{{ " + name + ".answer }} != 1"
+            for child in node.children:
+                self.visit(child, skip)
         if not terminal:
             plan["protected_questions"] = [item.question_name for item in self.items[first:]]
 
@@ -8372,6 +8420,7 @@ class _Compiler:
     ):
         start = len(self.items)
         mapping = {}
+        previous = {k: self.fields[k][0] for k in keys if k in self.fields} if marker and location_columns else {}
         for field in keys:
             name = make_name(f"qsf_{field}", node.id, self.names)
             column = location_columns[field] if location_columns else field
@@ -8406,6 +8455,7 @@ class _Compiler:
                       "contact_scenario_input" if inferred else "recipient_scenario_input"),
                 flow_id=node.id, fields=mapping,
                 **({"scenario_fields": location_columns} if location_columns else {}),
+                **({"previous_fields": previous} if previous else {}),
                 **({"condition_question": marker, "branch_flow_id": branch_id} if marker else {}),
             )
         )

@@ -2778,6 +2778,30 @@ Boolean in each respondent's scenario. Never pass it in a respondent URL.
 * Missing or malformed outcomes stop the interview at the check. Treat them
   as a provider configuration error.
 
+### Verify a contact after conditional assignment
+
+A panel can be the last step of a branch. For example, eligible respondents
+draw a balanced treatment and a code from that treatment's pool, then
+verify their panel membership. The report gives the enclosing branch in
+`branch_flow_id` and its skip expression in `skip_if`. The survey runs
+the draws in source order through EDSL shared state.
+
+* Skipping the branch leaves the original contact fields intact. It requires
+  no verification outcome and creates no reservations.
+* Reaching the check preserves earlier draws even on rejection. A missing
+  or invalid outcome stops the interview. A Boolean `False` skips the panel
+  body and allows the following public pages to run.
+* On success, use `scenario_fields` for replacements and `conditional_columns`
+  for recipient declarations within the panel. Supply trusted text under the
+  generated scenario keys, preserving leading zeroes. Each conditional read
+  applies only when reached. An omitted value at that read becomes empty.
+  A skipped read retains the previous value, if any.
+
+Preview with distinct incoming and returned values. Check empty-field exits,
+topic order and line breaks in prompts that copy contact fields. The host
+still performs the lookup and controls retakes. Session restoration, additional
+credential tests and web service actions inside this pattern require review.
+
 ### Check a returned panel field before its declaration
 
 Some surveys run an empty Authenticator, end the survey if a field is

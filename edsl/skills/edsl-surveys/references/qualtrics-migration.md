@@ -1668,6 +1668,17 @@ a code without it and a missing value. A later stamp must leave the earlier
 decision intact. `Contains` checks a substring, so a target of `2` also
 matches `12`.
 
+When `data.panel_sections[].branch_flow_id` appears, inspect `skip_if`
+and the balanced allocations before the panel. Provide the provider's
+Boolean in `verified_field` and returned text under the generated keys
+in `scenario_fields` and `conditional_columns`. Keep these inputs under
+host control. Test a skipped branch with no result, a verified contact,
+a rejection and a missing result on a reached branch. Only the skipped
+branch should avoid the earlier reservations. A rejection skips protected
+pages while a missing result stops the interview. Check that a skipped
+recipient declaration preserves the earlier value and that each treatment
+renders the expected text and topic order.
+
 When `data.panel_sections[].exit_field` appears, the survey tests a
 returned column before its recipient declaration. Attach trusted rows
 using the exact keys in `verified_field` and `scenario_fields`. Try a

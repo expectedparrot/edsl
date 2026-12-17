@@ -19,6 +19,7 @@ with a low (-1) priority.
 
 import ast
 import random
+from functools import lru_cache
 from typing import Any, Union
 from collections import defaultdict
 
@@ -37,6 +38,18 @@ from ..exceptions import (
 
 from ..base import EndOfSurvey
 from ...utilities import extract_variable_names, remove_edsl_version
+
+
+@lru_cache(maxsize=256)
+def _routing_template(expression):
+    """Share compiled sandboxed templates across repeated page guards.
+
+    Each evaluation supplies a fresh render context. Caching a result would
+    retain participant data and get edits and random draws wrong.
+    """
+    from ...utilities.jinja import safe_template
+
+    return safe_template(expression)
 
 
 class QuestionIndex:
@@ -371,7 +384,6 @@ class Rule:
         ...     assert result == True
         """
         from ..._persona_aliases import add_persona_alias
-        from ...utilities.jinja import safe_template as Template
 
         def jinja_ize_dictionary(dictionary):
             """Convert a dictionary to a Jinja2 dictionary.
@@ -442,7 +454,7 @@ class Rule:
 
             if "{{" in expression and "}}" in expression:
                 # For Jinja2 templates, use the original values without pre-processing
-                template_expression = Template(self.expression)
+                template_expression = _routing_template(self.expression)
                 jinja_dict = jinja_ize_dictionary(current_info_env)
                 to_evaluate = template_expression.render(jinja_dict)
             else:
