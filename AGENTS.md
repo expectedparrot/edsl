@@ -577,8 +577,11 @@ ep clone <owner>/<alias> --path shared_object.ep
 ep metadata shared_object.ep
 ep update-metadata shared_object.ep --description "Updated" --visibility public
 ep shared shared_object.ep
-ep share shared_object.ep --user collaborator@example.com
+ep share shared_object.ep --user collaborator@example.com --role edit
+ep share shared_object.ep --org --role view
 ep unshare shared_object.ep --user collaborator@example.com
+ep unshare shared_object.ep --org
+ep transfer shared_object.ep --to new-owner@example.com
 ep push shared_object.ep
 ep pull shared_object.ep
 ep log shared_object.ep --oneline

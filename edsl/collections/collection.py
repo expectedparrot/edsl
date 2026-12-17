@@ -12,11 +12,27 @@ from edsl.base import Base
 from .collection_git import CollectionGitDescriptor
 
 
+# "macro" and "composite_macro" stay so collections that already reference
+# macros still load; edsl itself no longer has macros.
 SUPPORTED_OBJECT_TYPES = frozenset(
     {
-        "agent", "agent_list", "cache", "collection", "composite_macro", "file_tree", "research_agent_session",
-        "macro", "model", "model_list", "notebook", "prompt", "question",
-        "results", "scenario", "scenario_list", "survey",
+        "agent",
+        "agent_list",
+        "cache",
+        "collection",
+        "composite_macro",
+        "file_tree",
+        "research_agent_session",
+        "macro",
+        "model",
+        "model_list",
+        "notebook",
+        "prompt",
+        "question",
+        "results",
+        "scenario",
+        "scenario_list",
+        "survey",
     }
 )
 
@@ -118,15 +134,16 @@ class Collection(MarkdownPreviewMixin, Base):
         *,
         added_at: Optional[str] = None,
     ) -> "Collection":
-        self._append_item(
-            CollectionItem(object_type, object_uuid, added_at)
-        )
+        self._append_item(CollectionItem(object_type, object_uuid, added_at))
         return self
 
-    def remove(self, object_uuid: str, object_type: Optional[str] = None) -> "Collection":
+    def remove(
+        self, object_uuid: str, object_type: Optional[str] = None
+    ) -> "Collection":
         normalized_uuid = str(UUID(str(object_uuid)))
         matches = [
-            item for item in self.items
+            item
+            for item in self.items
             if item.object_uuid == normalized_uuid
             and (object_type is None or item.object_type == object_type)
         ]
@@ -190,6 +207,7 @@ class Collection(MarkdownPreviewMixin, Base):
         }
         if add_edsl_version:
             from edsl import __version__
+
             data["edsl_version"] = __version__
             data["edsl_class_name"] = "Collection"
         return data

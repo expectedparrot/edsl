@@ -25,6 +25,7 @@ For data labeling, a question's answer becomes a label: “What topic does this 
 | `rank` | An ordering | Ordered list of options with a configured selection count. |
 | `list` | Open-ended items | List; optionally limit its length. |
 | `extract` | Fields extracted from supplied material | Dictionary following an answer template. |
+| [`drawing`](#drawing-curves-and-sketches) | Sketches or named curves | Ordered strokes with numeric coordinate pairs. |
 | `dict` | Named fields with declared types | Dictionary with configured keys and value types. |
 | `detect_ai` | Pangram analysis of supplied text | Full Pangram JSON object, available to later questions and survey rules. |
 | `matrix` | Ratings for several items | Mapping from each item to an allowed option. |
@@ -145,6 +146,7 @@ Most types share `question_name` and `question_text`. The table lists additional
 | `extract` | `answer_template`: keys and example values. | A dictionary with the requested fields. |
 | `dict` | `answer_keys`, with optional `value_types` and `value_descriptions`. | A dictionary with named, typed values. |
 | `matrix` | `question_items`, `question_options`, and optional `option_labels`. | A mapping from each item to a rating. |
+| `side_by_side` | `question_items`, and `question_columns`: each column's `key`, `label`, `kind`, and `options` or `fields`. | A mapping from each row to its cells, by column key. |
 | `distribution` | `question_options` and optional `tolerance`. | A probability for each option, summing to one within the tolerance. |
 
 For option-based types that support `use_code`, setting it to `True` asks for option indices; setting it to `False` asks for option values. The examples below use values explicitly where needed.
@@ -172,6 +174,59 @@ q = QuestionCheckboxMatrix(
 ```
 
 The answer maps each row label to a list, for example `{"Monday": ["Exercise", "Reading"], "Tuesday": [], "Wednesday": ["Cooking"]}`. The bounds apply independently to every row. By default, every declared row must be present and all selections must be declared options.
+
+Use `side_by_side` when each column of a table asks something different about the same rows:
+
+```python
+from edsl import QuestionSideBySide
+
+q = QuestionSideBySide(
+    question_name="activities",
+    question_text="Tell us about each activity.",
+    question_items=["Walking", "Cycling"],
+    question_columns=[
+        {
+            "key": "frequency",
+            "label": "How often?",
+            "kind": "radio",
+            "options": ["Daily", "Weekly"],
+            "required": True,
+        },
+        {
+            "key": "reasons",
+            "label": "Why?",
+            "kind": "checkbox",
+            "options": ["Health", "Fun"],
+        },
+        {
+            "key": "outing",
+            "label": "Typical outing",
+            "kind": "number",
+            "fields": [
+                {"key": "km", "label": "Kilometers"},
+                {"key": "minutes", "label": "Minutes"},
+            ],
+        },
+    ],
+)
+```
+
+A column's `kind` is `radio`, `dropdown`, `checkbox`, `text` or `number`. The first three take `options`. Text and number columns take `fields`, one for each input in the cell. Set `required` on a column to require an answer to it in every row.
+
+The answer maps each row label to its cells, by column key:
+
+```python
+{
+    "Walking": {
+        "frequency": "Daily",
+        "reasons": ["Health", "Fun"],
+        "outing": {"km": 3, "minutes": 40},
+    },
+    "Cycling": {"frequency": "Weekly"},
+}
+```
+
+Radio and dropdown cells hold one option, and checkbox cells hold a list. Text and number cells hold a value for each field key, even when the column has one field. A required text or number column needs a value in every field. Optional cells can be left out of the answer, and so can whole rows if no column is required. An optional checkbox cell with nothing selected can also be an empty list. Answers from people include every cell; see [How question types appear](/en/latest/humanize_schema#how-question-types-appear).
 
 Date and datetime answers use explicit machine-readable formats. A `date_time`
 answer must include its timezone offset; a naive datetime is rejected. A
@@ -289,6 +344,119 @@ The response contains one configured rating per item. Use separate questions if 
 
 </Accordion>
 </AccordionGroup>
+
+## Drawing curves and sketches
+
+`QuestionDrawing` records strokes in data coordinates. A stroke is one pen movement.
+A named line can have several strokes, and the renderer leaves the gaps between them.
+Drawing order matters for loops, vertical segments and retracing. Keep points in the order received.
+
+This example compares two scripted responses offline. Each has one supply curve and
+two demand curves. The first respondent draws a larger shift in demand.
+
+```python
+import base64
+import json
+from pathlib import Path
+from edsl import Model, QuestionDrawing, Results, Survey
+
+market = QuestionDrawing(
+    "housing_market",
+    "Draw supply and demand before and after a population increase. Hold supply fixed.",
+    background="cartesian", x_label="Quantity", y_label="Price",
+    lines=[
+        {"name": "supply", "label": "Supply", "color": "#B73527"},
+        {"name": "before", "label": "Original demand", "style": "dashed"},
+        {"name": "after", "label": "New demand", "style": "dotted"},
+    ],
+)
+survey = Survey([market])
+survey.save("market.ep", sync_coop=False)
+
+def response(shift):
+    return {"strokes": [
+        {"line": "supply", "points": [[0, 10], [50, 50], [100, 90]]},
+        {"line": "before", "points": [[0, 90], [50, 50], [100, 10]]},
+        {"line": "after", "points": [[0, 90 + shift], [50, 50 + shift], [100, 10 + shift]]},
+    ]}
+
+models = [Model("test", canned_response=json.dumps(response(n))) for n in (10, 4)]
+results = survey.by(*models).run(
+    cache=False, disable_remote_cache=True, disable_remote_inference=True
+)
+results.save("market-results.ep", sync_coop=False)
+saved = Results.load("market-results.ep")
+answers = saved.select("answer.housing_market").to_list()
+
+def intersection(first, second):
+    # Find the first crossing of two nonparallel segments in this example.
+    for (x, y), (a, b) in zip(first, first[1:]):
+        for (u, v), (c, d) in zip(second, second[1:]):
+            det = (a - x) * (d - v) - (b - y) * (c - u)
+            if det == 0:
+                continue
+            t = ((u - x) * (d - v) - (v - y) * (c - u)) / det
+            s = ((u - x) * (b - y) - (v - y) * (a - x)) / det
+            if 0 <= t <= 1 and 0 <= s <= 1:
+                return x + t * (a - x), y + t * (b - y)
+    raise ValueError("No crossing")
+
+for i, answer in enumerate(answers):
+    image = market.render_drawing(answer)
+    Path(f"market-{i}.svg").write_bytes(base64.b64decode(image.base64_string))
+    curves = {s["line"]: s["points"] for s in answer["strokes"]}
+    before = intersection(curves["supply"], curves["before"])
+    after = intersection(curves["supply"], curves["after"])
+    print(before, after, "Price change", after[1] - before[1])
+```
+
+Both start at (50, 50). The new intersections are (56.25, 55) and (52.5, 52).
+The implied price increases are 5 and 2. For disconnected curves, compare each
+stroke independently so gaps never generate crossings.
+
+```bash
+ep schema show drawing
+ep surveys preview-prompt market.ep housing_market
+ep surveys response-schema market.ep
+ep results export market-results.ep --column answer.housing_market --output drawings.json
+```
+
+For free drawing, omit `lines`. Dots are allowed. Each stroke can specify `style`
+(`solid`, `dashed`, `dotted` or `dash-dot`), `color` (six-digit hex with a leading
+`#`) and `width` (above 0 through 20). Defaults are solid black at width 2.
+Named lines fix these settings in the question. Each named stroke needs two
+distinct points. Every line is required unless it sets `required=False`.
+
+```python
+sketch = QuestionDrawing("bicycle", "Draw a bicycle.", background="blank")
+marks = {"strokes": [{"points": [[10, 20], [30, 40]]}, {"points": [[60, 20]]}]}
+unit_strokes = sketch.normalized_strokes(marks)
+
+forecast = QuestionDrawing(
+    "forecast", "Extend the series through 2030 and draw lower and upper bounds.",
+    background="cartesian", x_range=[2022, 2030],
+    initial_lines=[{"name": "history", "editable": False,
+                    "points": [[2022, 32], [2023, 43], [2024, 39], [2025, 46]]}],
+    lines=[{"name": "forecast"}, {"name": "lower", "style": "dashed"},
+           {"name": "upper", "style": "dotted"}],
+)
+```
+
+Axes default to [0, 100] with x increasing rightward and y upward from the lower left.
+`blank` and `grid` hide tick labels. Locked `initial_lines` appear in the prompt and plot
+and stay outside the answer. For scenario-dependent bounds and points, use
+`x_range="{{ scenario.years }}"` or `"points": "{{ scenario.history }}"`.
+Reconstruct the displayed question with
+`QuestionDrawing.from_dict(row["question_to_attributes"]["forecast"]["drawing_definition"])`.
+It holds the question as each respondent saw it, with piped text, bounds and points
+filled in, and is kept when an optional drawing is left blank.
+
+The defaults are 100 strokes and 10,000 points in total. Set `max_strokes` up to
+1,000 and `max_points` up to 100,000. An empty submission is invalid. A skipped
+question has answer `None`. SVG export uses Python alone. PNG export with
+`format="png"` requires rsvg-convert or CairoSVG. A drawing saved directly as
+`.ep` uses a one-question Survey package and can be read with `QuestionDrawing.load`.
+Preview a Humanize survey on a deployment with the drawing widget before collecting responses.
 
 ## Additional types
 

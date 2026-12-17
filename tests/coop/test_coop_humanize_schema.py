@@ -26,6 +26,7 @@ from edsl.questions import (
     QuestionMultipleChoice,
     QuestionNumerical,
     QuestionNumericalRange,
+    QuestionSideBySide,
     QuestionURL,
     SurveyMessage,
 )
@@ -509,6 +510,33 @@ class TestValidateHumanizeSchemaGeneral:
         """A table only for now, with nothing checked to start."""
         with pytest.raises(ValidationError):
             QUESTION_TYPE_TO_HUMANIZE_CLASS["checkbox_matrix"].model_validate(setting)
+
+    def test_side_by_side_accepts_its_settings(self):
+        humanize_schema = {
+            "questions": {
+                "activities": {
+                    "time_limit": {"duration": {"type": "fixed", "seconds": 300}},
+                    "comment": {"label": "Anything to add?"},
+                    "submitting_indicator": {"type": "callout"},
+                    "javascript": {"hooks": {}},
+                }
+            }
+        }
+        validate_humanize_schema(
+            Survey([QuestionSideBySide.example()]), humanize_schema
+        )
+
+    @pytest.mark.parametrize(
+        "setting",
+        [
+            {"optional": True},
+            {"format": {"type": "table"}},
+        ],
+        ids=["optional", "format"],
+    )
+    def test_side_by_side_refuses_other_settings(self, setting):
+        with pytest.raises(ValidationError):
+            QUESTION_TYPE_TO_HUMANIZE_CLASS["side_by_side"].model_validate(setting)
 
     def test_survey_message_accepts_only_empty_display_configuration(self):
         survey = Survey(
@@ -1076,6 +1104,7 @@ class TestValidateHumanizeSchemaTimeLimit:
         "numerical",
         "numerical_range",
         "rank",
+        "side_by_side",
         "top_k",
         "url",
         "yes_no",

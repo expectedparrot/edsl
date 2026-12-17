@@ -61,7 +61,6 @@ _LAZY_MODULES = {
     "jobs",
     "base",
     "extensions",
-    "macros",
     "study",
     "causal",
     "conversations",
