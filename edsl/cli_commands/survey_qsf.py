@@ -611,6 +611,7 @@ def import_qsf_command(
     in the saved report's questions before publishing with Turnstile.
     Inspect data.rotation_scores for the allocation question and the answer
     keys used to grade each complete order of a counterbalanced quiz.
+    With score_parts, select one order per part, then add fixed_inputs once.
     Check data.score_visits for quiz attempts and their source questions.
     A shuffled retry lists condition_question and the previous_score to keep if skipped.
     Inspect data.choice_keys for source choice IDs mapped to stable answer keys.
@@ -989,7 +990,7 @@ def import_qsf_command(
             a for a in report.assignments if a.get("kind") == "random_integer" and "group_flow_id" in a
         ],
         "rotation_scores": [
-            a for a in report.assignments if a.get("kind") == "score_field_write" and "rotation_inputs" in a
+            a for a in report.assignments if a.get("kind") == "score_field_write" and ("rotation_inputs" in a or "score_parts" in a)
         ],
         "score_visits": [
             a for a in report.assignments if a.get("kind") == "score_field_write" and "visit_flow_id" in a

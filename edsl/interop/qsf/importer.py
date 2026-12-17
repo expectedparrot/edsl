@@ -176,7 +176,7 @@ from .conditional_math import (
     compile_calculations, formula, grouped_row_count, integer_totals, score_percentages,
 )
 from .scoring import arithmetic_field, integer_score_condition, score_expression, score_prompt, scored_visits, shuffled_quizzes, visit_scores
-from .scoring import rotation_expression, rotation_prompt, rotation_scores
+from .scoring import rotation_expression, rotation_prompt, rotation_scores, series_score, retry_feedback
 from .side_by_side import archived_row_translations, side_by_side_question, table_visibility, table_write_ins
 from .skips import (
     after_jump_guards,
@@ -2042,6 +2042,7 @@ class _Compiler:
         self.user_agent_fields = {}
         self.optional_score_answers = {}
         self.score_predecessors = scored_visits(self.execution_flow)
+        self.retry_bindings = {}
         self.quiz_attempts = {}
         self.quiz_scores = {}
         self.rotation_bindings = {}
@@ -2064,6 +2065,7 @@ class _Compiler:
         self.branch_samples = {}
         self.has_repeats = any(n > 1 for n in self.question_placements.values())
         self.rotation_scores = rotation_scores(self, self.execution_flow) if self.has_repeats else {}
+        self.retry_feedback = retry_feedback(self.execution_flow) if self.has_repeats else {}
         self.prior_choice_pages = {}
         self.country_exits = {}
         self.branch_decisions = {}
@@ -6812,6 +6814,12 @@ class _Compiler:
                 continue
             if id(child) in self.rotation_scores and self.bind_rotation_score(child, None):
                 continue
+            if self.allocation_scope and id(child) not in self.quiz_attempts:
+                series = series_score(self, children, index)
+                if series:
+                    self.save_rotation_score(child, None, *series)
+                    if child.type == "embedded_data":
+                        continue
             if index in score_defaults:
                 values = score_defaults[index]
                 if id(child) in self.quiz_attempts and self.bind_quiz_attempt(child):
@@ -8869,8 +8877,10 @@ class _Compiler:
         result = rotation_expression(self, draw, token)
         if not result:
             return False
-        expression, extra = result
-        name = make_name(f"qsf_{key}", node.id, self.names)
+        return self.save_rotation_score(node, guard, key, token, repeat, *result)
+
+    def save_rotation_score(self, node, guard, key, token, repeat, expression, extra):
+        name = make_name(f"qsf_{key}" if key else "qsf_points", node.id, self.names)
         total = make_name(f"{name}_points", node.id, self.names) if repeat else name
         self.field_windows.append((len(self.items), len(self.items)))
         self.items.append(QuestionCompute(question_name=total, question_text=expression))
@@ -8884,14 +8894,14 @@ class _Compiler:
             self.rules.append((total, guard))
             if repeat:
                 self.rules.append((name, guard))
-        else:
+        elif key:
             self.fields[key] = name, set()
             self.positioned_fields[key] = name
             if not repeat:
                 self.numeric_fields[key] = name
         self.rotation_bindings[token] = total
         extra["score_question"] = total
-        self.assignments.append(dict(kind="score_field_write", flow_id=node.id, fields={key: name}, **extra))
+        self.assignments.append(dict(kind="score_field_write", flow_id=node.id, fields={key: name} if key else {}, **extra))
         return True
 
     def bind_quiz_attempt(self, node, marker=None, branch_id=None):
@@ -9091,6 +9101,9 @@ class _Compiler:
             fields[key] = name
         if overwrite is not None:
             self.guaranteed_field_domains.pop(overwrite, None)
+        if visit:
+            for key, token in values.items():
+                self.retry_bindings[token] = id(node), fields[key]
         if kind == "score_field_write" and not guard:
             self.integer_scores.update(fields)
         for key, domain in totals.items():
@@ -12571,7 +12584,10 @@ class _Compiler:
                     row_conditions=row_conditions,
                     score_inputs={
                         key: answer for key, answer in self.earlier_answers.items()
-                        if key in rows and key not in page_answers
+                        if key not in page_answers and (
+                            key in rows or self.submitted_blocks.get(key)
+                            in self.preceding_blocks.get((block.id, node.id), ())
+                        )
                     } if fixed_within_block and not draw and "${gr://" in q.raw_text else None,
                     pinned_choices=pins, subset=subset, label_fields=label_fields, carry=carry, row_sample=row_sample, form_choices=form_choices, complement=complement, extreme=extreme,
                     required_cells=(
@@ -14183,14 +14199,22 @@ class _Compiler:
             q = replace(q, raw_text=text)
             raw = {**raw, "QuestionText": text}
             content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
-        if self.rotation_bindings and not archived and not drawn_prompt:
+        if (self.rotation_bindings or self.retry_bindings) and not archived:
             cells = raw.get("GradingData")
             for cell in cells if isinstance(cells, list) else ():
                 grades = cell.get("Grades") if isinstance(cell, dict) else None
                 if isinstance(grades, dict):
                     for category in grades:
-                        self.rotation_bindings.pop("${gr://" + category + "/Score}", None)
-            text = rotation_prompt(q.raw_text, self.rotation_bindings)
+                        token = "${gr://" + category + "/Score}"
+                        self.rotation_bindings.pop(token, None)
+                        self.retry_bindings.pop(token, None)
+            bindings = self.rotation_bindings
+            if flow_id in self.retry_feedback:
+                bindings = bindings | {
+                    token: name for token, (write, name) in self.retry_bindings.items()
+                    if write == self.retry_feedback[flow_id]
+                }
+            text = q.raw_text if drawn_prompt else rotation_prompt(q.raw_text, bindings)
             if text != q.raw_text:
                 q = replace(q, raw_text=text)
                 content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])

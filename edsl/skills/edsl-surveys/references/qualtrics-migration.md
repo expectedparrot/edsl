@@ -588,6 +588,17 @@ with the displayed total and any stated payment. Recheck after resuming.
 A repeated score pipe can create a text field such as `33` from a score
 of 3. Confirm the author's intent before using that field.
 
+For independent sections, use a separate assignment for each draw.
+Read each `score_parts` entry using its own `allocation_question`, add
+the selected subtotal and count `fixed_inputs` once. For example, two
+three-item sections and one fixed item give seven possible points at
+one point per correct answer. Test all pairs of assignments with full
+credit on inactive copies and zero on active ones. Check the respondent
+sees zero. On a retry, change the first and second scores independently.
+Compare every feedback label with the source category ID. In a
+single-choice weighted mean, include scored zeros and omit blanks and
+ungraded choices. Check the blank result when nobody answered any item.
+
 ### Read successive values of one field
 
 Inspect `data.sequential_writes` after `ep surveys import-qsf`. Group by

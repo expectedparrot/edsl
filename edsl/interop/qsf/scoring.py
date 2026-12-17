@@ -1,5 +1,6 @@
 """Translate additive QSF category scores at the point where the flow reads them."""
 
+from collections import Counter
 import json
 import re
 
@@ -8,6 +9,7 @@ from .questions import labels
 
 
 _SCORE = re.compile(r"\$\{gr://(SC_[A-Za-z0-9_]+)/Score\}")
+_MEAN = re.compile(r"\$\{gr://(SC_[A-Za-z0-9_]+)/WeightedMean\}")
 
 
 def _text(label):
@@ -23,7 +25,7 @@ def _label_map(choices):
     return dict(zip((c.id for c in choices), labels(choices)))
 
 
-def _terms(raw, mapped, grades, *, domains=None):
+def _terms(raw, mapped, grades, *, domains=None, mean=False):
     question, items = mapped
     if len(items) != 1 or any(
         raw.get(key)
@@ -69,7 +71,7 @@ def _terms(raw, mapped, grades, *, domains=None):
             if sorted(rows.values()) != sorted(item.question_items):
                 return None
         options = _label_map(question.scale)
-    elif item.question_type == "multiple_choice" and raw.get("QuestionType") == "MC":
+    elif item.question_type in ("multiple_choice", "multiple_choice_with_other") and raw.get("QuestionType") == "MC":
         keys = {c.id: "choice_" + c.id for c in question.choices}
         # Piped radio captions can coincide. A keyed question submits the
         # stable choice ID even if the respondent sees identical captions.
@@ -81,6 +83,15 @@ def _terms(raw, mapped, grades, *, domains=None):
         return None
     if list(options.values()) != item.question_options:
         return None
+
+    if item.question_type == "multiple_choice_with_other":
+        # A write-in is submitted with its text appended. Only exact,
+        # unambiguous ordinary choice labels can contribute a grade.
+        entries = getattr(item, "write_in_options", None) or {item.other_option_text}
+        if any(options.get(str(c.get("ChoiceID"))) in entries for c, _ in grades) or any(
+            label.startswith(entry + ":") for label in options.values() for entry in entries
+        ):
+            return None
 
     weights = {}
     for cell, value in grades:
@@ -105,6 +116,9 @@ def _terms(raw, mapped, grades, *, domains=None):
             return None
         table[options[option]] = int(value)
 
+    if mean and item.question_type != "multiple_choice":
+        return None
+    missing = "none" if mean else "0"
     terms = []
     name = item.question_name
     for row, table in weights.items():
@@ -119,7 +133,7 @@ def _terms(raw, mapped, grades, *, domains=None):
         # The renderer supplies a placeholder object for a skipped input.
         # Only submitted choice labels can be keys in the grading table.
         guard += f" and {answer} is string"
-        terms.append(f"({lookup}.get({answer}, 0) if {guard} else 0)")
+        terms.append(f"({lookup}.get({answer}, {missing}) if {guard} else {missing})")
     return terms
 
 
@@ -165,8 +179,9 @@ def score_expression(value, sources, earlier, placements, referenced, *, fields=
 
 
 def score_prompt(text, sources, earlier, placements, referenced):
-    """Bind direct integer totals in visible text, only as a complete set."""
-    tokens = list(_SCORE.finditer(text))
+    """Bind direct totals or means in visible text, only as a complete set."""
+    pattern = _MEAN if _MEAN.search(text) else _SCORE
+    tokens = list(pattern.finditer(text))
     if (
         not tokens or len(tokens) != text.count("${gr:")
         or "$e{" in text or re.search(r"<[^>]*\$\{gr:", text)
@@ -175,7 +190,16 @@ def score_prompt(text, sources, earlier, placements, referenced):
     expressions = {}
     for match in tokens:
         token = match[0]
-        expression = score_expression(token, sources, earlier, placements, referenced)
+        if pattern is _MEAN:
+            terms = _category_terms(match[1], sources, earlier, placements, referenced, mean=True)
+            if not terms:
+                return text
+            # Qualtrics counts selected, graded choices, including a zero.
+            # Leave an undefined mean blank if no scores were submitted.
+            values = "([" + ", ".join(terms) + "] | reject('none') | list)"
+            expression = "{{ (" + values + " | sum) / (" + values + " | length) if " + values + " else '' }}"
+        else:
+            expression = score_expression(token, sources, earlier, placements, referenced)
         if not expression:
             return text
         # The HTML-to-text conversion runs after this substitution. Do
@@ -183,10 +207,10 @@ def score_prompt(text, sources, earlier, placements, referenced):
         expressions[token] = (
             expression.replace("&", r"\u0026").replace("<", r"\u003c").replace(">", r"\u003e")
         )
-    return _SCORE.sub(lambda m: expressions[m[0]], text)
+    return pattern.sub(lambda m: expressions[m[0]], text)
 
 
-def _category_terms(category, sources, earlier, placements, referenced, *, domains=None):
+def _category_terms(category, sources, earlier, placements, referenced, *, domains=None, mean=False):
     """Only use uniquely placed inputs that have already been reached."""
     terms = []
     for qid, raw in sources.items():
@@ -210,7 +234,7 @@ def _category_terms(category, sources, earlier, placements, referenced, *, domai
             continue
         if qid not in earlier or placements[qid] != 1:
             return None
-        contributions = _terms(raw, earlier[qid], grades, domains=domains)
+        contributions = _terms(raw, earlier[qid], grades, domains=domains, mean=mean)
         if not contributions:
             return None
         terms.extend(contributions)
@@ -367,6 +391,186 @@ def rotation_expression(compiler, draw, token):
     )
 
 
+def _series_read(compiler, node):
+    from .treatment import numeric_field_values
+
+    if node.type == "embedded_data":
+        if not isinstance(node.raw.get("EmbeddedData"), list):
+            return None
+        values = numeric_field_values(node, compiler.writers)
+        if (not values or len(values) != 1 or not compiler.supports_positioned_literal(node)
+                or node.raw.get("BranchLogic")):
+            return None
+        key, value = next(iter(values.items()))
+        match = _SCORE.match(value)
+        if (not match or value not in (match[0], match[0] * 2)
+                or compiler.writer_spellings[key.casefold()] != 1):
+            return None
+        token, repeat = match[0], value != match[0]
+    elif node.type in ("block", "standard") and node.block_id in compiler.blocks:
+        block = compiler.blocks[node.block_id]
+        questions = [compiler.raw.get(e.question_id, {}) for e in block.elements if e.kind == "question"]
+        reads = [q for q in questions if "${gr:" in str(q.get("QuestionText"))]
+        if len(reads) != 1 or any(q.get("GradingData") for q in questions):
+            return None
+        prompt = reads[0]
+        text = prompt.get("QuestionText") or ""
+        if prompt.get("QuestionType") != "DB" or not isinstance(text, str):
+            return None
+        tokens = set(_SCORE.findall(text))
+        if len(tokens) != 1:
+            return None
+        token = "${gr://" + tokens.pop() + "/Score}"
+        if token in compiler.rotation_bindings or rotation_prompt(text, {token: "score"}) == text:
+            return None
+        key, repeat = None, False
+    else:
+        return None
+    return key, token, repeat
+
+
+def _prior_grades(compiler, prefix, category):
+
+    # Walk the original prefix. Later tests can reuse the category. Earlier
+    # contributors, including conditional ones, must all be accounted for.
+    pending = list(prefix)
+    required = Counter()
+    while pending:
+        step = pending.pop()
+        pending.extend(step.children)
+        if step.type not in ("standard", "block"):
+            continue
+        block = compiler.blocks.get(step.block_id)
+        if not block:
+            return None
+        for element in block.elements:
+            if element.kind != "question":
+                continue
+            qid = element.question_id
+            cells = compiler.raw.get(qid, {}).get("GradingData") or []
+            if not isinstance(cells, list) or any(
+                not isinstance(c, dict) or (c.get("Grades") != [] and not isinstance(c.get("Grades"), dict))
+                for c in cells
+            ):
+                return None
+            if any(category in c["Grades"] for c in cells):
+                required[qid] += 1
+    if not required or any(compiler.question_placements[q] != n for q, n in required.items()):
+        return None
+    return required
+
+
+def _score_blocks(compiler, arm, plan):
+    """Accept an ordered group or a full, recorded shuffle of blocks."""
+    if arm.type == "group" and arm.children:
+        if arm.children[-1].type == "embedded_data" and plan.get("fields"):
+            return arm.children[:-1]
+        return arm.children
+    if (arm.type == "randomizer" and arm.randomizer
+            and arm.randomizer.present == len(arm.children)):
+        for order in compiler.order_plans:
+            if (order.get("kind") == "block_order" and order.get("flow_id") == arm.id
+                    and not order.get("sample_size")
+                    and [v[1] for v in compiler.order_occurrences[order["name"]]]
+                    == [c.id for c in arm.children]):
+                return arm.children
+    return ()
+
+
+def series_score(compiler, children, index):
+    """Resolve an immediate total across independent allocations at the root."""
+    from .randomization import distinct_draw_visits, uses_source_order
+
+    if not index or not compiler.allocation_scope or not compiler.literal_writes:
+        return None
+    read = _series_read(compiler, children[index])
+    if not read:
+        return None
+    key, token, repeat = read
+    category = _SCORE.fullmatch(token)[1]
+    required = _prior_grades(compiler, children[:index], category)
+    if not required:
+        return None
+    visits = {fid: (rows, errors) for _, fid, _, rows, errors, _ in compiler.occurrences}
+    if len(visits) != len(compiler.occurrences):
+        return None
+    used = Counter()
+    parts, fixed, terms = [], {}, []
+    shuffled_forms = False
+    for pos in range(index - 1, -1, -1):
+        step = children[pos]
+        if pos == index - 1 and step.type in ("standard", "block"):
+            if step.id not in visits:
+                return None
+            answers, errors = visits[step.id]
+            rows = {q: pair for q, pair in answers.items() if q in required}
+            if not rows or any(q in errors or q not in compiler.earlier_answers or required[q] != 1
+                               for q in rows):
+                return None
+            subtotal = _category_terms(category, {q: compiler.raw[q] for q in rows},
+                                       rows, required, compiler.referenced)
+            if not subtotal:
+                return None
+            terms.extend(subtotal)
+            fixed = {q: items[0].question_name for q, (_, items) in rows.items()}
+            used.update(rows.keys())
+            continue
+        if (step.type != "randomizer" or not step.randomizer or not step.randomizer.evenly
+                or step.randomizer.present != 1 or len(step.children) < 2
+                or not compiler.plain_draw(step) or not distinct_draw_visits(step)):
+            return None
+        plans = [p for p in compiler.assignments
+                 if p.get("kind") == "balanced_allocation" and p.get("flow_id") == step.id]
+        if len(plans) != 1:
+            return None
+        gate = plans[0]["question"]
+        shuffled_forms = all(arm.type == "randomizer" for arm in step.children)
+        inputs = {}
+        prior = set(used)
+        for i, arm in enumerate(step.children):
+            blocks = _score_blocks(compiler, arm, plans[0])
+            rows = {}
+            for child in blocks:
+                if (child.type not in ("standard", "block") or child.id not in visits
+                        or not uses_source_order(compiler.blocks[child.block_id])):
+                    return None
+                answers, errors = visits[child.id]
+                for q, pair in answers.items():
+                    if q not in required:
+                        continue
+                    raw = compiler.raw[q]
+                    if (q in errors or q in rows or q in prior or raw.get("DisplayLogic") or raw.get("InPageDisplayLogic")
+                            or len(pair[1]) != 1 or pair[1][0].question_type != "multiple_choice"):
+                        return None
+                    rows[q] = pair
+            subtotal = _category_terms(category, {q: compiler.raw[q] for q in rows},
+                                       rows, {q: 1 for q in rows}, compiler.referenced)
+            if not subtotal:
+                return None
+            used.update(rows.keys())
+            inputs[str(i)] = {q: items[0].question_name for q, (_, items) in rows.items()}
+            terms.append(f"([{', '.join(subtotal)}] | sum) if {gate} is defined and {gate}.answer == '{i}' else 0")
+        # Each group is either another order of the same set or a
+        # disjoint form of equal length. Reject partial overlaps.
+        groups = [set(names) for names in inputs.values()]
+        if len({len(group) for group in groups}) != 1 or (
+            any(group != groups[0] for group in groups)
+            and len(set.union(*groups)) != sum(map(len, groups))
+        ):
+            return None
+        parts.append(dict(rotation_flow_id=step.id, allocation_question=gate, rotation_inputs=inputs))
+        if used == required:
+            break
+    if not parts or used != required:
+        return None
+    # A single rotation of ordered groups still needs the explicit
+    # adjacent write checked by rotation_scores.
+    if key is None and len(parts) == 1 and not fixed and not shuffled_forms:
+        return None
+    expression = "{{ [" + ", ".join(terms) + "] | sum }}"
+    return key, token, repeat, expression, dict(score_parts=parts[::-1], fixed_inputs=fixed)
+
+
 def shuffled_quizzes(compiler, children):
     """Index complete quiz shuffles with one initial score and guarded retries.
 
@@ -413,6 +617,25 @@ def shuffled_quizzes(compiler, children):
         for draw, write, retry in attempts:
             result[id(write)] = (draw, key, token, retry)
     return result
+
+
+def retry_feedback(root):
+    """First blocks of branches following a write, within its own path."""
+    pending, counts, result = [root], Counter(), {}
+    while pending:
+        parent = pending.pop()
+        pending.extend(parent.children)
+        counts[parent.id] += 1
+        if parent.type not in ("root", "branch"):
+            continue
+        write = None
+        for step in parent.children:
+            if step.type == "branch":
+                if write and step.children and step.children[0].type in ("standard", "block"):
+                    result[step.children[0].id] = id(write)
+            else:
+                write = step if step.type == "embedded_data" else None
+    return {fid: source for fid, source in result.items() if counts[fid] == 1}
 
 
 def scored_visits(root):

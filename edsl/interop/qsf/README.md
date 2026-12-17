@@ -463,6 +463,36 @@ the category. Two adjacent copies of a score token in a string field
 produce concatenated text, so 3 points yield `33` in that field. The
 category score stays numeric. Confirm such repetitions before launch.
 
+### Scores across independent sections
+
+For two separately counterbalanced sections and a common final question,
+give each section its own balanced pick-one draw. Keep the final question
+outside both draws. At the end, use one `QuestionCompute` that reads the
+selected order of each section and adds the fixed answer once. A saved
+answer from an unselected order contributes zero, even after an edit.
+
+Check `data.rotation_scores` after import. When `score_parts` is present,
+use each part's own `allocation_question` and `rotation_inputs`. Then
+include `fixed_inputs` once. The result goes in `score_question`.
+An immediate feedback message may have an empty `fields` map when the
+survey only displays the result. A fixed block can also show running
+category totals from earlier submitted blocks. On a repeated quiz,
+feedback at the start of a retry branch uses the preceding attempt.
+A conditional score cannot supply a total outside its branch.
+
+Check the category IDs in the original prompts against the scoring key.
+Two differently labeled results can reference the same category. The
+importer preserves that reference. Test zero, partial and full credit
+for each allocation, including disjoint forms with a full block shuffle.
+Partial item samples and ambiguous grade keys need review.
+
+For a standalone `WeightedMean` prompt with single-choice inputs, the
+[Qualtrics scoring rule](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/piped-text/piped-text-overview/#PipingFromAScoringCategory)
+uses the number of selected, scored options. Zero counts. Skipped and
+unscored answers do not. EDSL leaves the result blank when the denominator
+is zero and uses the unrounded mean otherwise. Verify the empty state and
+display precision before publishing.
+
 For ordinary display logic, submitting the controller and answering its
 follow-up are separate visits. If further unconditional prompts precede
 a final page timer, the timer belongs to those prompts. Confirm the
