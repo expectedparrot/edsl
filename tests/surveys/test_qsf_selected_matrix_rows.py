@@ -280,3 +280,77 @@ def test_matrix_source_is_private_to_the_ordered_group(together):
         assert not any(d.feature == "Randomizer" for d in result.diagnostics)
         saved = Survey.from_dict(result.survey.to_dict())
         assert saved["rate"].render({"used": {"answer": {"Bus": "No"}}}).question_items == ["row_8"]
+
+
+def write_in_pair(same_block=False):
+    data, parent, grid = grid_pair(same_block=same_block)
+    parent["Choices"]["4"].update(Display="Other", TextEntry="true")
+    row = grid["Choices"]["3"]
+    row["Display"] = "${q://QIDused/ChoiceTextEntryValue/4}"
+    row["DisplayLogic"]["0"]["0"].update(
+        Operator="NotEmpty", ChoiceLocator="q://QIDused/ChoiceTextEntryValue/4",
+    )
+    return data, parent, grid
+
+
+@pytest.mark.parametrize("same_block", [True, False])
+@pytest.mark.parametrize("multiple", [True, False])
+def test_submitted_row_text_is_independent_of_its_column(same_block, multiple):
+    data, parent, grid = write_in_pair(same_block)
+    if multiple:
+        parent["SubSelector"] = "MultipleAnswer"
+    report = import_qsf(data)
+    assert not any(d.feature in ("DisplayLogic", "PipedText") for d in report.diagnostics)
+    saved = Survey.from_dict(report.survey.to_dict())
+    field = report.questions[0]["row_text_questions"]["4"]
+    rule, = saved.rule_collection.applicable_rules(2, before_rule=True)
+    for bus, text in [("Yes", None), ("Yes", ""), ("No", ""), ("Yes", "{{ raw }}"), ("No", "Repeat")]:
+        ratings = {"Bus": bus, "Other": "No"}
+        if multiple:
+            ratings = {k: [v] for k, v in ratings.items()}
+        expected = {"row_8": "Repeat"} if bus == "No" else {}
+        if text:
+            expected["row_3"] = text
+        assert rule.evaluate({"used.answer": ratings, field + ".answer": text}) == (not expected)
+        if expected:
+            answers = {"used": ratings, field: text}
+            rendered = saved["rate"].render({k: {"answer": v} for k, v in answers.items()})
+            assert rendered.item_labels == expected
+            shuffled = resolve_question_data(
+                rendered.to_dict(), answers, {}, item_randomization_seed=1
+            )
+            assert set(shuffled["question_items"]) == set(expected)
+            assert shuffled["item_labels"] == expected
+
+
+@pytest.mark.parametrize("case", ["bad_id", "missing", "stale", "unsubmitted", "required"])
+def test_unavailable_matrix_write_in_keeps_row_review(case):
+    data, parent, grid = write_in_pair(same_block=True)
+    test = grid["Choices"]["3"]["DisplayLogic"]["0"]["0"]
+    if case == "bad_id":
+        test["QuestionIDFromLocator"] = "QIDwrong"
+    elif case == "missing":
+        test["ChoiceLocator"] = "q://QIDused/ChoiceTextEntryValue/2"
+    elif case == "stale":
+        test["LeftOperand"] = "q://QIDused/ChoiceTextEntryValue/2"
+    elif case == "unsubmitted":
+        del data["SurveyElements"][-2]["Payload"][0]["BlockElements"][1]
+    else:
+        parent["Choices"]["4"]["TextEntryForceResponse"] = "ON"
+    result = import_qsf(data)
+    assert any(d.source_id == "QIDrate" and d.feature == "DisplayLogic" for d in result.diagnostics)
+
+
+def test_empty_write_in_can_show_an_alternate_statement():
+    data, parent, grid = write_in_pair()
+    row = grid["Choices"]["3"]
+    row["Display"] = "No extra service"
+    row["DisplayLogic"]["0"]["0"]["Operator"] = "Empty"
+    survey = import_qsf(data).survey
+    rule, = survey.rule_collection.applicable_rules(2, before_rule=True)
+    for value in (None, "", "Other"):
+        ratings = {"Bus": "Yes"}
+        assert rule.evaluate({"used.answer": ratings, "used_text_4.answer": value}) == bool(value)
+        if not value:
+            item = survey["rate"].render({"used": {"answer": ratings}, "used_text_4": {"answer": value}})
+            assert item.item_labels == {"row_3": "No extra service"}

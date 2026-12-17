@@ -63,6 +63,47 @@ actual row keys to those same names. A branch should read the text
 answer for the intended ID even after a shuffle.
 
 
+## Repeat the submitted name in a later grid
+
+Give each follow-up a fixed key so that two services with the same name
+can receive different ratings. Keep a reference row visible. Include
+the other service only when its name was entered, even if the respondent
+rated Other on the first page. Run this after saving `services.ep` above.
+
+```python
+from edsl import QuestionMatrix, Survey
+
+survey = Survey.git.load("services.ep", sync_coop=False)
+follow = QuestionMatrix(
+    question_name="recommend",
+    question_text="Would you recommend these services?",
+    question_items=(
+        "{{ ['pickup', 'extra'] if other_name is defined and other_name.answer is string "
+        "and other_name.answer != '' else ['pickup'] }}"
+    ),
+    item_labels={
+        "pickup": "Pickup",
+        "extra": "{{ (other_name.answer if other_name is defined and other_name.answer is string else '') | verbatim }}",
+    },
+    question_options=["Yes", "No"],
+)
+survey.add_question(follow)
+survey.add_question_group("recommend", "recommend", "recommendations")
+saved = Survey.from_dict(survey.to_dict())
+for name in ("Pickup", "{{ raw }}", "", None):
+    grid = saved["recommend"].render({"other_name": {"answer": name}})
+    expected = {"pickup": "Pickup"}
+    if name:
+        expected["extra"] = name
+    assert grid.item_labels == expected
+    assert grid.question_items == list(expected)
+```
+
+For a QSF, compare `ChoiceTextEntryValue/8` with the free-text question
+mapped to source row 8 in `data.matrix_row_inputs`. A cell test such as
+`SelectableChoice/8/1` checks the rating independently. Use separate
+pages so both answers are available before evaluating the follow-up.
+
 ## Collect an explanation beside a budget amount
 
 A budget uses its option keys. Give the write-in its own question on the

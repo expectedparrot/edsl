@@ -3911,6 +3911,15 @@ to place the control by its row key. A submitted `ChoiceTextEntryValue/8`
 can supply text to later prompts or a branch such as `DoesNotContain`.
 A missing text answer behaves like an empty string in that comparison.
 
+In a later single-answer Likert grid, a row can repeat the submitted
+write-in as its label. Its `Empty` or `NotEmpty` condition reads the named
+free-text answer. A separate `Selected` condition reads the original
+matrix cell, even when that matrix has checkboxes or shuffled rows.
+Check `item_labels` against the destination keys such as `row_31`. Clear
+the text while keeping the cell selected and verify that only the rows
+depending on that text change. Same-page, hidden and unbound source
+fields still require review.
+
 For rows shown by an earlier selection, verify both the grid keys and
 their text questions after changing that answer. A conditional row's
 write-in cannot yet control a later branch. Inputs with separate validation,

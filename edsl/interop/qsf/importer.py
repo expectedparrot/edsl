@@ -10697,7 +10697,16 @@ class _Compiler:
                 return None
             if not answer or len(answer[1]) != 1:
                 return None
-            return submitted_cell_test(test, answer[0], answer[1][0], self.raw[source], rule=rule)
+            item = answer[1][0]
+            # A row's optional text is submitted separately from its rating.
+            # Only expose inputs available on this path and visit.
+            entries = {
+                cid: field for cid, field in self.matrix_inputs.get(item.question_name, {}).items()
+                if submitted_answers.get((source, "ChoiceTextEntryValue", cid)) == field.question_name
+            }
+            return submitted_cell_test(
+                test, answer[0], item, self.raw[source], rule=rule, entries=entries
+            )
 
         def prior_matrix_choice(source):
             # A negative selection needs proof of a submitted page. A

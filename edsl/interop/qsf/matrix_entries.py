@@ -10,12 +10,12 @@ from .logic import boolean_expression
 from .questions import display, labels, make_name
 
 
-def submitted_cell_test(test, question, item, raw, *, rule):
+def submitted_cell_test(test, question, item, raw, *, rule, entries=None):
     """Match a cell of a static submitted grid by source IDs, before row shuffling."""
     from decimal import Decimal
     import operator
 
-    from .skips import matrix_cell
+    from .skips import entry_presence, matrix_cell
 
     if (
         item.question_type not in ("matrix", "checkbox_matrix")
@@ -26,14 +26,24 @@ def submitted_cell_test(test, question, item, raw, *, rule):
         ))
         or any(
             not isinstance(bank, dict)
-            or any(not isinstance(c, dict) or c.get("DisplayLogic") or c.get("TextEntry")
-                   for c in bank.values())
-            for bank in (raw.get("Choices"), raw.get("Answers"))
+            or any(not isinstance(c, dict) or c.get("DisplayLogic") or (
+                c.get("TextEntry") and not (kind == "Choices" and entries and cid in entries)
+            ) for cid, c in bank.items())
+            for kind, bank in (("Choices", raw.get("Choices")), ("Answers", raw.get("Answers")))
         )
     ):
         return None
     multiple = item.question_type == "checkbox_matrix"
     op, right = test.get("Operator"), test.get("RightOperand")
+    if entries and op in ("Empty", "NotEmpty") and right in (None, ""):
+        match = re.fullmatch(r"q://([^/]+)/ChoiceTextEntryValue/([0-9]+)", str(test.get("ChoiceLocator")))
+        if not match or match[1] != question.id or match[2] not in entries:
+            return None
+        name = entries[match[2]].question_name
+        if rule:
+            return entry_presence(name, op)
+        filled = f"({name} is defined and {name}.answer is string and {name}.answer != '')"
+        return "not " + filled if op == "Empty" else filled
     if op in ("Selected", "NotSelected") and right in (None, ""):
         cell = matrix_cell(test, question, item, raw)
         if not cell:
