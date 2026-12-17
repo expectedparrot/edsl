@@ -1,5 +1,7 @@
 ## Using QuestionInterview with humanize
 
+For a fixed questionnaire spoken one item at a time, see [voice surveys](voice-surveys.md). The interview settings below apply only to conversational questions.
+
 Use `ep open survey.ep` to review the saved interview guide and turn limit in the local HTML before fielding the survey.
 
 `QuestionInterview` is supported by humanize. Respondents get a chat interface for text mode or a voice call interface for voice mode. The `question_text` is not displayed to the respondent — it is used internally. The input mode is controlled via `humanize_schema`:
@@ -10,7 +12,7 @@ Use `ep open survey.ep` to review the saved interview guide and turn limit in th
 | `"voice"` | Voice-based interview |
 | `"both"` | Respondent chooses between text and voice |
 
-**Mic dictation vs. voice mode — two different things, both inside the interview.** In a **text** interview the respondent can dictate their messages with an intercom-style mic button instead of typing: it transcribes speech into the composer (speech-to-text) and they can edit the text before sending. It is still a text interview — what gets stored is the written transcript. A **voice** interview (`interview_mode: "voice"`) is a different thing: a spoken call with the AI interviewer. Under `"both"` the respondent chooses, so whoever picks text gets dictation and whoever picks voice gets the call. Dictation belongs to the text interview only; the survey's other questions have no mic button. When a user talks about "voice," clarify which they mean — dictating into the text interview or an actual voice interview.
+In a text interview, respondents can dictate into the composer and edit their messages before sending. A voice interview is a live conversation with the AI interviewer. Under `both`, respondents choose between the two. Ordinary survey questions can separately use [voice surveys](voice-surveys.md).
 
 ### Intro screen (`intro_screen`)
 

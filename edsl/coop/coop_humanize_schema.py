@@ -384,6 +384,15 @@ class SurveyAssistantSchema(HumanizeSchemaBase):
     question_overrides: Dict[str, AssistantQuestionOverride] = {}
 
 
+class SurveyVoiceConfig(HumanizeSchemaBase):
+    """Spoken delivery of ordinary questions, separate from AI interviews."""
+
+    enabled: bool = Field(default=False, strict=True)
+    language: Literal["english"] = "english"
+    max_clarifications: int = Field(default=2, ge=0, le=5, strict=True)
+    read_options: bool = Field(default=True, strict=True)
+
+
 class SurveyHumanizeSchema(HumanizeSchemaBase):
     """Humanize options for the survey (e.g. custom styling)."""
 
@@ -401,6 +410,7 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     branding: Optional[SurveyBranding] = None
     # None: no assistant.
     assistant: Optional[SurveyAssistantSchema] = None
+    voice: Optional[SurveyVoiceConfig] = None
 
 
 class CommentConfig(HumanizeSchemaBase):
@@ -1853,6 +1863,18 @@ def validate_humanize_schema(
             "Drawing questions require a Humanize deployment with the drawing "
             "widget. Preview before fielding."
         )
+    voice = validated_schema.survey.voice if validated_schema.survey else None
+    if warnings is not None and voice and voice.enabled:
+        if validated_schema.survey.presentation == "group":
+            warnings.append("Voice controls appear only on pages with one question.")
+        from ..surveys.voice import SPOKEN_TYPES
+
+        other = [name for name, q in questions.items() if q.question_type not in SPOKEN_TYPES]
+        if other:
+            warnings.append(
+                "These questions keep their usual interface without survey voice controls: "
+                + ", ".join(other)
+            )
     assistant = validated_schema.survey.assistant if validated_schema.survey else None
     if warnings is not None and assistant and assistant.question_overrides:
         from difflib import get_close_matches

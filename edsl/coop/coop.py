@@ -3874,6 +3874,22 @@ class Coop(CoopFunctionsMixin):
             "allow_resubmit": data.get("allow_resubmit"),
         }
 
+    def human_survey_phone(
+        self, human_survey_uuid: Union[str, UUID], *, enabled: Optional[bool] = None
+    ) -> dict:
+        """Look up a hosted survey's phone details or change dial-in access as its owner.
+
+        Enabling keeps the same extension across retries and reactivation. The
+        service supplies the number. This never places an outbound call.
+        """
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{UUID(str(human_survey_uuid))}/phone",
+            method="GET" if enabled is None else "PUT",
+            payload=None if enabled is None else {"enabled": enabled},
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
     def get_human_survey_agent_access(
         self,
         human_survey_uuid: Union[str, UUID],

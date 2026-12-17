@@ -39,6 +39,7 @@ tenacity = "^8.2.3"
 psutil = "^6.1.0"
 
 [tool.poetry.extras]
+voice = ["twilio"]
 hf = [ "datasets", "huggingface-hub", "pyarrow",]
 inference = [ "openai", "groq", "boto3", "anthropic", "azure-ai-inference", "google-genai", "mistralai", "sqlalchemy",]
 file-formats = [ "python-docx", "openpyxl", "pypdf2", "python-pptx", "pandas",]
@@ -55,6 +56,10 @@ gcp = [ "google-cloud-storage",]
 [tool.poetry.scripts]
 edsl = "edsl.__main__:main"
 ep = "edsl.__main__:main"
+
+[tool.poetry.dependencies.twilio]
+version = "^9.0"
+optional = true
 
 [tool.ty.rules]
 unresolved-import = "ignore"
