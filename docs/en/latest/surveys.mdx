@@ -411,6 +411,14 @@ For QSF text boxes with `ChoicesTotal` and `EnforceRange` enabled,
 the saved range. Impossible ranges, ambiguous totals and active custom
 comparisons need separate review.
 
+For a horizontal bar or slider with conflicting totals, get the author's
+decision. To impose one listed sum, copy the question's record from
+`data.scale_totals`, set `independent` to `false`, add the integer `total`
+and pass the question ID to record mapping with `--scale-totals confirmed.json`.
+Review the resulting budget sliders in Coopr. They run from zero to
+the chosen sum and omit bar styling and endpoint captions. For independent
+controls set `independent` to `true` and omit `total`.
+
 ### Divide a fixed total between earlier answers
 
 To split 100 points between two projects named on earlier pages, use a

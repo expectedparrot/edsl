@@ -201,3 +201,76 @@ def test_confirmed_total_requires_same_question_and_copied_text(case):
         elements.insert(0, deepcopy(elements[0]))
     with pytest.raises(ValueError, match="scale_totals"):
         import_qsf(data, scale_totals=mapping)
+
+
+@pytest.mark.parametrize("selector", ["HBAR", "HSLIDER"])
+@pytest.mark.parametrize("total", [50, 100])
+def test_confirm_one_listed_total(tmp_path, selector, total):
+    data = ambiguous_scales(selector)
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Configuration"]["CustomStart"] = total == 100
+    raw["Validation"]["Settings"]["ForceResponse"] = "ON"
+    original = deepcopy(data)
+    path = tmp_path / "source.qsf"
+    path.write_text(json.dumps(data))
+    mapping = import_qsf(data).scale_totals
+    mapping["QIDtrips"].update(independent=False, total=total)
+    confirmed = tmp_path / "confirmed.json"
+    confirmed.write_text(json.dumps(mapping))
+    target = tmp_path / "confirmed.ep"
+    result, receipt = invoke(path, target, "--scale-totals", str(confirmed))
+    assert result.exit_code == 0, result.output
+    assert receipt["data"]["scale_totals"] == mapping
+    report = import_qsf(data, scale_totals=mapping)
+    assert original == data
+    assert any(d.feature == "ConfirmedScaleTotal" for d in report.diagnostics)
+    assert not any(d.feature == "AmbiguousScaleTotal" for d in report.diagnostics)
+    assert list(report.questions[0]["budget_sliders"]) == ["7", "2"]
+    config = report.humanize_schema["questions"]["trips"]
+    assert not config.get("optional")
+    expected = [30, 41] if total == 100 else [0, 0]
+    for saved in (Survey.git.load(target, sync_coop=False), Survey.from_qsf(data, scale_totals=mapping)):
+        validate_humanize_schema(saved, report.humanize_schema)
+        item = saved["trips"]
+        assert item.question_type == "budget" and item.budget_sum == total
+        assert "Estimate other twice other" in item.question_text
+        assert [config["budget_slider_positions"][o] for o in item.question_options] == expected
+        model = item.create_response_model()
+        assert model(answer=[total - 1, 1]).answer == [total - 1, 1]
+        with pytest.raises(QuestionAnswerValidationError):
+            model(answer=[total, 1])
+
+
+@pytest.mark.parametrize("decision", [
+    {"independent": 0, "total": 100}, {"independent": True, "total": 100},
+    {"independent": False}, {"total": 100}, {"independent": False, "total": 75},
+    {"independent": False, "total": "100"}, {"independent": False, "total": 100.0},
+    {"independent": False, "total": True}, {"independent": False, "total": 100, "row_ids": ["2", "7"]},
+])
+def test_exact_total_needs_one_explicit_decision(decision):
+    data = ambiguous_scales()
+    mapping = import_qsf(data).scale_totals
+    mapping["QIDtrips"].update(decision)
+    with pytest.raises(ValueError, match="scale_totals"):
+        import_qsf(data, scale_totals=mapping)
+
+
+@pytest.mark.parametrize("change", [
+    {"CSSliderMin": 1}, {"CSSliderMax": 99}, {"CSSliderMax": 101},
+    {"NumDecimals": "2"}, {"SnapToGrid": True}, {"ShowValue": False},
+])
+def test_exact_total_rejects_unsupported_controls(change):
+    data = ambiguous_scales()
+    data["SurveyElements"][0]["Payload"]["Configuration"].update(change)
+    mapping = import_qsf(data).scale_totals
+    mapping["QIDtrips"].update(independent=False, total=100)
+    with pytest.raises(ValueError, match="scale_totals"):
+        import_qsf(data, scale_totals=mapping)
+
+
+def test_exact_total_rejects_contradictory_evidence(tmp_path):
+    data = ambiguous_scales()
+    mapping = import_qsf(data).scale_totals
+    mapping["QIDtrips"].update(independent=False, total=100)
+    with pytest.raises(ValueError, match="conflicts with complete rows"):
+        import_qsf(data, scale_totals=mapping, scale_total_evidence=evidence(tmp_path / "data.csv"))

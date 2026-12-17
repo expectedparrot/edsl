@@ -1841,7 +1841,7 @@ class Survey(Base):
         Use choice_layouts for author-confirmed orders missing from the QSF.
         To draft from a local order export, pass order_evidence and
         apply_order_evidence=True. Use import_qsf to inspect the evidence.
-        Pass confirmed independent controls in scale_totals for ambiguous totals.
+        Pass confirmed independent controls or a listed budget in scale_totals.
         Use country_code_replacements for confirmed corrections to unreachable exits.
         Use admission_displays to bind verified external question display flags.
         Pass confirmed corrections to broken feedback formulas in arm_formula_repairs.

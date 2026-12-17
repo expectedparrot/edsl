@@ -741,13 +741,30 @@ ep surveys import-qsf study.qsf -o draft.ep --scale-total-evidence responses.csv
 ep surveys import-qsf study.qsf -o confirmed.ep --scale-totals confirmed.json
 ```
 
-Use the second command only after the author confirms that each row
-moves independently with no required sum. Copy just the confirmed entries
-from `data.scale_totals`, keyed by question ID, retaining the survey ID,
-digest, row IDs and source total. Set `independent` to `true`. In Python
-use `import_qsf(source, scale_total_evidence=path)` for the review and
-`import_qsf(source, scale_totals=confirmed)` to apply the decision.
-If a total should be enforced, restore that rule at the source. Recheck
+Copy only author-confirmed entries from `data.scale_totals`, keyed by
+question ID. Preserve the survey ID, digest, row IDs and source total.
+
+- For separate controls with no required sum, set `independent` to `true`.
+- For one required sum, set `independent` to `false` and add an integer
+  `total` selected from the original list. This produces a `QuestionBudget`
+  with whole-unit sliders in Coopr. Review `ConfirmedScaleTotal` because
+  the sliders run from zero to the selected total and replace bar styling
+  and scale captions. The original maximum must cover the total. With
+  active custom starting positions it must equal the total.
+
+In Python, for a confirmed sum of 100 on QID17, use the original source
+for both calls. Replace QID17 with the corresponding ID in your export.
+
+```python
+from edsl.interop.qsf import import_qsf
+
+draft = import_qsf(source)
+decision = dict(draft.scale_totals["QID17"], independent=False, total=100)
+report = import_qsf(source, scale_totals={"QID17": decision})
+```
+
+A CSV supplied alongside a fixed decision must agree on every complete
+row for that question. Resolve version conflicts before launch. Check
 all rows on the same page and the shuffle that contains them.
 
 For a budget with a write-in, follow `data.budget_row_guide` and match

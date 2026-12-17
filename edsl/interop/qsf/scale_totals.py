@@ -45,8 +45,34 @@ def _candidate(raw, bank):
         return revised
 
 
+def _budget(qid, candidate, total):
+    """Represent the confirmed feasible allocations using native whole-unit sliders."""
+    from .questions import budget_slider_positions
+
+    config = candidate["Configuration"].copy()
+    maximum = config.get("CSSliderMax")
+    if (type(maximum) not in (int, float) or not total <= maximum <= 2**53 - 1
+            or type(config.get("CSSliderMin")) not in (int, float)
+            or config.get("SnapToGrid") or config.get("ShowValue", True) is not True
+            or (config.get("CustomStart") and maximum != total)):
+        raise ValueError(f"{qid} scale_totals cannot preserve the range, step or starts")
+    # Nonnegative allocations cannot exceed the whole budget. Disabled
+    # positions from a previous edit are not defaults.
+    config.update(CSSliderMax=total, ShowValue=True, CustomStart=config.get("CustomStart", False))
+    if not config["CustomStart"]:
+        config.pop("SliderStartPositions", None)
+    for key in ("SnapToGrid", "CenterLabels"):
+        config.pop(key, None)
+    settings = dict(candidate["Validation"]["Settings"], Type="ChoicesTotal", ChoiceTotal=str(total))
+    revised = dict(candidate, Selector="HSLIDER", Configuration=config, Validation={"Settings": settings})
+    revised.pop("Labels", None)
+    if budget_slider_positions(revised, total) is None:
+        raise ValueError(f"{qid} scale_totals needs whole-unit budget sliders with a zero minimum")
+    return revised
+
+
 def bind_scale_totals(data, supplied, evidence):
-    """Only an explicit decision may remove an ambiguous sum constraint."""
+    """Only an explicit decision may resolve an ambiguous sum constraint."""
     if supplied is not None and (not isinstance(supplied, dict) or not supplied):
         raise ValueError("scale_totals must map question IDs to confirmed records")
     elements = data["SurveyElements"]
@@ -80,10 +106,24 @@ def bind_scale_totals(data, supplied, evidence):
     if not supplied:
         return data, manifest, stats
     for qid, entry in supplied.items():
-        if (qid not in manifest or not isinstance(entry, dict) or entry.get("independent") is not True
-                or dict(entry, independent=None) != manifest[qid]):
-            raise ValueError(f"{qid} needs the original scale_totals record with independent set to true")
-        manifest[qid]["independent"] = True
+        original = manifest.get(qid)
+        error = f"{qid} needs the original scale_totals record and a confirmed decision"
+        if not original or not isinstance(entry, dict):
+            raise ValueError(error)
+        if entry.get("independent") is True and dict(entry, independent=None) == original:
+            manifest[qid] = entry.copy()
+            continue
+        total = entry.get("total")
+        choices = re.split(r", +", original["source_total"])
+        if (type(total) is not int or str(total) not in choices
+                or len(set(choices)) != len(choices) or any(v.startswith("0") for v in choices)
+                or entry.get("independent") is not False
+                or entry != dict(original, independent=False, total=total)):
+            raise ValueError(error)
+        if qid in stats and stats[qid]["matching"][str(total)] != stats[qid]["complete"]:
+            raise ValueError(f"{qid} scale_totals conflicts with complete rows in scale_total_evidence")
+        candidates[qid] = _budget(qid, candidates[qid], total)
+        manifest[qid] = entry.copy()
     updated = deepcopy(data)
     for element in updated["SurveyElements"]:
         if element["Element"] == "SQ" and element.get("PrimaryAttribute") in supplied:

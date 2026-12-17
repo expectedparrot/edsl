@@ -548,6 +548,13 @@ confirmed entries to `--choice-layouts`. Test that rows or choices move
 as intended, scale points and fixed controls stay in order, and reloading
 the attempt restores the same draw.
 
+When a bar lists multiple totals, `--scale-total-evidence responses.csv`
+reports counts without selecting a rule. Copy confirmed entries from
+`data.scale_totals` to `confirmed.json`. Set `independent` to `true` for
+separate controls or `false` with one listed integer `total` for budget
+sliders. Run `ep surveys import-qsf study.qsf --scale-totals confirmed.json -o study.ep`.
+Check the range and captions on the resulting page.
+
 For fixed-total budgets, inspect `data.budget_limits` after import. Use
 `ep surveys create --question-type budget` with `--budget-sum 100`,
 `--min-value 1` and `--max-value 80` for an inclusive per-option range.

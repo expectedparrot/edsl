@@ -125,7 +125,7 @@ def _scenario_attachment(package):
 )
 @click.option(
     "--scale-totals", type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    help="JSON from data.scale_totals with independent set to true for author-confirmed independent controls.",
+    help="JSON from data.scale_totals confirming independent controls or one listed whole total.",
 )
 @click.option(
     "--slider-sources", type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -230,8 +230,9 @@ def import_qsf_command(
     these with --choice-layouts before launch.
     Omit unresolved questions from the --choice-layouts file.
     For ambiguous bar or slider totals, check data.scale_total_evidence.
-    Observed sums cannot establish the intended validation. Only supply
-    data.scale_totals records with independent set to true if confirmed.
+    Observed sums cannot establish the intended validation. In confirmed
+    data.scale_totals records set independent to true for separate inputs
+    or false with a listed integer total for a budget.
     For data.slider_sources, confirm the missing ID against the branch and
     every referenced prompt before filling in replacement_qid.
     Inspect data.paired_branch_operands before fielding copied routes.

@@ -1474,11 +1474,24 @@ def import_qsf(
                 list(r.get("independent_scales", {})) != entry["row_ids"] for r in visits
             ):
                 raise ValueError(f"{qid} could not preserve all independent scales")
+        elif entry["independent"] is False:
+            visits = [r for r in result.questions if r["qid"] == qid]
+            if compiler.scripted or not visits or any(
+                len(r["edsl_names"]) != 1 or list(r.get("budget_sliders", {})) != entry["row_ids"]
+                or result.survey[r["edsl_names"][0]].budget_sum != entry["total"]
+                for r in visits
+            ):
+                raise ValueError(f"{qid} could not preserve all confirmed budget sliders")
+            result.diagnostics.append(QSFDiagnostic(
+                qid, "ConfirmedScaleTotal",
+                f"Using budget sliders from zero to {entry['total']}. "
+                "Check the appearance and any original scale captions before launch.",
+            ))
         elif any(r["qid"] == qid for r in result.questions):
             result.diagnostics.append(QSFDiagnostic(
                 qid, "AmbiguousScaleTotal",
                 f"Multiple totals in {entry['source_total']!r}. Check scale_totals with the author. "
-                "Only confirm independent controls if no total should be enforced.",
+                "Confirm independent controls or one listed whole total.",
             ))
     result.video_bindings = compiler.video_bindings
     applied_video_keys = {v["key"] for v in result.video_bindings.values() if v["applied"]}
