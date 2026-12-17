@@ -1580,3 +1580,24 @@ def test_v1_archive_keeps_verification_separate():
     bank = report.archived_questions
     assert bank.survey["feedback"].question_text == "Before continuing, complete the verification."
     assert bank.humanize_schema["questions"]["feedback"] == {"human_verification": "turnstile"}
+
+
+def test_graphic_caption_languages_in_cli_and_report(source, tmp_path):
+    from PIL import Image
+
+    data = json.loads(source.read_text())
+    data["SurveyEntry"]["SurveyLanguage"] = "EN"
+    data["SurveyElements"][0]["Payload"].update(
+        QuestionType="DB", Selector="GRB", SubSelector="WTXB", Graphics="IM_map",
+        QuestionText="Map", Language={"FR": {"QuestionText": "Carte"}},
+    )
+    source.write_text(json.dumps(data))
+    image = tmp_path / "map.png"
+    Image.new("RGB", (4, 3), "green").save(image)
+    result, receipt = invoke(source, tmp_path / "draft.json", "--graphic", "IM_map", str(image))
+    assert result.exit_code == 0, result.output
+    assert receipt["data"]["graphic_caption_languages"] == [
+        dict(qid="QID2", question="feedback", primary="EN", languages=["EN", "FR"], field="qsf_graphic_IM_map")
+    ]
+    report = json.loads((tmp_path / "draft.json.qsf-report.json").read_text())
+    assert report["questions"][-1]["graphic_caption_languages"]["texts"] == {"EN": "Map", "FR": "Carte"}

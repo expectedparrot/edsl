@@ -621,8 +621,34 @@ def _question_schema(
     return schema
 
 
+class _GraphicCaptions:
+    def with_graphic_caption_language(self, language):
+        """Switch translated graphic captions in a copy. Other survey wording stays unchanged."""
+        from .display_graphics import translated_caption
+
+        rows = [r for r in self.questions if r.get("graphic_caption_languages")]
+        if not rows or not all(language in r["graphic_caption_languages"]["texts"] for r in rows):
+            raise ValueError("Expected a language available on every translated graphic caption")
+        survey = type(self.survey).from_dict(self.survey.to_dict())
+        prompts, css = self.message_prompts.copy(), self.message_css.copy()
+        questions = []
+        for row in self.questions:
+            info = row.get("graphic_caption_languages")
+            if info:
+                name, = row["edsl_names"]
+                item = survey[name]
+                caption, prompts[name], css[name] = translated_caption(info["texts"][language], name)
+                reference = item.question_text.rsplit("\n\n", 1)[-1]
+                if not reference.endswith("({{ scenario." + info["field"] + " }})"):
+                    raise ValueError("Translated caption lost its library image")
+                item.question_text = caption + "\n\n" + reference
+                row = dict(row, graphic_caption_languages=dict(info, selected=language))
+            questions.append(row)
+        return replace(self, survey=survey, questions=questions, message_prompts=prompts, message_css=css)
+
+
 @dataclass
-class QSFArchivedQuestions:
+class QSFArchivedQuestions(_GraphicCaptions):
     """Native definitions outside the live flow, with their source locations."""
 
     survey: Survey
@@ -695,7 +721,7 @@ class QSFArchivedQuestions:
 
 
 @dataclass
-class QSFImportResult:
+class QSFImportResult(_GraphicCaptions):
     """The draft survey, normalized source, source-to-question map, and known losses."""
 
     source: StandardSurvey
@@ -12836,6 +12862,19 @@ class _Compiler:
     def item_mapping(self, question, items, *, archived=False):
         raw = self.raw.get(question.id, {})
         mapping = {}
+        if (items and raw.get("QuestionType") == "DB" and raw.get("Selector") == "GRB"
+                and raw.get("Language") and raw.get("Graphics") and items[0].question_name in self.graphic_captions):
+            variants = raw["Language"]
+            if not archived or any(v != {"QuestionText": raw["QuestionText"]} for v in variants.values()):
+                key = raw["Graphics"], str(raw.get("GraphicVersion", ""))
+                mapping["graphic_caption_languages"] = {
+                    "primary": self.source.language, "selected": self.source.language,
+                    "field": self.graphic_fields[key][0],
+                    "texts": {self.source.language: raw["QuestionText"],
+                              **{code: v["QuestionText"] for code, v in variants.items()}},
+                }
+                self.report(question.id, "Language", "The graphic uses its primary caption. "
+                            "Call with_graphic_caption_language to select an alternative.", category="question_content")
         if items and raw.get("QuestionType") == "Captcha" and raw.get("Selector") == "V1":
             mapping["verification_prompt"] = {
                 "selector": "V1", "original": raw["QuestionText"], "replacement": items[0].question_text,
@@ -13852,7 +13891,7 @@ class _Compiler:
                     raw, name, self.graphics, self.graphic_fields, self.scenario_field_names,
                     self.message_css, archived=archived, prompts=self.message_prompts,
                     graphic_captions=self.graphic_captions,
-                    numbers=caption_numbers if not archived else None,
+                    numbers=caption_numbers if not archived else None, primary_language=self.source.language,
                 )]
                 self.names.update(field for field, _ in self.graphic_fields.values())
             elif raw.get("QuestionType") == "HL":

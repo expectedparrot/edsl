@@ -110,6 +110,23 @@ class _PromptParser(HTMLParser):
     handle_pi = unknown_decl = handle_decl
 
 
+class _TranslatedCaptionParser(_PromptParser):
+    """Static translated captions. A closing block also ends its inline styles."""
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "h2" and not attrs and not self.parents:
+            super().handle_starttag("div", [("style", "font-size: 1.5em; font-weight: bold")])
+            self.parents[-1] = ("h2", self.parents[-1][1])
+        else:
+            super().handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if tag in ("div", "h2"):
+            while self.parents and self.parents[-1][0] in ("span", "strong", "em", "b", "i"):
+                self.parents.pop()
+        super().handle_endtag(tag)
+
+
 class _PassageSpans(_PromptParser):
     """Accept only inline spans and known passive clipboard defaults."""
 
@@ -348,10 +365,12 @@ class _PassageParser(_CardPromptParser):
         super().handle_endtag(tag)
 
 
-def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=None, styles=None, image=None, graphic=False, passage=False):
+def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=None, styles=None, image=None, graphic=False, passage=False, translated_caption=False):
     if any(mark in text for mark in ("${", "{{", "{%", "{#")):
         raise ValueError("Dynamic prompt content requires review")
-    if passage:
+    if translated_caption:
+        parser = _TranslatedCaptionParser()
+    elif passage:
         parser = _PassageParser(image)
     elif graphic:
         parser = _GraphicPromptParser(image)
@@ -367,7 +386,7 @@ def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=
         parser.styles = styles
     parser.feed(text)
     parser.close()
-    if (image is not None or graphic or passage) and parser.parents:
+    if (image is not None or graphic or passage or translated_caption) and parser.parents:
         raise ValueError("Unclosed card content")
     root = f'.edsl-survey-item[data-question-name="{name}"] {container}'
     rules = [root + " { white-space: normal; }"]

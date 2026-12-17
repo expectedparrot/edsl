@@ -277,6 +277,8 @@ def import_qsf_command(
     data.archived_profile_checkboxes list rows, columns and file fields.
     For grids built from submitted fields, data.matrix_column_keys lists the possible keys.
     Check data.exclusive_matrix_options for columns that must be selected alone in a row.
+    Check data.graphic_caption_languages for caption alternatives. Use
+    with_graphic_caption_language(code) to switch only the graphic captions.
     Check data.selected_checkbox_rows for matrix rows supplied by a
     checkbox or a one-column checkbox matrix. Match each row key to its
     source choice and check answer_id for the matrix column.
@@ -1673,6 +1675,15 @@ def import_qsf_command(
         "start_date": report.start_date,
         "country_branch_fields": report.country_branch_fields,
     }
+    for bank, key in ((report, "graphic_caption_languages"), (report.archived_questions, "archived_graphic_caption_languages")):
+        if bank:
+            captions = [
+                dict(qid=row["qid"], question=row["edsl_names"][0], primary=info["primary"],
+                     languages=sorted(info["texts"]), field=info["field"])
+                for row in bank.questions if (info := row.get("graphic_caption_languages"))
+            ]
+            if captions:
+                summary[key] = captions
     if report.archived_questions is not None:
         archive = report.archived_questions
         if archive.interaction_templates:

@@ -473,3 +473,62 @@ def test_prose_in_archived_link_stays_in_report_only(rasters):
         data["SurveyElements"][-1]["Payload"]["QuestionText"] = text.replace(href, replacement)
         bank = import_qsf(data, graphics=rasters, include_archived_questions=True).archived_questions
         assert not bank.questions[0]["edsl_names"]
+
+
+@pytest.mark.parametrize("archived", [False, True])
+def test_switch_translated_caption_without_changing_image_or_source(rasters, archived):
+    from edsl import Survey
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+
+    data = archived_caption(Graphics="IM_abc", GraphicVersion=2) if archived else graphic_source()
+    data["SurveyEntry"]["SurveyLanguage"] = "EN"
+    q = data["SurveyElements"][-1 if archived else 0]["Payload"]
+    q.update(QuestionText="<h2><strong>Map</strong></h2>", Language={
+        "FR": {"QuestionText": "<h2><strong>Carte</strong></h2>"},
+        "ZH-T": {"QuestionText": '<div><strong><span style="font-size:22px;">地圖<br>說明</div>'},
+    })
+    original = json.dumps(data)
+    report = import_qsf(data, graphics=rasters, include_archived_questions=True)
+    bank = report.archived_questions if archived else report
+    name = q["DataExportTag"]
+    field = "qsf_graphic_IM_abc_2"
+    row, = [r for r in bank.questions if r["qid"] == q["QuestionID"]]
+    assert row["graphic_caption_languages"]["selected"] == "EN"
+    assert row["graphic_caption_languages"]["field"] == field
+    assert "font-size: 1.5em" in bank.message_css[name]
+    localized = bank.with_graphic_caption_language("ZH-T")
+    assert "font-size: 22px" in localized.message_css[name]
+    assert localized.survey[name].question_text.startswith("地圖\n說明\n\n![")
+    for lang, word in [("FR", "Carte"), ("EN", "Map")]:
+        selected = localized.with_graphic_caption_language(lang)
+        restored = Survey.from_dict(selected.survey.to_dict())
+        assert restored[name].question_text.startswith(word + "\n\n![")
+        assert restored[name].question_text.endswith("({{ scenario." + field + " }})")
+        assert selected.scenario_list[0][field].base64_string == rasters[("IM_abc", "2")].base64_string
+        validate_humanize_schema(restored, selected.humanize_schema)
+        assert selected.humanize_schema["questions"][name]["show_prompt_image"]
+    assert bank.survey[name].question_text.startswith("Map\n\n![")
+    assert json.dumps(data) == original
+    with pytest.raises(ValueError, match="language"):
+        bank.with_graphic_caption_language("ES")
+
+
+@pytest.mark.parametrize("lang, variant", [
+    ("en", {"QuestionText": "Different"}),
+    ("FR", {"QuestionText": "{{ missing }}"}),
+    ("FR", {"QuestionText": "{<span>{ missing }</span>}"}),
+    ("FR", {"QuestionText": "&#36;{q://QID2/Text}"}),
+    ("FR", {"QuestionText": "<script>bad()</script>"}),
+    ("FR", {"QuestionText": "<h2 onclick='bad()'>Carte</h2>"}),
+    ("FR", {"QuestionText": "<img src='other.png'>Carte"}),
+    ("FR", {"QuestionText": "Carte", "Graphics": "IM_xyz"}),
+    ("FR", {"QuestionText": "<div><strong>Carte</p>"}),
+    ("FR", {"QuestionText": ""}),
+])
+def test_invalid_language_copy_keeps_graphic_in_review(rasters, lang, variant):
+    data = graphic_source()
+    data["SurveyEntry"]["SurveyLanguage"] = "EN"
+    data["SurveyElements"][0]["Payload"]["Language"] = {lang: variant}
+    report = import_qsf(data, graphics=rasters)
+    assert not report.questions[-1]["edsl_names"]
+    assert report.scenario_list is None

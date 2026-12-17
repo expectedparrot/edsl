@@ -1619,6 +1619,31 @@ Check `GraphicSource` diagnostics before reusing the message. If an
 older copy of the passage differs, the archive uses `QuestionText` for
 the prompt and retains the alternate text in the source metadata.
 
+A library image can have a different caption in each language. On
+`DB/GRB` displays with a visible text box, the importer uses the QSF's
+primary language. Check `data.graphic_caption_languages` in the CLI
+receipt for the codes, question names and scenario fields. The JSON
+report retains each original caption under
+`questions[].graphic_caption_languages.texts`.
+
+To prepare the French captions for review, use the code shown in the
+receipt and keep the same image attachment.
+
+```python
+french = report.with_graphic_caption_language("FR")
+survey = french.survey
+schema = french.humanize_schema
+images = french.scenario_list
+```
+
+This returns a copy and changes only the translated graphic captions.
+Other survey text stays in its original language. The code must exist
+on every translated graphic in the selected survey. For deleted items,
+call the same method on `report.archived_questions` and check
+`data.archived_graphic_caption_languages`. Review heading sizes, line
+breaks and right-to-left text before fielding. An alternate image, a
+dynamic expression or active HTML in a translation needs review.
+
 For unused or deleted graphics, inspect `archived_questions.questions[].graphic_source`
 before restoring a message. The archive keeps the original caption settings
 and any secondary file ID. A secondary file ID is a reference only. Confirm

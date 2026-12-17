@@ -341,8 +341,40 @@ def archived_graphic_link(raw):
     return None
 
 
+def translated_caption(text, name):
+    """Compile static caption text separately from the shared library graphic."""
+    caption = display(text) if isinstance(text, str) else ""
+    if not caption or any(
+        marker in content for content in (caption, unescape(text)) for marker in ("${", "{{", "{%", "{#")
+    ):
+        raise ValueError("Expected a static translated graphic caption")
+    nodes, rules = styled_prompt(text, name, translated_caption=True)
+    return caption, nodes, rules
+
+
+def _translated_graphic(raw, name, language):
+    variants = raw["Language"]
+    if (
+        not isinstance(language, str) or not language or not isinstance(variants, dict)
+        or raw.get("SubSelector") != "WTXB"
+        or any(raw.get(k) for k in ("Files", "DisplayLogic", "InPageDisplayLogic", "ChoiceOrder"))
+        or (raw.get("Configuration") or {}).get("IncludeDescription") == "OFF"
+    ):
+        raise ValueError("Ambiguous translated caption settings")
+    seen = {language.casefold()}
+    for code, variant in variants.items():
+        if (
+            not isinstance(code, str) or not re.fullmatch(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*", code)
+            or code.casefold() in seen or not isinstance(variant, dict) or set(variant) != {"QuestionText"}
+        ):
+            raise ValueError("Expected one alternate caption per language")
+        seen.add(code.casefold())
+        translated_caption(variant["QuestionText"], name)
+    return translated_caption(raw.get("QuestionText"), name)
+
+
 def graphic_message(
-    raw, name, graphics, fields, used, css, *, archived=False, prompts=None, graphic_captions=None, numbers=None,
+    raw, name, graphics, fields, used, css, *, archived=False, prompts=None, graphic_captions=None, numbers=None, primary_language=None,
 ):
     """Build the display-only message and bind its raster under a reusable field."""
     config = raw.get("Configuration") or {}
@@ -378,7 +410,9 @@ def graphic_message(
             or type(config["NumColumns"]) is not int or config["NumColumns"] < 1
         ))
         or config.get("IncludeDescription") not in (None, "ON", "OFF")
-        or (languages and not identical)
+        or (languages and not identical and (
+            not graphic or raw.get("Choices") or numbers or prompts is None or graphic_captions is None
+        ))
         or raw.get("QuestionJS")
         or (raw.get("Files") and not retained_file and not (
             template and isinstance(raw["Files"], str)
@@ -387,6 +421,8 @@ def graphic_message(
         or any(visibility.values())
     ):
         raise ValueError("Graphic layout, file or visibility settings require review")
+    if languages and not identical and (selector != "WTXB" or not display(text)):
+        raise ValueError("Translations require a visible graphic caption")
     # A discarded graphic-only template can store its only picture in
     # the editor fragment. Never expose that disabled box on a live page.
     if (
@@ -468,7 +504,9 @@ def graphic_message(
     if selector == "WTXB" and display(text):
         if config.get("IncludeDescription") == "OFF" and not (template or retained_file):
             raise ValueError("Graphic with text has an ambiguous description setting")
-        if archived and (broken := archived_graphic_link(raw)):
+        if languages and not identical:
+            caption, nodes, rules = _translated_graphic(raw, name, primary_language)
+        elif archived and (broken := archived_graphic_link(raw)):
             caption = broken["label"]
         elif numbers:
             caption = _numeric_caption(text, numbers)
