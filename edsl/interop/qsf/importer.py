@@ -785,6 +785,7 @@ class QSFImportResult(_GraphicCaptions):
     location_maps: list[dict] = field(default_factory=list)
     country_name_checks: list[dict] = field(default_factory=list)
     country_branch_fields: dict[str, str] = field(default_factory=dict)
+    entry_selection_fields: list[str] = field(default_factory=list)
     response_quality_fields: list[str] = field(default_factory=list)
     elapsed_seconds_field: str | None = None
     start_date: dict | None = None
@@ -925,6 +926,8 @@ class QSFImportResult(_GraphicCaptions):
             schema.setdefault("survey", {})["elapsed_seconds_field"] = self.elapsed_seconds_field
         if self.device_types_field:
             schema.setdefault("survey", {})["device_types_field"] = self.device_types_field
+        if self.entry_selection_fields:
+            schema.setdefault("survey", {})["entry_selection_fields"] = self.entry_selection_fields
         if self.response_quality_fields:
             schema.setdefault("survey", {})["response_quality_fields"] = self.response_quality_fields
         if self.country_code_field:
@@ -1389,6 +1392,8 @@ class _Compiler:
         self.country_aliases = {}
         self.location_columns = {}
         self.country_branch_fields = {}
+        self.entry_selection_tests = {}
+        self.entry_selection_fields = []
         self.quality_bindings = {}
         self.elapsed_seconds_field = None
         self.start_date = None
@@ -1943,6 +1948,9 @@ class _Compiler:
         if root.type == "root":
             if isinstance(self.quotas, EntryQuotaPlan):
                 self.quotas.begin(self)
+            from .entry_selections import bind_selections
+
+            self.entry_selection_tests, self.entry_selection_fields = bind_selections(self, root)
             self.visit_root(root)
             if self.quotas and self.quotas.final is None:
                 self.quotas.finish(self)
@@ -2246,6 +2254,7 @@ class _Compiler:
             location_maps=self.location_maps,
             country_name_checks=self.country_name_checks,
             country_branch_fields=self.country_branch_fields,
+            entry_selection_fields=self.entry_selection_fields,
             response_quality_fields=list(self.quality_bindings),
             elapsed_seconds_field=self.elapsed_seconds_field,
             completion_code_providers=self.completion_code_providers,
@@ -5588,7 +5597,9 @@ class _Compiler:
         ):
             self.assignments.append(dict(kind="empty_branch", flow_id=node.id))
             return
-        if (self.country_exits and node.id in self.country_exits
+        if self.entry_selection_tests and node.id in self.entry_selection_tests and not guard and not uncertain:
+            expr = self.entry_selection_tests[node.id]
+        elif (self.country_exits and node.id in self.country_exits
                 and not guard and not uncertain and not position_test):
             exit_input = self.country_exits.pop(node.id)
             if code := exit_input["replacement_code"]:

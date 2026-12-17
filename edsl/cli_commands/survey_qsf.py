@@ -394,6 +394,8 @@ def import_qsf_command(
     For follow-ups on a matrix, check data.carried_matrix_rows for the
     source, scale ID and row keys, rank columns or slider names.
     Check data.piped_rankings for rankings built from earlier preferences.
+    Review data.entry_selection_fields against panel screening records.
+    Each requires a verified Boolean before the respondent can start.
     Check data.response_quality_fields for provider inputs and
     data.response_quality_options for signals inferred from survey settings.
     For shuffled field assignments, check data.field_shuffles for the order
@@ -862,6 +864,7 @@ def import_qsf_command(
         "appended_choices": [
             a for a in report.assignments if a.get("kind") == "appended_choices"
         ],
+        "entry_selection_fields": report.entry_selection_fields,
         "response_quality_fields": report.response_quality_fields,
         "response_quality_options": {
             key: option for a in report.assignments
@@ -1887,6 +1890,7 @@ def import_qsf_command(
         "inactive_choices": report.inactive_choices,
         "inactive_regions": report.inactive_regions,
         "slider_alternatives": report.slider_alternatives,
+        "entry_selection_fields": report.entry_selection_fields,
         "response_quality_fields": report.response_quality_fields,
         "response_quality_options": summary["response_quality_options"],
         "profile_checkboxes": summary["profile_checkboxes"],

@@ -1656,6 +1656,49 @@ listed in `data.piped_rankings`, call `report.rankings[name].bind(answers)`
 before exporting so each answer goes to its original choice column.
 Verify that a designated excluded winner stays out of the final ranking.
 
+For a panel screener, check `data.entry_selection_fields` in the
+`ep surveys import-qsf` report. The importer recognizes leading
+CloudResearch qualification exits with matching completion routing and
+an `aid` recipient field. All selection references must agree and must
+refer to questions absent from the QSF. A question in the trash or a
+missing library block prevents this inference for that question.
+
+Compare each `entry_selection_input` assignment with the original panel
+record. For example, `entry_QID70_3` is true if choice 3 on QID70 was
+selected. An explicit false value satisfies a NotSelected test. Each
+selection needs an independent Boolean. Confirm that the panel collected
+these answers before invitation and that the question and choice IDs
+match. The importer cannot recover the original screener wording.
+
+For local runs attach the verified fields to each scenario. Missing or
+invalid inputs produce a value of -1 and stop the interview before a
+qualification exit. Coopr uses `survey.entry_selection_fields` and requires
+a trusted server provider before opening a new attempt. It restores the
+same answers on resume. Never sample other people's screening answers or
+accept eligibility flags from a link.
+
+To build this design directly, compute a selection from a scenario,
+stop on an invalid input, then use the flag for routing. This example
+admits respondents who selected a qualifying duty. Review which cases
+ended because the input was missing before analyzing admissions.
+
+```python
+from edsl import QuestionCompute, QuestionFreeText, Scenario, ScenarioList, Survey
+
+duty = QuestionCompute(
+    question_name="duty",
+    question_text=(
+        "{% set v = (scenario | default({}))['entry_advises'] %}"
+        "{{ 1 if v is true else (0 if v is false else -1) }}"
+    ),
+)
+intro = QuestionFreeText(question_name="intro", question_text="What advice do you give?")
+study = Survey([duty, intro])
+study.add_stop_rule("duty", "{{ duty.answer }} != 1")
+settings = {"survey": {"entry_selection_fields": ["entry_advises"]}}
+trial = study.by(ScenarioList([Scenario({"entry_advises": flag}) for flag in (True, False)]))
+```
+
 Inspect `data.response_quality_fields` before deploying. If present, keep
 the `ResponseQuality` finding open until the host can supply these exact
 inputs. Use real booleans for repeat and duplicate flags and numbers for

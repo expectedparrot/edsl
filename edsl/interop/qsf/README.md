@@ -3904,6 +3904,29 @@ the ordered answer, while the source can require typing numbers. Ambiguous
 sources, mixed eligibility rules outside these patterns and duplicate
 simultaneously visible labels still require review.
 
+### Check answers collected by a panel
+
+For a panel screener, check `data.entry_selection_fields` in the
+`ep surveys import-qsf` report. The importer recognizes leading
+CloudResearch qualification exits with matching completion routing and
+an `aid` recipient field. All selection references must agree and must
+refer to questions absent from the QSF. A question in the trash or a
+missing library block prevents this inference for that question.
+
+Compare each `entry_selection_input` assignment with the original panel
+record. For example, `entry_QID70_3` is true if choice 3 on QID70 was
+selected. An explicit false value satisfies a NotSelected test. Each
+selection needs an independent Boolean. Confirm that the panel collected
+these answers before invitation and that the question and choice IDs
+match. The importer cannot recover the original screener wording.
+
+For local runs attach the verified fields to each scenario. Missing or
+invalid inputs produce a value of -1 and stop the interview before a
+qualification exit. Coopr uses `survey.entry_selection_fields` and requires
+a trusted server provider before opening a new attempt. It restores the
+same answers on resume. Never sample other people's screening answers or
+accept eligibility flags from a link.
+
 ### Response-quality branches
 
 Some Qualtrics surveys screen respondents using signals produced by the

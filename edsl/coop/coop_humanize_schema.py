@@ -575,6 +575,9 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     entry_quota: Optional[EntryQuota] = None
     device_types_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     response_quality_fields: list[ResponseQualityField] = Field(default_factory=list)
+    entry_selection_fields: list[
+        Annotated[str, Field(pattern=r"^entry_[A-Za-z][A-Za-z0-9_]{0,95}$")]
+    ] = Field(default_factory=list)
     start_date: Optional[StartDate] = None
     country_code_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     location_maps: list[LocationMap] = Field(default_factory=list)
@@ -597,6 +600,10 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
             if self.start_date.field in reserved:
                 raise ValueError("Start date needs its own scenario field")
             reserved.add(self.start_date.field)
+        for key in self.entry_selection_fields:
+            if key in reserved:
+                raise ValueError("Each entry selection needs its own scenario field")
+            reserved.add(key)
         for key in self.response_quality_fields:
             if key in reserved:
                 raise ValueError("Each response-quality input needs its own scenario field")
