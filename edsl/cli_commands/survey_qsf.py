@@ -168,6 +168,7 @@ def import_qsf_command(
     For budgets with keyed labels, follow data.budget_label_guide and check data.choice_keys.
     For budget write-ins, map data.budget_row_inputs to the saved free-text answers.
     Check data.rank_grids for one-based radio ranks and optional unanswered rows.
+    Check data.hot_spot_labels for trailing labels with no selectable polygon.
     Inspect data.best_worst for MaxDiff row keys, column labels and export tags.
     For repeated budgets, trace each field version in data.budget_calculations.
     Review blank_thresholds before launch. Those comparisons evaluate to false.
@@ -1266,6 +1267,9 @@ def import_qsf_command(
     if budgets:
         summary["budget_guide"] = "ep skills show edsl-surveys --reference references/matrix-budgets.md"
         summary["budget_cells"] = budgets
+    unused = [a for a in report.assignments if a.get("kind") == "hot_spot_labels"]
+    if unused:
+        summary["hot_spot_labels"] = unused
     endpoints = [a for a in report.assignments if a.get("kind") == "best_worst"]
     if endpoints:
         summary["best_worst"] = endpoints

@@ -2056,6 +2056,15 @@ and category to its original ID and verify the minimum and maximum.
 Run `ep skills show edsl-surveys --reference references/text-highlights.md`
 for an example that marks only the second occurrence of a word.
 
+For an On/Off Hot Spot, give each checkbox option one polygon and keep
+the image dimensions in source pixels. Click each region and check the
+source choice ID. If `data.hot_spot_labels` lists labels without regions,
+compare `region_ids` and `labels_without_regions` with the original image.
+The importer can retain the clickable prefix on an unreferenced question
+without defaults or validation. Confirm that every intended target has
+a polygon. For a picture question with illustrated answers, also check
+the prompt picture in `prompt_content` and every option in `option_content`.
+
 For QSF imports, inspect `data.region_ratings` and
 `data.archived_region_ratings`. Each entry maps source region and
 answer IDs to the row and option names. Keep the supplied graphic and

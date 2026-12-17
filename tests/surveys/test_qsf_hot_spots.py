@@ -246,3 +246,62 @@ def test_cli_includes_live_and_archived_rating_maps(source, tmp_path):
     archive = receipt["data"]["archived_region_ratings"]["copy_map"]
     assert archive == {**live, "qid": "QID3"}
     assert live["regions"] == {"7": "East", "3": "West"}
+
+
+def add_unused_labels(raw):
+    raw["Regions"].reverse()
+    raw["ChoiceOrder"] += ["8", "9"]
+    raw["Choices"].update({"8": {"Display": "Old"}, "9": {"Display": "Unused"}})
+    raw["Validation"] = {"Settings": {"Type": "None"}}
+
+
+def test_cli_records_unused_labels_and_preserves_polygon_ids(source, tmp_path):
+    from tests.test_cli_qsf import invoke
+
+    data, raw, files = source
+    add_unused_labels(raw)
+    before = json.dumps(data)
+    report = import_qsf(data, graphics=files)
+    assert json.dumps(data) == before
+    assert report.checkboxes["feedback"].choices == {"7": "East", "3": "West"}
+    assert report.checkboxes["feedback"].encode(["West"])["selected"] == ["3"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert survey["feedback"].question_options == ["East", "West"]
+    assert survey["feedback"].max_selections == 2
+    validate_humanize_schema(survey, report.humanize_schema)
+    assert any(d.feature == "HotSpotLabels" for d in report.diagnostics)
+    path = tmp_path / "map.qsf"
+    path.write_text(before)
+    result, receipt = invoke(path, tmp_path / "map.ep", "--graphic", "IM_map@2", str(tmp_path / "map.png"))
+    assert result.exit_code == 0, result.output
+    assert receipt["data"]["hot_spot_labels"] == [dict(
+        kind="hot_spot_labels", source_id="QID2", target="feedback", region_ids=["7", "3"],
+        labels_without_regions={"8": "Old", "9": "Unused"},
+    )]
+
+
+@pytest.mark.parametrize("fault", ["gap", "duplicate", "default", "pipe", "score", "recode", "range", "empty", "description"])
+def test_unresolved_hot_spot_regions_stay_under_review(source, fault):
+    data, raw, files = source
+    add_unused_labels(raw)
+    if fault == "gap":
+        raw["ChoiceOrder"] = [7, 8, 3, 9]
+    elif fault == "duplicate":
+        raw["Regions"][1] = raw["Regions"][0]
+    elif fault == "default":
+        raw["DefaultChoices"] = {"9": {"Value": 2}}
+    elif fault == "pipe":
+        data["SurveyElements"][1]["Payload"]["QuestionText"] = "${q://QID2/ChoiceGroup/SelectedChoices}"
+    elif fault == "score":
+        data["SurveyElements"].append(dict(Element="SCO", PrimaryAttribute="Scoring", Payload={"QID2": {"8": 2}}))
+    elif fault == "recode":
+        raw["RecodeValues"] = {"8": 10}
+    elif fault == "range":
+        raw["Validation"]["Settings"] = {"Type": "MinChoices", "MinChoices": "2"}
+    elif fault == "empty":
+        raw["Regions"] = []
+    else:
+        raw["Regions"][1]["Description"] = "Elsewhere"
+    report = import_qsf(data, graphics=files)
+    assert "feedback" not in report.survey.question_names
+    assert not any(a.get("kind") == "hot_spot_labels" for a in report.assignments)

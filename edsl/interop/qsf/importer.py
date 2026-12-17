@@ -61,7 +61,7 @@ from .cell_followups import cell_followup, entry_table
 from .displayed_choices import field_sample, option_lookup
 from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
 from .highlights import highlight
-from .hot_spots import hot_spot
+from .hot_spots import hot_spot, trailing_region_labels
 from .loops import LOOP_PROMPTS, compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
 from .logic import (
     absent_selection, boolean_expression, constant_display_condition, contradictory_selection,
@@ -1173,6 +1173,7 @@ class _Compiler:
         self.scenario_field_names = {f.name for f in parsed.embedded_data}
         self.scenario_field_names.update(q.export_tag for q in parsed.questions)
         self.source = parsed
+        self.source_data = source_data
         self.raw = dict(raw_questions)
         # Consult the original bank, including static definitions from an
         # earlier or later shuffled block. An answer is never read here.
@@ -13181,7 +13182,7 @@ class _Compiler:
         if (
             q.type == "single_choice" and raw.get("QuestionType") == "MC"
             and raw.get("Selector") in ("SAVR", "SAHR", "SACOL") and q.choices and not q.scale
-            and not carry and not choice_labels and not option_content and not drawn_prompt
+            and not carry and not choice_labels and not drawn_prompt
             and q.id not in self.loop_positions and q.raw_text == raw.get("QuestionText")
             and self.graphics and has_graphic(self.graphics, q.raw_text)
             and not any(c.get("TextEntry") for c in choice_definitions(raw).values() if isinstance(c, dict))
@@ -13193,7 +13194,7 @@ class _Compiler:
             else:
                 q = replace(q, raw_text=caption.question_text)
                 raw = {**raw, "QuestionText": q.raw_text}
-                content = " ".join([q.raw_text] + [str(c.text) for c in q.choices])
+                content = q.raw_text if option_content else " ".join([q.raw_text] + [str(c.text) for c in q.choices])
         # A single numeric row can carry the full prompt above its control.
         # Preserve the source row label and units separately from the stimulus.
         numeric_prompt = (
@@ -13349,12 +13350,28 @@ class _Compiler:
                 self.matrix_settings[name] = settings
                 items = [item]
             elif raw.get("QuestionType") == "HotSpot":
+                unused = {} if archived or self.scripted or q.id in self.duplicate_qids else trailing_region_labels(
+                    q, raw, self.source_data
+                )
+                if unused:
+                    q = replace(q, choices=q.choices[:-len(unused)])
+                    raw = dict(raw, Choices={c.id: raw["Choices"][c.id] for c in q.choices},
+                               ChoiceOrder=[c.id for c in q.choices])
                 self.scenario_field_names.update(self.names)
                 item, settings = hot_spot(
                     q, raw, name, self.graphics, self.graphic_fields, self.scenario_field_names, self.message_css,
                 )
                 self.names.update(field for field, _ in self.graphic_fields.values())
                 self.hot_spot_settings[name] = settings
+                if unused:
+                    self.assignments.append(dict(
+                        kind="hot_spot_labels", source_id=q.id, target=name,
+                        region_ids=[c.id for c in q.choices], labels_without_regions=unused,
+                    ))
+                    self.report(
+                        q.id, "HotSpotLabels", "Trailing labels have no clickable regions. "
+                        "Check the original image and source IDs before launch.", category="question_content",
+                    )
                 items = [item]
             elif q.type == "matrix_multi" and raw.get("Selector") == "Profile":
                 items = [profile_checkboxes(self, q, raw, name)]

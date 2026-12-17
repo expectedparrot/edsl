@@ -385,6 +385,13 @@ The arm index is zero-based. In both cases `qid` identifies the source
 and `display_qid` identifies the follow-up. Verify the intended source with the author. Exercise
 any other conditions that can still show the follow-up.
 
+### Check clickable image regions
+
+For an On/Off Hot Spot, `ep surveys import-qsf` reports trailing labels
+without a polygon under `data.hot_spot_labels`. Match `region_ids` to the
+image and confirm that none of the entries in `labels_without_regions`
+should be selectable. Test the saved choice IDs after reloading.
+
 ### Check repeated budget calculations
 
 After `ep surveys import-qsf`, follow `data.budget_calculations` in flow

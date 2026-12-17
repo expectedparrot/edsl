@@ -167,6 +167,18 @@ writes `preselected_options` in source choice order. Verify an untouched
 submission and a cleared answer. The response is a checkbox list.
 Cross-question count conditions still require review.
 
+For an unreferenced On/Off item with no defaults or validation, the
+export can list additional labels after the last polygon. The importer
+keeps the clickable choices when their IDs match the beginning of the
+choice order, with at least two matching regions. Inspect
+`data.hot_spot_labels` for the region IDs and every trailing label.
+Compare the image with the polygons before launch. A gap inside the
+order, a default, a score or a downstream reference needs review.
+
+A multiple-choice stem and its answer choices can both contain pictures.
+Supply all of them in `graphics`. Check the stem in `prompt_content`
+and the choices in `option_content` after reloading the survey.
+
 ## Start dates and incoming panel values
 
 Use `--time-zone` to match the source account. [Qualtrics date piping](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/piped-text/piped-text-overview/)

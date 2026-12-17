@@ -279,3 +279,20 @@ def test_cli_shows_picture_price_dependencies(tmp_path):
     assert envelope["data"]["numeric_option_answers"] == {
         "pick": {"choice_3": ["bid"], "choice_7": ["bid"]}
     }
+
+
+def test_picture_stem_survives_alongside_shuffled_picture_options(tmp_path):
+    data, files = pictures(tmp_path)
+    raw = data["SurveyElements"][1]["Payload"]
+    raw["QuestionText"] = '<img src="https://school.qualtrics.com/CP/Graphic.php?IM=IM_b" /> Pick a match.'
+    report = import_qsf(data, graphics=files)
+    assert not [d for d in report.diagnostics if d.feature == "Media"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    q = survey["consent"]
+    assert survey.questions_to_randomize == ["consent"]
+    nodes = report.humanize_schema["questions"]["consent"]["prompt_content"]
+    stem, = [n for n in nodes if isinstance(n, dict) and n.get("tag") == "img"]
+    assert stem["field"] in q.question_text and "Pick a match." in q.question_text
+    assert report.scenario_list[0][stem["field"]] == files["IM_b"]
+    assert q.option_content["choice_3"][0]["field"] == "qsf_graphic_IM_b"
+    assert q.option_content["choice_7"][1]["field"] == "qsf_graphic_IM_a"

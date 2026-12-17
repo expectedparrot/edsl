@@ -1,5 +1,6 @@
 """Map named Qualtrics regions to native checkboxes or rating grids and Humanize polygons."""
 
+import json
 import re
 
 from ...coop.coop_humanize_schema import HotSpot
@@ -9,6 +10,57 @@ from .display_graphics import bind_graphic
 from .logic import boolean_expression
 from .prompt_content import styled_prompt
 from .questions import display, labels, static_message_text
+
+
+def trailing_region_labels(q, raw, source):
+    """Find unused choice labels after a complete sequence of On/Off polygons."""
+    regions = raw.get("Regions")
+    if (
+        not source or raw.get("Selector") != "OnOff"
+        or not isinstance(regions, list) or not 2 <= len(regions) < len(q.choices)
+        or raw.get("Validation") != {"Settings": {"Type": "None"}}
+        or raw.get("DefaultChoices")
+        or raw.keys() - {
+            "QuestionText", "QuestionDescription", "QuestionID", "QuestionType", "Selector",
+            "DataExportTag", "DataVisibility", "Configuration", "Choices", "ChoiceOrder",
+            "DefaultChoices", "Validation", "GradingData", "Language", "NextChoiceId",
+            "NextAnswerId", "Height", "Width", "GraphicID", "GraphicVersion", "Regions",
+            "Visibility", "DisplayLogic", "Answers",
+        }
+    ):
+        return {}
+    ids = [c.id for c in q.choices]
+    choices = raw["Choices"]
+    if (
+        len(set(ids)) != len(ids) or set(ids) != set(choices)
+        or ids != [str(k) for k in raw["ChoiceOrder"]]
+        or any(not isinstance(r, dict) for r in regions)
+        or [str(r.get("ChoiceID")) for r in regions] != ids[:len(regions)]
+        or any(
+            not isinstance(c, dict) or set(c) != {"Display"}
+            or not isinstance(c["Display"], str) or not c["Display"].strip()
+            or any(t in c["Display"] for t in ("${", "{{", "{%", "{#"))
+            for c in choices.values()
+        )
+    ):
+        return {}
+    # Allow only the declaration and bare block placements. An answer pipe,
+    # score, condition or other dependency may require the full choice bank.
+    for e in source["SurveyElements"]:
+        if e.get("Element") == "SQ" and e.get("PrimaryAttribute") == q.id:
+            rest = {k: v for k, v in e["Payload"].items() if k != "QuestionID"}
+        elif e.get("Element") == "BL":
+            blocks = e["Payload"]
+            rest = []
+            for block in blocks.values() if isinstance(blocks, dict) else blocks:
+                rest.append({k: v for k, v in block.items() if k != "BlockElements"})
+                rest.extend(entry for entry in block.get("BlockElements", [])
+                            if entry != {"Type": "Question", "QuestionID": q.id})
+        else:
+            rest = e
+        if q.id in json.dumps(rest):
+            return {}
+    return {cid: choices[cid]["Display"] for cid in ids[len(regions):]}
 
 
 def _coordinate(value, bound):
