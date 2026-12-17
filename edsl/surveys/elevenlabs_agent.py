@@ -42,11 +42,18 @@ def agent_config(
     ask_extension=False,
     hosted=False,
     outbound=False,
+    record_days=0,
 ) -> dict:
     """Build a Create Agent request. The secret reference is never the token itself."""
     if outbound and ask_extension:
         raise ValueError(
             "Outbound calls already select a survey. Omit --ask-extension."
+        )
+    if record_days and not (
+        hosted and outbound and voice_id and record_days in (7, 30, 90)
+    ):
+        raise ValueError(
+            "Recording requires --hosted --outbound --voice-id and a retention period of 7, 30 or 90 days."
         )
     ask_extension = (ask_extension or hosted) and not outbound
     if not secret_id.strip():
@@ -109,12 +116,30 @@ def agent_config(
                 "redact_input": True,
             }
         }
+    privacy = {"record_voice": False}
+    if record_days:
+        privacy = dict(
+            record_voice=True,
+            retention_days=record_days,
+            delete_audio=True,
+            delete_transcript_and_pii=True,
+            apply_to_existing_conversations=False,
+        )
+        conversation["agent"]["first_message"] = (
+            "Hi, I'm an automated survey interviewer. This interview is being recorded. "
+            f"The survey creator can listen for {record_days} days. We save your transcribed answers. "
+            "You can say stop survey at any time. Do you agree to be recorded and begin? Please say yes or no."
+        )
     return {
-        "name": "EDSL Outbound Survey" if outbound else "EDSL Voice Survey",
+        "name": (
+            f"EDSL Recorded Survey ({record_days} days)"
+            if record_days
+            else "EDSL Outbound Survey" if outbound else "EDSL Voice Survey"
+        ),
         "conversation_config": conversation,
         "platform_settings": {
             "auth": {"enable_auth": True},
-            "privacy": {"record_voice": False},
+            "privacy": privacy,
         },
     }
 

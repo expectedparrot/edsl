@@ -172,11 +172,14 @@ def _prepare_invitation(human_survey_uuid, database, respondent, channel, agent_
     base = "https://api.elevenlabs.io/v1/convai/"
     headers = {"xi-api-key": key}
     try:
-        config = (
+        profile = (
             httpx.get(base + "agents/" + agent_id, headers=headers, timeout=15)
             .raise_for_status()
-            .json()["conversation_config"]
+            .json()
         )
+        if profile["platform_settings"]["privacy"]["record_voice"] is not False:
+            raise ValueError
+        config = profile["conversation_config"]
         agent = config["agent"]
         custom = agent["prompt"]["custom_llm"]
         expected = (HOSTED_BASE if hosted else API_BASE) + "/outbound"
@@ -304,8 +307,20 @@ def web_link(human_survey_uuid, database, respondent, agent_id):
     required=True,
     type=click.Path(dir_okay=False, path_type=Path),
 )
+@click.option(
+    "--record-days",
+    type=click.Choice(["7", "30", "90"]),
+    help="Dedicated hosted outbound agent only. Record with prior permission and a spoken consent check.",
+)
 def elevenlabs_config(
-    public_url, secret_id, voice_id, destination, ask_extension, hosted, outbound
+    public_url,
+    secret_id,
+    voice_id,
+    destination,
+    ask_extension,
+    hosted,
+    outbound,
+    record_days,
 ):
     """Write a Create Agent request locally without contacting ElevenLabs."""
     from edsl.surveys.elevenlabs_agent import agent_config
@@ -323,6 +338,7 @@ def elevenlabs_config(
             ask_extension=ask_extension,
             hosted=hosted,
             outbound=outbound,
+            record_days=int(record_days or 0),
         )
         destination.parent.mkdir(parents=True, exist_ok=True)
         with private_output(destination) as temp:
@@ -362,8 +378,20 @@ def elevenlabs_config(
     is_flag=True,
     help="Store EDSL_VOICE_TOKEN as a new ElevenLabs workspace secret.",
 )
+@click.option(
+    "--record-days",
+    type=click.Choice(["7", "30", "90"]),
+    help="Dedicated hosted outbound agent only. Record with prior permission and a spoken consent check.",
+)
 def elevenlabs_create(
-    public_url, voice_id, secret_id, create_secret, ask_extension, hosted, outbound
+    public_url,
+    voice_id,
+    secret_id,
+    create_secret,
+    ask_extension,
+    hosted,
+    outbound,
+    record_days,
 ):
     """Create a private agent using ELEVENLABS_API_KEY. Does not place a call."""
     import httpx
@@ -371,6 +399,8 @@ def elevenlabs_create(
     from edsl.surveys.elevenlabs_agent import agent_config, validate_voice_token
     from edsl.surveys.voice_calls import validate_origin
 
+    if record_days and not (hosted and outbound and voice_id):
+        raise click.UsageError("Recording requires --hosted --outbound --voice-id.")
     if outbound and ask_extension:
         raise click.UsageError("Omit --ask-extension for outbound calls.")
     if (secret_id is not None) == create_secret:
@@ -428,6 +458,7 @@ def elevenlabs_create(
             ask_extension=ask_extension,
             hosted=hosted,
             outbound=outbound,
+            record_days=int(record_days or 0),
         )
         agent_id = create("agents/create", config, "agent_id")
         output({"agent_id": agent_id, "secret_id": secret_id})

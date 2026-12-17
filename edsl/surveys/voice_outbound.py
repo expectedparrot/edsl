@@ -155,6 +155,6 @@ def interview_headers(html):
         "Content-Security-Policy": (
             "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; "
             f"script-src 'sha256-{digest}' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net/npm/@elevenlabs/client@1.44.0/dist/lib.iife.js; "
-            "connect-src wss://*.elevenlabs.io; style-src 'unsafe-inline'; media-src blob:; worker-src blob:"
+            "connect-src 'self' wss://*.elevenlabs.io; style-src 'unsafe-inline'; media-src blob:; worker-src blob:"
         ),
     }

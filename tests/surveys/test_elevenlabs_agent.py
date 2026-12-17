@@ -665,3 +665,23 @@ async def test_web_link_and_voice_session(tmp_path, monkeypatch):
         assert (
             calls.results()[0].agent.traits["collection_interface"] == "browser_voice"
         )
+
+
+def test_dedicated_recording_agent():
+    args = ("https://example.org", "secret", "voice")
+    for flags in ({}, {"hosted": True}, {"outbound": True}):
+        with pytest.raises(ValueError):
+            agent_config(*args, record_days=7, **flags)
+    with pytest.raises(ValueError):
+        agent_config(*args, hosted=True, outbound=True, record_days=365)
+    for days in (7, 30, 90):
+        profile = agent_config(*args, hosted=True, outbound=True, record_days=days)
+        assert profile["platform_settings"]["privacy"] == {
+            "record_voice": True,
+            "retention_days": days,
+            "delete_audio": True,
+            "delete_transcript_and_pii": True,
+            "apply_to_existing_conversations": False,
+        }
+        greeting = profile["conversation_config"]["agent"]["first_message"]
+        assert "agree to be recorded" in greeting and f"{days} days" in greeting

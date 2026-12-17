@@ -68,9 +68,17 @@ async function closeSession(){
 }
 end.onclick=closeSession;
 window.addEventListener("pagehide",closeSession);
-const signedUrl=params.get("session"), invitation=params.get("invite");
+let signedUrl=params.get("session");
+const invitation=params.get("invite");
+const days=params.get("record_days");
+const managed=!signedUrl && ["0","7","30","90"].includes(days);
+if(managed && days!=="0"){
+  copy.textContent="ElevenLabs records from connection. The survey creator can listen for "+days+" days. Only start if you agree to recording. Say “stop survey” or end the interview at any time.";
+  start.textContent="Agree and start recording";
+}
 function supported(){
   try {
+    if(managed && !signedUrl)return /^[a-f0-9]{64}$/.test(invitation);
     const url=new URL(signedUrl);
     return url.protocol==="wss:" && /(^|\.)elevenlabs\.io$/.test(url.hostname)
        && !url.username && !url.password && /^[a-f0-9]{64}$/.test(invitation);
@@ -93,6 +101,16 @@ start.onclick=async()=>{
   start.disabled=true;
   statusLine.textContent="Connecting…";
   try {
+    if(managed && !signedUrl){
+      const result=await fetch(location.pathname+"/session",{
+        method:"POST",credentials:"omit",cache:"no-store",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({invite:invitation,days:Number(days)})
+      });
+      if(!result.ok)throw Error("Invitation unavailable");
+      signedUrl=(await result.json()).session;
+      if(!signedUrl||!supported()||done)throw Error("Invalid session");
+    }
     session=await ElevenLabsClient.Conversation.startSession({
       signedUrl,connectionType:"websocket",
       dynamicVariables:{edsl_invitation:invitation},

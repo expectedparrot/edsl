@@ -50,7 +50,7 @@ For an eligible Zoom meeting with [Call Out](https://support.zoom.com/hc/en/arti
 
 ## Give a Humanize survey a phone extension
 
-On a Coopr deployment with a shared line, open the survey as its owner and choose **Phone → Enable phone access**. Copy the calling instructions. The same controls are available through the CLI. Use the published Humanize UUID, which is different from the underlying Survey object UUID.
+On a Coopr deployment with a shared line, open the survey as its owner and choose **Voice collector → Dial-in number → Enable phone access**. Copy the calling instructions. The same controls are available through the CLI. Use the published Humanize UUID, which is different from the underlying Survey object UUID.
 
 ```bash
 ep humanize voice enable "$HUMAN_SURVEY_UUID"
@@ -64,7 +64,7 @@ Check the JSON status and warnings. When enabled and active, call `data.phone_nu
 
 The extension selects a survey. Anyone who knows it can participate, so use a survey suitable for anonymous public responses. Sign-in, personalized links, grouped pages, timers, custom question JavaScript and unsupported questions can prevent phone access. Use text-only prompts and options. Always test the actual path before fielding. A caller can say “repeat question”, “skip” for an optional answer, or “stop survey”. Try an ambiguous number, a clear correction, a skip rule and an early answer during the scale. Confirm that the caller hears the thank-you and that one completed response appears with `agent.collection_interface` equal to `phone`. Inspect partial attempts separately with `--include-partial`.
 
-ElevenLabs handles speech and may process conversation history. Coopr marks each reply using only the current question and transcript. For unclear single-choice, rating and numerical answers, Coopr can send those two pieces to GPT-5.5 using the survey owner's credits. This includes any answers piped into the question. Humanize stores answers, including free-text transcripts. The call cursor stores a hash of the conversation ID and the current turn for retries. The agent configuration disables audio recording. Check provider transcript retention and the participant notice before inviting anyone.
+ElevenLabs handles speech and may process conversation history. Coopr marks each reply using only the current question and transcript. For unclear single-choice, rating and numerical answers, Coopr can send those two pieces to GPT-5.5 using the survey owner's credits. This includes any answers piped into the question. Humanize stores answers, including free-text transcripts. The call cursor stores a hash of the conversation ID and the current turn for retries. The default agent configuration disables audio recording. Check provider transcript retention and the participant notice before inviting anyone.
 
 ### Set up one line per deployment
 
@@ -78,6 +78,20 @@ ep humanize voice elevenlabs-create --hosted --public-url https://api.example.or
 ```
 
 The first command only writes a preview. The second creates a remote agent and needs a restricted ElevenLabs key. See the API permissions below. No server or API key is needed on the survey owner's computer for hosted calls. The separate web form controls and the single-survey server below are optional.
+
+## Optional recordings in Coopr
+
+Only managed direct invitations support recording. Open **Voice collector → Direct invitation**, choose a voice, enable **Record interviews** if appropriate and save a retention period. Each invitation keeps the settings it was issued with. The dial-in line and CLI invitation commands use unrecorded agents.
+
+For an operator setting up a separate recorded agent, generate the JSON locally first.
+
+```bash
+ep humanize voice elevenlabs-config --hosted --outbound --voice-id YOUR_VOICE_ID --record-days 7 --public-url https://api.example.org --secret-id YOUR_SECRET_ID -o recorded-agent.json
+```
+
+Use 7, 30 or 90 days. Omit `--record-days` for the matching unrecorded agent. Configure the agent IDs in Coopr as described in its `docs/humanize-phone.md`. Never attach the recorded agent to a shared line.
+
+Recording starts on connection. Obtain prior permission before placing a recorded phone or WhatsApp call. The web link requires agreement before connecting. The spoken notice asks for a second confirmation before opening a response. A decline ends the interview. ElevenLabs may retain the opening even if the participant declines. The owner can play linked audio via **Responses → Listen** until it expires. Exported answers do not include the recording link. Provider retention does not delete the saved survey answers.
 
 ## Rehearse a call offline
 
