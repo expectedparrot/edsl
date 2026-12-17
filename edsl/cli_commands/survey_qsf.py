@@ -177,6 +177,8 @@ def import_qsf_command(
     For fixed-total matrices, data.budget_cells maps budget options to row and column IDs.
     Supply standalone documents with --graphic F_id notes.docx or --graphic F_id notes.pdf.
     Match library_documents and archived_library_documents to their own scenario lists.
+    For graphic_file_references, provide the graphic_id with --graphic.
+    Confirm that the separate file_id is only an editor reference before launch.
     For inline pictures in display text, pass --graphic ID FILE for each
     original and compare data.reading_passages with the source image counts.
     For device branches and question visibility, data.device_types_field
@@ -1279,6 +1281,10 @@ def import_qsf_command(
     if counts:
         summary["numeric_row_counts"] = counts
         summary["numeric_row_count_guide"] = _guide_command("numeric-row-counts")
+    references = {r["qid"]: r["graphic_file_reference"] for r in report.questions
+                  if "graphic_file_reference" in r}
+    if references:
+        summary["graphic_file_references"] = references
     for prefix, bank in (("", report), ("archived_", report.archived_questions)):
         if bank:
             documents = {r["qid"]: r["library_document"] for r in bank.questions if "library_document" in r}

@@ -384,3 +384,92 @@ def test_live_document_requires_one_file_without_hidden_choices_or_captions(tmp_
         data["SurveyElements"][0]["Payload"] = dict(q, **change)
         report = import_qsf(data, graphics=files)
         assert not report.questions[-1]["edsl_names"] and report.scenario_list is None
+
+
+def graphic_and_file():
+    data = graphic_source()
+    q = data["SurveyElements"][0]["Payload"]
+    q.update(
+        Configuration={"QuestionDescriptionOption": "UseText", "IncludeDescription": "OFF"},
+        Files="F_previous", FilesDescription="Earlier document",
+        QuestionText='<strong><span style="font-size:16px;">Read this.</span></strong>',
+        QuestionText_Unsafe='<img src="https://example.org/draft">Old caption',
+    )
+    return data
+
+
+def test_graphic_with_file_uses_active_caption_and_records_both_ids(rasters, tmp_path):
+    from click.testing import CliRunner
+    from edsl import Survey
+    from edsl.__main__ import app
+
+    data = graphic_and_file()
+    report = import_qsf(data, graphics={**rasters, "F_previous": rasters["IM_detail", ""]})
+    info = report.questions[-1]["graphic_file_reference"]
+    assert info == {
+        "graphic_id": "IM_abc", "version": "2", "field": "qsf_graphic_IM_abc_2",
+        "file_id": "F_previous", "file_description": "Earlier document",
+        "subselector": "WTXB", "include_description": "OFF",
+        "editor_draft": data["SurveyElements"][0]["Payload"]["QuestionText_Unsafe"],
+    }
+    assert any(d.feature == "GraphicFileReference" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    text = survey["feedback"].question_text
+    assert r"**Read this\.**" in text and "draft" not in text and "F_previous" not in text
+    assert "16px" in report.humanize_schema["survey"]["custom_css"]
+    assert "Old caption" not in json.dumps(report.humanize_schema)
+    rows = ScenarioList.from_dict(report.scenario_list.to_dict())
+    assert list(rows[0]) == [info["field"]]
+    assert rows[0][info["field"]].base64_string == rasters["IM_abc", "2"].base64_string
+    path = tmp_path / "study.qsf"
+    path.write_text(json.dumps(data))
+    run = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(path), "--output", str(tmp_path / "result.ep"),
+        "--graphic", "IM_abc@2", str(tmp_path / "red.png"),
+    ])
+    assert run.exit_code == 0, run.output
+    assert json.loads(run.output)["data"]["graphic_file_references"] == {"QID2": info}
+
+
+@pytest.mark.parametrize("flags", [
+    {"Configuration": {"IncludeDescription": "ON"}}, {"Configuration": {}},
+    {"SubSelector": "WOTXB"}, {"Files": "not-an-id"}, {"Download": True},
+    {"DataVisibility": {"Private": True}}, {"QuestionText_Safe": "Different"},
+    {"ChoiceOrder": ["1"]}, {"Choices": {"1": {"Display": "a"}}},
+])
+def test_graphic_and_file_never_bypasses_ambiguous_or_hidden_settings(rasters, flags):
+    data = graphic_and_file()
+    data["SurveyElements"][0]["Payload"].update(flags)
+    report = import_qsf(data, graphics=rasters)
+    assert not report.questions[-1]["edsl_names"]
+    assert "graphic_file_reference" not in report.questions[-1]
+    assert report.scenario_list is None
+
+
+def test_graphic_and_file_needs_the_exact_image_even_without_caption(rasters):
+    data = graphic_and_file()
+    data["SurveyElements"][0]["Payload"].update(QuestionText="&nbsp;")
+    assert not import_qsf(data, graphics={"F_previous": rasters["IM_abc", "2"]}).questions[-1]["edsl_names"]
+    report = import_qsf(data, graphics=rasters)
+    assert report.survey["feedback"].question_text.startswith("![Map")
+    assert not report.survey["feedback"].question_text.startswith("Old caption")
+
+
+def test_prose_in_archived_link_stays_in_report_only(rasters):
+    href = "http://This is prose, no destination!"
+    text = f'<div style="text-align: left;"><a href="{href}" target="_blank">Credit</a></div>'
+    data = archived_caption(Graphics="IM_abc", GraphicVersion=2, QuestionText=text)
+    bank = import_qsf(data, graphics=rasters, include_archived_questions=True).archived_questions
+    assert bank.questions[0]["inactive_caption_link"] == {"href": href, "label": "Credit"}
+    assert bank.questions[0]["graphic_source"]["QuestionText"] == text
+    assert any(d.feature == "InactiveCaptionLink" for d in bank.diagnostics)
+    assert bank.survey["caption"].question_text.startswith("Credit\n\n![")
+    assert href not in json.dumps(bank.survey.to_dict())
+    assert href not in json.dumps(bank.humanize_schema)
+    live = graphic_source()
+    live["SurveyElements"][0]["Payload"]["QuestionText"] = text
+    assert not import_qsf(live, graphics=rasters).questions[-1]["edsl_names"]
+    for replacement in ["javascript:go()", "http://host.example/bad path", "http://{{ user }}"]:
+        data["SurveyElements"][-1]["Payload"]["QuestionText"] = text.replace(href, replacement)
+        bank = import_qsf(data, graphics=rasters, include_archived_questions=True).archived_questions
+        assert not bank.questions[0]["edsl_names"]

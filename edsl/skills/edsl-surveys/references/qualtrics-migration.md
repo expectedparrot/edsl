@@ -2067,6 +2067,15 @@ alternative text and dimensions. Simple captions can also show a previously
 computed number, such as a participant ID above a QR code. Keep that answer
 reference in the native message so the respondent sees the assigned value.
 
+When `data.graphic_file_references` lists a QID, supply the raster
+under `graphic_id` and inspect the separate `file_id`. The importer
+infers a graphic with a caption and records the other reference for
+review. Verify whether the author intended a download. Preview each
+treatment, check the actual image and caption against the source and
+confirm any page timer is attached to that visit. Keep `editor_draft`
+out of respondent text. Before reusing an archived graphic, check
+`inactive_caption_link` for a broken destination preserved as metadata.
+
 For a standalone document in a graphic-only display, supply the original
 DOCX or PDF under its `F_` library ID. For example, run
 `ep surveys import-qsf study.qsf --output study.ep --graphic F_notes notes.docx --include-archived-questions`.

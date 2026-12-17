@@ -53,7 +53,7 @@ from .numeric_rows import (
 from .matrix_entries import (
     bind_entries, budget_entry_choices, carried_matrix_rows, entered_form_rows, selected_checkbox_rows, form_choice_options, form_option_params, form_option_keys, grid_source, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
-from .display_graphics import attach_picture_form, bound_passage, fixed_graphic_text, editor_passage, graphic_message, graphic_prompt, picture_form, reading_passage
+from .display_graphics import archived_graphic_link, attach_picture_form, bound_passage, fixed_graphic_text, editor_passage, graphic_message, graphic_prompt, picture_form, reading_passage
 from .treatment_prompts import formatted_message, panel_fragments, label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .best_worst import best_worst
 from .branch_followups import branch_followup
@@ -2398,7 +2398,7 @@ class _Compiler:
                     **({"row_text_questions": {cid: entry.question_name for cid, entry in companions.items()}}
                        if companions else {}),
                     **({"cell_followup": grid.binding()} if grid and items else {}),
-                    **self.item_mapping(question, items),
+                    **self.item_mapping(question, items, archived=True),
                 }
             )
             if items and rating_source:
@@ -2419,6 +2419,11 @@ class _Compiler:
                         "Language", "QuestionText_Safe", "QuestionText_Unsafe",
                     ) if key in raw
                 }
+                if broken := archived_graphic_link(raw):
+                    self.crosswalk[-1]["inactive_caption_link"] = broken
+                    self.report(qid, "InactiveCaptionLink",
+                                "A malformed archived URL is stored in inactive_caption_link. "
+                                "The caption displays the label without a link.")
                 if not raw.get("Graphics") and items[0].question_name in self.message_prompts and (
                     raw.get("SubSelector") == "WOTXB"
                     or any(raw.get(k) and raw[k] != raw.get("QuestionText")
@@ -12369,7 +12374,7 @@ class _Compiler:
             spec["option_content"] = {key: item.option_content[key] for key in pool.values()}
         return type(item)(**spec)
 
-    def item_mapping(self, question, items):
+    def item_mapping(self, question, items, *, archived=False):
         raw = self.raw.get(question.id, {})
         mapping = {}
         if items and raw.get("QuestionType") == "Captcha" and raw.get("Selector") == "V1":
@@ -12457,6 +12462,24 @@ class _Compiler:
             return {"budget_cells": budget_cells(
                 question, items, vertical=raw.get("SubSelector") == "WVTB"
             )}
+        if (not archived and items and raw.get("QuestionType") == "DB"
+                and raw.get("Selector") == "GRB" and raw.get("Files") and raw.get("Graphics")):
+            key = raw["Graphics"], str(raw.get("GraphicVersion", ""))
+            self.report(
+                question.id, "GraphicFileReference",
+                "Using the library graphic and its caption. The separate file ID is retained "
+                "in graphic_file_reference. Confirm that no download is intended before launch.",
+                category="question_content",
+            )
+            return {"graphic_file_reference": {
+                "graphic_id": key[0], "version": key[1], "field": self.graphic_fields[key][0],
+                "file_id": raw["Files"], "file_description": raw.get("FilesDescription"),
+                "subselector": raw["SubSelector"],
+                "include_description": raw["Configuration"]["IncludeDescription"],
+                **({"editor_draft": raw["QuestionText_Unsafe"]}
+                   if raw.get("QuestionText_Unsafe") and raw["QuestionText_Unsafe"] != raw.get("QuestionText")
+                   else {}),
+            }}
         if raw.get("Selector") == "GRB" and raw.get("Files") and not raw.get("Graphics") and items:
             field, file = self.graphic_fields[raw["Files"], ""]
             return {"library_document": {"id": raw["Files"], "field": field, "suffix": file.suffix}}

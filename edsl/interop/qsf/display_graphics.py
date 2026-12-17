@@ -204,6 +204,57 @@ def _document_message(raw, name, graphics, fields, used):
     return SurveyMessage(question_name=name, question_text=escaped + "\n\n{{ scenario." + field + " }}")
 
 
+def _graphic_with_file(raw):
+    """A graphic with an enabled text box can retain a prior file selection.
+
+    Only infer graphic mode for a static library image with the file
+    description disabled and no separate link or download behavior.
+    """
+    from .questions import _static_message_settings
+
+    config = raw.get("Configuration")
+    if (
+        raw.get("SubSelector") != "WTXB" or not raw.get("Graphics")
+        or not isinstance(config, dict) or config.get("IncludeDescription") != "OFF"
+        or not isinstance(raw.get("Files"), str)
+        or not re.fullmatch(r"F_[A-Za-z0-9]+", raw["Files"])
+        or not isinstance(raw.get("FilesDescription", ""), str)
+        or raw.get("Choices") or raw.get("ChoiceOrder")
+        or (raw.get("QuestionText_Safe") and raw["QuestionText_Safe"] != raw.get("QuestionText"))
+        or not isinstance(raw.get("QuestionText_Unsafe", ""), str)
+    ):
+        return False
+    metadata = {k: v for k, v in raw.items() if k not in (
+        "Graphics", "GraphicsDescription", "GraphicVersion", "Files", "FilesDescription",
+    )}
+    metadata["Configuration"] = {k: v for k, v in config.items() if k != "IncludeDescription"}
+    return _static_message_settings(metadata)
+
+
+def archived_graphic_link(raw):
+    """Recover a label when an archived caption has prose in the URL host."""
+    if (
+        raw.get("SubSelector") != "WTXB" or not raw.get("Graphics")
+        or not isinstance(raw.get("QuestionText"), str)
+        or raw.get("Choices") or raw.get("ChoiceOrder") or raw.get("Files")
+        or raw.get("DisplayLogic") or raw.get("Language")
+        or any(raw.get(k) and raw[k] != raw.get("QuestionText")
+               for k in ("QuestionText_Safe", "QuestionText_Unsafe"))
+    ):
+        return None
+    # Only a single, plain label is recoverable. A valid host followed by
+    # a malformed path may be repairable and still needs manual review.
+    text = raw["QuestionText"].strip()
+    wrapper = re.fullmatch(r'<div(?: style="text-align:\s*left;?")?>\s*(.*?)\s*</div>', text, re.S)
+    match = re.fullmatch(
+        r'<a href="(https?://[\w.,%!() -]+)"(?: target="_blank")?>([\w -]+)</a>',
+        wrapper[1] if wrapper else text,
+    )
+    if match and " " in match[1].strip() and match[2].strip():
+        return {"href": match[1], "label": match[2]}
+    return None
+
+
 def graphic_message(
     raw, name, graphics, fields, used, css, *, archived=False, prompts=None, graphic_captions=None, numbers=None,
 ):
@@ -223,6 +274,7 @@ def graphic_message(
         and "GraphicVersion" not in raw and not raw.get("GraphicsDescription")
     ):
         return _document_message(raw, name, graphics, fields, used)
+    retained_file = not archived and bool(raw.get("Files")) and _graphic_with_file(raw)
     languages = raw.get("Language")
     identical = (
         template and isinstance(languages, dict)
@@ -242,7 +294,7 @@ def graphic_message(
         or config.get("IncludeDescription") not in (None, "ON", "OFF")
         or (languages and not identical)
         or raw.get("QuestionJS")
-        or (raw.get("Files") and not (
+        or (raw.get("Files") and not retained_file and not (
             template and isinstance(raw["Files"], str)
             and re.fullmatch(r"F_[A-Za-z0-9]+", raw["Files"])
         ))
@@ -328,9 +380,11 @@ def graphic_message(
     caption = ""
     nodes = None
     if selector == "WTXB" and display(text):
-        if config.get("IncludeDescription") == "OFF" and not template:
+        if config.get("IncludeDescription") == "OFF" and not (template or retained_file):
             raise ValueError("Graphic with text has an ambiguous description setting")
-        if numbers:
+        if archived and (broken := archived_graphic_link(raw)):
+            caption = broken["label"]
+        elif numbers:
             caption = _numeric_caption(text, numbers)
         else:
             caption = None if inline else static_message_text(raw, display(text), name, css)

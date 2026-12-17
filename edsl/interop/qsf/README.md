@@ -1653,6 +1653,24 @@ alternative text and dimensions. Simple captions can also show a previously
 computed number, such as a participant ID above a QR code. Keep that answer
 reference in the native message so the respondent sees the assigned value.
 
+A static graphic can retain a separate file ID in the export. For
+`DB/GRB` with `WTXB`, both library IDs, `IncludeDescription=OFF` and
+no download settings, the importer displays the supplied image with
+the active question text. The [Qualtrics selector definitions](https://developer-docs.qualtrics.com/docs/public-api/surveyDefinitions/schemas/get-survey-version-response/)
+identify this as a graphic with text. The [content type guide](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/static-content/descriptive-text-and-graphic/)
+distinguishes an image from a downloadable file. Treating the second
+ID as an editor reference is an inference. Verify that choice against
+the intended survey before publishing.
+
+Check `data.graphic_file_references` by QID. Supply the image under
+`graphic_id` with the recorded version, if any. Confirm the caption
+appears once, the original image survives reload, and the retained
+`file_id` and any `editor_draft` remain in the report. Missing images
+and explicit download settings require review. For an archived graphic
+whose sole link has prose in place of a hostname, the archived message
+shows the label as text. Inspect `inactive_caption_link` in the archived
+question record before reuse. The original destination remains inert.
+
 For a standalone document in a graphic-only display, supply the original
 DOCX or PDF under its `F_` library ID. For example, run
 `ep surveys import-qsf study.qsf --output study.ep --graphic F_notes notes.docx --include-archived-questions`.
