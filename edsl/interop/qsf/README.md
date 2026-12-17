@@ -1516,6 +1516,20 @@ row can both have the source export tag `M2_Wrong`. The field
 `edsl_names` identifies their separate answer columns. A current-row
 display condition reads the answer from its own visit.
 
+An ordered retry loop can stop on the first displayed success message.
+The opening message checks that success has never appeared and exits the
+block when hidden. Each attempt displays the opener, collects the required
+numbers together and evaluates its own success condition on submission.
+A native forward rule after success bypasses the remaining attempts.
+Exhausting the table falls through to the next block without success.
+
+Inspect `retry` on the `loop_rows` assignment. If a copied opener retains an
+earlier table ID, the importer checks the earlier retry plan, table, unique
+local question IDs, both locators and the editor caption. It records the
+old ID in `referenced_block` and emits a `LoopReference` diagnostic. Confirm
+the inferred target before launch. Shuffled attempts, ambiguous copies
+and other exit conditions still need review.
+
 A later page can pipe a text entry from its own visit. The source must
 be an unconditional text input or form field on a preceding page.
 When several branches share an entry block, a later block within the

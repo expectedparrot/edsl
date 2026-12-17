@@ -15,6 +15,7 @@ from ...surveys.qsf_parser import QSFParser
 from .display_graphics import bind_graphic
 from .displayed_choices import displayed_draw
 from .logic import boolean_expression
+from .loop_retries import retry_pages, retry_plan, retry_question
 from .choices import selected_choice_source
 from .piping import PROMPT_FIELD, pipe_choices
 from .questions import display, labels, make_name
@@ -919,7 +920,7 @@ def _copied_loop_test(compiler, block, qid, raw, spec):
                         row_id=row, draw_id=node.id, article_change=original["Static"] != spec["Static"])
 
 
-def prepare_rows(compiler, block, prior_answers, prefix, displayed=None):
+def prepare_rows(compiler, block, prior_answers, prefix, displayed=None, retry=None):
     options = block.raw.get("Options") or {}
     spec = options.get("LoopingOptions")
     if (
@@ -1024,12 +1025,17 @@ def prepare_rows(compiler, block, prior_answers, prefix, displayed=None):
         )
     ):
         return None
-    if any(
-        compiler.loop_references[qid].difference(qids)
-        or compiler.question_placements[qid] != compiler.block_placements[block.id]
-        for qid in qids
-    ):
-        return None
+    for qid in qids:
+        external = compiler.loop_references[qid].difference(qids)
+        if retry:
+            if qid == retry["gate"]:
+                external.discard(("block", block.id))
+            if qid in retry["entries"]:
+                # Inactive custom validation can retain a self-reference
+                # when the active validator is ValidNumber.
+                external.discard(("validation", qid))
+        if external or compiler.question_placements[qid] != compiler.block_placements[block.id]:
+            return None
     pages = {}
     page = 0
     for element in block.elements:
@@ -1159,7 +1165,9 @@ def prepare_rows(compiler, block, prior_answers, prefix, displayed=None):
                 if virtual in compiler.questions:
                     return None
                 tag = f"{row_key}_{raw['DataExportTag']}"
-                for key in ("DisplayLogic", "InPageDisplayLogic"):
+                if retry:
+                    raw = retry_question(raw, qid, retry, row_key)
+                for key in (() if retry else ("DisplayLogic", "InPageDisplayLogic")):
                     logic = raw.get(key)
                     if not logic:
                         continue
@@ -1314,7 +1322,10 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
     spec = settings["LoopingOptions"]
     displayed = (displayed_draw(compiler, node, spec)
                  if settings.get("Looping") == "Question" and isinstance(spec, dict) else None)
-    prepared = prepare_rows(compiler, block, compiler.prior_answer_pipes(node), prefix, displayed)
+    retry = retry_plan(compiler, block)
+    if retry:
+        block = retry_pages(block)
+    prepared = prepare_rows(compiler, block, compiler.prior_answer_pipes(node), prefix, displayed, retry)
     if prepared is None:
         return False
     policy, rows, conditions, row_layout, recovered = prepared
@@ -1327,6 +1338,14 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
     plan = dict(
         kind="loop_rows", block_id=block.id, flow_id=node.id, policy=policy, rows={}
     )
+    if retry:
+        plan["retry"] = retry
+        if retry.get("referenced_block"):
+            compiler.report(
+                retry["gate"], "LoopReference",
+                f"Inferred local retry exit {retry['success']} from both locators and the "
+                f"caption despite table ID {retry['referenced_block']}. Verify before launch.",
+            )
     if displayed:
         plan["displayed_choice"] = {
             "source_id": displayed["source_id"], "target": displayed["target"],

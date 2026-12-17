@@ -1367,6 +1367,8 @@ For a balanced sample of groups, inspect `data.group_membership_fields` by flow 
 
 For a full shuffle of tasks, a task may itself choose one set of pages and record a condition. Keep the assignment with its task. Every alternative must write the same private fields at the same boundary, before or after its pages. Test both task orders, then verify the condition used by the debrief. A sibling task that reads the condition could run first and still needs review.
 
+After `ep surveys import-qsf`, check `data.loop_rows[].retry` for the opening message, required numeric entries and success message. The row IDs give the attempt limit. Try a correct answer on the first and last attempts and an entirely unsuccessful run. If `referenced_block` appears, verify the inferred local success message against the source.
+
 Inspect `data.conditional_tables` after `ep surveys import-qsf`. Each entry lists all possible row keys. Try each controlling choice and check the rows on the next page. Edit the choice and confirm hidden cells disappear from the draft. For a Loop & Merge table, use the visit's `loop_row` together with the original column ID to identify each answer. An empty optional contact field can hide a row. Check its spelling against the source before supplying it through a ScenarioList.
 
 For a side-by-side comparison, inspect `data.piped_table_headings` after import. Each entry lists the column keys whose labels depend on earlier embedded data. A balanced draw can swap two labels together. Test both orders, submit different ratings in adjacent columns and confirm the answers stay under their original keys. Missing assignments and headings that can coincide require review.

@@ -62,6 +62,7 @@ from .displayed_choices import field_sample, option_lookup
 from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
 from .highlights import highlight
 from .hot_spots import hot_spot, trailing_region_labels
+from .loop_retries import install_retry_exits
 from .loops import LOOP_PROMPTS, compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
 from .logic import (
     absent_selection, boolean_expression, constant_display_condition, contradictory_selection,
@@ -1263,7 +1264,11 @@ class _Compiler:
             # Their references stay in the separate archive report.
             for block in parsed.blocks:
                 if self.block_placements[block.id]:
-                    index_references(block.raw)
+                    # Keep self-references in a block exit distinct from
+                    # unqualified reads elsewhere, even for the same QID.
+                    for key, value in block.raw.items():
+                        owner = ("block", block.id) if key == "BlockElements" else None
+                        index_references(value, owner)
             for qid, raw in raw_questions.items():
                 if not self.question_placements[qid]:
                     continue
@@ -1276,7 +1281,10 @@ class _Compiler:
                 # prevents unqualified expansion.
                 for key, value in raw.items():
                     if key not in displays:
-                        index_references(value, qid if key in LOOP_PROMPTS else None)
+                        owner = qid if key in LOOP_PROMPTS else None
+                        if key == "Validation":
+                            owner = ("validation", qid)
+                        index_references(value, owner)
                 for key in displays:
                     index_references(raw.get(key), qid, logic=True)
 
@@ -1756,6 +1764,10 @@ class _Compiler:
             if members
         }
         names = survey.question_names
+        for plan in self.assignments:
+            if (plan.get("kind") == "loop_rows" and plan.get("retry")
+                    and not install_retry_exits(survey, plan, moving_starts)):
+                self.report(plan["block_id"], "Looping", "Unresolved retry loop exit")
         for block, flow_id, end, rows, eligibility, _ in self.occurrences:
             skip_audit = []
             # Each visit to an ordered block owns distinct native questions.

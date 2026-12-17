@@ -1405,6 +1405,7 @@ def import_qsf_command(
             {
                 "flow_id": plan["flow_id"], "block_id": plan["block_id"],
                 "policy": plan["policy"], "row_ids": list(plan["rows"]),
+                **({"retry": plan["retry"]} if "retry" in plan else {}),
                 **({"recovered_loop_tests": plan["recovered_loop_tests"]}
                    if "recovered_loop_tests" in plan else {}),
                 "live_follow_ups": [
