@@ -170,6 +170,7 @@ def import_qsf_command(
     Check data.rank_grids for one-based radio ranks and optional unanswered rows.
     Inspect data.best_worst for MaxDiff row keys, column labels and export tags.
     For repeated budgets, trace each field version in data.budget_calculations.
+    Review blank_thresholds before launch. Those comparisons evaluate to false.
     Supply comparison_inputs under their exact scenario names. Check
     data.rounded_draws for each unit draw, range and rounding precision.
     For whole-number slider allocations, data.budget_sliders maps choice IDs to options and starting positions.

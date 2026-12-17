@@ -210,3 +210,76 @@ def test_compare_contact_text_only_as_a_numeric_predicate(incoming, applied):
         if q.question_type == "compute":
             context[q.question_name] = q.answer_question_directly(context)
     assert context[branch["fields"]["due"]]["answer"] == (12 if applied else 23)
+
+
+def field_comparison(field, operator, right):
+    return dict(Type="Expression", LogicType="EmbeddedField", LeftOperand=field,
+                Operator=operator, RightOperand=right)
+
+
+@pytest.mark.parametrize("operator", ["GreaterThan", "GreaterThanOrEqual", "LessThan", "LessThanOrEqual"])
+@pytest.mark.parametrize("join,expected", [("And", 23), ("Or", 12)])
+def test_explicit_blank_is_only_a_nonmatching_term(operator, join, expected):
+    data, flow = example()
+    group = flow[3]["BranchLogic"]["0"]
+    group["0"] = field_comparison("total", operator, "")
+    group["1"] = dict(field_comparison("total", "GreaterThan", "50"), Conjuction=join)
+    report = import_qsf(data)
+    branch, = [a for a in report.assignments if a.get("branch_flow_id") == "FL_if"]
+    assert branch["blank_thresholds"] == [dict(field="total", operator=operator, right_operand="")]
+    assert any(d.source_id == "FL_if" and d.feature == "BlankBudgetThreshold" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    context = {"pay": {"answer": [60, 40]}, "qsf_draw_draw": {"answer": .5}}
+    for q in survey.questions:
+        if q.question_type == "compute":
+            context[q.question_name] = q.answer_question_directly(context)
+    assert context[branch["fields"]["due"]]["answer"] == expected
+    assert survey["statement"].render(context).question_text == ("Remaining 11.5" if join == "And" else "Remaining 6")
+
+
+@pytest.mark.parametrize("fault", ["missing", "null", "space", "equality", "contact", "hidden", "invalid_sibling"])
+def test_blank_threshold_never_repairs_unbound_or_malformed_conditions(fault):
+    data, flow = example()
+    group = flow[3]["BranchLogic"]["0"]
+    term = group["0"] = field_comparison("total", "GreaterThanOrEqual", "")
+    if fault == "missing":
+        del term["RightOperand"]
+    elif fault == "null":
+        term["RightOperand"] = None
+    elif fault == "space":
+        term["RightOperand"] = " "
+    elif fault == "equality":
+        term["Operator"] = "EqualTo"
+    elif fault == "hidden":
+        term["_HiddenExpression"] = True
+    elif fault == "contact":
+        term["LeftOperand"] = "not_a_numeric_field"
+    else:
+        group["1"] = dict(field_comparison("total", "LessThan", "unbound"), Conjuction="And")
+    report = import_qsf(data)
+    assert not any(a.get("blank_thresholds") for a in report.assignments)
+    assert not any(d.feature == "BlankBudgetThreshold" for d in report.diagnostics)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("threshold,expected", [("", 23), ("0", 12)])
+def test_cli_distinguishes_zero_from_a_blank_budget_threshold(tmp_path, threshold, expected):
+    import json
+    from tests.test_cli_qsf import invoke
+
+    data, flow = example()
+    flow[3]["BranchLogic"]["0"]["0"] = field_comparison("total", "GreaterThan", threshold)
+    source = tmp_path / "budget.qsf"
+    source.write_text(json.dumps(data))
+    result, receipt = invoke(source, tmp_path / "budget.ep")
+    assert result.exit_code == 0, result.output
+    update = receipt["data"]["budget_calculations"][-1]
+    assert update.get("blank_thresholds", []) == (
+        [] if threshold else [{"field": "total", "operator": "GreaterThan", "right_operand": ""}]
+    )
+    survey = import_qsf(data).survey
+    context = {"pay": {"answer": [60, 40]}, "qsf_draw_draw": {"answer": .5}}
+    for q in survey.questions:
+        if q.question_type == "compute":
+            context[q.question_name] = q.answer_question_directly(context)
+    assert context[update["fields"]["due"]]["answer"] == expected

@@ -371,7 +371,10 @@ unchanged. Test the branch that hides the budget as well.
 For repeated allocations, compare \`data.budget_calculations\` with the
 embedded-data flow in order. Follow \`data.budget_calculation_guide\` for
 a keyed payment example. Test an omitted amount, zero, an overpayment
-and both outcomes of any final threshold. Flag missing operands for review.
+and both outcomes of any final threshold. Inspect `blank_thresholds`
+for ordered tests of numeric embedded fields. An explicit empty string
+makes that term false. Exercise the other terms in any OR group. Confirm
+the threshold with the author and flag omitted or null operands for review.
 
 For `data.numerical_pictures`, check each arm with its original scenario
 file. Keep the picture in `prompt_content` and its file reference in the

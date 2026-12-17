@@ -136,7 +136,7 @@ def _entry_source(compiler, qid, cid):
     return f"({name}.answer | budget_amount('{key}', {index}) if {name} is defined else '')"
 
 
-def _predicate(test, parser, contacts, used):
+def _predicate(test, parser, contacts, used, blanks):
     if (
         test.get("Type") != "Expression"
         or test.keys()
@@ -199,6 +199,15 @@ def _predicate(test, parser, contacts, used):
     }.get(op)
     if not symbol or not isinstance(right, str):
         return None
+    if (
+        right == "" and symbol in ("<", "<=", ">", ">=")
+        and test.get("LogicType") == "EmbeddedField" and key in parser.fields
+    ):
+        # Like a formula yielding no number, an explicitly empty threshold
+        # cannot satisfy an ordered comparison. Keep this leaf in the group
+        # so a separate OR term can still trigger the update.
+        blanks.append({"field": key, "operator": op, "right_operand": right})
+        return "false"
     rhs = repr(right) if re.fullmatch(_NUMBER, right) else parser.compile(right)
     difference = f"({rhs} | answer_scale(1, {left}))"
     return f"({difference} != '' and ({difference} | float) {symbol} 0)"
@@ -323,6 +332,7 @@ class BudgetMath:
         )
         condition = None
         used = {}
+        blanks = []
         if branch:
             contacts = {
                 key: name
@@ -333,7 +343,7 @@ class BudgetMath:
                 and key not in self.invalid and c.writer_spellings[key.casefold()] <= 1
             }
             condition = boolean_expression(
-                branch.branch_logic, lambda t: _predicate(t, parser, contacts, used)
+                branch.branch_logic, lambda t: _predicate(t, parser, contacts, used, blanks)
             )
             if not condition:
                 raise Unsupported
@@ -415,9 +425,17 @@ class BudgetMath:
             c.fields[key] = name, domain
             c.positioned_fields[key] = name
             self.active.add(key)
+        if blanks:
+            c.report(
+                branch.id, "BlankBudgetThreshold",
+                "An ordered comparison with an explicitly blank threshold evaluates to false. "
+                "Confirm the source value before launch.",
+                category="question_content",
+            )
         c.assignments.append(
             dict(
                 kind="budget_calculation",
+                **({"blank_thresholds": blanks} if blanks else {}),
                 flow_id=action.id,
                 fields=outputs,
                 **({"comparison_inputs": used} if used else {}),

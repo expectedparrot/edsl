@@ -72,5 +72,11 @@ For an ordered test on a contact field, inspect `comparison_inputs` on
 the corresponding `data.budget_calculations` entry. Supply the exact
 scenario key, even if a similarly spelled field already exists. Blank
 or nonnumeric text fails the ordered test. Check the original amount
-and the updated balance on both sides of the cutoff. A comparison with
-no right operand still needs a threshold from the study author.
+and the updated balance on both sides of the cutoff. For a numeric
+embedded field, an explicitly empty ordered threshold appears under
+`blank_thresholds` and that comparison evaluates to false. Verify the
+intended cutoff with the author. Missing and null operands need review.
+
+When building a fee rule, write the cutoff explicitly. For example,
+`{{ 5 if balance.answer != '' and (balance.answer | float) > 10 else 0 }}`
+charges 5 only above 10. Check a blank balance, 0, 10 and 10.01.

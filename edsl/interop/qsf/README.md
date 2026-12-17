@@ -3521,6 +3521,14 @@ simple rectangular message tables can display these values. Shuffled
 inputs, ambiguous versions, unsupported formulas and incomplete predicates
 need review. Check a missing payment separately from an explicit zero.
 
+When an ordered comparison on a known numeric embedded field has an
+explicit `RightOperand: ""`, the importer treats that term as false. Other
+terms in the same group still apply. For instance, an independent overdue
+flag in an OR group can still trigger a fee. A threshold of `"0"` remains a
+numeric comparison. Check the `BlankBudgetThreshold` diagnostic and the
+`blank_thresholds` entry on the corresponding calculation with the study
+author before launch. A missing key or null operand still requires review.
+
 ### Constant-sum entry limits
 
 A text-entry constant sum with a positive whole-number total and a range from

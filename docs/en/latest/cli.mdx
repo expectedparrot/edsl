@@ -385,6 +385,14 @@ The arm index is zero-based. In both cases `qid` identifies the source
 and `display_qid` identifies the follow-up. Verify the intended source with the author. Exercise
 any other conditions that can still show the follow-up.
 
+### Check repeated budget calculations
+
+After `ep surveys import-qsf`, follow `data.budget_calculations` in flow
+order. Inspect `blank_thresholds` for the field and operator of each
+ordered comparison with an explicitly empty threshold. EDSL treats this
+term as false. Check whether another OR condition can still trigger the
+update and confirm the cutoff before launch.
+
 ### Check score fields and early exits
 
 After `ep surveys import-qsf`, inspect `data.score_fields` for original
