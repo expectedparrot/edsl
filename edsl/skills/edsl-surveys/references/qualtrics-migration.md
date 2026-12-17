@@ -120,8 +120,20 @@ Two patterns can suggest a full shuffle.
 For a single-column checkbox grid, `pinned_write_in` suggests shuffling
 the regular rows and keeping the final write-in last. Check that at least
 two other advanced grids with the same column and write-in labels pin
-that row. Review any `fixed_controls` separately. Verify the original
-pool and the write-in position with the author before applying the file.
+that row. Review any `fixed_controls` separately.
+
+The importer can draft that shuffle when the grids lead consecutive
+blocks, share a column limit and have an explicit fixed comparison
+outside the run of advanced grids. Check `data.inferred_matrix_orders`
+for the witnesses, fixed controls, limit and proposed row IDs. The
+receipt keeps the missing source layout in `data.choice_layouts`.
+Check that the text field moves with the right label and that the
+selection limit still applies. Strict mode requires confirmation.
+For an approved draft copy only `choice_ids` and `randomization` under
+the question ID into the JSON file for `--choice-layouts`. Otherwise
+supply the corrected layout. With weaker evidence the suggestion in
+`data.proposed_choice_layouts` leaves the rows unchanged.
+
 For a new design, use `QuestionCheckboxMatrix` with `randomize_items=True`
 and `items_to_pin=[items[-1]]`, where `items` lists the row keys and the
 last key identifies the write-in row. Configure the text input separately

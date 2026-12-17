@@ -1197,7 +1197,7 @@ def import_qsf(
     to review a local Qualtrics CSV with ranks, display orders or matrix
     responses, or a legacy SPSS .sav with numbered display order parts.
     Check inferred_scale_shuffles for a proposed row shuffle inside an item battery.
-    Check inferred_matrix_orders for fixed or shuffled rows in repeated blocks.
+    Check inferred_matrix_orders for fixed, shuffled or pinned rows in matching grids.
     Inspect inferred_option_orders for draft order in graded quizzes and
     numbered scales. Use encode_scored_choices to map saved answers locally.
     To draft every missing layout supported by a local export, set
@@ -1533,6 +1533,13 @@ def import_qsf(
         ))
     for key, info in matrix_orders.items():
         result.inferred_matrix_orders[key] = info
+        if info.get("kind") == "pinned_write_in":
+            result.diagnostics.append(QSFDiagnostic(
+                key, "InferredMatrixOrder",
+                f"Missing advanced layout in {info['flow_id']}. Matching grids in consecutive blocks "
+                "shuffle regular rows and pin the final write-in. Confirm the pool and pinned row before launch.",
+            ))
+            continue
         order = "shuffles rows independently" if info["randomization"]["Type"] == "All" else "keeps rows fixed"
         result.diagnostics.append(QSFDiagnostic(
             key, "InferredMatrixOrder",

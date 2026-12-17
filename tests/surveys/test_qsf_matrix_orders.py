@@ -121,3 +121,109 @@ def test_one_known_copy_needs_more_than_one_other_bank_per_block():
     for info in report.inferred_matrix_orders.values():
         assert info["witnesses"] == ["QIDg2_0"]
         assert not set(info["controls"]).intersection(report.inferred_matrix_orders)
+
+
+def priority_grids():
+    from tests.surveys.test_qsf_native_randomization import instrument
+    from tests.surveys.test_qsf_peer_orders import checkbox_grids
+
+    data = instrument([["first"], ["second"], ["third"], ["fixed"]])
+    data["SurveyElements"][:-2] = checkbox_grids()["SurveyElements"][:-2]
+    for element in data["SurveyElements"][:-2]:
+        raw = element["Payload"]
+        key = raw["QuestionID"]
+        expr = dict(Type="Expression", LogicType="Question", QuestionID=key,
+                    ChoiceLocator=f"q://{key}/SelectedAnswerCount/1",
+                    Operator="LessThanOrEqual", RightOperand="2")
+        logic = {"Type": "BooleanExpression", "0": {"Type": "If", "0": expr}}
+        raw["Validation"] = {"Settings": {
+            "Type": "CustomValidation", "ForceResponse": "OFF", "CustomValidation": {"Logic": logic},
+        }}
+    return data
+
+
+def test_consecutive_priority_grids_keep_the_local_write_in(tmp_path):
+    data = priority_grids()
+    original = deepcopy(data)
+    report = import_qsf(data)
+    info = report.inferred_matrix_orders["QIDfirst"]
+    assert info["kind"] == "pinned_write_in"
+    assert info["witnesses"] == ["QIDsecond", "QIDthird"] and info["controls"] == ["QIDfixed"]
+    assert info["column_limits"] == {"Important": 2}
+    assert info["randomization"]["Advanced"]["FixedOrder"] == ["{~Randomized~}"] * 3 + ["8"]
+    assert info["randomization"]["Advanced"]["RandomizeAll"] == ["2", "5", "6"]
+    assert report.choice_layouts["QIDfirst"]["randomization"] is None
+    assert not report.proposed_choice_layouts
+    assert report.survey["first"].items_to_pin == ["Other"]
+    assert not report.survey["fixed"].randomize_items
+    assert report.survey["first"].column_limits == info["column_limits"]
+    assert report.humanize_schema["questions"]["first"]["row_text_questions"] == {"Other": "first_text_8"}
+    assert data == original
+
+    path = tmp_path / "priority.qsf"
+    path.write_text(json.dumps(data))
+    target = tmp_path / "draft.ep"
+    result, receipt = invoke(path, target)
+    assert result.exit_code == 0, result.output
+    assert receipt["data"]["inferred_matrix_orders"] == report.inferred_matrix_orders
+    assert any(w["code"] == "QSF_INFERRED_MATRIX_ORDER" for w in receipt["warnings"])
+    saved = Survey.git.load(target, sync_coop=False)
+    assert saved["first"].randomize_items and saved["first"].items_to_pin == ["Other"]
+    strict = tmp_path / "strict.ep"
+    result, _ = invoke(path, strict, "--strict")
+    assert result.exit_code and not strict.exists()
+    for policy in (info["randomization"], {"Type": "None"}):
+        confirmed = import_qsf(data, choice_layouts={
+            "QIDfirst": dict(choice_ids=info["choice_ids"], randomization=policy),
+        })
+        assert not confirmed.inferred_matrix_orders
+        assert confirmed.survey["first"].randomize_items == (policy["Type"] == "Advanced")
+
+
+@pytest.mark.parametrize("change", [
+    "uncapped", "limit", "control_cap", "reused", "interleaved", "separate", "pool", "no_control",
+    "configuration", "balance", "wrong_question", "nested", "second_gap", "reversal", "block_order", "mixed",
+])
+def test_pinned_draft_requires_the_same_task_in_one_run(change):
+    data = priority_grids()
+    first, second, third, control, blocks, root = [e["Payload"] for e in data["SurveyElements"]]
+    flow = root["Flow"]
+    if change == "uncapped":
+        first.pop("Validation")
+    elif change in ("limit", "control_cap", "wrong_question"):
+        raw = control if change == "control_cap" else third
+        expr = raw["Validation"]["Settings"]["CustomValidation"]["Logic"]["0"]["0"]
+        if change == "wrong_question":
+            expr["ChoiceLocator"] = "q://QIDsecond/SelectedAnswerCount/1"
+        else:
+            expr["RightOperand"] = "1"
+    elif change == "reused":
+        flow.append(dict(flow[1], FlowID="FL_again"))
+    elif change == "interleaved":
+        flow.insert(1, flow.pop())
+    elif change == "separate":
+        flow.insert(1, {"Type": "EmbeddedData", "FlowID": "FL_gap", "EmbeddedData": []})
+    elif change == "pool":
+        second["Randomization"]["Advanced"]["Undisplayed"] = ["5"]
+    elif change == "no_control":
+        flow.pop()
+    elif change == "configuration":
+        first["Configuration"] = {"MobileFirst": True}
+    elif change == "balance":
+        first["Randomization"]["EvenPresentation"] = True
+    elif change == "nested":
+        flow[2] = randomizer([flow[2]])
+    elif change == "second_gap":
+        third["Randomization"]["Advanced"] = None
+    elif change == "reversal":
+        first["Randomization"]["ConsistentScaleReversal"] = True
+    elif change == "block_order":
+        blocks[1]["Options"] = {"RandomizeQuestions": "All"}
+    elif change == "mixed":
+        extra = deepcopy(data["SurveyElements"][1])
+        extra["PrimaryAttribute"] = "QIDextra"
+        extra["Payload"].update(QuestionID="QIDextra", DataExportTag="extra", Randomization={"Type": "All"},
+                                Answers={"1": {"Display": "Different"}})
+        data["SurveyElements"].insert(0, extra)
+        blocks[2]["BlockElements"].append({"Type": "Question", "QuestionID": "QIDextra"})
+    assert not import_qsf(data).inferred_matrix_orders
