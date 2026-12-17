@@ -1322,6 +1322,46 @@ route where the earlier page was skipped, edit a value and reopen the page.
 Mixed expressions, unsupported sources and inconsistent row IDs retain a
 `DefaultChoices` review. Recheck archived defaults before restoring a block.
 
+### Audio and video in a prompt
+
+To put a player between two instructions, include one exact marker such as
+`[audio] [https://media.example.org/story.mp3]` in the question text. Use
+a survey message or multiple-choice question. In its Humanize settings,
+supply the same static HTTPS URL and media kind.
+
+```json
+{
+  "questions": {
+    "story": {
+      "media_player": {
+        "kind": "audio",
+        "src": "https://media.example.org/story.mp3",
+        "controls": true,
+        "autoplay": false,
+        "preload": "metadata"
+      }
+    }
+  }
+}
+```
+
+Use `video` in both places for a movie. Optional width and height are in
+pixels. The marker stays in the model prompt. Humanize uses the configured
+URL, so a link supplied by a respondent cannot select a different clip.
+Keep the prompt as ordinary text with the marker and any surrounding
+captions. Check browser playback after a click and with autoplay blocked.
+When autoplay fails the player offers controls. A page timer continues to
+measure time on the page even if playback fails.
+
+Check `data.media_players` after importing a QSF. One HTML audio or video
+element can use a static source. Qualtrics sometimes returns an HTML
+redirect page for a media URL. Verify a direct destination with the same
+file ID, then supply a JSON object mapping each old URL to its replacement
+with `ep surveys import-qsf study.qsf -o study.ep --media-urls clips.json`
+or pass that dictionary as `media_urls` to `import_qsf`. Import does not
+fetch clips or run scripts. Review `data.video_editor_drafts` when the
+saved draft differs. Test each playback URL in the participant browser.
+
 ### Standalone video messages
 
 For a standalone YouTube clip, use a `SurveyMessage` whose entire
@@ -1341,8 +1381,9 @@ For legacy Flash players, the two video references must agree. The importer
 discards the plugin markup. Mixed captions and unsupported parameters need
 manual review.
 
-`data.archived_video_urls` lists standalone YouTube references in unused
-choice and display items. The archive retains a link with a media warning.
+A single legacy YouTube embed can also become a player with fullscreen disabled.
+`data.archived_video_urls` lists standalone YouTube and QuickTime references
+in unused choice and display items. The archive retains a link with a media warning.
 It never executes the iframe. Verify playback and supply an appropriate
 player before restoring the item to a live study.
 

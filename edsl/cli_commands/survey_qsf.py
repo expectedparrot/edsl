@@ -107,6 +107,10 @@ def _scenario_attachment(package):
     help="JSON mapping QIDs to confirmed choice_ids and randomization for missing advanced layouts. Start with data.choice_layouts.",
 )
 @click.option(
+    "--media-urls", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="JSON mapping original HTTPS clip URLs to verified playback URLs. No media is fetched.",
+)
+@click.option(
     "--completion-messages", type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="UTF-8 JSON with literal text by library and message ID or by @flow:SV_id and exit ID.",
 )
@@ -126,6 +130,7 @@ def import_qsf_command(
     time_zone,
     include_archived_questions,
     graphic_paths,
+    media_urls,
     completion_messages,
     choice_layouts,
     empty_branch_conditions,
@@ -209,6 +214,8 @@ def import_qsf_command(
     by earlier form fields. Use the stable field keys for answers.
     Check data.text_prefills for editable text starts. Attach the indicated
     scenario columns, then test both unchanged and corrected answers.
+    Inspect data.media_players for audio and video. Pass --media-urls with
+    a JSON mapping for clips that need a verified direct URL.
     Inspect data.youtube_videos and preview live players with representative
     answers. Check third-party playback, autoplay and privacy before launch.
     Check data.video_editor_drafts against QuestionText and resolve every
@@ -504,6 +511,7 @@ def import_qsf_command(
             source,
             encoding=encoding,
             graphics=graphics,
+            media_urls=_read_mapping(media_urls, "media URLs to playback URLs") if media_urls else None,
             choice_layouts=_read_mapping(choice_layouts, "QIDs to choice layouts") if choice_layouts else None,
             empty_branch_conditions=(
                 _read_mapping(empty_branch_conditions, "flow IDs to empty branch conditions")
@@ -639,6 +647,11 @@ def import_qsf_command(
         ],
         "youtube_videos": {
             name: entry["youtube_video"] for name, entry in report.video_settings.items()
+            if "youtube_video" in entry
+        },
+        "media_players": {
+            name: entry["media_player"] for name, entry in report.video_settings.items()
+            if "media_player" in entry
         },
         "repeated_choice_ids": report.repeated_choice_ids,
         "renumbered_radios": [a for a in report.assignments if a.get("kind") == "renumbered_radio"],

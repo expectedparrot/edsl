@@ -170,13 +170,15 @@ def test_mixed_content_never_becomes_a_video(extra):
     assert not import_qsf(data).video_settings
 
 
-def test_old_single_embed_only_becomes_an_archived_link():
+def test_old_single_embed_preserves_live_player_and_archived_link():
     text = (
         '<embed class="qmedia" height="375" pluginspage="http://adobe.com/flashplayer/" '
         'quality="best" src="https://www.youtube.com/v/' + VIDEO + '" width="500" wmode="transparent" />'
     )
     data, block = study(text)
-    assert not import_qsf(data).video_settings
+    live = import_qsf(data)
+    assert live.survey["feedback"].question_text == URL
+    assert live.video_settings == {"feedback": {"youtube_video": {"allow_fullscreen": False}}}
     block["BlockElements"].pop()
     report = import_qsf(data, include_archived_questions=True)
     record, = report.archived_questions.questions
@@ -230,3 +232,75 @@ def test_choice_video_rejects_other_content_and_response_settings(problem):
         }[problem]
         raw["QuestionText"] = raw["QuestionText_Unsafe"] = raw["QuestionText"].replace(old, new)
     assert not import_qsf(data).video_settings
+
+
+CLIP = "https://media.example.org/File.php?F=F_example"
+NATIVE = (
+    'Before <video class="qmedia" controls="true" width="640" height="360" preload="auto">'
+    '<source src=" ' + CLIP + '" type="video/mp4"><embed class="qmedia" src="old.mov">'
+    '</video> After'
+)
+
+
+def test_native_clip_survives_roundtrip_and_cli_replacement(tmp_path):
+    data, _ = study(NATIVE)
+    report = import_qsf(data)
+    reopened = Survey.from_dict(report.survey.to_dict())
+    validate_humanize_schema(reopened, report.humanize_schema)
+    player = report.humanize_schema["questions"]["feedback"]["media_player"]
+    assert player == dict(kind="video", controls=True, autoplay=False, preload="auto",
+                          width=640, height=360, src=CLIP)
+    text = reopened["feedback"].question_text
+    assert f"[video] [{CLIP}]" in text and "Before" in text and "After" in text
+    assert "old.mov" not in text
+    path = tmp_path / "study.qsf"
+    path.write_text(json.dumps(data))
+    mapping = tmp_path / "urls.json"
+    new = "https://video.example.org/clip.mp4"
+    mapping.write_text(json.dumps({CLIP: new}))
+    result = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(path), "--output", str(tmp_path / "clip.ep"),
+        "--media-urls", str(mapping),
+    ])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["media_players"]["feedback"]["src"] == new
+    assert new in Survey.git.load(tmp_path / "clip.ep", sync_coop=False)["feedback"].question_text
+
+
+def test_native_audio_keeps_autoplay_and_no_controls():
+    data, _ = study('<audio autoplay="true">\n<source src="' + CLIP + '" type="audio/mp3"></audio>')
+    report = import_qsf(data)
+    assert report.video_settings["feedback"]["media_player"] == dict(
+        kind="audio", src=CLIP, autoplay=True, controls=False,
+    )
+    assert "[audio] [" + CLIP + "]" in report.survey["feedback"].question_text
+    with pytest.raises(ValueError):
+        import_qsf(data, media_urls={CLIP: "http://bad.invalid/"})
+
+
+@pytest.mark.parametrize("text", [
+    NATIVE * 2, NATIVE.replace("https:", "http:"),
+    NATIVE.replace("<video ", '<video onload="bad" '),
+    NATIVE.replace("<source", '<source src="https://example.org/other"><source'),
+    NATIVE.replace("controls", "muted"), NATIVE.replace('width="640"', 'width="0"'),
+    NATIVE.replace(CLIP, "https://example.org/" + PIPE),
+])
+def test_ambiguous_players_remain_for_review(text):
+    assert not import_qsf(study(text)[0]).video_settings
+
+
+def test_archived_quicktime_is_an_inert_link_with_an_optional_replacement():
+    url = "https://lab.qualtrics.com/CP/File.php?F=F_abc"
+    text = (
+        '<embed align="middle" autoplay="false" bgcolor="white" class="qmedia" controller="true" '
+        'height="260" pluginspage="http://www.apple.com/quicktime/download/" src="' + url +
+        '" type="video/quicktime" width="320" />'
+    )
+    data, block = study(text)
+    block["BlockElements"].pop()
+    for urls in ({}, {url: CLIP}):
+        bank = import_qsf(data, include_archived_questions=True, media_urls=urls).archived_questions
+        record, = bank.questions
+        name, = record["edsl_names"]
+        assert bank.survey[name].question_text == record["archived_video_url"] == urls.get(url, url)
+        assert not bank.video_settings

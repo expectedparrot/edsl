@@ -84,7 +84,7 @@ from .ordinal_groups import compile_ordinal_groups
 from .counter_pages import compile_counter_pages
 from .prompt_content import styled_prompt
 from .text_prefills import text_prefills
-from .video import archived_embed, choice_video, responsive_frame, youtube_message
+from .video import archived_embed, choice_video, legacy_youtube, native_player, responsive_frame, youtube_message
 from .questions import (
     archived_player, bound_choice_passage, budget_slider_positions, choice_spacer, convert_item, display, profile_checkboxes,
     has_numeric_validation, labels, make_name, navigation_messages, source_number, transcription_prompt,
@@ -1032,6 +1032,7 @@ def import_qsf(
     include_archived_questions=False,
     attach_random_rows=True,
     graphics=None,
+    media_urls=None,
     completion_messages=None,
     choice_layouts=None,
     empty_branch_conditions=None,
@@ -1046,6 +1047,7 @@ def import_qsf(
     qualifying completions independently of allocation. Reuse the saved
     survey identity and backend when resuming. Set ``include_archived_questions``
     to collect native definitions outside the source flow in a separate bank.
+    Map original HTTPS clips to verified playback URLs with ``media_urls``.
     Set ``time_zone`` to the source account's IANA zone for start-date routing.
     A uniform entry draw over literal fields becomes a randomly sampled
     ScenarioList. Set attach_random_rows=False to keep an in-survey draw.
@@ -1103,7 +1105,16 @@ def import_qsf(
             if qid in raw_questions:
                 duplicate_qids.add(qid)
             raw_questions[qid] = _compiler_payload(payload)
+    if media_urls is not None and not isinstance(media_urls, dict):
+        raise ValueError("media_urls must map original media URLs to replacement URLs")
+    if any(not isinstance(k, str) or not isinstance(v, str) for k, v in (media_urls or {}).items()):
+        raise ValueError("media_urls must contain HTTPS URL strings")
+    media_urls = {
+        static_https_url(original_url): static_https_url(replacement)
+        for original_url, replacement in (media_urls or {}).items()
+    }
     settings = dict(
+        media_urls=media_urls,
         duplicate_qids=duplicate_qids,
         allocation_scope=allocation_scope,
         attach_random_rows=attach_random_rows,
@@ -1156,7 +1167,7 @@ def import_qsf(
     result.after_end_flow_ids = after_end
     if include_archived_questions:
         result.archived_questions = _Compiler(
-            parsed, raw_questions, graphics=graphics, duplicate_qids=duplicate_qids
+            parsed, raw_questions, graphics=graphics, duplicate_qids=duplicate_qids, media_urls=media_urls
         ).archived_bank(
             survey_class, compiler.excluded_placements, live=compiler
         )
@@ -1167,8 +1178,9 @@ class _Compiler:
     def __init__(
         self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True, graphics=None, completion_messages=None,
         ignore_editor_fields=False, duplicate_qids=frozenset(), time_zone="UTC", source_data=None,
-        quota_exit_priority=None,
+        quota_exit_priority=None, media_urls=None,
     ):
+        self.media_urls = media_urls or {}
         self.duplicate_qids = duplicate_qids
         self.completion_messages = validate_completion_library(completion_messages)
         self.pending_in_page_conditions = []
@@ -13272,7 +13284,9 @@ class _Compiler:
             elif descriptive and raw.get("QuestionText_Unsafe", q.raw_text) == q.raw_text:
                 video = youtube_message(q.raw_text, {} if archived else text_answers or {})
                 if archived and not video:
-                    player = archived_embed(q.raw_text)
+                    player = archived_embed(q.raw_text, self.media_urls)
+                elif not video and (legacy := legacy_youtube(q.raw_text)):
+                    video = legacy, dict(allow_fullscreen=False)
             elif not archived and not carry and not q.choices and not q.scale:
                 video = choice_video(raw)
             if video or player or missing_player:
@@ -14070,4 +14084,20 @@ class _Compiler:
                     ],
                     sample_size=len(row_pool),
                 ))
+        if (not archived and not self.scripted and not raw.get("QuestionJS")
+                and len(items) == 1 and items[0].question_type in ("survey_message", "multiple_choice")
+                and items[0].question_name not in self.message_prompts
+                and items[0].question_name not in self.video_settings
+                and re.search(r"<(?:video|audio)\b", q.raw_text or "", re.I)):
+            item = items[0]
+            result = native_player(q.raw_text, item.question_text, self.media_urls)
+            if result:
+                settings, item.question_text = result
+                self.video_settings[item.question_name] = {"media_player": settings}
+                if raw.get("QuestionText_Unsafe", q.raw_text) != q.raw_text:
+                    self.report(
+                        q.id, "VideoEditorDraft",
+                        "Check the active media against the different saved editor draft.",
+                        category="question_content",
+                    )
         return items

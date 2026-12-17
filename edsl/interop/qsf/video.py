@@ -1,4 +1,4 @@
-"""Translate standalone YouTube players to a message and inert Humanize settings."""
+"""Translate static HTML media and YouTube players to typed Humanize settings."""
 
 import re
 from html import unescape
@@ -35,6 +35,9 @@ def youtube_message(text, answers, *, responsive=False):
         if movie:
             return _BASE + movie[1], dict(autoplay=True, rel=False)
         return None
+    # A muted video tag without a source inside an iframe is inert fallback text.
+    if not responsive and text.endswith("><video muted></iframe>"):
+        return youtube_message(text.replace("><video muted></iframe>", "></iframe>"), {}, responsive=True)
     frame = re.fullmatch(r"<iframe([^<>]+)>\s*</iframe>", text)
     if not frame:
         return None
@@ -166,14 +169,108 @@ def choice_video(raw):
     return _BASE + match[1], dict(autoplay=match[2] == "1", rel=match[3] == "1", allow_fullscreen=False)
 
 
-def archived_embed(text):
-    """Keep a legacy qmedia reference as an inert link only."""
+def legacy_youtube(text):
+    """Read the video ID from the single-player Flash template."""
     if not isinstance(text, str):
         return None
     match = re.fullmatch(
         r'<embed class="qmedia" height="[1-9][0-9]*" pluginspage="https?://adobe\.com/flashplayer/" '
         rf'quality="best" src="https://www\.youtube\.com/v/({_ID})" '
-        r'width="[1-9][0-9]*" wmode="transparent"\s*/>',
+        r'width="[1-9][0-9]*" wmode="transparent"\s*(?:/>|></embed>)'
+        r'(?:\s*<div><br\s*/>\s*&nbsp;</div>)?',
         text.strip(),
     )
     return _BASE + match[1] if match else None
+
+
+def archived_embed(text, replacements):
+    """Keep a legacy qmedia reference as an inert link only."""
+    if not isinstance(text, str):
+        return None
+    quicktime = re.fullmatch(
+        r'<embed align="middle" autoplay="(?:false|true)" bgcolor="white" class="qmedia" '
+        r'controller="(?:false|true)" height="[1-9][0-9]*" '
+        r'pluginspage="https?://www\.apple\.com/quicktime/download/" '
+        r'src="(https://(?:[a-zA-Z0-9-]+\.)+qualtrics\.com/(?:CP|ControlPanel)/File\.php\?F=F_[a-zA-Z0-9]+)" '
+        r'type="video/quicktime" width="[1-9][0-9]*"\s*/>',
+        text.strip(),
+    )
+    if quicktime:
+        return replacements.get(quicktime[1], quicktime[1])
+    return legacy_youtube(text)
+
+
+def native_player(text, prompt, replacements):
+    """Read one static HTML5 player. Drop obsolete plugin fallbacks entirely."""
+    from html.parser import HTMLParser
+    from ...coop.completion_redirects import static_https_url
+
+    class Player(HTMLParser):
+        kind = source = attrs = None
+        closed = False
+
+        def handle_starttag(self, tag, attrs):
+            if tag in ("iframe", "object", "script", "track"):
+                raise ValueError
+            if tag in ("audio", "video", "source"):
+                fields = dict(attrs)
+                if len(fields) != len(attrs):
+                    raise ValueError
+                if tag == "source":
+                    if (not self.kind or self.closed or self.source or not fields.get("src")
+                            or set(fields) - {"src", "type"}
+                            or not fields.get("type", self.kind + "/").startswith(self.kind + "/")):
+                        raise ValueError
+                    self.source = fields["src"]
+                else:
+                    if self.kind:
+                        raise ValueError
+                    self.kind, self.attrs = tag, fields
+                    self.source = fields.pop("src", None)
+            elif tag == "embed" and (not self.kind or self.closed):
+                raise ValueError
+
+        def handle_endtag(self, tag):
+            if tag in ("audio", "video"):
+                if self.kind != tag or self.closed:
+                    raise ValueError
+                self.closed = True
+
+    parser = Player()
+    try:
+        parser.feed(text)
+        parser.close()
+        if not parser.closed or not parser.source:
+            return None
+        src = static_https_url(parser.source.strip())
+    except ValueError:
+        return None
+    attrs = parser.attrs
+    kind = parser.kind
+    if (attrs.pop("class", "qmedia") != "qmedia"
+            or attrs.pop("style", "") not in ("", "font-weight: bold;")
+            or set(attrs) - {"autoplay", "controls", "width", "height", "preload"}):
+        return None
+    settings = dict(kind=kind, src=replacements.get(src, src))
+    for flag in ("controls", "autoplay"):
+        if flag in attrs and attrs[flag] not in (None, "", flag, "true"):
+            return None
+        settings[flag] = flag in attrs
+    if not (settings["autoplay"] or settings["controls"]):
+        return None
+    for dim in ("width", "height"):
+        if dim in attrs:
+            value = attrs[dim] or ""
+            if not re.fullmatch("[1-9][0-9]{0,3}", value) or int(value) > 8192:
+                return None
+            settings[dim] = int(value)
+    if "preload" in attrs:
+        if attrs["preload"] not in ("none", "metadata", "auto"):
+            return None
+        settings["preload"] = attrs["preload"]
+    # Require the fallback generated by the importer to refer to this exact source.
+    marker = re.compile(r"\[" + kind + r"\]\s+\[\s*" + re.escape(src) + r"\s*\]")
+    if len(marker.findall(prompt)) != 1:
+        return None
+    updated = marker.sub(lambda m: f"[{kind}] [{settings['src']}]", prompt)
+    return settings, updated

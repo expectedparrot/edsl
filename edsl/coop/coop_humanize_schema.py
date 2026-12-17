@@ -47,7 +47,7 @@ from .browser_metadata import BrowserMetadataCapture, validate_capture_names
 from .completion_messages import CompletionMessages
 from .entry_quota import EntryQuota
 from .start_date import StartDate
-from .completion_redirects import CompletionRedirects
+from .completion_redirects import CompletionRedirects, StaticHttpsUrl
 
 
 class HumanizeSchemaBase(BaseModel):
@@ -1678,8 +1678,28 @@ class DrillDownFormat(HumanizeSchemaBase):
         }
 
 
+class MediaPlayer(HumanizeSchemaBase):
+    """Replace one exact audio or video reference in the served prompt."""
+
+    kind: Literal["audio", "video"]
+    src: StaticHttpsUrl
+    autoplay: StrictBool = False
+    controls: StrictBool = True
+    preload: Literal["none", "metadata", "auto"] = "metadata"
+    width: Optional[int] = Field(default=None, strict=True, ge=1, le=8192)
+    height: Optional[int] = Field(default=None, strict=True, ge=1, le=8192)
+
+    @model_validator(mode="after")
+    def require_playback(self):
+        if not self.controls and not self.autoplay:
+            raise ValueError("Media needs controls or autoplay")
+        return self
+
+
 class MultipleChoiceHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the multiple choice question type."""
+
+    media_player: Optional[MediaPlayer] = None
 
     preselected_option: Optional[str] = Field(
         default=None, description="Answer label initially selected for the respondent."
@@ -1970,6 +1990,7 @@ class SurveyMessageHumanizeSchema(QuestionHumanizeSchemaBase):
     prompt_content: Optional[list[Union[str, PromptElement]]] = None
     show_prompt_image: Optional[bool] = None
     youtube_video: Optional[YouTubePlayer] = None
+    media_player: Optional[MediaPlayer] = None
     human_verification: Optional[Literal["turnstile"]] = None
     javascript: Optional[QuestionJavaScript] = None
 
