@@ -1232,6 +1232,38 @@ and limits and set `include` to `false` or `true`. Pass the JSON using
 `--quota-membership membership.json`. If including the counter, check
 `data.quota_exit_conflicts` before choosing an exit order.
 
+When two exits differ only in whether they count the response, EDSL
+compares the conditions for each pair with opposite counting rules.
+For example, one age cannot satisfy both 18–30 and 31–40. Two
+overlapping age bands that both suppress increments can share a page
+with a counted band that is disjoint from both. No priority is needed
+in that case.
+
+For an unresolved page, `counting_pairs` lists potential overlaps as
+`[counted_id, suppressed_id]`. A pair stays on the list if the importer
+cannot prove the conditions disjoint. `count_first` and `suppress_first`
+are alternative full orders for testing. Neither is applied automatically.
+These fields are available only when the other ending settings agree.
+
+```python
+from edsl.interop.qsf import import_qsf
+
+draft = import_qsf(source, allocation_scope="review")
+page, = draft.quota_exit_conflicts  # Example with one unresolved page
+print(page["after"], page["counting_pairs"])
+for mode in ("count_first", "suppress_first"):
+    trial = import_qsf(source, allocation_scope=mode, quota_exit_priority=page[mode])
+    print(mode, len(trial.quotas))
+```
+
+Use separate state for the two trials. Fill both counters, leave a
+third matching counter one place from its limit and test a respondent
+who matches all three. Both trials should end the response. Then try
+someone who matches only the third counter. A counted exit can fill
+that last place. Confirm the priority with the author before launch.
+For a mixed policy, pass the confirmed IDs in order, highest first,
+using `quota_exit_priority` or repeating `--quota-exit-priority`.
+
 A QSF may declare an automatic counter outside its only `PlaceInAll`
 group. Inspect `data.quota_membership` before enabling it. Each unlisted
 ID has its original `group_id`, `limit` and an unset `include`. Ask the

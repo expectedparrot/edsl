@@ -100,7 +100,7 @@ def _scenario_attachment(package):
 @click.option(
     "--quota-exit-priority", multiple=True, metavar="QUOTA_ID",
     help="Repeat in confirmed order, highest first, for every ID at a conflicting page. "
-         "See data.quota_exit_conflicts. Requires --allocation-scope.",
+         "See data.quota_exit_conflicts for potential counting_pairs and trial orders. Requires --allocation-scope.",
 )
 @click.option(
     "--include-archived-questions",

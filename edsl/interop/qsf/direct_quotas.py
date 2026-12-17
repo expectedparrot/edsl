@@ -966,6 +966,27 @@ class DirectQuotaPlan(QuotaPlan):
             previous.append(required)
         return True
 
+    def _counting_conflict(self, compiler, keys, options):
+        """Compare only exits whose counting policies disagree on this page."""
+        policies = [{k: v for k, v in option.items() if k != "CountQuotas"} for option in options]
+        if any(p != policies[0] for p in policies):
+            return None
+        counted = [k for k, opt in zip(keys, options) if opt.get("CountQuotas") != "No"]
+        suppressed = [k for k, opt in zip(keys, options) if opt.get("CountQuotas") == "No"]
+        if not counted or not suppressed:
+            return None
+        pairs = []
+        for a in counted:
+            for b in suppressed:
+                # Repeated checkpoints can observe different answers. A proof
+                # about a single answer is insufficient for those checks.
+                if self.multiple_checks.isdisjoint((a, b)) and _disjoint_conditions(
+                    compiler, [self.definitions[k]["Logic"] for k in (a, b)]
+                ):
+                    continue
+                pairs.append([a, b])
+        return dict(counting_pairs=pairs, count_first=counted + suppressed, suppress_first=suppressed + counted)
+
     def _exit(self, compiler, key, options):
         from .importer import _end_settings
 
@@ -1373,9 +1394,17 @@ class DirectQuotaPlan(QuotaPlan):
                     priorities[end, key] = compiler.quota_exit_priority[key]
                     routes[end].append(([key], automatic[key].get("EndSurveyOptions", {})))
             else:
+                review = self._counting_conflict(compiler, keys, options)
+                if review is not None and not review["counting_pairs"]:
+                    # Two matches can still coincide within one policy.
+                    # Neither action can compete with the opposite policy.
+                    for key, option in zip(keys, options):
+                        routes[end].append(([key], option))
+                    continue
                 compiler.quota_exit_conflicts.append(dict(
                     after=compiler.items[end - 1].question_name,
                     count_on_exit={key: opt.get("CountQuotas") != "No" for key, opt in zip(keys, options)},
+                    **(review or {}),
                 ))
                 compiler.report(
                     keys[0], "Quota",

@@ -1241,6 +1241,8 @@ def import_qsf(
     When simultaneous automatic exits disagree, pass quota_exit_priority
     as a confirmed list of quota IDs, highest priority first. Check
     quota_exit_conflicts on the draft for the IDs at each unresolved page.
+    When only counting differs, counting_pairs lists potential conflicts.
+    Use the count_first or suppress_first order only after confirmation.
     """
     if allocation_scope is not None and (
         not isinstance(allocation_scope, str) or not allocation_scope.strip()

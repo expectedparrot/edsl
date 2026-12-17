@@ -26,7 +26,8 @@ def conflict(first_limit=0, second_limit=0):
 def test_no_implicit_tie_break_or_partial_writes(priority):
     report = import_qsf(conflict(), allocation_scope="tie", quota_exit_priority=priority)
     assert report.quota_exit_conflicts == [
-        dict(after="gender", count_on_exit={"QO_A": False, "QO_B": True})
+        dict(after="gender", count_on_exit={"QO_A": False, "QO_B": True},
+             counting_pairs=[["QO_B", "QO_A"]], count_first=["QO_B", "QO_A"], suppress_first=["QO_A", "QO_B"])
     ]
     assert any(d.feature == "Quota" for d in report.diagnostics)
     assert not report.survey._state_before_writes
@@ -87,6 +88,8 @@ def test_cli_priority_and_survey_constructor(tmp_path):
 
     draft = imported("draft.ep")
     assert draft["quota_exit_conflicts"][0]["count_on_exit"] == {"QO_A": False, "QO_B": True}
+    assert draft["quota_exit_conflicts"][0]["counting_pairs"] == [["QO_B", "QO_A"]]
+    assert draft["quota_exit_conflicts"][0]["count_first"] == ["QO_B", "QO_A"]
     ready = imported("ready.ep", "--quota-exit-priority", "QO_B", "--quota-exit-priority", "QO_A")
     assert not ready["quota_exit_conflicts"]
     assert [q["checks"][0]["exit_priority"] for q in ready["completion_quotas"]] == [2, 1]
@@ -115,3 +118,85 @@ def test_disjoint_choices_share_only_identical_redirects():
         assert answers[report.quotas[i]["exit_question"]] == "QuotaMet"
         assert [j for j, p in enumerate(report.quotas)
                 if answers.get(p["exit_records"][0]["question"]) == "counted"] == ([] if i == 1 else [i])
+
+
+def mixed_choices(second=2):
+    data = conflict()
+    a, b = data["SurveyElements"][-2:]
+    b["Payload"]["Logic"] = branch("QIDgender", second, [], "unused")["BranchLogic"]
+    c = deepcopy(a)
+    c["PrimaryAttribute"] = c["Payload"]["ID"] = "QO_C"
+    data["SurveyElements"][-3]["Payload"]["Quotas"].append("QO_C")
+    data["SurveyElements"].append(c)
+    return data
+
+
+def test_two_simultaneous_exits_disjoint_from_counted_exit():
+    data = mixed_choices()
+    report = import_qsf(data, allocation_scope="tie")
+    assert not report.quota_exit_conflicts and not report.diagnostics
+    a, b, c = report.quotas
+    survey = Survey.from_dict(report.survey.to_dict())
+    for i, (label, full) in enumerate([("Woman", [a, c]), ("Man", [b]), ("Nonbinary", [])]):
+        out = run(survey, [(str(i), label, "")])[0].answer
+        assert [p for p in (a, b, c) if out.get(p["checks"][0]["question"]) == "met"] == full
+        assert (out.get("end") == "ok") == (not full)
+        writes = [p["quota_id"] for p in (a, b, c) for r in p["exit_records"]
+                  if out.get(r["question"]) == "counted"]
+        assert writes == (["QO_B"] if label == "Man" else [])
+
+
+def test_only_cross_policy_pairs_need_review():
+    data = mixed_choices()
+    data["SurveyElements"][-1]["Payload"]["Logic"] = branch("QIDgender", 2, [], "unused")["BranchLogic"]
+    review, = import_qsf(data, allocation_scope="tie").quota_exit_conflicts
+    assert review["counting_pairs"] == [["QO_B", "QO_C"]]
+    assert review["count_first"] == ["QO_B", "QO_A", "QO_C"]
+    assert review["suppress_first"] == ["QO_A", "QO_C", "QO_B"]
+    for option in ("count_first", "suppress_first"):
+        resolved = import_qsf(data, allocation_scope="tie", quota_exit_priority=review[option])
+        assert not resolved.diagnostics
+        result = run(resolved.survey, [(option, "Man", "")])[0].answer
+        records = [r["question"] for p in resolved.quotas for r in p["exit_records"]]
+        assert sum(result.get(name) == "counted" for name in records) == (2 if option == "count_first" else 0)
+
+
+def test_different_destinations_cannot_be_resolved_by_counting_policy():
+    data = conflict()
+    for index, e in enumerate(data["SurveyElements"][-2:]):
+        e["Payload"]["EndSurveyOptions"].update(
+            SurveyTermination="Redirect", EOSRedirectURL=f"https://example.org/{index}"
+        )
+    report = import_qsf(data, allocation_scope="tie")
+    review, = report.quota_exit_conflicts
+    assert set(review) == {"after", "count_on_exit"}
+    assert not report.survey._state_before_writes
+
+
+@pytest.mark.parametrize("minimum,needs_review", [(31, False), (30, True), (29, True)])
+def test_numeric_bands_require_disjoint_bounds(minimum, needs_review):
+    data = conflict()
+    data["SurveyElements"][0]["Payload"] = dict(
+        QuestionID="QIDgender", QuestionType="TE", Selector="SL", QuestionText="Age",
+        DataExportTag="gender", Validation={"Settings": {
+            "Type": "ContentType", "ContentType": "ValidNumber", "ForceResponse": "ON",
+        }},
+    )
+    for e, (op, val) in zip(data["SurveyElements"][-2:],
+                            [("LessThanOrEqual", 30), ("GreaterThanOrEqual", minimum)]):
+        e["Payload"]["Logic"]["0"]["0"].update(
+            ChoiceLocator="q://QIDgender/ChoiceTextEntryValue", Operator=op, RightOperand=str(val)
+        )
+    report = import_qsf(data, allocation_scope="tie")
+    assert bool(report.quota_exit_conflicts) == needs_review
+    assert bool(report.survey._state_before_writes) != needs_review
+    if needs_review:
+        assert report.quota_exit_conflicts[0]["counting_pairs"] == [["QO_B", "QO_A"]]
+    else:
+        assert [(d.source_id, d.feature) for d in report.diagnostics] == [("QIDgender", "Validation")]
+        a, b = report.quotas
+        for value, winner in [(30, a), (31, b)]:
+            result = run(report.survey, [(str(value), value, "")])[0].answer
+            assert result[winner["exit_question"]] == "QuotaMet"
+            assert sum(result.get(r["question"]) == "counted"
+                       for p in (a, b) for r in p["exit_records"]) == int(winner is b)
