@@ -1,10 +1,14 @@
 """Compile grouped display and branch conditions from a Qualtrics BooleanExpression."""
 
 from collections import Counter
+from hashlib import sha256
+import json
 import re
 
+from .country import empty_country_screen
 
-def empty_branch_inputs(source, reachable, supplied):
+
+def empty_branch_inputs(source, reachable, supplied, *, end_settings):
     """Bind a confirmed constant only to an empty condition in a fixed flow.
 
     Empty actions, incomplete terms and randomizer admission have different
@@ -26,13 +30,16 @@ def empty_branch_inputs(source, reachable, supplied):
         for node in walk(reachable)
     ):
         return {}
+    # Qualtrics preserves flow IDs across edits to tests, sibling order and
+    # termination options. Bind a decision to the exported flow as well.
+    digest = sha256(json.dumps(source.flow.raw, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     counts = Counter(node.id for node in walk(source.flow) if isinstance(node.id, str))
     manifest = {}
 
     def unique(node):
         return isinstance(node.id, str) and node.id.strip() and counts[node.id] == 1
 
-    def consider(node, parents):
+    def consider(node, parents, parent=None):
         if node.type not in ("root", "branch") or not unique(node):
             return
         if (node.type == "branch" and node.children
@@ -43,12 +50,17 @@ def empty_branch_inputs(source, reachable, supplied):
                         for step in walk(node))):
             manifest[node.id] = {
                 "survey_id": source.id,
+                "flow_sha256": digest,
                 "parent_flow_ids": parents,
                 "child_flow_ids": [child.id for child in node.children],
                 "take_branch": None,
             }
+            if len(parents) == 2 and parent is not None:
+                screen = empty_country_screen(parent, node, source, end_settings)
+                if screen:
+                    manifest[node.id]["country_screen"] = screen
         for child in node.children:
-            consider(child, [*parents, node.id])
+            consider(child, [*parents, node.id], node)
 
     if isinstance(source.id, str) and source.id.strip():
         consider(reachable, [])
@@ -57,7 +69,10 @@ def empty_branch_inputs(source, reachable, supplied):
             raise ValueError(f"No unique empty branch condition for {key}")
         if (not isinstance(entry, dict) or type(entry.get("take_branch")) is not bool
                 or dict(entry, take_branch=None) != manifest[key]):
-            raise ValueError(f"{key} needs the original survey and flow IDs and a Boolean take_branch")
+            raise ValueError(
+                f"{key} needs the current empty_branch_conditions record and a Boolean take_branch. "
+                "Reimport the QSF and confirm the decision against the current flow."
+            )
         manifest[key]["take_branch"] = entry["take_branch"]
     return manifest
 

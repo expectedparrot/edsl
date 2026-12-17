@@ -1001,6 +1001,21 @@ of completed responses. Reopen the saved survey, test both sides of the
 parent and verify each nested condition and the exact exit flag. For a
 new design, express the intended conditions directly in skip rules.
 
+For an empty branch inside a country check leading to a screened message,
+inspect `country_screen.when_parent_reached` in the decision entry. Each
+example lists a country code and the exit flow ID for each value of
+`take_branch`. A blank code means an unknown country. A null exit means
+only that this screen does not fire. Other screens can still end the survey.
+For example, with `CountryCode NotEqualTo US`, an unknown country and US
+both bypass this screen. CA reaches the exit only with `take_branch=true`.
+Test on a path where no earlier device or consent rule stops the visit.
+
+These examples show EDSL behavior under each assumption. They cannot
+establish the original Qualtrics behavior. Copy the complete current entry,
+including `flow_sha256` and any examples. Change only `take_branch` after
+confirmation. Regenerate decisions when the flow changes or a saved
+record predates the digest.
+
 For an `InactiveAdmission` finding, match `data.inactive_branch_sources[].flow_id`
 to an alternative in `data.allocations`. Check the full predicate, including
 any OR terms. An unplaced question cannot supply a positive display or

@@ -1154,7 +1154,8 @@ def import_qsf(
     For an unreachable country exit, supply a confirmed replacement_code
     in the corresponding country_code_replacements record.
     For an empty branch predicate, pass the corresponding empty_branch_conditions
-    entry with take_branch set to the confirmed Boolean. Parent guards still apply.
+    entry with take_branch set to the confirmed Boolean. Keep flow_sha256 and
+    any country_screen cases. Parent guards still apply.
     For a missing simple quota in a branch, copy quota_references from
     the draft and set replacement_id to a confirmed branch counter.
     For unlisted automatic counters, copy the draft quota_membership and
@@ -1220,7 +1221,9 @@ def import_qsf(
     )
     parsed, after_end = _reachable_root(QSFParser(data).parse() if revised else original)
     exits = country_exit_inputs(original, parsed.flow, country_code_replacements)
-    conditions = empty_branch_inputs(original, parsed.flow, empty_branch_conditions)
+    conditions = empty_branch_inputs(
+        original, parsed.flow, empty_branch_conditions, end_settings=_end_settings
+    )
     raw_questions = {}
     duplicate_qids = set()
     for element in data["SurveyElements"]:

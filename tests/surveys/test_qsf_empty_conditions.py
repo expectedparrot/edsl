@@ -1,6 +1,7 @@
 """Author decisions for otherwise empty predicates stay scoped to the source branch."""
 
 from copy import deepcopy
+from hashlib import sha256
 import json
 
 import pytest
@@ -33,7 +34,10 @@ def test_author_decision_keeps_parent_check_and_original_source(decision):
     draft = import_qsf(data)
     assert any(d.feature == "BranchLogic" for d in draft.diagnostics)
     inputs = draft.empty_branch_conditions
+    flow = data["SurveyElements"][3]["Payload"]
+    digest = sha256(json.dumps(flow, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     assert inputs == {"FL_missing": {
+        "flow_sha256": digest,
         "survey_id": "SV_example", "parent_flow_ids": ["FL_root", "FL_gate"],
         "child_flow_ids": ["FL_end"], "take_branch": None,
     }}
@@ -136,3 +140,96 @@ def test_cli_records_inputs_and_rejects_repeated_ids(tmp_path):
     result, _ = invoke(path, tmp_path / "invalid.ep", option, str(decisions))
     assert result.exit_code and "Duplicate key" in result.output
     assert not (tmp_path / "invalid.ep").exists()
+
+
+def country_gate(code="US", operator="NotEqualTo"):
+    data = example()
+    parent = data["SurveyElements"][3]["Payload"]["Flow"][1]
+    parent["BranchLogic"]["0"]["0"] = dict(
+        LogicType="GeoIP", Type="Expression", LeftOperand="loc://CountryCode",
+        RightOperand=code, Operator=operator,
+    )
+    end = parent["Flow"][0]["Flow"][0]
+    end.update(EndingType="Advanced", Options={
+        "Advanced": "true", "SurveyTermination": "DisplayMessage",
+        "EOSMessage": "MS_test", "EOSMessageLibrary": "UR_test", "ResponseFlag": "Screened",
+    })
+    return data
+
+
+@pytest.mark.parametrize("code,operator", [("US", "NotEqualTo"), ("CA", "EqualTo")])
+def test_empty_screen_examples_match_saved_routes(tmp_path, code, operator):
+    data = country_gate(code, operator)
+    path = tmp_path / "source.qsf"
+    path.write_text(json.dumps(data))
+    result, receipt = invoke(path, tmp_path / "draft.ep")
+    assert result.exit_code == 0, result.output
+    entry = receipt["data"]["empty_branch_conditions"]["FL_missing"]
+    assert entry["take_branch"] is None
+    preview = entry["country_screen"]
+    assert preview["parent_flow_id"] == "FL_gate" and preview["exit_flow_id"] == "FL_end"
+    assert preview["country_code"] == code and preview["operator"] == operator
+    assert preview["response_flag"] == "Screened" and "MS_test" not in json.dumps(preview)
+    cases = preview["when_parent_reached"]
+    assert {r["country_code"] for r in cases} == {"US", "CA", ""}
+    for take in (True, False):
+        report = import_qsf(data, empty_branch_conditions={"FL_missing": dict(entry, take_branch=take)})
+        saved = Survey.from_dict(report.survey.to_dict())
+        stop, = report.flow_endings
+        assert stop["response_flag"] == "Screened"
+        index = saved.question_names.index(stop["question"])
+        rule, = [r for r in saved.rule_collection.non_default_rules if r.current_q == index and r.before_rule]
+        for row in cases:
+            value = row["country_code"]
+            skip = rule.evaluate({"scenario." + report.country_code_field: value})
+            expected = "FL_end" if take and value == "CA" else None
+            assert (None if skip else stop["flow_id"]) == expected
+            assert row["exit_if_true" if take else "exit_if_false"] == expected
+
+
+@pytest.mark.parametrize("case", ["country", "operator", "ending", "sibling", "stale", "tamper", "message"])
+def test_reject_stale_decision_even_if_ids_are_unchanged(case):
+    data = country_gate()
+    decisions = import_qsf(data).empty_branch_conditions
+    entry = decisions["FL_missing"]
+    entry["take_branch"] = True
+    flow = data["SurveyElements"][3]["Payload"]["Flow"]
+    parent = flow[1]
+    options = parent["Flow"][0]["Flow"][0]["Options"]
+    if case == "country":
+        parent["BranchLogic"]["0"]["0"]["RightOperand"] = "CA"
+    elif case == "operator":
+        parent["BranchLogic"]["0"]["0"]["Operator"] = "EqualTo"
+    elif case == "ending":
+        options["ResponseFlag"] = "QuotaMet"
+    elif case == "message":
+        options["EOSMessage"] = "MS_other"
+    elif case == "sibling":
+        flow[0], flow[2] = flow[2], flow[0]
+    elif case == "tamper":
+        entry["country_screen"]["when_parent_reached"][0]["exit_if_true"] = "FL_end"
+    else:
+        del entry["flow_sha256"]
+    with pytest.raises(ValueError, match="FL_missing"):
+        import_qsf(data, empty_branch_conditions=decisions)
+
+
+@pytest.mark.parametrize("case", ["compound", "empty", "unknown", "quota", "discard", "second_action"])
+def test_country_examples_require_a_single_supported_screen(case):
+    data = country_gate()
+    parent = data["SurveyElements"][3]["Payload"]["Flow"][1]
+    options = parent["Flow"][0]["Flow"][0]["Options"]
+    group = parent["BranchLogic"]["0"]
+    if case == "compound":
+        group["1"] = dict(group["0"], RightOperand="CA", Conjunction="And")
+    elif case in ("empty", "unknown"):
+        group["0"]["RightOperand"] = "" if case == "empty" else "XX"
+    elif case == "quota":
+        options["ResponseFlag"] = "QuotaMet"
+    elif case == "discard":
+        options["IgnoreResponse"] = "Yes"
+        options["CountQuotas"] = "No"
+    else:
+        parent["Flow"].append({"Type": "EndSurvey", "FlowID": "FL_other"})
+    entry = import_qsf(data).empty_branch_conditions["FL_missing"]
+    assert "country_screen" not in entry

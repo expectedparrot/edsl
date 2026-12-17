@@ -203,8 +203,9 @@ def import_qsf_command(
     Review unreachable exits in data.country_code_replacements.
     Supply replacement_code only if the author confirms which country
     should trigger the exit. Keep the original IDs and literal.
-    For data.empty_branch_conditions, keep the survey and flow IDs and
-    set take_branch only for confirmed conditions. A true value still
+    Inspect country_screen in data.empty_branch_conditions for the
+    effect of each decision on a screened exit. Keep the complete entry,
+    including flow_sha256. Set only take_branch. A true value still
     requires every parent condition. Omit unresolved entries.
     Check data.inferred_duration_screens before launch. A transposed
     clock field can control a screen that discards the response.

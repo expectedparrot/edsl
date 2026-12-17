@@ -20,10 +20,10 @@ VN VU WF WS YE YT ZA ZM ZW
 _COUNTRY_NAMES = {"United States": "US", "France": "FR"}
 
 
-def _impossible_country_exit(node):
-    """Match a single positive equality guarding only a survey exit."""
+def _country_gate(node, child_type):
+    """One country-code test controlling one action, with no other conditions."""
     if (node.type != "branch" or len(node.children) != 1
-            or node.children[0].type != "end_survey"
+            or node.children[0].type != child_type
             or node.raw.keys() - {"Type", "FlowID", "Description", "BranchLogic", "Flow"}):
         return None
     logic = node.branch_logic
@@ -35,8 +35,44 @@ def _impossible_country_exit(node):
     test = group.get("0")
     if (not isinstance(test, dict) or test.get("Type") != "Expression"
             or test.get("LogicType") != "GeoIP" or test.get("LeftOperand") != "loc://CountryCode"
-            or test.get("Operator") != "EqualTo"
+            or test.get("Operator") not in ("EqualTo", "NotEqualTo")
             or test.keys() - {"Type", "LogicType", "LeftOperand", "Operator", "RightOperand", "Description"}):
+        return None
+    return test
+
+
+def empty_country_screen(parent, branch, source, end_settings):
+    """Describe a missing inner decision only after the outer screen is reached."""
+    test = _country_gate(parent, "branch")
+    if (not test or parent.children[0] is not branch or len(branch.children) != 1
+            or branch.children[0].type != "end_survey"):
+        return
+    code = country_operand(test)
+    if not code:
+        return
+    end = branch.children[0]
+    settings = end_settings(source, end)
+    if not settings:
+        return
+    _, flag, _, _, _, message = settings
+    if flag != "Screened" or not message or end.raw["Options"].get("IgnoreResponse"):
+        return
+    other = "CA" if code != "CA" else "US"
+    equal = test["Operator"] == "EqualTo"
+    return {
+        "parent_flow_id": parent.id, "operator": test["Operator"], "country_code": code,
+        "exit_flow_id": end.id, "response_flag": "Screened",
+        "when_parent_reached": [
+            {"country_code": value, "exit_if_true": end.id if fires else None, "exit_if_false": None}
+            for value, fires in ((code, equal), (other, not equal), ("", False))
+        ],
+    }
+
+
+def _impossible_country_exit(node):
+    """Match a single positive equality guarding only a survey exit."""
+    test = _country_gate(node, "end_survey")
+    if not test or test["Operator"] != "EqualTo":
         return None
     # Preserve the literal comparison only for static uppercase tokens.
     # Leave unrecognized two-letter codes and piped operands for review.

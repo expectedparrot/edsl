@@ -922,10 +922,28 @@ and nested tests in force. Leave unconfirmed entries out of the mapping
 so the import still flags them. If a condition depends on an answer
 missing from the export, recover the rule from the author. A constant
 would change that survey. The importer checks the survey ID, enclosing
-path and ordered child IDs. Recheck the decision after any source edit,
-even when IDs stay the same. The original document remains unchanged.
+path, ordered child IDs and `flow_sha256`, a digest of the original flow.
+An edit to the parent condition, the ending or the order of earlier
+steps invalidates the old decision. Regenerate older decision files that
+lack the digest. Recheck changes to question wording separately. The
+original document remains unchanged.
 The mapping also works with `Survey.from_qsf` and the CLI option
 `--empty-branch-conditions decisions.json`.
+
+For an empty branch inside a country check leading to a screened message,
+inspect `country_screen.when_parent_reached` in the decision entry. Each
+example lists a country code and the exit flow ID for each value of
+`take_branch`. A blank code means an unknown country. A null exit means
+only that this screen does not fire. Other screens can still end the survey.
+For example, with `CountryCode NotEqualTo US`, an unknown country and US
+both bypass this screen. CA reaches the exit only with `take_branch=true`.
+Test on a path where no earlier device or consent rule stops the visit.
+
+These examples show EDSL behavior under each assumption. They cannot
+establish the original Qualtrics behavior. Copy the complete current entry,
+including `flow_sha256` and any examples. Change only `take_branch` after
+confirmation. Regenerate decisions when the flow changes or a saved
+record predates the digest.
 
 For a supported ending with a `Screened` or `QuotaMet` response flag,
 `report.flow_endings` identifies the hidden compute question and its
