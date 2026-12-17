@@ -5033,6 +5033,22 @@ and Humanize settings. Run
 `ep skills show edsl-surveys --reference references/sampled-options.md`
 for a construction example.
 
+### Display a participant completion code
+
+Check `data.completion_code_providers` after running `ep surveys import-qsf`.
+A descriptive text block or an optional radio question with no choices
+can end in a TurkPrime DynamicKey frame. EDSL preserves the instructions
+as a `SurveyMessage` and sets `completion_code_provider` to `"turkprime"`
+for Humanize. Coopr displays the fixed CloudResearch frame below them.
+The code stays with the provider. EDSL never uses an old code from a
+different editor draft.
+
+This mapping accepts the fixed HTTPS DynamicKey path on the original
+TurkPrime host and its CloudResearch destination, with no query parameters.
+It requires a full-width frame 200 pixels high. Check the placement on
+every eligible route, then test the provider in a recruited session.
+Browser privacy settings may prevent the participant from receiving a code.
+
 ### Collect numbers for items below a rank cutoff
 
 Suppose a respondent ranks five options, then rates each option outside

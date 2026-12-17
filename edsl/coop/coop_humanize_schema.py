@@ -2005,6 +2005,7 @@ class SurveyMessageHumanizeSchema(QuestionHumanizeSchemaBase):
 
     prompt_content: Optional[list[Union[str, PromptElement]]] = None
     show_prompt_image: Optional[bool] = None
+    completion_code_provider: Optional[Literal["turkprime"]] = None
     youtube_video: Optional[YouTubePlayer] = None
     media_player: Optional[MediaPlayer] = None
     human_verification: Optional[Literal["turnstile"]] = None

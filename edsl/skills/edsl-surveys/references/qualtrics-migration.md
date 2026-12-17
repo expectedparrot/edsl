@@ -140,6 +140,11 @@ or `"random_direction"`. Otherwise omit it. Reopen the same attempt and
 check the positions and answer keys. Try new attempts to check the draw.
 Keep the original template and any unknown historical layout unchanged.
 
+For a TurkPrime completion code, compare `data.completion_code_providers`
+with the active question text. Preserve the instructions and the provider
+on the same message. Skip it on refusal. Never copy a code from an editor
+draft. Check delivery in a provider session before using the imported survey.
+
 For a rating after a required drag ranking, inspect `data.rank_thresholds`.
 A cutoff of 2 takes positions 3 and later in the submitted ranking.
 Check the same labels after reversing the order and reloading a saved draw.

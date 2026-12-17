@@ -239,6 +239,7 @@ def import_qsf_command(
     Match data.loop_media_players to page_timers in the saved report by flow_id and loop_row.
     Inspect data.media_players for audio and video. Pass --media-urls with
     a JSON mapping for clips that need a verified direct URL.
+    Check data.completion_code_providers in a participant session before fielding.
     Inspect data.youtube_videos and preview live players with representative
     answers. Check third-party playback, autoplay and privacy before launch.
     Check data.video_editor_drafts against QuestionText and resolve every
@@ -695,6 +696,7 @@ def import_qsf_command(
         "unresolved_video_players": [
             d.source_id for d in report.diagnostics if d.feature == "UnresolvedVideoPlayer"
         ],
+        "completion_code_providers": report.completion_code_providers,
         "youtube_videos": {
             name: entry["youtube_video"] for name, entry in report.video_settings.items()
             if "youtube_video" in entry

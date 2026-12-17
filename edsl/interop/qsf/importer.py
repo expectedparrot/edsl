@@ -76,6 +76,7 @@ from .interaction_templates import deleted_interaction_template
 from .input_templates import deleted_input_template
 from .matrix_sliders import deleted_matrix_sliders, matrix_slider_locator
 from .matrix_followups import deleted_matrix_followup
+from .completion_codes import completion_code
 from .rank_thresholds import deleted_rank_threshold, threshold_binding, threshold_locator
 from .choice_copy_templates import deleted_choice_copy
 from .scale_templates import deleted_scale_template, shuffled_scale_inputs
@@ -745,6 +746,7 @@ class QSFImportResult(_GraphicCaptions):
     scenario_list: ScenarioList | None = None
     scenario_list_method: str | None = None
     archived_questions: QSFArchivedQuestions | None = None
+    completion_code_providers: dict[str, str] = field(default_factory=dict)
     after_end_flow_ids: list[str] = field(default_factory=list)
     map_prompts: dict[str, list] = field(default_factory=dict)
     message_prompts: dict[str, list] = field(default_factory=dict)
@@ -851,6 +853,8 @@ class QSFImportResult(_GraphicCaptions):
         if any(r.get("unbound_routing_field") for r in self.browser_metadata):
             return None
 
+        for name, provider in self.completion_code_providers.items():
+            schema["questions"].setdefault(name, {})["completion_code_provider"] = provider
         if post_submission_summary(self.source):
             schema.setdefault("survey", {})["show_response_summary"] = True
         reviews = {step["review_question"]: step["review_edits"]
@@ -1483,6 +1487,7 @@ class _Compiler:
         self.preselected_choices = {}
         self.slider_settings = {}
         self.drawing_settings = {}
+        self.completion_code_providers = {}
         self.video_settings = {}
         self.numeric_row_settings = {}
         self.matrix_settings = {}
@@ -2085,6 +2090,7 @@ class _Compiler:
             country_branch_fields=self.country_branch_fields,
             response_quality_fields=list(self.quality_bindings),
             elapsed_seconds_field=self.elapsed_seconds_field,
+            completion_code_providers=self.completion_code_providers,
             start_date=self.start_date,
             optional_budgets=self.optional_budgets,
             group_ranks=self.group_ranks,
@@ -13703,7 +13709,7 @@ class _Compiler:
         if drawn_prompt is not None:
             raw = {**raw, "QuestionText": q.raw_text}
         name = make_name(q.export_tag, q.id, self.names)
-        passage = player = None
+        passage = player = code_message = None
         video = None
         missing_player = False
         descriptive = (
@@ -13715,6 +13721,8 @@ class _Compiler:
             and q.id not in self.loop_positions and q.raw_text == raw.get("QuestionText")
             and raw.get("QuestionText_Safe", q.raw_text) == q.raw_text
         ):
+            if not archived and not carry and not q.choices and not q.scale:
+                code_message = completion_code(raw, name)
             frame = None if archived else responsive_frame(q.raw_text)
             if frame and (descriptive or video_matrix(self, q, raw)):
                 video = youtube_message(frame, {}, responsive=True)
@@ -13741,7 +13749,7 @@ class _Compiler:
                     video = legacy, dict(allow_fullscreen=False)
             elif not archived and not carry and not q.choices and not q.scale:
                 video = choice_video(raw)
-            if video or player or missing_player:
+            if video or player or missing_player or code_message:
                 content = ""
         if raw.get("QuestionType") == "MC" and not q.choices and not q.scale and not carry:
             if archived:
@@ -13913,6 +13921,17 @@ class _Compiler:
                     "No choices remain. Check the navigation instruction, unused recodes and force-response flag.",
                     category="question_content",
                 )
+            elif code_message:
+                instructions, nodes, css = code_message
+                items = [SurveyMessage(question_name=name, question_text=instructions)]
+                self.message_prompts[name] = nodes
+                self.message_css[name] = css
+                self.completion_code_providers[name] = "turkprime"
+                notes.append("Humanize displays a TurkPrime completion code. Verify it in a provider session.")
+                if raw.get("QuestionText_Unsafe", q.raw_text) != q.raw_text:
+                    self.report(q.id, "CompletionCodeEditorDraft",
+                                "The editor draft differs from the active code instructions. Check the provider.",
+                                category="question_content")
             elif video:
                 url, settings = video
                 items = [SurveyMessage(question_name=name, question_text=url)]
