@@ -229,3 +229,35 @@ def test_cli_lists_range_and_recovery(tmp_path):
     assert summary["loop_rows"][0]["first_visit_ranges"] == {"QID2": {"gt": "0", "lte": "9"}}
     assert summary["loop_feedback"][-1]["recovered_operand"]["witness_id"] == "QID10"
     assert summary["loop_prompt_fields"][0]["sources"]["target9"] == ["9", "QID1"]
+
+
+def test_runner_shows_the_same_bound_as_the_saved_answer_schema():
+    from edsl import Model
+    from edsl.runner import Runner
+    from edsl.runner.render import RenderService
+
+    data, graphics = instrument()
+    root = data["SurveyElements"][-1]["Payload"]
+    root["Flow"] = root["Flow"][:1]
+    survey = import_qsf(data, graphics=graphics).survey
+    runner = Runner()
+    handle = runner.submit(survey.by(Model("test", canned_response="4.5")), cache=False)
+    job = runner.service._jobs.get_definition(handle.job_id)
+    (interview_id,) = job.interview_ids
+    interview = runner.service._interviews.get_definition(handle.job_id, interview_id)
+    renderer = RenderService(runner._storage)
+    names = [n for n in interview.question_order if n.endswith("_QID2")]
+    checked = []
+    for task_id in interview.task_ids:
+        task = runner.service._tasks.get_definition(handle.job_id, interview_id, task_id)
+        if task.question_name not in names:
+            continue
+        first = task.question_name == names[0]
+        prompt = renderer.render_task(handle.job_id, interview_id, task_id)
+        assert prompt.resolved_question["numeric_range"]["enabled"] == str(first)
+        assert ("Enter a number > 0 and <= 9" in prompt.user_prompt) == first
+        assert survey[task.question_name].numeric_range["enabled"].startswith("{{")
+        checked.append(task.question_name)
+    assert len(checked) == 3
+    results = handle.results(stop_on_exception=True)
+    assert all(results[0]["answer"][name] == "4.5" for name in names)
