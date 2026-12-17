@@ -20,6 +20,31 @@ source block IDs point to library content absent from the export. Obtain
 a copy with the questions included and check its routes before fielding.
 Never substitute an empty control arm for a missing library block.
 
+A second export can supply a **specific block** at the original location.
+Use the local block ID from `data.missing_library_blocks` and the ID of
+the corresponding block in the supplied file.
+
+```sh
+ep surveys import-qsf main.qsf --library-block BL_screen library.qsf BL_saved -o study.ep
+```
+
+```python
+from edsl.interop.qsf import import_qsf
+
+report = import_qsf(
+    "main.qsf",
+    library_blocks={"BL_screen": ("library.qsf", "BL_saved")},
+)
+print(report.library_blocks["BL_screen"]["question_ids"])
+```
+
+Repeat the flag for each block. EDSL copies the selected block's questions,
+page breaks and options, keeps the host's flow and leaves both exports
+unchanged. Question IDs have to agree with existing branch references.
+Check the supplied IDs against the source before fielding. A library
+reference alone cannot establish missing wording, answers or consent.
+The same mapping works with `Survey.from_qsf`.
+
 For a full single-page shuffle with repeated question IDs, the importer
 keeps each placement as a separate answer. Match `source_placements` and
 `questions` by position in the report's question order assignment. A later

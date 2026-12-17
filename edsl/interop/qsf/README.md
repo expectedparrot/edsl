@@ -5068,6 +5068,40 @@ records confirm that answer 2 belongs to the first stored cell and answer 7
 to the second. Each cell key must be used once. The helper builds a
 separate matrix and leaves the deleted source unchanged.
 
+### Supplying a referenced library block
+
+A second export can supply a **specific block** at the original location.
+Use the local block ID from `data.missing_library_blocks` and the ID of
+the corresponding block in the supplied file.
+
+```sh
+ep surveys import-qsf main.qsf --library-block BL_screen library.qsf BL_saved -o study.ep
+```
+
+```python
+from edsl.interop.qsf import import_qsf
+
+report = import_qsf(
+    "main.qsf",
+    library_blocks={"BL_screen": ("library.qsf", "BL_saved")},
+)
+print(report.library_blocks["BL_screen"]["question_ids"])
+```
+
+Repeat the flag for each block. EDSL copies the selected block's questions,
+page breaks and options, keeps the host's flow and leaves both exports
+unchanged. Question IDs have to agree with existing branch references.
+Check the supplied IDs against the source before fielding. A library
+reference alone cannot establish missing wording, answers or consent.
+The same mapping works with `Survey.from_qsf`.
+
+The target must be an empty block with both library identifiers. Inspect
+`data.library_blocks` for the original library, reference and supplied
+block IDs. The donor's survey flow and unrelated questions are ignored.
+A question ID collision, conflicting layout option, nested reference or
+missing definition stops the binding. Other unresolved references retain
+their diagnostics. A `ReferenceSurvey` needs its own survey flow.
+
 ### Survey library references and nearby fields
 
 Check `data.missing_library_surveys` after `ep surveys import-qsf`. It lists

@@ -99,6 +99,12 @@ def _scenario_attachment(package):
     help="Map a library image ID, exact image URL or standalone F_ document ID (DOCX or PDF) to a local file. No URLs are fetched. Use IM_id@version for each Heat Map revision and inspect data.field_calculations for coordinate operands. For loop prompts ending in ?IM=${lm://Field/1}, supply each row's image ID and file. For picture cards inspect choice_images by answer key. Standalone graphics accept PNG, JPEG, GIF, WebP and BMP. Repeat for caption pictures, the trailing graphic and every arm of a balanced draw. Check archived graphic_source for file references and visibility. Inspect allocations[].prompt_fields for selected stimuli and field_inputs for earlier draws. Supply every fixed and assigned image in a single-row table.",
 )
 @click.option(
+    "--library-block", "library_sources", multiple=True,
+    type=(str, click.Path(exists=True, dir_okay=False, path_type=Path), str),
+    metavar="LOCAL_ID FILE SOURCE_ID",
+    help="Attach a missing library block from another QSF. Preserve original question IDs. Repeat per block.",
+)
+@click.option(
     "--empty-branch-conditions", type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="JSON from data.empty_branch_conditions with a confirmed Boolean take_branch per supplied flow ID.",
 )
@@ -130,6 +136,7 @@ def import_qsf_command(
     time_zone,
     include_archived_questions,
     graphic_paths,
+    library_sources,
     media_urls,
     completion_messages,
     choice_layouts,
@@ -364,6 +371,8 @@ def import_qsf_command(
     when checking Displayed and NotDisplayed rules on subsequent pages.
     In data.inactive_display_sources, reason=unplaced means a positive
     test refers to a defined question outside the live survey flow.
+    Use --library-block LOCAL_ID FILE SOURCE_ID for each available block.
+    Verify data.library_blocks against the library IDs and original question IDs.
     Check data.missing_library_blocks for placed references without local
     content. Each entry identifies the block in the source QSF.
     data.missing_library_surveys lists Flow IDs for references with
@@ -528,8 +537,12 @@ def import_qsf_command(
                 graphics[key] = FileStore(str(path), extracted_text="")
             else:
                 graphics[key] = FileStore(str(path))
+        bindings = {local: (path, donor) for local, path, donor in library_sources}
+        if len(bindings) != len(library_sources):
+            raise ValueError("Supply each local library block only once")
         report = import_qsf(
             source,
+            library_blocks=bindings or None,
             encoding=encoding,
             graphics=graphics,
             media_urls=_read_mapping(media_urls, "media URLs to playback URLs") if media_urls else None,
@@ -664,6 +677,7 @@ def import_qsf_command(
         "diagnostic_count": diagnostic_count,
         "requires_review": review_required,
         "inactive_branch_sources": report.inactive_branch_sources,
+        "library_blocks": report.library_blocks,
         "choice_layouts": report.choice_layouts,
         "empty_branch_conditions": report.empty_branch_conditions,
         "text_prefills": {
@@ -1645,6 +1659,7 @@ def import_qsf_command(
         "flow_endings": report.flow_endings,
         "inactive_branch_sources": report.inactive_branch_sources,
         "quotas": report.quotas,
+        "library_blocks": report.library_blocks,
         "choice_layouts": report.choice_layouts,
         "empty_branch_conditions": report.empty_branch_conditions,
         "repeated_choice_ids": report.repeated_choice_ids,

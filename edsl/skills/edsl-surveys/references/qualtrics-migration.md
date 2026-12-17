@@ -569,6 +569,18 @@ source block IDs point to library content absent from the export. Obtain
 a copy with the questions included and check its routes before fielding.
 Never substitute an empty control arm for a missing library block.
 
+When the original questions are in another QSF, use
+`ep surveys import-qsf main.qsf --library-block BL_screen library.qsf BL_saved -o study.ep`.
+The first ID is the empty reference in the host. The last ID is the
+complete block in the supplied file. Repeat per local reference. In
+Python pass `library_blocks={"BL_screen": ("library.qsf", "BL_saved")}`
+to `import_qsf` or `Survey.from_qsf`. Confirm the recorded question IDs
+in `data.library_blocks`. Check consent declined, attention check failed,
+eligible and ineligible paths. Confirm both the last visible block and
+the embedded field written at each exit. Reusing a block in three paths
+requires one binding and three routing checks. Never infer the original
+questions from the descriptions on a branch.
+
 Check `data.missing_library_surveys` for Flow IDs of incomplete survey
 references. A list of block IDs can be present even when the questions
 are missing. Keep the reference in its original group or draw when

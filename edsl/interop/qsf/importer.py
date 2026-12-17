@@ -782,6 +782,7 @@ class QSFImportResult(_GraphicCaptions):
     group_rank_settings: dict[str, dict] = field(default_factory=dict)
     drill_down_settings: dict[str, dict] = field(default_factory=dict)
     hot_spot_settings: dict[str, dict] = field(default_factory=dict)
+    library_blocks: dict[str, dict] = field(default_factory=dict)
     choice_layouts: dict[str, dict] = field(default_factory=dict)
     empty_branch_conditions: dict[str, dict] = field(default_factory=dict)
     repeated_choice_ids: dict[str, dict] = field(default_factory=dict)
@@ -1063,6 +1064,7 @@ def import_qsf(
     graphics=None,
     media_urls=None,
     completion_messages=None,
+    library_blocks=None,
     choice_layouts=None,
     empty_branch_conditions=None,
     quota_exit_priority=None,
@@ -1076,6 +1078,9 @@ def import_qsf(
     qualifying completions independently of allocation. Reuse the saved
     survey identity and backend when resuming. Set ``include_archived_questions``
     to collect native definitions outside the source flow in a separate bank.
+    For an empty library reference, pass library_blocks={local_block_id:
+    (source_qsf, source_block_id)}. Only the selected questions and layout
+    are imported. Original IDs must agree with the parent survey's references.
     Map original HTTPS clips to verified playback URLs with ``media_urls``.
     Set ``time_zone`` to the source account's IANA zone for start-date routing.
     A uniform entry draw over literal fields becomes a randomly sampled
@@ -1102,7 +1107,11 @@ def import_qsf(
         not isinstance(allocation_scope, str) or not allocation_scope.strip()
     ):
         raise ValueError("allocation_scope must be a nonempty study identifier")
-    data = _load(source, encoding)
+    from .library_blocks import attach_library_blocks
+
+    data, supplied_blocks = attach_library_blocks(
+        _load(source, encoding), library_blocks, lambda donor: _load(donor, encoding)
+    )
     original = QSFParser(data).parse()
     if quota_exit_priority is not None:
         if not allocation_scope:
@@ -1185,6 +1194,7 @@ def import_qsf(
     if compiler.branch_decisions:
         raise ValueError(f"Could not apply empty branch conditions for {sorted(compiler.branch_decisions)}")
     result.empty_branch_conditions = conditions
+    result.library_blocks = supplied_blocks
     result.choice_layouts = layouts
     result.repeated_choice_ids = repeats
     for qid in repeats:
