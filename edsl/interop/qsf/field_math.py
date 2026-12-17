@@ -36,9 +36,73 @@ def default_recodes(raw):
     return {cid: int(cid) for cid in ids}
 
 
+def _deleted_binary(compiler, qid):
+    raw = compiler.raw.get(qid, {})
+    codes = raw.get("RecodeValues")
+    choices = raw.get("Choices")
+    return (
+        qid in compiler.deleted_question_ids and qid not in compiler.duplicate_qids
+        and not compiler.question_placements[qid] and not compiler.scripted
+        and raw.get("QuestionType") == "MC" and raw.get("Selector") in ("SAVR", "SAHR", "SACOL", "DL")
+        and not any(raw.get(k) for k in ("DefaultChoices", "QuestionJS", "ChoiceDisplayLogic", "SkipLogic"))
+        and isinstance(codes, dict) and isinstance(choices, dict) and len(choices) == 2
+        and choices.keys() == codes.keys() and set(map(str, codes.values())) == {"0", "1"}
+        and all(isinstance(c, dict) and not c.get("TextEntry") for c in choices.values())
+    )
+
+
+def isolated_scores(compiler, node, fields):
+    """Allow inference only inside a closed sequence of output-only calculations."""
+    data = compiler.source_data
+    if not data or compiler.duplicate_qids:
+        return False
+    outside = [data.get("SurveyEntry")]
+    roots = []
+    for element in data["SurveyElements"]:
+        if element.get("Element") == "FL":
+            roots.append(element["Payload"])
+        elif element.get("Element") != "SQ" or element.get("PrimaryAttribute") not in compiler.deleted_question_ids:
+            outside.append(element)
+    if len(roots) != 1:
+        return False
+    root = roots[0]
+    steps = root.get("Flow", [])
+    starts = [i for i, step in enumerate(steps) if step.get("FlowID") == node.id]
+    if len(starts) != 1 or steps[starts[0]] != node.raw:
+        return False
+    start = starts[0]
+    outside.extend([{k: v for k, v in root.items() if k != "Flow"}, *steps[:start]])
+    names = set(fields)
+    # Keep a conservative superset of dependent fields. Only numeric writes
+    # and branches containing nothing except such writes can extend the chain.
+    for i in range(start + 1, len(steps)):
+        step = steps[i]
+        writes = step.get("Flow") if step.get("Type") == "Branch" else [step]
+        if not writes or any(w.get("Type") != "EmbeddedData" or w.get("Flow") for w in writes):
+            outside.extend(steps[i:])
+            break
+        for write in writes:
+            for row in write.get("EmbeddedData", []):
+                value = row.get("Value")
+                if row.get("Type") != "Custom":
+                    outside.append(row)
+                    continue
+                if not isinstance(value, str) or not (
+                    re.fullmatch(r"-?\d+(?:\.\d+)?", value) or value.startswith("$e{")
+                ):
+                    return False
+                names.add(row.get("Field"))
+    other = json.dumps(outside, ensure_ascii=False).casefold()
+    return "<script" not in other and all(
+        isinstance(name, str) and name.casefold() not in other for name in names
+    )
+
+
 def _choice_operand(compiler, qid):
     """Use submitted option keys, including [id] keys for picture choices."""
     source = compiler.earlier_answers.get(qid)
+    if not source and _deleted_binary(compiler, qid):
+        return None, "0", None
     if not source or compiler.question_placements[qid] != 1:
         return None
     question, items = source
@@ -192,14 +256,23 @@ def calculation(compiler, value, targets, *, points=False):
                 return None
             if op == "/":
                 constraints.append(f"{right} != 0")
-            left = f"({left} {op} {right})"
+            if recoded and op == "*" and "0" in (left, right) and None in inputs.values():
+                left = "0"
+            else:
+                left = f"({left} {op} {right})"
         return left
 
     result = expression()
     if not result or index != len(tokens) or not inputs:
         return None
     if recoded:
-        guards = [entry[2] for entry in lookups.values()]
+        # Keep every live guard. A live score may occur only in a product
+        # eliminated by a zero factor, never as a surviving input to inference.
+        if None in inputs.values() and ".answer" in result:
+            return None
+        guards = [entry[2] for entry in lookups.values() if entry[2]]
+        if not guards:
+            return "{{ " + result + " }}", inputs, True
     elif points:
         guards = [
             f"{name} is defined and {name}.answer is sequence and ({name}.answer | length) >= {count}"

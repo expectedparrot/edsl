@@ -4522,6 +4522,21 @@ or null recode map still needs review.
 An independent score can succeed while another in the same flow step appears
 under `unresolved_fields`. Review those fields and dependent branches.
 
+For an isolated set of output scores, a deleted question has no answer to
+read. EDSL can infer a zero operand for a binary single choice with explicit
+0/1 codes, no default and placements exclusively in unused Trash. The CLI
+lists each affected field and question ID in
+`data.field_calculations[].deleted_recode_inputs` and emits `DeletedRecode`.
+The corresponding `operands` entry is null. Verify the resulting scores with
+the study owner or released data before using them.
+
+This is an inference about arithmetic, never a synthetic answer. For example,
+`1 - deleted * live` yields 1 for valid live choices and stays blank for an
+unanswered live choice. A surviving live term, a missing definition, an unused
+standard block, or a score that feeds respondent routing, prompts or quotas
+requires review. The importer can follow a series of numeric field writes
+including branches that only set other fields.
+
 An ordinary display condition can require a submit before a follow-up even
 when the block has no page break element. The follow-up can then quote the
 selected label from this visit. A reactive condition on an open page leaves

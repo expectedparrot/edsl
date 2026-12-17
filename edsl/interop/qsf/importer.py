@@ -161,7 +161,7 @@ from .randomization import (
     preceding_flow_blocks,
     uses_source_order,
 )
-from .field_math import calculation, default_recodes
+from .field_math import calculation, default_recodes, isolated_scores
 from .image_calculations import ImageCalculations
 from .conditional_math import (
     compile_calculations, formula, grouped_row_count, integer_totals, score_percentages,
@@ -8288,6 +8288,19 @@ class _Compiler:
             return False
         compiled = {key: calculation(self, value, values) for key, value in values.items()}
         extra = {}
+        deleted = {
+            key: sorted(ref.split("/")[2] for ref, reader in result[1].items() if reader is None)
+            for key, result in compiled.items() if result and None in result[1].values()
+        }
+        if deleted:
+            if len(deleted) != len(values) or not isolated_scores(self, node, values):
+                return False
+            extra["deleted_recode_inputs"] = deleted
+            self.report(
+                node.id, "DeletedRecode",
+                "Inferred zero for trash-only binary choices. Check against exported scores for "
+                + ", ".join(sorted(deleted)),
+            )
         if not all(compiled.values()):
             # A score reading only prior choices cannot depend on a sibling
             # field. Keep unrelated or ambiguous writes under review.

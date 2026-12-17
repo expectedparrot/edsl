@@ -187,3 +187,68 @@ def test_default_codes_require_agreement_of_choice_ids_and_order():
         assert not any(p.get("default_recodes") for p in import_qsf(data).assignments)
         source.clear()
         source.update(original)
+
+
+def deleted_source():
+    data, write = recode_source()
+    elements = data["SurveyElements"]
+    blocks = elements[-2]["Payload"]
+    blocks[0]["Type"] = "Trash"
+    for e in elements[:2]:
+        e["Payload"]["RecodeValues"] = {"3": "0", "7": 1}
+    flow = elements[-1]["Payload"]["Flow"]
+    flow[:] = [flow[-1]["Flow"][0], write]
+    return data, write, blocks, flow
+
+
+def test_isolated_deleted_scores_retain_provenance_and_guard_live_factors():
+    data, write, blocks, flow = deleted_source()
+    report = import_qsf(data)
+    plan, = report.assignments
+    assert plan["deleted_recode_inputs"] == {"difference": ["QID1", "QID2"]}
+    assert set(plan["operands"]["difference"].values()) == {None}
+    assert any(d.feature == "DeletedRecode" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert survey[plan["fields"]["difference"]].answer_question_directly({})["answer"] == 0
+
+    blocks[1]["BlockElements"].append(blocks[0]["BlockElements"].pop())
+    assert not import_qsf(data).assignments  # Live term survives.
+    write["EmbeddedData"][0]["Value"] = "$e{ 4 - q://QID1/SelectedChoicesRecode * q://QID2/SelectedChoicesRecode }"
+    report = import_qsf(data)
+    plan, = report.assignments
+    assert plan["deleted_recode_inputs"] == {"difference": ["QID1"]}
+    question = report.survey[plan["fields"]["difference"]]
+    assert question.answer_question_directly({})["answer"] == ""
+    for answer in ("Low", "High"):
+        assert question.answer_question_directly({"b": {"answer": answer}})["answer"] == 4
+
+
+@pytest.mark.parametrize("change", ["absent", "unused", "retained", "default", "code", "direct", "indirect", "prompt"])
+def test_deleted_score_inference_fails_closed(change):
+    data, write, blocks, flow = deleted_source()
+    elements = data["SurveyElements"]
+    if change == "absent":
+        elements.pop(0)
+    elif change == "unused":
+        blocks[0]["Type"] = "Standard"
+    elif change == "retained":
+        blocks.append(dict(blocks[0], Type="Standard", ID="BL_unused"))
+    elif change == "default":
+        elements[0]["Payload"]["DefaultChoices"] = {"3": True}
+    elif change == "code":
+        elements[0]["Payload"]["RecodeValues"]["7"] = 2
+    elif change == "prompt":
+        elements[2]["Payload"]["QuestionText"] = "Value: ${e://Field/DIFFERENCE}"
+    else:
+        _, _, original = ratio_source()
+        branch = original[-1]
+        if change == "indirect":
+            second = deepcopy(write)
+            second["FlowID"] = "FL_second"
+            second["EmbeddedData"][0].update(Field="computed", Value="$e{ e://Field/difference + 1 }")
+            flow.append(second)
+            branch["BranchLogic"]["0"]["0"]["LeftOperand"] = "computed"
+        flow.append(branch)
+    report = import_qsf(data)
+    assert not any(p.get("deleted_recode_inputs") for p in report.assignments)
+    assert any(d.feature == "EmbeddedData" for d in report.diagnostics)

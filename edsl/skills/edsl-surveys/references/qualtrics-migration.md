@@ -341,6 +341,10 @@ even after a shuffle. Test a zero, a missing answer and an edited choice. Read
 `unresolved_fields` before relying on sibling scores. Check that each operand
 points to the intended question, especially in long repeated products.
 For `default_recodes`, verify every inferred code against the study codebook.
+For `DeletedRecode`, inspect `data.field_calculations[].deleted_recode_inputs`.
+These are inferred zero factors in output-only scores from binary choices in
+Trash. Compare all downstream fields with released outputs or confirm with the
+author. Keep live answer guards and never fill a missing definition with zero.
 The importer only infers consecutive codes when choice order matches IDs
 1 through N and the source has no recode map or option randomization.
 Check zero, blank, negative and boundary values. The arithmetic importer

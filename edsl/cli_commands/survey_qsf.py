@@ -205,6 +205,8 @@ def import_qsf_command(
     Check data.form_bounds for inclusive limits on individual text form rows.
     Inspect data.form_images and data.archived_form_images for picture fields.
     Review default_recodes in data.field_calculations against the source codes.
+    Check deleted_recode_inputs against exported scores. These infer zero for
+    binary choices found only in Trash in isolated output calculations.
     Check data.anonymous_link_only before distributing a survey. It requires
     a public browser link without login, invitations or Prolific attribution.
     Check data.inactive_thank_you_emails for exits where survey-wide
