@@ -221,9 +221,9 @@ def import_qsf_command(
     Check data.inferred_option_orders for graded text answers and numbered
     scales. The local report can contain answer keys in choice_scoring.
     Use --apply-order-evidence with a local export to draft all missing
-    layouts when every one has support. For matching grids, check
-    data.inferred_matrix_orders for fixed, shuffled or pinned rows in the
-    draft. See data.inferred_scale_shuffles for missing row
+    layouts when every one has support. For matching grids and
+    legacy scales, check data.inferred_matrix_orders for fixed, shuffled
+    or pinned rows in the draft. See data.inferred_scale_shuffles for missing row
     order among shuffled scales. Check data.inferred_card_shuffles
     and data.inferred_slider_shuffles for draft full shuffles in balanced
     picture and two-row slider tasks. Confirm or override
@@ -2209,8 +2209,8 @@ def import_qsf_command(
     if summary["inferred_matrix_orders"]:
         warnings.append({
             "code": "QSF_INFERRED_MATRIX_ORDER",
-            "message": "The draft follows the row order of matching matrices. "
-                       "Review inferred_matrix_orders and confirm the shuffle and any pinned rows before launch.",
+            "message": "The draft infers matrix order from related grids or legacy settings. "
+                       "Review inferred_matrix_orders and confirm the row order and any pins before launch.",
         })
     if summary["inferred_slider_shuffles"]:
         warnings.append({

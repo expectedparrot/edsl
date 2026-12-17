@@ -1331,6 +1331,10 @@ def import_qsf(
             from .scale_shuffles import infer_scale_shuffle
 
             scale_shuffles = infer_scale_shuffle(reachable, data, placements, layouts)
+            if not scale_shuffles:
+                from .legacy_matrix_orders import infer_legacy_grid_orders
+
+                matrix_orders = infer_legacy_grid_orders(reachable, data, placements, layouts)
         if matrix_orders or option_orders or scale_shuffles:
             proposed = {}
         if allocation_scope:
@@ -1533,6 +1537,14 @@ def import_qsf(
         ))
     for key, info in matrix_orders.items():
         result.inferred_matrix_orders[key] = info
+        if info.get("kind") == "legacy_listed_order":
+            result.diagnostics.append(QSFDiagnostic(
+                key, "InferredMatrixOrder",
+                f"Empty legacy Advanced setting in {info['flow_id']}. The draft keeps the listed rows "
+                f"and preserves the explicit shuffle on {info['controls'][0]}. "
+                "Confirm the missing layout against the fielded survey before launch.",
+            ))
+            continue
         if info.get("kind") == "pinned_write_in":
             result.diagnostics.append(QSFDiagnostic(
                 key, "InferredMatrixOrder",

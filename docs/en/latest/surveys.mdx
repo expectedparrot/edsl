@@ -2334,6 +2334,24 @@ Two patterns can suggest a full shuffle.
   Check `witnesses` and `fixed_controls` for a pinned option or another
   exception to that pattern.
 
+For legacy single-answer Likert grids, inspect
+`data.inferred_matrix_orders` for `kind="legacy_listed_order"`. The draft
+keeps the exported row sequence and preserves a separate explicit shuffle.
+The source still has an empty advanced layout in `data.choice_layouts`.
+A null layout alone cannot establish the intended order.
+
+The importer checks for older grids without ID counters, visibility or
+balancing fields. It requires a separate shuffled scale on the next page
+or a scale split across pages with continuous row export tags and a
+shuffled comparison block. Check `scale_pages`, `controls` and each
+`choice_ids` list. Compare the draft with a fielded survey or use
+`--order-evidence` to review a matching release. Strict mode requires
+confirmation. Copy only `choice_ids` and the approved `randomization`
+under each question ID into the JSON file for `--choice-layouts`.
+For a new design, use `QuestionMatrix` with `randomize_items=False` on
+fixed pages and `randomize_items=True` on the shuffled comparison.
+Keep the response scale in its original order.
+
 For a single-column checkbox grid, `pinned_write_in` suggests shuffling
 the regular rows and keeping the final write-in last. Check that at least
 two other advanced grids with the same column and write-in labels pin
