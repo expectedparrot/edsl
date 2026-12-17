@@ -416,6 +416,8 @@ def import_qsf_command(
     For panel lookups, data.panel_lookups lists the external verification
     flag, declaration_placement and recipient columns for each lookup.
     Inspect data.table_scales for nested column IDs and matrix response keys.
+    For data.graded_tables, compare the score categories and row IDs with
+    the original column. Check data.score_exports for runtime date fields.
     For data.panel_sections, supply a trusted Boolean verified_field.
     When exit_field is present, supply its scenario_fields value as text.
     Confirm inferred prompt_inputs and check prompt_fragments on both paths.
@@ -1120,6 +1122,16 @@ def import_qsf_command(
                     ))
     if table_scales:
         summary["table_scales"] = table_scales
+    graded = [
+        dict(row, score_categories=report.side_by_side[row["question"]]["score_categories"])
+        for row in table_scales if not row["archived"]
+        and report.side_by_side[row["question"]].get("score_categories")
+    ]
+    if graded:
+        summary["graded_tables"] = graded
+    exports = [a for a in report.assignments if a.get("kind") == "score_field_write" and a.get("export_fields")]
+    if exports:
+        summary["score_exports"] = exports
     summary.update(_answer_piping_guidance(report.survey))
     if (report.humanize_schema or {}).get("survey", {}).get("show_response_summary"):
         summary["show_response_summary"] = True

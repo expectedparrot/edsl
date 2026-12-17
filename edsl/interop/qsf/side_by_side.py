@@ -176,6 +176,52 @@ _ROW_VALUE = re.compile(
 )
 
 
+def graded_column(raw):
+    """Validate the two representations of a single scored radio column.
+
+    The parent addresses (ChoiceID, AnswerID, SeriesID) as (row, column,
+    option). The child addresses (ChoiceID, AnswerID) as (row, option).
+    Index and array order are editor details. Never add both copies.
+    """
+    columns = raw["AdditionalQuestions"]
+    if len(columns) != 1:
+        raise ValueError("Graded side-by-side tables need one response column")
+    key, column = next(iter(columns.items()))
+    if column.get("Selector") != "Likert" or column.get("SubSelector") not in ("SingleAnswer", "DL"):
+        raise ValueError("Graded side-by-side tables need a single answer per row")
+    choices, answers = raw["Choices"], column.get("Answers")
+    order = _static_axis(answers, column.get("AnswerOrder"))
+
+    def weights(source, parent):
+        cells = source.get("GradingData")
+        if not cells or not isinstance(cells, list):
+            raise ValueError("Missing side-by-side grading table")
+        result = {}
+        allowed = {"ChoiceID", "AnswerID", "Grades", "index"}
+        if parent:
+            allowed.add("SeriesID")
+        for cell in cells:
+            if not isinstance(cell, dict) or cell.keys() - allowed:
+                raise ValueError("Unexpected side-by-side grading metadata")
+            row = str(cell.get("ChoiceID"))
+            option = str(cell.get("SeriesID" if parent else "AnswerID"))
+            grades = cell.get("Grades")
+            if (
+                (parent and str(cell.get("AnswerID")) != key)
+                or row not in choices or option not in answers or (row, option) in result
+                or not isinstance(grades, dict) or not grades
+                or not all(isinstance(k, str) and re.fullmatch(r"SC_[A-Za-z0-9_]+", k)
+                           and re.fullmatch(r"-?[0-9]{1,12}", str(v)) for k, v in grades.items())
+            ):
+                raise ValueError("Invalid side-by-side score cell")
+            result[row, option] = {k: int(v) for k, v in grades.items()}
+        return result
+
+    if weights(raw, True) != weights(column, False):
+        raise ValueError("Side-by-side parent and column grades disagree")
+    return column, order
+
+
 def _column(q, raw, column_id, column, notes, row_ids, bound_heading):
     if (
         not isinstance(column, dict)
@@ -223,7 +269,6 @@ def _column(q, raw, column_id, column, notes, row_ids, bound_heading):
                 "ChoiceDisplayLogic",
                 "Language",
                 "AnswerRandomization",
-                "GradingData",
             )
         ):
             raise ValueError("Customized side-by-side behavior requires review")
@@ -387,6 +432,12 @@ def side_by_side_question(q, raw, name, notes, *, compiler=None, row_conditions=
             for key, column in columns.items()
         )
     )
+    graded = bool(raw.get("GradingData") or any(c.get("GradingData") for c in columns.values()))
+    if graded:
+        graded_column(raw)
+        mappings[0]["score_categories"] = sorted({
+            category for cell in raw["GradingData"] for category in cell["Grades"]
+        })
     first = definitions[0]
     rows = list(mappings[0]["rows"].values())
     item_labels = None
@@ -417,6 +468,8 @@ def side_by_side_question(q, raw, name, notes, *, compiler=None, row_conditions=
             randomize_items=shuffled,
             allow_partial=not first["required"],
         ), mappings[0]
+    if graded:
+        raise ValueError("Graded rows require a static single-column matrix")
     table = QuestionSideBySide(
         question_name=name,
         question_text=q.raw_text if media else display(q.raw_text) or "Complete the table.",

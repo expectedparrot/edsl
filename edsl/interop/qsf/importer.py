@@ -6055,7 +6055,7 @@ class _Compiler:
             ):
                 if self.bind_rounded_draws(child):
                     continue
-                if self.bind_scores_and_draws(child):
+                if self.bind_scores_and_draws(child) or self.bind_score_exports(child):
                     continue
                 split = independent_integer_fields(child, self.writers, spellings)
                 if split:
@@ -7552,7 +7552,7 @@ class _Compiler:
                         location_columns=self.panel_recipient_columns.get(id(child)),
                     )
                     continue
-                compiled = self.branch_values(branch, child, values)
+                compiled = self.branch_values(branch, child, values, parent_guard)
                 if compiled is not None:
                     pipes, calculations = compiled
                     self.bind_positioned_literals(
@@ -7591,7 +7591,7 @@ class _Compiler:
         except UnicodeDecodeError:
             return key
 
-    def branch_values(self, branch, child, values):
+    def branch_values(self, branch, child, values, parent_guard):
         row_inputs = {}
         compiled = compile_calculations(
             self, values, writer_counts(child), answer_inputs=row_inputs
@@ -7600,7 +7600,8 @@ class _Compiler:
             return None
         calculations, inputs = compiled
         pipes = self.branch_pipes(
-            child, {k: v for k, v in values.items() if k not in calculations}, branch=branch,
+            child, {k: v for k, v in values.items() if k not in calculations},
+            branch=branch, parent_guard=parent_guard,
         )
         if pipes is None:
             return None
@@ -7630,7 +7631,7 @@ class _Compiler:
             return self.flow_exposures[qid][1]
         return None
 
-    def branch_pipes(self, child, values, *, branch=None):
+    def branch_pipes(self, child, values, *, branch=None, parent_guard=None):
         """Compile quoted fragments and prior answers, never source expressions."""
         expressions, fields, answers = {}, {}, {}
         outputs = writer_counts(child)
@@ -7660,6 +7661,13 @@ class _Compiler:
                         q.validation.force_response is True
                     ):
                         previous = self.selected_pipe_source(branch, qid)
+                    # A nested branch can copy an entry from its enclosing
+                    # path. Require the exact skip rule recorded for the entry,
+                    # including any display condition or earlier jump.
+                    if parent_guard and qid in self.exposure_blocks:
+                        exposure = self.flow_exposures.get(qid)
+                        if exposure and exposure[0] == parent_guard:
+                            previous = exposure[1]
                     if self.recipient_prompt_copies.get(id(child)) == qid:
                         # The preceding page and this exact write both test
                         # the same missing input. Keep other reads guarded.
@@ -8024,6 +8032,70 @@ class _Compiler:
         self.numeric_fields[key] = self.positioned_fields[key] = name
         self.quiz_scores[token] = (key, name)
         self.assignments.append(dict(kind="score_field_write", flow_id=node.id, fields={key: name}, **extra))
+        return True
+
+    def bind_score_exports(self, node):
+        """Save scores alongside independent literal and answer columns.
+
+        These writes read prior submissions only. A runtime date has no input
+        to any sibling and stays visible as an unresolved export.
+        """
+        rows = node.raw.get("EmbeddedData")
+        if (not isinstance(rows, list) or node.children or not all(isinstance(r, dict) for r in rows)
+                or not any(str(r.get("Value")).startswith("${gr://") for r in rows)
+                or not self.supports_positioned_literal(node)):
+            return False
+        scores, copies, dates = [], [], []
+        expressions, answers = {}, {}
+        for row in rows:
+            key, value = row.get("Field"), row.get("Value")
+            if (not isinstance(key, str) or not re.fullmatch(r"\w+(?:[ -]\w+)*", key)
+                    or key.startswith("_") or key in {"scenario", "agent", "model", "shared_state"}
+                    or self.writers[key] != 1 or self.writer_spellings[key.casefold()] != 1
+                    or row.get("Type") != "Custom" or row.get("DataVisibility")
+                    or row.get("VariableType") not in (None, "Nominal", "String")
+                    or row.get("AnalyzeText") not in (None, False) or not isinstance(value, str)):
+                return False
+            if re.fullmatch(r"\$\{gr://SC_\w+/Score\}", value):
+                scores.append(row)
+                continue
+            if re.fullmatch(r"\$\{date://CurrentDate/[A-Za-z]+\}", value):
+                dates.append(key)
+                continue
+            match = re.fullmatch(r"\$\{q://(QID\d+)/(ChoiceTextEntryValue|ChoiceGroup/SelectedChoices)\}", value)
+            if match:
+                qid = match[1]
+                source = self.earlier_answers.get(qid)
+                if not source or self.question_placements[qid] != 1 or len(source[1]) != 1:
+                    return False
+                question, (item,) = source
+                if match[2] == "ChoiceTextEntryValue":
+                    if self.raw[qid].get("QuestionType") != "TE" or item.question_type != "free_text":
+                        return False
+                elif (item.question_type != "multiple_choice"
+                        or not choice_field_values(question, item, self.raw[qid], recode=False)):
+                    return False
+                answers[qid] = item.question_name
+                expressions[key] = text_answer_expression(item.question_name)
+            elif "{" in value or not initial_literals(
+                replace(node, raw={**node.raw, "EmbeddedData": [row]}), branch=True
+            ):
+                return False
+            copies.append(row)
+        if not (scores and expressions):
+            return False
+        scored = replace(node, raw={**node.raw, "EmbeddedData": scores})
+        if not self.bind_computed_fields(scored):
+            return False
+        plan = self.assignments[-1]
+        separate = replace(node, raw={**node.raw, "EmbeddedData": copies})
+        self.bind_positioned_literals(
+            separate, {r["Field"]: r["Value"] for r in copies}, pipes=(expressions, {}, answers)
+        )
+        plan["export_fields"] = self.assignments[-1]["fields"]
+        if dates:
+            plan["unresolved_fields"] = sorted(dates)
+            self.report(node.id, "EmbeddedData", "Supply runtime dates for " + ", ".join(dates))
         return True
 
     def bind_scores_and_draws(self, node):

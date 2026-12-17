@@ -802,6 +802,49 @@ respondent's existing attempt before creating a new attempt. The Boolean
 `verified_field` controls admission. It cannot restore prior answers.
 Keep this handoff outside the participant's control.
 
+### Score a single-column table
+
+To count the senses a respondent used, ask one Yes or No question per
+row in a matrix. Keep the answer keyed by row when the rows shuffle.
+A compute question after the grid can count the selected labels.
+
+```python
+from edsl import QuestionCompute, QuestionMatrix, Survey
+
+grid = QuestionMatrix(
+    question_name="senses",
+    question_text="Which senses did you use?",
+    question_items=["Sight", "Touch", "Hearing", "Smell", "Taste"],
+    question_options=["Yes", "No"],
+    randomize_items=True,
+)
+score = QuestionCompute(
+    question_name="sense_count",
+    question_text=(
+        "{{ senses.answer.values() | select('equalto', 'Yes') | list | length "
+        "if senses is defined and senses.answer is mapping else 0 }}"
+    ),
+)
+survey = Survey([grid, score])
+```
+
+Use a separate branch decision when a skipped export must stay blank.
+Zero points and a write that never ran are different results. If the
+same step copies a comment, keep that text verbatim. Test the bypass,
+zero, one, all five and a comment containing template delimiters.
+
+In `ep surveys import-qsf`, check `data.graded_tables` for category IDs and
+the original row and option mappings. On a graded Qualtrics side-by-side
+table, the parent grade uses `AnswerID` for the column and `SeriesID` for
+the option. The nested column uses `AnswerID` for the option. The importer
+checks both copies before counting each cell once. Integer points can be
+negative or differ across rows. Recodes are independent of points.
+Conflicting copies and graded multi-column layouts require review.
+
+Check `data.score_exports` for scores saved alongside independent labels,
+literal values or text responses. Supply any runtime date listed under
+`unresolved_fields` before relying on the exported record.
+
 ### Names and rating scales in alternative groups
 
 Keep one text question per group. Put it before the shuffled blocks.

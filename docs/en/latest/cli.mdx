@@ -281,6 +281,10 @@ Boolean. Omit unresolved entries. Run
 The report records the decisions. Parent and child conditions still apply.
 If the missing test varies by respondent, recover the original logic.
 
+Use `data.graded_tables` in the `ep surveys import-qsf` report to check
+single-column score categories against row and option IDs. Review
+`data.score_exports` for companion answer copies and runtime dates.
+
 Use `ep surveys import-qsf study.qsf -o study.ep --media-urls clips.json`
 to substitute verified HTTPS playback URLs for old audio and video links.
 The JSON object maps exact original URLs to their replacements. Inspect

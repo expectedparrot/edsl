@@ -39,7 +39,24 @@ def _terms(raw, mapped, grades, *, domains=None):
         return None
     item = items[0]
     matrix = item.question_type == "matrix"
-    if matrix:
+    if matrix and raw.get("QuestionType") == "SBS":
+        from .side_by_side import graded_column
+
+        try:
+            column, order = graded_column(raw)
+        except ValueError:
+            return None
+        rows = _label_map(question.choices)
+        if list(rows.values()) != item.question_items or len(order) != len(item.question_options):
+            return None
+        options = dict(zip(order, item.question_options))
+        # The parent stores the option in SeriesID. Normalize it once for
+        # the ordinary matrix lookup below. The child is only a witness.
+        grades = [
+            (dict(ChoiceID=cell["ChoiceID"], AnswerID=cell["SeriesID"]), value)
+            for cell, value in grades
+        ]
+    elif matrix:
         if (
             raw.get("QuestionType") != "Matrix"
             or raw.get("Selector") != "Likert"
