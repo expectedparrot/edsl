@@ -1516,6 +1516,56 @@ row can both have the source export tag `M2_Wrong`. The field
 `edsl_names` identifies their separate answer columns. A current-row
 display condition reads the answer from its own visit.
 
+### Numbered answers and random integers
+
+A later display page can read the submitted text from a numbered row
+of a fully visited static loop. For example, `${q://25_QID2/ChoiceTextEntryValue}`
+reads QID2 in row 25 even if the table has only ten rows and this row
+appeared first. The feedback pages may have their own permutation.
+Use a permanent row key and one answer column per row when writing this
+design directly. For a literal center and an entered width, the importer
+uses `answer_scale` to compute the two endpoints. Empty or nonnumeric
+operands give blank results. A final embedded write of the row's
+`QuestionText` reuses the integer the participant saw. Each prompt
+expression has a separate `QuestionRandom` and `QuestionCompute`.
+
+A required, always visible entry can have a conjunction of decimal
+limits, each with an **any iteration** test on that same entry.
+The first response must meet every limit. Once accepted, that response
+continues to satisfy every test. Later visits still require an entry.
+For example, to ask for a value above zero and at most 39 on the first
+occurrence while keeping the original spelling, use the names of the
+actual block order and row in the survey.
+
+```python
+from edsl import QuestionFreeText
+
+width = QuestionFreeText(
+    question_name="width_25",
+    question_text="How far away may your estimate be?",
+    numeric_range={
+        "gt": "0", "lte": "39",
+        "enabled": "{{ run.block_positions['photos']['photo_25'] == 1 }}",
+    },
+)
+```
+
+Omit `enabled` for a range that applies on every visit. Pick one lower
+bound (`gt` or `gte`) and one upper bound (`lt` or `lte`), or give just
+one side. The browser and server compare decimal strings and preserve
+the answer as text. In an agent run, validate the rendered question.
+The importer leaves optional, conditional, sampled and mixed-scope
+self-tests for review.
+
+Inspect `loop_feedback` assignments for `recovered_operand`. A copied
+upper bound can mistakenly use the row number as a question ID. Recovery
+requires an absent question, a unique editor draft matching a sibling,
+the correct row picture and the same interval template across the entire
+set. Check the inferred ID before launch. A valid but different operand
+is never replaced.
+
+### Bounded retries
+
 An ordered retry loop can stop on the first displayed success message.
 The opening message checks that success has never appeared and exits the
 block when hidden. Each attempt displays the opener, collects the required

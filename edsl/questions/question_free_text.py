@@ -211,6 +211,7 @@ class QuestionFreeText(QuestionBase):
         question_text: str,
         answering_instructions: Optional[str] = None,
         question_presentation: Optional[str] = None,
+        numeric_range: Optional[dict] = None,
     ):
         """
         Initialize a new free text question.
@@ -223,6 +224,8 @@ class QuestionFreeText(QuestionBase):
                                     the question, overrides default instructions.
             question_presentation: Optional custom presentation template for the
                                   question, overrides default presentation.
+            numeric_range: Decimal text bounds (gt, gte, lt, lte) with an optional
+                           enabled template. Answers retain their original spelling.
 
         Examples:
             >>> q = QuestionFreeText(
@@ -242,6 +245,48 @@ class QuestionFreeText(QuestionBase):
         self.question_text = question_text
         self.answering_instructions = answering_instructions
         self.question_presentation = question_presentation
+        if numeric_range is not None:
+            from .numeric_text import numeric_text_range
+
+            self._numeric_range = numeric_text_range(numeric_range)
+
+    @property
+    def numeric_range(self):
+        return getattr(self, "_numeric_range", None)
+
+    @property
+    def response_model(self):
+        if self.numeric_range is None:
+            return super().response_model
+        from .numeric_text import validate_numeric_text
+
+        limits = self.numeric_range
+
+        class BoundedTextResponse(FreeTextResponse):
+            @field_validator("answer")
+            @classmethod
+            def check_range(cls, value):
+                return validate_numeric_text(value, limits)
+
+        return BoundedTextResponse
+
+    @property
+    def new_default_instructions(self):
+        instructions = super().new_default_instructions
+        if self.numeric_range and self.numeric_range.get("enabled", "True") == "True":
+            from .numeric_text import range_hint
+            from ..prompts import Prompt
+
+            return instructions + Prompt("\n" + range_hint(self.numeric_range))
+        return instructions
+
+    def _simulate_answer(self, human_readable=False):
+        if self.numeric_range and self.numeric_range.get("enabled") != "False":
+            from .numeric_text import example_numeric_text
+
+            value = example_numeric_text(self.numeric_range)
+            return {"answer": value, "generated_tokens": value}
+        return super()._simulate_answer(human_readable)
 
     @property
     def question_html_content(self) -> str:

@@ -15,13 +15,15 @@ from ...surveys.qsf_parser import QSFParser
 from .display_graphics import bind_graphic
 from .displayed_choices import displayed_draw
 from .logic import boolean_expression
+from .loop_feedback import remember_visit
+from .loop_validation import any_visit_range
 from .loop_retries import retry_pages, retry_plan, retry_question
 from .choices import selected_choice_source
 from .piping import PROMPT_FIELD, pipe_choices
 from .questions import display, labels, make_name
 from .randomization import compact_question_layout, position_list, question_layout, uses_source_order
 from .skips import entry_presence
-from .treatment import exclude_when
+from .treatment import exclude_when, prompt_integers
 
 _FIELD = re.compile(r"\$\{lm://Field/([1-9][0-9]*)/?\}")
 # Each source is a lookup key for a supplied FileStore. Ignore passive
@@ -1025,8 +1027,16 @@ def prepare_rows(compiler, block, prior_answers, prefix, displayed=None, retry=N
         )
     ):
         return None
+    ranges = {}
+    if not driven and policy != "Subset" and not retry:
+        for qid in qids:
+            limits = any_visit_range(compiler.raw.get(qid, {}), block.id)
+            if limits:
+                ranges[qid] = limits
     for qid in qids:
         external = compiler.loop_references[qid].difference(qids)
+        if qid in ranges:
+            external.discard(("validation", qid))
         if retry:
             if qid == retry["gate"]:
                 external.discard(("block", block.id))
@@ -1105,12 +1115,23 @@ def prepare_rows(compiler, block, prior_answers, prefix, displayed=None, retry=N
             )
         ):
             raw = {k: v for k, v in raw.items() if k != "Language"}
+        # Keep native integer draws outside the shuffled blocks. Only
+        # allow the complete expression in visible descriptive text.
+        inspected = raw
+        if "${rand:" in str(raw):
+            if (driven or policy == "Subset" or retry
+                    or (raw.get("QuestionType"), raw.get("Selector")) != ("DB", "TB")
+                    or not isinstance(prompt, str) or not prompt_integers(prompt)
+                    or re.search(r"<[^>]*\$\{rand:|\$\{(?!rand:)", prompt)
+                    or len(prompt_integers(display(prompt))) != len(prompt_integers(prompt))):
+                return None
+            inspected = dict(raw, QuestionText="")
         if (
             raw.get("QuestionType")
             not in ("TE", "MC", "DB", "Timing", "Matrix", "Slider", "SBS")
             or re.search(
                 r"\$\{(?!q://|e://Field/|lm://(?:Field/|CurrentLoopNumber\}|TotalLoops\}))",
-                str(raw),
+                str(inspected),
             )
             or not _known_prompt_fields(compiler, raw, displayed=bool(displayed))
             or not raw.get("DataExportTag")
@@ -1280,7 +1301,7 @@ def prepare_rows(compiler, block, prior_answers, prefix, displayed=None, retry=N
             rows[row_id] = row
     except ValueError:
         return None
-    return policy, rows, conditions, layout, recovered
+    return policy, rows, conditions, layout, recovered, ranges
 
 
 def select_eligible_rows(compiler, node, order, names, conditions, count, guard):
@@ -1328,7 +1349,7 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
     prepared = prepare_rows(compiler, block, compiler.prior_answer_pipes(node), prefix, displayed, retry)
     if prepared is None:
         return False
-    policy, rows, conditions, row_layout, recovered = prepared
+    policy, rows, conditions, row_layout, recovered, ranges = prepared
     parser = QSFParser({})
     options = {
         k: v
@@ -1393,6 +1414,10 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
             guard,
         )
         plan.update(selection_question=selection, sample_size=count)
+    if ranges:
+        plan["first_visit_ranges"] = ranges
+    visits = {}
+    draw_elements = []
     for index, (row_id, payloads) in enumerate(rows.items(), 1):
         row_name = names_by_id[row_id]
         ordinal = (
@@ -1412,6 +1437,10 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
             raw = payloads[e.question_id]
             virtual = raw["QuestionID"]
             compiler.loop_positions[virtual] = (ordinal, total)
+            if e.question_id in ranges:
+                enabled = ("{{ run.block_positions[" + repr(order) + "][" + repr(row_name) + "] == 1 }}"
+                           if order else str(index == 1))
+                compiler.loop_text_ranges[virtual] = dict(ranges[e.question_id], enabled=enabled)
             compiler.questions[virtual] = parser._normalize_question(virtual, raw)
             compiler.raw[virtual] = raw
             compiler.question_placements[virtual] = 1
@@ -1423,6 +1452,16 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
             elements.append(
                 replace(e, question_id=virtual, raw={**e.raw, "QuestionID": virtual})
             )
+            if "${rand:" in str(raw.get("QuestionText")):
+                draw_elements.append(elements[-1])
+        visits[row_id] = elements
+    if draw_elements:
+        # Allocate the draws before the first visit, keeping the shuffled
+        # blocks contiguous. Refresh and final field writes reuse these values.
+        compiler.loop_draws.update(compiler.prompt_draws(node, replace(block, elements=draw_elements)))
+    for row_id, payloads in rows.items():
+        row_name = names_by_id[row_id]
+        elements = visits[row_id]
         row_options = dict(options)
         if row_layout:
             # Remap positions independently of the outer loop order.
@@ -1449,6 +1488,10 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
         previous = len(compiler.question_plans)
         compiler.block(node, skip, uncertain, arm_guard, row_block=row_block)
         _, _, _, answers, unresolved, _ = compiler.occurrences[-1]
+        if (not guard and not retry and not conditions and policy != "Subset"
+                and compiler.block_placements[block.id] == 1 and block.id in compiler.ordered_blocks
+                and not unresolved and any(child is node for child in compiler.execution_flow.children)):
+            remember_visit(compiler, block, row_id, payloads, answers)
         for virtual, answer in answers.items():
             source = compiler.loop_aliases[virtual][0]
             if (

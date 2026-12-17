@@ -62,6 +62,7 @@ from .displayed_choices import field_sample, option_lookup
 from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
 from .highlights import highlight
 from .hot_spots import hot_spot, trailing_region_labels
+from .loop_feedback import numbered_feedback, save_visit_prompts
 from .loop_retries import install_retry_exits
 from .loops import LOOP_PROMPTS, compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
 from .logic import (
@@ -1239,6 +1240,10 @@ class _Compiler:
         self.deleted_question_ids = trash_ids - retained_ids
         self.loop_aliases = {}
         self.loop_positions = {}
+        self.loop_text_ranges = {}
+        self.loop_draws = {}
+        self.visit_entries = {}
+        self.visit_prompts = {}
         self.loop_answers = {}
         self.loop_specific_sources = set()
         self.loop_references = defaultdict(set)
@@ -5887,6 +5892,8 @@ class _Compiler:
         for index, child in ordered:
             if self.budget_math.visit(child):
                 continue
+            if index == len(children) - 1 and save_visit_prompts(self, child):
+                continue
             if self.image_calculations.bind(self, child):
                 continue
             if (child.type == "embedded_data" and index + 1 < len(children)
@@ -10412,7 +10419,7 @@ class _Compiler:
                 intact_layout = False
                 self.report(block.id, key, "block behavior requires review")
                 uncertain = uncertain or f"Untranslated block option {key}"
-        prompts = self.prompt_draws(node, block) if row_block is None else {}
+        prompts = self.prompt_draws(node, block) if row_block is None else self.loop_draws
         block_start = len(self.items)
         findings_start = len(self.diagnostics)
         page_start = len(self.items)
@@ -11455,7 +11462,9 @@ class _Compiler:
                 []
                 if raw.get("QuestionType") in {"Timing", "Meta"}
                 else self.question(
-                    q, raw, flow_id=node.id, drawn_prompt=prompts.get(qid),
+                    q, raw, flow_id=node.id, drawn_prompt=(
+                        prompts.get(qid) or (numbered_feedback(self, node, q, raw) if row_block is None else None)
+                    ),
                     text_answers=(submitted_answers | local_prior_pipes if local_prior_pipes else submitted_answers),
                     row_conditions=row_conditions,
                     score_inputs={
@@ -13554,6 +13563,13 @@ class _Compiler:
                 self.graphic_fields.update(fields)
                 self.scenario_field_names.update(used)
                 self.names.update(field for field, _ in fields.values())
+            elif q.id in self.loop_text_ranges:
+                from ...questions import QuestionFreeText
+
+                items = [QuestionFreeText(
+                    question_name=name, question_text=display(q.raw_text) or "Enter your response.",
+                    numeric_range=self.loop_text_ranges[q.id],
+                )]
             elif open_rank_entries(raw):
                 if (
                     len(q.choices) < 2 or not isinstance(raw.get("Choices"), dict)

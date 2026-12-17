@@ -232,6 +232,8 @@ def import_qsf_command(
     Inspect data.excluded_entry_pipes for absent answers in other pick-one groups.
     Check data.recovered_question_orders for fixed positions copied from another block.
     Inspect data.recovered_entry_pipes for inferred text answers in alternative blocks.
+    Check data.loop_rows for first_visit_ranges. Verify each recovered_operand
+    in data.loop_feedback against the copied prompt and all source rows.
     Verify each data.redundant_choice_pipes gate and all its write-in alternatives.
     Inspect data.timed_jumps for the timer ID and the message that starts its page.
     Review data.blank_entry_pipes for messages and forms that share the entry page.
@@ -1406,6 +1408,7 @@ def import_qsf_command(
                 "flow_id": plan["flow_id"], "block_id": plan["block_id"],
                 "policy": plan["policy"], "row_ids": list(plan["rows"]),
                 **({"retry": plan["retry"]} if "retry" in plan else {}),
+                **({"first_visit_ranges": plan["first_visit_ranges"]} if "first_visit_ranges" in plan else {}),
                 **({"recovered_loop_tests": plan["recovered_loop_tests"]}
                    if "recovered_loop_tests" in plan else {}),
                 "live_follow_ups": [
@@ -1415,6 +1418,11 @@ def import_qsf_command(
             }
             for plan in loops
         ]
+
+        for kind in ("loop_feedback", "loop_prompt_fields"):
+            records = [a for a in report.assignments if a.get("kind") == kind]
+            if records:
+                summary[kind] = records
 
     if report.elapsed_seconds_field:
         summary["elapsed_seconds_field"] = report.elapsed_seconds_field
