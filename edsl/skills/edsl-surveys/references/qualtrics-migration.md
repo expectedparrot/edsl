@@ -1668,6 +1668,15 @@ a code without it and a missing value. A later stamp must leave the earlier
 decision intact. `Contains` checks a substring, so a target of `2` also
 matches `12`.
 
+When `data.panel_sections[].exit_field` appears, the survey tests a
+returned column before its recipient declaration. Attach trusted rows
+using the exact keys in `verified_field` and `scenario_fields`. Try a
+successful lookup with text, an empty column, a failed lookup with stale
+text and a missing outcome. Only the first should continue beyond the
+empty-field exit. Supply the inferred `prompt_inputs` as text and check
+each conditional fragment on both paths. The external panel handles
+identity, retries and retakes.
+
 For a weekday branch, pass `--time-zone` to `ep surveys import-qsf` and
 inspect `data.start_date`. Run `ep skills show edsl-human-survey --reference references/start-date.md`
 for an example that exercises both dates.

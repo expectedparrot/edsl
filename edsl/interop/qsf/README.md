@@ -2778,6 +2778,27 @@ Boolean in each respondent's scenario. Never pass it in a respondent URL.
 * Missing or malformed outcomes stop the interview at the check. Treat them
   as a provider configuration error.
 
+### Check a returned panel field before its declaration
+
+Some surveys run an empty Authenticator, end the survey if a field is
+empty and then declare that same field as a recipient column. When the
+declaration is unique, `data.panel_sections[].exit_field` names the
+column, branch and declaration. Supply the value in the corresponding
+`scenario_fields` column from the panel provider. Only a successful
+verification can supply it. A failed check, absent column or non-text
+value gives the branch empty text. A missing or invalid verification flag
+stops at the check. A stale incoming value cannot override either route.
+
+Inspect `prompt_inputs` for additional trusted columns inferred from
+conditional text after this exit. Supply each as a string, preserving
+leading zeros. Check `prompt_fragments` against the authored prompts.
+The importer supports breaks and up to two foreground colors on a line
+of conditional text. Test both show and hide paths after a balanced draw.
+Blank or missing values render as empty text. The study operator must
+confirm the column mapping and supply the external authentication service.
+
+### Test a change to an existing panel field
+
 For example, if the receipt maps `site` to `qsf_panel_site`, a respondent can
 start at one site and authenticate at another. Use the keys in your own
 receipt when assembling the ScenarioList.

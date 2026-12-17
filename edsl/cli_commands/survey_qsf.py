@@ -383,6 +383,8 @@ def import_qsf_command(
     flag, declaration_placement and recipient columns for each lookup.
     Inspect data.table_scales for nested column IDs and matrix response keys.
     For data.panel_sections, supply a trusted Boolean verified_field.
+    When exit_field is present, supply its scenario_fields value as text.
+    Confirm inferred prompt_inputs and check prompt_fragments on both paths.
     When load_existing_session is true, resolve existing attempts in the panel host.
     False skips protected pages. Missing outcomes stop the interview.
     For a V1 CAPTCHA, compare verification_prompt.original and replacement

@@ -54,7 +54,7 @@ from .matrix_entries import (
     bind_entries, budget_entry_choices, carried_matrix_rows, entered_form_rows, selected_checkbox_rows, form_choice_options, form_option_params, form_option_keys, grid_source, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
 from .display_graphics import attach_picture_form, bound_passage, fixed_graphic_text, editor_passage, graphic_message, graphic_prompt, picture_form, reading_passage
-from .treatment_prompts import formatted_message, label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
+from .treatment_prompts import formatted_message, panel_fragments, label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .best_worst import best_worst
 from .branch_followups import branch_followup
 from .cell_followups import cell_followup, numeric_table
@@ -1479,12 +1479,14 @@ class _Compiler:
         # provider outcome can be checked before binding the returned fields.
         self.panel_inputs = {}
         self.panel_sections = {}
+        self.panel_prompts = {}
+        self.panel_inputs_for_prompts = []
         execution = self.execution_flow
         if execution.type == "root" and not self.scripted:
             execution, self.panel_inputs = panel_steps(execution, self.writer_spellings)
             if not self.panel_inputs and (section := panel_section(execution, self.writer_spellings)):
-                execution, gate, prior, terminal = section
-                self.panel_sections[id(gate)] = prior, terminal
+                execution, gate, prior, terminal, late = section
+                self.panel_sections[id(gate)] = prior, terminal, late
         self.literal_writes = not self.scripted and known_field_writers(
             execution, protected=set(self.writer_spellings), panels=self.panel_inputs | self.panel_sections
         )
@@ -5492,6 +5494,12 @@ class _Compiler:
         routing, quality_reads, display_inputs, branch_inputs = (
             self.routing_fields(root) if self.literal_writes else (set(), {}, set(), set())
         )
+        for i, step in enumerate(root.children):
+            section = self.panel_sections.get(id(step))
+            if self.literal_writes and section and section[2]:
+                self.panel_prompts, self.panel_inputs_for_prompts = panel_fragments(
+                    self, root.children[i + 2:], routing
+                )
         service_inputs = service_routing_inputs(
             root, routing - quality_reads.keys(), self.writer_spellings, prompt_keys=self.prompt_keys
         ) if routing else {}
@@ -7065,10 +7073,16 @@ class _Compiler:
         return None
 
     def branch_literals(self, child):
-        return initial_literals(
+        row = initial_literals(
             child, branch=True, calculations=True, written_choices=True,
-            allow_label=lambda key, value: label_only(self, key, [value]),
+            allow_label=lambda key, value: (
+                key in self.panel_prompts and self.panel_prompts[key][0] == value
+            ) or label_only(self, key, [value]),
         )
+        if row and self.panel_prompts:
+            for key in row.keys() & self.panel_prompts.keys():
+                row[key] = self.panel_prompts[key][1].text
+        return row
 
     def prepare_branch_recipients(self, children):
         """Recognize scenario reads alongside literal writes in ordered root branches."""
@@ -8189,7 +8203,7 @@ class _Compiler:
 
     def bind_panel_section(self, node):
         """Read a trusted outcome at the authenticator and guard only its subtree."""
-        prior, terminal = self.panel_sections[id(node)]
+        prior, terminal, late = self.panel_sections[id(node)]
         flag = make_name("qsf_panel_verified", node.id, self.scenario_field_names)
         name = make_name("qsf_panel_check", node.id, self.names)
         self.items.append(QuestionCompute(
@@ -8202,18 +8216,28 @@ class _Compiler:
         self.allocation_gates.append((name, "{{ " + name + ".answer }} " + ("!= 1" if terminal else "< 0")))
         fields, columns, previous = {}, {}, {}
         start = len(self.items)
-        for key in prior:
-            if key not in self.recipient_fields or key not in self.fields:
-                continue
-            old = previous[key] = self.fields[key][0]
+        keys = [late["field"], *self.panel_inputs_for_prompts] if late else prior
+        for key in keys:
+            if late:
+                fallback = "''"
+                self.recipient_fields.add(key)
+                self.piped_text_fields.add(key)
+            else:
+                if key not in self.recipient_fields or key not in self.fields:
+                    continue
+                old = previous[key] = self.fields[key][0]
+                fallback = old + ".answer"
             column = columns[key] = make_name("qsf_panel_" + key, node.id, self.scenario_field_names)
             reader = fields[key] = make_name("qsf_verified_value_" + key, node.id, self.names)
+            supplied = repr(column) + " in row"
+            if late:
+                supplied += " and row[" + repr(column) + "] is string"
             self.items.append(QuestionCompute(
                 question_name=reader, result_type="text",
                 question_text=(
                     "{% set row = scenario | default({}) %}"
                     "{% set v = row[" + repr(column) + "] if " + name + ".answer == 1 and "
-                    + repr(column) + " in row else " + old + ".answer %}"
+                    + supplied + " else " + fallback + " %}"
                     "{{ (v if v is not none else '') | verbatim }}"
                 ),
             ))
@@ -8226,6 +8250,10 @@ class _Compiler:
             terminal=terminal, allow_retake=node.raw["Options"].get("allowRetake", False),
             fields=fields, scenario_fields=columns, previous_fields=previous,
         )
+        if late:
+            plan["exit_field"] = late
+            plan["prompt_inputs"] = self.panel_inputs_for_prompts
+            plan["prompt_fragments"] = sorted(self.panel_prompts)
         if node.raw["Options"].get("loadExistingSession") is True:
             plan["load_existing_session"] = True
             self.report(node.id, "PanelSession",
@@ -12804,6 +12832,7 @@ class _Compiler:
                 else:
                     self.report(q.id, "Randomization", "Budget shuffle requires stable option keys")
         treatment_css = []
+        slider_prompt_css = []
         if (
             raw.get("QuestionType") == "DB" and raw.get("Selector") == "TB"
             and q.id not in self.loop_positions and not has_static_prompt
@@ -12829,6 +12858,12 @@ class _Compiler:
                     treatment_css.extend(prompt.css)
                     return prompt.text
                 if field in self.positioned_fields:
+                    if field in self.panel_prompts:
+                        styles = self.panel_prompts[field][1].css
+                        if raw.get("QuestionType") == "Slider":
+                            slider_prompt_css.extend(styles)
+                        else:
+                            treatment_css.extend(styles)
                     if self.numeric_fields.get(field) == self.positioned_fields[field]:
                         caption_numbers[match[0]] = self.positioned_fields[field]
                     suffix = " | verbatim" if (
@@ -13584,13 +13619,13 @@ class _Compiler:
                     self.rules.append((target, f"not {answer} or {'|' + cid + '|'!r} in ({answer} or '')"))
                 complement["not_displayed"] = dict(source_id=q.id, flow_id=flow_id, rows=rows)
             self.slider_settings.update(settings)
-            if picture_rules:
+            if picture_rules or slider_prompt_css:
                 for item in items:
                     target = item.question_name
                     self.message_css[target] = "\n".join(filter(None, [
                         self.message_css.get(target),
                         *(f'.edsl-survey-item[data-question-name="{target}"] {rule}'
-                          for rule in picture_rules),
+                          for rule in dict.fromkeys([*picture_rules, *slider_prompt_css])),
                     ]))
             if defaults and not settings:
                 self.report(q.id, "DefaultChoices", "source slider defaults require review")

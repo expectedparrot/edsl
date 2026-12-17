@@ -549,3 +549,71 @@ def stratified_prompts(compiler, children, start):
         compiler.fields[key] = field, domain
         compiler.guaranteed_field_domains[key] = domain
     return len(groups)
+
+
+def _panel_fragment(text):
+    """Translate a passive line of panel text with up to two foreground colors."""
+    if not isinstance(text, str) or not re.fullmatch(r"<br\s*/?>.+<br\s*/?>", text):
+        return None
+    colors = {}
+
+    def span(match):
+        index = colors.setdefault(match[1].lower(), len(colors))
+        marker = "*" if index == 0 else "**"
+        return marker + match[2] + marker
+
+    value = re.sub(r"<br\s*/?>", "\n\n", text)
+    value = re.sub(r'<span style="color:\s*(#[0-9a-fA-F]{6});">([^<>]+)</span>', span, value)
+    keys = re.findall(r"\$\{e://Field/([A-Za-z][A-Za-z0-9_]*)\}", value)
+    if (
+        not keys or len(colors) > 2 or "*" in text
+        or re.search(r"[<>{}]", re.sub(r"\$\{e://Field/[A-Za-z][A-Za-z0-9_]*\}", "", value))
+    ):
+        return None
+    css = tuple(
+        f".edsl-question-text {tag} {{ color: {color}; font-style: normal; font-weight: inherit; }}"
+        for color, tag in zip(colors, ("em", "strong"))
+    )
+    return TreatmentPrompt(value, css), set(keys)
+
+
+def panel_fragments(compiler, following, routing):
+    """Find panel inputs for conditional display text with no other consumers."""
+    from .treatment import contact_fields, initial_literals
+
+    prompts = compiler.prompt_keys(following)
+    excluded = {"QuestionText", "QuestionDescription", "QuestionText_Unsafe", "QuestionText_Safe"}
+    other_uses = str(compiler.execution_flow.raw).casefold() + str([
+        {k: v for k, v in item.items() if k not in excluded} for item in compiler.raw.values()
+    ]).casefold()
+    fragments, inputs = {}, set()
+    for branch in following:
+        if branch.type != "branch":
+            continue
+        for step in branch.children:
+            if step.type != "embedded_data":
+                continue
+            row = initial_literals(step, branch=True, allow_label=lambda *_: True)
+            if not row or len(row) != 1 or len(step.raw["EmbeddedData"]) != 1:
+                continue
+            key, text = next(iter(row.items()))
+            if key not in prompts or compiler.writer_spellings[key.casefold()] != 1:
+                continue
+            parsed = _panel_fragment(text)
+            if not parsed:
+                continue
+            needle = ("${e://Field/" + key + "}").casefold()
+            if needle in other_uses or key in routing:
+                continue
+            prompt, sources = parsed
+            fragments[key] = (text, prompt, sources)
+            inputs.update(sources)
+    if not fragments:
+        return {}, []
+    # The guard is the only external panel step allowed here. Keep all
+    # other writers, including service results, in the collision check.
+    children = [step for step in compiler.execution_flow.children if step.type != "authenticator"]
+    keys = contact_fields(replace(compiler.execution_flow, children=children), inputs)
+    eligible = {k for k in keys if not compiler.writer_spellings[k.casefold()]}
+    accepted = {k: (text, prompt) for k, (text, prompt, sources) in fragments.items() if sources <= eligible}
+    return accepted, sorted({source for k in accepted for source in fragments[k][2]})

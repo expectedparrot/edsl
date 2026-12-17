@@ -514,6 +514,38 @@ def _panel_settings(node, *, external_retake=False, external_resume=False):
     return True
 
 
+def _panel_exit_field(following, spellings):
+    """Recognize a returned contact column declared just after an empty-field exit."""
+    if len(following) < 2:
+        return None
+    branch, declaration = following[:2]
+    keys = list(recipient_inputs(declaration))
+    if (
+        not branch.id or branch.type != "branch" or len(branch.children) != 1
+        or branch.children[0].type != "end_survey" or branch.children[0].children
+        or not declaration.id or len(keys) != 1 or len(declaration.raw["EmbeddedData"]) != 1
+        or not recipient_label(keys[0]) or spellings[keys[0].casefold()] != 1
+        or keys[0].casefold() in _SYSTEM_FIELDS | {"scenario", "agent", "model", "shared_state"}
+        or keys[0].casefold().startswith(("q_", "qsf_"))
+    ):
+        return None
+    logic = branch.branch_logic
+    if not isinstance(logic, dict) or logic.keys() != {"Type", "0"} or logic["Type"] != "BooleanExpression":
+        return None
+    group = logic["0"]
+    if not isinstance(group, dict) or group.keys() != {"Type", "0"} or group["Type"] != "If":
+        return None
+    test = group["0"]
+    if (
+        not isinstance(test, dict) or test.get("Type") != "Expression"
+        or test.get("LogicType") != "EmbeddedField" or test.get("Operator") != "Empty"
+        or test.get("LeftOperand") != keys[0] or test.get("_HiddenExpression", False) is not False
+        or test.keys() - {"Type", "LogicType", "Operator", "LeftOperand", "_HiddenExpression", "Description"}
+    ):
+        return None
+    return dict(field=keys[0], branch_flow_id=branch.id, declaration_flow_id=declaration.id)
+
+
 def panel_section(root, spellings):
     """Recognize an external verification step with a well-defined continuation.
 
@@ -556,7 +588,7 @@ def panel_section(root, spellings):
         # pass the same writer checks as other root actions before compilation.
         gate = replace(node, children=[])
         children = [*root.children[:index], gate, *node.children, *following]
-        return replace(root, children=children), gate, (), True
+        return replace(root, children=children), gate, (), True, None
     pending = list(node.children)
     while pending:
         step = pending.pop()
@@ -568,9 +600,14 @@ def panel_section(root, spellings):
     prior = []
     for step in root.children[:index]:
         prior.extend(recipient_inputs(step))
+    if not prior and not node.children and (late := _panel_exit_field(following, spellings)):
+        # A Recipient declaration reads a contact field. It cannot replace
+        # the verified version with an unrelated incoming scenario value.
+        children = [*root.children[:index + 2], *following[2:]]
+        return replace(root, children=children), node, (), False, late
     if not prior or any(spellings[k.casefold()] != 1 for k in prior):
         return None
-    return root, node, tuple(prior), False
+    return root, node, tuple(prior), False, None
 
 
 def panel_steps(root, spellings):
