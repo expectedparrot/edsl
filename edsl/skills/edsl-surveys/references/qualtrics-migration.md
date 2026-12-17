@@ -1214,6 +1214,20 @@ inputs["first"]["answer"] = ""
 assert rank.render(inputs).option_labels == {"host": "Host", "b": "Lee"}
 ```
 
+For an optional select-box ranking (`RO/SB`), the source can also be
+a matrix of entered names. A `SelectedChoicesForAnswer` locator filters
+the names by the submitted column. Check `matrix_id`, `answer_id` and
+`flow_id` in `data.form_choices`. Field 3 still has key `field_3`. Its
+rank column is `xx3` after two carry-forward steps. Each visit has its own
+field bindings. Deleting an entry removes it even if a prior rating remains.
+
+A row's display condition depends on eligibility, including when the
+respondent leaves the ranking untouched. A `ChoiceWithLowestValue` pipe
+looks up the name attached to rank one in a complete response. An empty
+or stale ranking supplies a blank. Check the original single-entry behavior
+before launch. See `ep skills show edsl-surveys --reference references/answer-piping.md`
+for a construction example.
+
 On QSF import, inspect `data.form_choices` for the source field IDs.
 `EnteredChoicesTextEntry` filters out empty fields.
 `AllChoicesTextEntry` keeps all field positions, including blank labels.

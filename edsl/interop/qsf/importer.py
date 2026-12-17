@@ -125,6 +125,7 @@ from .choices import (
     simple_choice_draw,
     selected_choice_source,
     selected_rank_source,
+    entered_rank_source,
     form_choice_source,
     selected_options, selection_identity,
     simple_order,
@@ -2078,6 +2079,19 @@ class _Compiler:
             return None
         boundary = BlockElement("page_break", None, {"Type": "Page Break"})
         elements = [source, boundary, deleted]
+        form_id = None
+        if entered_rank_source(self.raw[deleted.question_id], filtered=True):
+            form_id = grid_source(self.raw[source_id])
+            if (not form_id or form_id not in self.questions or form_id in self.duplicate_qids
+                    or form_id in (source_id, deleted.question_id) or self.question_placements[form_id]
+                    or active or block.type != "trash"):
+                return None
+            forms = [e for b in self.source.blocks for e in b.elements
+                     if e.kind == "question" and e.question_id == form_id]
+            if (len(forms) != 1 or forms[0] not in block.elements
+                    or set(forms[0].raw) - {"Type", "QuestionID"}):
+                return None
+            elements = [forms[0], boundary, *elements]
         display = self.raw[source_id].get("DisplayLogic")
         if active and isinstance(display, dict) and not self.raw[deleted.question_id].get("DisplayLogic"):
             # A conditional source needs its controller in the restoration.
@@ -2142,7 +2156,9 @@ class _Compiler:
             or any(
                 not r["edsl_names"] or (
                     len(r["edsl_names"]) != 1 and not (
-                        (r["qid"] == source_id and any(
+                        (form_id and r["qid"] == form_id
+                         and result.questions[-1].get("form_choices", {}).get("source_id") == form_id)
+                        or (r["qid"] == source_id and any(
                             result.questions[-1].get(kind, {}).get("source_id") == source_id
                             for kind in ("entered_form_rows", "form_choices")
                         ))
@@ -2326,7 +2342,7 @@ class _Compiler:
             companions = {}
             translations = None
             source = (selected_choice_source(raw) or selected_rank_source(raw) or matrix_rank_source(raw)
-                      or grid_source(raw) or form_choice_source(raw))
+                      or grid_source(raw) or form_choice_source(raw) or entered_rank_source(raw, filtered=True))
             if (qid in discarded and qid not in self.duplicate_qids
                     and (locator := matrix_slider_locator(raw)) and locator[1] not in self.duplicate_qids):
                 source = locator[1]
@@ -10516,6 +10532,7 @@ class _Compiler:
         exposure_skips = {}
         fixed_guards = {}
         visit_guards = {}
+        entered_grids, entered_ranks = {}, {}
         plain_node = not any(
             value for key, value in node.raw.items() if key not in {"Type", "ID", "FlowID"}
         )
@@ -10755,6 +10772,10 @@ class _Compiler:
                     return self.quotas.quota_test(self, test, page_reads)
                 return None
             source = test.get("QuestionID")
+            if ordered_page and source in entered_ranks and source not in page_answers:
+                from .matrix_entries import form_row_display
+
+                return form_row_display(test, source, *entered_ranks[source])
             if (ordered_page and source in rows and source not in eligibility and quota_controller(source)
                     and test.get("LogicType") == "Question" and test.get("Type") == "Expression"):
                 # A new observation can hide the prior controller. Its old
@@ -11195,7 +11216,12 @@ class _Compiler:
                     show, binding = followup
                     self.assignments.append(binding)
                 else:
-                    show = self.first_display_rules.get(qid) or boolean_expression(display, display_test)
+                    show = self.first_display_rules.get(qid)
+                    if not show and entered_ranks and ordered_page and display:
+                        from .matrix_entries import full_rank_display
+
+                        show = full_rank_display(display, entered_ranks, page_answers)
+                    show = show or boolean_expression(display, display_test)
                 if show:
                     for source, operator in sorted(unplaced_sources):
                         self.inactive_display_sources.append(dict(
@@ -11459,10 +11485,23 @@ class _Compiler:
                         for key, field in form_rows["fields"].items()
                     }
                     row_display = ""
-                elif ordered_page and self.question_placements[qid] == 1 and (binding := form_choice_options(
-                    self, q, raw, rows, fixed_guards, current_guard, text_answers
-                )):
-                    form_choices, empty = binding
+                else:
+                    from .matrix_entries import filtered_form_rank
+
+                    binding = None
+                    if ordered_page and self.question_placements[qid] == 1:
+                        binding = filtered_form_rank(q, raw, entered_grids, page_answers)
+                        if not binding:
+                            binding = form_choice_options(
+                                self, q, raw, rows, fixed_guards, current_guard, text_answers
+                            )
+                    elif local_form_pages or ordered_page:
+                        binding = form_choice_options(
+                            self, q, raw, rows, visit_guards, current_guard,
+                            local_prior_pipes if local_form_pages else text_answers, local=True
+                        )
+                    if binding:
+                        form_choices, empty = binding
                 if form := form_rows or form_choices:
                     parent = self.questions[form["source_id"]]
                     if parent.validation and parent.validation.type in (None, "None") and not parent.validation.force_response:
@@ -11694,6 +11733,12 @@ class _Compiler:
                     # Downstream branches need the same identity and edit
                     # protection as a later grid in this block.
                     self.filtered_matrix_rules[items[0].question_name] = row_guard, row_rules
+                    if form_rows and not prior_exit:
+                        entered_grids[qid] = (
+                            form_rows, items[0], dict(zip((c.id for c in q.scale), labels(q.scale)))
+                        )
+            if form_choices and items and q.type == "rank" and raw.get("Selector") == "SB" and not prior_exit:
+                entered_ranks[qid] = current_guard, form_choices
             if extends_followup and items:
                 self.display_page_breaks.remove(len(self.items))
                 self.display_page_breaks.add(len(self.items) + len(rendered_items))
@@ -11756,7 +11801,14 @@ class _Compiler:
                     if table.question_name in self.side_by_side:
                         fields = table_entry_sources(table, self.side_by_side[table.question_name], self.raw)
                 elif raw.get("QuestionType") == "RO" and len(items) == 1:
-                    fields = rank_sources(q, items[0], raw)
+                    if form_choices and raw.get("Selector") == "SB":
+                        from .piping import FirstRankedEntry
+
+                        fields[qid, "ChoiceGroup/ChoiceWithLowestValue", None] = FirstRankedEntry(
+                            items[0].question_name, form_choices["fields"], items[0].question_options[2:-2]
+                        )
+                    else:
+                        fields = rank_sources(q, items[0], raw)
                 elif raw.get("QuestionType") == "Matrix":
                     fields = matrix_sources(q, items, raw)
                     fields.update({
@@ -13125,6 +13177,16 @@ class _Compiler:
         if (text_answers or self.choice_path) and ("${q://" in content or "$e{" in content):
             text_answers = text_answers or {}
             column_bank = self.matrix_entry_columns(q, raw, text_answers)
+            if (not column_bank and q.type == "matrix_multi" and q.id not in self.choice_logic_targets
+                    and not archived and not (row_conditions or row_sample)):
+                from .piping import ranked_entry_matrix
+
+                bank = ranked_entry_matrix(q, raw, text_answers)
+                if bank:
+                    choice_labels, column_bank = bank
+                    q = replace(q, choices=[
+                        replace(choice, text="row_" + choice.id) for choice in q.choices
+                    ])
             if column_bank:
                 q = replace(q, scale=[
                     replace(choice, text="column_" + choice.id) for choice in q.scale

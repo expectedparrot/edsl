@@ -514,6 +514,21 @@ class FirstRankedChoice:
         return _answer_filter(self.name, "first_ranked_choice", self.options)
 
 
+@dataclass(frozen=True)
+class FirstRankedEntry:
+    """Look up the first stable key in the current visit's eligible field bank."""
+    name: str
+    fields: dict
+    keys: str
+
+    def expression(self):
+        labels = ", ".join(
+            f"'field_{cid}': {text_answer_expression(field)}" for cid, field in self.fields.items()
+        )
+        answer = f"({self.name}.answer if {self.name} is defined else none)"
+        return "({" + labels + "}).get(" + answer + " | first_ranked_choice(" + self.keys + "), '')"
+
+
 def rank_sources(question, item, raw):
     """A full static ranking assigns the lowest position (1) to its first label."""
     if any(not isinstance(c.text, str) for c in question.choices):
@@ -769,6 +784,8 @@ def pipe_text(text, answers, *, prompt=False, expanded=False, keyed_label=False)
             if not prompt:
                 return match[0]
             return name.expression(match[2] == "ChoiceGroup/SelectedChoicesTextEntry")
+        if isinstance(name, FirstRankedEntry):
+            return "{{ " + name.expression() + " | verbatim }}" if prompt or keyed_label else match[0]
         if isinstance(name, (MatrixSelection, MatrixAnswer, FirstRankedChoice)):
             if not prompt and not isinstance(name, MatrixAnswer):
                 return match[0]
@@ -1099,6 +1116,38 @@ def pipe_choices(choices, answers, *, used_as_keys, expanded=False):
 
 
 _FIELD = re.compile(r"\$\{e://Field/([^{}]+)\}")
+
+
+def ranked_entry_matrix(q, raw, answers):
+    """Keep the row and column IDs fixed when either caption names a ranked entry."""
+    if (raw.get("Selector") != "Likert" or raw.get("SubSelector") != "MultipleAnswer"
+            or not q.choices or not q.scale or (q.validation and q.validation.force_response)
+            or any(raw.get(k) for k in (
+                "DefaultChoices", "ChoiceDisplayLogic", "AnswerDisplayLogic", "AnswerRandomization",
+                "DynamicChoices", "DynamicAnswers", "ChoiceRandomization", "GradingData", "SkipLogic",
+            ))):
+        return None
+    pipes = {key: value for key, value in answers.items() if isinstance(value, FirstRankedEntry)}
+    if not pipes:
+        return None
+    rows, columns = {}, {}
+    changed = False
+    for key, choices, labels, prefix in (("Choices", q.choices, rows, "row_"), ("Answers", q.scale, columns, "column_")):
+        definitions = raw.get(key)
+        if not isinstance(definitions, dict) or set(definitions) != {c.id for c in choices}:
+            return None
+        for choice in choices:
+            text = choice.text
+            if (not re.fullmatch(r"[0-9]+", choice.id)
+                    or definitions[choice.id] != {"Display": text} or not isinstance(text, str)
+                    or _ACTIVE.search(unescape(text)) or re.search(r"<img\b|{{|{%|{#|\$e{", unescape(text), re.I)):
+                return None
+            label = pipe_text(display(text), pipes, keyed_label=True)
+            if not label or "${" in label or label.count("{{") != text.count("${"):
+                return None
+            labels[prefix + choice.id] = label
+            changed |= "${" in text
+    return (rows, (list(columns), columns)) if changed else None
 
 
 def stable_choice_labels(q, raw, answers, fields, eligible_fields, *, budget_inputs=False):

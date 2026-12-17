@@ -1270,10 +1270,32 @@ def selected_choice_source(raw):
     return _choice_group_source(raw, "SelectedChoices")
 
 
+def entered_rank_source(raw, *, filtered=False):
+    """Optional select-box ranking of form entries, possibly through a Likert row."""
+    if (
+        raw.get("QuestionType") != "RO" or raw.get("Selector") != "SB"
+        or raw.get("SubSelector") not in (None, "")
+        or any(raw.get(k) for k in (
+            "VariableNaming", "ChoiceDataExportTags", "CarryForwardChoices", "AnswerRandomization",
+        ))
+        or (raw.get("DisplayLogic") and not filtered)
+        or not isinstance(raw.get("Validation"), dict)
+    ):
+        return None
+    settings = raw["Validation"].get("Settings")
+    if (not isinstance(settings, dict) or settings.get("Type") != "None"
+            or settings.get("ForceResponse") not in (None, "OFF")):
+        return None
+    group = "SelectedChoicesForAnswer/[0-9]+" if filtered else "EnteredChoicesTextEntry"
+    return _choice_group_source(raw, group, form=True, rank_boxes=True)
+
+
 def form_choice_source(raw):
     """A radio, checkbox or ranking supplied by a submitted form."""
     if not raw.get("DynamicChoices") or raw.get("QuestionType") not in ("RO", "MC"):
         return None
+    if raw.get("QuestionType") == "RO" and raw.get("Selector") == "SB":
+        return entered_rank_source(raw)
     if any(raw.get(k) for k in (
         "RecodeValues", "VariableNaming", "ChoiceDataExportTags", "CarryForwardChoices", "DisplayLogic",
     )):

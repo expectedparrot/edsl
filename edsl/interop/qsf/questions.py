@@ -1243,6 +1243,7 @@ def convert_item(
                 question_name=name,
                 question_text=prompt or "Select applicable options.",
                 question_items=opts,
+                item_labels=choice_labels,
                 question_options=column_bank[0] if column_bank else columns,
                 column_labels=column_bank[1] if column_bank else None,
                 min_selections=1 if column_bank and q.validation and q.validation.force_response else 0,

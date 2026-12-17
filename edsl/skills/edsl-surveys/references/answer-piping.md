@@ -112,6 +112,54 @@ labels and Coopr's positions by label give Sports when Sports ranks first.
 For an optional source use `(topics.answer if topics is defined else none)`
 as the filter input.
 
+## Rank names by an earlier matrix answer
+
+Ask for two names. Ask whether the respondent has met each person. Rank
+only the people they have met, then ask how they met the first person
+in the ranking. Keep each person's key even if the two names match.
+This example requires both names and a full answer to the matrix.
+
+```python
+from edsl import QuestionFreeText, QuestionMatrix, QuestionRank, Survey
+from edsl.surveys.rules.matrix import matrix_column_condition
+
+names = [QuestionFreeText(k, "Name " + k) for k in ("first", "second")]
+status = QuestionMatrix(
+    question_name="status", question_text="Have you met each person?",
+    question_items=["a", "b"], question_options=["Yes", "No"],
+    item_labels={"a": "{{ first.answer | verbatim }}", "b": "{{ second.answer | verbatim }}"},
+)
+eligible = "(['a'] if status.answer['a'] == 'Yes' else []) + (['b'] if status.answer['b'] == 'Yes' else [])"
+rank = QuestionRank(
+    question_name="familiar", question_text="Rank the people you have met.",
+    question_options="{{ " + eligible + " }}", use_code=False,
+    option_labels=status.item_labels,
+)
+winner = "familiar.answer | first_ranked_choice(" + eligible + ")"
+about = QuestionFreeText(
+    "about", "How did you meet {{ ({'a': first.answer, 'b': second.answer}).get("
+    + winner + ", '') | verbatim }}?",
+)
+survey = Survey([*names, status, rank, about])
+for key in ("familiar", "about"):
+    survey.add_skip_rule(key, matrix_column_condition(status, "Yes", "==", 0))
+
+saved = Survey.from_dict(survey.to_dict())
+answers = {"first": {"answer": "Alex"}, "second": {"answer": "Alex"},
+           "status": {"answer": {"a": "Yes", "b": "Yes"}}}
+assert saved["familiar"].render(answers).question_options == ["a", "b"]
+answers["second"]["answer"] = "Lee"
+answers["familiar"] = {"answer": ["b", "a"]}
+assert saved["about"].render(answers).question_text == "How did you meet Lee?"
+answers["status"]["answer"]["a"] = "No"
+assert saved["familiar"].render(answers).question_options == ["b"]
+```
+
+Try two No answers and confirm both follow-ups are skipped. For a QSF
+that permits blank fields, also test an empty form, a single eligible
+row and a changed rating. After a backtrack, check that the new set
+of names is displayed and an old order is never applied to new names.
+
 ## Totals and card sorts
 
 For a running total of previous entries, use

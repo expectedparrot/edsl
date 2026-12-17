@@ -214,6 +214,8 @@ def import_qsf_command(
 
     Check data.form_choices for radios, checkboxes and rankings supplied
     by earlier form fields. Use the stable field keys for answers.
+    For a rank filtered by a matrix, confirm matrix_id, answer_id and
+    flow_id. Test identical names, a blank field and a changed rating.
     Check data.text_prefills for editable text starts. Attach the indicated
     scenario columns, then test both unchanged and corrected answers.
     Inspect data.media_players for audio and video. Pass --media-urls with
@@ -563,7 +565,7 @@ def import_qsf_command(
     review_required = bool(diagnostic_count)
     summary = {
         "form_choices": [
-            {"qid": row["qid"], **row["form_choices"]}
+            {"qid": row["qid"], "flow_id": row["flow_id"], **row["form_choices"]}
             for row in report.questions if row.get("form_choices")
         ],
         "selected_checkbox_rows": [

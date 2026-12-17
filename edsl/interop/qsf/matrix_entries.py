@@ -157,7 +157,7 @@ def submitted_form_fields(compiler, source, rows, guard, submitted, *, local=Fal
     return fields
 
 
-def form_choice_options(compiler, question, raw, rows, guards, guard, submitted):
+def form_choice_options(compiler, question, raw, rows, guards, guard, submitted, *, local=False):
     """Use stable field IDs as answers, including when two entries are identical."""
     from .choices import form_choice_source
     from .skips import entry_presence
@@ -166,7 +166,8 @@ def form_choice_options(compiler, question, raw, rows, guards, guard, submitted)
     if (
         not source or question.type not in ("single_choice", "multi_choice", "rank") or question.scale
         or [c.id for c in question.choices] != list(map(str, raw.get("ChoiceOrder") or []))
-        or compiler.question_placements[source] != 1
+        or (not local and compiler.question_placements[source] != 1)
+        or (local and (source not in rows or question.type != "rank" or raw.get("Selector") != "SB"))
     ):
         return None
     if source in rows:
@@ -178,8 +179,10 @@ def form_choice_options(compiler, question, raw, rows, guards, guard, submitted)
         if not parent or skipped or guard or source not in compiler.earlier_answers:
             return None
         rows = {source: parent}
-    fields = submitted_form_fields(compiler, source, rows, guard, submitted)
-    if not fields:
+    fields = submitted_form_fields(compiler, source, rows, guard, submitted, local=local)
+    if not fields or (raw.get("RecodeValues") and raw["RecodeValues"] != {
+        "x" + cid: str(i) for i, cid in enumerate(fields, 1)
+    }):
         return None
     entered = raw["DynamicChoices"]["Locator"].endswith("/EnteredChoicesTextEntry")
     empty = None
@@ -191,10 +194,101 @@ def form_choice_options(compiler, question, raw, rows, guards, guard, submitted)
     return dict(source_id=source, fields=fields, entered_only=entered, fixed=fixed), empty
 
 
+def filtered_form_rank(question, raw, grids, page_answers):
+    """Compose submitted form -> entered matrix rows -> one selected column."""
+    from .choices import entered_rank_source
+
+    source = entered_rank_source(raw, filtered=True)
+    if (not source or source not in grids or source in page_answers
+            or question.type != "rank" or question.choices or question.scale):
+        return None
+    form, matrix, columns = grids[source]
+    column = raw["DynamicChoices"]["Locator"].rsplit("/", 1)[1]
+    if (column not in columns or list(columns.values()) != matrix.question_options
+            or len(set(columns.values())) != len(columns)
+            or not re.fullmatch(r"[\w .-]+", columns[column])
+            or (raw.get("RecodeValues") and raw["RecodeValues"] != {
+                "xx" + cid: str(i) for i, cid in enumerate(form["fields"], 1)
+            })):
+        return None
+    binding = dict(**form, entered_only=True, fixed={}, matrix_id=source,
+                   matrix_question=matrix.question_name, answer_id=column, column=columns[column])
+    # Evaluate the same submitted rows for navigation and display, including
+    # when an edit removed a name but the old matrix still contains a rating.
+    terms = [form_membership_rule(binding, cid) for cid in binding["fields"]]
+    empty = "not (" + " or ".join(terms) + ")"
+    return binding, empty
+
+
+def form_cell(binding, cid):
+    matrix = binding["matrix_question"]
+    return (
+        f'{matrix} is defined and {matrix}.answer is mapping'
+        f' and {matrix}.answer["row_{cid}"] == "{binding["column"]}"'
+    )
+
+
+def form_membership_rule(binding, cid):
+    # The rule evaluator quotes text with repr(). An empty string would
+    # therefore have length two inside a template. Test presence separately.
+    from .skips import entry_presence
+
+    present = entry_presence(binding["fields"][cid], "NotEmpty")
+    if "matrix_question" in binding:
+        selected = "'{{ " + form_cell(binding, cid) + " }}' == 'True'"
+        return f"(({present}) and ({selected}))"
+    return present
+
+
+def form_row_display(test, source, guard, binding):
+    """A rank row can be seen without the respondent submitting a ranking."""
+    if (test.get("Type") != "Expression" or test.get("LogicType") != "Question"
+            or test.get("QuestionIDFromLocator", source) != source
+            or test.get("QuestionIsInLoop") not in (None, "no")
+            or test.get("Operator") not in ("Displayed", "NotDisplayed")
+            or test.get("RightOperand") not in (None, "")):
+        return None
+    for cid in binding["fields"]:
+        row = ("xx" if "matrix_id" in binding else "x") + cid
+        if (test.get("ChoiceLocator") == f"q://{source}/ChoiceNumericEntryValue/{row}"
+                and test.get("LeftOperand") == f"q://{source}/ChoiceDisplayed/{row}"):
+            seen = form_membership_rule(binding, cid)
+            if guard:
+                seen = f"(not ({guard}) and ({seen}))"
+            return seen if test["Operator"] == "Displayed" else f"not ({seen})"
+    return None
+
+
+def full_rank_display(logic, rankings, pending):
+    """An OR over every carried row is true exactly when the rank page is visible."""
+    from .logic import boolean_expression
+
+    def displayed(test):
+        source = test.get("QuestionID")
+        if source in rankings and source not in pending and test.get("Operator") == "Displayed":
+            guard, binding = rankings[source]
+            if form_row_display(test, source, guard, binding):
+                return [(source, test["ChoiceLocator"].rsplit("/", 1)[1])]
+        return None
+
+    def combine(operator, parts):
+        if operator == "or" and all(parts):
+            return [v for part in parts for v in part]
+        return None
+
+    terms = boolean_expression(logic, displayed, combine)
+    if terms:
+        source = terms[0][0]
+        skip, binding = rankings[source]
+        if set(terms) == {(source, key) for key in form_option_keys(binding)}:
+            return f"not ({skip})" if skip else "True"
+    return None
+
+
 def form_option_keys(binding):
     return {
         **{cid: "choice_" + cid for cid in binding["fixed"]},
-        **{"x" + cid: "field_" + cid for cid in binding["fields"]},
+        **{("xx" if "matrix_id" in binding else "x") + cid: "field_" + cid for cid in binding["fields"]},
     }
 
 
@@ -207,7 +301,10 @@ def form_option_params(binding):
         key = "field_" + cid
         value = text_answer_expression(name)
         labels[key] = "{{ " + value + " | verbatim }}"
-        terms.append(f"(['{key}'] if {value} | length > 0 else [])")
+        test = f"{value} | length > 0"
+        if "matrix_id" in binding:
+            test += " and " + form_cell(binding, cid)
+        terms.append(f"(['{key}'] if {test} else [])")
     keys = "{{ " + " + ".join(terms) + " }}" if binding["entered_only"] else list(labels)
     return dict(question_options=keys, option_labels=labels)
 

@@ -396,6 +396,12 @@ ep surveys create --question-type checkbox --question-name photos --question-tex
 
 See `ep skills show edsl-surveys --reference references/sampled-options.md`
 to attach images and ask for a number beside each selected picture.
+For a ranking of names entered on a previous page, inspect
+`data.form_choices`. Match each visit by `flow_id`. If a matrix filters
+the names, check the source `matrix_id` and selected `answer_id`.
+Run `ep skills show edsl-surveys --reference references/answer-piping.md`
+to build and test this design.
+
 After importing a QSF, inspect `data.selected_rank_entries` for the
 mapping from source IDs to the saved answer columns.
 
