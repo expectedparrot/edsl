@@ -2037,6 +2037,44 @@ Selecting another choice or submitting just the write-in label leaves its
 text empty. Repeated visits to a block use their own answers and forward skip
 destinations. Ambiguous source IDs within a visit still require review.
 
+### Draft independent bars from recorded sums
+
+Use this when a Constant Sum bar or slider lists conflicting totals. The
+default import keeps the question open for review. To try independent
+controls, supply the three-header numeric Qualtrics CSV from the same
+version and opt in to a draft.
+
+```sh
+ep surveys import-qsf study.qsf -o trial.ep --scale-total-evidence responses.csv --apply-scale-total-evidence
+```
+
+Every ambiguous question needs a complete response below the smallest
+listed total and another above the largest. EDSL checks the prompt,
+row labels, tags and ImportIds. The CSV needs distinct nonempty
+`ResponseId` values. Each answered scale must be complete, with whole
+values in range, `Status=0`, `Progress=100` and `Finished=1`. An entirely
+blank scale contributes no evidence. The importer keeps aggregate counts
+in `data.applied_scale_total_evidence`. It leaves the original decision
+in `data.scale_totals` unset.
+
+```python
+from edsl.interop.qsf import import_qsf
+
+trial = import_qsf(
+    "study.qsf",
+    scale_total_evidence="responses.csv",
+    apply_scale_total_evidence=True,
+)
+print(trial.applied_scale_total_evidence)
+```
+
+`Survey.from_qsf` accepts the same options. Strict mode rejects the
+draft. Observed sums can rule out a proposed limit for those responses,
+but a changed questionnaire can produce the same evidence. Confirm the
+fielded version and the intended validation with the author. For a
+confirmed import, replace both evidence options with
+`--scale-totals confirmed.json`.
+
 ## Reusing a randomly assigned choice
 
 For a required single-answer question that displays one randomly sampled

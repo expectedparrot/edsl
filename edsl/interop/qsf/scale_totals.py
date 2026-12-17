@@ -71,8 +71,12 @@ def _budget(qid, candidate, total):
     return revised
 
 
-def bind_scale_totals(data, supplied, evidence):
-    """Only an explicit decision may resolve an ambiguous sum constraint."""
+def bind_scale_totals(data, supplied, evidence, apply=False):
+    """Keep response-backed drafts separate from author decisions."""
+    if not isinstance(apply, bool):
+        raise ValueError("apply_scale_total_evidence must be a boolean")
+    if apply and (evidence is None or supplied is not None):
+        raise ValueError("apply_scale_total_evidence requires scale_total_evidence without scale_totals")
     if supplied is not None and (not isinstance(supplied, dict) or not supplied):
         raise ValueError("scale_totals must map question IDs to confirmed records")
     elements = data["SurveyElements"]
@@ -81,7 +85,7 @@ def bind_scale_totals(data, supplied, evidence):
         e["Payload"].get("QuestionType") == "CS" and e["Payload"].get("Selector") in ("HBAR", "HSLIDER")
         for e in items
     ):
-        return data, {}, {}
+        return data, {}, {}, {}
     counts = Counter(e["Payload"].get("QuestionID", e.get("PrimaryAttribute")) for e in items)
     primary = Counter(e.get("PrimaryAttribute") for e in items)
     bank = {
@@ -102,10 +106,17 @@ def bind_scale_totals(data, supplied, evidence):
             "question_sha256": digest, "row_ids": list(map(str, raw["ChoiceOrder"])),
             "source_total": raw["Validation"]["Settings"]["ChoiceTotal"], "independent": None,
         }
-    stats = _review(manifest, bank, evidence) if evidence is not None else {}
-    if not supplied:
-        return data, manifest, stats
-    for qid, entry in supplied.items():
+    applied = {}
+    stats = _review(manifest, bank, evidence, applied if apply else None) if evidence is not None else {}
+    if apply:
+        if applied.keys() != manifest.keys() or not applied:
+            raise ValueError("Every ambiguous scale needs matching response evidence")
+        for qid, counts in applied.items():
+            if not counts["below"] or not counts["above"]:
+                raise ValueError(f"{qid} needs observed sums below and above the listed totals")
+    elif not supplied:
+        return data, manifest, stats, applied
+    for qid, entry in (supplied or {}).items():
         original = manifest.get(qid)
         error = f"{qid} needs the original scale_totals record and a confirmed decision"
         if not original or not isinstance(entry, dict):
@@ -126,12 +137,32 @@ def bind_scale_totals(data, supplied, evidence):
         manifest[qid] = entry.copy()
     updated = deepcopy(data)
     for element in updated["SurveyElements"]:
-        if element["Element"] == "SQ" and element.get("PrimaryAttribute") in supplied:
+        if element["Element"] == "SQ" and element.get("PrimaryAttribute") in (supplied or applied):
             element["Payload"] = deepcopy(candidates[element["PrimaryAttribute"]])
-    return updated, manifest, stats
+    return updated, manifest, stats, applied
 
 
-def _review(manifest, bank, path):
+def _draft_columns(header, imports, descriptions, columns, bank):
+    """Check the item text and provenance before proposing a change to validation."""
+    from .questions import display
+
+    indexes = []
+    for name, key in (("Status", "status"), ("Finished", "finished"), ("Progress", "progress"),
+                      ("ResponseId", "_recordId")):
+        if header.count(name) != 1 or imports.count(key) != 1 or header.index(name) != imports.index(key):
+            raise ValueError(f"Scale draft requires a unique {name} column and ImportId")
+        indexes.append(header.index(name))
+    for qid, positions in columns.items():
+        raw = bank[qid]
+        prompt = re.sub(r"\$\{q://(\w+)/QuestionText\}", r"[\1-QuestionText]", raw["QuestionText"])
+        for cid, i in zip(raw["ChoiceOrder"], positions, strict=True):
+            label = display(raw["Choices"][str(cid)]["Display"])
+            if descriptions[i].split() != f"{display(prompt)} - {label}".split():
+                raise ValueError(f"{qid} row {cid} needs a matching prompt and label")
+    return indexes
+
+
+def _review(manifest, bank, path, applied):
     """Match the original Qualtrics ImportId row, never a display tag alone."""
     with Path(path).open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.reader(stream, strict=True)
@@ -174,14 +205,32 @@ def _review(manifest, bank, path):
         for qid in columns:
             totals = manifest[qid]["source_total"].split(", ")
             summaries[qid] = dict(complete=0, incomplete=0, matching={str(int(t)): 0 for t in totals}, other=0)
+        if applied is not None:
+            metadata = _draft_columns(header, imports, descriptions, columns, bank)
+            seen = set()
+            limits = {}
+            for qid, summary in summaries.items():
+                totals = list(map(int, summary["matching"]))
+                if len(totals) < 2 or min(totals) <= 0:
+                    raise ValueError(f"{qid} needs distinct positive totals")
+                limits[qid] = (min(totals), max(totals))
+                applied[qid] = dict(independent=True, below=0, within=0, above=0)
         for row in reader:
             if not row:
                 continue
             if len(row) != len(header):
                 raise ValueError("Inconsistent scale evidence CSV row length")
+            if applied is not None:
+                status, finished, progress, record = (row[i].strip() for i in metadata)
+                if not record or record in seen:
+                    raise ValueError("Scale draft requires distinct nonempty ResponseIds")
+                seen.add(record)
             for qid, indexes in columns.items():
                 summary = summaries[qid]
                 values = [row[i].strip() for i in indexes]
+                if applied is not None and any(values):
+                    if (status, finished, progress) != ("0", "1", "100") or not all(values):
+                        raise ValueError(f"{qid} needs complete standard responses for a scale draft")
                 if not all(values):
                     summary["incomplete"] += 1
                     continue
@@ -192,6 +241,10 @@ def _review(manifest, bank, path):
                        for v in values):
                     raise ValueError(f"{qid} contains out-of-range scale values")
                 total = str(sum(map(int, values)))
+                if applied is not None:
+                    low, high = limits[qid]
+                    bucket = "below" if int(total) < low else "above" if int(total) > high else "within"
+                    applied[qid][bucket] += 1
                 summary["complete"] += 1
                 if total in summary["matching"]:
                     summary["matching"][total] += 1

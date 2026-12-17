@@ -838,6 +838,7 @@ class QSFImportResult(_GraphicCaptions):
     inferred_card_shuffles: dict[str, dict] = field(default_factory=dict)
     scale_totals: dict[str, dict] = field(default_factory=dict)
     scale_total_evidence: dict[str, dict] = field(default_factory=dict)
+    applied_scale_total_evidence: dict[str, dict] = field(default_factory=dict)
     video_bindings: dict[str, dict] = field(default_factory=dict)
     slider_sources: dict[str, dict] = field(default_factory=dict)
     country_code_replacements: dict[str, dict] = field(default_factory=dict)
@@ -1158,6 +1159,7 @@ def import_qsf(
     apply_order_evidence=False,
     scale_totals=None,
     scale_total_evidence=None,
+    apply_scale_total_evidence=False,
     slider_sources=None,
     country_code_replacements=None,
     empty_branch_conditions=None,
@@ -1214,7 +1216,9 @@ def import_qsf(
     and inferred_slider_shuffles for draft shuffles in balanced arms. Supply
     choice_layouts to confirm or override it before fielding.
     Review conflicting bar or slider totals with scale_total_evidence, a local
-    three-header CSV. Only explicit scale_totals decisions change validation.
+    three-header CSV. To draft independent inputs from recorded sums outside
+    both ends of the listed totals, use apply_scale_total_evidence=True.
+    Use scale_totals for author-confirmed decisions.
     Use slider_sources to bind a confirmed replacement for a missing slider
     referenced by both a branch and a prompt. Preserve the draft record.
     For an unreachable country exit, supply a confirmed replacement_code
@@ -1264,7 +1268,9 @@ def import_qsf(
     from .scale_totals import bind_scale_totals
 
     data, screens = bind_restored_screens(data, original, restored_screens)
-    data, totals, total_evidence = bind_scale_totals(data, scale_totals, scale_total_evidence)
+    data, totals, total_evidence, applied_totals = bind_scale_totals(
+        data, scale_totals, scale_total_evidence, apply_scale_total_evidence
+    )
     data, bindings = bind_slider_sources(data, slider_sources)
 
     if quota_membership is not None and not allocation_scope:
@@ -1362,7 +1368,8 @@ def import_qsf(
         })
     data, repeats = collapse_adjacent_choice_ids(data)
     revised = (
-        choice_layouts or inferred_layouts or repeats or slider_sources or scale_totals or inferred or inferred_membership
+        choice_layouts or inferred_layouts or repeats or slider_sources or scale_totals or applied_totals
+        or inferred or inferred_membership
         or restored_screens is not None or quota_membership is not None or quota_references is not None
     )
     parsed, after_end = _reachable_root(QSFParser(data).parse() if revised else original)
@@ -1482,13 +1489,20 @@ def import_qsf(
     result.inferred_country_screens = compiler.inferred_country_screens
     result.scale_totals = totals
     result.scale_total_evidence = total_evidence
+    result.applied_scale_total_evidence = applied_totals
     for qid, entry in totals.items():
-        if entry["independent"]:
+        if entry["independent"] or qid in applied_totals:
             visits = [r for r in result.questions if r["qid"] == qid]
             if compiler.scripted or not visits or any(
                 list(r.get("independent_scales", {})) != entry["row_ids"] for r in visits
             ):
                 raise ValueError(f"{qid} could not preserve all independent scales")
+            if qid in applied_totals:
+                result.diagnostics.append(QSFDiagnostic(
+                    qid, "AppliedScaleTotalEvidence",
+                    "Recorded sums fall below and above the listed totals. Drafted independent inputs. "
+                    "Confirm the survey version and validation before launch.",
+                ))
         elif entry["independent"] is False:
             visits = [r for r in result.questions if r["qid"] == qid]
             if compiler.scripted or not visits or any(

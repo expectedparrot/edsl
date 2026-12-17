@@ -1825,6 +1825,8 @@ class Survey(Base):
         order_evidence=None,
         apply_order_evidence: bool = False,
         scale_totals: Optional[dict] = None,
+        scale_total_evidence=None,
+        apply_scale_total_evidence: bool = False,
         country_code_replacements: Optional[dict] = None,
         admission_displays: Optional[dict] = None,
         arm_formula_repairs: Optional[dict] = None,
@@ -1842,6 +1844,8 @@ class Survey(Base):
         To draft from a local order export, pass order_evidence and
         apply_order_evidence=True. Use import_qsf to inspect the evidence.
         Pass confirmed independent controls or a listed budget in scale_totals.
+        Use scale_total_evidence and apply_scale_total_evidence=True for
+        a reviewable draft when observed sums contradict the listed limits.
         Use country_code_replacements for confirmed corrections to unreachable exits.
         Use admission_displays to bind verified external question display flags.
         Pass confirmed corrections to broken feedback formulas in arm_formula_repairs.
@@ -1869,6 +1873,8 @@ class Survey(Base):
             order_evidence=order_evidence,
             apply_order_evidence=apply_order_evidence,
             scale_totals=scale_totals,
+            scale_total_evidence=scale_total_evidence,
+            apply_scale_total_evidence=apply_scale_total_evidence,
             country_code_replacements=country_code_replacements,
             admission_displays=admission_displays,
             arm_formula_repairs=arm_formula_repairs,

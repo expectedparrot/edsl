@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import json
+from pathlib import Path
 
 import pytest
 
@@ -274,3 +275,79 @@ def test_exact_total_rejects_contradictory_evidence(tmp_path):
     mapping["QIDtrips"].update(independent=False, total=100)
     with pytest.raises(ValueError, match="conflicts with complete rows"):
         import_qsf(data, scale_totals=mapping, scale_total_evidence=evidence(tmp_path / "data.csv"))
+
+
+def fielded_table(path, change=None):
+    import csv
+
+    prompt = "Estimate [QIDother-QuestionText] twice [QIDother-QuestionText] - "
+    rows = [
+        ["trips_2", "trips_7", "Status", "Finished", "Progress", "ResponseId"],
+        [prompt + "Train", prompt + "Bus", "Status", "Finished", "Progress", "ResponseId"],
+        [json.dumps({"ImportId": v}) for v in ("QIDtrips_2", "QIDtrips_7", "status", "finished", "progress", "_recordId")],
+        ["20", "10", "0", "1", "100", "private-a"],
+        ["70", "60", "0", "1", "100", "private-b"],
+        ["", "", "0", "1", "100", "private-c"],
+    ]
+    if change:
+        i, j, value = change
+        rows[i][j] = value
+    with path.open("w", newline="") as stream:
+        csv.writer(stream).writerows(rows)
+    return path
+
+
+@pytest.mark.parametrize("selector", ["HBAR", "HSLIDER"])
+def test_draft_independent_scales_from_matched_totals(tmp_path, selector):
+    data = ambiguous_scales(selector)
+    path = tmp_path / "survey.qsf"
+    path.write_text(json.dumps(data))
+    table = fielded_table(tmp_path / "responses.csv")
+    options = dict(scale_total_evidence=table, apply_scale_total_evidence=True)
+    report = import_qsf(data, **options)
+    assert report.scale_totals == import_qsf(data).scale_totals
+    assert report.scale_totals["QIDtrips"]["independent"] is None
+    expected = {"QIDtrips": dict(independent=True, below=1, within=0, above=1)}
+    assert report.applied_scale_total_evidence == expected
+    assert any(d.feature == "AppliedScaleTotalEvidence" for d in report.diagnostics)
+    assert data == ambiguous_scales(selector)
+    with pytest.raises(ValueError, match="review finding"):
+        Survey.from_qsf(data, strict=True, **options)
+    with pytest.warns(UserWarning):
+        survey = Survey.from_qsf(data, **options)
+    target = tmp_path / "draft.ep"
+    result, receipt = invoke(path, target, "--scale-total-evidence", str(table), "--apply-scale-total-evidence")
+    assert result.exit_code == 0, result.output
+    assert receipt["data"]["applied_scale_total_evidence"] == expected
+    assert any(w["code"] == "QSF_APPLIED_SCALE_TOTAL_EVIDENCE" for w in receipt["warnings"])
+    assert "private-" not in result.output + Path(str(target) + ".qsf-report.json").read_text()
+    for saved in (survey, Survey.git.load(target, sync_coop=False)):
+        validate_humanize_schema(saved, report.humanize_schema)
+        assert saved.question_names[:2] == ["trips_7", "trips_2"]
+        for name in saved.question_names[:2]:
+            assert saved[name].create_response_model()(answer=85).answer == 85
+            with pytest.raises(QuestionAnswerValidationError):
+                saved[name].create_response_model()(answer=110)
+
+
+@pytest.mark.parametrize("change", [
+    (0, 2, "other"), (1, 0, "different prompt - Train"), (1, 1, "different row"),
+    (2, 4, '{"ImportId":"status"}'), (3, 0, "40"), (4, 1, "30"),
+    (3, 2, "1"), (3, 3, "0"), (3, 4, "99"), (3, 5, ""), (3, 5, "private-b"), (4, 0, ""),
+])
+def test_scale_draft_rejects_inconclusive_evidence(tmp_path, change):
+    table = fielded_table(tmp_path / "local.csv", change)
+    with pytest.raises(ValueError):
+        import_qsf(ambiguous_scales(), scale_total_evidence=table, apply_scale_total_evidence=True)
+
+
+def test_scale_draft_requires_only_evidence(tmp_path):
+    data = ambiguous_scales()
+    table = fielded_table(tmp_path / "local.csv")
+    with pytest.raises(ValueError, match="apply_scale_total_evidence"):
+        import_qsf(data, apply_scale_total_evidence=True)
+    with pytest.raises(ValueError, match="apply_scale_total_evidence"):
+        import_qsf(data, apply_scale_total_evidence=1, scale_total_evidence=table)
+    with pytest.raises(ValueError, match="apply_scale_total_evidence"):
+        import_qsf(data, apply_scale_total_evidence=True, scale_total_evidence=table,
+                   scale_totals=import_qsf(data).scale_totals)

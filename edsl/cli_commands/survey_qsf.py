@@ -124,6 +124,10 @@ def _scenario_attachment(package):
     help="Review ambiguous scale totals against a local Qualtrics CSV with ImportIds. Reports counts only.",
 )
 @click.option(
+    "--apply-scale-total-evidence", is_flag=True,
+    help="Draft independent bars or sliders only with complete responses on both sides of the listed totals.",
+)
+@click.option(
     "--scale-totals", type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="JSON from data.scale_totals confirming independent controls or one listed whole total.",
 )
@@ -202,6 +206,7 @@ def import_qsf_command(
     apply_order_evidence,
     scale_totals,
     scale_total_evidence,
+    apply_scale_total_evidence,
     slider_sources,
     country_code_replacements,
     admission_displays,
@@ -232,7 +237,9 @@ def import_qsf_command(
     these with --choice-layouts before launch.
     Omit unresolved questions from the --choice-layouts file.
     For ambiguous bar or slider totals, check data.scale_total_evidence.
-    Observed sums cannot establish the intended validation. In confirmed
+    Use --apply-scale-total-evidence to draft independent controls when
+    matching responses contradict both bounds. Confirm the validation
+    and fielded version before launch. In confirmed
     data.scale_totals records set independent to true for separate inputs
     or false with a listed integer total for a budget.
     For data.slider_sources, confirm the missing ID against the branch and
@@ -697,6 +704,7 @@ def import_qsf_command(
             apply_order_evidence=apply_order_evidence,
             choice_layouts=_read_mapping(choice_layouts, "QIDs to choice layouts") if choice_layouts else None,
             scale_total_evidence=scale_total_evidence,
+            apply_scale_total_evidence=apply_scale_total_evidence,
             scale_totals=_read_mapping(scale_totals, "question IDs to total decisions") if scale_totals else None,
             slider_sources=_read_mapping(slider_sources, "missing slider IDs to bindings") if slider_sources else None,
             country_code_replacements=(
@@ -869,6 +877,7 @@ def import_qsf_command(
         "inferred_slider_shuffles": report.inferred_slider_shuffles,
         "scale_totals": report.scale_totals,
         "scale_total_evidence": report.scale_total_evidence,
+        "applied_scale_total_evidence": report.applied_scale_total_evidence,
         "video_bindings": report.video_bindings,
         "slider_sources": report.slider_sources,
         "country_code_replacements": report.country_code_replacements,
@@ -1939,6 +1948,7 @@ def import_qsf_command(
         "inferred_slider_shuffles": report.inferred_slider_shuffles,
         "scale_totals": report.scale_totals,
         "scale_total_evidence": report.scale_total_evidence,
+        "applied_scale_total_evidence": report.applied_scale_total_evidence,
         "video_bindings": report.video_bindings,
         "slider_sources": report.slider_sources,
         "country_code_replacements": report.country_code_replacements,
@@ -2201,6 +2211,12 @@ def import_qsf_command(
             "code": "QSF_INFERRED_OPTION_ORDER",
             "message": "The draft infers answer order from related questions. "
                        "Review inferred_option_orders and confirm the option order before launch.",
+        })
+    if summary["applied_scale_total_evidence"]:
+        warnings.append({
+            "code": "QSF_APPLIED_SCALE_TOTAL_EVIDENCE",
+            "message": "The draft uses independent controls based on recorded sums. "
+                       "Check applied_scale_total_evidence and confirm validation before launch.",
         })
     if summary["applied_order_evidence"]:
         warnings.append({
