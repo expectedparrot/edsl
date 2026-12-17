@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 
+from . import voice_outbound as outbound
 from .base import EndOfSurvey
 from .exceptions import SurveyRuleCannotEvaluateError
 from .voice import SPOKEN_TYPES, VoiceMark, _normalize, _plain, mark_voice, voice_prompt
@@ -225,7 +226,15 @@ class VoiceCalls:
         return _response(reply.text, action)
 
     def exchange(
-        self, call_id, turn, *, channel, speech="", confidence=None, greeted=False
+        self,
+        call_id,
+        turn,
+        *,
+        channel,
+        speech="",
+        confidence=None,
+        greeted=False,
+        invitation=None,
     ):
         """Commit one turn and return the next utterance independently of transport.
 
@@ -233,14 +242,24 @@ class VoiceCalls:
         its own counter and the caller's response to that greeting. Never mark
         the greeting response as the answer to a question the caller hasn't heard.
         """
-        key = hashlib.sha256(call_id.encode()).hexdigest()
+        conversation_hash = hashlib.sha256(call_id.encode()).hexdigest()
+        key = (
+            outbound.invitation_key(invitation)
+            if invitation is not None
+            else conversation_hash
+        )
         lock = self._turn_locks[int(key[:2], 16) % len(self._turn_locks)]
         with lock, closing(sqlite3.connect(self.database)) as db, db:
             row = db.execute(
                 "SELECT turn, state FROM calls WHERE id=?", (key,)
             ).fetchone()
-            if row:
-                state = json.loads(row[1])
+            state = json.loads(row[1]) if row else {}
+            if invitation is not None:
+                if "invitation" not in state:
+                    raise ValueError("Unknown invitation.")
+                outbound.bind(state["invitation"], conversation_hash)
+                channel = state["invitation"]["channel"]
+            if row and row[0] >= 0:
                 if turn <= row[0] or state["status"] != "active":
                     return VoiceReply(state["spoken"], state["status"], row[0])
                 if turn != row[0] + 1:
@@ -248,7 +267,7 @@ class VoiceCalls:
             else:
                 if not greeted and turn != 0:
                     raise ValueError("Unexpected call turn.")
-                state = dict(
+                state.update(
                     response_uuid=str(uuid4()),
                     channel=channel,
                     status="active",
@@ -258,6 +277,18 @@ class VoiceCalls:
                 )
             if "question" in state:
                 text = self._turn(state, speech, confidence)
+            elif invitation is not None:
+                start = outbound.decision(speech)
+                if start:
+                    text = self._advance(state, None, "")
+                elif (
+                    start is False or state.get("retries", 0) >= self.max_clarifications
+                ):
+                    state["status"] = "stopped"
+                    text = outbound.GOODBYE
+                else:
+                    state["retries"] = state.get("retries", 0) + 1
+                    text = outbound.REPEAT
             elif greeted:
                 text = self._start_after_greeting(state, speech)
             else:
@@ -277,6 +308,8 @@ class VoiceCalls:
             if current != row:
                 if current and current[0] >= turn:
                     saved = json.loads(current[1])
+                    if invitation is not None:
+                        outbound.bind(saved["invitation"], conversation_hash)
                     return VoiceReply(saved["spoken"], saved["status"], current[0])
                 raise ValueError("Call changed during this turn.")
             db.execute(
@@ -328,7 +361,9 @@ class VoiceCalls:
 
         rows, audits = [], []
         with closing(sqlite3.connect(self.database)) as db:
-            for (data,) in db.execute("SELECT state FROM calls ORDER BY rowid"):
+            for (data,) in db.execute(
+                "SELECT state FROM calls WHERE turn >= 0 ORDER BY rowid"
+            ):
                 state = json.loads(data)
                 if state["status"] != "completed" and not include_partial:
                     continue
@@ -342,6 +377,8 @@ class VoiceCalls:
                     "collection_interface": state["channel"],
                     "voice_status": state["status"],
                 }
+                if state.get("invitation", {}).get("respondent"):
+                    traits["respondent_uuid"] = state["invitation"]["respondent"]
                 rows.append(
                     dict(
                         response_uuid=state["response_uuid"],

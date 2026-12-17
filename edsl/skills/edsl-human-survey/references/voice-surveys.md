@@ -4,6 +4,50 @@ An ordinary EDSL Survey can be read aloud one question at a time. Each mark uses
 
 English is supported for yes/no, multiple choice, Likert five, linear scale, checkbox, numerical and free text. Choice labels, common yes/no variants, scale labels and short number expressions are matched deterministically. Unrecognized phrasing can require a retry. Free text keeps the transcript. Use short answer labels that sound distinct.
 
+## Invite someone directly, without an extension
+
+Use a separate private ElevenLabs agent for direct phone calls, WhatsApp calls and hands-free browser sessions. Keep the inbound number assigned to its current agent. The invitation already identifies the survey. The interviewer asks whether now is a good time. “Yes” opens question one. Declining ends the call. The first response is never used as a survey answer.
+
+### Configure the invitation agent once
+
+Use the same API origin and workspace secret ID as the survey server. Add `--hosted` for Coopr, or omit it for a single-survey server. The first command below writes a preview locally. The second creates an agent remotely. Use the agent ID it returns as `EDSL_OUTBOUND_AGENT_ID` and keep `ELEVENLABS_API_KEY` in the operator's environment.
+
+```bash
+ep humanize voice elevenlabs-config --outbound --hosted --public-url https://api.example.org --secret-id YOUR_SECRET_ID -o invitation.json
+ep humanize voice elevenlabs-create --outbound --hosted --public-url https://api.example.org --secret-id YOUR_SECRET_ID
+```
+
+Forward the direct agent's HTTPS POST requests to `/api/v0/humanize-voice/v1/outbound/chat/completions` and the interview page's GET requests to `/api/v0/humanize-voice/v1/interview`. For the single-survey server the paths begin with `/v1/`. Keep the Authorization and X-EDSL headers intact. The operator's key needs to read the configured agent and request a call or a signed session. Check the participant notice, provider permissions and costs before fielding.
+
+Use a Humanize survey UUID for a hosted invitation, or replace that argument with `--database calls.db` for the single-survey server. The local database must belong to the running server for that agent. Restart older servers with the updated code before inviting anyone. Hosted invitations work without enabling anonymous dial-in. Pause the survey to stop both kinds of access.
+
+For a personalized hosted link, select the intended `respondent_uuid` from `ep humanize respondents "$HUMAN_SURVEY_UUID" --page 1 --page_size 20` and add `--respondent "$RESPONDENT_UUID"`. Coopr checks the survey, owner and respondent. A respondent list requires the UUID. A single-survey server stores this UUID as an operator-supplied label. Check that the recipient and destination match before sharing or calling. Possession of a link or answering a call does not verify identity. Sign-in requirements still block voice access.
+
+### Hands-free web interview
+
+```bash
+ep humanize voice web-link "$HUMAN_SURVEY_UUID" --respondent "$RESPONDENT_UUID"
+```
+
+This command requests an [ElevenLabs signed session](https://elevenlabs.io/docs/api-reference/conversations/get-signed-url). The private URL in `data.url` is a single-use credential. Share it only with the intended respondent. It does not send an invitation. Open it in a browser within [15 minutes](https://elevenlabs.io/docs/eleven-agents/customization/authentication), tap **Start interview**, allow microphone access and speak. No Next button is required. The session can continue beyond the start window. The page shows the current prompt and an **End interview** control. A refresh or disconnect can require a fresh link. Keep the original invitation private.
+
+The page loads the [ElevenLabs browser SDK](https://elevenlabs.io/docs/eleven-agents/libraries/java-script) from jsDelivr with a pinned version and integrity hash. Allow microphone access, SDK loading, audio worklets and the signed WebSocket on the page's HTTPS origin. The API key stays with the operator. Session information travels in the URL fragment, which the page clears on load.
+
+### Outbound phone or WhatsApp call
+
+Set `EDSL_PHONE_NUMBER_ID` to the source number's provider ID, and `EDSL_VOICE_TO` to the destination. For [phone](https://elevenlabs.io/docs/api-reference/integrations/twilio/outbound-call), use the imported Twilio number ID and a destination including + and country code. For [WhatsApp](https://elevenlabs.io/docs/eleven-agents/whatsapp/outbound), use the connected WhatsApp Business number ID and numeric WhatsApp user ID. Supply the approved call-permission template and its language. The recipient may receive a permission request before the call can start.
+
+```bash
+ep humanize voice call "$HUMAN_SURVEY_UUID" --channel phone
+ep humanize voice call "$HUMAN_SURVEY_UUID" --channel whatsapp --template call_permission --language en
+```
+
+These commands only preview locally. Append `--confirm` to contact one authorized recipient. An accepted request can still be pending approval or unanswered. Check ElevenLabs before retrying an uncertain send. An unused invitation expires after 15 minutes for phone and web or 24 hours for WhatsApp. Once the first turn arrives, only that conversation may reuse it. Humanize exports `phone`, `whatsapp` or `browser_voice` as the collection interface.
+
+### Zoom audio option
+
+For an eligible Zoom meeting with [Call Out](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0062038), the host can invite the **inbound** survey number as an audio participant. Turn off the requirement to press 1 to join. After the greeting, the host says the extension and then mutes. Keep one respondent speaking at a time. Every unmuted voice can be interpreted as an answer. Tell everyone about transcription before connecting. This is a manual workflow to test. Automatic joining from a Zoom meeting URL is not implemented.
+
 ## Give a Humanize survey a phone extension
 
 On a Coopr deployment with a shared line, open the survey as its owner and choose **Phone → Enable phone access**. Copy the calling instructions. The same controls are available through the CLI. Use the published Humanize UUID, which is different from the underlying Survey object UUID.

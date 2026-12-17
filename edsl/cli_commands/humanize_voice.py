@@ -54,11 +54,234 @@ def disable(human_survey_uuid):
     _hosted_phone(human_survey_uuid, False)
 
 
+@voice.command("call")
+@click.argument("human_survey_uuid", type=click.UUID, required=False)
+@click.option(
+    "--database",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Use the database of a running single-survey server.",
+)
+@click.option("--respondent", type=click.UUID, help="Participant UUID for this survey.")
+@click.option("--channel", type=click.Choice(["phone", "whatsapp"]), default="phone")
+@click.option(
+    "--to",
+    "destination",
+    envvar="EDSL_VOICE_TO",
+    required=True,
+    help="E.164 number or WhatsApp user ID.",
+)
+@click.option("--agent-id", envvar="EDSL_OUTBOUND_AGENT_ID", required=True)
+@click.option(
+    "--phone-number-id",
+    envvar="EDSL_PHONE_NUMBER_ID",
+    required=True,
+    help="Source number ID for the selected channel.",
+)
+@click.option("--template", help="Approved WhatsApp call-permission template name.")
+@click.option("--language", help="WhatsApp permission template language code.")
+@click.option(
+    "--confirm",
+    is_flag=True,
+    help="Contact this recipient. Without this, only preview locally.",
+)
+def outbound_call(
+    human_survey_uuid,
+    database,
+    respondent,
+    channel,
+    destination,
+    agent_id,
+    phone_number_id,
+    template,
+    language,
+    confirm,
+):
+    """Invite one respondent by phone or WhatsApp. No extension is needed."""
+    import httpx
+    from edsl.surveys import voice_outbound as outbound
+
+    if (database is None) == (human_survey_uuid is None):
+        raise click.UsageError("Choose a Humanize UUID or --database.")
+    hosted = database is None
+    try:
+        path, body = outbound.call_request(
+            channel, destination, agent_id, phone_number_id, template, language
+        )
+    except ValueError as exc:
+        error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+    if not confirm:
+        output(
+            {
+                "preview": True,
+                "channel": channel,
+                "hosted": hosted,
+                "respondent_linked": bool(respondent),
+                "destination_suffix": destination[-4:],
+                "permission_template": template,
+            }
+        )
+        return
+    base, headers, reference, _ = _prepare_invitation(
+        human_survey_uuid, database, respondent, channel, agent_id
+    )
+    body["conversation_initiation_client_data"] = {
+        "dynamic_variables": {outbound.VARIABLE: reference}
+    }
+    try:
+        provider = (
+            httpx.post(base + path, headers=headers, json=body, timeout=30)
+            .raise_for_status()
+            .json()
+        )
+        if provider["success"] is not True:
+            raise ValueError
+    except (httpx.HTTPError, KeyError, ValueError, TypeError):
+        error(
+            "REMOTE_ERROR",
+            "ElevenLabs did not confirm the request. Check its call history before retrying.",
+            exit_code=EXIT_REMOTE,
+        )
+    output(
+        {
+            "accepted": True,
+            "channel": channel,
+            "conversation_id": provider.get("conversation_id"),
+            "may_await_permission": channel == "whatsapp",
+        }
+    )
+
+
+def _prepare_invitation(human_survey_uuid, database, respondent, channel, agent_id):
+    import httpx
+    import re
+    from edsl.surveys import voice_outbound as outbound
+    from edsl.surveys.elevenlabs_agent import (
+        API_BASE,
+        HOSTED_BASE,
+        MODEL,
+        CONVERSATION,
+        TURN,
+    )
+
+    hosted = database is None
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", agent_id):
+        raise click.UsageError("Invalid agent ID.")
+    key = os.getenv("ELEVENLABS_API_KEY")
+    if not key:
+        error("AUTH_ERROR", "Set ELEVENLABS_API_KEY.", exit_code=EXIT_AUTH)
+    base = "https://api.elevenlabs.io/v1/convai/"
+    headers = {"xi-api-key": key}
+    try:
+        config = (
+            httpx.get(base + "agents/" + agent_id, headers=headers, timeout=15)
+            .raise_for_status()
+            .json()["conversation_config"]
+        )
+        agent = config["agent"]
+        custom = agent["prompt"]["custom_llm"]
+        expected = (HOSTED_BASE if hosted else API_BASE) + "/outbound"
+        from urllib.parse import urlsplit
+
+        if (
+            urlsplit(custom["url"]).scheme != "https"
+            or not urlsplit(custom["url"]).hostname
+            or urlsplit(custom["url"]).query
+            or urlsplit(custom["url"]).fragment
+            or urlsplit(custom["url"]).username is not None
+            or urlsplit(custom["url"]).path.rstrip("/") != expected
+            or agent["prompt"]["llm"] != "custom-llm"
+            or custom["model_id"] != MODEL
+            or custom["request_headers"][CONVERSATION]["variable_name"]
+            != "system__conversation_id"
+            or custom["request_headers"][TURN]["variable_name"] != "system__agent_turns"
+            or custom["request_headers"][outbound.HEADER]["variable_name"]
+            != outbound.VARIABLE
+            or agent["first_message"] != outbound.GREETING
+        ):
+            raise ValueError
+    except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError):
+        error(
+            "VALIDATION_ERROR",
+            "Could not verify the dedicated outbound agent. Check its ID, configuration and read access. No call was placed.",
+            exit_code=EXIT_VALIDATION,
+        )
+    if hosted:
+        from edsl.coop import Coop
+
+        try:
+            coop = Coop()
+            if custom["url"].rstrip("/") != coop.api_url.rstrip("/") + expected:
+                raise ValueError("The agent targets a different Coopr server.")
+            reference = coop.human_survey_voice_invitation(
+                human_survey_uuid, channel=channel, respondent_uuid=respondent
+            )
+        except Exception as exc:
+            error("HUMANIZE_ERROR", str(exc), exit_code=EXIT_REMOTE)
+    else:
+        try:
+            reference = outbound.reserve_local(database, channel, respondent)
+        except (ValueError, sqlite3.Error, OSError) as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+    return base, headers, reference, custom["url"].rstrip("/").removesuffix("/outbound")
+
+
+@voice.command("web-link")
+@click.argument("human_survey_uuid", type=click.UUID, required=False)
+@click.option(
+    "--database", type=click.Path(exists=True, dir_okay=False, path_type=Path)
+)
+@click.option("--respondent", type=click.UUID)
+@click.option("--agent-id", envvar="EDSL_OUTBOUND_AGENT_ID", required=True)
+def web_link(human_survey_uuid, database, respondent, agent_id):
+    """Create one private, short-lived link to a hands-free web interview."""
+    import httpx
+    from urllib.parse import urlencode, urlsplit
+
+    if (database is None) == (human_survey_uuid is None):
+        raise click.UsageError("Choose a Humanize UUID or --database.")
+    base, headers, reference, origin = _prepare_invitation(
+        human_survey_uuid, database, respondent, "browser_voice", agent_id
+    )
+    try:
+        signed = (
+            httpx.get(
+                base + "conversation/get-signed-url",
+                headers=headers,
+                params={"agent_id": agent_id, "include_conversation_id": "true"},
+                timeout=15,
+            )
+            .raise_for_status()
+            .json()["signed_url"]
+        )
+        url = urlsplit(signed)
+        if url.scheme != "wss" or not (url.hostname or "").endswith(".elevenlabs.io"):
+            raise ValueError
+    except (httpx.HTTPError, KeyError, ValueError, TypeError):
+        error(
+            "REMOTE_ERROR",
+            "Could not obtain a signed interview session.",
+            exit_code=EXIT_REMOTE,
+        )
+    fragment = urlencode({"session": signed, "invite": reference})
+    output(
+        {
+            "url": origin + "/interview#" + fragment,
+            "start_within_minutes": 15,
+            "single_use": True,
+        }
+    )
+
+
 @voice.command("elevenlabs-config")
+@click.option(
+    "--outbound",
+    is_flag=True,
+    help="Create a dedicated agent for phone and WhatsApp invitations.",
+)
 @click.option(
     "--hosted",
     is_flag=True,
-    help="Configure the shared Coopr dial-in endpoint with extension entry.",
+    help="Use Coopr for the interview. Incoming calls use extension entry.",
 )
 @click.option(
     "--ask-extension", is_flag=True, help="Request a keypad extension instead of start."
@@ -66,7 +289,7 @@ def disable(human_survey_uuid):
 @click.option(
     "--public-url",
     required=True,
-    help="HTTPS origin routing /v1/chat/completions to EDSL.",
+    help="HTTPS origin serving the selected EDSL endpoint.",
 )
 @click.option(
     "--secret-id",
@@ -82,7 +305,7 @@ def disable(human_survey_uuid):
     type=click.Path(dir_okay=False, path_type=Path),
 )
 def elevenlabs_config(
-    public_url, secret_id, voice_id, destination, ask_extension, hosted
+    public_url, secret_id, voice_id, destination, ask_extension, hosted, outbound
 ):
     """Write a Create Agent request locally without contacting ElevenLabs."""
     from edsl.surveys.elevenlabs_agent import agent_config
@@ -94,7 +317,12 @@ def elevenlabs_config(
         ):
             raise ValueError("Supply a workspace secret ID, never a key or token.")
         config = agent_config(
-            public_url, secret_id, voice_id, ask_extension=ask_extension, hosted=hosted
+            public_url,
+            secret_id,
+            voice_id,
+            ask_extension=ask_extension,
+            hosted=hosted,
+            outbound=outbound,
         )
         destination.parent.mkdir(parents=True, exist_ok=True)
         with private_output(destination) as temp:
@@ -114,9 +342,14 @@ def elevenlabs_config(
 
 @voice.command("elevenlabs-create")
 @click.option(
+    "--outbound",
+    is_flag=True,
+    help="Create a dedicated agent for phone and WhatsApp invitations.",
+)
+@click.option(
     "--hosted",
     is_flag=True,
-    help="Configure the shared Coopr dial-in endpoint with extension entry.",
+    help="Use Coopr for the interview. Incoming calls use extension entry.",
 )
 @click.option(
     "--ask-extension", is_flag=True, help="Request a keypad extension instead of start."
@@ -130,7 +363,7 @@ def elevenlabs_config(
     help="Store EDSL_VOICE_TOKEN as a new ElevenLabs workspace secret.",
 )
 def elevenlabs_create(
-    public_url, voice_id, secret_id, create_secret, ask_extension, hosted
+    public_url, voice_id, secret_id, create_secret, ask_extension, hosted, outbound
 ):
     """Create a private agent using ELEVENLABS_API_KEY. Does not place a call."""
     import httpx
@@ -138,6 +371,8 @@ def elevenlabs_create(
     from edsl.surveys.elevenlabs_agent import agent_config, validate_voice_token
     from edsl.surveys.voice_calls import validate_origin
 
+    if outbound and ask_extension:
+        raise click.UsageError("Omit --ask-extension for outbound calls.")
     if (secret_id is not None) == create_secret:
         raise click.UsageError("Choose either --secret-id or --create-secret.")
     key = os.environ.get("ELEVENLABS_API_KEY")
@@ -187,7 +422,12 @@ def elevenlabs_create(
         elif secret_id in (key, token):
             raise ValueError("Supply a workspace secret ID, never a key or token.")
         config = agent_config(
-            public_url, secret_id, voice_id, ask_extension=ask_extension, hosted=hosted
+            public_url,
+            secret_id,
+            voice_id,
+            ask_extension=ask_extension,
+            hosted=hosted,
+            outbound=outbound,
         )
         agent_id = create("agents/create", config, "agent_id")
         output({"agent_id": agent_id, "secret_id": secret_id})

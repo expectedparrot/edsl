@@ -46,6 +46,7 @@ async def post(
     tools=True,
     role="user",
     expected=200,
+    invite=None,
 ):
     headers = {
         "Authorization": "Bearer " + TOKEN,
@@ -65,7 +66,11 @@ async def post(
         ],
         "tools": [END_TOOL] if tools else [],
     }
-    response = await client.post(ENDPOINT, headers=headers, json=data)
+    path = ENDPOINT
+    if invite is not None:
+        path = "/v1/outbound/chat/completions"
+        headers["X-EDSL-Invitation"] = invite
+    response = await client.post(path, headers=headers, json=data)
     assert response.status == expected, await response.text()
     if expected != 200:
         return
@@ -242,7 +247,7 @@ def test_default_server_needs_only_edsl_token(tmp_path, monkeypatch):
         ],
     )
     assert result.exit_code == 0, result.output
-    assert seen == [ENDPOINT]
+    assert seen == ["/v1/interview", ENDPOINT, "/v1/outbound/chat/completions"]
 
 
 @pytest.mark.parametrize("mode", ["existing", "new", "denied"])
@@ -412,3 +417,251 @@ def test_hosted_phone_cli(monkeypatch, command, enabled):
             payload=None if enabled is None else {"enabled": enabled},
         )
     ]
+
+
+@pytest.mark.parametrize("channel", ["phone", "whatsapp"])
+@pytest.mark.asyncio
+async def test_outbound_survey(tmp_path, monkeypatch, channel):
+    import httpx
+    from uuid import uuid4
+    from edsl.surveys import voice_outbound as out
+
+    database = tmp_path / "calls.db"
+    calls = VoiceCalls(instrument(), database, extension="101")
+    respondent = str(uuid4())
+    destination = "+12025550101" if channel == "phone" else "12025550101"
+    config = agent_config("https://example.org", "secret_123", outbound=True)
+    conversation = config["conversation_config"]
+    assert "extension" not in conversation["agent"]["first_message"].lower()
+    assert "conversation" not in conversation
+    received = []
+
+    def get(url, **kwargs):
+        return httpx.Response(200, request=httpx.Request("GET", url), json=config)
+
+    def send(url, headers, json, timeout):
+        received.append((url, json))
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"success": True, "conversation_id": "conv_test"},
+        )
+
+    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.setattr(httpx, "post", send)
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-only")
+    args = [
+        "humanize",
+        "voice",
+        "call",
+        "--database",
+        str(database),
+        "--respondent",
+        respondent,
+        "--agent-id",
+        "agent_test",
+        "--phone-number-id",
+        "number_test",
+        "--channel",
+        channel,
+        "--to",
+        destination,
+    ]
+    if channel == "whatsapp":
+        args += ["--template", "permission", "--language", "en"]
+    runner = CliRunner()
+    preview = runner.invoke(app, args)
+    assert preview.exit_code == 0, preview.output
+    assert json.loads(preview.output)["data"]["preview"] and not received
+    sent = runner.invoke(app, args + ["--confirm"])
+    assert sent.exit_code == 0, sent.output
+    assert json.loads(sent.output)["data"]["accepted"]
+    assert destination not in sent.output
+    ((url, body),) = received
+    assert url.endswith(
+        ("/twilio" if channel == "phone" else "/whatsapp") + "/outbound-call"
+    )
+    if channel == "whatsapp":
+        assert body["whatsapp_call_permission_request_template_name"] == "permission"
+        assert body["whatsapp_user_id"] == destination
+    else:
+        assert body["to_number"] == destination and not body["call_recording_enabled"]
+    assert respondent not in json.dumps(body)
+    ref = body["conversation_initiation_client_data"]["dynamic_variables"][out.VARIABLE]
+    assert ref not in sent.output
+    assert not calls.results(include_partial=True)
+    async with TestClient(TestServer(elevenlabs_app(calls, TOKEN))) as client:
+        await post(client, 1, "yes", invite="", expected=409)
+        assert "extension" in await post(client, 1, "yes", session="inbound")
+        assert "yes or no" in await post(client, 1, "hello", invite=ref)
+        await post(client, 2, "yes", invite=ref, session="other", expected=409)
+        assert "Work from home" in await post(client, 2, "yes", invite=ref)
+        assert "Work from home" in await post(client, 2, "no", invite=ref)
+        assert "Why?" in await post(client, 3, "No", invite=ref)
+        final = await post(client, 4, "I like it.", invite=ref)
+        assert "Thanks" in final["speech"]
+        assert final == await post(client, 4, "No", invite=ref)
+        other = out.reserve_local(database, channel)
+        assert (
+            "stopped"
+            in (await post(client, 1, "no thanks", invite=other, session="conv_new"))[
+                "reason"
+            ]
+        )
+    results = calls.results()
+    assert len(results) == 1
+    assert results[0].answer["remote"] == "No"
+    assert results[0].agent.traits["respondent_uuid"] == respondent
+    assert results[0].agent.traits["collection_interface"] == channel
+
+
+def test_expired_invitation_and_invalid_destination(tmp_path, monkeypatch):
+    from edsl.surveys import voice_outbound as out
+
+    database = tmp_path / "calls.db"
+    calls = VoiceCalls(instrument(), database, extension="101")
+    ref = out.reserve_local(database, "phone")
+    monkeypatch.setattr(out.time, "time", lambda: 10**11)
+    with pytest.raises(ValueError, match="expired"):
+        calls.exchange(
+            "test", 1, greeted=True, channel="phone", speech="Yes", invitation=ref
+        )
+    with pytest.raises(ValueError, match="permission"):
+        out.call_request("whatsapp", "12025550101", "a", "b")
+    with pytest.raises(ValueError, match="country code"):
+        out.call_request("phone", "12025550101", "a", "b")
+    with pytest.raises(ValueError, match="extension"):
+        agent_config("https://example.org", "test", ask_extension=True, outbound=True)
+
+
+def test_hosted_outbound_checks_agent_before_reserving(monkeypatch):
+    import httpx
+    from edsl.coop import Coop
+    from requests import Response
+    from uuid import uuid4
+
+    uid, respondent = str(uuid4()), str(uuid4())
+    agent = agent_config("https://api.example.org", "workspace_secret", hosted=True)
+
+    def get(url, **kw):
+        return httpx.Response(200, request=httpx.Request("GET", url), json=agent)
+
+    reserved = []
+
+    def reserve(self, **kw):
+        reserved.append(kw)
+        result = Response()
+        result.status_code = 200
+        result._content = json.dumps({"invitation": "e" * 64}).encode()
+        return result
+
+    def send(url, headers, json, timeout):
+        assert json["conversation_initiation_client_data"]["dynamic_variables"] == {
+            "edsl_invitation": "e" * 64
+        }
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"success": True, "conversation_id": "conv_demo"},
+        )
+
+    monkeypatch.setattr(
+        Coop,
+        "__init__",
+        lambda self: setattr(self, "api_url", "https://api.example.org"),
+    )
+    monkeypatch.setattr(Coop, "_send_server_request", reserve)
+    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.setattr(httpx, "post", send)
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "demo")
+    args = [
+        "humanize",
+        "voice",
+        "call",
+        uid,
+        "--to",
+        "+12025550101",
+        "--agent-id",
+        "agent_demo",
+        "--phone-number-id",
+        "number_demo",
+        "--respondent",
+        respondent,
+        "--confirm",
+    ]
+    runner = CliRunner()
+    invalid = runner.invoke(app, args)
+    assert invalid.exit_code != 0 and not reserved
+    agent = agent_config(
+        "https://api.example.org", "workspace_secret", hosted=True, outbound=True
+    )
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert reserved == [
+        dict(
+            uri=f"api/v0/human-surveys/{uid}/phone/invitations",
+            method="POST",
+            payload={"channel": "phone", "respondent_uuid": respondent},
+        )
+    ]
+    assert "e" * 64 not in result.output
+
+
+@pytest.mark.asyncio
+async def test_web_link_and_voice_session(tmp_path, monkeypatch):
+    import httpx
+    from urllib.parse import urlsplit, parse_qs
+
+    database = tmp_path / "web.db"
+    calls = VoiceCalls(instrument(), database, extension="101")
+    key = "fake-private-api-key"
+
+    def get(url, headers, timeout, params=None):
+        assert headers == {"xi-api-key": key}
+        if params:
+            assert url.endswith("conversation/get-signed-url")
+            assert params == {
+                "agent_id": "agent_demo",
+                "include_conversation_id": "true",
+            }
+            data = {
+                "signed_url": "wss://api.elevenlabs.io/v1/convai/conversation?signature=demo"
+            }
+        else:
+            data = agent_config(
+                "https://api.example.org", "workspace_secret", outbound=True
+            )
+        return httpx.Response(200, request=httpx.Request("GET", url), json=data)
+
+    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.setenv("ELEVENLABS_API_KEY", key)
+    result = CliRunner().invoke(
+        app,
+        [
+            "humanize",
+            "voice",
+            "web-link",
+            "--database",
+            str(database),
+            "--agent-id",
+            "agent_demo",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    url = urlsplit(data["url"])
+    assert key not in result.output and url.path == "/v1/interview" and not url.query
+    invite = parse_qs(url.fragment)["invite"][0]
+    async with TestClient(TestServer(elevenlabs_app(calls, TOKEN))) as client:
+        page = await client.get(url.path)
+        assert page.status == 200 and page.headers["Cache-Control"] == "no-store"
+        html = await page.text()
+        assert "Start interview" in html and key not in html and invite not in html
+        assert "Work from home" in await post(client, 1, "yes", invite=invite)
+        assert "Why?" in await post(client, 2, "no", invite=invite)
+        assert (
+            "Thanks" in (await post(client, 3, "The commute.", invite=invite))["speech"]
+        )
+        assert (
+            calls.results()[0].agent.traits["collection_interface"] == "browser_voice"
+        )

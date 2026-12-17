@@ -3874,6 +3874,22 @@ class Coop(CoopFunctionsMixin):
             "allow_resubmit": data.get("allow_resubmit"),
         }
 
+    def human_survey_voice_invitation(
+        self, human_survey_uuid: Union[str, UUID], *, channel: str = "phone",
+        respondent_uuid: Optional[Union[str, UUID]] = None,
+    ) -> str:
+        """Reserve one voice conversation. Only the owner may request it."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{UUID(str(human_survey_uuid))}/phone/invitations",
+            method="POST",
+            payload={
+                "channel": channel,
+                "respondent_uuid": str(UUID(str(respondent_uuid))) if respondent_uuid else None,
+            },
+        )
+        self._resolve_server_response(response)
+        return response.json()["invitation"]
+
     def human_survey_phone(
         self, human_survey_uuid: Union[str, UUID], *, enabled: Optional[bool] = None
     ) -> dict:

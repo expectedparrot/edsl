@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from aiohttp import web
 
+from . import voice_outbound as outbound_calls
 from .voice_calls import VoiceCalls, VoiceReply, validate_origin
 
 
@@ -40,9 +41,14 @@ def agent_config(
     *,
     ask_extension=False,
     hosted=False,
+    outbound=False,
 ) -> dict:
     """Build a Create Agent request. The secret reference is never the token itself."""
-    ask_extension = ask_extension or hosted
+    if outbound and ask_extension:
+        raise ValueError(
+            "Outbound calls already select a survey. Omit --ask-extension."
+        )
+    ask_extension = (ask_extension or hosted) and not outbound
     if not secret_id.strip():
         raise ValueError("Provide the ID of the ElevenLabs workspace secret.")
     custom = {
@@ -57,6 +63,11 @@ def agent_config(
             CHANNEL: {"variable_name": "system__channel"},
         },
     }
+    if outbound:
+        custom["url"] += "/outbound"
+        custom["request_headers"][outbound_calls.HEADER] = {
+            "variable_name": outbound_calls.VARIABLE
+        }
     prompt = {
         "llm": "custom-llm",
         "custom_llm": custom,
@@ -73,7 +84,11 @@ def agent_config(
     conversation = {
         "agent": {
             "language": "en",
-            "first_message": EXTENSION_GREETING if ask_extension else GREETING,
+            "first_message": (
+                outbound_calls.GREETING
+                if outbound
+                else (EXTENSION_GREETING if ask_extension else GREETING)
+            ),
             "disable_first_message_interruptions": True,
             "prompt": prompt,
         },
@@ -95,7 +110,7 @@ def agent_config(
             }
         }
     return {
-        "name": "EDSL Voice Survey",
+        "name": "EDSL Outbound Survey" if outbound else "EDSL Voice Survey",
         "conversation_config": conversation,
         "platform_settings": {
             "auth": {"enable_auth": True},
@@ -240,6 +255,11 @@ def elevenlabs_app(calls: VoiceCalls, token: str) -> web.Application:
                 turn,
                 speech=speech,
                 greeted=True,
+                invitation=(
+                    request.headers.get(outbound_calls.HEADER, "")
+                    if request.path == API_BASE + "/outbound/chat/completions"
+                    else None
+                ),
                 channel=_collection_interface(request.headers.get(CHANNEL, "")),
             )
         except ValueError:
@@ -251,5 +271,16 @@ def elevenlabs_app(calls: VoiceCalls, token: str) -> web.Application:
         )
 
     app = web.Application(client_max_size=2 * 1024 * 1024)
+
+    async def interview(request):
+        html = outbound_calls.interview_page()
+        return web.Response(
+            text=html,
+            content_type="text/html",
+            headers=outbound_calls.interview_headers(html),
+        )
+
+    app.router.add_get(API_BASE + "/interview", interview, allow_head=False)
     app.router.add_post(ENDPOINT, handle)
+    app.router.add_post(API_BASE + "/outbound/chat/completions", handle)
     return app

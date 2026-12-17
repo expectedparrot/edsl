@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Voice interview · Expected Parrot</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; color:#153f35; background:#f6f7ef; font:17px/1.5 system-ui,sans-serif; display:flex; min-height:100svh; flex-direction:column }
+header,footer { padding:25px clamp(20px,5vw,72px); display:flex; align-items:center; gap:10px }
+header { font-weight:700; letter-spacing:-.025em; font-size:19px }
+header svg { width:32px; height:32px }
+main { flex:1; align-content:center; width:min(90%,640px); margin:32px auto; text-align:center }
+#meter { height:92px; display:flex; align-items:center; justify-content:center; gap:6px }
+#meter i { display:block; border-radius:8px; width:6px; height:var(--size); background:#158566 }
+#meter i:nth-child(3n) { background:#80b84b }
+body.live #meter i { animation:wave .85s ease-in-out infinite alternate; animation-delay:var(--delay) }
+@keyframes wave { from { transform:scaleY(.26) } to { transform:scaleY(1) } }
+@media(prefers-reduced-motion:reduce){body.live #meter i{animation:none}}
+#status { color:#35715d; font-size:14px; font-weight:650; margin:18px 0; letter-spacing:.04em }
+h1 { font-size:clamp(34px,5vw,52px); font-weight:600; line-height:1.12; letter-spacing:-.045em; margin:0; text-wrap:balance }
+#copy { margin:22px auto 30px; max-width:460px; color:#476259; overflow-wrap:anywhere; text-wrap:pretty }
+body.live #copy { font-size:21px; color:#153f35 }
+button { font:inherit; font-weight:600; padding:14px 28px; border-radius:60px; border:0; color:white; background:#12624c; cursor:pointer }
+button:focus-visible { outline:3px solid #1880b2; outline-offset:5px }
+button:hover { background:#0a4b39 }
+button:disabled { opacity:.7; cursor:wait }
+#end { background:#963a30 }
+footer { color:#4d655a; font-size:14px; max-width:625px; margin:auto; text-align:center; justify-content:center }
+</style>
+</head>
+<body>
+<header><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#137457" d="M2 30V13a12 12 0 0124 0v3H15v5L2 30z"/><path fill="#e79932" d="M18 12h8q6 0 5 9l-13-5z"/><circle cx="16" cy="9" r="2.6" fill="white"/></svg>Expected Parrot</header>
+<main>
+<div id="meter" aria-hidden="true"></div>
+<div id="status" role="status">Voice interview</div>
+<h1 id="title">Let’s talk</h1>
+<p id="copy">Allow microphone access, then answer out loud. The interviewer will ask one question at a time. You can say “repeat question” or “stop survey” anytime.</p>
+<button id="start" disabled>Start interview</button>
+<button id="end" hidden>End interview</button>
+</main>
+<footer>ElevenLabs processes your voice. The survey saves your transcribed answers. You can leave at any time.</footer>
+<script>
+const el=id=>document.getElementById(id);
+const params=new URLSearchParams(location.hash.slice(1));
+history.replaceState(null,"",location.pathname);
+const start=el("start"), end=el("end"), statusLine=el("status"), copy=el("copy");
+[12,25,39,23,50,79,42,28,68,53,33,65,40,19,31,14].forEach((height,i)=>{
+  const bar=document.createElement("i");
+  bar.style.setProperty("--size",height+"px");
+  bar.style.setProperty("--delay",(-.31*i)+"s");
+  el("meter").append(bar);
+});
+let session, done=false, connected=false;
+function finish(message){
+  if(done)return;
+  done=true;
+  document.body.classList.remove("live");
+  start.hidden=end.hidden=true;
+  statusLine.textContent="Microphone off";
+  el("title").textContent=connected?"Interview ended":"Unable to start";
+  copy.textContent=message;
+}
+async function closeSession(){
+  finish("You can close this page.");
+  await session?.endSession();
+}
+end.onclick=closeSession;
+window.addEventListener("pagehide",closeSession);
+const signedUrl=params.get("session"), invitation=params.get("invite");
+function supported(){
+  try {
+    const url=new URL(signedUrl);
+    return url.protocol==="wss:" && /(^|\.)elevenlabs\.io$/.test(url.hostname)
+       && !url.username && !url.password && /^[a-f0-9]{64}$/.test(invitation);
+  } catch { return false; }
+}
+if(!supported()){
+  finish("Open the complete invitation link sent to you.");
+}else if(!window.isSecureContext || !navigator.mediaDevices?.getUserMedia){
+  finish("Use a browser with microphone access and open your link over HTTPS.");
+}else{
+  const sdk=document.createElement("script");
+  sdk.src="https://cdn.jsdelivr.net/npm/@elevenlabs/client@1.44.0/dist/lib.iife.js";
+  sdk.integrity="sha384-1G8+7HS0PsD+8AUXineV7cwYhO1DetRfX5qYpakhodjTviDXBTeePs99hp42k3Mf";
+  sdk.crossOrigin="anonymous";
+  sdk.onload=()=>{start.disabled=false};
+  sdk.onerror=()=>finish("Could not load voice support. Check your connection and reopen the invitation.");
+  document.head.append(sdk);
+}
+start.onclick=async()=>{
+  start.disabled=true;
+  statusLine.textContent="Connecting…";
+  try {
+    session=await ElevenLabsClient.Conversation.startSession({
+      signedUrl,connectionType:"websocket",
+      dynamicVariables:{edsl_invitation:invitation},
+      onConnect(){
+        connected=true;
+        if(done)return;
+        document.body.classList.add("live");
+        start.hidden=true;
+        end.hidden=false;
+        statusLine.textContent="Connected";
+        el("title").textContent="Voice interview";
+        copy.textContent="Your interviewer will speak first.";
+      },
+      onModeChange({mode}){
+        if(connected && !done)statusLine.textContent=mode==="speaking"?"Interviewer speaking":"Listening";
+      },
+      onMessage({source,message}){
+        if(!done && source==="ai")copy.textContent=message;
+      },
+      onDisconnect(details){
+        if(connected)finish(details?.reason==="error"?"The connection was lost. Please ask for a new invitation.":"Thank you for your time. You can close this page.");
+      }
+    });
+    if(done)await session.endSession();
+  }catch(error){
+    if(!done && !connected && ["NotAllowedError","NotFoundError","NotReadableError"].includes(error?.name)){
+      statusLine.textContent="Microphone unavailable";
+      copy.textContent="Check your microphone and allow this site to use it, then try again.";
+      start.disabled=false;
+    }else finish("Check microphone access and your connection. If the link has expired or was already used, ask for a new one.");
+  }
+};
+</script>
+</body></html>
