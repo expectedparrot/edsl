@@ -183,6 +183,32 @@ def legacy_youtube(text):
     return _BASE + match[1] if match else None
 
 
+def archived_flash_object(raw):
+    """Recover a static library locator without importing the plugin HTML."""
+    if (raw.get("QuestionType") != "DB" or raw.get("Selector") != "TB"
+            or any(raw.get(k) for k in ("QuestionJS", "Choices", "Answers", "Language",
+                                        "DisplayLogic", "InPageDisplayLogic", "SkipLogic", "Graphics"))):
+        return None
+    text = raw.get("QuestionText")
+    if not isinstance(text, str) or any(raw.get(k, text) != text
+                                         for k in ("QuestionText_Safe", "QuestionText_Unsafe")):
+        return None
+    match = re.fullmatch(
+        r'<object classid="clsid:D27CDB6E-AE6D-11cf-96B8-444553540000" '
+        r'codebase="https?://download\.macromedia\.com/pub/shockwave/cabs/flash/swflash\.cab#version=[0-9,]+" '
+        r'height="(?P<height>[1-9][0-9]{0,4})" width="(?P<width>[1-9][0-9]{0,4})">\s*'
+        r'<param name="movie" value="(?P<url>https://(?:[a-zA-Z0-9-]+\.)+qualtrics\.com/'
+        r'(?:CP|ControlPanel)/File\.php\?F=F_[a-zA-Z0-9]+)"\s*/>\s*'
+        r'<param name="quality" value="(?P<quality>high|medium|low)"\s*/>\s*'
+        r'<embed height="(?P=height)" pluginspage="https?://www\.macromedia\.com/go/getflashplayer" '
+        r'quality="(?P=quality)" src="(?P=url)" type="application/x-shockwave-flash" '
+        r'width="(?P=width)"></embed>\s*</object>', text.strip(),
+    )
+    if match:
+        return dict(url=match["url"], width=int(match["width"]), height=int(match["height"]),
+                    quality=match["quality"], requires_replacement=True)
+
+
 def archived_embed(text, replacements):
     """Keep a legacy qmedia reference as an inert link only."""
     if not isinstance(text, str):

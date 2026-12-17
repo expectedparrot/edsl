@@ -2487,6 +2487,31 @@ intact. These findings retain source IDs and settings. A draft may include
 alternatives in source order without allocation.
 Use `--strict` to prevent saving it with unresolved findings.
 
+### Missing slider IDs shared by branches and prompts
+
+Run `ep surveys import-qsf study.qsf -o draft.ep` and inspect
+`data.slider_sources`. A record appears when a branch and a prompt
+both read a numeric row from an absent question. Check the listed
+flow IDs, prompts, languages and row against the original design. An
+export tag or similar label alone cannot confirm the intended question.
+
+Copy only the records you can confirm to a JSON object keyed by missing
+QID. Keep the source digest and every locator. Set `replacement_qid`
+to the confirmed single-row horizontal slider with the same row ID.
+
+```sh
+ep surveys import-qsf study.qsf --slider-sources approved.json -o repaired.ep
+```
+
+In Python, pass the same dictionary as `slider_sources` to `import_qsf`.
+The importer edits a working copy and keeps the original in `report.source`.
+A stale digest, a mismatched locator, an existing source or another
+unrecognized use of the missing ID prevents the repair. Translated
+question text with the same pipe or the legacy spelling
+`ChioceNumericEntryValue` is included in the record. Check translations
+separately before publication. Replay values below, at and above the
+threshold, and check that inactive copies cannot supply a stale answer.
+
 ### Qualtrics page timing
 
 A Timing item belongs to its source page. The import report lists each placement
@@ -2517,6 +2542,23 @@ Coopr deployment that implements it. A standalone EDSL model run has no browser
 timing measurements. An unresolved placement has a `reason` and the report's
 companion schema is `None`; resolve the source layout or controls before deployment.
 Unplaced timing definitions do not create a page.
+
+For a reused block, check every pair of `qid` and `flow_id` in
+`data.page_timers`. Resolved visits keep their own group, timer key and
+`timer.source.placement` even if a sibling depends on an unresolved branch.
+A valid timer at one visit does not make the complete schema available.
+Resolve the branch, import again and verify both visits. Duplicate flow
+IDs or inconsistent source pages cannot identify distinct visits.
+
+An unused block can contain a display that references a Flash library
+object. With `include_archived_questions=True`, inspect the archive
+question's `archived_flash_object` or the CLI's `data.archived_flash_objects`.
+The importer requires matching file URLs, dimensions and quality in
+the object and its fallback. It keeps that metadata and an inert notice
+in the archived survey, with the original page timer where available.
+The importer never fetches or runs the object. Replace the activity
+and replay the page before reusing the block. This conversion is unavailable
+for live displays.
 
 Several unconditional timing items can measure the same visible page.
 Each keeps its own source QID, export tag, metric list and key. The browser

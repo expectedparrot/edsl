@@ -89,7 +89,7 @@ from .ordinal_groups import compile_ordinal_groups
 from .counter_pages import compile_counter_pages
 from .prompt_content import styled_prompt
 from .text_prefills import text_prefills
-from .video import archived_embed, choice_video, legacy_youtube, native_player, responsive_frame, youtube_message
+from .video import archived_embed, archived_flash_object, choice_video, legacy_youtube, native_player, responsive_frame, youtube_message
 from .questions import (
     archived_player, bound_choice_passage, budget_slider_positions, choice_spacer, convert_item, display, profile_checkboxes,
     checkbox_column_limits, has_numeric_validation, labels, make_name, navigation_messages, source_number, transcription_prompt,
@@ -793,6 +793,7 @@ class QSFImportResult(_GraphicCaptions):
     hot_spot_settings: dict[str, dict] = field(default_factory=dict)
     library_blocks: dict[str, dict] = field(default_factory=dict)
     choice_layouts: dict[str, dict] = field(default_factory=dict)
+    slider_sources: dict[str, dict] = field(default_factory=dict)
     empty_branch_conditions: dict[str, dict] = field(default_factory=dict)
     repeated_choice_ids: dict[str, dict] = field(default_factory=dict)
 
@@ -1085,6 +1086,7 @@ def import_qsf(
     completion_messages=None,
     library_blocks=None,
     choice_layouts=None,
+    slider_sources=None,
     empty_branch_conditions=None,
     quota_exit_priority=None,
     quota_membership=None,
@@ -1117,6 +1119,8 @@ def import_qsf(
     For an absent advanced choice or row layout, fill the randomization
     policy in the returned choice_layouts entry and pass the confirmed
     mapping as choice_layouts. The original source stays unchanged.
+    Use slider_sources to bind a confirmed replacement for a missing slider
+    referenced by both a branch and a prompt. Preserve the draft record.
     For an empty branch predicate, pass the corresponding empty_branch_conditions
     entry with take_branch set to the confirmed Boolean. Parent guards still apply.
     For unlisted automatic counters, copy the draft quota_membership and
@@ -1136,6 +1140,9 @@ def import_qsf(
     )
     original = QSFParser(data).parse()
     from .quota_membership import bind_quota_membership
+    from .slider_sources import bind_slider_sources
+
+    data, bindings = bind_slider_sources(data, slider_sources)
 
     if quota_membership is not None and not allocation_scope:
         raise ValueError("quota_membership requires allocation_scope")
@@ -1158,7 +1165,7 @@ def import_qsf(
     data, layouts = restore_choice_layouts(data, choice_layouts)
     data, repeats = collapse_adjacent_choice_ids(data)
     parsed, after_end = _reachable_root(
-        QSFParser(data).parse() if choice_layouts or repeats or quota_membership is not None else original
+        QSFParser(data).parse() if choice_layouts or repeats or slider_sources or quota_membership is not None else original
     )
     conditions = empty_branch_inputs(original, parsed.flow, empty_branch_conditions)
     raw_questions = {}
@@ -1222,6 +1229,20 @@ def import_qsf(
         raise ValueError(f"Could not apply empty branch conditions for {sorted(compiler.branch_decisions)}")
     result.quota_membership = membership
     result.empty_branch_conditions = conditions
+    result.slider_sources = bindings
+    for entry in bindings.values():
+        if target := entry["replacement_qid"]:
+            ids = {target, *(p["qid"] for p in entry["prompts"])}
+            visits = [r for r in result.questions if r["qid"] in ids]
+            if {r["qid"] for r in visits} != ids or any(
+                not r["edsl_names"] or (r["qid"] == target and (
+                    len(r["edsl_names"]) != 1 or result.survey[r["edsl_names"][0]].question_type != "numerical"
+                )) for r in visits
+            ) or any(
+                d.feature == "BranchLogic" and d.source_id in entry["branch_ids"]
+                or d.feature == "PipedText" and d.source_id in ids for d in result.diagnostics
+            ):
+                raise ValueError("The replacement slider did not bind every branch and prompt")
     result.library_blocks = supplied_blocks
     result.choice_layouts = layouts
     result.repeated_choice_ids = repeats
@@ -1439,6 +1460,7 @@ class _Compiler:
         self.budget_recaps = {}
         self.recap_sources = {}
         self.archived_video_urls = {}
+        self.archived_flash_objects = {}
         self.layout_repairs = {}
         self.items = []
         self.attach_random_rows = attach_random_rows
@@ -2300,6 +2322,13 @@ class _Compiler:
                         }
                     )
 
+        # Only an unused, uniquely placed display may become an inert
+        # catalogue entry. Never turn live interactive content into text.
+        if not self.scripted:
+            for qid in unused.keys() - active_questions - self.duplicate_qids:
+                if len(locations[qid]) == 1 and (asset := archived_flash_object(self.raw.get(qid, {}))):
+                    self.archived_flash_objects[qid] = asset
+
         timed_blocks = {}
         metadata_blocks = {}
         timer_notes = {}
@@ -2339,6 +2368,9 @@ class _Compiler:
             )
             try:
                 local = _Compiler(standalone, {q: self.raw[q] for q in qids}, graphics=self.graphics)
+                local.archived_flash_objects = {
+                    q: self.archived_flash_objects[q] for q in qids if q in self.archived_flash_objects
+                }
                 # A standalone block has no exported root. Its own static
                 # menus are complete, but earlier inputs may still need to
                 # be reconstructed from another block by timer_context.
@@ -13064,6 +13096,8 @@ class _Compiler:
                  or choice_spacer(raw))
         ):
             return {"spacer": True}
+        if items and question.id in self.archived_flash_objects:
+            return {"archived_flash_object": self.archived_flash_objects[question.id].copy()}
         if items and items[0].question_name in self.archived_video_urls:
             return {"archived_video_url": self.archived_video_urls[items[0].question_name]}
         if items and items[0].question_name in self.budget_recaps:
@@ -13738,6 +13772,7 @@ class _Compiler:
         if drawn_prompt is not None:
             raw = {**raw, "QuestionText": q.raw_text}
         name = make_name(q.export_tag, q.id, self.names)
+        flash = self.archived_flash_objects.get(q.id)
         passage = player = code_message = None
         video = None
         missing_player = False
@@ -13778,7 +13813,7 @@ class _Compiler:
                     video = legacy, dict(allow_fullscreen=False)
             elif not archived and not carry and not q.choices and not q.scale:
                 video = choice_video(raw)
-            if video or player or missing_player or code_message:
+            if flash or video or player or missing_player or code_message:
                 content = ""
         recap = None
         if raw.get("QuestionType") == "MC" and not q.choices and not q.scale and not carry:
@@ -13990,6 +14025,13 @@ class _Compiler:
                 else:
                     self.video_settings[name] = {"youtube_video": settings}
                     notes.append("Humanize embeds YouTube. Verify external playback and browser autoplay rules.")
+            elif flash:
+                identifier = flash["url"].rsplit("=", 1)[1]
+                items = [SurveyMessage(question_name=name, question_text=(
+                    f"Archived Flash object {identifier} ({flash['width']} × {flash['height']}). "
+                    "Replace this object before using the block."
+                ))]
+                self.report(q.id, "ArchivedFlashObject", "Library reference only. Playback requires replacement.")
             elif missing_player:
                 items = [SurveyMessage(question_name=name, question_text="[Video unavailable]")]
                 notes.append("Unresolved video player. Replace this message before deployment.")

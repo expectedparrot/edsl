@@ -219,3 +219,80 @@ def test_ambiguous_prior_display_cannot_bind_shuffled_timer(problem):
     elif problem == "unknown":
         term["Operator"] = "Other"
     assert not import_qsf(data, include_archived_questions=True).archived_questions.timed_blocks
+
+
+def flash_study():
+    data = instrument([["live"], ["title", "asset", "timer"]])
+    elems = data["SurveyElements"]
+    elems[-2]["Payload"][1]["Type"] = "Standard"
+    elems[-1]["Payload"]["Flow"].pop()
+    elems[-3]["Payload"] = dict(source()[2], QuestionID="QIDtimer",
+                                Configuration={"MinSeconds": 21, "MaxSeconds": 20})
+    url = "https://lab.qualtrics.com/ControlPanel/File.php?F=F_Xy123"
+    html = (
+        '<object classid="clsid:D27CDB6E-AE6D-11cf-96B8-444553540000" '
+        'codebase="http://download.macromedia.com/pub/shockwave/cabs/flash/swflash.cab#version=6,0,29,0" '
+        'height="120" width="320"><param name="movie" value="' + url + '" />'
+        '<param name="quality" value="high" /><embed height="120" '
+        'pluginspage="http://www.macromedia.com/go/getflashplayer" quality="high" src="' + url +
+        '" type="application/x-shockwave-flash" width="320"></embed></object>'
+    )
+    elems[2]["Payload"].update(QuestionType="DB", Selector="TB", QuestionText=html)
+    return data, url
+
+
+def test_archived_flash_locator_keeps_its_timer_without_running_markup(tmp_path):
+    data, url = flash_study()
+    report = import_qsf(data, include_archived_questions=True)
+    assert report.page_timers == [] and "asset" not in report.survey.question_names
+    archive = report.archived_questions
+    package = archive.timed_blocks["BL_1"]
+    for bank in (archive, package):
+        saved = Survey.from_dict(bank.survey.to_dict())
+        record, = [r for r in bank.questions if r["qid"] == "QIDasset"]
+        assert record["archived_flash_object"] == dict(
+            url=url, height=120, width=320, quality="high", requires_replacement=True
+        )
+        assert saved["asset"].question_type == "survey_message"
+        assert "F_Xy123" in saved["asset"].question_text
+        assert "http" not in saved["asset"].question_text and "<" not in saved["asset"].question_text
+        assert not bank.video_settings and "asset" not in bank.message_prompts
+    validate_humanize_schema(saved, package.humanize_schema)
+    timer, = package.humanize_schema["survey"]["page_timers"]
+    assert timer["min_seconds"] == 21 and timer["auto_advance_seconds"] == 20
+    assert saved.question_groups[timer["page"]["group"]] == (0, 1)
+    path = tmp_path / "asset.qsf"
+    path.write_text(json.dumps(data))
+    result = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(path), "--include-archived-questions",
+        "--output", str(tmp_path / "archived.ep"),
+    ])
+    assert result.exit_code == 0, result.output
+    entry, = json.loads(result.output)["data"]["archived_flash_objects"]
+    assert entry["qid"] == "QIDasset" and entry["url"] == url and entry["requires_replacement"]
+
+
+@pytest.mark.parametrize("fault", ["live", "different", "event", "size", "url", "draft", "multiple"])
+def test_do_not_map_untrusted_or_active_plugin_as_an_archived_display(fault):
+    data, url = flash_study()
+    elems = data["SurveyElements"]
+    raw = elems[2]["Payload"]
+    text = raw["QuestionText"]
+    if fault == "live":
+        elems[-1]["Payload"]["Flow"].append(dict(Type="Block", ID="BL_1", FlowID="FL_live"))
+    elif fault == "different":
+        raw["QuestionText"] = text.replace(url, url + "x", 1)
+    elif fault == "event":
+        raw["QuestionText"] = text.replace("<object", '<object onload="x"')
+    elif fault == "size":
+        raw["QuestionText"] = text.replace("320", "321", 1)
+    elif fault == "url":
+        raw["QuestionText"] = text.replace("lab.qualtrics.com", "lab.qualtrics.com.example.org")
+    elif fault == "draft":
+        raw["QuestionText_Unsafe"] = "other"
+    else:
+        elems[-2]["Payload"][1]["BlockElements"].append(dict(Type="Question", QuestionID="QIDasset"))
+    report = import_qsf(data, include_archived_questions=True)
+    archive = report.archived_questions
+    for bank in (report, archive, *archive.timed_blocks.values()):
+        assert not any("archived_flash_object" in r for r in bank.questions)

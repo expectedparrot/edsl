@@ -1210,13 +1210,16 @@ def bind_repeated_placements(placements, reserved_keys, question_names):
     """Keep each visit to the same authored block under its source flow ID."""
     flow_ids = [r["flow_id"] for r in placements]
     resolved = [r for r in placements if "timer" in r]
+    if not resolved:
+        return
+    # A missing upstream predicate can block one visit without making
+    # the other visits ambiguous. Check identities across *all* visits.
     keys = [f"{r['timer']['key']}_{r['flow_id']}" for r in resolved]
     if (
-        len(resolved) != len(placements)
-        or len({(r["block_id"], r["source_page"]) for r in resolved}) != 1
+        len({(r["block_id"], r["source_page"]) for r in placements}) != 1
         or not all(isinstance(fid, str) and fid.strip() for fid in flow_ids)
         or len(set(flow_ids)) != len(placements)
-        or len({r["timer"]["page"]["group"] for r in resolved}) != len(placements)
+        or len({r["timer"]["page"]["group"] for r in resolved}) != len(resolved)
         or any(
             k in reserved_keys or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,79}", k)
             for k in keys
@@ -1231,7 +1234,7 @@ def bind_repeated_placements(placements, reserved_keys, question_names):
             del r["timer"]
             r["reason"] = "Timing QID is repeated across placements"
         return
-    for key, record in zip(keys, placements, strict=True):
+    for key, record in zip(keys, resolved, strict=True):
         timer = record["timer"]
         timer["key"] = key
         timer["source"]["placement"] = record["flow_id"]

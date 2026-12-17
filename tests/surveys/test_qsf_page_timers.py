@@ -1799,6 +1799,26 @@ def test_reused_block_retains_separate_timed_group_at_each_placement():
     assert import_qsf(data).humanize_schema is None
 
 
+@pytest.mark.parametrize("position", [1, 2])
+def test_unresolved_branch_does_not_erase_an_independent_timer_visit(position):
+    data, flow, block = branched_timed_page()
+    branch = flow[1]
+    visit = dict(block, FlowID="FL_again")
+    flow.insert(position, visit)
+    original = import_qsf(data)
+    expected = next(r for r in original.page_timers if r["flow_id"] == "FL_again")
+    assert expected["timer"]["source"]["placement"] == "FL_again"
+    branch["BranchLogic"]["0"]["0"]["LeftOperand"] = "missing"
+    report = import_qsf(data)
+    by_flow = {r["flow_id"]: r for r in report.page_timers}
+    assert report.humanize_schema is None
+    assert by_flow[block["FlowID"]]["reason"] == "Untranslated branch predicate"
+    assert "timer" not in by_flow[block["FlowID"]]
+    assert by_flow["FL_again"] == expected
+    visit["FlowID"] = block["FlowID"]
+    assert all("timer" not in r for r in import_qsf(data).page_timers)
+
+
 def timed_choice_source(explicit_break=False):
     data, block, timer = source()
     elements = data["SurveyElements"]

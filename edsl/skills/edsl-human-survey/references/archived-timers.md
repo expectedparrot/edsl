@@ -107,6 +107,13 @@ match, Coopr should skip that group without starting its clock.
 ## Check clock settings
 
 Review `data.timer_visibility_defaults` and `data.archived_timer_visibility_defaults`.
+Check `data.archived_flash_objects` before restoring unused timed blocks.
+An inert notice occupies the display's position. Match its library ID,
+size and quality to the archive and replace the activity before launch.
+The automatic deadline and manual Next minimum are independent. If the
+deadline is earlier, test that the deadline advances the page while Next
+is still disabled. Check the visit reason and the recorded duration.
+
 For legacy I or D timers that omit ShowTimer, EDSL assumes the clock is hidden.
 Verify that assumption against the original preview. Seconds alone never sets a deadline.
 

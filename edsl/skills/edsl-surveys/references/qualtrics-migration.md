@@ -1193,6 +1193,17 @@ to `["mobile", "iphone"]`, set to `[]` for desktop, and omitted for unknown.
 With no observation both positive and negative device tests fail. A skipped
 page must leave browser measurements blank.
 
+If a branch and a prompt reference a missing numeric slider, inspect
+`data.slider_sources`. Supply `--slider-sources approved.json` only with
+confirmed records. Keep the missing ID as the key and fill in
+`replacement_qid`. Recheck the threshold, all language variants and
+the prompt on each route, including a stale answer on another route.
+
+Match a timer in a reused block by `qid` and `flow_id`. Test each visit.
+A missing predicate on one visit blocks deployment even if the other
+has a timer. Replace any `data.archived_flash_objects` before restoring
+a block. Their file references preserve the source without playing it.
+
 Look for `skip_if_empty` in `data.browser_metadata` and `data.page_timers`.
 Try one assignment that reveals a prompt and one that hides the whole page.
 Only the visible route should have a visit and values in the export.

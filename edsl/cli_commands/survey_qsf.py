@@ -110,6 +110,10 @@ def _scenario_attachment(package):
     help="Attach a missing library block from another QSF. Preserve original question IDs. Repeat per block.",
 )
 @click.option(
+    "--slider-sources", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="JSON from data.slider_sources with a confirmed replacement_qid for each missing slider.",
+)
+@click.option(
     "--empty-branch-conditions", type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="JSON from data.empty_branch_conditions with a confirmed Boolean take_branch per supplied flow ID.",
 )
@@ -146,6 +150,7 @@ def import_qsf_command(
     media_urls,
     completion_messages,
     choice_layouts,
+    slider_sources,
     empty_branch_conditions,
 ):
     """Convert a local QSF or HTTP(S) QSF URL into a reviewable Survey draft.
@@ -155,6 +160,8 @@ def import_qsf_command(
     Review data.choice_layouts for missing choice or row orders. Keep
     choice_ids intact and fill randomization only from confirmed settings.
     Omit unresolved questions from the --choice-layouts file.
+    For data.slider_sources, confirm the missing ID against the branch and
+    every referenced prompt before filling in replacement_qid.
     For data.empty_branch_conditions, keep the survey and flow IDs and
     set take_branch only for confirmed conditions. A true value still
     requires every parent condition. Omit unresolved entries.
@@ -229,6 +236,8 @@ def import_qsf_command(
     Check fields_outside_order in data.browser_metadata before publishing a Meta capture.
     For skip_if_empty in data.browser_metadata or data.page_timers, replay
     a route with no visible prompts and verify that its export cells stay blank.
+    Match repeated page timers by qid and flow_id. A reason on any visit
+    blocks the companion even when another visit has a valid timer.
     With --include-archived-questions, inspect data.timer_restoration_guide
     for deleted or unplaced timers. They remain outside the live survey.
     Check data.spacers and data.archived_spacers for blank display steps.
@@ -253,6 +262,8 @@ def import_qsf_command(
     answers. Check third-party playback, autoplay and privacy before launch.
     Check data.video_editor_drafts against QuestionText and resolve every
     data.unresolved_video_players entry before fielding.
+    Replace data.archived_flash_objects before reusing an unused block.
+    Only the file reference and dimensions survive. No plugin runs.
     Review data.archived_video_urls before restoring an archived player.
     These messages retain the source link and do not embed executable HTML.
     Review data.dependent_shuffles for submission boundaries and appended warnings.
@@ -566,6 +577,7 @@ def import_qsf_command(
             graphics=graphics,
             media_urls=_read_mapping(media_urls, "media URLs to playback URLs") if media_urls else None,
             choice_layouts=_read_mapping(choice_layouts, "QIDs to choice layouts") if choice_layouts else None,
+            slider_sources=_read_mapping(slider_sources, "missing slider IDs to bindings") if slider_sources else None,
             empty_branch_conditions=(
                 _read_mapping(empty_branch_conditions, "flow IDs to empty branch conditions")
                 if empty_branch_conditions else None
@@ -706,6 +718,7 @@ def import_qsf_command(
         "inactive_branch_sources": report.inactive_branch_sources,
         "library_blocks": report.library_blocks,
         "choice_layouts": report.choice_layouts,
+        "slider_sources": report.slider_sources,
         "empty_branch_conditions": report.empty_branch_conditions,
         "text_prefills": {
             name: entry["initial_text"] for name, entry in report.preselected_choices.items()
@@ -1088,6 +1101,13 @@ def import_qsf_command(
             ]
             if drafts:
                 summary["archived_editor_passages"] = drafts
+            objects = [
+                {"qid": row["qid"], "question": name, "locations": row["locations"],
+                 **row["archived_flash_object"]}
+                for row in bank.questions if row.get("archived_flash_object") for name in row["edsl_names"]
+            ]
+            if objects:
+                summary["archived_flash_objects"] = objects
             summary["archived_video_urls"] = {
                 name: row["archived_video_url"] for row in bank.questions
                 if row.get("archived_video_url") for name in row["edsl_names"]
@@ -1710,6 +1730,7 @@ def import_qsf_command(
         "quotas": report.quotas,
         "library_blocks": report.library_blocks,
         "choice_layouts": report.choice_layouts,
+        "slider_sources": report.slider_sources,
         "empty_branch_conditions": report.empty_branch_conditions,
         "repeated_choice_ids": report.repeated_choice_ids,
         "branch_followups": summary["branch_followups"],
