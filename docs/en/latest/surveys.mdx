@@ -2430,6 +2430,21 @@ use `Survey([marks], questions_to_randomize=["marks"])`. Use neutral row
 names when shuffling. For Qualtrics Profile imports, check
 `data.profile_checkboxes` for the keys and required files.
 
+To use the grid above for practice, pass
+`exact_selections={"top": ["a"], "bottom": ["b"]}` to
+`QuestionCheckboxMatrix`. Give every row a list, using an empty list
+where nothing should be checked. At least one cell must be selected.
+The validator compares sets of stable column keys, so the correct
+selection survives a shuffle. It rejects extra cells, omissions and
+duplicates. Coopr shows a retry message and checks the submission on
+the server. Use this for practice only. The browser receives the key.
+
+In Qualtrics, a submitted follow-up can start a new page even when the
+export has no page break element. In a fixed block, check the group
+of each passive timer around the original prompt. When both clocks
+precede the same implicit submit, they record the same visit under
+different source IDs. Check the skipped path as well.
+
 ## Validate image regions and route on clicks
 
 `QuestionImageClick` stores an ordered list of coordinates. Supply a raster

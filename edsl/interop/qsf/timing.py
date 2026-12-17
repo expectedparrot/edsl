@@ -908,8 +908,26 @@ def submitted_timer_pages(block, raw_questions, rows, submitted_followups, page_
                 and any(not _is_background_question(item) for item in items)
             )
 
+        # A normal display test inserts a break BEFORE the dependent
+        # question. Two passive clocks around its controller are therefore
+        # both on the submitted page. Preserve both export keys. Do not
+        # move a clock across the break to time the follow-up instead.
+        def passive_clock(i):
+            raw = raw_questions[page[i].question_id]
+            if raw.get("DisplayLogic") or raw.get("InPageDisplayLogic"):
+                return False
+            try:
+                control = controls(raw, page[i])
+            except (TypeError, ValueError):
+                return False
+            return not any(control.get(k) for k in ("show_timer", "min_seconds", "auto_advance_seconds"))
+
         if cuts and (
             (len(timed) == 1 and timed[0] == 0)
+            or (cuts == [len(page) - 1] and len(timed) == 2
+                and timed[0] + 1 < timed[1] == cuts[0] - 1
+                and (raw_questions[page[-1].question_id].get("DisplayLogic") or {}).get("inPage") is False
+                and all(map(passive_clock, timed)))
             or (timed[-1] < cuts[0] and any(map(independent_prompt, page[timed[-1] + 1:cuts[0]])))
         ):
             # A clock between a stimulus and its question measures the

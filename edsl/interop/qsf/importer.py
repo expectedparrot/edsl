@@ -12902,6 +12902,12 @@ class _Compiler:
                 "unmarked": item.neutral_option,
                 "minimum": item.min_non_neutral, "maximum": item.max_non_neutral,
             }}
+        if len(items) == 1 and items[0].question_type == "checkbox_matrix" and items[0].exact_selections:
+            message = raw["Validation"]["Settings"]["CustomValidation"].get("Message")
+            if message:
+                mapping["profile_message"] = message
+                self.report(question.id, "ProfileMessage", "The grid uses standard validation feedback. "
+                            "Review the message reference in profile_message before deployment.")
         if items and (count := exact_region_count(raw)):
             mapping["hot_spot_count"] = count
             if count["message"] and count["message"].get("messageID"):
@@ -13206,6 +13212,9 @@ class _Compiler:
                     "Validation",
                     "Additional source rank validation settings require review",
                 )
+        elif q.type == "matrix_multi" and raw.get("Selector") == "Profile":
+            # profile_checkboxes validates the full rule against the original axes.
+            pass
         elif not (bounds or required or required_rows or group_minimum is not None or max_diff or entry_grid or checkbox_column_limits(q, raw)) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot", "HL") and q.validation and (
             q.validation.force_response
             or (
@@ -14135,7 +14144,10 @@ class _Compiler:
                 (items[0].question_type == "checkbox_matrix" and items[0].cell_content)
             ):
                 mode = None
-            if mode == "All":
+            if (len(items) == 1 and items[0].question_type == "checkbox_matrix"
+                    and items[0].cell_content and simple_order(columns, "None")):
+                pass  # The inactive order is explicit in some Profile exports.
+            elif mode == "All":
                 self.shuffled_questions.append(items[0].question_name)
             elif mode == "ScaleReversal" and (
                 (columns.get("ConsistentScaleReversal") in (True, "true"))

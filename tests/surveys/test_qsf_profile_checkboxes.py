@@ -79,3 +79,67 @@ def test_static_cells_must_cover_both_axes(content):
     with pytest.raises((QuestionCreationValidationError, QuestionValueError)):
         QuestionCheckboxMatrix(question_name="marks", question_text="Mark symbols",
                                question_items=["r"], question_options=["a", "b"], cell_content=content)
+
+
+def practice(tmp_path):
+    data, raw, files = grid(tmp_path)
+    group = {"Type": "If"}
+    for i, (row, column) in enumerate([("7", "5"), ("3", "5"), ("7", "2"), ("3", "2")]):
+        loc = f"q://QID1/SelectableChoice/{row}/{column}"
+        group[str(i)] = dict(
+            Type="Expression", LogicType="Question", QuestionID="QID1", QuestionIDFromLocator="QID1",
+            ChoiceLocator=loc, LeftOperand=loc, Operator="Selected" if row == "7" else "NotSelected",
+            **({"Conjuction": "And"} if i else {}),
+        )
+    raw["Validation"] = {"Settings": {
+        "Type": "CustomValidation", "ForceResponse": "OFF", "ForceResponseType": "ON",
+        "CustomValidation": {"Logic": {"Type": "BooleanExpression", "0": group},
+                             "Message": {"messageID": "MS_example"}},
+    }}
+    return data, raw, files, group
+
+
+@pytest.mark.parametrize("order", ["All", "None"])
+def test_profile_validation_uses_keys_even_for_identical_images(tmp_path, order):
+    data, raw, files, _ = practice(tmp_path)
+    raw["AnswerRandomization"] = {"Type": order}
+    report = import_qsf(data, graphics=files)
+    assert report.questions[0]["profile_message"] == {"messageID": "MS_example"}
+    saved = Survey.from_dict(report.survey.to_dict())
+    assert ("consent" in saved.questions_to_randomize) == (order == "All")
+    q = saved["consent"]
+    assert q.exact_selections == {"row_7": ["column_5", "column_2"], "row_3": []}
+    q._validate_answer(q._simulate_answer())
+    model = q.create_response_model()
+    model(answer={"row_3": [], "row_7": ["column_2", "column_5"]})
+    with pytest.raises(ValueError, match="check your selections"):
+        model(answer={"row_3": ["column_2"], "row_7": ["column_5"]})
+    with pytest.raises(ValueError, match="check your selections"):
+        model(answer={"row_3": [], "row_7": []})
+
+
+@pytest.mark.parametrize("problem", ["omitted", "duplicate", "different_qid", "or", "wrong_key", "all_blank"])
+def test_partial_or_ambiguous_practice_keys_require_review(tmp_path, problem):
+    data, _, files, group = practice(tmp_path)
+    if problem == "omitted":
+        del group["2"]
+    elif problem == "duplicate":
+        group["1"] = group["3"]
+    elif problem == "different_qid":
+        group["3"]["QuestionID"] = "QID2"
+    elif problem == "or":
+        group["2"]["Conjuction"] = "Or"
+    elif problem == "wrong_key":
+        group["0"]["ChoiceLocator"] = group["3"]["LeftOperand"]
+    else:
+        for index in range(4):
+            group[str(index)]["Operator"] = "NotSelected"
+    assert "consent" not in import_qsf(data, graphics=files).survey.question_names
+
+
+@pytest.mark.parametrize("key", [{}, {"a": []}, {"a": ["x", "x"]}, {"a": ["z"]}, {"b": ["y"]}, {"a": "x"}])
+def test_invalid_matrix_answer_key_is_rejected(key):
+    from edsl.questions.exceptions import QuestionCreationValidationError
+
+    with pytest.raises(QuestionCreationValidationError, match="exact_selections"):
+        QuestionCheckboxMatrix("practice", "Check", ["a"], ["x", "y"], exact_selections=key)

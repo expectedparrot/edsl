@@ -795,6 +795,44 @@ def bounded_budget_prompt(raw, validation, total, prompt, *, row_inputs=False):
     return prompt
 
 
+def profile_selections(qid, custom, rows, columns):
+    """Require a conjunction which fixes every cell in the original axes."""
+    logic = custom.get("Logic") if isinstance(custom, dict) else None
+    group = logic.get("0") if isinstance(logic, dict) else None
+    remaining = {
+        f"q://{qid}/SelectableChoice/{row}/{column}": ("row_" + row, "column_" + column)
+        for row in rows for column in columns
+    }
+    if (not isinstance(group, dict) or set(logic) != {"0", "Type"}
+            or logic["Type"] != "BooleanExpression" or group.get("Type") != "If"
+            or set(group) != {"Type", *(str(i) for i in range(len(remaining)))}
+            or custom.keys() - {"Logic", "Message"}
+            or not isinstance(custom.get("Message", {}), dict)):
+        raise ValueError("Expected a complete Profile answer check")
+    answer = {"row_" + row: [] for row in rows}
+    for i in range(len(remaining)):
+        test = group[str(i)]
+        if (not isinstance(test, dict)
+                or test.keys() - {"QuestionID", "QuestionIDFromLocator", "QuestionIsInLoop",
+                                  "ChoiceLocator", "LeftOperand", "Description", "Conjuction",
+                                  "Type", "LogicType", "Operator"}
+                or test.get("Conjuction") != ("And" if i else None)
+                or test.get("LogicType") != "Question" or test.get("Type") != "Expression"
+                or test.get("QuestionIsInLoop", "no") != "no"
+                or test.get("QuestionID") != qid or test.get("QuestionIDFromLocator") != qid
+                or test.get("Operator") not in ("Selected", "NotSelected")
+                or not isinstance(test.get("LeftOperand"), str)
+                or test["LeftOperand"] != test.get("ChoiceLocator")
+                or test["LeftOperand"] not in remaining):
+            raise ValueError("Expected a test of each Profile cell exactly once")
+        row, key = remaining.pop(test["LeftOperand"])
+        if test["Operator"] == "Selected":
+            answer[row].append(key)
+    if not any(answer.values()):
+        raise ValueError("Expected at least one selected Profile cell")
+    return answer
+
+
 def profile_checkboxes(compiler, q, raw, name):
     """Preserve the two source axes even when many cells share one picture."""
     from .picture_options import _Label, bind_picture
@@ -814,6 +852,10 @@ def profile_checkboxes(compiler, q, raw, name):
             or str(raw.get("AnswerColumns", len(columns))) != str(len(columns))
             or len(set(rows)) != len(rows) or len(set(columns)) != len(columns)):
         raise ValueError("Expected a rectangular multiple-answer Profile matrix")
+    exact = None
+    if isinstance(validation, dict) and validation.get("Type") == "CustomValidation":
+        exact = profile_selections(q.id, validation.get("CustomValidation"), rows, columns)
+        validation = {k: v for k, v in validation.items() if k not in ("Type", "CustomValidation")}
     if (not isinstance(validation, dict)
             or validation.keys() - {"ForceResponse", "ForceResponseType", "Type"}
             or validation.get("Type") not in (None, "None")
@@ -822,7 +864,7 @@ def profile_checkboxes(compiler, q, raw, name):
             or any(raw.get(k) for k in ("DefaultChoices", "DynamicChoices", "DynamicChoicesData",
                    "DynamicAnswers", "DynamicAnswersData", "ChoiceDisplayLogic", "AnswerDisplayLogic"))
             or (raw.get("AnswerRandomization") and raw["AnswerRandomization"] != {"TotalRandSubset": ""}
-                and not simple_order(raw["AnswerRandomization"], "All"))
+                and not any(simple_order(raw["AnswerRandomization"], k) for k in ("All", "None")))
             or (policy not in ({}, {"TotalRandSubset": ""}) and (
                 not any(simple_order(policy, k) for k in ("All", "None")) or matrix_row_layout(q, raw) is None
             ))):
@@ -863,7 +905,7 @@ def profile_checkboxes(compiler, q, raw, name):
     item = QuestionCheckboxMatrix(
         question_name=name, question_text=display(q.raw_text) or "\u00a0",
         question_items=items, question_options=options, item_labels=headings,
-        column_labels=dict.fromkeys(options, ""), cell_content=content,
+        column_labels=dict.fromkeys(options, ""), cell_content=content, exact_selections=exact,
         min_selections=int(validation.get("ForceResponse") == "ON"),
         randomize_items=shuffle, items_to_pin=pins,
     )

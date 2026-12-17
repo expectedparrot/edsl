@@ -2573,8 +2573,21 @@ keys. In `cell_content[row][column]` put a list of literal strings and
 picture references such as `{"field": "symbol", "width": 18, "height": 55}`.
 Use blank `column_labels` for an unheaded grid and attach a scenario with
 the symbol FileStore. Use `randomize_items=True` for rows and
-`Survey(..., questions_to_randomize=["marks"])` for columns. Check custom
-practice rules separately before treating a draft as complete.
+`Survey(..., questions_to_randomize=["marks"])` for columns.
+
+For a practice task that requires exactly the two matching symbols,
+add `exact_selections={"upper": ["left"], "lower": ["right"]}` to
+`QuestionCheckboxMatrix` with those row and column keys. Name every
+row and use an empty list for a row with no matches. The key travels
+to the browser. Keep it out of the prompt and reserve it for practice.
+Check the correct set, a missed cell and a wrong cell after both axes
+shuffle. A QSF must test every cell once with a single conjunction.
+Inspect `profile_message` for a library reference before fielding.
+
+A prompt that controls a later grid may be between two hidden timers.
+For a submitted follow-up, check whether both timers precede the
+implicit page break. Keep both source keys on that page, then exercise
+both answer paths and check that neither timer follows the grid.
 
 ## Pick, Group, & Rank with library pictures
 

@@ -72,6 +72,7 @@ def create_checkbox_matrix_response(
     permissive: bool = False,
     exclusive_options: Optional[List[str]] = None,
     column_limits: Optional[Dict[str, int]] = None,
+    exact_selections: Optional[Dict[str, List[str]]] = None,
 ) -> Type[BaseModel]:
     """Build a response model with per-row checkbox validation."""
 
@@ -116,6 +117,10 @@ def create_checkbox_matrix_response(
                         f"Row {row!r} must have between {min_selections} and {max_selections} selections; got {len(selected)}"
                     )
             if not permissive:
+                if exact_selections and any(
+                    set(answer[row]) != set(keys) for row, keys in exact_selections.items()
+                ):
+                    raise ValueError("Please check your selections and try again.")
                 for column, limit in (column_limits or {}).items():
                     if sum(column in selected for selected in answer.values()) > limit:
                         raise ValueError(f"Select {column!r} in at most {limit} {'row' if limit == 1 else 'rows'}.")
@@ -219,6 +224,7 @@ class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
         item_labels: Optional[Dict[str, str]] = None,
         cell_content: Optional[dict] = None,
         column_limits: Optional[Dict[str, int]] = None,
+        exact_selections: Optional[Dict[str, List[str]]] = None,
     ):
         self.question_name = question_name
         self.question_text = question_text
@@ -290,6 +296,27 @@ class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
                 limited_matrix_example(question_items, question_options, self.exclusive_options,
                                        self.min_selections, self.max_selections, column_limits)
                 self._column_limits = dict(column_limits)
+        if exact_selections is not None:
+            if (permissive or not isinstance(question_options, list)
+                    or not isinstance(exact_selections, dict)
+                    or set(exact_selections) != set(question_items)
+                    or any(not isinstance(keys, list) for keys in exact_selections.values())
+                    or not any(exact_selections.values())
+                    or any(not isinstance(k, str) or any(m in k for m in ("{{", "{%", "{#"))
+                           for k in question_items + question_options)):
+                raise QuestionCreationValidationError(
+                    "exact_selections requires fixed text keys, a list per row, at least one selection and strict validation."
+                )
+            try:
+                create_checkbox_matrix_response(
+                    question_items, question_options, self.min_selections, self.max_selections,
+                    exclusive_options=self.exclusive_options, column_limits=self.column_limits,
+                )(answer=exact_selections)
+            except ValueError as exc:
+                raise QuestionCreationValidationError(
+                    "exact_selections must be a valid checkbox matrix answer."
+                ) from exc
+            self._exact_selections = {row: list(keys) for row, keys in exact_selections.items()}
         self.option_labels = option_labels or {}
         self.include_comment = include_comment
         self.answering_instructions = answering_instructions
@@ -351,6 +378,13 @@ class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
         """Maximum number of rows that can select each named column."""
         return dict(getattr(self, "_column_limits", {}))
 
+    @property
+    def exact_selections(self) -> Optional[Dict[str, List[str]]]:
+        """Required set of column keys per row for a practice or attention check."""
+        if hasattr(self, "_exact_selections"):
+            return {row: list(keys) for row, keys in self._exact_selections.items()}
+        return None
+
     def create_response_model(self) -> Type[BaseModel]:
         return create_checkbox_matrix_response(
             self.question_items,
@@ -360,9 +394,12 @@ class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
             self.permissive,
             self.exclusive_options,
             self.column_limits,
+            self.exact_selections,
         )
 
     def _simulate_answer(self) -> dict:
+        if self.exact_selections:
+            return {"answer": self.exact_selections, "comment": "Sample checkbox matrix response"}
         if self.column_limits:
             answer = limited_matrix_example(
                 self.question_items, self.question_options, self.exclusive_options,

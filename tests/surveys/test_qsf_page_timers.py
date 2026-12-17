@@ -3055,3 +3055,33 @@ def test_shared_timer_follows_member_on_partly_conditional_page(matched):
     conditional["when_served"] = "consent"
     with pytest.raises(HumanizeSchemaValidationError):
         validate_humanize_schema(survey, schema)
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_passive_clocks_around_controller_end_before_implicit_break(active):
+    data, block, timer, followup = conditional_source()
+    del timer["DisplayLogic"]
+    followup["DisplayLogic"]["inPage"] = False
+    choice, _, dependent, clock, _, closing = block["BlockElements"]
+    second = dict(timer, QuestionID="QID5", DataExportTag="SecondTime",
+                  Configuration={"MaxSeconds": "5" if active else "0"})
+    data["SurveyElements"].append(
+        {"Element": "SQ", "PrimaryAttribute": "QID5", "Payload": second}
+    )
+    block["BlockElements"] = [
+        clock, choice, {"Type": "Question", "QuestionID": "QID5"}, dependent,
+        {"Type": "Page Break"}, closing,
+    ]
+    report = import_qsf(data)
+    assert len(report.page_timers) == 2
+    if active:
+        assert all("reason" in row for row in report.page_timers)
+        return
+    saved = Survey.from_dict(report.survey.to_dict())
+    first = saved.next_group()
+    assert first["question_names"] == ["consent"]
+    clocks = report.humanize_schema["survey"]["page_timers"]
+    assert {t["source"]["qid"] for t in clocks} == {"QID3", "QID5"}
+    assert {t["page"]["group"] for t in clocks} == {first["group_name"]}
+    for answer, expected in (("Oui", "feedback"), ("Non", "closing")):
+        assert saved.next_group(first["group_name"], {"consent": answer})["question_names"] == [expected]

@@ -276,7 +276,8 @@ def import_qsf_command(
     For branches based on relative group order, check data.block_precedence.
     For assignments at the end of shuffled pages, check data.shuffled_page_writes.
     For checkbox grids with cell labels, data.profile_checkboxes and
-    data.archived_profile_checkboxes list rows, columns and file fields.
+    data.archived_profile_checkboxes list rows, columns, file fields and any
+    exact_selections required for practice checks. Review profile_message references.
     For grids built from submitted fields, data.matrix_column_keys lists the possible keys.
     Check data.exclusive_matrix_options for columns that must be selected alone in a row.
     Check data.graphic_caption_languages for caption alternatives. Use
@@ -1188,10 +1189,14 @@ def import_qsf_command(
         if picture_rows:
             summary[key.replace("picture_tables", "matrix_row_content")] = picture_rows
             summary["matrix_row_guide"] = "ep skills show edsl-surveys --reference references/matrix-rows.md"
+        messages = {name: row["profile_message"] for row in bank.questions
+                    if row.get("profile_message") for name in row["edsl_names"]}
         summary[key.replace("picture_tables", "profile_checkboxes")] = {
             q.question_name: {
                 "rows": q.question_items, "columns": q.question_options,
                 "image_fields": sorted(set(q.option_image_fields())),
+                **({"exact_selections": q.exact_selections} if q.exact_selections else {}),
+                **({"profile_message": messages[q.question_name]} if q.question_name in messages else {}),
             } for q in bank.survey.questions
             if q.question_type == "checkbox_matrix" and q.cell_content
         }

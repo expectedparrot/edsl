@@ -101,8 +101,24 @@ Each nested answer belongs to a row and column. Static text and supplied
 raster images become `QuestionCheckboxMatrix.cell_content`. Source IDs
 become `row_<id>` and `column_<id>` even when labels are blank or repeated.
 The importer checks every cell before attaching the scenario files. Full
-row and column shuffles use independent EDSL ordering settings. Review
-ragged banks, missing pictures, custom validation and partial draws.
+row and column shuffles use independent EDSL ordering settings.
+
+A practice grid may require a specific answer. The importer accepts a
+single conjunction of Selected or NotSelected tests on this question,
+one per cell, with at least one positive selection. It builds
+`QuestionCheckboxMatrix.exact_selections` using source keys. Inspect
+`data.profile_checkboxes` for the keys and any `profile_message` library
+reference. Coopr uses standard retry text. Partial keys, disjunctions,
+ragged banks, missing pictures and partial draws still need review.
+
+## Timers before a conditional follow-up
+
+On a fixed page with two passive timers around a prompt, an explicit
+`inPage: false` on the dependent final question can require a submit.
+Both timers precede that boundary. Check their distinct source IDs and
+the shared page group in `page_timers`. If the entire group is skipped,
+neither timer should record a visit. This rule does not assign a timer
+to an arbitrary member of a random subset.
 
 ## Counterbalanced quizzes with scores
 
