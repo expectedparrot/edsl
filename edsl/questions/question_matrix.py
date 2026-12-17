@@ -915,6 +915,7 @@ class QuestionMatrix(QuestionBase):
         min_non_neutral: int = 0,
         max_non_neutral: Optional[int] = None,
         require_all_columns: bool = False,
+        item_content: Optional[dict] = None,
     ):
         """
         Initialize a matrix question.
@@ -935,6 +936,8 @@ class QuestionMatrix(QuestionBase):
             consistent_item_reversal: Share the direction with other opted-in
                 grids and consistent scale-direction draws.
             items_to_pin: Row values that should remain in their declared positions
+            item_content: Literal text and scenario image parts by static row key.
+                Each row must have content. Use this in place of item_labels.
             item_labels: Display text by stable row key. With templated question_items,
                 supply labels for all possible keys. Only visible labels are served.
             cell_labels: Text for each cell, keyed by row with a list in column order.
@@ -998,6 +1001,19 @@ class QuestionMatrix(QuestionBase):
                 )
             self._require_all_columns = True
         self.option_labels = option_labels or {}
+        if item_content is not None:
+            from .option_content import _checked_option_content
+
+            if (
+                item_labels is not None or not isinstance(question_items, list)
+                or not isinstance(item_content, dict) or not question_items
+                or not all(isinstance(k, str) for k in question_items)
+                or set(question_items) != item_content.keys()
+            ):
+                raise QuestionCreationValidationError(
+                    "item_content needs one entry per static matrix row and cannot accompany item_labels"
+                )
+            self._item_content = _checked_option_content(question_items, item_content, allow_numbers=False)
         if item_labels is not None:
             if (
                 not isinstance(item_labels, dict)
@@ -1065,6 +1081,24 @@ class QuestionMatrix(QuestionBase):
     @property
     def consistent_item_reversal(self) -> bool:
         return getattr(self, "_consistent_item_reversal", False)
+
+    @property
+    def item_content(self):
+        """Display parts for each matrix row, independent of the served order."""
+        return getattr(self, "_item_content", None)
+
+    def option_image_fields(self, options=None):
+        # Row images stay with the row when columns or rows are shuffled.
+        if self.item_content:
+            for key in self.question_items:
+                for part in self.item_content[key]:
+                    if isinstance(part, dict):
+                        yield part["field"]
+
+    def _all_text(self):
+        return super()._all_text() + "".join(
+            "{{ scenario." + field + " }}" for field in self.option_image_fields()
+        )
 
     @property
     def item_labels(self) -> Optional[Dict[str, str]]:

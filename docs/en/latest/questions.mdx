@@ -145,7 +145,7 @@ Most types share `question_name` and `question_text`. The table lists additional
 | `list` | Optional `max_list_items`. | A list of open-ended items. |
 | `extract` | `answer_template`: keys and example values. | A dictionary with the requested fields. |
 | `dict` | `answer_keys`, with optional `value_types` and `value_descriptions`. | A dictionary with named, typed values. |
-| `matrix` | `question_items`, `question_options`, and optional `item_labels` and `option_labels`. | A mapping from each item to a rating. |
+| `matrix` | `question_items`, `question_options`, and optional `item_labels`, `item_content` and `option_labels`. | A mapping from each item to a rating. |
 | `distribution` | `question_options` and optional `tolerance`. | A probability for each option, summing to one within the tolerance. |
 
 For option-based types that support `use_code`, setting it to `True` asks for option indices; setting it to `False` asks for option values. The examples below use values explicitly where needed.
@@ -356,6 +356,41 @@ The answer can contain both `{"last_trip": "Easy", "best_trip": "Hard"}` entries
 
 </Accordion>
 </AccordionGroup>
+
+## Pictures in matrix rows
+
+To ask people to rate two maps in random order, assign each map a
+stable row key. Put the picture and any visible caption in
+`item_content`. Each `field` names a scenario image. Optional `width`
+and `height` are positive pixel counts.
+
+```python
+from edsl import FileStore, QuestionMatrix, Scenario, ScenarioList, Survey
+
+maps = QuestionMatrix(
+    question_name="maps",
+    question_text="How easy is each map to read?",
+    question_items=["first", "second"],
+    question_options=["Easy", "Hard"],
+    item_content={
+        "first": [{"field": "north", "width": 180}, "Map"],
+        "second": [{"field": "south", "width": 180}, "Map"],
+    },
+    randomize_items=True,
+)
+survey = Survey([maps])
+pictures = ScenarioList([Scenario({
+    "north": FileStore("north.png"),
+    "south": FileStore("south.png"),
+})])
+```
+
+Pass the scenarios with the survey to Humanize or use
+`survey.by(pictures)` for model interviews. The answer
+`{"first": "Easy", "second": "Hard"}` rates the north map Easy even
+if it appears second. Check both orders and reload before submitting.
+Use plain text captions and supply content for every row. Omit
+`item_labels` when using `item_content`.
 
 ## Rating regions on an image
 

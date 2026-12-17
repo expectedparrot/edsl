@@ -2169,7 +2169,7 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         guides.append(_guide_command("image-cards"))
     if any(q.question_type == "group_rank" for q in survey.questions):
         guides.append(_guide_command("group-rank"))
-    if any(getattr(q, "randomize_items", False) for q in survey.questions):
+    if any(getattr(q, "randomize_items", False) or getattr(q, "item_content", None) for q in survey.questions):
         guides.append(_guide_command("matrix-rows"))
     choice_names = {
         q.question_name for q in survey.questions
@@ -2331,6 +2331,8 @@ def _question_summary(question) -> dict:
         data["option_content"] = question.option_content
     if question.question_type == "numerical" and question.not_applicable_label:
         data["not_applicable_label"] = question.not_applicable_label
+    if question.question_type == "matrix" and question.item_content:
+        data["item_content"] = question.item_content
     if question.question_type == "matrix" and question.item_labels:
         data["item_labels"] = question.item_labels
     if getattr(question, "randomize_items", False):

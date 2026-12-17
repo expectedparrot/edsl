@@ -786,7 +786,7 @@ def budget_summary_table(text):
 
 def convert_item(
     q, raw, name, notes, *, option_sample_size=None, archived=False, message_css=None, message_prompts=None,
-    stable_matrix_rows=False, choice_labels=None, row_conditions=None, option_content=None,
+    stable_matrix_rows=False, choice_labels=None, row_conditions=None, option_content=None, item_content=None,
     column_bank=None, budget_inputs=False, form_bounds=None, option_groups=None,
 ):
     prompt = display(q.raw_text)
@@ -1160,7 +1160,7 @@ def convert_item(
             )
         choices = labels(q.scale)
         cells = profile_cells(q, raw, opts) if raw.get("Selector") == "Profile" else None
-        if not row_conditions and not prompt and len(opts) == 1 and cells is None and raw.get("SubSelector") not in ("DND", "SACV"):
+        if not item_content and not row_conditions and not prompt and len(opts) == 1 and cells is None and raw.get("SubSelector") not in ("DND", "SACV"):
             return [
                 QuestionMultipleChoice(
                     question_name=name, question_text=opts[0], question_options=choices
@@ -1184,7 +1184,9 @@ def convert_item(
                 "Review missing or partially answered matrix rows against source validation"
             )
         item_labels = None
-        if stable_matrix_rows:
+        if item_content:
+            opts = list(item_content)
+        elif stable_matrix_rows:
             opts = [f"row_{choice.id}" for choice in q.choices]
             item_labels = {key: display(c.text) for key, c in zip(opts, q.choices)}
         reversal = matrix_reversal(q, raw) if not row_conditions else None
@@ -1210,6 +1212,7 @@ def convert_item(
                 question_items=opts,
                 question_options=choices,
                 item_labels=item_labels,
+                item_content=item_content,
                 cell_labels={row: cells[row] for row in opts} if cells else None,
                 allow_partial=allow_partial,
                 randomize_items=shuffle_rows,

@@ -140,6 +140,18 @@ immediate success survives skipped retries, and that each feedback page
 quotes the latest completed score. Subsets and changes to the graded pool
 need review.
 
+## Pictures in rating rows
+
+Single-answer Likert rows with library pictures become `QuestionMatrix`
+rows. Each source choice ID maps to a stable key such as `row_7`.
+`item_content` pairs that key with its picture and any visible text.
+Keep the returned scenarios with the survey. The library filename can
+disclose the intended answer, so the importer omits it from the label.
+Inspect `data.matrix_row_content` and `data.archived_matrix_row_content`
+after import. Check the displayed order and source keys after resuming
+a shuffled grid. Missing images, unresolved versions and combinations
+with write-ins, defaults or conditional rows require review.
+
 ## Rating image regions
 
 For Like/Dislike regions, each row of a `QuestionMatrix` represents one

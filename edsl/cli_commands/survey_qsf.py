@@ -168,6 +168,7 @@ def import_qsf_command(
     For budgets with keyed labels, follow data.budget_label_guide and check data.choice_keys.
     For budget write-ins, map data.budget_row_inputs to the saved free-text answers.
     Check data.rank_grids for one-based radio ranks and optional unanswered rows.
+    Inspect data.matrix_row_content and data.archived_matrix_row_content for picture rows.
     Check data.hot_spot_labels for trailing labels with no selectable polygon.
     Inspect data.best_worst for MaxDiff row keys, column labels and export tags.
     For repeated budgets, trace each field version in data.budget_calculations.
@@ -1099,6 +1100,13 @@ def import_qsf_command(
     for key, bank in (("picture_tables", report), ("archived_picture_tables", report.archived_questions)):
         if bank is None:
             continue
+        picture_rows = {
+            q.question_name: q.item_content for q in bank.survey.questions
+            if q.question_type == "matrix" and q.item_content
+        }
+        if picture_rows:
+            summary[key.replace("picture_tables", "matrix_row_content")] = picture_rows
+            summary["matrix_row_guide"] = "ep skills show edsl-surveys --reference references/matrix-rows.md"
         summary[key.replace("picture_tables", "profile_checkboxes")] = {
             q.question_name: {
                 "rows": q.question_items, "columns": q.question_options,

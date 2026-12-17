@@ -2,7 +2,7 @@
 
 Rows:
     {% for item in question_items %}
-{{ loop.index0 }}: {{ item_labels[item] if item_labels is defined and item_labels else item }}
+{{ loop.index0 }}: {% if item_content is defined and item_content %}{% for part in item_content[item] %}{% if part is string %}{{ part }}{% else %}{{ scenario[part["field"]] }}{% endif %}{% endfor %}{% else %}{{ item_labels[item] if item_labels is defined and item_labels else item }}{% endif %}
         {%- if cell_labels is defined and cell_labels %}
         {% for text in cell_labels[item] %}
         Column {{ loop.index0 }}: {{ text }}

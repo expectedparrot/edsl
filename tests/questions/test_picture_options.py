@@ -160,3 +160,54 @@ def test_llm_sees_submitted_price_with_the_same_picture(tmp_path):
     )
     assert len(seen) == 1 and row.answer["pick"] == "item"
     assert survey["pick"].option_content == bank
+
+
+def test_matrix_rows_attach_scenario_pictures_and_survive_reload(tmp_path):
+    from PIL import Image
+    from edsl import QuestionMatrix
+
+    pictures = {}
+    for key, color in [("map_a", "red"), ("map_b", "blue")]:
+        path = tmp_path / (key + ".png")
+        Image.new("RGB", (6, 4), color).save(path)
+        pictures[key] = FileStore(str(path))
+    parts = {"a": ["Map ", {"field": "map_a", "width": 80}], "b": ["Map ", {"field": "map_b"}]}
+    question = QuestionMatrix(
+        question_name="ratings", question_text="Is the map readable?",
+        question_items=["a", "b"], question_options=["Yes", "No"],
+        item_content=parts, randomize_items=True,
+    )
+    parts["a"][1]["width"] = 2
+    survey = Survey.from_dict(Survey([question]).to_dict())
+    assert survey["ratings"].item_content["a"][1]["width"] == 80
+    assert set(survey["ratings"].option_image_fields()) == set(pictures)
+    assert "map_a" in survey["ratings"]._all_text()
+    seen = []
+
+    def reply(user_prompt, system_prompt, files_list):
+        assert len(files_list) == 2
+        assert {f.base64_string for f in files_list} == {f.base64_string for f in pictures.values()}
+        order = sorted(pictures, key=lambda k: user_prompt.index("Map <see file " + k + ">"))
+        seen.extend(order)
+        return {"0": "0", "1": "1"}
+
+    row, = survey.by(Scenario(pictures)).by(Model("test", func=reply)).run(
+        disable_remote_inference=True, disable_remote_cache=True, cache=False, stop_on_exceptions=True
+    )
+    assert row.answer["ratings"] == {seen[0][-1]: "Yes", seen[1][-1]: "No"}
+
+
+@pytest.mark.parametrize("parts", [
+    {}, {"a": ["A"], "c": ["C"]}, {"a": ["A"], "b": [{"field": "_hidden"}]},
+    {"a": [{"numeric_answer": "cost"}], "b": ["B"]},
+    {"a": ["{{ template }}"], "b": ["B"]}, {"a": ["A"], "b": [{"field": "pic", "width": -1}]},
+])
+def test_matrix_rejects_invalid_row_media(parts):
+    from edsl import QuestionMatrix
+    from edsl.questions.exceptions import QuestionErrors
+
+    with pytest.raises(QuestionErrors):
+        QuestionMatrix("grid", "Rate", ["a", "b"], ["Yes", "No"], item_content=parts)
+    with pytest.raises(QuestionErrors):
+        QuestionMatrix("grid", "Rate", ["a", "b"], ["Yes", "No"],
+                       item_content={"a": ["A"], "b": ["B"]}, item_labels={"a": "A", "b": "B"})

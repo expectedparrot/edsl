@@ -296,3 +296,55 @@ def test_picture_stem_survives_alongside_shuffled_picture_options(tmp_path):
     assert report.scenario_list[0][stem["field"]] == files["IM_b"]
     assert q.option_content["choice_3"][0]["field"] == "qsf_graphic_IM_b"
     assert q.option_content["choice_7"][1]["field"] == "qsf_graphic_IM_a"
+
+
+def matrix_pictures(tmp_path):
+    data, files = pictures(tmp_path)
+    raw = data["SurveyElements"][1]["Payload"]
+    data["SurveyElements"][2]["Payload"][0]["BlockElements"][0].pop("SkipLogic")
+    raw.update(
+        QuestionType="Matrix", Selector="Likert", SubSelector="SingleAnswer",
+        Answers={"1": {"Display": "Yes"}, "2": {"Display": "No"}}, AnswerOrder=[1, 2],
+        Validation={"Settings": {"Type": "None", "ForceResponse": "OFF"}},
+    )
+    raw["Choices"]["7"] = {"Display": "Map", "Image": {"ImageLocation": "IM_a", "Display": "secret"}}
+    return data, files
+
+
+def test_import_matrix_images_follow_row_ids_and_cli(tmp_path):
+    import json
+    from tests.test_cli_qsf import invoke
+
+    data, files = matrix_pictures(tmp_path)
+    report = import_qsf(data, graphics=files)
+    q = Survey.from_dict(report.survey.to_dict())["consent"]
+    assert q.question_items == ["row_7", "row_3"] and q.randomize_items
+    assert q.item_content == {
+        "row_7": [{"field": "qsf_graphic_IM_a"}, "Map"],
+        "row_3": [{"field": "qsf_graphic_IM_b", "width": 120}],
+    }
+    assert report.scenario_list[0]["qsf_graphic_IM_a"] == files["IM_a"]
+    assert "secret" not in str(q.to_dict())
+    path = tmp_path / "pictures.qsf"
+    path.write_text(json.dumps(data))
+    result, envelope = invoke(path, tmp_path / "grid.ep", "--graphic", "IM_a", str(tmp_path / "IM_a.png"),
+                              "--graphic", "IM_b", str(tmp_path / "IM_b.png"))
+    assert result.exit_code == 0, result.output
+    assert envelope["data"]["matrix_row_content"]["consent"] == q.item_content
+
+
+@pytest.mark.parametrize("issue", ["missing", "version", "invalid_size", "write_in"])
+def test_matrix_never_substitutes_row_numbers_for_unresolved_images(tmp_path, issue):
+    data, files = matrix_pictures(tmp_path)
+    choice = data["SurveyElements"][1]["Payload"]["Choices"]["3"]
+    if issue == "missing":
+        del files["IM_b"]
+    elif issue == "version":
+        choice["Image"]["GraphicVersion"] = 2
+    elif issue == "write_in":
+        choice["TextEntry"] = "true"
+    else:
+        choice["GraphicSize"] = [-1, 48]
+    report = import_qsf(data, graphics=files)
+    assert "consent" not in report.survey.question_names
+    assert report.scenario_list is None

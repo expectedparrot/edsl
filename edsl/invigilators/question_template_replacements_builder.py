@@ -93,7 +93,7 @@ class QuestionTemplateReplacementsBuilder:
                     image = self.question.choice_images.get(option)
                     if image and image["field"] in file_keys and image["field"] not in result:
                         result.append(image["field"])
-            if getattr(self.question, "option_content", None) or getattr(self.question, "cell_content", None):
+            if any(getattr(self.question, key, None) for key in ("option_content", "cell_content", "item_content")):
                 result = list(result)
                 from .question_option_processor import QuestionOptionProcessor
 

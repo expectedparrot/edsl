@@ -13471,6 +13471,20 @@ class _Compiler:
                     option_groups = {
                         "choice_" + cid: group["label"] for group in group_flip for cid in group["choices"]
                     }
+                item_content = None
+                if (
+                    raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "Likert"
+                    and raw.get("SubSelector") == "SingleAnswer"
+                    and any(isinstance(c, dict) and c.get("Image") for c in choice_definitions(raw).values())
+                ):
+                    if (
+                        stable_matrix_rows or row_sample or row_conditions or default_column
+                        or any(raw.get(k) for k in ("DefaultChoices", "ChoiceDisplayLogic", "DynamicChoices"))
+                        or any(c.get("TextEntry") for c in choice_definitions(raw).values())
+                    ):
+                        raise ValueError("Picture rows need a static matrix without defaults or write-ins")
+                    row_pictures, option_css = picture_options(self, raw, q.choices)
+                    item_content = {"row_" + c.id: row_pictures["choice_" + c.id] for c in q.choices}
                 items = convert_item(
                     q,
                     raw,
@@ -13482,7 +13496,7 @@ class _Compiler:
                     stable_matrix_rows=stable_matrix_rows, row_conditions=row_conditions,
                     choice_labels=choice_labels, budget_inputs=budget_inputs, form_bounds=bounds,
                     option_groups=option_groups,
-                    option_content=option_content,
+                    option_content=option_content, item_content=item_content,
                     option_sample_size=sample_size,
                     archived=archived,
                 )

@@ -121,3 +121,38 @@ least one row selected that option. For `SelectedAnswerCount`, compare the
 number of matching rows with the threshold. Exercise both sides of the
 threshold, an edit to the prior answer and a skipped visit. Keep this
 separate from a live per-cell condition on the same page.
+
+## Pictures in matrix rows
+
+To ask people to rate two maps in random order, assign each map a
+stable row key. Put the picture and any visible caption in
+`item_content`. Each `field` names a scenario image. Optional `width`
+and `height` are positive pixel counts.
+
+```python
+from edsl import FileStore, QuestionMatrix, Scenario, ScenarioList, Survey
+
+maps = QuestionMatrix(
+    question_name="maps",
+    question_text="How easy is each map to read?",
+    question_items=["first", "second"],
+    question_options=["Easy", "Hard"],
+    item_content={
+        "first": [{"field": "north", "width": 180}, "Map"],
+        "second": [{"field": "south", "width": 180}, "Map"],
+    },
+    randomize_items=True,
+)
+survey = Survey([maps])
+pictures = ScenarioList([Scenario({
+    "north": FileStore("north.png"),
+    "south": FileStore("south.png"),
+})])
+```
+
+Pass the scenarios with the survey to Humanize or use
+`survey.by(pictures)` for model interviews. The answer
+`{"first": "Easy", "second": "Hard"}` rates the north map Easy even
+if it appears second. Check both orders and reload before submitting.
+Use plain text captions and supply content for every row. Omit
+`item_labels` when using `item_content`.

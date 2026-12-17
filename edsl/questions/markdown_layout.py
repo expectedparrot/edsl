@@ -198,6 +198,11 @@ def matrix(question, instruction, marker="○"):
                 for choice in choices
             ]
         label = question.item_labels[row] if getattr(question, "item_labels", None) else row
+        if getattr(question, "item_content", None):
+            label = "".join(
+                part if isinstance(part, str) else part.get("alt") or part["field"]
+                for part in question.item_content[row]
+            )
         cells_for_row = [" ".join(text(label).splitlines())] + response_cells
         if with_text:
             cells_for_row.append("Free text" if row in with_text else "")

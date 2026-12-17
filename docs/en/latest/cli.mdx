@@ -385,6 +385,15 @@ The arm index is zero-based. In both cases `qid` identifies the source
 and `display_qid` identifies the follow-up. Verify the intended source with the author. Exercise
 any other conditions that can still show the follow-up.
 
+### Check picture rows
+
+In `ep surveys import-qsf`, look for `data.matrix_row_content` and
+`data.archived_matrix_row_content`. Each key such as `row_7` identifies
+the source row even if two pictures are identical. Use `ep surveys show`
+to check `item_content` in the saved survey. Keep the scenario image
+fields with it. Run `ep skills show edsl-surveys --reference references/matrix-rows.md`
+for a construction example.
+
 ### Check clickable image regions
 
 For an On/Off Hot Spot, `ep surveys import-qsf` reports trailing labels

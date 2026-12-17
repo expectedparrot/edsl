@@ -2056,6 +2056,13 @@ and category to its original ID and verify the minimum and maximum.
 Run `ep skills show edsl-surveys --reference references/text-highlights.md`
 for an example that marks only the second occurrence of a word.
 
+For a single-answer Likert grid with picture rows, inspect
+`data.matrix_row_content` and `data.archived_matrix_row_content`. Match
+each `row_<id>` to its original choice ID and the scenario raster. Keep
+image titles that reveal the expected answer out of respondent labels.
+Test the saved order on refresh and compare the submitted keys. See
+`ep skills show edsl-surveys --reference references/matrix-rows.md`.
+
 For an On/Off Hot Spot, give each checkbox option one polygon and keep
 the image dimensions in source pixels. Click each region and check the
 source choice ID. If `data.hot_spot_labels` lists labels without regions,
