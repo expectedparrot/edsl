@@ -1016,6 +1016,13 @@ the named `destination`. Try both sides of the threshold, equality and a
 blank answer. With a jump on display, reach the optional question and leave
 it blank, then hide it and verify that the jump no longer runs.
 
+For slider feedback, compare `current.answer > baseline.answer` after
+submission. Render the difference on the timed page only when both
+answers are numeric. Check the score IDs and `prior_locator` in
+`data.timed_jumps[].slider_difference`. If `inferred_from` is present,
+confirm the deleted reference with the author and test the alternate route
+after changing the first answer.
+
 For a recap after a required single choice, put each follow-up behind
 the corresponding option and start the recap on a later page. Test both a
 standard choice and a write-in on every route. For imported recaps, compare

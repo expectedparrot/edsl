@@ -1954,6 +1954,7 @@ class _Compiler:
                 ),
                 terminal=self.quotas.terminal if self.quotas else None,
                 deferred=self.deferred_jumps,
+                slider_context=self,
                 page_size=automatic_page_size(self.source.options.raw),
             )
             skips.extend(dict(flow_id=flow_id, **skip) for skip in skip_audit)
@@ -2106,6 +2107,13 @@ class _Compiler:
                     status="humanize",
                     reason="Measured on page submission",
                     destination="ENDOFSURVEY",
+                )
+            elif stale := skip.get("slider_difference", {}).get("inferred_from"):
+                self.report(
+                    skip["qid"], "InferredSliderComparison",
+                    f"Deleted choice total {stale}. Inferred the earlier slider "
+                    f"{skip['slider_difference']['prior_qid']} from the feedback score difference. "
+                    "Confirm the comparison before launch.",
                 )
             elif skip["status"] == "review":
                 self.report(skip["qid"] or skip["flow_id"], "SkipLogic", skip["reason"])

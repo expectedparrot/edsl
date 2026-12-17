@@ -1683,7 +1683,24 @@ count can supply its threshold in `Value`. Two single-row horizontal
 sliders in the same ordered block can compare numeric answers when
 the earlier row precedes all jumps and has no display condition. Missing
 answers do not satisfy the comparison. A reference to a different row
-or an unknown total stays under review.
+or an unknown total normally stays under review.
+
+A timed feedback message may explicitly subtract two score categories.
+For two matching single-row sliders, EDSL checks that each score has
+one contributor of weight 1 on this route. Other blocks in the same
+pick-one draw cannot contribute. The message displays the current
+answer minus the earlier answer, or blank when either answer is missing.
+
+Check `data.timed_jumps[].slider_difference` for both score IDs and the
+earlier row. If the first jump compares a required slider with a total
+from a deleted multiple-choice question, the feedback expression can
+identify the intended earlier slider. This requires exactly one eligible
+prior slider, both answers required, matching labels and scales, a strict
+greater-than test and a clock followed by the feedback message.
+`inferred_from` preserves the original locator. The importer reports
+`InferredSliderComparison`. Confirm the inference with the author before
+launch. A missing definition, another reachable contributor or a different
+slider reference still needs review.
 
 ### Instructions and breaks in shuffled groups
 

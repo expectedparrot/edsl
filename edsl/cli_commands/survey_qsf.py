@@ -316,6 +316,8 @@ def import_qsf_command(
     in data.loop_feedback against the copied prompt and all source rows.
     Verify each data.redundant_choice_pipes gate and all its write-in alternatives.
     Inspect data.timed_jumps for the timer ID and the message that starts its page.
+    If slider_difference has inferred_from, confirm that prior_qid is the
+    intended baseline for both the comparison and the score difference.
     Review data.blank_entry_pipes for messages and forms that share the entry page.
     Confirm the local_id and witness_entry against the two original prompts.
     Inspect data.appended_choices for inferred pins, including before_fixed_id.

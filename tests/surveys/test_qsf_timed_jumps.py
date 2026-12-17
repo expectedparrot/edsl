@@ -157,3 +157,81 @@ def test_unproved_recaps_keep_the_missing_reference(problem):
     report = import_qsf(data)
     assert not any(r.get("redundant_choice_pipe") for r in report.questions)
     assert any(d.feature == "PipedText" for d in report.diagnostics)
+
+
+def scored_jump():
+    data, rule = jump("slider")
+    elements = data["SurveyElements"]
+    for index, key, category in [(0, "1", "SC_initial"), (1, "4", "SC_current")]:
+        elements[index]["Payload"].update(
+            Validation={"Settings": {"ForceResponse": "ON", "Type": "None"}},
+            GradingData=[{"ChoiceID": key, "GradeAsWeight": True, "Grades": {category: "1"}}],
+        )
+    elements[4]["Payload"]["QuestionText"] = "Change $e{gr://SC_current/Score - gr://SC_initial/Score}"
+    unused = instrument([("9",)])["SurveyElements"][0]
+    unused["Payload"].update(QuestionType="MC", Selector="SAVR", Choices={"1": {"Display": "A"}}, ChoiceOrder=["1"])
+    elements.insert(-2, unused)
+    elements[-2]["Payload"].append(dict(
+        ID="BL_trash", Type="Trash", BlockElements=[{"Type": "Question", "QuestionID": "QID9"}]
+    ))
+    rule["Value"] = "${q://QID9/TotalSum}"
+    return data, rule
+
+
+def test_timed_slider_recovery_requires_independent_feedback_scores(tmp_path):
+    data, rule = scored_jump()
+    original = json.dumps(data)
+    report = import_qsf(data)
+    jump_row, = report.skips
+    info = jump_row["slider_difference"]
+    assert info["prior_qid"] == "QID1" and info["inferred_from"] == rule["Value"]
+    assert any(d.feature == "InferredSliderComparison" for d in report.diagnostics)
+    assert json.dumps(data) == original
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert report.survey.to_dict() == survey.to_dict()
+    assert "current.answer - initial.answer" in survey["message"].question_text
+    for current, prior, expected in [(2, 1, "message"), (1, 1, "detail"), (1, 2, "detail"), (1, None, "detail")]:
+        assert survey.next_question("current", {"current": current, "initial": prior}).question_name == expected
+    path = tmp_path / "input.qsf"
+    path.write_text(original)
+    _, body = invoke(path, tmp_path / "out.ep")
+    assert body["data"]["timed_jumps"] == [jump_row]
+    rule["Value"] = info["prior_locator"]
+    explicit = import_qsf(data)
+    assert "inferred_from" not in explicit.skips[0]["slider_difference"]
+    assert not any(d.feature == "InferredSliderComparison" for d in explicit.diagnostics)
+
+
+@pytest.mark.parametrize("change", [
+    "unused", "absent", "slider", "swapped", "shared", "weight", "unforced", "label", "range", "operator", "target"
+])
+def test_ambiguous_slider_feedback_cannot_repair_a_jump(change):
+    data, rule = scored_jump()
+    elements = data["SurveyElements"]
+    first = elements[0]["Payload"]
+    if change == "unused":
+        elements[-2]["Payload"][-1]["Type"] = "Standard"
+    elif change == "absent":
+        elements.pop(5)
+    elif change == "slider":
+        rule["Value"] = "${q://QID1/TotalSum}"
+    elif change == "swapped":
+        elements[4]["Payload"]["QuestionText"] = "Change $e{gr://SC_initial/Score - gr://SC_current/Score}"
+    elif change == "shared":
+        elements[2]["Payload"]["GradingData"] = first["GradingData"]
+    elif change == "weight":
+        first["GradingData"][0]["Grades"]["SC_initial"] = "2"
+    elif change == "unforced":
+        first["Validation"]["Settings"]["ForceResponse"] = "RequestResponse"
+    elif change == "label":
+        first["Choices"]["1"]["Display"] = "Other"
+    elif change == "range":
+        first["Configuration"]["CSSliderMax"] = 5
+    elif change == "operator":
+        rule["Condition"] = "LessThan"
+    else:
+        rule["SkipToDestination"] = "QID5"
+    report = import_qsf(data)
+    assert report.skips[0]["status"] == "review"
+    assert "slider_difference" not in report.skips[0]
+    assert "$e{" in report.survey["message"].question_text

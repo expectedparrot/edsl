@@ -12,6 +12,7 @@ from .choices import choice_definitions, flagged
 from .logic import absent_selection, boolean_expression
 from .questions import labels
 from .randomization import uses_source_order
+from .slider_differences import feedback_text, slider_difference
 from .treatment import numeric_field_predicate
 
 
@@ -768,6 +769,7 @@ def install_block_skips(
     terminal=None,
     deferred=None,
     page_size=0,
+    slider_context=None,
 ):
     """Install unambiguous jumps. Keep the entire source decision for review on ambiguity."""
     names = survey.question_names
@@ -811,6 +813,14 @@ def install_block_skips(
                     ref = "${q://" + owner + "/ChoiceNumericEntryValue/" + str(source.choices[0].id) + "}"
                     previous_sliders[ref] = controls[0].question_name
             continue
+        difference = None
+        if (
+            before_first_jump and len(rules) == 1 and isinstance(rules[0], dict)
+            and raw_questions.get(owner, {}).get("QuestionType") == "Slider"
+        ):
+            difference = slider_difference(
+                rules[0], owner, previous_sliders, timer_targets, slider_context, block
+            )
         before_first_jump = False
         question, items = rows_by_qid.get(owner, (None, []))
         compiled = []
@@ -843,7 +853,7 @@ def install_block_skips(
                 if not isinstance(rule, dict):
                     raise ValueError("unrecognized skip statement")
                 expression, choice = skip_predicate(
-                    rule,
+                    dict(rule, Value=difference[0]["prior_locator"]) if difference else rule,
                     question,
                     items,
                     raw=raw_questions.get(owner),
@@ -873,6 +883,11 @@ def install_block_skips(
                     raise ValueError("target is not a forward destination")
                 compiled.append((expression, choice, destination))
             check_destinations(items, rules, compiled)
+            if difference:
+                evidence, token = difference
+                message = survey[compiled[0][2]]
+                if message.question_type != "survey_message" or message.question_text.count(token) != 1:
+                    raise ValueError("unresolved slider feedback")
         except ValueError as exc:
             reason = str(exc)
             status = "review"
@@ -891,6 +906,13 @@ def install_block_skips(
                 else:
                     source = items[-1].question_name
                     survey.add_rule((deferred or {}).get(source, source), trigger, destination)
+            if difference:
+                message.question_text = feedback_text(
+                    message.question_text, token, items[0].question_name, previous_sliders[evidence["prior_locator"]]
+                )
+                # Survey snapshots the prompts when it creates the memory plan.
+                memory = survey.memory_plan
+                memory.question_texts[memory.survey_question_names.index(message.question_name)] = message.question_text
             status, reason = "compiled", ""
         for i, rule in enumerate(rules):
             rule = rule if isinstance(rule, dict) else {}
@@ -917,6 +939,7 @@ def install_block_skips(
                         else None
                     ),
                     choice=compiled[i][1] if status == "compiled" else None,
+                    **({"slider_difference": evidence} if status == "compiled" and difference else {}),
                     **({"timer_companion": timer_targets[rule["SkipToDestination"]]}
                        if status == "compiled" and rule.get("SkipToDestination") in timer_targets else {}),
                 )
