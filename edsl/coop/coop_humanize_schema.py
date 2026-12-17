@@ -2158,6 +2158,10 @@ def validate_budget_sliders(questions, configs):
             or any(type(v) is not int or not 0 <= v <= total for v in positions.values())
         ):
             raise ValueError(f"Budget sliders for {name!r} need whole values from zero to a positive whole total.")
+        low = question.get("min_value") or 0
+        high = question.get("max_value")
+        if any(v < low or (high is not None and v > high) for v in positions.values()):
+            raise ValueError(f"Budget sliders for {name!r} must start within the per-option limits.")
 
 
 def validate_numeric_rows(questions, groups, configs, presentation):

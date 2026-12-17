@@ -189,6 +189,7 @@ def import_qsf_command(
     Review blank_thresholds before launch. Those comparisons evaluate to false.
     Supply comparison_inputs under their exact scenario names. Check
     data.rounded_draws for each unit draw, range and rounding precision.
+    For constrained allocations, data.budget_limits gives the inclusive per-option bounds and required sum.
     For whole-number slider allocations, data.budget_sliders maps choice IDs to options and starting positions.
     For independently validated numeric matrices, data.numeric_cells maps each field to row and column IDs.
     For fixed-total matrices, data.budget_cells maps budget options to row and column IDs.
@@ -1399,6 +1400,13 @@ def import_qsf_command(
                 if not report.numeric_row_settings[name]["optional"]
             ]
         summary["numeric_rows"] = numeric_rows
+    limits = [
+        {key: record[key] for key in ("qid", "flow_id", "edsl_names", "budget_limits")}
+        for record in report.questions if record.get("budget_limits")
+    ]
+    if limits:
+        summary["budget_limits"] = limits
+        summary["budget_limit_guide"] = "ep skills show edsl-surveys --reference references/budget-labels.md"
     sliders = [
         {key: record[key] for key in ("qid", "flow_id", "edsl_names", "budget_sliders")}
         for record in report.questions if record.get("budget_sliders")

@@ -80,3 +80,42 @@ intended cutoff with the author. Missing and null operands need review.
 When building a fee rule, write the cutoff explicitly. For example,
 `{{ 5 if balance.answer != '' and (balance.answer | float) > 10 else 0 }}`
 charges 5 only above 10. Check a blank balance, 0, 10 and 10.01.
+
+## Set limits on individual budget amounts
+
+To divide 100 units across three programs with a minimum of 1 and a
+maximum of 80 per program, use `QuestionBudget` with `budget_sum=100`,
+`min_value=1` and `max_value=80`. The bounds are inclusive whole numbers.
+Typed amounts may be fractional. Each allocation must respect both the
+individual limits and the total. A skipped optional question is empty.
+Leaving one amount blank counts as zero and fails a positive minimum.
+
+```sh
+ep surveys create --question-type budget --question-name shares \
+  --question-text "Allocate across the programs." \
+  --option parks --option roads --option schools \
+  --budget-sum 100 --min-value 1 --max-value 80 --output shares.ep
+```
+
+Reopen the survey and check both endpoints and two invalid splits that
+still sum to 100.
+
+```python
+from edsl import Survey
+
+shares = Survey.git.load("shares.ep", sync_coop=False)["shares"]
+validate = shares.create_response_model()
+assert validate(answer=[1, 19, 80]).answer == [1, 19, 80]
+for split in ([0, 20, 80], [1, 18, 81]):
+    try:
+        validate(answer=split)
+    except ValueError:
+        continue
+    raise AssertionError(split)
+```
+
+For QSF text boxes with `ChoicesTotal` and `EnforceRange` enabled,
+`ep surveys import-qsf` lists limits that further restrict the total in
+`data.budget_limits`. Check the source question ID, the EDSL names and
+the saved range. Impossible ranges, ambiguous totals and active custom
+comparisons need separate review.

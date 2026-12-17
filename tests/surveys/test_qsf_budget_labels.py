@@ -107,7 +107,7 @@ def test_unsupported_budget_draw_is_never_silently_a_permutation(case):
     elif case == "axis":
         raw["Labels"] = {"1": {"Display": "Unknown"}}
     else:
-        raw["Configuration"]["CSSliderMax"] = "50"
+        raw["Configuration"]["CSSliderMax"] = "49"
     report = import_qsf(data)
     assert "allocate" not in report.survey.questions_to_randomize
     assert any(d.feature in ("CS", "Randomization") and d.category != "question_content"
@@ -197,3 +197,31 @@ def test_only_active_choices_total_controls_the_budget():
     assert any("inactive CustomValidation" in d.message for d in report.diagnostics)
     settings["Type"] = "CustomValidation"
     assert not import_qsf(data).questions[-1]["edsl_names"]
+
+
+@pytest.mark.parametrize("policy", ["None", "All"])
+def test_per_option_limits_apply_on_reload_and_after_shuffle(policy):
+    from copy import deepcopy
+
+    data, raw = shuffled_budget()
+    raw["Randomization"] = {"Type": policy, "Advanced": None}
+    raw["Configuration"].update(CSSliderMin="10", CSSliderMax=80, NumDecimals="0",
+                                SliderStartPositions={"2": 0.3, "9": 0})
+    before = deepcopy(data)
+    report = import_qsf(data)
+    assert data == before
+    saved = Survey.from_dict(report.survey.to_dict())
+    assert report.humanize_schema["questions"]["allocate"]["optional"]
+    record, = [r for r in report.questions if "allocate" in r["edsl_names"]]
+    assert record["budget_limits"] == dict(min_value=10, max_value=80, budget_sum=100)
+    for seed in range(4):
+        item = saved["allocate"].draw(random_seed=seed)
+        assert item.min_value == 10 and item.max_value == 80
+        validate = item.create_response_model()
+        assert validate(answer=[80, 20]).answer == [80, 20]
+        with pytest.raises(ValueError):
+            validate(answer=[81, 19])
+    raw["Validation"]["Settings"]["EnforceRange"] = "OFF"
+    item = import_qsf(data).survey["allocate"]
+    assert item.min_value is None and item.max_value is None
+    assert item.create_response_model()(answer=[100, 0]).answer == [100, 0]

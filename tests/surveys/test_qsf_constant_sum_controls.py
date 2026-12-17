@@ -108,4 +108,7 @@ def test_text_budget_with_spacer_keeps_total_and_no_default():
     with pytest.raises(QuestionAnswerValidationError):
         model(answer=[60, 60])
     raw["Configuration"]["CSSliderMin"] = 1
-    assert not import_qsf(data).questions[0]["edsl_names"]
+    bounded = import_qsf(data).survey["trips"].create_response_model()
+    with pytest.raises(ValueError):
+        bounded(answer=[0, 100])
+    assert bounded(answer=[1, 99]).answer == [1, 99]

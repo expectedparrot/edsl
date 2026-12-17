@@ -669,7 +669,7 @@ def budget_slider_positions(raw, total):
 
 
 def bounded_budget_prompt(raw, validation, total, prompt, *, row_inputs=False):
-    """A nonnegative fixed-total vector already bounds each entry by its total."""
+    """Check the input mode and units independently of the per-entry range."""
     config = text_box_config(raw)
     visibility = raw.get("DataVisibility") or {}
     slider = row_inputs and raw.get("Selector") == "HSLIDER" and raw.get("SubSelector") is None
@@ -696,10 +696,6 @@ def bounded_budget_prompt(raw, validation, total, prompt, *, row_inputs=False):
         or (raw.get("Labels") and not _numeric_budget_labels(raw["Labels"], total))
         or (raw.get("Randomization") and not (
             simple_order(raw["Randomization"], "None") or shuffles_budget(raw)
-        ))
-        or (validation.get("EnforceRange") == "ON" and (
-            source_number(config.get("CSSliderMin")) != 0
-            or source_number(config.get("CSSliderMax")) < total
         ))
         or set(validation)
         - {"EnforceRange", "Type", "ForceResponse", "ForceResponseType", "ChoiceTotal",
@@ -1004,6 +1000,17 @@ def convert_item(
                 prompt = bounded_budget_prompt(
                     raw, validation, int(total), prompt, row_inputs=budget_inputs
                 )
+            bounds = {}
+            if enforce_range == "ON" and raw.get("SubSelector") == "TX":
+                config = text_box_config(raw)
+                low = source_number(config.get("CSSliderMin"))
+                high = source_number(config.get("CSSliderMax"))
+                if (type(low) is not int or type(high) is not int
+                        or not 0 <= low <= high <= 2**53 - 1
+                        or not len(opts) * low <= int(total) <= len(opts) * high):
+                    raise ValueError("Invalid or infeasible per-entry budget range")
+                if low > 0 or high < int(total):
+                    bounds = dict(min_value=low, max_value=high)
             if validation.get("CustomValidation"):
                 notes.append(
                     "ChoicesTotal is the active validation. Review the inactive "
@@ -1019,6 +1026,7 @@ def convert_item(
                     question_options=list(choice_labels) if choice_labels else opts,
                     option_labels=choice_labels,
                     budget_sum=int(total),
+                    **bounds,
                 )
             ]
     if (

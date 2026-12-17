@@ -742,6 +742,10 @@ submission and that the respondent sees no extra review page.
 
 Check `data.discard_on_exit` before fielding. Follow `data.discard_guide` and rehearse every listed route in Coopr. A quota exclusion and a decision to discard a submission are separate settings.
 
+For a fixed total with individual limits, check `data.budget_limits`. Follow
+[the per-option example](budget-labels.md#set-limits-on-individual-budget-amounts)
+to test an allocation with the right sum and a missing or out-of-range amount.
+
 For [constant sums labelled by earlier answers](budget-labels.md), check `data.labelled_budgets` and `data.choice_keys` on import. Follow `data.budget_label_guide` to check allocations after saving. Check the source IDs even when the labels match.
 
 If all branches in a pick-one draw have the same condition, [screen before drawing](screened-draws.md). Check that the skipped path preserves any incoming field and that the selected path writes its code at the right point. For timed follow-ups, reopen the Humanize companion and check the timer group for each submitted page, including visits when no follow-up appears.

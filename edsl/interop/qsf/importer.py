@@ -12702,6 +12702,9 @@ class _Compiler:
             return mapping
         if len(items) == 1 and items[0].question_type == "budget":
             item = items[0]
+            if item.min_value is not None or item.max_value is not None:
+                return {"budget_limits": dict(min_value=item.min_value, max_value=item.max_value,
+                                              budget_sum=item.budget_sum)}
             starts = self.matrix_settings.get(item.question_name, {}).get("budget_slider_positions")
             if starts is not None:
                 return {"budget_sliders": {

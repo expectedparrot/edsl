@@ -281,6 +281,12 @@ Boolean. Omit unresolved entries. Run
 The report records the decisions. Parent and child conditions still apply.
 If the missing test varies by respondent, recover the original logic.
 
+For fixed-total budgets, inspect `data.budget_limits` after import. Use
+`ep surveys create --question-type budget` with `--budget-sum 100`,
+`--min-value 1` and `--max-value 80` for an inclusive per-option range.
+Run `ep skills show edsl-surveys --reference references/budget-labels.md`
+for a complete example that reloads the survey and tests both limits.
+
 Use `data.graded_tables` in the `ep surveys import-qsf` report to check
 single-column score categories against row and option IDs. Review
 `data.score_exports` for companion answer copies and runtime dates.

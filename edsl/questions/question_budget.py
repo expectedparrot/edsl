@@ -52,7 +52,8 @@ class BudgetResponse(BaseModel):
 
 
 def create_budget_model(
-    budget_sum: float, permissive: bool, question_options: List[str]
+    budget_sum: float, permissive: bool, question_options: List[str],
+    min_value: int | None = None, max_value: int | None = None,
 ):
     """
     Create a constrained budget response model with appropriate validation.
@@ -165,6 +166,12 @@ def create_budget_model(
                     model=self.__class__,
                     pydantic_error=validation_error,
                 )
+
+            if min_value is not None or max_value is not None:
+                low = min_value if min_value is not None else 0
+                high = max_value if max_value is not None else budget_sum
+                if not all(low <= x <= high for x in self.answer):
+                    raise ValueError(f"Each budget amount must be between {low} and {high}")
 
             # Check budget sum constraints
             total = sum(self.answer)
@@ -505,6 +512,14 @@ class QuestionBudget(QuestionBase):
     response_validator_class = BudgetResponseValidator
 
     @property
+    def min_value(self) -> int | None:
+        return getattr(self, "_min_value", None)
+
+    @property
+    def max_value(self) -> int | None:
+        return getattr(self, "_max_value", None)
+
+    @property
     def option_labels(self) -> dict[str, str] | None:
         """Display text indexed by stable budget keys, in any language."""
         return getattr(self, "_option_labels", None)
@@ -533,6 +548,8 @@ class QuestionBudget(QuestionBase):
         permissive: bool = False,
         remainder_option: Optional[str] = None,
         option_labels: dict[str, str] | None = None,
+        min_value: int | None = None,
+        max_value: int | None = None,
     ):
         """
         Initialize a new budget allocation question.
@@ -541,6 +558,8 @@ class QuestionBudget(QuestionBase):
             question_name: Identifier for the question, used in results and templates
             question_text: The actual text of the question to be asked
             question_options: The options for allocation of the budget sum
+            min_value: Inclusive lower bound for each allocation, in whole units.
+            max_value: Inclusive upper bound for each allocation, in whole units.
             option_labels: Optional display text for every fixed option key.
                 Labels may repeat. Answers and remainder_option use the keys.
             budget_sum: The total amount of the budget to be allocated
@@ -589,6 +608,23 @@ class QuestionBudget(QuestionBase):
                 f"remainder_option must be one of question_options; got {remainder_option!r}"
             )
         self.budget_sum = budget_sum
+        if min_value is not None or max_value is not None:
+            from .exceptions import QuestionValueError
+
+            if not isinstance(question_options, list):
+                raise QuestionValueError("Budget limits require a fixed option list.")
+            for key, value in (("min_value", min_value), ("max_value", max_value)):
+                if value is not None:
+                    if (type(value) not in (int, float) or not 0 <= value <= 2**53 - 1
+                            or int(value) != value):
+                        raise QuestionValueError(f"{key} must be a non-negative whole number.")
+                    setattr(self, "_" + key, int(value))
+            low = self.min_value or 0
+            high = self.max_value if self.max_value is not None else budget_sum
+            count = len(question_options)
+            if (low > high or count * low > budget_sum
+                    or (not permissive and count * high < budget_sum)):
+                raise QuestionValueError("Per-option limits cannot satisfy the budget.")
         self.question_presentation = question_presentation
         self.answering_instructions = answering_instructions
         self.permissive = permissive
@@ -612,7 +648,7 @@ class QuestionBudget(QuestionBase):
             [25.0, 25.0, 25.0, 25.0]
         """
         return create_budget_model(
-            self.budget_sum, self.permissive, self.question_options
+            self.budget_sum, self.permissive, self.question_options, self.min_value, self.max_value
         )
 
     def _translate_answer_code_to_answer(
@@ -673,15 +709,16 @@ class QuestionBudget(QuestionBase):
         remaining_budget = self.budget_sum
         values = []
 
-        for i in range(len(self.question_options)):
-            if i == len(self.question_options) - 1:
-                # Assign remaining budget to the last value
-                values.append(remaining_budget)
-            else:
-                # Generate a random value between 0 and remaining budget
-                value = random.randint(0, remaining_budget)
-                values.append(value)
-                remaining_budget -= value
+        low = self.min_value or 0
+        high = self.max_value if self.max_value is not None else self.budget_sum
+        remaining_budget = min(remaining_budget, len(self.question_options) * high)
+        for remaining in reversed(range(len(self.question_options))):
+            # Leave a feasible interval for the remaining options.
+            lower = max(low, remaining_budget - remaining * high)
+            upper = min(high, remaining_budget - remaining * low)
+            value = random.randint(lower, upper) if lower < upper else lower
+            values.append(value)
+            remaining_budget -= value
 
         return {
             "answer": values,
@@ -690,6 +727,10 @@ class QuestionBudget(QuestionBase):
 
     def _markdown_answer(self, view):
         instruction = f"Allocate a total of {md.text(self.budget_sum)} across these items."
+        if self.min_value is not None:
+            instruction += f" Minimum per item is {self.min_value}."
+        if self.max_value is not None:
+            instruction += f" Maximum per item is {self.max_value}."
         labels = self.option_labels or {}
         if self.remainder_option is not None:
             label = labels.get(self.remainder_option, self.remainder_option)
@@ -719,7 +760,7 @@ class QuestionBudget(QuestionBase):
         {% for option in question_options %}
         <div>
             <label for="{{ option | e }}">{{ option_labels.get(option, option) | e }}</label>
-            <input type="number" id="{{ option | e }}" name="{{ question_name | e }}[{{ option | e }}]" value="0" min="0" max="{{ budget_sum }}" oninput="updateRemainingBudget()">
+            <input type="number" id="{{ option | e }}" name="{{ question_name | e }}[{{ option | e }}]" value="{{ 0 if min_value == 0 else '' }}" min="{{ min_value }}" max="{{ max_value }}" step="any" oninput="updateRemainingBudget()">
         </div>
         {% endfor %}
         </form>
@@ -729,14 +770,14 @@ class QuestionBudget(QuestionBase):
             let allocated = 0;
 
             {% for option in question_options %}
-            allocated += parseInt(document.getElementById({{ option | tojson }}).value) || 0;
+            allocated += Number(document.getElementById({{ option | tojson }}).value) || 0;
             {% endfor %}
 
             let remaining = totalBudget - allocated;
             document.getElementById('remainingBudget').innerText = remaining;
 
             {% for option in question_options %}
-            document.getElementById({{ option | tojson }}).max = remaining + parseInt(document.getElementById({{ option | tojson }}).value);
+            document.getElementById({{ option | tojson }}).max = Math.min({{ max_value }}, remaining + Number(document.getElementById({{ option | tojson }}).value));
             {% endfor %}
         }
         </script>
@@ -744,6 +785,8 @@ class QuestionBudget(QuestionBase):
         ).render(
             question_name=self.question_name,
             budget_sum=self.budget_sum,
+            min_value=self.min_value or 0,
+            max_value=self.max_value if self.max_value is not None else self.budget_sum,
             question_options=self.question_options,
             option_labels=self.option_labels or {},
         )

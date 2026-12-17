@@ -1044,8 +1044,8 @@ def test_bounded_constant_sum_preserves_range_order_and_optional_submission(tmp_
     q["Configuration"]["CSSliderMax"] = "150"
     assert import_qsf(data).survey["consent"].question_type == "budget"
     for key, value in [
-        ("CSSliderMin", 1),
-        ("CSSliderMax", 80),
+        ("CSSliderMin", 51),
+        ("CSSliderMax", 49),
         ("CSSliderMin", -1),
         ("CSSliderMax", "not a number"),
     ]:
