@@ -71,6 +71,7 @@ from .archived_timing import timer_context
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template, user_agent_comparison
 from .interaction_templates import deleted_interaction_template
 from .input_templates import deleted_input_template
+from .matrix_sliders import deleted_matrix_sliders, matrix_slider_locator
 from .scale_templates import deleted_scale_template
 from .timing import (
     bind_timers, deleted_timer_template, page_submit_comparison, standalone_timer_pages, submitted_timer_metric,
@@ -646,6 +647,7 @@ class QSFArchivedQuestions:
     unplaced_timer_templates: dict[str, dict] = field(default_factory=dict)
     metadata_templates: dict[str, dict] = field(default_factory=dict)
     scale_templates: dict[str, dict] = field(default_factory=dict)
+    matrix_slider_templates: dict[str, dict] = field(default_factory=dict)
     interaction_templates: dict[str, dict] = field(default_factory=dict)
     input_templates: dict[str, dict] = field(default_factory=dict)
     drill_down_templates: dict[str, dict] = field(default_factory=dict)
@@ -2083,6 +2085,10 @@ class _Compiler:
             or (form_choice_source(self.raw[deleted.question_id]) and not any(
                 r["qid"] == deleted.question_id and r.get("form_choices") for r in result.questions
             ))
+            or (matrix_slider_locator(self.raw[deleted.question_id]) and not (
+                result.questions and result.questions[-1].get("carried_matrix_rows")
+                and all(n in result.slider_settings for n in result.questions[-1]["edsl_names"])
+            ))
             or (grid_source(self.raw[deleted.question_id]) and not any(
                 r["qid"] == deleted.question_id and any(
                     r.get(kind) for kind in ("entered_form_rows", "carried_matrix_rows", "selected_checkbox_rows")
@@ -2093,11 +2099,12 @@ class _Compiler:
             or any(
                 not r["edsl_names"] or (
                     len(r["edsl_names"]) != 1 and not (
-                        r["qid"] == source_id
-                        and any(
+                        (r["qid"] == source_id and any(
                             result.questions[-1].get(kind, {}).get("source_id") == source_id
                             for kind in ("entered_form_rows", "form_choices")
-                        )
+                        ))
+                        or (r["qid"] == deleted.question_id and r.get("carried_matrix_rows")
+                            and matrix_slider_locator(self.raw[deleted.question_id]))
                     )
                 )
                 for r in result.questions
@@ -2249,6 +2256,7 @@ class _Compiler:
         carry_forward_blocks = {}
         metadata_templates = {}
         scale_templates = {}
+        matrix_slider_templates = {}
         interaction_templates = {}
         input_templates = {}
         drill_down_templates = {}
@@ -2262,6 +2270,9 @@ class _Compiler:
             companions = {}
             translations = None
             source = selected_choice_source(raw) or matrix_rank_source(raw) or grid_source(raw) or form_choice_source(raw)
+            if (qid in discarded and qid not in self.duplicate_qids
+                    and (locator := matrix_slider_locator(raw)) and locator[1] not in self.duplicate_qids):
+                source = locator[1]
             inactive = discarded.get(qid) or unused.get(qid)
             draft = (
                 editor_passage(raw) if qid in discarded and len(locations[qid]) == 1
@@ -2288,6 +2299,15 @@ class _Compiler:
                     self.report(qid, "EditorPassage", "The deleted prompt is blank. Review the alternate editor text before reuse.")
             elif qid in carry_forward_blocks:
                 self.report(qid, kind, f"Archived follow-up retained with source {source} in a separate survey")
+                items = []
+            elif (
+                kind == "Slider" and qid not in self.duplicate_qids
+                and qid in discarded and len(locations[qid]) == 1
+                and live and (template := deleted_matrix_sliders(live, raw, discarded[qid]))
+            ):
+                matrix_slider_templates[qid] = template
+                self.report(qid, "DynamicChoices", "Deleted slider references a missing matrix answer ID. "
+                            "Choose a replacement explicitly with restore_matrix_sliders.")
                 items = []
             elif (
                 kind == "DD" and qid not in self.duplicate_qids
@@ -2497,6 +2517,7 @@ class _Compiler:
             unplaced_timer_templates=unplaced_templates,
             metadata_templates=metadata_templates,
             scale_templates=scale_templates,
+            matrix_slider_templates=matrix_slider_templates,
             interaction_templates=interaction_templates,
             input_templates=input_templates,
             drill_down_templates=drill_down_templates,

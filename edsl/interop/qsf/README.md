@@ -4532,6 +4532,34 @@ for group and rank export codes. Retain `rating.scenario_list` with the
 rating survey and its Humanize schema. Check the image and region positions
 in Coopr. The live import and archived source remain unchanged.
 
+### Recover a deleted slider follow-up to a matrix
+
+A slider can ask a separate question for each row that received a
+particular scale point in a required single-answer matrix. For a deleted
+slider with a valid locator, `archived_questions.carry_forward_blocks`
+contains a separate two-page survey. The matrix comes first and each
+matching row keeps its own response name.
+
+If a scale edit removed the referenced answer ID, inspect
+`data.matrix_slider_restoration` after importing with
+`--include-archived-questions`. The report keeps both definitions and
+the unresolved locator. A number at the end of the locator is an ID.
+Its position on the old scale may have changed.
+
+```python
+from edsl.interop.qsf import restore_matrix_sliders
+
+template = report.archived_questions.matrix_slider_templates["QID12"]
+# Use "7" only if the study records confirm this replacement.
+pair = restore_matrix_sliders(template, answer_id="7")
+print(pair.questions[-1]["carried_matrix_rows"])
+```
+
+Use the returned survey with its own Humanize schema. Test no matches,
+one match and several matches. Check the visible labels, skip rules and
+starting positions even when the source matrix shuffles. The helper
+leaves both the original archive and live survey unchanged.
+
 ### Reuse the scale from a deleted question
 
 Qualtrics can leave a stem, scale and start positions in Trash after every

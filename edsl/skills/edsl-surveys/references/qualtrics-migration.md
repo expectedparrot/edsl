@@ -131,6 +131,15 @@ Check the returned survey and Humanize settings separately. Match the
 slider thumb position to each ID, including after swapping rows. Historical
 labels require source evidence. Never add the test rows to the live import.
 
+If a deleted slider uses selected or unselected matrix rows, look in
+`archived_questions.carry_forward_blocks` for its runnable pair. If
+`data.matrix_slider_restoration` reports a missing answer ID, inspect
+the locator and current scale. Use study records to choose a replacement.
+Pass the saved `archived_questions.matrix_slider_templates[qid]` and
+`answer_id` as a string to `edsl.interop.qsf.restore_matrix_sliders`.
+Reopen the separate pair and check zero, one and several matching rows.
+Keep the original locator if the intended answer ID remains unknown.
+
 For a deleted bipolar grid, check `data.bipolar_row_templates` in the CLI
 output. Supply both endpoints for each row in their original left-to-right
 order. For example, `restore_scale_rows(template, {"7": "Cold:Hot"})` keeps

@@ -285,6 +285,9 @@ def import_qsf_command(
     A balanced_slot_sample in data.allocations uses one reservation across
     several runs. Compare runs[].offset and count to the authored slots,
     then use runs[].members to recover the displayed copy for each source ID.
+    With --include-archived-questions, data.matrix_slider_restoration lists
+    deleted sliders that need an explicit replacement matrix answer ID.
+    Run data.scale_restoration_guide before rebinding them.
     For uniform matrix samples, check data.matrix_row_pools and the saved draw IDs.
     For balanced slider and matrix samples, check data.allocations[].rows
     against source row IDs. Run data.row_sample_guide to check the draw.
@@ -1584,6 +1587,16 @@ def import_qsf_command(
             summary["input_restoration_guide"] = (
                 "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
             )
+        if archive.matrix_slider_templates:
+            summary["matrix_slider_restoration"] = {
+                qid: dict(locator=t["followup"]["DynamicChoices"]["Locator"],
+                          answer_ids=list(map(str, t["source"]["AnswerOrder"])),
+                          helper="restore_matrix_sliders")
+                for qid, t in archive.matrix_slider_templates.items()
+            }
+            summary["scale_restoration_guide"] = (
+                "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
+            )
         if archive.scale_templates:
             summary["scale_restoration"] = {
                 qid: ("restore_profile_columns" if template.get("Selector") == "Profile"
@@ -1610,6 +1623,7 @@ def import_qsf_command(
             "unplaced_timer_templates": archive.unplaced_timer_templates,
             "metadata_templates": archive.metadata_templates,
             "scale_templates": archive.scale_templates,
+            "matrix_slider_templates": archive.matrix_slider_templates,
             "interaction_templates": archive.interaction_templates,
             "input_templates": archive.input_templates,
             "drill_down_templates": archive.drill_down_templates,

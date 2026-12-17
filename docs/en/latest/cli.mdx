@@ -395,6 +395,12 @@ same underlying item order. After a QSF import, compare each entry in
 `ep skills show edsl-surveys --reference references/matched-rows.md`
 for a worked example.
 
+With `--include-archived-questions`, check `data.matrix_slider_restoration`
+for deleted follow-ups that refer to a missing scale point. The CLI lists
+the original locator and the surviving answer IDs. Follow
+`data.scale_restoration_guide` to try a confirmed replacement in a separate
+survey. The import leaves the original reference intact.
+
 Review `data.navigation_messages` after `ep surveys import-qsf`. Compare
 each source question with its `optional_source` and check the original
 `force_response` flag and `unused_recodes`. In preview, verify that the

@@ -3,6 +3,7 @@
 from .browser_metadata import bind_metadata_to_page
 from .drill_down import restore_drill_down
 from .importer import QSFDiagnostic, QSFImportResult, QSFImportWarning, import_qsf
+from .matrix_sliders import restore_matrix_sliders
 from .interaction_templates import restore_group_rank, restore_hot_spot
 from .input_templates import restore_input_rows
 from .scale_templates import restore_profile_columns, restore_scale_columns, restore_scale_rows
@@ -18,6 +19,7 @@ __all__ = [
     "restore_drill_down",
     "restore_profile_columns",
     "restore_scale_columns",
+    "restore_matrix_sliders",
     "restore_scale_rows",
     "bind_metadata_to_page",
     "QSFDiagnostic",
