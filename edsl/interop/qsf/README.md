@@ -3489,6 +3489,30 @@ Humanize schema. A timer here measures the original block page if the block is
 fielded separately. The CLI includes the block surveys, settings and source
 page crosswalks under `archived_questions.timed_blocks` in the JSON report.
 
+A shuffled block can ask whether a static choice in a different unused
+block was displayed or selected. The export gives no order for those
+blocks. When the timer record has `choice_history`, the supplied scenario
+represents a first visit with no earlier selections or displays. To reuse
+the block later, pass the actual history at entry. For example, suppose
+the respondent chose options 1 and 3 on QID5 and left QID8 blank.
+
+```python
+from edsl.interop.qsf import with_choice_history
+
+package = report.archived_questions.timed_blocks[block_id]
+visit = with_choice_history(
+    package, displayed={"QID5", "QID8"}, selected={"QID5": ["1", "3"]}
+)
+```
+
+Keep `visit.survey`, `visit.humanize_schema` and `visit.scenario_list`
+together. The helper returns a fresh scenario and keeps the original
+images. Include every displayed question, even if unanswered. Omit
+questions skipped by routing. Supply original choice IDs as strings.
+The importer checks each external menu for a unique unused placement
+and static choices. Local dependencies and filtered menus need review.
+The live survey keeps its own flow and timers.
+
 When the only placement is in Trash, look in `archived_questions.timer_templates`.
 A definition with no placement goes into `unplaced_timer_templates` only
 when the export accounts for the blocks that can supply answers. These

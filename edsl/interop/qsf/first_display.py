@@ -107,7 +107,7 @@ def _references(logic):
     return None
 
 
-def _static(compiler, qid, test):
+def static_choice_menu(compiler, qid, test):
     question = compiler.questions.get(qid)
     if question is None:
         return False
@@ -187,7 +187,7 @@ def first_display(compiler, draw, guard):
             if (
                 source not in owners
                 or owners[source] == owners[current]
-                or not _static(compiler, source, test)
+                or not static_choice_menu(compiler, source, test)
             ):
                 return None
             if not compiler.raw[source].get("DisplayLogic") and len(refs) == 1:

@@ -140,3 +140,80 @@ def test_picture_above_required_choices_keeps_size_and_prompt():
     assert text == "Choose one" and (picture["width"], picture["height"]) == (129, 337)
     assert picture["field"] in saved["A"].question_text
     assert package.scenario_list[0][picture["field"]].base64_string == image.base64_string
+
+
+def shuffled_history():
+    data = study()
+    elements = data["SurveyElements"]
+    parent, block = elements[-2]["Payload"][1:]
+    parent["Type"] = "Standard"
+    block["Options"] = {"RandomizeQuestions": "Advanced", "Randomization": {"Advanced": {
+        "FixedOrder": ["QIDtimer", "{~Randomized~}", "{~Randomized~}"],
+        "RandomizeAll": ["QIDfollow", "QIDanchor"], "QuestionsPerPage": "0", "TotalRandSubset": 0,
+    }}}
+    elements[1]["Payload"].pop("Validation")
+    term = elements[2]["Payload"]["DisplayLogic"]["0"]["0"]
+    term.update(Operator="NotDisplayed", LeftOperand="q://QIDA/ChoiceDisplayed/2")
+    elements[3]["Payload"]["DisplayLogic"] = condition(dict(
+        term, Operator="Selected", LeftOperand=term["ChoiceLocator"],
+    ))
+    return data
+
+
+def test_shuffled_history_round_trip(tmp_path):
+    from edsl.interop.qsf import with_choice_history
+
+    data = shuffled_history()
+    report = import_qsf(data, include_archived_questions=True)
+    assert report.survey.question_names == ["live"]
+    package = report.archived_questions.timed_blocks["BL_2"]
+    timer, = package.page_timers
+    history = timer["choice_history"]["QIDA"]
+    assert history["block_id"] == "BL_1" and history["displayed"]["2"] != history["selected"]["2"]
+    survey = Survey.from_dict(package.survey.to_dict())
+    validate_humanize_schema(survey, package.humanize_schema)
+    assert set(survey.question_order["blocks"][0]["questions"]) == {"follow", "anchor"}
+    for shown, ids, expected in [
+        ([], [], ["follow"]), (["QIDA"], [], []),
+        (["QIDA"], ["1"], []), (["QIDA"], ["2"], ["anchor"]),
+    ]:
+        bound = with_choice_history(package, displayed=shown, selected={"QIDA": ids})
+        row, = bound.scenario_list
+        env = {"scenario." + k: v for k, v in row.items()}
+        assert [name for i, name in enumerate(survey.question_names)
+                if not survey.rule_collection.skip_question_before_running(i, env)] == expected
+    assert not any(package.scenario_list[0].values())
+    for shown, ids in [([], ["1"]), (["QIDA"], ["missing"]), (["QIDA"], "1"), (["QIDA"], ["1", "2"])]:
+        with pytest.raises(ValueError):
+            with_choice_history(package, displayed=shown, selected={"QIDA": ids})
+
+    path = tmp_path / "shuffled.qsf"
+    path.write_text(json.dumps(data))
+    result = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(path), "--include-archived-questions",
+        "--output", str(tmp_path / "test.ep"),
+    ])
+    assert result.exit_code == 0, result.output
+    row, = json.loads(result.output)["data"]["archived_timer_inputs"]
+    assert row["choice_history"] == timer["choice_history"]
+
+
+@pytest.mark.parametrize("problem", ["live", "filtered", "missing", "operand", "local", "unknown"])
+def test_ambiguous_prior_display_cannot_bind_shuffled_timer(problem):
+    data = shuffled_history()
+    elements = data["SurveyElements"]
+    raw = elements[1]["Payload"]
+    term = elements[2]["Payload"]["DisplayLogic"]["0"]["0"]
+    if problem == "live":
+        elements[-1]["Payload"]["Flow"].append({"Type": "Block", "ID": "BL_1", "FlowID": "FL_1"})
+    elif problem == "filtered":
+        raw["Choices"]["2"]["DisplayLogic"] = {"Type": "BooleanExpression"}
+    elif problem == "missing":
+        raw["Choices"].pop("2")
+    elif problem == "operand":
+        term["LeftOperand"] = "q://QIDA/ChoiceDisplayed/1"
+    elif problem == "local":
+        term["QuestionID"] = "QIDanchor"
+    elif problem == "unknown":
+        term["Operator"] = "Other"
+    assert not import_qsf(data, include_archived_questions=True).archived_questions.timed_blocks

@@ -959,9 +959,9 @@ def import_qsf_command(
             summary[prefix + "timer_visibility_defaults"] = defaults
         if prefix:
             inputs = [
-                {key: row[key] for key in ("qid", "block_id", "prior_answers")}
+                {key: row[key] for key in ("qid", "block_id", "prior_answers", "choice_history") if key in row}
                 for package in bank.timed_blocks.values() for row in package.page_timers
-                if row.get("prior_answers")
+                if row.get("prior_answers") or row.get("choice_history")
             ]
             if inputs:
                 summary["archived_timer_inputs"] = inputs

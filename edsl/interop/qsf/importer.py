@@ -67,7 +67,7 @@ from .logic import (
     absent_selection, boolean_expression, constant_display_condition, contradictory_selection,
     device_category, inactive_question_test, legacy_page_selection, question_exposure,
 )
-from .archived_timing import timer_context
+from .archived_timing import archived_choice_history, timer_context
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template, user_agent_comparison
 from .interaction_templates import deleted_interaction_template
 from .input_templates import deleted_input_template
@@ -2194,8 +2194,20 @@ class _Compiler:
                     and len(set(qids)) == len(qids)
                     and not self.duplicate_qids.intersection(qids)
                 )
+                history = None
+                if timers and not metadata:
+                    history = archived_choice_history(self, local, locations, active_questions)
                 result = local.build(survey_class)
-                if timers and not metadata and any(
+                if history:
+                    if (result.scenario_list_method != "single_scenario"
+                            or not any(p["kind"] == "question_order" for p in result.assignments)
+                            or any(d.feature in {"DisplayLogic", "InPageDisplayLogic", "RandomizeQuestions",
+                                                 "PipedText", "SkipLogic", "DynamicChoices"}
+                                   for d in result.diagnostics)):
+                        raise ValueError("Unresolved shuffled page or prior choice checks")
+                    for row in result.page_timers:
+                        row["choice_history"] = history
+                elif timers and not metadata and any(
                     row.get("reason") == "Untranslated question display predicate"
                     for row in result.page_timers
                 ):

@@ -1,5 +1,6 @@
 """Import a Qualtrics Survey Format document and inspect translation findings."""
 
+from .archived_timing import with_choice_history
 from .browser_metadata import bind_metadata_to_page
 from .drill_down import restore_drill_down
 from .importer import QSFDiagnostic, QSFImportResult, QSFImportWarning, import_qsf
@@ -11,6 +12,7 @@ from .timing import bind_timer_to_group, restore_timer_page
 
 __all__ = [
     "import_qsf",
+    "with_choice_history",
     "bind_timer_to_group",
     "restore_timer_page",
     "restore_group_rank",

@@ -74,6 +74,16 @@ locator, response labels or placement are ambiguous.
 
 Inspect `data.archived_timer_inputs` in the CLI output. Match the timer
 QID and block ID to the entry under `archived_questions.timed_blocks`.
+
+When an entry has `choice_history`, the archived survey starts with no
+earlier visits. To restore a later visit, call
+`edsl.interop.qsf.with_choice_history(package, displayed={"QID1"}, selected={})`
+for a respondent who saw QID1 and left it blank. Use an empty set for a
+skipped prompt. Test a selection with `selected={"QID1": ["2"]}` and
+include QID1 in `displayed`. Keep the returned scenario with that visit.
+Check each order, refresh the same draw and verify which page receives
+the timer when its slot moves. The original live survey is unchanged.
+
 The `prior_answers` record identifies the inactive source block and its
 required choices. The importer inserts a separate input page for reuse
 and leaves the live flow alone. This page is a reconstruction. The export

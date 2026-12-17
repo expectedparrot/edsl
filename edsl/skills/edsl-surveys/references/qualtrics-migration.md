@@ -436,6 +436,11 @@ check that a hidden alternative cannot trigger the follow-up.
 Run `ep surveys import-qsf study.qsf --include-archived-questions --output study.ep`
 and inspect `data.archived_timer_inputs`. Each entry identifies the prior
 questions and any original draw used by the separate archived survey.
+For a shuffled block with `choice_history`, supply actual earlier visits
+with `edsl.interop.qsf.with_choice_history`. Pass displayed QIDs and a
+mapping of QIDs to selected choice IDs. An unanswered prompt still counts
+as seen. Keep the returned scenario attached and replay both visit orders.
+See the archived timers reference in the edsl-human-survey skill.
 Review `data.archived_editor_passages` before reusing a deleted display.
 These entries preserve the blank original prompt alongside a reference
 to the alternate editor copy. Supply its original images with `--graphic`.

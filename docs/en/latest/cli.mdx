@@ -266,6 +266,13 @@ ep surveys show rating.ep
 
 Check `data.questions[].question_items` for the answer keys and `item_labels` for the displayed text templates.
 
+With `ep surveys import-qsf --include-archived-questions`, inspect
+`data.archived_timer_inputs`. For an entry with `choice_history`, the
+separate archived survey assumes no earlier visits. Supply the previously
+displayed questions and selected choice IDs with
+`edsl.interop.qsf.with_choice_history` before reusing it later in a survey.
+See `ep skills show edsl-human-survey --reference references/archived-timers.md`.
+
 When `ep surveys import-qsf` returns `data.carried_matrix_rows`, match each
 follow-up to `source_id` and the original scale ID in `answer_id`. If
 `selected` is false, respondents see rows answered in other columns.

@@ -2,7 +2,10 @@
 
 from dataclasses import replace
 
+from ...scenarios import Scenario, ScenarioList
 from ...surveys.qsf_parser import FlowNode
+from .first_display import static_choice_menu
+from .questions import make_name
 from .logic import boolean_expression
 from .randomization import uses_source_order
 from .treatment import random_integer_fields, writer_counts
@@ -217,3 +220,109 @@ def timer_context(compiler, standalone, locations, active):
     if draws:
         receipt.update(draw_flow_id=draws[0].id)
     return source, receipt
+
+
+def archived_choice_history(compiler, local, locations, active):
+    """Translate external checks before filling a shuffled block's page slots.
+
+    An unused block has no predecessor in the exported flow. Each use gets
+    an explicit snapshot of prior visits, independent of the new permutation.
+    Only a static menu lets one question visit establish choice exposure.
+    """
+    block, = local.source.blocks
+    options = block.raw.get("Options") or {}
+    if (compiler.scripted or not local.closed_choice_inventory
+            or options.get("RandomizeQuestions") != "Advanced"
+            or options.get("LoopingOptions") or options.get("Looping")
+            or any(e.raw.get("SkipLogic") for e in block.elements)):
+        return None
+    inputs, rules = {}, {}
+
+    def check(test):
+        qid = test.get("QuestionID")
+        locator = test.get("ChoiceLocator")
+        op = test.get("Operator")
+        if (
+            test.keys() - {"Type", "LogicType", "QuestionID", "ChoiceLocator", "Operator",
+                           "QuestionIDFromLocator", "QuestionIsInLoop", "LeftOperand",
+                           "Conjunction", "Conjuction", "Description"}
+            or test.get("Type") != "Expression" or test.get("LogicType") != "Question"
+            or not isinstance(qid, str) or qid in local.raw or qid in active
+            or qid in compiler.duplicate_qids or test.get("QuestionIDFromLocator", qid) != qid
+            or test.get("QuestionIsInLoop") not in (None, "no")
+            or op not in ("Selected", "Displayed", "NotDisplayed")
+            or not isinstance(locator, str) or locator.split("/")[:-1] != ["q:", "", qid, "SelectableChoice"]
+            or not static_choice_menu(compiler, qid, test)
+        ):
+            return None
+        raw = compiler.raw[qid]
+        if (raw.get("QuestionJS") or raw.get("ChoiceGroups")
+                or set(raw["Choices"]) != {choice.id for choice in compiler.questions[qid].choices}):
+            return None
+        parent = locations.get(qid, [])
+        if len(parent) != 1 or parent[0]["scope"] != "unused block":
+            return None
+        owner = compiler.blocks.get(parent[0]["block_id"])
+        if not owner or owner.raw.get("ReferencedBlockID"):
+            return None
+        options = owner.raw.get("Options") or {}
+        if options.get("Looping") or options.get("LoopingOptions"):
+            return None
+        cid = locator.rsplit("/", 1)[1]
+        operand = locator if op == "Selected" else f"q://{qid}/ChoiceDisplayed/{cid}"
+        if test.get("LeftOperand") != operand:
+            return None
+        entry = inputs.setdefault(qid, {
+            "block_id": owner.id, "choice_ids": list(raw["Choices"]), "multiple": raw["Selector"].startswith("MA"),
+            "selected": {}, "displayed": {},
+        })
+        fields = entry["selected" if op == "Selected" else "displayed"]
+        if cid not in fields:
+            fields[cid] = make_name("qsf_history", qid, local.scenario_field_names)
+        expected = "false" if op == "NotDisplayed" else "true"
+        return "'{{ scenario." + fields[cid] + " is " + expected + " }}' == 'True'"
+
+    for qid, raw in local.raw.items():
+        if raw.get("InPageDisplayLogic") or raw.get("SkipLogic"):
+            return None
+        if raw.get("DisplayLogic"):
+            rules[qid] = boolean_expression(raw["DisplayLogic"], check)
+            if not rules[qid]:
+                return None
+    if not any(entry["displayed"] for entry in inputs.values()):
+        return None
+    local.first_display_rules.update(rules)
+    local.scenario_list = ScenarioList([Scenario(_history_fields(inputs, set(), {}))])
+    local.scenario_list_method = "single_scenario"
+    return inputs
+
+
+def _history_fields(inputs, displayed, selected):
+    fields = {}
+    for qid, entry in inputs.items():
+        ids = selected.get(qid, ())
+        if (not isinstance(ids, (list, tuple, set, frozenset))
+                or not set(ids).issubset(entry["choice_ids"])
+                or (ids and qid not in displayed)
+                or (not entry["multiple"] and len(ids) > 1)):
+            raise ValueError(f"Invalid choices or missing visit for {qid}")
+        fields.update({field: qid in displayed for field in entry["displayed"].values()})
+        fields.update({field: cid in ids for cid, field in entry["selected"].items()})
+    return fields
+
+
+def with_choice_history(package, *, displayed, selected):
+    """Return an archived timed package with a fresh entry scenario.
+
+    Pass displayed QIDs (including unanswered prompts) and a mapping of
+    QIDs to selected choice ID strings. Unrelated prior visits are ignored.
+    Keep all other fields, including any attached images.
+    """
+    inputs = package.page_timers[0].get("choice_history") if package.page_timers else None
+    if not inputs or package.scenario_list_method != "single_scenario":
+        raise ValueError("Expected an archived timed block with choice history")
+    if isinstance(displayed, str):
+        raise ValueError("Pass a collection of displayed question IDs")
+    fields = _history_fields(inputs, set(displayed), selected)
+    row, = package.scenario_list
+    return replace(package, scenario_list=ScenarioList([Scenario({**row, **fields})]))
