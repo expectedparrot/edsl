@@ -33,6 +33,11 @@ CASES = {
         "Wednesday": ["Exercise", "Reading"],
     },
     "checkbox_with_other": ["Pizza", "Other: Eggs", "Other: Beans, red"],
+    "drawing": {"strokes": [{"points": [[1, 2], [3, 4]]}]},
+    "side_by_side": {
+        "Walking": {"frequency": "Daily", "distance": {"km": 3}},
+        "Cycling": {"frequency": "Weekly"},
+    },
     "date": "2026-08-01",
     "date_time": "2026-05-20T12:00:00-04:00",
     "demand": [4, 3, 1, 0],
@@ -205,3 +210,127 @@ def test_dropdown_rejects_indistinguishable_printed_labels():
     )
     with pytest.raises(ValueError, match="Two options in city look identical"):
         render_paper(Survey([q]), code="EP1:example")
+
+
+def _layout(q, settings):
+    return render_paper(
+        Survey([q]), humanize_schema={"questions": {q.question_name: settings}}
+    )[1]["fields"][0]
+
+
+def test_slider_does_not_round_or_change_resolution():
+    q = QuestionNumerical(question_name="value", question_text="Value?")
+
+    def ticks(step):
+        field = _layout(
+            q,
+            {
+                "paper": {"layout": "bubbles"},
+                "format": {"type": "slider", "min": -0.1, "max": 0.44, "step": step},
+            },
+        )
+        return field["parts"][0]["options"]
+
+    assert ticks(0.1) == [-0.1, 0, 0.1, 0.2, 0.3, 0.4]
+    with pytest.raises(ValueError, match="120"):
+        ticks(0.00001)
+    digits = _layout(q, {"format": {"type": "slider"}, "paper": {"digits": 2}})
+    assert split_answer(digits, 7) == [0, 7]
+    dense = _layout(
+        q, {"format": {"type": "slider", "step": 0.01}, "paper": {"layout": "lines"}}
+    )
+    assert "box" in dense["parts"][0]
+
+
+def test_boxes_and_grid_are_distinct(tmp_path):
+    q = QuestionFreeText(question_name="note", question_text="Show your work.")
+
+    def settings(layout):
+        return {"paper": {"layout": layout, "writing_lines": 6}}
+
+    grid = _layout(q, settings("grid"))["parts"][0]
+    assert grid["box"][3] - grid["box"][1] == 6 * 21
+    assert grid["grid_pitch"] == 14
+    assert "cells" not in grid
+    assert "parts" not in _layout(q, settings("lines"))
+    phone = _layout(q, settings("phone"))
+    assert join_answer(phone, {"note": "+4400100"}) == "+4400100"
+    with pytest.raises(ValueError, match="unclear"):
+        join_answer(phone, {"note": "+440[unclear]00"})
+    pdf, layout = render_paper(
+        Survey([q]), humanize_schema={"questions": {"note": settings("boxes")}}
+    )
+    source = tmp_path / "proof.pdf"
+    source.write_bytes(pdf)
+    cells = layout["fields"][0]["parts"][0]["cells"]
+    with pytest.raises(ValueError, match="exceeds"):
+        fill_pdf(source, {"note": "X" * (len(cells) + 1)}, tmp_path / "over.pdf")
+
+
+def test_handwritten_rank_checks_duplicates():
+    field = _layout(example("rank"), {"paper": {"layout": "boxes"}})
+    values = {
+        part["name"]: v for part, v in zip(field["parts"], ["1", "1", None, None])
+    }
+    with pytest.raises(ValueError, match="exactly once"):
+        join_answer(field, values)
+
+
+def test_named_plots_and_reference_geometry():
+    from edsl import QuestionDrawing
+
+    q = QuestionDrawing.example_named()
+    field = _layout(q, {})
+    answer = q._simulate_answer()["answer"]
+    values = dict(zip([p["name"] for p in field["parts"]], split_answer(field, answer)))
+    assert join_answer(field, values) == answer
+    locked = QuestionDrawing(
+        "curve",
+        "Sketch another curve.",
+        initial_lines=[{"name": "baseline", "points": [[0, 0], [100, 100]]}],
+    )
+    assert paper_split(Survey([locked]), {}) == ["curve"]
+
+
+def test_slider_line_is_compact_and_review_checks_step():
+    q = QuestionNumerical(question_name="value", question_text="Value?")
+    field = _layout(
+        q, {"format": {"type": "slider", "min": -1, "max": 1, "step": 0.001}}
+    )
+    part = field["parts"][0]
+    assert "scale_line" in part and not part["bubbles"]
+    assert part["axis"]["intervals"] == 2000
+    assert join_answer(field, {"value": "-0.113"}) == -0.113
+    with pytest.raises(ValueError):
+        join_answer(field, {"value": "-0.1135"})
+    with pytest.raises(ValueError):
+        join_answer(field, {"value": "1.001"})
+
+
+def test_bracket_requires_bounds_and_valid_endpoints(tmp_path):
+    from edsl import QuestionNumericalRange
+
+    q = QuestionNumericalRange(
+        question_name="range_estimate", question_text="Estimate the range."
+    )
+    with pytest.raises(ValueError, match="bounds"):
+        _layout(q, {"paper": {"layout": "bracket"}})
+    cfg = {"paper": {"layout": "bracket", "min": -1, "max": 1, "step": 0.25}}
+    schema = {"questions": {q.question_name: cfg}}
+    data, layout = render_paper(Survey([q]), humanize_schema=schema)
+    field = layout["fields"][0]
+    low, high = field["parts"]
+    assert low["scale_line"] == high["scale_line"]
+    assert join_answer(field, {low["name"]: "-0.25", high["name"]: "0.5"}) == {
+        "min": -0.25,
+        "max": 0.5,
+    }
+    source = tmp_path / "scale.pdf"
+    source.write_bytes(data)
+    for a, b in [(0, -1), (None, 1), (0, 0.12), (0, 2)]:
+        with pytest.raises(ValueError):
+            fill_pdf(
+                source, {q.question_name: {"min": a, "max": b}}, tmp_path / "bad.pdf"
+            )
+        with pytest.raises(ValueError):
+            join_answer(field, {low["name"]: a, high["name"]: b})

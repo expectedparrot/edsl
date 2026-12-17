@@ -926,6 +926,7 @@ def register(humanize: click.Group) -> None:
     @click.option("--packets", type=click.IntRange(0, 500), help="Default number of unique paper packets.")
     @click.option("--paper-mode", multiple=True, metavar="QUESTION=MODE", help="Choose auto, paper or online for a question. Repeatable.")
     @click.option("--allow-online-first/--wait-for-paper", default=None, help="Allow independent online answers before a staff scan.")
+    @click.option("--paper-layout", multiple=True, metavar="QUESTION=LAYOUT", help="Choose x (mark a point), bracket (mark a range), bubbles, lines, grid, boxes, phone or histogram where supported. Repeatable.")
     @click.option("--writing-lines", multiple=True, metavar="QUESTION=N", help="Set 1 to 20 lines for a free-text question. Repeatable.")
     def humanize_schema_create(
         paper,
@@ -942,6 +943,7 @@ def register(humanize: click.Group) -> None:
         card_note,
         packets,
         writing_lines,
+        paper_layout,
         paper_mode,
         allow_online_first,
         survey_path,
@@ -1079,6 +1081,11 @@ def register(humanize: click.Group) -> None:
                         "--paper-mode expects QUESTION=paper, online or auto."
                     )
                 _schema_section(schema, "survey", "paper", "modes")[name] = mode
+            for spec in paper_layout:
+                name, sep, layout = spec.partition("=")
+                if not sep or not name or not layout:
+                    raise ValueError("--paper-layout expects QUESTION=LAYOUT.")
+                _schema_section(schema, "questions", name, "paper")["layout"] = layout
             for spec in writing_lines:
                 name, sep, lines = spec.partition("=")
                 if (

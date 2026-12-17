@@ -32,6 +32,7 @@ Core Question Types:
 - QuestionExtract: Extraction of specific information from text or data
 - QuestionDropdown: BM25-powered search through large option sets
 - QuestionInterview: Simulates interview dialogue between interviewer and respondent
+- QuestionDrawing: Freehand paths and named curves in data coordinates
 - QuestionDiagram: Renders Graphviz DOT source as an SVG or PNG FileStore
 
 Derived Question Types:
@@ -128,6 +129,7 @@ from .question_functional import QuestionFunctional
 from .question_compute import QuestionCompute
 from .question_detect_ai import QuestionDetectAI, DetectAI
 from .question_list import QuestionList
+from .question_side_by_side import QuestionSideBySide
 from .question_matrix import QuestionMatrix
 from .question_matrix_with_text import QuestionMatrixWithText
 from .question_dict import QuestionDict
@@ -144,6 +146,7 @@ from .question_dropdown import QuestionDropdown
 from .question_interview import QuestionInterview
 from .question_group_discussion import QuestionGroupDiscussion
 from .question_diagram import QuestionDiagram
+from .question_drawing import QuestionDrawing
 
 # Questions derived from core questions
 from .question_likert_five import QuestionLikertFive
@@ -202,6 +205,7 @@ __all__ = [
     "DetectAI",
     "QuestionList",
     "QuestionMatrix",
+    "QuestionSideBySide",
     "QuestionMatrixWithText",
     "QuestionNumerical",
     "QuestionNumericalRange",
@@ -213,6 +217,7 @@ __all__ = [
     "QuestionInterview",
     "QuestionGroupDiscussion",
     "QuestionDiagram",
+    "QuestionDrawing",
     # Derived question types
     "QuestionLinearScale",
     "QuestionTopK",

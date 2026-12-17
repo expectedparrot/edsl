@@ -47,6 +47,7 @@ class HumanResponseEntry(BaseModel):
     # value: question types allow strings, ints, floats and, for multiple choice and
     # dropdown, lists.
     question_options: Optional[list[JsonValue]] = None
+    drawing_definition: Optional[dict[str, JsonValue]] = None
     # References to the stored call audio, one per track. Interview questions only.
     voice_recordings: Optional[list[JsonValue]] = None
     # The voice the interviewer spoke with, such as "marin". Voice interviews only.
@@ -168,6 +169,14 @@ class HumanResponsesBuilder:
                     **question_attributes[qn],
                     "question_options": None if entry.question_presented is False else entry.question_options,
                 }
+                # The drawing as served, recorded by the collector: geometry can be
+                # piped, so the survey's own attributes may still hold templates.
+                # Recorded as given, answered or not; collection checked the answer.
+                definition = entry.drawing_definition
+                if attributes[qn]["question_type"] == "drawing" and definition is not None:
+                    if definition.get("question_type") != "drawing" or definition.get("question_name") != qn:
+                        raise ResultsError(f"Invalid drawing definition for {qn!r}")
+                    attributes[qn]["drawing_definition"] = definition
                 if entry.question_presented is True and entry.question_options is not None:
                     presented_options[qn] = entry.question_options
                 exposure_events[qn] = {

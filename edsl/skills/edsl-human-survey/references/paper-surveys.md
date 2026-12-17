@@ -13,6 +13,7 @@ The companion skill `edsl:edsl-human-survey-paper` covers card templates, exams,
 
 ```bash
 ep skills show edsl-human-survey-paper --reference SKILL.md
+ep skills show edsl-human-survey-paper --reference references/questions.md
 ep skills show edsl-human-survey-paper --reference references/design.md
 ep skills show edsl-human-survey-paper --reference references/collection.md
 ep skills show edsl-human-survey-paper --reference references/python.md

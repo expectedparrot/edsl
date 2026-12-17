@@ -70,7 +70,9 @@ Live forms require an anonymous survey with fixed wording and option order. The 
 
 ## Which questions can go on paper?
 
-Run `python examples/paper_question_gallery.py` from the repository root for a local PDF showing all 30 supported types. The gallery also shows both ways to collect a number.
+For a decision table by research goal, Python class and response layout, run `ep skills show edsl-human-survey-paper --reference references/questions.md`. The guide includes a complete bracket example and distinguishes supported marks from gestures that still need interpretation.
+
+Run `python examples/paper_question_gallery.py` from the repository root for a local PDF showing all 32 supported types and additional layouts.
 
 For a print-and-scan exercise, run `python examples/paper_library_test.py paper-library-test` and print `library-test.pdf`. The script saves the blank survey package and matching layout in the same directory. The form is for offline testing and has no registered upload link.
 
@@ -79,6 +81,7 @@ For a print-and-scan exercise, run `python examples/paper_library_test.py paper-
 | `multiple_choice`, `yes_no`, `likert_five`, `linear_scale`, `dropdown` | Mark one answer. A dropdown expands into a list of up to 20 options. |
 | `checkbox`, `top_k` | Mark several answers. Top K requires exactly K distinct choices. |
 | `matrix`, `checkbox_matrix`, `matrix_with_text` | Mark one or several choices per fixed row. Only the designated text rows have comment lines. |
+| `drawing`, `side_by_side` | Draw in the frame or complete the mixed table. See the layout options below. |
 | `rank` | Mark each rank once, starting at 1. Leave unranked options blank. Per-choice extra fields need the browser. |
 | `multiple_choice_with_other`, `checkbox_with_other` | Mark the custom choice and write its value. Separate several custom answers with commas. |
 | `free_text`, `markdown`, `list` | Write text, literal Markdown or one item per numbered line. An unbounded list has five lines or its minimum count if higher. |
@@ -90,6 +93,40 @@ For a print-and-scan exercise, run `python examples/paper_library_test.py paper-
 | `survey_message` | Read the message and continue. A reached message records `continued` without a mark. |
 
 A grid supports up to 12 columns, a list up to 20 lines and a distribution up to 20 outcomes. Each question must also fit the chosen page. Use Letter or A4 for long prompts or wide grids. Resolve dynamic content before printing. Inspect the proof and check which questions move online. A paper layout does not add a web widget for types that lack one.
+
+### Choose writing space and scales
+
+For a math question named `work`, keep the answer as free text and print square grid paper. The number of writing lines sets the height of the space. Use `lines` to switch back to ruled paper.
+
+```bash
+ep humanize schema create --survey survey.ep --paper --paper-layout work=grid --writing-lines work=6 -o settings.json
+ep surveys export-pdf survey.ep --schema settings.json -o proof.pdf
+```
+
+The Python and HTTP interfaces use the same Humanize schema. Include only names from your survey.
+
+```json
+{
+  "questions": {
+    "work": {"paper": {"layout": "grid", "writing_lines": 6}},
+    "contact": {"paper": {"layout": "phone"}},
+    "score": {"format": {"type": "slider", "min": 0, "max": 100, "step": 5}},
+    "interval": {"paper": {"type": "slider", "min": 0, "max": 10, "step": 1}},
+    "priorities": {"paper": {"layout": "boxes"}},
+    "forecast": {"paper": {"layout": "histogram"}}
+  }
+}
+```
+
+- Free text supports `grid`, `lines`, `boxes` for one character per box, and `phone` for an international number with a leading plus. Phone numbers remain text. Reviewers transcribe math and handwriting from the scan.
+- Email, URL, date and budget default to boxes. Choose `lines` for long amounts or addresses. Email and URL use two rows by default. Increase `writing_lines` for more characters. Review punctuation and replace any `[unclear]` markers in requested AI drafts.
+- Numerical sliders print a line by default. Draw one X with its center at the answer. Coopr uses the nearest allowed step, starting at the minimum. The last tick is the largest selectable value. Multiple marks and crossings near a rounding boundary go to review. For very fine steps, choose `--paper-layout score=lines` to write the exact value. Use `--paper-layout score=bubbles` for up to 120 selectable circles when space permits. A digit grid takes precedence.
+- To collect a range with one mark, use `--paper-layout window=bracket` on a bounded `QuestionNumericalRange`. Draw a bracket above the scale with each leg touching an endpoint. A single X means equal endpoints. The two review fields are minimum and maximum. The answer remains `{"min": 9.5, "max": 12.5}`. For half-hour steps on a 24-hour clock, set `questions.window.paper` to `{"layout":"bracket","min":8,"max":20,"step":0.5}`. Both bounds must be provided by the question or paper settings. Use a single-day window in increasing order.
+- A numerical range with a slider under `paper` prints separate minimum and maximum lines. Add `"layout": "bubbles"` within that object for two bubble scales. Linear scales and five-point Likert questions retain bubbles by default. Choose `--paper-layout rating=x` to use the nearest labeled rating instead.
+- Rank uses bubbles by default. With `boxes`, write the rank beside each selected item. Each rank must appear once.
+- Distribution uses written percentages by default. The optional histogram uses one bubble per column in 10 percentage point steps. Include zeros. The total must be 100%. The filler and Results use fractions totaling 1.
+- A side-by-side table mixes choice groups with text and number cells. Wide tables may need a larger page or online collection.
+- Use a drawing question for coordinates. Each named curve gets its own plot. Locked reference lines require online collection. Coopr estimates simple paths locally and sends drawings for review. Compare the trace with the scan and redraw ambiguous paths, especially crossings and loops. Stroke order is an estimate.
 
 ### Proofreading a passage
 

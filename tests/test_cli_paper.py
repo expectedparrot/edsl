@@ -56,6 +56,8 @@ def test_schema_and_pdf(tmp_path):
         "next_visit=online",
         "--writing-lines",
         "why=6",
+        "--paper-layout",
+        "why=grid",
         "-o",
         conf
     )
@@ -65,6 +67,9 @@ def test_schema_and_pdf(tmp_path):
     assert invalid.exit_code == 2 and "500" in invalid.output
     assert settings["questions"]["why"]["paper"]["writing_lines"] == 6
     run(*cmd, "--paper-mode", "missing=online", fail=True)
+    assert settings["questions"]["why"]["paper"]["layout"] == "grid"
+    run(*cmd, "--paper-layout", "why=histogram", fail=True)
+    run(*cmd, "--paper-layout", "why", fail=True)
     run(*cmd, "--writing-lines", "why=0", fail=True)
     run(*cmd, "--writing-lines", "stay=5", fail=True)
     path = tmp_path / "proof.pdf"
@@ -362,3 +367,17 @@ def test_collection_modes_and_overrides(tmp_path, monkeypatch):
         ]
         == "proctor"
     )
+
+
+def test_bracket_layout(tmp_path):
+    from edsl import QuestionNumericalRange
+    q=QuestionNumericalRange(question_name="window",question_text="Which hours?",min_value=8,max_value=20)
+    src=tmp_path/"hours.json"
+    src.write_text(json.dumps(Survey([q]).to_dict()))
+    conf=tmp_path/"settings.json"
+    run("humanize","schema","create","--survey",src,"--paper","--paper-layout","window=bracket","-o",conf)
+    proof=tmp_path/"bracket.pdf"
+    run("surveys","export-pdf",src,"--schema",conf,"--fillable","-o",proof)
+    reader=pypdf.PdfReader(str(proof))
+    assert set(reader.get_fields())=={"window.1","window.2"}
+    assert "Draw a bracket" in reader.pages[0].extract_text()

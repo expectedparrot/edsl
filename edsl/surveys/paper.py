@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .base import EndOfSurvey
 from .paper_draw import draw_fields, option_captions, print_text
-from .paper_fields import EXTENDED, supports
+from .paper_fields import EXTENDED, supports, print_settings
 
 CHOICES = {"multiple_choice", "yes_no", "linear_scale", "likert_five", "checkbox"}
 # OpenCV DICT_4X4_50, IDs 0..3. Draw as vectors without a vision dependency.
@@ -44,7 +44,7 @@ def paper_split(survey, schema):
         name = q.question_name
         mode = modes.get(name, "auto")
         printable = (
-            supports(q)
+            supports(q, print_settings(q, schema or {}))
             or q.question_type == "free_text"
             or (
                 q.question_type in CHOICES
@@ -386,7 +386,7 @@ def _render(
         label(
             57,
             y,
-            "Fill the circles completely with a dark pen. Follow any skip instructions.",
+            "Use a dark pen. Fill any circles completely. Follow the instructions for each question.",
             10,
         )
         draw_markers(pdf, CENTERS, 792, 24)
@@ -449,12 +449,19 @@ def _render(
             name, kind = q.question_name, q.question_type
             if name in online:
                 break
-            extended = kind in EXTENDED and supports(q)
-            setting = ((schema.get("questions") or {}).get(name) or {}).get(
-                "paper"
-            ) or {}
+            setting = print_settings(q, schema)
+            extended = (
+                setting.get("layout") == "x"
+                or (kind in EXTENDED and supports(q, setting))
+                or (
+                    kind == "free_text"
+                    and setting.get("layout") in {"grid", "boxes", "phone"}
+                )
+            )
             options = getattr(q, "question_options", None)
-            choices = kind in CHOICES and isinstance(options, (list, tuple))
+            choices = (
+                not extended and kind in CHOICES and isinstance(options, (list, tuple))
+            )
             if choices and kind != "linear_scale":
                 options = [str(option) for option in options]
             if choices and (not options or any(not str(o).strip() for o in options)):

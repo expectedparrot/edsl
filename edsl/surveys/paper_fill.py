@@ -7,7 +7,7 @@ from copy import copy
 from pathlib import Path
 
 from .paper_draw import print_text
-from .paper_fields import split_answer
+from .paper_fields import axis_index, split_answer
 
 
 def _mark(canvas, field, answer, height):
@@ -16,15 +16,93 @@ def _mark(canvas, field, answer, height):
     if answer is None:
         return
     if "parts" in field:
-        for part, value in zip(field["parts"], split_answer(field, answer)):
+        values = split_answer(field, answer)
+        if field["parts"] and field["parts"][0].get("bracket"):
+            part = field["parts"][0]
+            axis = part["axis"]
+            lo, hi = (axis_index(axis, value) for value in values)
+            if lo > hi:
+                raise ValueError("The lower endpoint cannot exceed the upper endpoint.")
+            if lo == hi:
+                _mark(canvas, part, values[0], height)
+                return
+            left, y, right = part["scale_line"]
+            pitch = (right - left) / axis["intervals"]
+            a, b = left + lo * pitch, left + hi * pitch
+            canvas.setStrokeColor("#123968")
+            canvas.setLineWidth(1.45)
+            canvas.setLineCap(1)
+            canvas.setLineJoin(1)
+            base = height - y
+            path = canvas.beginPath()
+            path.moveTo(a, base)
+            path.lineTo(a, base + 15)
+            path.lineTo(b, base + 15)
+            path.lineTo(b, base)
+            canvas.drawPath(path)
+            return
+        for part, value in zip(field["parts"], values):
             _mark(canvas, part, value, height)
         return
     name = field["name"]
     canvas.setFillColor("#123968")
+    if field.get("scale_line"):
+        left, y, right = field["scale_line"]
+        axis = field.get("axis")
+        canvas.setStrokeColor("#123968")
+        canvas.setLineWidth(1.45)
+        canvas.setLineCap(1)
+        for value in answer if isinstance(answer, list) else [answer]:
+            if axis:
+                fraction = axis_index(axis, value) / axis["intervals"]
+            else:
+                if (
+                    type(value) not in (int, str, float)
+                    or value not in field["options"]
+                ):
+                    raise ValueError(f"Unknown rating for {name}.")
+                fraction = field["options"].index(value) / (len(field["options"]) - 1)
+            x = left + (right - left) * fraction
+            for slope in (-1, 1):
+                canvas.line(
+                    x - 5.5, height - y - 6 * slope, x + 5.5, height - y + 6 * slope
+                )
+        return
     if field.get("box"):
         if not isinstance(answer, str):
             raise ValueError(f"{name} expects text.")
         left, top, right, bottom = field["box"]
+        if field.get("cells"):
+            if field.get("format") == "date":
+                answer = answer.replace("-", "")
+            if len(answer) > len(field["cells"]) or "\n" in answer:
+                raise ValueError(f"Text exceeds the character boxes for {name}.")
+            canvas.setFont("Courier-Bold", 12)
+            for ch, (x, y) in zip(print_text(answer, name), field["cells"]):
+                canvas.drawCentredString(x, height - y - 4, ch)
+            return
+        if field.get("plot"):
+            plot = field["plot"]
+            xmin, xmax = plot["x"]
+            ymin, ymax = plot["y"]
+            canvas.setStrokeColor("#123968")
+            canvas.setLineWidth(1.7)
+            canvas.setLineCap(1)
+            for stroke in json.loads(answer)["strokes"]:
+                previous = None
+                for x, y in stroke["points"]:
+                    if not (xmin <= x <= xmax and ymin <= y <= ymax):
+                        raise ValueError(f"Point outside the plot for {name}.")
+                    point = (
+                        left + (x - xmin) / (xmax - xmin) * (right - left),
+                        height - bottom + (y - ymin) / (ymax - ymin) * (bottom - top),
+                    )
+                    if previous is None:
+                        canvas.circle(*point, 1, stroke=0, fill=1)
+                    else:
+                        canvas.line(*previous, *point)
+                    previous = point
+            return
         step = field.get("line_height", 21)
         font_size = 10 if height == 432 else 13
         lines = simpleSplit(
@@ -46,7 +124,11 @@ def _mark(canvas, field, answer, height):
         matches = [
             i
             for i, option in enumerate(field["options"])
-            if type(choice) is type(option) and choice == option
+            if (
+                type(choice) is type(option)
+                or (field.get("slider") and type(choice) in (float, int))
+            )
+            and choice == option
         ]
         if len(matches) != 1:
             raise ValueError(

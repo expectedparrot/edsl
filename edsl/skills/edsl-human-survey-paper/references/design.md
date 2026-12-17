@@ -17,10 +17,46 @@ This produces a one-card proof and two Letter sheets of two cards each. Both PDF
 
 ## Choose the layout
 
+Start with the [question decision table](questions.md) when choosing a response format. For example, a math explanation on graph paper uses `free_text`. A curve that must be analyzed as coordinates uses `drawing`.
+
 - Use `letter` or `a4` for a full questionnaire or exam. Use `4x6`, `5x7`, `half-letter` or `a5` for one-sided cards. Short consecutive scales with matching options and labels can share a header. If content overflows, try a sheet before editing the researcher's questions.
 - Put print settings under `survey.paper`. CLI flag names map to snake case, such as `--page-size` to `page_size`. Use `--paper` for `enabled`. Use `--writing-lines comments=3` for `questions.comments.paper.writing_lines` (1–20). Cards default to two lines.
 - Card controls include `--card-label`, `--card-note`, `--card-accent '#8E3346'`, `--card-font serif|sans` and `--card-instructions` (paper-only submissions, up to 100 characters). `--card-logo mark.png` embeds `card_logo_png` as base64. The PNG limit is 96 KiB, 1,600 pixels per side and 1.2 megapixels. Check legibility and contrast. Only promise anonymity when the questions and collection process support it.
 - Inspect printed instructions on each skip path. Simple jumps and stop rules have best-effort directions. Read warnings about complex rules and resolve ambiguous instructions before fielding.
+
+### Choose writing space and scales
+
+For a math question named `work`, keep the answer as free text and print square grid paper. The number of writing lines sets the height of the space. Use `lines` to switch back to ruled paper.
+
+```bash
+ep humanize schema create --survey survey.ep --paper --paper-layout work=grid --writing-lines work=6 -o settings.json
+ep surveys export-pdf survey.ep --schema settings.json -o proof.pdf
+```
+
+The Python and HTTP interfaces use the same Humanize schema. Include only names from your survey.
+
+```json
+{
+  "questions": {
+    "work": {"paper": {"layout": "grid", "writing_lines": 6}},
+    "contact": {"paper": {"layout": "phone"}},
+    "score": {"format": {"type": "slider", "min": 0, "max": 100, "step": 5}},
+    "interval": {"paper": {"type": "slider", "min": 0, "max": 10, "step": 1}},
+    "priorities": {"paper": {"layout": "boxes"}},
+    "forecast": {"paper": {"layout": "histogram"}}
+  }
+}
+```
+
+- Free text supports `grid`, `lines`, `boxes` for one character per box, and `phone` for an international number with a leading plus. Phone numbers remain text. Reviewers transcribe math and handwriting from the scan.
+- Email, URL, date and budget default to boxes. Choose `lines` for long amounts or addresses. Email and URL use two rows by default. Increase `writing_lines` for more characters. Review punctuation and replace any `[unclear]` markers in requested AI drafts.
+- Numerical sliders print a line by default. Draw one X with its center at the answer. Coopr uses the nearest allowed step, starting at the minimum. The last tick is the largest selectable value. Multiple marks and crossings near a rounding boundary go to review. For very fine steps, choose `--paper-layout score=lines` to write the exact value. Use `--paper-layout score=bubbles` for up to 120 selectable circles when space permits. A digit grid takes precedence.
+- To collect a range with one mark, use `--paper-layout window=bracket` on a bounded `QuestionNumericalRange`. Draw a bracket above the scale with each leg touching an endpoint. A single X means equal endpoints. The two review fields are minimum and maximum. The answer remains `{"min": 9.5, "max": 12.5}`. For half-hour steps on a 24-hour clock, set `questions.window.paper` to `{"layout":"bracket","min":8,"max":20,"step":0.5}`. Both bounds must be provided by the question or paper settings. Use a single-day window in increasing order.
+- A numerical range with a slider under `paper` prints separate minimum and maximum lines. Add `"layout": "bubbles"` within that object for two bubble scales. Linear scales and five-point Likert questions retain bubbles by default. Choose `--paper-layout rating=x` to use the nearest labeled rating instead.
+- Rank uses bubbles by default. With `boxes`, write the rank beside each selected item. Each rank must appear once.
+- Distribution uses written percentages by default. The optional histogram uses one bubble per column in 10 percentage point steps. Include zeros. The total must be 100%. The filler and Results use fractions totaling 1.
+- A side-by-side table mixes choice groups with text and number cells. Wide tables may need a larger page or online collection.
+- Use a drawing question for coordinates. Each named curve gets its own plot. Locked reference lines require online collection. Coopr estimates simple paths locally and sends drawings for review. Compare the trace with the scan and redraw ambiguous paths, especially crossings and loops. Stroke order is an estimate.
 
 ## Collection mode
 
@@ -38,9 +74,9 @@ The legacy `phone_upload` boolean still works. True maps to `self_upload` and fa
 
 ## Continue online
 
-The paper portion is a contiguous prefix. Use fixed prompts, options and rows. Paper supports single and multiple choice, rating scales, short dropdowns, top K, ranks, matrices (including checkbox and text rows), Other choices, messages, text, Markdown, edits, numbers and ranges, dates and times, email, URLs, lists, budgets, distributions, demand and flat dict, extract or Pydantic records. Use a matching Coopr scanner for extended fields. Keep dropdowns at 20 options or fewer, grids at 12 columns or fewer, and lists and distributions at 20 entries or fewer. Check that each question fits a page.
+The paper portion is a contiguous prefix. Use fixed prompts, options and rows. See the [supported types and layouts](questions.md) for choices, tables, drawings, writing and structured answers. Use a matching Coopr scanner for extended fields. Keep dropdowns at 20 options or fewer, grids at 12 columns or fewer, and lists and distributions at 20 entries or fewer. Check that each question fits a page.
 
-For a numerical question, set `questions.NAME.paper.digits` to 1–12 for an unsigned integer bubble grid. Include leading zeros. Otherwise write the number. For an edit, use proofreading marks directly on the printed original. A reviewer enters the complete final revision. Use `--writing-lines NAME=5` for more space below the passage. Enter printed probabilities as percentages, but supply fractions totaling 1 to the PDF filler. Use each printed field name from the review receipt when resolving a scan.
+For a numerical question, set `questions.NAME.paper.digits` to 1–12 for an unsigned integer bubble grid. Include leading zeros. Otherwise use the configured slider or write the number. For an edit, use proofreading marks directly on the printed original. A reviewer enters the complete final revision. Use `--writing-lines NAME=5` for more space below the passage. Enter printed probabilities as percentages, but supply fractions totaling 1 to the PDF filler. Use each printed field name from the review receipt when resolving a scan.
 
 The first unsupported question or explicit `online` starts the browser section, including all later questions. `paper` requires print support at that position and `auto` restores the default. If the first question requires the browser, use a web survey. A local write-in fallback cannot enable scan collection for that instrument.
 

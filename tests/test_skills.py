@@ -59,6 +59,7 @@ def test_paper_skill_install_matches_linked_guides(tmp_path):
     files = {f["path"]: f["content"] for f in json.loads(shown.stdout)["data"]["files"]}
     assert {
         "SKILL.md",
+        "references/questions.md",
         "references/design.md",
         "references/collection.md",
         "references/python.md",
@@ -67,6 +68,30 @@ def test_paper_skill_install_matches_linked_guides(tmp_path):
     assert installed.exit_code == 0, installed.output
     for path, content in files.items():
         assert (tmp_path / name / path).read_text(encoding="utf-8") == content
+
+
+def test_paper_question_guide_matches_renderer():
+    from edsl.questions.register_questions_meta import RegisterQuestionsMeta
+    from edsl.surveys.paper import CHOICES
+    from edsl.surveys.paper_fields import EXTENDED
+
+    reference = "references/questions.md"
+    result = CliRunner().invoke(
+        skills_command, ["show", "edsl-human-survey-paper", "--reference", reference]
+    )
+    assert result.exit_code == 0, result.output
+    guide, = json.loads(result.stdout)["data"]["files"]
+    assert guide["path"] == reference
+    rows = [
+        line.split("|")
+        for line in guide["content"].splitlines()
+        if line.startswith("| ") and "| `" in line
+    ]
+    documented = {row[2].strip(" `"): row[3].strip(" `") for row in rows}
+    registry = RegisterQuestionsMeta.question_types_to_classes()
+    expected = CHOICES | EXTENDED | {"free_text"}
+    assert documented == {kind: registry[kind].__name__ for kind in expected}
+    assert len(rows) == len(expected)
 
 
 def test_html_heading_and_link_fragments_share_a_slug():

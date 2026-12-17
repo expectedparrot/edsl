@@ -1,5 +1,7 @@
 ## Humanize schema — styling and question configuration
 
+For printed responses, use `ep skills show edsl-human-survey-paper --reference references/questions.md` to choose a question type and its paper layout. Use [the paper quick start](paper-surveys.md) for registration and review.
+
 ## Contents
 
 - [Making questions optional](#making-questions-optional)

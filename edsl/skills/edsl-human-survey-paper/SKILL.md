@@ -1,6 +1,6 @@
 ---
 name: edsl-human-survey-paper
-description: Create printable EDSL paper surveys, feedback cards, comment cards, fillable PDF exams and bubble sheets. Print packets, collect QR photo uploads or bulk scans, review handwriting and continue online in Humanize using the ep CLI or Python API.
+description: Create printable EDSL paper surveys, feedback cards, comment cards, fillable PDF exams and bubble sheets. Choose paper question types, range brackets, X scales, graph paper and character boxes. Print packets, collect QR photo uploads or bulk scans, review handwriting and continue online in Humanize using the ep CLI or Python API.
 tags: [edsl, humanize, paper, pdf, scans]
 ---
 
@@ -10,6 +10,7 @@ Choose the operation the user needs. A request to see a card or try a layout onl
 
 | Goal | Starting point |
 | --- | --- |
+| Choose a question type and a scannable way to answer | [Decision table and meeting window example](references/questions.md) |
 | Design a feedback card, print a questionnaire or test a BubbleSheet exam | [Layout, Humanize schema and test copies](references/design.md) |
 | Register a QR code, print copies, collect a stack, review or get Results | [Registration, uploads and review](references/collection.md) |
 | Finish on a phone or add an AI interviewer | [Paper-to-online continuation](references/design.md#continue-online) |

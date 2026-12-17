@@ -425,8 +425,33 @@ class PaperNumberSettings(HumanizeSchemaBase):
     digits: int = Field(ge=1, le=12, strict=True)
 
 
+class PaperScaleSettings(HumanizeSchemaBase):
+    layout: Literal["x", "bubbles"]
+
+
+class PaperNumberLayoutSettings(HumanizeSchemaBase):
+    layout: Literal["lines", "x", "bubbles"]
+
+
 class PaperWritingSettings(HumanizeSchemaBase):
     writing_lines: int = Field(default=3, ge=1, le=20, strict=True)
+
+
+class PaperFreeTextSettings(PaperWritingSettings):
+    layout: Literal["lines", "grid", "boxes", "phone"] = "lines"
+
+
+class PaperCharacterSettings(HumanizeSchemaBase):
+    layout: Literal["boxes", "lines"] = "boxes"
+    writing_lines: int = Field(default=2, ge=1, le=20, strict=True)
+
+
+class PaperRankSettings(HumanizeSchemaBase):
+    layout: Literal["bubbles", "boxes"] = "bubbles"
+
+
+class PaperDistributionSettings(HumanizeSchemaBase):
+    layout: Literal["lines", "histogram"] = "lines"
 
 
 class SurveyHumanizeSchema(HumanizeSchemaBase):
@@ -561,7 +586,7 @@ class QuestionJavaScript(HumanizeSchemaBase):
 class FreeTextHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the free text question type."""
 
-    paper: Optional[PaperWritingSettings] = None
+    paper: Optional[PaperFreeTextSettings] = None
 
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
@@ -601,6 +626,8 @@ class DictHumanizeSchema(QuestionHumanizeSchemaBase):
 class DateHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the date question type."""
 
+    paper: Optional[PaperCharacterSettings] = None
+
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
@@ -632,6 +659,8 @@ class EditHumanizeSchema(QuestionHumanizeSchemaBase):
 class EmailHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the email question type."""
 
+    paper: Optional[PaperCharacterSettings] = None
+
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
@@ -641,6 +670,8 @@ class EmailHumanizeSchema(QuestionHumanizeSchemaBase):
 
 class BudgetHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the budget question type."""
+
+    paper: Optional[PaperCharacterSettings] = None
 
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
@@ -721,8 +752,24 @@ class DistributionSummary(HumanizeSchemaBase):
         return self
 
 
+class DrawingHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Drawing geometry and limits belong to the question itself.
+
+    No ``time_limit``: on expiry the page submits what's there, and a half-finished
+    drawing (a required line missing) is refused, so the respondent would have to
+    finish it after time is up.
+    """
+
+    optional: bool = False
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
 class DistributionHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the distribution question type."""
+
+    paper: Optional[PaperDistributionSettings] = None
 
     initial_distribution: InitialDistribution = Field(
         default_factory=UniformInitialDistribution
@@ -1158,6 +1205,7 @@ class InterviewHumanizeSchema(QuestionHumanizeSchemaBase):
 class LikertHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the likert question type."""
 
+    paper: Optional[PaperScaleSettings] = None
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: MCSubclassFormatSchema = Field(default_factory=MCSubclassFormatSchema)
@@ -1169,6 +1217,7 @@ class LikertHumanizeSchema(QuestionHumanizeSchemaBase):
 class LinearScaleHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the linear scale question type."""
 
+    paper: Optional[PaperScaleSettings] = None
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: MCSubclassFormatSchema = Field(default_factory=MCSubclassFormatSchema)
@@ -1354,7 +1403,7 @@ NumericalFormatSchema = Union[
 class NumericalHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the numerical question type."""
 
-    paper: Optional[PaperNumberSettings] = None
+    paper: Optional[Union[PaperNumberSettings, PaperNumberLayoutSettings]] = None
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: NumericalFormatSchema = Field(default_factory=NumericalFormatInputSchema)
@@ -1368,8 +1417,30 @@ class NumericalHumanizeSchema(QuestionHumanizeSchemaBase):
 NumericalRangeFormatSchema = NumericalFormatInputSchema
 
 
+class PaperBracketSettings(HumanizeSchemaBase):
+    """A single bracket on an axis. Omitted bounds come from the question."""
+
+    type: Literal["slider"] = "slider"
+    layout: Literal["bracket"]
+    min: Optional[float] = Field(default=None, allow_inf_nan=False)
+    max: Optional[float] = Field(default=None, allow_inf_nan=False)
+    step: float = Field(default=1, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def check_bounds(self):
+        if self.min is not None and self.max is not None and self.max-self.min<self.step:
+            raise ValueError("The bracket scale needs at least one step between its bounds.")
+        return self
+
+
+class PaperRangeSettings(NumericalFormatSliderSchema):
+    layout: Literal["x", "bubbles"] = "x"
+
+
 class NumericalRangeHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the numerical range question type."""
+
+    paper: Optional[Union[PaperRangeSettings, PaperBracketSettings]] = None
 
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
@@ -1395,7 +1466,21 @@ class RandomHumanizeSchema(QuestionHumanizeSchemaBase):
 class RankHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the rank question type."""
 
+    paper: Optional[PaperRankSettings] = None
+
     optional: bool = False
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class SideBySideHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the side by side question type.
+
+    No ``optional``: each column says whether it is required.
+    """
+
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
@@ -1414,6 +1499,8 @@ class TopKHumanizeSchema(QuestionHumanizeSchemaBase):
 
 class URLHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the URL question type."""
+
+    paper: Optional[PaperCharacterSettings] = None
 
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
@@ -1451,6 +1538,7 @@ HumanizeQuestionSchema = Union[
     FreeTextHumanizeSchema,
     BudgetHumanizeSchema,
     DistributionHumanizeSchema,
+    DrawingHumanizeSchema,
     DropdownHumanizeSchema,
     CheckboxHumanizeSchema,
     CheckboxMatrixHumanizeSchema,
@@ -1476,6 +1564,7 @@ HumanizeQuestionSchema = Union[
     NumericalRangeHumanizeSchema,
     RandomHumanizeSchema,
     RankHumanizeSchema,
+    SideBySideHumanizeSchema,
     TopKHumanizeSchema,
     URLHumanizeSchema,
     YesNoHumanizeSchema,
@@ -1497,6 +1586,7 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "free_text": FreeTextHumanizeSchema,
     "budget": BudgetHumanizeSchema,
     "distribution": DistributionHumanizeSchema,
+    "drawing": DrawingHumanizeSchema,
     "dropdown": DropdownHumanizeSchema,
     "checkbox": CheckboxHumanizeSchema,
     "checkbox_matrix": CheckboxMatrixHumanizeSchema,
@@ -1522,6 +1612,7 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "numerical_range": NumericalRangeHumanizeSchema,
     "random": RandomHumanizeSchema,
     "rank": RankHumanizeSchema,
+    "side_by_side": SideBySideHumanizeSchema,
     "top_k": TopKHumanizeSchema,
     "url": URLHumanizeSchema,
     "yes_no": YesNoHumanizeSchema,
@@ -1867,6 +1958,13 @@ def validate_humanize_schema(
         raise HumanizeSchemaValidationError(str(e)) from e
 
     questions: Dict[str, QuestionType] = survey.question_names_to_questions()
+    if warnings is not None and any(
+        getattr(q, "question_type", None) == "drawing" for q in questions.values()
+    ):
+        warnings.append(
+            "Drawing questions require a Humanize deployment with the drawing "
+            "widget. Preview before fielding."
+        )
     if validated_schema.survey and validated_schema.survey.paper:
         from ..surveys.paper import paper_split
 

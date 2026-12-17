@@ -169,6 +169,35 @@ def study():
         "markdown",
         "Draft a short event listing. Start a heading with # and use a dash for each bullet.",
     )
+    add(
+        "side_by_side",
+        "Describe your visits.",
+        question_items=["Reading room", "Courtyard"],
+        question_columns=[
+            {
+                "kind": "radio",
+                "key": "days",
+                "label": "Visits",
+                "options": ["Weekly", "Monthly"],
+                "required": True,
+            },
+            {
+                "kind": "number",
+                "key": "time",
+                "label": "Duration",
+                "fields": [{"key": "mins", "label": "Minutes"}],
+            },
+        ],
+    )
+    add(
+        "drawing",
+        "Sketch how attendance changes over the day.",
+        background="cartesian",
+        x_range=[8, 18],
+        y_range=[0, 100],
+        x_label="Hour",
+        y_label="People",
+    )
     assert {q.question_type for q in questions} == EXTENDED
     return Survey(questions)
 

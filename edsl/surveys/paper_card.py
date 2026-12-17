@@ -14,7 +14,7 @@ from .paper import (
     save_layout,
 )
 from .paper_draw import draw_fields, option_captions, print_text
-from .paper_fields import EXTENDED, supports
+from .paper_fields import EXTENDED, supports, print_settings
 
 INK = "#1C3146"
 ACCENT = "#006D70"
@@ -209,7 +209,15 @@ def render_card(
             name, kind = q.question_name, q.question_type
             if name in online:
                 break
-            extended = kind in EXTENDED and supports(q)
+            setting = print_settings(q, schema)
+            extended = (
+                setting.get("layout") == "x"
+                or (kind in EXTENDED and supports(q, setting))
+                or (
+                    kind == "free_text"
+                    and setting.get("layout") in {"grid", "boxes", "phone"}
+                )
+            )
             options = getattr(q, "question_options", None)
             if kind not in CHOICES or not isinstance(options, (tuple, list)):
                 if kind != "free_text" and not extended:
@@ -239,7 +247,8 @@ def render_card(
                 prompt = f"{i+1}. {prompt}"
             # Share a numbered header only when the scale and its anchors match.
             grid = (
-                kind == "linear_scale"
+                not extended
+                and kind == "linear_scale"
                 and 2 <= len(options) <= 5
                 and all(len(str(v)) <= 3 for v in options)
                 and all(
@@ -288,9 +297,6 @@ def render_card(
             elif extended:
                 last_scale = None
                 y = lines(y + 14, prompt, font="Helvetica-Bold", color=INK) - 6
-                setting = ((schema.get("questions") or {}).get(name) or {}).get(
-                    "paper"
-                ) or {}
                 y, field["parts"] = draw_fields(
                     pdf,
                     q,

@@ -14,9 +14,32 @@ def gallery():
     multiple_choice_with_other checkbox_with_other
     numerical digits numerical_range date date_time email url list
     budget distribution demand dict extract pydantic
+    grid phone slider bracket side_by_side drawing
     """
     registry = RegisterQuestionsMeta.question_types_to_classes()
     custom = {
+        "bracket": registry["numerical_range"](
+            question_name="window",
+            question_text="When can you attend? Use the 24-hour clock.",
+            min_value=8,
+            max_value=20,
+        ),
+        "grid": registry["free_text"](
+            question_name="work", question_text="Solve 2x + 3 = 11. Show your work."
+        ),
+        "phone": registry["free_text"](
+            question_name="phone", question_text="Write a fictional phone number."
+        ),
+        "slider": QuestionNumerical(
+            question_name="score", question_text="How confident are you?"
+        ),
+        "drawing": registry["drawing"](
+            "curve",
+            "Sketch y = x².",
+            background="cartesian",
+            x_range=[-2, 2],
+            y_range=[0, 4],
+        ),
         "survey_message": registry["survey_message"](
             question_name="intro",
             question_text="Each example is independent. Use fictional information when trying these questions.",
@@ -69,7 +92,19 @@ def gallery():
         label = "numerical (digit grid)" if kind == "digits" else kind
         q.question_text = f"{label}    /    {q.question_text}"
         questions.append(q)
-    return Survey(questions), {"questions": {"sample_digits": {"paper": {"digits": 3}}}}
+    slider = {"type": "slider", "min": 0, "max": 100, "step": 5}
+    return Survey(questions), {
+        "questions": {
+            "sample_digits": {"paper": {"digits": 3}},
+            "sample_grid": {"paper": {"layout": "grid", "writing_lines": 6}},
+            "sample_phone": {"paper": {"layout": "phone"}},
+            "sample_slider": {"format": slider},
+            "sample_numerical_range": {"paper": slider},
+            "sample_bracket": {"paper": {"layout": "bracket", "step": 0.5}},
+            "sample_rank": {"paper": {"layout": "boxes"}},
+            "sample_distribution": {"paper": {"layout": "histogram"}},
+        }
+    }
 
 
 if __name__ == "__main__":

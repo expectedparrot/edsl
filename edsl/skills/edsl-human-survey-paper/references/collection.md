@@ -61,6 +61,10 @@ Prefer **Responses → Review now** for a human decision. For programmatic revie
 ep humanize paper review SURVEY_UUID --form FORM_UUID --batch BATCH_UUID --index INDEX --sheet 1 -o review.jpg
 ```
 
+For a range bracket, check both endpoints on the same line. For a drawing, check the path and stroke order in the editor. Check every character in an email, URL or phone number and replace each `[unclear]` marker before accepting a draft.
+
+Use the physical field names from the batch when correcting scans. For example, a bracket may have review fields `window.1` and `window.2`. The [PDF filler](questions.md#worked-example-for-a-meeting-window) and Results use the logical question `window` with `min` and `max`.
+
 Compare each flagged field to the image. Leave unresolved ambiguity for the organizer. For an authorized correction, put the complete answer object for all printed names in `corrected.json`, for example `{"rating":4,"comments":"More examples"}`. Preserve types and use null for skipped questions.
 
 ```bash

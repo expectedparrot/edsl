@@ -53,9 +53,11 @@ def draw_fields(
     """Return the final y coordinate and the physical fields. Measurement draws nothing."""
     from reportlab.lib.utils import simpleSplit
 
-    hint, parts = plan(q, settings)
     k = q.question_type
     card = height == 432
+    if card and k == "free_text":
+        settings = {"writing_lines": 2, **settings}
+    hint, parts = plan(q, settings)
     size = 9 if card else 10.5
     leading = 12 if card else 14
     width = right - left
@@ -108,12 +110,49 @@ def draw_fields(
                 )
 
     if hint:
-        for line in wrap(hint, width, bold):
-            text(left, y + size, line, bold, color=accent)
+        offset = 0
+        if parts and parts[0].get("bracket"):
+            offset = 38
+            if not measure:
+                base = height - y - size
+                pdf.setStrokeColor("#91AAA8")
+                pdf.setLineWidth(0.65)
+                pdf.line(left, base, left + 29, base)
+                pdf.setStrokeColor(accent)
+                pdf.setLineWidth(1.2)
+                pdf.lines(
+                    [
+                        (left + 6, base, left + 6, base + 7),
+                        (left + 6, base + 7, left + 23, base + 7),
+                        (left + 23, base + 7, left + 23, base),
+                    ]
+                )
+        for line in wrap(hint, width - offset, bold):
+            text(left + offset, y + size, line, bold, color=accent)
             y += leading
         y += 4
     if not parts:
         return y, parts
+    from .paper_widgets import draw_widget
+
+    end = draw_widget(
+        pdf,
+        q,
+        parts,
+        y,
+        left,
+        right,
+        height,
+        scale,
+        fillable,
+        accent,
+        measure,
+        text,
+        wrap,
+        mark,
+    )
+    if end is not None:
+        return end, parts
     grid = k in GRIDS or (k == "numerical" and parts[0]["options"])
     labels = getattr(q, "option_labels", None) or {}
     if grid:
