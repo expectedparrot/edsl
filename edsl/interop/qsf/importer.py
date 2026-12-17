@@ -1585,6 +1585,7 @@ class _Compiler:
         self.prior_choice_pages = {}
         self.branch_decisions = {}
         self.active_answer_branch = None
+        self.branch_choice_pipes = {}
         self.branch_answers = {}
         self.followup_messages = {}
         self.preceding_blocks = preceding_flow_blocks(order_root)
@@ -1694,6 +1695,14 @@ class _Compiler:
             e.get("Payload") for e in self.source.metadata["qsf_misc_elements"]
             if e.get("Element") in ("QO", "QT", "Quota", "Quotas")
         ]
+        # Even with an unresolved automatic quota, an independently reached
+        # screen-out can explicitly discard the response without counting it.
+        # Do not infer that an automatic quota itself is reachable or full.
+        self.pending_discard_quotas = (
+            not (self.quotas or self.inactive_quotas) and bool(definitions)
+            and all(isinstance(q, dict) and q.get("QuotaAction") in ("ForBranching", "EndCurrentSurvey")
+                    for q in definitions)
+        )
         self.pending_branch_quotas = (
             not (self.quotas or self.inactive_quotas) and bool(definitions)
             and all(isinstance(q, dict) and q.get("QuotaAction") == "ForBranching"
@@ -1978,7 +1987,7 @@ class _Compiler:
                             column.update(qid=f"{qid}#{column['column_id']}", loop_row=row_id)
                 if "timer" in record:
                     source = record["timer"]["source"]
-                    source.update(qid=qid, export_tag=tag)
+                    source.update(qid=qid, export_tag=tag, loop_row=row_id)
                     if self.block_placements[record["block_id"]] > 1:
                         source["placement"] = record["flow_id"]
         # Probing a compound branch may reserve an input before another
@@ -2669,6 +2678,11 @@ class _Compiler:
                     and any(exit["flow_id"] == qid for exit in self.flow_endings)):
                 # The stop and its recording policy move with the block. The
                 # unresolved destination stays in the deployment report.
+                continue
+            if (feature == "Quota" and finding.category == "pending_discard_quota"
+                    and any(e["flow_id"] == qid and e.get("discard_response") for e in self.flow_endings)):
+                # An earlier quota may prevent entry. Once reached, the stop
+                # and its no-record policy are independent of that counter.
                 continue
             if qid not in mapped:
                 return None
@@ -4895,8 +4909,11 @@ class _Compiler:
     def pending_quota_exit(self, node):
         options = node.raw.get("Options")
         return (
-            self.pending_branch_quotas and isinstance(options, dict)
-            and options.get("CountQuotas") == "No"
+            isinstance(options, dict) and options.get("CountQuotas") == "No"
+            and (self.pending_branch_quotas or (
+                self.pending_discard_quotas and options.get("IgnoreResponse") == "Yes"
+                and options.get("ResponseFlag") in ("Screened", "QuotaMet")
+            ))
             and _end_settings(self.source, node, quotas=True)
         )
 
@@ -4904,10 +4921,18 @@ class _Compiler:
         settings = _end_settings(self.source, node, quotas=bool(self.quotas or self.inactive_quotas))
         if not settings and not uncertain and (pending := self.pending_quota_exit(node)):
             settings = pending
-            self.report(
-                node.id, "EndSurvey",
-                "Survey stops here. Resolve the branch quotas before verifying this exit's exclusion.",
-            )
+            if self.pending_branch_quotas:
+                self.report(
+                    node.id, "EndSurvey",
+                    "Survey stops here. Resolve the branch quotas before verifying this exit's exclusion.",
+                )
+            else:
+                self.report(
+                    node.id, "Quota",
+                    "This exit stops and discards the response. Earlier automatic quota checks "
+                    "still need review before fielding.",
+                    category="pending_discard_quota",
+                )
         if uncertain or not settings:
             self.report(
                 node.id, "EndSurvey", "termination or ending options require review"
@@ -5233,6 +5258,7 @@ class _Compiler:
             self.choice_path = {**outer_path, name: (labels, required)}
         outer_branch, outer_answers = self.active_answer_branch, self.branch_answers
         self.active_answer_branch, self.branch_answers = node, {}
+        outer_pipes, self.branch_choice_pipes = self.branch_choice_pipes, {}
         self.branch_domains = enclosing.copy()
         local_draws = set()
         try:
@@ -5301,6 +5327,7 @@ class _Compiler:
             self.branch_domains = enclosing
             self.choice_path = outer_path
             self.active_answer_branch, self.branch_answers = outer_branch, outer_answers
+            self.branch_choice_pipes = outer_pipes
 
     def conditional_draw_arms(self, node, *, quota_reads=None):
         """Read each immediate arm's admission condition before entering its body."""
@@ -10762,6 +10789,18 @@ class _Compiler:
         )
         local_piping = local_reactions and not known_placement and row_block is None
         local_form_pages = local_piping and not any(skip_statements(e) for e in block.elements)
+        # An unresolved outer draw does not reorder direct siblings within
+        # a branch. Keep answers private to this branch, never publishing
+        # them to siblings, nested branches or the remainder of the survey.
+        branch_sequence = (
+            local_form_pages and self.active_answer_branch is not None
+            and self.active_answer_branch.type == "branch"
+            and any(node is step for step in self.active_answer_branch.children)
+            and self.block_placements[block.id] == 1
+        )
+        if branch_sequence:
+            for earlier in self.preceding_blocks.get((block.id, node.id), ()):
+                local_prior_pipes.update(self.branch_choice_pipes.get(earlier, {}))
 
         local_messages = {}
         entry_visits = {}
@@ -11939,6 +11978,15 @@ class _Compiler:
                             )
                 if local_piping:
                     local_page_pipes.update(fields)
+                    key = (qid, "ChoiceGroup/SelectedChoices", None)
+                    if (
+                        branch_sequence and placements == 1 and qid not in self.duplicate_qids
+                        and key in fields and isinstance(fields[key], str)
+                        and len(items) == 1 and items[0].question_type == "multiple_choice"
+                        and not (display or reactive or page_test or carry or subset or prior_exit)
+                        and not raw.get("DynamicChoices") and not raw.get("ChoiceDisplayLogic")
+                    ):
+                        self.branch_choice_pipes.setdefault(block.id, {})[key] = fields[key]
                 elif collect_permutation:
                     shuffled_answers.update(fields)
                     if draw.dependent_pages and qid in draw.dependent_pages.get("answer_sources", ()):

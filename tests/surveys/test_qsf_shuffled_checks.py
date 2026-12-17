@@ -179,3 +179,54 @@ def test_shuffled_check_guide_and_assignment(tmp_path):
     assert check["branch_flow_id"] == "FL_check" and check["flow_id"] == "FL_write"
     assert check["block"] and check["order"] and check["condition_question"]
     assert any(g.endswith("/shuffled-page-fields.md") for g in receipt["randomization_guides"])
+
+
+def test_group_screen_retains_discard_while_automatic_quotas_need_review():
+    data, flow, draw, condition = study()
+    quota = data["SurveyElements"][-1]["Payload"]
+    quota.update(QuotaAction="EndCurrentSurvey", LogicType="Cross")
+    group = draw["Flow"][0]
+    group["Type"] = "Group"
+    del group["BranchLogic"]
+    stop = dict(Type="EndSurvey", EndingType="Advanced", FlowID="FL_drop", Options=dict(
+        Advanced="true", CountQuotas="No", IgnoreResponse="Yes", AnonymizeResponse="Yes",
+        SurveyTermination="DefaultMessage", ResponseFlag="Screened",
+    ))
+    condition["Flow"].append(stop)
+    report = import_qsf(data, allocation_scope="shuffle")
+    assert any(d.category == "pending_discard_quota" for d in report.diagnostics)
+    assert not report.quotas and not any(d.feature == "Randomizer" for d in report.diagnostics)
+    plan, = [a for a in report.assignments if a["kind"] == "block_order"]
+    arm, = [a for a in plan["blocks"].values() if "control" in a]
+    ending, = [e for e in report.flow_endings if e["flow_id"] == "FL_drop"]
+    assert arm[-1] == ending["question"] and ending["discard_response"]
+    assert ending["question"] in report.humanize_schema["survey"]["discard_on_exit"]
+    stop["Options"]["CountQuotas"] = "Yes"
+    report = import_qsf(data, allocation_scope="shuffle")
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)
+    assert not any(e["flow_id"] == "FL_drop" for e in report.flow_endings)
+
+
+def test_unresolved_draw_retains_only_private_submitted_choice_pipes():
+    from tests.surveys.test_qsf_native_randomization import instrument
+
+    data = instrument([["pick"], ["inside"], ["sibling"], ["outside"]])
+    pick, inside, sibling, outside, blocks, flow = [e["Payload"] for e in data["SurveyElements"]]
+    pick.update(QuestionType="MC", Selector="SAVR", ChoiceOrder=["4", "7"],
+                Choices={"4": {"Display": "Rise"}, "7": {"Display": "Fall"}})
+    for message in (inside, sibling, outside):
+        message.update(QuestionType="DB", Selector="TB",
+                       QuestionText="Prediction: ${q://QIDpick/ChoiceGroup/SelectedChoices}")
+    a, b, c, d = flow["Flow"]
+    first = branch("QIDmissing", "1", [a, write("FL_between", "1"), b], "FL_arm1")
+    second = branch("QIDmissing", "1", [c], "FL_arm2")
+    flow["Flow"] = [randomizer([first, second], EvenPresentation=True, SubSet=1), d]
+    report = import_qsf(data, allocation_scope="local")
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)
+    saved = Survey.from_dict(report.survey.to_dict())
+    for choice in ("Rise", "Fall"):
+        assert saved["inside"].render({"pick": {"answer": choice}}).question_text == "Prediction: " + choice
+    assert saved["inside"].render({}).question_text.strip() == "Prediction:"
+    assert all("${q://" in saved[name].question_text for name in ("sibling", "outside"))
+    first["Flow"].reverse()
+    assert "${q://" in import_qsf(data, allocation_scope="local").survey["inside"].question_text

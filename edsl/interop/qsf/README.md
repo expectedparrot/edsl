@@ -321,6 +321,24 @@ captions. Check browser playback after a click and with autoplay blocked.
 When autoplay fails the player offers controls. A page timer continues to
 measure time on the page even if playback fails.
 
+In a static Loop & Merge block a display question can use one complete
+HTTPS URL from a row as the source of an audio or video player. Use a
+quoted `src` on a single `source` element. Empty cells and partial URLs
+require review. Match `data.loop_media_players` to `data.media_players`
+by question name and to `page_timers` in the saved report by flow ID, block and loop
+row. Test two orders and confirm that each clip, rating and timer move
+together. When two timers have the same export tag, Coopr includes the
+row before the QID, as in `timing.3_QID12_PAGE_SUBMIT`. Different visits
+to that same row retain individual measurements.
+
+A complete shuffle can keep a screening question, its result fields and
+its discard exit together even if an automatic quota still needs review.
+The stop must explicitly discard the response and exclude it from
+quota counts. Check the quota configuration before fielding. In a draft
+with an unresolved draw, a later fixed block in one branch can also show
+a choice submitted earlier in that branch. Verify the admission rule
+separately. Missing controllers still need their original definitions.
+
 Check `data.media_players` after importing a QSF. One HTML audio or video
 element can use a static source. Qualtrics sometimes returns an HTML
 redirect page for a media URL. Verify a direct destination with the same

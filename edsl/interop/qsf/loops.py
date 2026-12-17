@@ -540,6 +540,26 @@ def bind_text(value, cells, path=(), *, prior_answers=()):
     return result
 
 
+def _loop_player(text, cells):
+    """Bind one entire, quoted media source. No partial URL or attribute interpolation."""
+    from ...coop.completion_redirects import static_https_url
+    from .video import native_player
+
+    match = re.search(r"""<source\s+[^<>]*?\bsrc\s*=\s*(["'])(\$\{lm://Field/([1-9][0-9]*)/?\})\1""", text, re.I)
+    if (not match or text.count("${") != 1
+            or re.search(r"<(?!/?(?:audio|video|source|br|div|p)\b)|\son[a-z]+\s*=|\bstyle\s*=", text, re.I)):
+        raise ValueError("Loop player requires a single source field")
+    url = cells.get(match[3])
+    if not isinstance(url, str) or not _EXTERNAL.fullmatch(url):
+        raise ValueError("Invalid loop media source")
+    url = static_https_url(url)
+    bound = text.replace(match[2], escape(url, quote=True))
+    player = native_player(bound, display(bound), {})
+    if not player or player[0]["src"] != url:
+        raise ValueError("Unsupported loop media player")
+    return bound
+
+
 def bind_row(qid, raw, cells, prior_answers, referenced, *, submitted=None):
     allowed = prior_answers
     if submitted:
@@ -1055,6 +1075,7 @@ def prepare_rows(compiler, block, prior_answers, prefix, displayed=None, retry=N
             pages[element.question_id] = page
     recovered = []
     payloads = {}
+    players = set()
     for qid in qids:
         raw = compiler.raw.get(qid, {})
         if displayed and raw.get("InPageDisplayLogic"):
@@ -1115,6 +1136,18 @@ def prepare_rows(compiler, block, prior_answers, prefix, displayed=None, retry=N
             )
         ):
             raw = {k: v for k, v in raw.items() if k != "Language"}
+        # Only expand a single typed player in a static display. Retain
+        # the original editor copy for review, outside the virtual row.
+        player = isinstance(prompt, str) and re.search(r"<(?:audio|video)\b", prompt, re.I)
+        if player:
+            if (driven or retry or compiler.scripted or raw.get("QuestionText_Safe")
+                    or (raw.get("QuestionType"), raw.get("Selector")) != ("DB", "TB")
+                    or raw.get("Choices") or raw.get("Answers") or not _FIELD.search(prompt)
+                    or (draft and (not isinstance(draft, str)
+                                   or re.search(r"<(?:script|iframe|object|embed)\b|\son[a-z]+\s*=", draft, re.I)))):
+                return None
+            raw = {k: v for k, v in raw.items() if k != "QuestionText_Unsafe"}
+            players.add(qid)
         # Keep native integer draws outside the shuffled blocks. Only
         # allow the complete expression in visible descriptive text.
         inspected = raw
@@ -1145,7 +1178,8 @@ def prepare_rows(compiler, block, prior_answers, prefix, displayed=None, retry=N
                     "Language",
                 )
             )
-            or re.search(r"<(?:audio|video|iframe|script)\b", str(raw), re.I)
+            or re.search(r"<(?:audio|video|iframe|script)\b",
+                         str(dict(raw, QuestionText="") if player else raw), re.I)
             or any(
                 re.search(r"<img\b", str(v), re.I)
                 for k, v in raw.items()
@@ -1234,6 +1268,8 @@ def prepare_rows(compiler, block, prior_answers, prefix, displayed=None, retry=N
                                 return None
                             text = _FIELD.sub(lambda m: cells["1"] if m[1] == "1" else m[0], text)
                             raw = {**raw, key: text}
+                if qid in players:
+                    raw = dict(raw, QuestionText=_loop_player(raw["QuestionText"], cells))
                 payload = bind_row(
                     qid,
                     raw,
@@ -1372,6 +1408,16 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
             "source_id": displayed["source_id"], "target": displayed["target"],
             "draw": displayed["question"], "label_fields": displayed.get("label_fields", {}),
         }
+    for element in block.elements:
+        source = compiler.raw.get(element.question_id, {})
+        prompt = source.get("QuestionText")
+        if (isinstance(prompt, str) and re.search(r"<(?:audio|video)\b", prompt, re.I)
+                and source.get("QuestionText_Unsafe") not in (None, prompt)):
+            compiler.report(
+                element.question_id, "VideoEditorDraft",
+                "The loop uses the active media source. Check the different saved editor draft.",
+                category="question_content",
+            )
     if recovered:
         plan["recovered_loop_tests"] = recovered
         for repair in recovered:

@@ -247,6 +247,9 @@ def native_player(text, prompt, replacements):
         return None
     attrs = parser.attrs
     kind = parser.kind
+    # Some audio exports use this editor spelling instead of class.
+    if kind == "audio" and attrs.get("audioclass") == "qmedia" and "class" not in attrs:
+        attrs.pop("audioclass")
     if (attrs.pop("class", "qmedia") != "qmedia"
             or attrs.pop("style", "") not in ("", "font-weight: bold;")
             or set(attrs) - {"autoplay", "controls", "width", "height", "preload"}):

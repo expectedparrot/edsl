@@ -221,6 +221,7 @@ def import_qsf_command(
     flow_id. Test identical names, a blank field and a changed rating.
     Check data.text_prefills for editable text starts. Attach the indicated
     scenario columns, then test both unchanged and corrected answers.
+    Match data.loop_media_players to page_timers in the saved report by flow_id and loop_row.
     Inspect data.media_players for audio and video. Pass --media-urls with
     a JSON mapping for clips that need a verified direct URL.
     Inspect data.youtube_videos and preview live players with representative
@@ -666,6 +667,12 @@ def import_qsf_command(
             name: entry["youtube_video"] for name, entry in report.video_settings.items()
             if "youtube_video" in entry
         },
+        "loop_media_players": [
+            dict(flow_id=row["flow_id"], block_id=row["block_id"], loop_row=row["loop_row"],
+                 qid=row["qid"], question=name)
+            for row in report.questions if "loop_row" in row
+            for name in row["edsl_names"] if "media_player" in report.video_settings.get(name, {})
+        ],
         "media_players": {
             name: entry["media_player"] for name, entry in report.video_settings.items()
             if "media_player" in entry

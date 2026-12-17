@@ -434,8 +434,20 @@ class GroupPage(TimingModel):
 class TimerSource(TimingModel):
     qid: TimingName
     placement: TimingName | None = None
+    loop_row: TimingName | None = None
     export_tag: str
     choice_ids: dict[TimingMetric, str] = Field(default_factory=dict)
+
+    @property
+    def import_id(self) -> str:
+        """A Loop & Merge row identifies a distinct source measurement."""
+        return f"{self.loop_row}_{self.qid}" if self.loop_row is not None else self.qid
+
+    @model_validator(mode="after")
+    def validate_loop_tag(self):
+        if self.loop_row is not None and not self.export_tag.startswith(self.loop_row + "_"):
+            raise ValueError("The timer export tag must start with its loop row.")
+        return self
 
 
 class ElapsedClock(TimingModel):
@@ -528,6 +540,8 @@ def timers_with_repeated_tags(timers: list[PageTimer]) -> set[str]:
     qualified = set()
     for (tag, qid), placements in by_source.items():
         if len(placements) > 1:
+            if len({t.source.loop_row for t in placements}) != 1:
+                raise ValueError("Repeated placements must use the same loop row.")
             ids = {t.source.placement for t in placements}
             if None in ids or len(ids) != len(placements):
                 raise ValueError("Repeated source QIDs require unique placement IDs.")
@@ -540,9 +554,10 @@ def timers_with_repeated_tags(timers: list[PageTimer]) -> set[str]:
         # A blank Qualtrics tag cannot identify a result column, even when
         # this is the only timer in the survey. Keep its original QID.
         if not tag.strip() or tag_counts[tag] > 1:
-            if qid in qualified_qids:
+            import_id = placements[0].source.import_id
+            if import_id in qualified_qids:
                 raise ValueError("QIDs used for distinct repeated export tags must be unique.")
-            qualified_qids.add(qid)
+            qualified_qids.add(import_id)
             qualified.update(t.key for t in placements)
     return qualified
 

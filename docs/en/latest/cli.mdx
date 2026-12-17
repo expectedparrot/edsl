@@ -295,6 +295,9 @@ Use `ep surveys import-qsf study.qsf -o study.ep --media-urls clips.json`
 to substitute verified HTTPS playback URLs for old audio and video links.
 The JSON object maps exact original URLs to their replacements. Inspect
 `data.media_players` for controls and autoplay, then test the clips in Coopr.
+For Loop & Merge, use `data.loop_media_players` to find the source row,
+flow visit and generated question name for each clip. Compare the same
+row and flow visit in the saved report’s `page_timers` after shuffling.
 
 With `ep surveys import-qsf --include-archived-questions`, inspect
 `data.archived_timer_inputs`. For an entry with `choice_history`, the
