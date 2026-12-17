@@ -127,6 +127,37 @@ save only confirmed entries to `orders.json` and reimport with
 order_evidence="ranks.csv")` to get the same two report fields. Individual
 responses are never included in the report.
 
+**Check the required answer independently of order.** For a required
+radio question with one active local `Selected` test, inspect
+`data.required_radio_answers` for the question name, choice ID and label.
+Keep the receipt private because it includes answer keys. Humanize uses
+`custom_validation.select_exact_answer` with the label. Coopr checks the
+label after shuffling. Recodes remain available for analysis. The importer
+uses standard feedback. Review optional questions, compound conditions,
+dynamic options, samples and repeated labels separately.
+
+For a new human survey, add an entry like this under `questions` in the
+Humanize schema. Use the exact label from the multiple-choice question.
+
+```json
+{"fruit_check": {"custom_validation": {"select_exact_answer": "Apple"}}}
+```
+
+In a balanced draw, repeated comprehension checks can lose their
+advanced layouts. Inspect `data.inferred_option_orders` for two drafts.
+
+- `joint_page` keeps the first check in listed order when both checks
+  also occur as standalone shuffled lists and the second always explicitly
+  shuffles in the combined scenarios.
+- `separate_pages` shuffles the matching first check on each branch like
+  the following check on its own page.
+
+These are inferences. Confirm the layout with the author or recorded
+orders. Strict mode rejects an unconfirmed draft. Keep the original
+`choice_ids` with the approved `randomization` under each question ID
+and pass that mapping with `--choice-layouts`. Test a correct choice,
+a wrong choice and a blank on each path after refreshing.
+
 **Check answer order and scoring separately.** A shuffled question block
 can contain both fixed and shuffled options. Inspect
 `data.inferred_option_orders` and the `QSF_INFERRED_OPTION_ORDER` warning.

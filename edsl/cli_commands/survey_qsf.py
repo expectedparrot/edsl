@@ -218,8 +218,10 @@ def import_qsf_command(
     Check the matching question IDs in data.order_evidence before using
     data.proposed_choice_layouts. For full shuffles compare witnesses to
     fixed_controls in graded quizzes or shuffled_controls in parallel grids.
-    Check data.inferred_option_orders for graded text answers and numbered
-    scales. The local report can contain answer keys in choice_scoring.
+    Check data.required_radio_answers for required labels in single-answer
+    checks. See data.inferred_option_orders for paired checks, graded text
+    answers and numbered scales. The local report can contain answer keys
+    in required_radio_answers and choice_scoring.
     Use --apply-order-evidence with a local export to draft all missing
     layouts when every one has support. For matching grids and
     legacy scales, check data.inferred_matrix_orders for fixed, shuffled
@@ -1480,6 +1482,12 @@ def import_qsf_command(
     for prefix, bank in (("", report), ("archived_", report.archived_questions)):
         if bank is None:
             continue
+        checks = [
+            {"qid": row["qid"], "question_name": row["edsl_names"][0], **row["required_radio"]}
+            for row in bank.questions if row.get("required_radio")
+        ]
+        if checks:
+            summary[prefix + "required_radio_answers"] = checks
         scales = [
             {"qid": row["qid"], "flow_id": row.get("flow_id"), "rows": row["independent_scales"]}
             for row in bank.questions if row.get("independent_scales")
@@ -2191,7 +2199,7 @@ def import_qsf_command(
     if summary["inferred_option_orders"]:
         warnings.append({
             "code": "QSF_INFERRED_OPTION_ORDER",
-            "message": "The draft follows comparable choices in a shuffled block. "
+            "message": "The draft infers answer order from related questions. "
                        "Review inferred_option_orders and confirm the option order before launch.",
         })
     if summary["applied_order_evidence"]:

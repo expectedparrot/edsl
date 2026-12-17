@@ -627,6 +627,13 @@ def _question_schema(
         if enabled:
             settings["request_response"] = True
         entries[name] = settings
+    for row in questions:
+        if required := row.get("required_radio"):
+            name, = row["edsl_names"]
+            entries[name] = {
+                **entries.get(name, {}),
+                "custom_validation": {"select_exact_answer": required["answer"]},
+            }
     schema = {"questions": entries}
     if any(
         len(row.get("budget_cells", {})) > 1 or row.get("independent_scales")
@@ -1198,7 +1205,7 @@ def import_qsf(
     responses, or a legacy SPSS .sav with numbered display order parts.
     Check inferred_scale_shuffles for a proposed row shuffle inside an item battery.
     Check inferred_matrix_orders for fixed, shuffled or pinned rows in matching grids.
-    Inspect inferred_option_orders for draft order in graded quizzes and
+    Inspect inferred_option_orders for draft order in paired checks, graded quizzes and
     numbered scales. Use encode_scored_choices to map saved answers locally.
     To draft every missing layout supported by a local export, set
     apply_order_evidence=True. This requires evidence for every missing
@@ -1335,6 +1342,10 @@ def import_qsf(
                 from .legacy_matrix_orders import infer_legacy_grid_orders
 
                 matrix_orders = infer_legacy_grid_orders(reachable, data, placements, layouts)
+            if not scale_shuffles and not matrix_orders:
+                from .comprehension import infer_check_orders
+
+                option_orders = infer_check_orders(reachable, data, placements, layouts)
         if matrix_orders or option_orders or scale_shuffles:
             proposed = {}
         if allocation_scope:
@@ -1522,6 +1533,14 @@ def import_qsf(
     result.choice_scoring = choice_scoring(result, raw_questions, duplicate_qids)
     for key, info in option_orders.items():
         result.inferred_option_orders[key] = info
+        if info.get("kind") in ("joint_page", "separate_pages"):
+            order = "keeps the first list fixed" if info["kind"] == "joint_page" else "shuffles both lists"
+            result.diagnostics.append(QSFDiagnostic(
+                key, "InferredOptionOrder",
+                f"Missing comprehension check layout in {info['flow_id']}. The draft {order}. "
+                "Confirm the answer order and the required choice before launch.",
+            ))
+            continue
         order = "shuffles text answers" if info["randomization"]["Type"] == "All" else "keeps numbered options fixed"
         result.diagnostics.append(QSFDiagnostic(
             key, "InferredOptionOrder",
@@ -13610,6 +13629,11 @@ class _Compiler:
     def item_mapping(self, question, items, *, archived=False):
         raw = self.raw.get(question.id, {})
         mapping = {}
+        if len(items) == 1 and question.id not in self.duplicate_qids and raw.get("QuestionType") == "MC":
+            from .comprehension import radio_setting
+
+            if required := radio_setting(raw, items[0]):
+                mapping["required_radio"] = required
         if (items and raw.get("QuestionType") == "DB" and raw.get("Selector") == "GRB"
                 and raw.get("Language") and raw.get("Graphics") and items[0].question_name in self.graphic_captions):
             variants = raw["Language"]
