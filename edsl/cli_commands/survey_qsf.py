@@ -202,6 +202,9 @@ def import_qsf_command(
     data.scale_totals records with independent set to true if confirmed.
     For data.slider_sources, confirm the missing ID against the branch and
     every referenced prompt before filling in replacement_qid.
+    Inspect data.paired_branch_operands before fielding copied routes.
+    Check qid against the two local choice paths and copied_qid against
+    the opposite route's witness_flow_id. Test both choices in each route.
     In data.inactive_branch_sources, missing_slider_threshold identifies
     an absent amount whose comparison cannot enable its own feedback.
     Check the flag against exported outcomes, including a zero threshold.
@@ -802,6 +805,9 @@ def import_qsf_command(
         },
         "diagnostic_count": diagnostic_count,
         "requires_review": review_required,
+        "paired_branch_operands": [
+            a for a in report.assignments if a.get("kind") == "paired_branch_operand"
+        ],
         "inactive_branch_sources": report.inactive_branch_sources,
         "library_blocks": report.library_blocks,
         "choice_layouts": report.choice_layouts,
@@ -1849,6 +1855,9 @@ def import_qsf_command(
         "humanize_schema": report.humanize_schema,
         "page_timers": report.page_timers,
         "flow_endings": report.flow_endings,
+        "paired_branch_operands": [
+            a for a in report.assignments if a.get("kind") == "paired_branch_operand"
+        ],
         "inactive_branch_sources": report.inactive_branch_sources,
         "quotas": report.quotas,
         "library_blocks": report.library_blocks,

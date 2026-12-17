@@ -3557,6 +3557,22 @@ class _Compiler:
                     inactive.add((source, test["Operator"]))
                     return "False"
             if branch_id and self.closed_inventory:
+                if not qid and test.get("Operator") == "Selected":
+                    from .paired_operands import paired_operand
+
+                    paired = paired_operand(self, branch_id, test)
+                    if paired:
+                        local, record = paired
+                        expression = self.condition_test(local, flow_branch=True, preceding=preceding)
+                        if expression:
+                            self.assignments.append(record)
+                            self.report(
+                                branch_id, "PairedBranchOperand",
+                                f"Both choice paths reference {record['qid']}. The question IDs refer to "
+                                f"{record['copied_qid']} in the opposite route at {record['witness_flow_id']}. "
+                                "Using the local choice. Verify the copied branch before fielding.",
+                            )
+                            return expression
                 if not qid and (pair := self.deleted_selection(test)):
                     deleted.add(pair)
                     return "False"

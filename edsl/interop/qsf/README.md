@@ -2728,6 +2728,29 @@ intact. These findings retain source IDs and settings. A draft may include
 alternatives in source order without allocation.
 Use `--strict` to prevent saving it with unresolved findings.
 
+### Copied choice tests in parallel branches
+
+Inspect `data.paired_branch_operands` from `ep surveys import-qsf` and
+the `PairedBranchOperand` warning. A copied test can retain the question
+IDs and description from another route. EDSL uses the local question
+named by both `LeftOperand` and `ChoiceLocator` only when the other
+question belongs to a later, mutually exclusive route. Both routes
+must have matching source positions, matching flow structure at the
+source and test, corresponding export tags and the same binary choice IDs.
+The opposite route must test the same choice at the same position.
+
+For example, a question named `decision_A` may lead to a follow-up in
+route A while `decision_B` occupies the corresponding position in B.
+Check `qid` against the original choice paths and `copied_qid` against
+`witness_flow_id` in B. The source retains both IDs. This interpretation
+cannot establish how a particular Qualtrics deployment handled the conflict.
+Verify both choices and the skipped case with the author before fielding.
+
+When building from a brief, use distinct question names and a separate
+skip rule for each route. Check the route selector and the local answer
+before showing a follow-up. If a random draw can skip the local question,
+test that an absent answer leaves that follow-up hidden.
+
 ### Missing slider IDs shared by branches and prompts
 
 Run `ep surveys import-qsf study.qsf -o draft.ep` and inspect
