@@ -235,6 +235,8 @@ def import_qsf_command(
     Review data.inferred_country_screens for country exits with a blank
     inner test. Confirm or disable one with --empty-branch-conditions.
     Inspect data.inferred_quota_references for an inferred overall limit.
+    Review data.inferred_quota_membership before fielding a panel with an
+    unlisted duplicate. Confirm inclusion or exclusion via --quota-membership.
     Confirm the completion counter with --quota-references before launch.
     Check data.inferred_duration_screens before launch. A transposed
     clock field can control a screen that discards the response.
@@ -881,6 +883,7 @@ def import_qsf_command(
         "quota_references": report.quota_references,
         "inferred_quota_references": report.inferred_quota_references,
         "quota_membership": report.quota_membership,
+        "inferred_quota_membership": report.inferred_quota_membership,
         "quota_exit_conflicts": report.quota_exit_conflicts,
         "excluded_question_placements": report.excluded_question_placements,
         "inactive_choices": report.inactive_choices,
@@ -1931,6 +1934,7 @@ def import_qsf_command(
         "quota_references": report.quota_references,
         "inferred_quota_references": report.inferred_quota_references,
         "quota_membership": report.quota_membership,
+        "inferred_quota_membership": report.inferred_quota_membership,
         "quota_exit_conflicts": report.quota_exit_conflicts,
         "excluded_question_placements": report.excluded_question_placements,
         "inactive_choices": report.inactive_choices,
@@ -2159,6 +2163,12 @@ def import_qsf_command(
             "code": "QSF_INFERRED_COUNTRY_SCREEN",
             "message": "An entry screen applies the country test across a blank inner branch. "
                        "Check inferred_country_screens and confirm eligibility before fielding.",
+        })
+    if summary["inferred_quota_membership"]:
+        warnings.append({
+            "code": "QSF_INFERRED_QUOTA_MEMBERSHIP",
+            "message": "A duplicate quota outside the panel group is excluded from the draft. "
+                       "Check inferred_quota_membership and confirm the limits and counting policy.",
         })
     if summary["inferred_quota_references"]:
         warnings.append({

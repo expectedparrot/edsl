@@ -1,4 +1,4 @@
-"""Bind unlisted automatic counters only when the caller confirms group membership."""
+"""Review unlisted automatic counters and bind decisions on a working copy."""
 
 from copy import deepcopy
 
@@ -25,6 +25,66 @@ def _unlisted(elements):
         key: dict(group_id=gid, limit=counter["Occurrences"], include=None)
         for key, counter in definitions.items() if key not in listed
     }
+
+
+def infer_unlisted_duplicate(data, missing):
+    """Propose the explicit panel roster when one unused default repeats a listed test.
+
+    This is evidence about the intended design, not a rule about Qualtrics
+    execution. Keep the decision unset and retain the original in the report.
+    """
+    if len(missing) != 1:
+        return {}
+    elements = data["SurveyElements"]
+    key, = missing
+    definitions = _definitions([e for e in elements if e.get("Element") != "QG"], "EndCurrentSurvey")
+    if not definitions or key not in definitions:
+        return {}
+    extra = definitions.pop(key)
+    if (extra.get("Name") != "New Quota" or extra.get("Occurrences") != 100
+            or extra.get("Count") is not None or extra.get("OverQuotaAction") is not None
+            or extra.get("EndSurveyOptions") != dict(
+                EndingType="Default", ResponseFlag="QuotaMet", SurveyTermination="DefaultMessage"
+            )):
+        return {}
+    if any(e.get("Element") == "SQ" and isinstance(e.get("Payload"), dict)
+           and e["Payload"].get("QuestionJS") for e in elements):
+        return {}
+    if any(key in str(e) for e in elements if e.get("Payload") is not extra):
+        return {}
+    if not _definitions([e for e in elements if e.get("Payload") is not extra], "EndCurrentSurvey"):
+        return {}
+    group = next(e["Payload"] for e in elements if e.get("Element") == "QG")
+    if group.get("Selected") is not True or len(definitions) < 2:
+        return {}
+    endpoint = None
+    matched = []
+    for counter_id, q in definitions.items():
+        name = q.get("Name")
+        options = q.get("EndSurveyOptions")
+        if (not isinstance(name, str) or not name.strip() or name.strip() == "New Quota"
+                or q.get("OverQuotaAction") is not None or q["Occurrences"] <= 0
+                or not isinstance(options, dict)):
+            return {}
+        url = options.get("EOSRedirectURL")
+        if (not isinstance(url, str) or not url.strip().startswith("https://")
+                or endpoint is not None and url != endpoint):
+            return {}
+        endpoint = url
+        if {k: v for k, v in options.items() if (k, v) != ("ResponseSummary", "")} != dict(
+            EndingType="Advanced", SurveyTermination="Redirect", ResponseFlag="QuotaMet",
+            EOSRedirectURL=url, CountQuotas="No",
+        ):
+            return {}
+        if q["Logic"] == extra["Logic"]:
+            matched.append(counter_id)
+    if len(matched) != 1 or not extra["Logic"]:
+        return {}
+    peer, = matched
+    return {key: dict(
+        group_id=group["ID"], include=False, limit=extra["Occurrences"],
+        listed_id=peer, listed_limit=definitions[peer]["Occurrences"],
+    )}
 
 
 def bind_quota_membership(data, decisions):

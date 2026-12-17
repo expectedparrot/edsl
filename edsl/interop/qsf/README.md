@@ -1184,6 +1184,24 @@ a new design, use a shared completion counter. Start one below the
 limit, finish one eligible session and verify the next entrant stops
 before the first question without changing any counts.
 
+**Review a duplicate outside a panel group.** With an allocation scope,
+inspect `data.inferred_quota_membership`. A draft can use the only
+selected `PlaceInAll` group's explicit list when the named counters
+share a quota exit URL and suppress increments. One unreferenced
+counter named `New Quota` outside that group must repeat exactly one
+listed condition, have a limit of 100 and use the default message.
+The original definition stays in the source. This is an inference
+about the panel design. It can change eligibility and exit counts.
+
+For example, with limits of 100 outside the group and 130 inside,
+test otherwise eligible attempts 100, 101, 130 and 131 under each
+decision. Check the exit flag, counter increments and any earlier
+limits. The CLI warns and `--strict` stops before saving. To confirm
+or override the draft, copy `data.quota_membership`, preserve the IDs
+and limits and set `include` to `false` or `true`. Pass the JSON using
+`--quota-membership membership.json`. If including the counter, check
+`data.quota_exit_conflicts` before choosing an exit order.
+
 A QSF may declare an automatic counter outside its only `PlaceInAll`
 group. Inspect `data.quota_membership` before enabling it. Each unlisted
 ID has its original `group_id`, `limit` and an unset `include`. Ask the

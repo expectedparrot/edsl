@@ -810,6 +810,7 @@ class QSFImportResult(_GraphicCaptions):
     arm_formula_repairs: dict[str, dict] = field(default_factory=dict)
     restored_screens: dict[str, dict] = field(default_factory=dict)
     quota_membership: dict[str, dict] = field(default_factory=dict)
+    inferred_quota_membership: dict[str, dict] = field(default_factory=dict)
     quota_exit_conflicts: list[dict] = field(default_factory=list)
     default_completion_text: str | None = None
 
@@ -1190,7 +1191,8 @@ def import_qsf(
     arm_formula_repairs with a confirmed replacement formula.
     To restore a deleted screen, confirm its placement and set operator in
     the draft restored_screens record to Selected or NotSelected.
-    For unlisted automatic counters, copy the draft quota_membership and
+    Check inferred_quota_membership for an unlisted duplicate excluded from
+    the draft panel group. To confirm or override the draft, copy quota_membership and
     set include to a confirmed boolean for each ID.
     When simultaneous automatic exits disagree, pass quota_exit_priority
     as a confirmed list of quota IDs, highest priority first. Check
@@ -1216,7 +1218,7 @@ def import_qsf(
     review_source = data
     original = QSFParser(data).parse()
     from .restored_screens import bind_restored_screens
-    from .quota_membership import bind_quota_membership
+    from .quota_membership import bind_quota_membership, infer_unlisted_duplicate
     from .quota_references import bind_quota_references, infer_overall_quota
     from .slider_sources import bind_slider_sources
     from .scale_totals import bind_scale_totals
@@ -1228,6 +1230,14 @@ def import_qsf(
     if quota_membership is not None and not allocation_scope:
         raise ValueError("quota_membership requires allocation_scope")
     data, membership = bind_quota_membership(data, quota_membership)
+    inferred_membership = {}
+    if (allocation_scope and membership and quota_membership is None
+            and quota_exit_priority is None and quota_references is None):
+        inferred_membership = infer_unlisted_duplicate(data, membership)
+        if inferred_membership:
+            data, _ = bind_quota_membership(data, {
+                key: dict(membership[key], include=False) for key in inferred_membership
+            })
     if quota_references is not None and not allocation_scope:
         raise ValueError("quota_references requires allocation_scope")
     data, references = bind_quota_references(data, quota_references)
@@ -1269,7 +1279,7 @@ def import_qsf(
         )
     data, repeats = collapse_adjacent_choice_ids(data)
     revised = (
-        choice_layouts or repeats or slider_sources or scale_totals or inferred
+        choice_layouts or repeats or slider_sources or scale_totals or inferred or inferred_membership
         or restored_screens is not None or quota_membership is not None or quota_references is not None
     )
     parsed, after_end = _reachable_root(QSFParser(data).parse() if revised else original)
@@ -1372,6 +1382,14 @@ def import_qsf(
                     or any(d.feature == "BranchLogic" and d.source_id == key for d in result.diagnostics)):
                 raise ValueError(f"Could not apply restored_screens at {key}")
     result.quota_membership = membership
+    result.inferred_quota_membership = inferred_membership
+    for key, info in inferred_membership.items():
+        result.diagnostics.append(QSFDiagnostic(
+            key, "InferredQuotaMembership",
+            f"The draft uses the listed quota {info['listed_id']} (limit {info['listed_limit']}). "
+            f"Unlisted {key} tests the same condition with limit {info['limit']} and a different "
+            "exit policy. Confirm exclusion or include it and review exit priority before launch.",
+        ))
     applied = exits.keys() - compiler.country_exits.keys() if not compiler.scripted else set()
     unused = (country_code_replacements or {}).keys() - applied
     if unused:
