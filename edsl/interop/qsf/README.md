@@ -23,6 +23,14 @@ Supply confirmed entries through `import_qsf(data, choice_layouts=orders)`,
 `Survey.from_qsf(data, choice_layouts=orders)` or `--choice-layouts` on
 `ep surveys import-qsf`.
 
+A saved `ConsistentScaleReversal` switch alone cannot tell you the
+order. For a matrix or multiple-choice question with that switch set,
+a confirmed full shuffle can use
+`{"Type":"All","ConsistentScaleReversal":true}`. Use `"None"` in place
+of `"All"` for confirmed fixed order. Both preserve the switch and
+neither introduces reversal slots. A real reversal needs its pool and
+positions. Keep unconfirmed entries out of the supplied file.
+
 For example, to pin the last option and shuffle the other two, use this
 JSON only if those positions are confirmed for QID8.
 
@@ -4280,8 +4288,21 @@ write-ins require review.
 For a static single-answer Likert or bipolar matrix, a simple `Randomization.Type = All`
 sets `QuestionMatrix.randomize_items`. The respondent's statements shuffle,
 the answer scale stays in its authored order, and answers are keyed by
-statement. Bipolar statements keep the pair of endpoints together as their row label. A per-statement display condition, dynamic choices or an additional
-scale randomization requires review. An explicit `Type = None` with empty
+statement. Bipolar matrices use the pair as the saved row key. Humanize
+displays the first and last cell labels at opposite ends of the row.
+Check `data.bipolar_matrices` in the CLI for the source IDs, EDSL names
+and archive status. The left label goes with the first answer in
+`AnswerOrder`, even if its ID is numerically larger. An escaped colon
+belongs to the text. With a left title, an empty right side and two
+explicit scale headers on a longer scale, the title stays above the row
+and the two headers supply the endpoints. A single authored heading
+appears with the prompt. Ambiguous pairs retain their original row text
+for review. When both endpoints include text from a prior free-text
+answer via `${q\://QID9/ChoiceTextEntryValue}`, the row key is
+`row_<choice ID>`. The endpoints render the submitted text literally,
+including any colons or template delimiters.
+A per-statement display condition, dynamic choices or an
+additional scale randomization requires review. An explicit `Type = None` with empty
 advanced and subset settings preserves the authored order.
 
 For multiple choice and matrix questions, the QSF can retain

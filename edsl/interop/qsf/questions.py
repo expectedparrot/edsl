@@ -915,6 +915,76 @@ def profile_checkboxes(compiler, q, raw, name):
     return item
 
 
+def piped_bipolar_cells(q, raw, answers):
+    """Split before unescaping the colon in a submitted text locator."""
+    from .piping import pipe_text
+
+    if (len(q.scale) < 2 or not q.choices or not single_response_matrix(q, raw)
+            or any(raw.get(k) for k in ("AnswerRandomization", "DefaultChoices", "DynamicAnswers",
+                                        "DynamicChoices", "ColumnLabels", "ChoiceDisplayLogic"))):
+        return None
+    locator = re.compile(r"\$\{q\\://(QID\w+)/ChoiceTextEntryValue\}")
+    cells = {}
+    for choice in q.choices:
+        source = choice.text
+        if not isinstance(source, str) or re.search(r"[<>]|\{\{|\{%|\{#|\$e\{", source):
+            return None
+        matches = locator.findall(source)
+        if not matches or source.count("${") != len(matches) or not all(
+            isinstance(answers.get((qid, "ChoiceTextEntryValue", None)), str) for qid in matches
+        ):
+            return None
+        pair = re.split(r"(?<!\\):", source)
+        if len(pair) != 2:
+            return None
+        ends = []
+        for part in pair:
+            decoded = display(part).replace(r"\:", ":")
+            if not locator.search(part) or not locator.sub("", part).strip() or re.search(r"\{\{|\{%|\{#", decoded):
+                return None
+            label = pipe_text(decoded, answers, prompt=True)
+            if "${" in label or "| verbatim }}" not in label:
+                return None
+            ends.append(label)
+        cells["row_" + choice.id] = [ends[0], *([""] * (len(q.scale) - 2)), ends[1]]
+    return cells
+
+
+def bipolar_cells(q, raw, row_names, width):
+    """Bind the two row endpoints to their original scale positions."""
+    if (width < 2 or raw.get("AnswerRandomization") or raw.get("DynamicAnswers")
+            or raw.get("DynamicChoices") or not single_response_matrix(q, raw)):
+        return None
+    headers = raw.get("ColumnLabels") or []
+    if not isinstance(headers, list) or not all(isinstance(h, dict) for h in headers):
+        return None
+    anchors = [display(h.get("Display")) for h in headers if h.get("IsLabelDefault") is False]
+    if any(re.search(r"[{}<>]", label) for label in anchors):
+        return None
+    cells, titles = {}, {}
+    for choice, key in zip(q.choices, row_names, strict=True):
+        text = str(choice.text or "")
+        if re.search(r"(?i)<(?:img|iframe|script|video|audio)\b|\$\{|\{[{%#]", text):
+            return None
+        # The editor escapes colons in CSS and in literal text. Strip markup
+        # before looking for the unescaped separator between the two captions.
+        pair = re.split(r"(?<!\\):", display(text))
+        if len(pair) != 2:
+            return None
+        if (pair[0].strip() and not pair[1].strip()
+                and len(anchors) == 2 and all(anchors) and width > 2):
+            titles[key] = pair[0].strip()
+            pair = anchors
+        if not all(part.strip() for part in pair):
+            return None
+        left, right = (part.strip().replace(r"\:", ":") for part in pair)
+        cells[key] = [left, *([""] * (width - 2)), right]
+    if not cells or (titles and len(titles) != len(cells)):
+        return None
+    heading = anchors[0] if len(anchors) == 1 and anchors[0].strip("_ ") else None
+    return cells, titles or None, heading
+
+
 def profile_cells(q, raw, row_names):
     """Profile matrices store a separate option label under each row ID."""
     answers = raw.get("Answers")
@@ -976,7 +1046,7 @@ def budget_summary_table(text):
 def convert_item(
     q, raw, name, notes, *, option_sample_size=None, archived=False, message_css=None, message_prompts=None,
     stable_matrix_rows=False, choice_labels=None, row_conditions=None, option_content=None, item_content=None,
-    column_bank=None, budget_inputs=False, form_bounds=None, option_groups=None,
+    column_bank=None, budget_inputs=False, form_bounds=None, option_groups=None, bipolar_labels=None,
 ):
     prompt = display(q.raw_text)
     opts = labels(q.choices)
@@ -1357,12 +1427,21 @@ def convert_item(
     if q.type == "matrix_single" or (
         raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "Bipolar"
     ):
-        if raw.get("Selector") == "Bipolar":
-            notes.append(
-                "Bipolar endpoints retained in row text; verify scale presentation"
-            )
         choices = labels(q.scale)
         cells = profile_cells(q, raw, opts) if raw.get("Selector") == "Profile" else None
+        item_labels = None
+        if bipolar_labels:
+            opts = list(bipolar_labels)
+            cells = bipolar_labels
+        elif raw.get("Selector") == "Bipolar":
+            if not (item_content or row_conditions or stable_matrix_rows):
+                pairs = bipolar_cells(q, raw, opts, len(choices))
+                if pairs:
+                    cells, item_labels, heading = pairs
+                    if heading:
+                        prompt = "\n\n".join(filter(None, (prompt, heading)))
+            if not cells:
+                notes.append("Bipolar endpoints retained in row text; verify scale presentation")
         if not item_content and not row_conditions and not prompt and len(opts) == 1 and cells is None and raw.get("SubSelector") not in ("DND", "SACV"):
             return [
                 QuestionMultipleChoice(
@@ -1386,7 +1465,6 @@ def convert_item(
             notes.append(
                 "Review missing or partially answered matrix rows against source validation"
             )
-        item_labels = None
         if item_content:
             opts = list(item_content)
         elif stable_matrix_rows:

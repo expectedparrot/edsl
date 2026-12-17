@@ -37,7 +37,7 @@ def _missing(raw):
         return order
 
 
-def _complete(policy, ids):
+def _complete(policy, ids, raw):
     """Require exact coverage. Do not repair stale slots in the supplied evidence."""
     if not isinstance(policy, dict):
         return False
@@ -47,7 +47,14 @@ def _complete(policy, ids):
     ):
         return False
     if policy.get("Type") in ("All", "None"):
-        return set(policy) == {"Type"}
+        # A confirmed full order has no reversing slots. An old consistency
+        # flag still belongs in the manifest and must match the export.
+        return set(policy) == {"Type"} or (
+            raw.get("QuestionType") in ("Matrix", "MC")
+            and set(policy) == {"Type", "ConsistentScaleReversal"}
+            and raw["Randomization"].get("ConsistentScaleReversal") in (True, "true")
+            and policy["ConsistentScaleReversal"] in (True, "true")
+        )
     if (
         policy.get("Type") != "Advanced"
         or policy.keys()
@@ -133,7 +140,7 @@ def restore_choice_layouts(data, supplied):
                 f"{qid} requires the original ordered choice_ids and a randomization policy"
             )
         policy = entry["randomization"]
-        if not _complete(policy, ids):
+        if not _complete(policy, ids, raw):
             raise ValueError(
                 f"{qid} needs a complete order with each source choice ID exactly once"
             )

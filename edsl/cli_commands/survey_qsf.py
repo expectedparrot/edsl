@@ -267,6 +267,8 @@ def import_qsf_command(
     Inspect data.matrix_displays for shuffled lists, video and timed pictures with no
     response cells. Verify following_grid when an empty picture has a saved shuffle.
     Inspect data.matrix_carousels for one-row-at-a-time rating controls.
+    Check data.bipolar_matrices for row-specific scale endpoints. Compare
+    each cell_labels pair with the original left and right statements.
     Inspect data.recovered_page_tests for live choice operators restored from editor labels.
     Verify data.recovered_form_references against the listed prompts and choices.
     Inspect data.excluded_entry_pipes for absent answers in other pick-one groups.
@@ -663,6 +665,12 @@ def import_qsf_command(
             {"qid": row["qid"], "flow_id": row["flow_id"], "heading": row["edsl_names"][0],
              **row["matrix_display"]}
             for row in report.questions if row.get("matrix_display")
+        ],
+        "bipolar_matrices": [
+            {"qid": row["qid"], "question": name, "archived": bank is not report}
+            for bank in (report, report.archived_questions) if bank is not None
+            for row in bank.questions for name in row["edsl_names"]
+            if bank.matrix_settings.get(name, {}).get("format", {}).get("type") == "bipolar"
         ],
         "matrix_carousels": [
             {"qid": row["qid"], "question": name, **report.matrix_settings[name]["format"]}

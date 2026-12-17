@@ -420,6 +420,8 @@ def matrix_cell(test, question, item, raw, *, stable_rows=False):
     """Resolve source IDs to the label pair in a submitted matrix answer."""
     from .choices import sampled_matrix_keys
 
+    bipolar = (raw.get("Selector") == "Bipolar" and item.question_type == "matrix"
+               and bool(getattr(item, "cell_labels", None)))
     stable_rows = stable_rows or bool(sampled_matrix_keys(question, raw, item))
     locator = test.get("ChoiceLocator")
     cell = re.fullmatch(r"q://([^/]+)/SelectableChoice/([^/]+)/([^/]+)", locator) if isinstance(locator, str) else None
@@ -427,11 +429,10 @@ def matrix_cell(test, question, item, raw, *, stable_rows=False):
         not cell or cell[1] != question.id
         or test.get("QuestionIDFromLocator", question.id) != question.id
         or test.get("Operator") not in ("Selected", "NotSelected")
-        or raw.get("Selector") != "Likert"
-        or not (
+        or not (bipolar or raw.get("Selector") == "Likert" and (
             item.question_type == "matrix" and raw.get("SubSelector") in ("SingleAnswer", "DL", "DND", "SACV")
             or item.question_type == "checkbox_matrix" and raw.get("SubSelector") == "MultipleAnswer"
-        )
+        ))
         or any(raw.get(key) for key in (
             "ChoiceDisplayLogic", "DynamicChoices", "DynamicAnswers",
             "DynamicChoicesData", "DynamicAnswersData", "QuestionJS",

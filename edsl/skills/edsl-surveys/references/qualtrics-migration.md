@@ -191,6 +191,16 @@ Pass the saved `archived_questions.matrix_slider_templates[qid]` and
 Reopen the separate pair and check zero, one and several matching rows.
 Keep the original locator if the intended answer ID remains unknown.
 
+For a choice between two statements or a scale between opposite
+adjectives, use `QuestionMatrix`. Give each row a stable key. For three
+columns a row can have `cell_labels={"pace": ["Slow", "", "Fast"]}`.
+Use `format={"type":"bipolar"}` on that question in Humanize. To shuffle
+the rows set `randomize_items=True`. Inspect `data.bipolar_matrices` for
+imports and check that both endpoints still select their original column
+after reloading and shuffling. For missing advanced layouts, require a
+confirmed position policy. Preserve `ConsistentScaleReversal` if present.
+It does not by itself establish whether any row should reverse.
+
 For a deleted bipolar grid, check `data.bipolar_row_templates` in the CLI
 output. Supply both endpoints for each row in their original left-to-right
 order. For example, `restore_scale_rows(template, {"7": "Cold:Hot"})` keeps

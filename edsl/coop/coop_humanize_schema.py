@@ -1496,6 +1496,12 @@ class MatrixFormatTableSchema(HumanizeSchemaBase):
     type: Literal["table"] = "table"
 
 
+class MatrixFormatBipolarSchema(HumanizeSchemaBase):
+    """Use the first and last cell labels as opposite ends of each row."""
+
+    type: Literal["bipolar"] = "bipolar"
+
+
 class MatrixFormatDragDropSchema(HumanizeSchemaBase):
     """Sort statements into scale points while retaining one value per row."""
 
@@ -1531,7 +1537,7 @@ class MatrixFormatCarouselSchema(HumanizeSchemaBase):
 # "table" is the default, which is what every matrix rendered before this field
 # existed, so stored configs are unaffected.
 MatrixFormatSchema = Annotated[
-    Union[MatrixFormatTableSchema, MatrixFormatCarouselSchema, MatrixFormatDragDropSchema],
+    Union[MatrixFormatTableSchema, MatrixFormatCarouselSchema, MatrixFormatDragDropSchema, MatrixFormatBipolarSchema],
     Field(discriminator="type"),
 ]
 
@@ -2304,6 +2310,27 @@ def validate_preselection_sources(name, sources, questions):
     raise ValueError(f"Missing preselection target {name!r}")
 
 
+def validate_bipolar_matrix(question, config):
+    """Check static row identities, endpoint captions and incompatible controls."""
+    def get(key):
+        return question.get(key) if isinstance(question, dict) else getattr(question, key, None)
+
+    rows, options, cells = get("question_items"), get("question_options"), get("cell_labels")
+    if (not isinstance(rows, list) or not rows or not isinstance(options, list) or len(options) < 2
+            or not all(isinstance(r, str) and r.strip() for r in rows)
+            or len(set(rows)) != len(rows) or not isinstance(cells, dict) or set(cells) != set(rows)):
+        raise ValueError("A bipolar matrix needs static rows and cell_labels for every row.")
+    for labels in cells.values():
+        if (not isinstance(labels, list) or len(labels) != len(options)
+                or not all(isinstance(label, str) for label in labels)
+                or not labels[0].strip() or not labels[-1].strip() or any(labels[1:-1])):
+            raise ValueError("A bipolar row needs two endpoint labels and empty intermediate cells.")
+    if (get("item_content") or get("require_all_columns")
+            or get("unique_columns") or get("neutral_option") is not None
+            or config.hot_spot or config.text_highlight or config.row_text_questions):
+        raise ValueError("Bipolar endpoints cannot replace other matrix controls or row media.")
+
+
 def _validate_preselection_targets(
     question_name: str,
     question: QuestionBase,
@@ -2321,6 +2348,11 @@ def _validate_preselection_targets(
     literal, a typo would otherwise be a silent no-op that previews fine and
     preselects nothing in the field.
     """
+    if isinstance(question_schema, MatrixHumanizeSchema) and question_schema.format.type == "bipolar":
+        try:
+            validate_bipolar_matrix(question, question_schema)
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
     if isinstance(question_schema, MatrixHumanizeSchema) and question_schema.text_highlight is not None:
         try:
             question_schema.text_highlight.validate_matrix(

@@ -1536,6 +1536,40 @@ requires both choices. Coopr puts the row labels between the two columns.
 Changing either selection clears its previous row. Picking the other
 column on an occupied row leaves one selection to fill before continuing.
 
+### Bipolar matrices
+
+To ask where an experience falls between two descriptions, give each
+row of a `QuestionMatrix` its own endpoints. The first and last cell
+labels carry the descriptions. Leave the intermediate cells empty.
+
+```python
+from edsl import QuestionMatrix, Survey
+from edsl.coop.coop_humanize_schema import validate_humanize_schema
+
+rating = QuestionMatrix(
+    question_name="rating",
+    question_text="How did the meeting feel?",
+    question_items=["pace", "tone"],
+    question_options=["1", "2", "3", "4", "5"],
+    cell_labels={
+        "pace": ["Slow", "", "", "", "Fast"],
+        "tone": ["Tense", "", "", "", "Relaxed"],
+    },
+    randomize_items=True,
+)
+survey = Survey([rating])
+settings = {"questions": {"rating": {"format": {"type": "bipolar"}}}}
+validate_humanize_schema(survey, settings)
+```
+
+Pass `settings` as the Humanize schema. A choice of Fast and Tense
+returns `{"pace": "5", "tone": "1"}` in either row order. To ask which
+of two statements fits better, use two options and exactly two labels
+per row. Coopr displays the statements as selectable alternatives. Use
+`item_labels` for a visible row title when needed. The matrix key still
+identifies the answer. The same cell labels are available to a model.
+Keep the column order fixed so the meanings stay aligned.
+
 ### Radio rankings and matrix order
 
 To let respondents assign ranks with radio buttons, use a `QuestionMatrix`

@@ -482,6 +482,13 @@ class QuestionBaseGenMixin:
         else:
             rendered_dict = self._apply_function_dict(render_string)
 
+        if self.question_type == "matrix" and self.data.get("cell_labels"):
+            # Row keys are identities. Only the text in each cell is a template.
+            rendered_dict["cell_labels"] = {
+                key: [render_string(label) for label in cells]
+                for key, cells in self.data["cell_labels"].items()
+            }
+
         if rendered_dict.get("option_content"):
             from .option_content import resolve_numeric_parts
 

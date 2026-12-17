@@ -13850,6 +13850,16 @@ class _Compiler:
                 self.report(q.id, "Media", str(exc))
             else:
                 content = ""
+        bipolar_labels = None
+        if (raw.get("Selector") == "Bipolar" and not archived and text_answers
+                and not (stable_matrix_rows or row_conditions or row_sample or drawn_prompt)
+                and q.id not in self.choice_logic_targets and q.id not in self.loop_positions
+                and r"q\://" in content):
+            from .questions import piped_bipolar_cells
+
+            bipolar_labels = piped_bipolar_cells(q, raw, text_answers)
+            if bipolar_labels:
+                content = " ".join([q.raw_text, *(str(c.text) for c in q.scale)])
         # A currency sign can precede an EDSL expression inserted above.
         # Authored template delimiters were already rejected before piping.
         # A Qualtrics arithmetic expression can contain bare answer locators.
@@ -14243,7 +14253,7 @@ class _Compiler:
                     notes,
                     message_css=self.message_css,
                     message_prompts=self.message_prompts,
-                    column_bank=column_bank,
+                    column_bank=column_bank, bipolar_labels=bipolar_labels,
                     stable_matrix_rows=stable_matrix_rows, row_conditions=row_conditions,
                     choice_labels=choice_labels, budget_inputs=budget_inputs, form_bounds=bounds,
                     option_groups=option_groups,
@@ -14256,6 +14266,9 @@ class _Compiler:
                 q.id, raw.get("QuestionType") or "Question", f"item omitted: {exc}"
             )
             return []
+        if (raw.get("Selector") == "Bipolar" and len(items) == 1
+                and items[0].question_type == "matrix" and items[0].cell_labels):
+            self.matrix_settings[name] = {"format": {"type": "bipolar"}}
         if treatment_css and items:
             self.message_css[name] = "\n".join(
                 f'.edsl-survey-item[data-question-name="{name}"] {rule}'
