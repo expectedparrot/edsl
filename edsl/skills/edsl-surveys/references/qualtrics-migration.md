@@ -256,6 +256,14 @@ before computing and specify what the follow-up should do with a blank.
 For a cap or floor, use a separate compute and pipe its final value.
 Keep any randomized inputs tied to their original draw.
 
+For a rounded random price, add a `QuestionRandom` named `unit`, then
+a `QuestionCompute` with `question_text="{{ unit.answer | rounded_draw('0', '3', 2) }}"`.
+Compare and display the saved price. Test a tie, a price one cent above
+the response and a price one cent below. On import, trace the two questions
+in `data.rounded_draws`. When different treatment columns can show the
+same slider, test each column, an inactive route and stale answers from
+another visit. Check both the branch and the displayed amount.
+
 For a branch or display rule on a slider or an independent numeric box,
 match the row by source ID even when the page shuffles. Test zero, blank,
 the boundary value and a skipped source. For [counts of matching rows](numeric-row-counts.md),

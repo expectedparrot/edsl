@@ -92,7 +92,7 @@ from .sliders import (
     slider_row_pool, slider_settings, star_slider,
 )
 from .piping import (
-    SliderValues, NumericalEntry, budget_entries, ChoiceRecode, SelectedLabel, SelectedPictures, RankedChoices, choice_field_values,
+    SliderValues, RoutedSlider, NumericalEntry, budget_entries, ChoiceRecode, SelectedLabel, SelectedPictures, RankedChoices, choice_field_values,
     static_choice, write_in_sources, checkbox_sources, matrix_sources, rank_sources,
     table_entry_sources, recover_form_reference,
     copied_entry_pipe,
@@ -1525,6 +1525,7 @@ class _Compiler:
         self.choice_path = {}
         self.choice_visits = defaultdict(list)
         self.partition_visits = defaultdict(list)
+        self.slider_visits = defaultdict(list)
         self.guarded_choices = {}
         self.retry_choices = defaultdict(dict)
         self.retry_chains = {}
@@ -2897,6 +2898,45 @@ class _Compiler:
             parts.append(f"(({expr}) and ({match}))")
         return "(" + " or ".join(parts) + ")"
 
+    def exclusive_sliders(self, qid):
+        """Prove at most one visit from the rows of a single joint assignment."""
+        visits = self.slider_visits.get(qid)
+        if (
+            not visits or len(visits) < 2 or qid in self.duplicate_qids
+            or len(visits) != self.question_placements[qid] or len(visits) != self.referenced[qid]
+        ):
+            return None
+        readers = {arm[0] for arm, _ in visits}
+        if len(readers) == 1:
+            if len({arm[2] for arm, _ in visits}) == len(visits):
+                return visits
+            return None
+        for bindings, rows in self.assigned_rows:
+            columns = {reader: key for key, reader in bindings.items()}
+            if readers <= columns.keys() and all(
+                sum(row[columns[arm[0]]] == arm[2] for arm, _ in visits) <= 1 for row in rows
+            ):
+                return visits
+        return None
+
+    def routed_slider_pipes(self, text):
+        pipes = {}
+        for qid, row in re.findall(r"\$\{q://(QID\w+)/ChoiceNumericEntryValue/([0-9]+)\}", text):
+            visits = self.exclusive_sliders(qid)
+            if not visits:
+                continue
+            test = {"QuestionID": qid, "ChoiceLocator": f"q://{qid}/ChoiceNumericEntryValue/{row}"}
+            choices = []
+            for (reader, _, value, _), answer in visits:
+                item = self.numeric_row_item(test, answer)
+                if not item:
+                    break
+                choices.append((reader, value, item.question_name))
+            else:
+                decimals = int(self.raw[qid]["Configuration"].get("NumDecimals", 0))
+                pipes[qid, "ChoiceNumericEntryValue", row] = RoutedSlider(tuple(choices), decimals)
+        return pipes
+
     def exclusive_selection(self, qid, test):
         """A positive selection can come from at most one reachable visit."""
         visits = self.choice_visits.get(qid)
@@ -3449,6 +3489,17 @@ class _Compiler:
             # repeated elsewhere. Only this visit supplies its answer.
             if branch_answer:
                 return self.numeric_row_condition(test, branch_answer)
+            visits = self.exclusive_sliders(qid)
+            if visits and test.get("Operator") in (
+                "LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual"
+            ):
+                parts = []
+                for arm, answer in visits:
+                    match = self.numeric_row_condition(test, answer)
+                    if not match:
+                        return None
+                    parts.append(f"(({arm[3]}) and ({match}))")
+                return "(" + " or ".join(parts) + ")"
             if self.question_placements[qid] == self.referenced[qid] == 1:
                 # A previously submitted, unconditional box can also precede
                 # a screen-out that prevents tracking the whole source block.
@@ -3962,7 +4013,7 @@ class _Compiler:
         if item is None:
             return None
         right = test.get("RightOperand")
-        ref = arithmetic_field(right) if isinstance(right, str) else None
+        ref = arithmetic_field(right.strip()) if isinstance(right, str) else None
         if ref and (cutoff := self.numeric_field_source(ref[1])):
             return ordered_operands(item.question_name, test.get("Operator"), cutoff)
         return entry_comparison(item, test)
@@ -5854,6 +5905,8 @@ class _Compiler:
                 self.literal_writes and child.type == "embedded_data"
                 and not random_integer_fields(child, self.writers)
             ):
+                if self.bind_rounded_draws(child):
+                    continue
                 if self.bind_scores_and_draws(child):
                     continue
                 split = independent_integer_fields(child, self.writers, spellings)
@@ -7525,6 +7578,40 @@ class _Compiler:
         self.bind_random_integer_fields(node, values, guard=guard)
         local_draws.update(draws)
         self.optional_numeric_fields.update(draws)
+        return True
+
+    def bind_rounded_draws(self, node):
+        """Keep the draw and its rounded value together at the original step."""
+        if not node.id or "rand://float/" not in str(node.raw.get("EmbeddedData")):
+            return False
+        values = random_integer_fields(node, self.writers, include_rounded=True)
+        if not values:
+            return False
+        draws, literals, recipients = values
+        if any(self.writer_spellings[k.casefold()] != 1 for k in draws):
+            return False
+        integers = {}
+        for key, bounds in draws.items():
+            if len(bounds) == 2:
+                integers[key] = bounds
+                continue
+            low, high, places = bounds
+            draw = make_name(f"qsf_draw_{key}", node.id, self.names)
+            name = make_name(f"qsf_{key}", node.id, self.names)
+            self.items.append(QuestionRandom(question_name=draw))
+            self.items.append(QuestionCompute(
+                question_name=name,
+                question_text="{{ " + draw + f".answer | rounded_draw({low!r}, {high!r}, {places})" + " }}",
+            ))
+            self.field_windows.append((len(self.items) - 1, len(self.items) - 1))
+            self.fields[key] = name, set()
+            self.numeric_fields[key] = self.positioned_fields[key] = name
+            self.assignments.append(dict(
+                kind="rounded_draw", flow_id=node.id, field=key, question=name, draw=draw,
+                minimum=low, maximum=high, places=places,
+            ))
+        if integers or literals or recipients:
+            self.bind_random_integer_fields(node, (integers, literals, recipients))
         return True
 
     def bind_random_integer_fields(self, node, values=None, *, preserved_by=None, guard=None):
@@ -12051,6 +12138,13 @@ class _Compiler:
                             and not items[0].option_sample_size):
                         self.partition_visits[qid].append((partition, answer))
                     if (
+                        partition and self.question_placements[qid] > 1 and qid not in eligibility
+                        and self.raw[qid].get("QuestionType") == "Slider"
+                        and not self.raw[qid].get("DisplayLogic") and not self.raw[qid].get("InPageDisplayLogic")
+                        and items and all(i.question_name in self.slider_settings for i in items)
+                    ):
+                        self.slider_visits[qid].append((partition, answer))
+                    if (
                         known_placement and self.choice_path
                         and self.question_placements[qid] > 1 and qid not in eligibility
                         and len(items) == 1 and items[0].question_type in (
@@ -12710,6 +12804,8 @@ class _Compiler:
         choice_labels = None
         column_bank = None
         original_choices = q.choices
+        if self.slider_visits and not archived and "ChoiceNumericEntryValue/" in q.raw_text:
+            text_answers = {**(text_answers or {}), **self.routed_slider_pipes(q.raw_text)}
         if (text_answers or self.choice_path) and ("${q://" in content or "$e{" in content):
             text_answers = text_answers or {}
             column_bank = self.matrix_entry_columns(q, raw, text_answers)

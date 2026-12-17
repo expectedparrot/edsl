@@ -2674,6 +2674,26 @@ combinations across independent draws. A later overwrite breaks the link to
 the original assignment for that field. If a label cannot be verified, the
 source reference stays visible for review.
 
+### Route on a rounded random value
+
+For `$e{round(${rand://float/0:3},2)}`, the importer creates a
+`QuestionRandom` followed by a `QuestionCompute`. A single saved unit draw
+is scaled to the interval and rounded half up to two decimal places.
+For example, 0.735 produces 2.21. Values near each endpoint can round
+to that endpoint. The resulting prices do not all have equal probability.
+
+Inspect `data.rounded_draws` in the CLI result for the source field,
+minimum, maximum, precision and both question names. This supports
+independent root declarations with literal bounds and zero to eight
+decimal places. A slider can compare its submitted row to the saved
+value and show both amounts later.
+
+When several treatment branches reuse one slider, the importer checks
+the joint assignment rows to establish that at most one copy is active.
+The comparison and prompt both check the current assignment. If neither
+copy is active, the comparison is false and the displayed amount is blank.
+Missing question IDs and overlapping visits still require review.
+
 If a root embedded-data field draws a random integer and later copies
 itself unchanged, the importer keeps a single draw. The `random_integer`
 assignment records the later flow ID in `preserved_by`. Both declarations

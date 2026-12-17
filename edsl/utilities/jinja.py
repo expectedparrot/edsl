@@ -201,6 +201,23 @@ def budget_amount(answer, option, index):
     return "" if number is None or number < 0 else _decimal_label(number)
 
 
+def rounded_draw(value, low, high, places):
+    """Scale a saved unit draw, then round once in decimal arithmetic."""
+    from decimal import Decimal, ROUND_HALF_UP, localcontext
+
+    # Small unit draws can have scientific notation in Python. Accept the
+    # native number here without extending the grammar of text answers.
+    if type(value) not in (int, float) or not 0 <= value < 1:
+        return ""
+    lo, hi = _answer_decimal(low), _answer_decimal(high)
+    if lo is None or hi is None or lo >= hi or type(places) is not int or not 0 <= places <= 8:
+        return ""
+    with localcontext() as context:
+        context.prec = 192
+        y = lo + Decimal(str(value)) * (hi - lo)
+        return _decimal_label(y.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
+
+
 def answer_scale(value, factor, subtract_from=None, divisor=1, places=None):
     """Display a scaled response. Division requires explicit rounding."""
     from decimal import Decimal, ROUND_HALF_UP, localcontext
@@ -269,6 +286,7 @@ _TEXT_FILTERS = {
     "budget_amount": budget_amount,
     "answer_sum": answer_sum,
     "answer_scale": answer_scale,
+    "rounded_draw": rounded_draw,
 }
 _MISSING_TRAIT = object()
 

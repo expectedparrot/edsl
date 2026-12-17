@@ -170,6 +170,8 @@ def import_qsf_command(
     Check data.rank_grids for one-based radio ranks and optional unanswered rows.
     Inspect data.best_worst for MaxDiff row keys, column labels and export tags.
     For repeated budgets, trace each field version in data.budget_calculations.
+    Supply comparison_inputs under their exact scenario names. Check
+    data.rounded_draws for each unit draw, range and rounding precision.
     For whole-number slider allocations, data.budget_sliders maps choice IDs to options and starting positions.
     For independently validated numeric matrices, data.numeric_cells maps each field to row and column IDs.
     For fixed-total matrices, data.budget_cells maps budget options to row and column IDs.
@@ -727,6 +729,7 @@ def import_qsf_command(
         "pre_draw_inputs": [
             a for a in report.assignments if a.get("kind") == "pre_draw_scenario_input"
         ],
+        "rounded_draws": [a for a in report.assignments if a.get("kind") == "rounded_draw"],
         "contact_inputs": {
             key: name for a in report.assignments
             if a.get("kind") == "contact_scenario_input"

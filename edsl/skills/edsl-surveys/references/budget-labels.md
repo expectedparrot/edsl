@@ -67,3 +67,10 @@ for a separate late fee or a branch that sets negative balances to zero.
 Use a fresh name per round and compare each intermediate result with a
 hand calculation. For an import, follow the flow IDs and field names in
 \`data.budget_calculations\` and compare the saved source choice IDs.
+
+For an ordered test on a contact field, inspect `comparison_inputs` on
+the corresponding `data.budget_calculations` entry. Supply the exact
+scenario key, even if a similarly spelled field already exists. Blank
+or nonnumeric text fails the ordered test. Check the original amount
+and the updated balance on both sides of the cutoff. A comparison with
+no right operand still needs a threshold from the study author.

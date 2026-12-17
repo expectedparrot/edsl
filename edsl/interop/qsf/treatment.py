@@ -1111,8 +1111,14 @@ def independent_integer_fields(node, writers, spellings):
     return values, replace(node, raw={**node.raw, "EmbeddedData": declarations})
 
 
-def random_integer_fields(node, writers):
-    """Read independent integer draws, preserving literal siblings and recipient declarations."""
+_ROUND_BOUND = r"-?(?:[0-9]{1,7}(?:\.[0-9]{1,8})?|\.[0-9]{1,8})"
+_ROUNDED_DRAW = re.compile(
+    rf"\$e\{{\s*round\(\s*\$\{{rand://float/({_ROUND_BOUND}):({_ROUND_BOUND})\}}\s*,\s*([0-8])\s*\)\s*\}}"
+)
+
+
+def random_integer_fields(node, writers, *, include_rounded=False):
+    """Read independent draws. Only the root pass accepts rounded real draws."""
     if node.type != "embedded_data" or node.children:
         return None
     fields = node.raw.get("EmbeddedData")
@@ -1158,6 +1164,13 @@ def random_integer_fields(node, writers):
             if bounds is None:
                 return None
             draws[key] = bounds
+        elif include_rounded and (rounded := _ROUNDED_DRAW.fullmatch(value)):
+            from decimal import Decimal
+
+            low, high, places = rounded.groups()
+            if Decimal(low) >= Decimal(high):
+                return None
+            draws[key] = (low, high, int(places))
         elif (
             value == value.strip()
             and not any(c in value for c in "{}<")

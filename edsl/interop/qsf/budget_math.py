@@ -136,7 +136,7 @@ def _entry_source(compiler, qid, cid):
     return f"({name}.answer | budget_amount('{key}', {index}) if {name} is defined else '')"
 
 
-def _predicate(test, parser):
+def _predicate(test, parser, contacts, used):
     if (
         test.get("Type") != "Expression"
         or test.keys()
@@ -174,6 +174,14 @@ def _predicate(test, parser):
         left = parser.entry(*match.groups())
     elif test.get("LogicType") == "EmbeddedField" and key in parser.fields:
         left = parser.fields[key]
+    elif (
+        test.get("LogicType") == "EmbeddedField" and key in contacts
+        and test.get("Operator") in ("LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual")
+    ):
+        # Contact text is an operand for an ordered comparison only. Do not
+        # make it a constant, arithmetic input, or alias of a similar key.
+        used[key] = contacts[key]
+        left = contacts[key] + ".answer"
     else:
         return None
     op, right = test.get("Operator"), test.get("RightOperand")
@@ -314,9 +322,18 @@ class BudgetMath:
             dict(before), lambda qid, cid: _entry_source(c, qid, cid), constants
         )
         condition = None
+        used = {}
         if branch:
+            contacts = {
+                key: name
+                for a in c.assignments
+                if a.get("kind") in ("contact_scenario_input", "recipient_scenario_input")
+                for key, name in a["fields"].items()
+                if key in c.fields and c.fields[key][0] == name
+                and key not in self.invalid and c.writer_spellings[key.casefold()] <= 1
+            }
             condition = boolean_expression(
-                branch.branch_logic, lambda t: _predicate(t, parser)
+                branch.branch_logic, lambda t: _predicate(t, parser, contacts, used)
             )
             if not condition:
                 raise Unsupported
@@ -403,6 +420,7 @@ class BudgetMath:
                 kind="budget_calculation",
                 flow_id=action.id,
                 fields=outputs,
+                **({"comparison_inputs": used} if used else {}),
                 **({"branch_flow_id": branch.id} if branch else {}),
             )
         )

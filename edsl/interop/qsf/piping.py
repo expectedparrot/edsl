@@ -273,6 +273,24 @@ class SliderValues:
         return "{{ (" + total + " if " + ready + " else '') }}"
 
 
+@dataclass(frozen=True)
+class RoutedSlider:
+    visits: tuple[tuple[str, str, str], ...]
+    decimals: int
+
+    def expression(self):
+        # A saved answer can survive a route change. Render the active copy
+        # only, even when both alternatives have previously been submitted.
+        terms = []
+        for reader, value, name in self.visits:
+            amount = f"{name}.answer" + (" | int" if self.decimals == 0 else "")
+            terms.append(
+                f"({amount} if {reader} is defined and {reader}.answer == {value!r} "
+                f"and {name} is defined and {name}.answer is number and {name}.answer is not boolean else '')"
+            )
+        return "{{ " + " ~ ".join(terms) + " }}"
+
+
 def text_answer_expression(name):
     return f"({name}.answer if {name} is defined and {name}.answer is string else '')"
 
@@ -761,7 +779,9 @@ def pipe_text(text, answers, *, prompt=False, expanded=False, keyed_label=False)
             return "{{ " + expression + " | verbatim }}" if expression else match[0]
         if isinstance(name, ChoiceRecode):
             return "{{ " + name.expression() + " | verbatim }}"
-        if isinstance(name, SliderValues):
+        if isinstance(name, RoutedSlider) and not prompt:
+            return match[0]
+        if isinstance(name, (SliderValues, RoutedSlider)):
             if re.search(r"<(?:img|iframe|audio|video|object|embed)\b", text, re.I):
                 return match[0]
             return name.expression()

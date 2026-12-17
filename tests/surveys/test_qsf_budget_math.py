@@ -188,3 +188,25 @@ def test_cli_reports_versions_in_source_order(tmp_path):
     ]
     assert versions[1]["fields"]["due"] != versions[2]["fields"]["due"]
     assert versions[2]["branch_flow_id"] == "FL_if"
+
+
+@pytest.mark.parametrize("incoming,applied", [
+    ("02", True), (2, True), ("2.01", True), ("1.99", False),
+    ("", False), ("NaN", False), (True, False), (None, False),
+])
+def test_compare_contact_text_only_as_a_numeric_predicate(incoming, applied):
+    data, flow = example()
+    flow[3]["BranchLogic"]["0"]["0"] = dict(
+        Type="Expression", LogicType="EmbeddedField", LeftOperand="band",
+        Operator="GreaterThanOrEqual", RightOperand="2",
+    )
+    report = import_qsf(data)
+    branch, = [a for a in report.assignments if a.get("branch_flow_id") == "FL_if"]
+    assert branch["comparison_inputs"] == {"band": "qsf_band"}
+    survey = Survey.from_dict(report.survey.to_dict())
+    context = {"scenario": {"band": incoming, "Band": "99"}, "pay": {"answer": [60, 40]},
+               "qsf_draw_draw": {"answer": .5}}
+    for q in survey.questions:
+        if q.question_type == "compute":
+            context[q.question_name] = q.answer_question_directly(context)
+    assert context[branch["fields"]["due"]]["answer"] == (12 if applied else 23)
