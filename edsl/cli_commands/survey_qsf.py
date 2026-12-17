@@ -177,6 +177,8 @@ def import_qsf_command(
     report before running the survey; unsupported questions may be omitted.
     Review data.choice_layouts for missing choice or row orders. Keep
     choice_ids intact and fill randomization only from confirmed settings.
+    Check the matching question IDs in data.order_evidence before using
+    data.proposed_choice_layouts. The import never applies a proposal.
     Omit unresolved questions from the --choice-layouts file.
     For data.slider_sources, confirm the missing ID against the branch and
     every referenced prompt before filling in replacement_qid.

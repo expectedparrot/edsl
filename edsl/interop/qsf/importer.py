@@ -1138,7 +1138,8 @@ def import_qsf(
     For an absent advanced choice or row layout, fill the randomization
     policy in the returned choice_layouts entry and pass the confirmed
     mapping as choice_layouts. The original source stays unchanged.
-    Pass a local wide CSV as order_evidence to review missing two-item orders.
+    Review proposed_choice_layouts for matching fixed response scales in
+    shuffled groups. Pass order_evidence to check a local two-item rank CSV instead.
     Only counts and proposed_choice_layouts are returned. No proposal is applied.
     Use slider_sources to bind a confirmed replacement for a missing slider
     referenced by both a branch and a prompt. Preserve the draft record.
@@ -1190,10 +1191,16 @@ def import_qsf(
         ):
             raise ValueError("quota_exit_priority needs distinct EndCurrentSurvey quota IDs")
     data, layouts = restore_choice_layouts(data, choice_layouts)
+    evidence, proposed = {}, {}
     if order_evidence is not None:
         from .order_evidence import review_choice_orders
 
         evidence, proposed = review_choice_orders(data, layouts, order_evidence)
+    elif layouts and not choice_layouts:
+        from .peer_orders import propose_fixed_orders
+
+        reachable, _ = _reachable_root(original)
+        evidence, proposed = propose_fixed_orders(data, _block_placements(reachable), layouts)
     data, repeats = collapse_adjacent_choice_ids(data)
     revised = (
         choice_layouts or repeats or slider_sources
@@ -1286,9 +1293,8 @@ def import_qsf(
                 raise ValueError("The replacement slider did not bind every branch and prompt")
     result.library_blocks = supplied_blocks
     result.choice_layouts = layouts
-    if order_evidence is not None:
-        result.order_evidence = evidence
-        result.proposed_choice_layouts = proposed
+    result.order_evidence = evidence
+    result.proposed_choice_layouts = proposed
     result.repeated_choice_ids = repeats
     for qid in repeats:
         result.diagnostics.append(QSFDiagnostic(

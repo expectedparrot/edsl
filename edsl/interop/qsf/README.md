@@ -23,6 +23,29 @@ Supply confirmed entries through `import_qsf(data, choice_layouts=orders)`,
 `Survey.from_qsf(data, choice_layouts=orders)` or `--choice-layouts` on
 `ep surveys import-qsf`.
 
+### Matching response scales in shuffled groups
+
+When no layout or rank file is supplied, the importer looks for two
+patterns in live blocks that shuffle all questions after fixed instructions.
+
+- `repeated_matrices` requires four or more copies of an entire group of
+  at least three matching Likert matrices. All other matrices in those
+  groups must have explicit fixed row order.
+- `numbered_scale` requires at least five horizontal single-choice questions
+  with the same response scale. The five or more labels must visibly start
+  with their consecutive positions. All other items must use fixed order.
+  Reverse scoring changes numerical codes independently of display order.
+
+Inspect `data.order_evidence[qid].witnesses` and
+`data.proposed_choice_layouts[qid]` in the CLI receipt. The proposal keeps
+the source row or option order and preserves the shuffle of whole questions.
+The original advanced layout could have been different. The draft still
+reports the missing setting. Verify the design, then pass only confirmed
+entries with `--choice-layouts`. In Python inspect `report.order_evidence`
+and `report.proposed_choice_layouts` before using `choice_layouts=`.
+
+### Reviewing a display-order export
+
 For a missing two-item layout, review a local UTF-8 CSV with one header
 row and one rank column per ID, such as `bid_DO_3` and `bid_DO_5`. Use the
 same study and survey version. Remove metadata rows and unrelated columns.

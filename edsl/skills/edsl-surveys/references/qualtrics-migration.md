@@ -96,6 +96,14 @@ pinned, hidden or sampled options. Check multiple sessions, repeat visits,
 answer codes and any enclosing block draw. Use the native option or row
 shuffle for new designs. Never treat a test layout as recovered evidence.
 
+When a block shuffles entire questions, inspect `data.order_evidence` for
+`repeated_matrices` or `numbered_scale`. Check the witness IDs in the
+original QSF. Compare the prompts and response positions across all copies,
+including any reverse-scored items. Verify the suggested fixed policy in
+`data.proposed_choice_layouts` with the study author before applying it.
+After import, check that question order still varies while the confirmed
+rows or response labels stay fixed.
+
 For shuffled picture cards, check the original choice IDs as well as the
 pictures. Two cards can use the same file. Select both, save and reload, then
 check that each ID has its own rank. In a Coopr backend test, pass a fresh
