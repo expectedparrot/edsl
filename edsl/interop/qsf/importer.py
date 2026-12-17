@@ -822,6 +822,8 @@ class QSFImportResult(_GraphicCaptions):
     choice_layouts: dict[str, dict] = field(default_factory=dict)
     order_evidence: dict[str, dict] = field(default_factory=dict)
     proposed_choice_layouts: dict[str, dict] = field(default_factory=dict)
+    choice_scoring: dict[str, dict] = field(default_factory=dict)
+    inferred_option_orders: dict[str, dict] = field(default_factory=dict)
     inferred_matrix_orders: dict[str, dict] = field(default_factory=dict)
     inferred_slider_shuffles: dict[str, dict] = field(default_factory=dict)
     inferred_card_shuffles: dict[str, dict] = field(default_factory=dict)
@@ -842,6 +844,22 @@ class QSFImportResult(_GraphicCaptions):
             for item in self.survey.questions
             if item.question_name in self.slider_settings and item.not_applicable_label
         }
+
+    def encode_scored_choices(self, answers):
+        """Look up authored codes and grade entries by saved answer, independent of display position."""
+        cells = {}
+        for name, options in self.choice_scoring.items():
+            if name not in answers:
+                continue
+            value = answers[name]
+            if value is None:
+                cells[name] = None
+            elif not isinstance(value, str) or value not in options:
+                raise ValueError(f"Unknown answer for {name}")
+            else:
+                cell = options[value]
+                cells[name] = dict(cell, grades=cell["grades"].copy())
+        return cells
 
     def encode_slider_answers(self, answers):
         """Return the supplied slider cells in Qualtrics form, keyed by EDSL name."""
@@ -1176,6 +1194,8 @@ def import_qsf(
     to review a local Qualtrics CSV with ranks, display orders or matrix
     responses, or a legacy SPSS .sav with numbered display order parts.
     Check inferred_matrix_orders for fixed or shuffled rows in repeated blocks.
+    Inspect inferred_option_orders for draft order in graded quizzes and
+    numbered scales. Use encode_scored_choices to map saved answers locally.
     Order evidence never applies proposals. Check inferred_card_shuffles
     and inferred_slider_shuffles for draft shuffles in balanced arms. Supply
     choice_layouts to confirm or override it before fielding.
@@ -1272,13 +1292,14 @@ def import_qsf(
             raise ValueError("quota_exit_priority needs distinct EndCurrentSurvey quota IDs")
     data, layouts = restore_choice_layouts(data, choice_layouts)
     evidence, proposed, inferred_layouts = {}, {}, {}
-    card_shuffles, slider_shuffles, matrix_orders = {}, {}, {}
+    card_shuffles, slider_shuffles, matrix_orders, option_orders = {}, {}, {}, {}
     if order_evidence is not None:
         from .order_evidence import review_choice_orders
 
         evidence, proposed = review_choice_orders(data, layouts, order_evidence)
     elif layouts and not choice_layouts:
         from .matrix_orders import infer_matrix_orders
+        from .option_orders import infer_option_orders
         from .peer_orders import propose_peer_orders
 
         reachable, _ = _reachable_root(original)
@@ -1287,7 +1308,8 @@ def import_qsf(
             data, placements, layouts, questions={q.id: q for q in original.questions}
         )
         matrix_orders = infer_matrix_orders(reachable, data, placements, layouts, evidence)
-        if matrix_orders:
+        option_orders = infer_option_orders(reachable, data, placements, layouts, evidence)
+        if matrix_orders or option_orders:
             proposed = {}
         if allocation_scope:
             from .card_shuffles import infer_card_shuffles
@@ -1295,7 +1317,7 @@ def import_qsf(
 
             card_shuffles = infer_card_shuffles(reachable, data, placements, layouts)
             slider_shuffles = infer_slider_shuffles(reachable, data, placements, layouts)
-        inferred_layouts = {**card_shuffles, **slider_shuffles, **matrix_orders}
+        inferred_layouts = {**card_shuffles, **slider_shuffles, **matrix_orders, **option_orders}
         if inferred_layouts:
             data, _ = restore_choice_layouts(data, {
                 key: dict(choice_ids=row["choice_ids"], randomization=row["randomization"])
@@ -1456,6 +1478,17 @@ def import_qsf(
                 raise ValueError("The replacement slider did not bind every branch and prompt")
     result.library_blocks = supplied_blocks
     result.choice_layouts = layouts
+    from .option_orders import choice_scoring
+
+    result.choice_scoring = choice_scoring(result, raw_questions, duplicate_qids)
+    for key, info in option_orders.items():
+        result.inferred_option_orders[key] = info
+        order = "shuffles text answers" if info["randomization"]["Type"] == "All" else "keeps numbered options fixed"
+        result.diagnostics.append(QSFDiagnostic(
+            key, "InferredOptionOrder",
+            f"Missing option layout in {info['block_id']}. The draft {order}. "
+            "Confirm the answer order separately from the question shuffle before launch.",
+        ))
     for key, info in matrix_orders.items():
         result.inferred_matrix_orders[key] = info
         order = "shuffles rows independently" if info["randomization"]["Type"] == "All" else "keeps rows fixed"

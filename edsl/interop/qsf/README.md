@@ -97,6 +97,33 @@ save only confirmed entries to `orders.json` and reimport with
 order_evidence="ranks.csv")` to get the same two report fields. Individual
 responses are never included in the report.
 
+**Check answer order and scoring separately.** A shuffled question block
+can contain both fixed and shuffled options. Inspect
+`data.inferred_option_orders` and the `QSF_INFERRED_OPTION_ORDER` warning.
+For a quiz with the same one-point rubric throughout, a draft can shuffle
+text answers if at least four text peers shuffle, their correct keys cover
+every position and at least three increasing numeric sets stay fixed.
+For a numbered scale, a draft can keep the same visible scale fixed when
+the intact items agree and include at least two forward and two reverse
+keys. Both rules require one shuffled pool. Only the quiz text items
+use `questions_to_randomize` for answer order.
+
+These are estimates. The source layout stays null in `choice_layouts`.
+Review the witnesses and controls. To confirm or change the draft, copy
+only `choice_ids` and `randomization` under each QID into a JSON file
+and pass it with `--choice-layouts`. Strict mode rejects unconfirmed
+drafts. Supplying `--order-evidence` disables automatic inference.
+
+Keep the local `.qsf-report.json` private. Its `choice_scoring` field
+can reveal answer keys. For static single-choice items with unique plain
+labels and explicit recodes or one graded key, use
+`report.encode_scored_choices({"item": "Red"})` on saved answer labels.
+Each entry gives the original choice ID, recode (defaults to that ID)
+and category grades, even if the display position changed. A supplied
+null stays null. Unknown labels raise an error. Unmapped questions are
+omitted. The lookup leaves categories separate and adds no score to
+the survey or Humanize schema.
+
 **Check repeated matrices inside one flow draw.** The order of blocks,
 the order of whole grids inside a block and the order of rows inside a grid
 are separate decisions. Inspect `data.inferred_matrix_orders` first. The

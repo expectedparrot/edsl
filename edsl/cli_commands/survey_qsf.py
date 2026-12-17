@@ -212,6 +212,8 @@ def import_qsf_command(
     Check the matching question IDs in data.order_evidence before using
     data.proposed_choice_layouts. For full shuffles compare witnesses to
     fixed_controls in graded quizzes or shuffled_controls in parallel grids.
+    Check data.inferred_option_orders for graded text answers and numbered
+    scales. The local report can contain answer keys in choice_scoring.
     The import never applies a proposal. For parallel blocks in one draw,
     check data.inferred_matrix_orders for fixed or independently shuffled
     rows in the draft. Check data.inferred_card_shuffles
@@ -848,6 +850,7 @@ def import_qsf_command(
         "order_evidence": report.order_evidence,
         "proposed_choice_layouts": report.proposed_choice_layouts,
         "inferred_card_shuffles": report.inferred_card_shuffles,
+        "inferred_option_orders": report.inferred_option_orders,
         "inferred_matrix_orders": report.inferred_matrix_orders,
         "inferred_slider_shuffles": report.inferred_slider_shuffles,
         "scale_totals": report.scale_totals,
@@ -1893,6 +1896,7 @@ def import_qsf_command(
     document = {
         "format": "edsl-qsf-import-report-v1",
         "source": source,
+        "choice_scoring": report.choice_scoring,
         "survey": report.survey.to_dict(),
         **_scenario_attachment(report),
         "humanize_schema": report.humanize_schema,
@@ -1908,6 +1912,7 @@ def import_qsf_command(
         "order_evidence": report.order_evidence,
         "proposed_choice_layouts": report.proposed_choice_layouts,
         "inferred_card_shuffles": report.inferred_card_shuffles,
+        "inferred_option_orders": report.inferred_option_orders,
         "inferred_matrix_orders": report.inferred_matrix_orders,
         "inferred_slider_shuffles": report.inferred_slider_shuffles,
         "scale_totals": report.scale_totals,
@@ -2169,6 +2174,12 @@ def import_qsf_command(
     except Exception as exc:
         error("QSF_WRITE_ERROR", str(exc), details=[summary], exit_code=EXIT_ERROR)
     warnings = []
+    if summary["inferred_option_orders"]:
+        warnings.append({
+            "code": "QSF_INFERRED_OPTION_ORDER",
+            "message": "The draft follows comparable choices in a shuffled block. "
+                       "Review inferred_option_orders and confirm the option order before launch.",
+        })
     if summary["inferred_matrix_orders"]:
         warnings.append({
             "code": "QSF_INFERRED_MATRIX_ORDER",
