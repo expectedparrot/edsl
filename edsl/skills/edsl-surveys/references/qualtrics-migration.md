@@ -1008,6 +1008,16 @@ for text or media before treating an unmapped display as a spacer.
 
 When importing archives, follow `data.timer_restoration_guide` for [deleted or unplaced timers](../../edsl-human-survey/references/archived-timers.md). Keep the two scopes distinct. Verify the original survey is unchanged and restore the timer only on a deliberately chosen page. Check the condition with matching and nonmatching inputs.
 
+When a follow-up depends on submitting a timed page, inspect
+`data.timer_presence`. A submitted page with zero clicks passes a
+nonempty Click Count check. A skipped page supplies no value. For a
+timed card sort, review `data.group_rank_drafts` and check the active
+illustrations against the draggable choices. Exercise every draw.
+
+Check `data.browser_metadata` for `fields_outside_order`. A hidden item
+can declare seven inputs and list only three in its display order.
+Review the full capture with the researcher, including the user agent.
+
 For a condition on Page Submit, check the timer’s `source.choice_ids.page_submit` against the QSF locator. The block must finish before the condition can run, even after shuffling. Verify the `page_submit_field` rule below, at and above the cutoff. Replay a sample that omits the page, check that no comparison matches, and test a refresh after a measured submission. For model simulations explicitly supply the scenario value in seconds.
 
 For a timer with `standalone_message`, check that only the timer occupies the source page. Include implicit breaks after skip logic. Preview both the skip route and the blank page in Humanize, confirm the minimum wait and deadline, and verify the timing export uses the original tag. Investigate any lost neighboring prompt before launch.

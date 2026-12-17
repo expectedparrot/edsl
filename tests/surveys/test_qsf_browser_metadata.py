@@ -279,3 +279,80 @@ def test_browser_branch_receipt_and_shared_state_visits(tmp_path):
     assert receipt("device", browser_branches())["user_agent_fields"] == {"QID3": "qsf_user_agent_QID3"}
     state = receipt("visits", sampled_visits())["shared_page_allocators"]
     assert set(state) == {"BL_1"} and len(set(state["BL_1"]["questions"])) == 2
+
+
+def standard_fields():
+    data, block, raw = instrument()
+    raw["Choices"] = {
+        str(i): {"Display": label, "TextEntry": 1}
+        for i, label in enumerate((
+            "Browser", "Version", "Operating System", "Screen Resolution",
+            "Flash Version", "Java Support", "User Agent",
+        ), 1)
+    }
+    raw["ChoiceOrder"] = ["1", "2", "3"]
+    return data, block, raw
+
+
+def test_partial_display_order_keeps_all_declared_browser_inputs(tmp_path):
+    import json
+
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    data, _, _ = standard_fields()
+    qsf, output = tmp_path / "browser.qsf", tmp_path / "browser.json"
+    qsf.write_text(json.dumps(data))
+    result = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(qsf), "--output", str(tmp_path / "browser.ep"),
+        "--report", str(output),
+    ])
+    assert result.exit_code == 0, result.output
+    saved = json.loads(output.read_text())
+    record, = json.loads(result.stdout)["data"]["browser_metadata"]
+    assert [record] == saved["browser_metadata"]
+    assert record["source_choice_order"] == ["1", "2", "3"]
+    assert record["fields_outside_order"] == [
+        "screen_resolution", "flash_version", "java_support", "user_agent",
+    ]
+    capture, = saved["humanize_schema"]["survey"]["browser_metadata"]
+    assert record["capture"] == capture
+    assert len(capture["fields"]) == 7 and capture["fields"]["user_agent"] == "Device_User Agent"
+    assert any(d["feature"] == "BrowserFieldOrder" for d in saved["diagnostics"])
+
+
+def test_partial_display_order_survives_archive_without_activating_capture():
+    data, block, raw = standard_fields()
+    raw["ChoiceOrder"] = [4, 7]
+    data["SurveyElements"][2]["Payload"].append(
+        dict(ID="BL_trash", Type="Trash", BlockElements=[block["BlockElements"].pop()])
+    )
+    result = import_qsf(data, include_archived_questions=True)
+    assert not result.browser_metadata
+    template = result.archived_questions.metadata_templates["QID3"]
+    assert template["source_choice_order"] == [4, 7]
+    assert "user_agent" not in template["fields_outside_order"]
+    assert "browser" in template["fields_outside_order"]
+    assert len(bind_metadata_to_page(template, "visit")["fields"]) == 7
+
+
+@pytest.mark.parametrize("order", [[], [1, "1"], [9], [True], "123", [{}]])
+def test_partial_browser_order_must_contain_known_distinct_ids(order):
+    data, _, raw = standard_fields()
+    raw["ChoiceOrder"] = order
+    assert "reason" in import_qsf(data).browser_metadata[0]
+
+
+@pytest.mark.parametrize("fault", ["disabled", "custom", "missing", "repeated"])
+def test_partial_order_cannot_enable_uncertain_browser_fields(fault):
+    data, _, raw = standard_fields()
+    last = raw["Choices"]["7"]
+    if fault == "disabled":
+        last["TextEntry"] = 0
+    elif fault == "custom":
+        last["DisplayLogic"] = {"hidden": True}
+    elif fault == "missing":
+        raw["Choices"].pop("7")
+    else:
+        last["Display"] = "Browser"
+    assert "reason" in import_qsf(data).browser_metadata[0]

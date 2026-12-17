@@ -41,6 +41,8 @@ same fixed group whose visibility is settled before the page opens.
 Use one condition per timer. Check that the control visit is unrecorded
 when either message appears, including after going back.
 
+For a branch on whether a timed page was submitted, use `page_submit_field` and test for a numeric value. In QSF imports, check `data.timer_presence`. Replay a skipped page and a submission with zero clicks. Before publishing browser captures, review any `fields_outside_order` in `data.browser_metadata`.
+
 For a passive timer assigned to a random page slot, run `ep skills show edsl-surveys --reference references/shuffled-timer-slots.md`. Pair `slot_question` with its original group. Test each possible destination.
 
 To show several numerical inputs together with a running total, use group presentation with `format.type="numeric_row"`. Run `ep skills show edsl-surveys --reference references/numeric-rows.md` to shuffle the rows within a moving page. Check units and named answers in both row orders. The total is informational.

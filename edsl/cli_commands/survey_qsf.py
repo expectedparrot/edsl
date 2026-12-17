@@ -183,6 +183,7 @@ def import_qsf_command(
     original and compare data.reading_passages with the source image counts.
     For device branches and question visibility, data.device_types_field
     names the scenario field for replaying mobile, desktop and unknown devices.
+    Check fields_outside_order in data.browser_metadata before publishing a Meta capture.
     For skip_if_empty in data.browser_metadata or data.page_timers, replay
     a route with no visible prompts and verify that its export cells stay blank.
     With --include-archived-questions, inspect data.timer_restoration_guide
@@ -226,6 +227,7 @@ def import_qsf_command(
     Inspect data.appended_choices for inferred pins, including before_fixed_id.
     Inspect data.shuffled_write_ins for text box labels on shuffled questions.
     For deleted empty Hot Spots and group rankings, inspect data.interaction_restoration.
+    Inspect data.timer_presence for branches testing a submitted timer value.
     Check data.control_page_timers for group clocks that run only when
     none of the listed prompts is served. Check the control and each treatment.
     Check data.conditional_page_timers for clocks that run only when a
@@ -924,6 +926,12 @@ def import_qsf_command(
             clocks = {qid: t["clock_input"] for qid, t in templates.items() if "clock_input" in t}
             if clocks:
                 summary["archived_timer_clocks"] = clocks
+        presence = {
+            row["qid"]: {"metrics": row["presence_metrics"], "field": row["timer"]["page_submit_field"]}
+            for row in records if row.get("presence_metrics")
+        }
+        if presence:
+            summary[prefix + "timer_presence"] = presence
         conditional = {
             row["timer"]["key"]: row["timer"]["when_served"]
             for row in records if row.get("timer", {}).get("when_served")
@@ -984,6 +992,9 @@ def import_qsf_command(
             }
         if shuffled_write_ins:
             summary[prefix + "shuffled_write_ins"] = shuffled_write_ins
+        drafts = [name for name, mapping in bank.group_ranks.items() if mapping.alternate_prompt]
+        if drafts:
+            summary[prefix + "group_rank_drafts"] = drafts
         for key, attr in (
             ("ranked_write_ins", "write_in_options"),
             ("initial_groups", "initial_groups"),
@@ -1016,6 +1027,8 @@ def import_qsf_command(
                     numeric.setdefault(name, {})[key] = sources
         if numeric:
             summary["numeric_option_answers"] = numeric
+    if report.browser_metadata:
+        summary["browser_metadata"] = report.browser_metadata
     agents = {
         row["qid"]: row["capture"]["user_agent_field"] for row in report.browser_metadata
         if row.get("capture", {}).get("user_agent_field")

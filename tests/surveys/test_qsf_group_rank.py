@@ -509,3 +509,42 @@ def test_invalid_matching_constraints(kwargs):
     kwargs.setdefault("required_matches", {"A": "Blue", "B": "Green"})
     with pytest.raises(QuestionCreationValidationError):
         QuestionGroupRank("cards", "Match", ["Blue", "Green"], ["A", "B"], **kwargs)
+
+
+def illustrated_draft(tmp_path):
+    data, files = _inline_deck(tmp_path)
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Configuration"]["QuestionDescriptionOption"] = "UseText"
+    intro = "Sort the pictures of fruit into two groups. " * 3
+    raw["QuestionDescription"] = intro[:97] + "..."
+    raw["QuestionText"] = intro + raw["QuestionText"]
+    raw["Choices"]["2"] = raw["Choices"]["7"].copy()
+    raw["QuestionText_Unsafe"] = 'Sort the tools <img src="https://example.org/tools.png">'
+    return data, raw, files
+
+
+def test_card_images_and_generated_summary_identify_current_prompt(tmp_path):
+    data, raw, files = illustrated_draft(tmp_path)
+    report = import_qsf(data, graphics=files)
+    assert report.group_ranks["sort"].alternate_prompt == raw["QuestionText_Unsafe"]
+    assert len(report.scenario_list[0]) == 1
+    assert "fruit" in report.survey["sort"].question_text
+    assert "tools" not in str(report.humanize_schema) + str(report.survey.to_dict())
+
+
+@pytest.mark.parametrize("fault", ["shared", "prefix", "active", "mismatch", "custom"])
+def test_inconsistent_illustrated_draft_cannot_choose_the_stimulus(tmp_path, fault):
+    data, raw, files = illustrated_draft(tmp_path)
+    if fault == "shared":
+        raw["QuestionText_Unsafe"] = raw["QuestionText_Unsafe"].replace("tools.png", "picture.png")
+    elif fault == "prefix":
+        raw["QuestionText_Unsafe"] = raw["QuestionDescription"][:-3] + raw["QuestionText_Unsafe"]
+    elif fault == "active":
+        raw["QuestionText_Unsafe"] += '<script>alert(1)</script>'
+    elif fault == "mismatch":
+        files["https://example.org/other.png"] = next(iter(files.values()))
+        raw["QuestionText"] = raw["QuestionText"].replace("picture.png", "other.png")
+    else:
+        raw["Configuration"]["QuestionDescriptionOption"] = "Specify"
+    report = import_qsf(data, graphics=files)
+    assert not report.scenario_list and "sort" not in report.survey.question_names

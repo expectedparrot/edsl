@@ -324,11 +324,14 @@ def group_rank_question(raw, name, css, *, compiler=None):
         key, file = graphic_from_url(compiler.graphics, attrs["src"])
         return {"field": bind(key, file), **spec}
 
+    card_urls = set()
+
     def picture_label(value):
         found = []
 
         def record(attrs, _tag):
             spec = picture(attrs)
+            card_urls.add(attrs["src"])
             found.append(spec)
             return spec
 
@@ -440,20 +443,15 @@ def group_rank_question(raw, name, css, *, compiler=None):
     if raw.get("QuestionText_Safe") and display(raw["QuestionText_Safe"]) != prompt:
         raise ValueError("Group/rank alternate prompt differs from the current text")
     alternate = raw.get("QuestionText_Unsafe")
-    if alternate and display(alternate) != prompt:
-        # Some editors retain an earlier wording here. Require independent
-        # agreement with the current stem and a purely passive alternate.
-        if not isinstance(alternate, str) or display(raw.get("QuestionDescription")) != prompt:
-            raise ValueError("Group/rank alternate prompt differs from the current text")
-        styled_prompt(alternate, name)
-    else:
-        alternate = None
+    current_text = prompt
+    prompt_urls = set()
     content = None
     if re.search(r"<[a-zA-Z]", text):
         references = []
 
         def prompt_image(attrs, tag):
             spec = picture(attrs)
+            prompt_urls.add(attrs["src"])
             # Keep the model stimulus and the Humanize nodes in the same order.
             references.append((tag, spec))
             return spec
@@ -464,6 +462,40 @@ def group_rank_question(raw, name, css, *, compiler=None):
             alt = re.sub(r"([\\\[\]])", r"\\\1", spec.get("alt", ""))
             model_text = model_text.replace(tag, "![" + alt + "]({{ scenario." + spec["field"] + " }})", 1)
         prompt = display(model_text)
+    if alternate and not isinstance(alternate, str):
+        raise ValueError("Invalid group/rank alternate prompt")
+    if alternate and display(alternate) != current_text:
+        description = raw.get("QuestionDescription") or ""
+        if not isinstance(description, str):
+            raise ValueError("Invalid group/rank question description")
+        if display(description) == current_text:
+            styled_prompt(alternate, name)
+        else:
+            # A generated description can end at 100 characters. Only accept
+            # that prefix when the current illustrations match every card
+            # and the older version depicts a different set of pictures.
+            prefix = " ".join(display(description[:-3]).split())
+            if not (
+                config.get("QuestionDescriptionOption") == "UseText"
+                and len(description) == 100 and description.endswith("...") and prefix
+                and " ".join(current_text.split()).startswith(prefix)
+                and not " ".join(display(alternate).split()).startswith(prefix)
+                and card_urls and prompt_urls == card_urls and len(cards) == len(choices)
+            ):
+                raise ValueError("Group/rank alternate prompt differs from the current text")
+            draft_urls = set()
+
+            def draft_image(attrs, _tag):
+                spec = _picture_attributes(attrs)
+                graphic_from_url({}, attrs["src"])  # Validate without binding a file.
+                draft_urls.add(attrs["src"])
+                return spec
+
+            styled_prompt(alternate, name, image=draft_image)
+            if not draft_urls or draft_urls & card_urls:
+                raise ValueError("Ambiguous group/rank draft images")
+    else:
+        alternate = None
     modes = {choices[cid]: mode for cid, mode in entries.items()}
     mapping = GroupRankColumns(
         choices, groups, raw.get("RecodeValues") or {}, raw.get("VariableNaming") or {},

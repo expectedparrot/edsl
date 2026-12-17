@@ -98,3 +98,42 @@ def test_page_submit_routing_field_requires_metric_and_distinct_name():
     timer["metrics"] = ["click_count"]
     with pytest.raises(HumanizeSchemaValidationError, match="page_submit metric"):
         validate_humanize_schema(report.survey, schema)
+
+
+@pytest.mark.parametrize("placement", ["display", "branch"])
+@pytest.mark.parametrize("key,metric", [("3", "click_count"), ("9", "page_submit")])
+def test_timer_presence_accepts_a_submitted_zero_only(placement, key, metric):
+    data, test = timed_gate(placement)
+    test.pop("RightOperand")
+    test.update(Operator="NotEmpty", ChoiceLocator=f"q://QIDtimer/ChoiceNumericEntryValue/{key}")
+    report = import_qsf(data)
+    record, = report.page_timers
+    assert record["presence_metrics"] == [metric]
+    timer, = report.humanize_schema["survey"]["page_timers"]
+    field = "scenario." + timer["page_submit_field"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    for values, expected in [({}, "finish"), ({field: 0}, "detail"), ({field: 1.2}, "detail")]:
+        assert survey.next_group(timer["page"]["group"], values)["question_names"] == [expected]
+
+
+@pytest.mark.parametrize("fault", ["first", "no_time", "repeat", "wrong_id", "value", "future"])
+def test_incomplete_timer_cannot_prove_presence(fault):
+    data, test = timed_gate("branch")
+    test.update(Operator="NotEmpty", ChoiceLocator="q://QIDtimer/ChoiceNumericEntryValue/3")
+    if fault != "value":
+        test.pop("RightOperand")
+    choices = data["SurveyElements"][1]["Payload"]["Choices"]
+    if fault == "first":
+        choices["3"]["Display"] = "First Click"
+    elif fault == "no_time":
+        del choices["9"]
+    elif fault == "repeat":
+        choices["4"] = choices["3"].copy()
+    elif fault == "wrong_id":
+        test["LeftOperand"] = "q://QIDtimer/ChoiceNumericEntryValue/9"
+    elif fault == "future":
+        flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+        flow[:2] = reversed(flow[:2])
+    report = import_qsf(data)
+    assert not any(row.get("presence_metrics") for row in report.page_timers)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)

@@ -73,7 +73,7 @@ from .interaction_templates import deleted_interaction_template
 from .input_templates import deleted_input_template
 from .scale_templates import deleted_scale_template
 from .timing import (
-    bind_timers, deleted_timer_template, page_submit_comparison, standalone_timer_pages,
+    bind_timers, deleted_timer_template, page_submit_comparison, standalone_timer_pages, submitted_timer_metric,
 )
 from .static_messages import visible_message_html
 from .matrix_displays import display_matrix, video_matrix
@@ -1509,6 +1509,7 @@ class _Compiler:
         self.submitted_answers = {}
         self.submitted_blocks = {}
         self.page_submit_fields = {}
+        self.timer_presence = defaultdict(set)
         self.user_agent_fields = {}
         self.optional_score_answers = {}
         self.score_predecessors = scored_visits(self.execution_flow)
@@ -1845,6 +1846,13 @@ class _Compiler:
             submitted_followups=self.submitted_followups,
         )
         for record in metadata:
+            if record.get("fields_outside_order"):
+                self.report(
+                    record["qid"], "BrowserFieldOrder",
+                    "Check all declared browser fields before launch. The display order omits "
+                    + ", ".join(record["fields_outside_order"]),
+                    category="question_content",
+                )
             if record["qid"] in self.user_agent_fields and "capture" not in record:
                 record["unbound_routing_field"] = self.user_agent_fields[record["qid"]]
                 self.report(record["qid"], "BranchLogic", "Browser branch requires a submitted capture")
@@ -1897,6 +1905,8 @@ class _Compiler:
         for record in timers:
             if "timer" in record and record["qid"] in self.page_submit_fields:
                 record["timer"]["page_submit_field"] = self.page_submit_fields[record["qid"]]
+                if metrics := self.timer_presence.get(record["qid"]):
+                    record["presence_metrics"] = sorted(metrics)
             self.report(
                 record["qid"],
                 "Timing",
@@ -3299,10 +3309,11 @@ class _Compiler:
             )
         if raw.get("QuestionType") == "Timing":
             comparison = page_submit_comparison(test, raw)
+            presence = submitted_timer_metric(test, raw)
             # Only a unique completed placement can own this measurement.
             # A timer in the same shuffle may still be in the future.
             if (
-                not comparison or self.scripted
+                not (comparison or presence) or self.scripted
                 or self.question_placements[qid] != 1 or self.referenced[qid] != 1
                 or not any(
                     block.id in preceding and qid in rows and qid not in eligibility
@@ -3315,6 +3326,9 @@ class _Compiler:
                     "qsf_page_submit_" + qid[:48], "qsf_timer", self.scenario_field_names
                 )
             name = "scenario." + self.page_submit_fields[qid]
+            if presence:
+                self.timer_presence[qid].add(presence)
+                return "'{{ scenario is defined and " + name + " is number }}' == 'True'"
             op, threshold = comparison
             # Missing visits must fail even a less-than comparison against
             # a positive threshold. A real zero-second visit is distinct.

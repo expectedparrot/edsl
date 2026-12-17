@@ -455,7 +455,13 @@ Include the pictures in the feedback. Compare `data.reading_passages` with
 the number of pictures in each message and check their order and sizes.
 A `Media` warning can mean the message still has a URL in place of an image.
 
-Look for `skip_if_empty` in `data.browser_metadata` and `data.page_timers`.
+Inspect `data.browser_metadata` for a partial display order. Confirm each
+metric in `fields_outside_order` before publishing. For a timed card sort,
+check `data.group_rank_drafts` for saved alternate wording and
+`data.timer_presence` for the routing field. Replay a skipped visit
+and a submitted visit with zero clicks.
+
+Look for `skip_if_empty` in the saved report's `browser_metadata` and `page_timers`.
 Try one assignment that reveals a prompt and one that hides the whole page.
 Only the visible route should have a visit and values in the export.
 For a timer between a stimulus and a question, verify that the clock

@@ -36,11 +36,6 @@ def metadata_fields(raw, element):
         or not isinstance(config, dict)
     ):
         raise ValueError("Malformed browser metadata declaration")
-    order = raw.get("ChoiceOrder")
-    if order is not None and (
-        not isinstance(order, list) or sorted(map(str, order)) != sorted(choices)
-    ):
-        raise ValueError("Browser field order and choices disagree")
     if (
         element.raw.keys() - {"Type", "QuestionID"}
         or any(
@@ -76,7 +71,35 @@ def metadata_fields(raw, element):
         ids[name] = str(choice_id)
     if not fields:
         raise ValueError("No declared browser fields")
+    order = raw.get("ChoiceOrder")
+    if order is not None:
+        if not isinstance(order, list) or not order or any(type(i) not in (str, int) for i in order):
+            raise ValueError("Browser field order and choices disagree")
+        keys = list(map(str, order))
+        if len(set(keys)) != len(keys) or not set(keys) <= choices.keys():
+            raise ValueError("Browser field order and choices disagree")
+        # ChoiceOrder controls display. A hidden Meta item has no visible
+        # choices. Accept a partial order only for a complete, unmodified
+        # set of standard input declarations and retain the discrepancy.
+        if len(keys) < len(choices) and (
+            len(fields) != len(FIELDS) or any(
+                set(c) != {"Display", "TextEntry"} or type(c["TextEntry"]) is not int
+                or c["TextEntry"] != 1 for c in choices.values()
+            )
+        ):
+            raise ValueError("Browser field order and choices disagree")
     return fields, ids
+
+
+def _order_details(raw, ids):
+    order = raw.get("ChoiceOrder")
+    if not order or len(order) == len(ids):
+        return {}
+    listed = set(map(str, order))
+    return {
+        "source_choice_order": list(order),
+        "fields_outside_order": [name for name, key in ids.items() if key not in listed],
+    }
 
 
 def user_agent_comparison(test, compiler, preceding):
@@ -205,6 +228,7 @@ def bind_browser_metadata(
                 records.append(record)
                 try:
                     fields, ids = metadata_fields(raw, element)
+                    record.update(_order_details(raw, ids))
                     fixed_order = uses_source_order(block)
                     sampled = (sampled_pages or {}).get((flow_id, block.id))
                     if page_size is None or not (fixed_order or sampled):
@@ -296,6 +320,7 @@ def _template(raw, qid, fields, ids):
         export_tag=raw["DataExportTag"],
         choice_ids=ids,
         fields=fields,
+        **_order_details(raw, ids),
     )
 
 

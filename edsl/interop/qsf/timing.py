@@ -272,6 +272,34 @@ def controls(raw, element, *, archive=False):
     return timer
 
 
+def submitted_timer_metric(test, raw):
+    """Click count and elapsed time are always recorded together, even at zero."""
+    qid = test.get("QuestionID")
+    choices = raw.get("Choices")
+    path = test.get("ChoiceLocator")
+    if (
+        raw.get("Selector") not in ("PageTimer", "I", "D")
+        or test.get("Operator") != "NotEmpty" or test.get("RightOperand") not in (None, "")
+        or not isinstance(choices, dict) or not isinstance(path, str)
+        or test.get("LeftOperand", path) != path or test.get("QuestionIDFromLocator", qid) != qid
+        or test.get("QuestionIsInLoop") not in (None, "no")
+    ):
+        return None
+    metrics = {}
+    for key, choice in choices.items():
+        if not isinstance(choice, dict) or not isinstance(choice.get("Display"), str):
+            return None
+        metric = METRICS.get(choice["Display"])
+        if not metric or metric in metrics:
+            return None
+        metrics[metric] = key
+    if "page_submit" in metrics:
+        for metric in ("page_submit", "click_count"):
+            if metric in metrics and path == f"q://{qid}/ChoiceNumericEntryValue/{metrics[metric]}":
+                return metric
+    return None
+
+
 def page_submit_comparison(test, raw):
     """Match the authored Page Submit choice ID, even when IDs are nonstandard."""
     qid = test.get("QuestionID")

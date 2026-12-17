@@ -3697,6 +3697,24 @@ matching saved draft prompts in every position, the original pool and slot
 pattern, and compatible response definitions. Only the position transfers.
 Confirm the replacement ID, local wording and recodes against the copy.
 
+### Branch on a submitted timer
+
+A `NotEmpty` condition on Page Submit or Click Count can identify a completed
+timed page. Check `data.timer_presence` for the metric names and the routing
+field. Coopr records both measurements on submission when both are enabled,
+including zero clicks. The importer checks for a numeric Page Submit value.
+It requires a unique prior visit and both metrics for the click count test.
+First and last clicks can be absent even on a submitted page.
+
+For a timed card sort with a truncated description, inspect
+`data.group_rank_drafts` and the saved `group_ranks[name].alternate_prompt`.
+When the generated description uniquely matches the current prompt and
+the prompt illustrates the same images as the cards, an older caption
+with a disjoint set of images can remain as an inactive draft. The importer
+checks the draft markup without fetching its images. Compare both versions
+before publishing. Test each arm and check that a skipped timer supplies
+no routing value.
+
 ### Browser metadata
 
 For a Qualtrics Meta Info item, inspect `report.browser_metadata` for the source
@@ -3706,6 +3724,15 @@ submitting that page records the declared fields. The response table uses
 columns such as `browser_metadata.MetaInfo_Resolution`. An unvisited or
 unsubmitted page has empty cells. Questions answered by a model produce no
 browser sample.
+
+The [Qualtrics schema](https://developer-docs.qualtrics.com/docs/public-api/surveyDefinitions/schemas/get-survey-version-response/)
+describes `ChoiceOrder` as the display order. For a hidden Meta item with
+all seven standard text inputs, the importer uses the declared fields
+even if the order lists only some of them. This is an inference. Inspect
+`source_choice_order` and `fields_outside_order`, especially `user_agent`.
+Confirm these columns with the researcher before collecting any data.
+Unknown IDs, repeats, disabled inputs and incomplete sets with partial
+orders require review.
 
 Device rules on individual questions and flow branches share the
 attempt-opening observation named by `report.device_types_field`. Coopr can
