@@ -977,6 +977,41 @@ def _single_entry(text):
             return m
 
 
+def deleted_entry_labels(compiler, q, raw):
+    """Render an absent text value only when the source is exclusively in trash."""
+    if (q.type != "single_choice" or not compiler.closed_inventory or compiler.duplicate_qids
+            or q.id in compiler.loop_positions or compiler.question_placements[q.id] != 1
+            or raw.get("Language") or raw.get("QuestionJS")):
+        return
+    choices = []
+    missing = {}
+    for choice in q.choices:
+        text = choice.text
+        if not isinstance(text, str):
+            return
+        if "${" in text:
+            match = _single_entry(text)
+            if (not match or match[1] not in compiler.deleted_question_ids
+                    or compiler.question_placements[match[1]] or match[1] in compiler.loop_positions):
+                return
+            source = compiler.raw.get(match[1], {})
+            if (source.get("QuestionType") != "TE" or source.get("Selector") not in ("SL", "ML", "ESTB")
+                    or any(source.get(k) for k in ("DefaultChoices", "DefaultChoicesData", "DefaultValue",
+                                                   "QuestionJS", "Choices", "DynamicChoices"))):
+                return
+            # Only replace the absent value. A field used by the prompt may
+            # describe a different person and cannot supply this answer.
+            text = text[:match.start()] + text[match.end():]
+            if not display(text) or re.search(r"[<>]|://", unescape(text)):
+                return
+            missing[choice.id] = match[1]
+        choices.append(replace(choice, text=text))
+    if missing:
+        labels = stable_choice_labels(replace(q, choices=choices), raw, {}, {}, set())
+        if labels and len(set(labels.values())) == len(labels):
+            return labels, missing
+
+
 def excluded_entry_pipe(compiler, qid, text, answers):
     """A respondent cannot submit a text box in a different pick-one arm."""
     match = _single_entry(text)

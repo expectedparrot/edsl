@@ -4427,6 +4427,20 @@ Use stable answer keys and `option_labels` for personalized radio choices.
 An empty label between two anchors is still a selectable response.
 Test the labels with a name, a skipped answer and literal template characters.
 
+Check `data.deleted_entry_pipes` for a single-answer choice that reads a
+text box found only in the trash. Each row maps original choice IDs to
+deleted question IDs in `choices`. The corresponding Python question
+record uses `deleted_entry_pipes`. EDSL keeps the answer key, leaves the
+unavailable text blank and reports `DeletedEntry`. Strict import rejects
+the draft. A name in the prompt may refer to a different person.
+
+Review the complete sentence with the study author. Restore the intended
+source in the QSF before fielding if the label needs a value. Check the
+choice keys on a saved survey and preview with two different recipient
+names. A default, an unknown source, an active placement, a blank option
+or a collision after substitution prevents this automatic translation.
+See [Qualtrics guidance on invalid piped text](https://www.qualtrics.com/support/survey-platform/survey-module/survey-checker/common-user-mistakes/).
+
 After `ep surveys import-qsf`, check `data.excluded_entry_pipes`. If the
 prompt reads a text box confined to another arm of a pick-one draw, its
 value is blank. Check the two zero-based arm indices and confirm the author's

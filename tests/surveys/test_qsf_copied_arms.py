@@ -110,3 +110,78 @@ def test_mismatching_copy_requires_review(fault):
     report = import_qsf(data)
     assert not any(p.get("recovered_slots") for p in report.assignments)
     assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
+
+
+def deleted_entry():
+    data = instrument([("1",), ("2",)])
+    elements = data["SurveyElements"]
+    elements[-2]["Payload"][0]["Type"] = "Trash"
+    elements[-1]["Payload"]["Flow"].pop(0)
+    radio(elements[1]["Payload"], "Rate today",
+          ["Never", "With ${q://QID1/ChoiceTextEntryValue} today"])
+    return data
+
+
+def test_deleted_text_in_option_keeps_ids_and_warns(tmp_path):
+    import json
+    from tests.test_cli_qsf import invoke
+
+    data = deleted_entry()
+    report = import_qsf(data, include_archived_questions=True)
+    row, = [r for r in report.questions if r.get("deleted_entry_pipes")]
+    assert row["deleted_entry_pipes"] == {"2": "QID1"}
+    assert any(d.feature == "DeletedEntry" and d.source_id == "QID2" for d in report.diagnostics)
+    path = tmp_path / "source.qsf"
+    path.write_text(json.dumps(data))
+    output = tmp_path / "saved.ep"
+    result, receipt = invoke(path, output)
+    assert result.exit_code == 0, result.output
+    entry, = receipt["data"]["deleted_entry_pipes"]
+    assert entry == dict(qid="QID2", flow_id=row["flow_id"], choices={"2": "QID1"})
+    saved = Survey.git.load(output, sync_coop=False)
+    name, = row["edsl_names"]
+    item = saved[name].render({"QID1": {"answer": "wrong"}})
+    assert item.question_options == ["choice_1", "choice_2"]
+    assert item.option_labels == {"choice_1": "Never", "choice_2": "With today"}
+    assert data == deleted_entry()
+    result, _ = invoke(path, tmp_path / "strict.ep", "--strict")
+    assert result.exit_code != 0
+
+
+@pytest.mark.parametrize("case", [
+    "unused", "retained", "missing", "default", "script", "form", "attribute", "url",
+    "only", "collision", "mixed", "duplicate", "incomplete",
+])
+def test_deleted_option_requires_proof_of_a_blank_value(case):
+    data = deleted_entry()
+    elements = data["SurveyElements"]
+    source = elements[0]["Payload"]
+    option = elements[1]["Payload"]["Choices"]["2"]
+    token = "${q://QID1/ChoiceTextEntryValue}"
+    if case == "unused":
+        elements[-2]["Payload"][0]["Type"] = "Standard"
+    elif case == "retained":
+        elements[-2]["Payload"].append(dict(elements[-2]["Payload"][0], ID="BL_other", Type="Standard"))
+    elif case == "missing":
+        elements.pop(0)
+    elif case == "default":
+        source["DefaultChoicesData"] = {"1": {"Text": "Default"}}
+    elif case == "script":
+        source["QuestionJS"] = "alert(1)"
+    elif case == "form":
+        source["Selector"] = "FORM"
+    elif case == "duplicate":
+        elements.insert(0, deepcopy(elements[0]))
+    elif case == "incomplete":
+        elements[-1]["Payload"]["Flow"].append({"Type": "Standard", "ID": "BL_missing", "FlowID": "FL_lost"})
+    else:
+        option["Display"] = {
+            "attribute": f'<a href="{token}">Visit</a>',
+            "url": "https://example.org/" + token,
+            "only": token,
+            "collision": "Never " + token,
+            "mixed": token + " ${e://Field/name}",
+        }[case]
+    report = import_qsf(data)
+    assert not any(r.get("deleted_entry_pipes") for r in report.questions)
+    assert not any(d.feature == "DeletedEntry" for d in report.diagnostics)
