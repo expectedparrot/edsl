@@ -23,6 +23,36 @@ def skip_statements(element):
     return raw if isinstance(raw, list) else [raw]
 
 
+def display_sections(block):
+    """Identify runs of questions with no jump landing inside the run.
+
+    Within a run, reaching a later question implies the respondent passed
+    the visibility check on every earlier question. A jump to the start
+    of a run is fine. A jump into the middle starts a new run there.
+    """
+    ids = [e.question_id for e in block.elements if e.kind == "question"]
+    positions = {key: i for i, key in enumerate(ids)}
+    if not all(ids) or len(ids) != len(positions):
+        return {}
+    starts = set()
+    for element in block.elements:
+        for rule in skip_statements(element):
+            dest = rule.get("SkipToDestination") if isinstance(rule, dict) else None
+            if dest in ("ENDOFBLOCK", "ENDOFSURVEY"):
+                continue
+            if (not isinstance(dest, str) or dest not in positions
+                    or element.question_id not in positions
+                    or positions[dest] <= positions[element.question_id]):
+                return {}
+            starts.add(dest)
+    sections = {}
+    current = 0
+    for key in ids:
+        current += key in starts
+        sections[key] = current
+    return sections
+
+
 def _explicit_and_skip_pages(block, raw_questions):
     """Yield each element with its Qualtrics page number, including implicit skip breaks."""
     page = 1

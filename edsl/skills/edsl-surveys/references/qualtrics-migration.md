@@ -1097,6 +1097,14 @@ one source write in order. Every later branch that reads the field accepts
 all its declared values. A branch distinguishing two of the values, or
 a prompt displaying the field, still requires review.
 
+For a follow-up about a visible box or message, reuse the earlier
+question's skip rule. Test a visible blank separately from an input
+that was never shown. For a dependent choice, change the first answer
+so the controller disappears and verify that a saved selection cannot
+reveal the follow-up. Inspect jumps that can land between the two
+questions. For a repeated numeric page, submit a different value on
+each visit and check both branches of the comparison.
+
 For a flow branch testing whether a repeated message appeared, exercise each possible visit and the route that skips all copies. Verify that `Displayed` and `NotDisplayed` use all earlier message submissions after a refresh.
 
 Inspect `data.inactive_choices` after `ep surveys import-qsf`. Match each `qid` and `choice_id` against the authored list and its order. For a display rule, `display_qid` identifies the follow-up. Check any remaining OR term with `ep surveys check-paths` and verify that a removed option alone cannot cause an exit. When a prior choice can be hidden, test the hidden route separately from a visible blank response. Change the route after answering to catch stale selections. For timed follow-ups, verify that each remaining choice reaches the correct page and leaving the choice blank skips the follow-up clock.

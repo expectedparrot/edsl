@@ -2154,6 +2154,36 @@ name in `data.numeric_row_counts`. A sum such as
 value. The [construction example](../../skills/edsl-surveys/references/numeric-row-counts.md)
 checks every order of three ratings and a threshold follow-up.
 
+### Reuse a display condition within a block
+
+If a follow-up tests whether an earlier input or message appeared,
+EDSL can reuse the earlier skip rule. This works for a blank visible
+text box, a numeric input, a static option and a message with no answer.
+A later selection test also checks that its controller was visible.
+Changing an earlier answer can hide both questions even when a previous
+selection is still in the saved response.
+
+Check jump destinations first. In a fixed block, a jump past both
+questions leaves their local relationship intact. A jump landing between
+them or on the follow-up can bypass the controller. The importer requires
+separate evidence of visibility across those boundaries. Subsets, live
+in-page conditions and unresolved ordering need their own checks.
+
+To construct this pattern from a brief, give both questions the same
+eligibility rule. For example, if both depend on the respondent choosing
+Yes on `gate`, use the following rules on an existing survey.
+
+```python
+for name in ("optional_note", "follow_up"):
+    survey.add_skip_rule(name, "{{ gate.answer }} != 'Yes'")
+```
+
+If the brief only asks for a follow-up when the note is blank, use
+`Empty` logic after the note submits. Repeated blocks compare the numeric
+answer from the current visit when that entry is unique within the block
+and its page has already been submitted. Test both orders with different
+numbers so an accidental read from a previous visit is visible.
+
 ### Text entry follow-ups
 
 Ordinary `NotEmpty` display conditions can read earlier text entries and

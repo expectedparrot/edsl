@@ -180,6 +180,7 @@ from .scoring import rotation_expression, rotation_prompt, rotation_scores
 from .side_by_side import archived_row_translations, side_by_side_question, table_visibility, table_write_ins
 from .skips import (
     after_jump_guards,
+    display_sections,
     matrix_cell,
     entry_comparison,
     ordered_text_comparison,
@@ -4963,7 +4964,7 @@ class _Compiler:
         compare = "'{{ " + f"{valid} and {a}.answer {symbol} {b}.answer" + " }}' == 'True'"
         return " and ".join([f"not ({skip})" for skip in required] + [compare])
 
-    def entry_condition(self, test, previous, *, flow_branch=False):
+    def entry_condition(self, test, previous, *, flow_branch=False, local_visit=False):
         """Resolve scalar text or a static form field by its authored ID."""
         if not previous:
             return None
@@ -4973,7 +4974,7 @@ class _Compiler:
         if (
             raw.get("QuestionType") != "TE"
             or question.id != test.get("QuestionID")
-            or self.question_placements[question.id] != 1
+            or (not local_visit and self.question_placements[question.id] != 1)
             or not isinstance(locator, str)
             or not self.valid_entry_locator(test, question.id, locator)
         ):
@@ -5108,7 +5109,7 @@ class _Compiler:
                         "Randomization", "CarryForwardChoices",
                     ))
                 ))
-                or items[0].question_type != "free_text"
+                or items[0].question_type not in ("free_text", "numerical")
                 or test.get("LeftOperand") != f"q://{qid}/ChoiceDisplayed"
             ):
                 return None
@@ -11648,6 +11649,7 @@ class _Compiler:
             for earlier in self.preceding_blocks.get((block.id, node.id), ()):
                 local_prior_pipes.update(self.branch_choice_pipes.get(earlier, {}))
 
+        sections = display_sections(block) if fixed_within_block and row_block is None else {}
         local_messages = {}
         entry_visits = {}
         group_prefix = group_sources is not None and fixed_within_block and row_block is None
@@ -11703,6 +11705,27 @@ class _Compiler:
             # A page break establishes that the answer has been submitted.
             # Same-page reactions require a separate Humanize condition.
             source = test.get("QuestionID")
+            same_section = (
+                source in sections and sections[source] == sections.get(qid)
+                and source in fixed_guards and source in rows and source not in eligibility
+            )
+            if (
+                same_section and fixed_guards[source]
+                and test.get("Type") == "Expression" and test.get("LogicType") == "Question"
+                and test.get("Operator") in ("Displayed", "NotDisplayed")
+                and test.get("RightOperand") in (None, "") and not test.get("_HiddenExpression")
+                and len(rows[source][1]) == 1
+            ):
+                # A message has no input and a visible box can be blank.
+                # Both inherit the exact skip rule on this path.
+                kind = self.raw[source].get("QuestionType")
+                if ((kind in ("DB", "MC") and question_exposure(test, self.questions))
+                        or (kind == "MC" and str(test.get("ChoiceLocator")).startswith(
+                            f"q://{source}/SelectableChoice/"
+                        ))
+                        or (kind == "TE" and source in entry_visits
+                            and test.get("ChoiceLocator") == f"q://{source}/ChoiceTextEntryValue")):
+                    return self.static_choice_display(test, (fixed_guards[source], rows[source]))
             if self.raw.get(source, {}).get("QuestionType") == "HotSpot" and source in rows:
                 if (not ordered_page or source in page_answers or source in eligibility
                         or source not in fixed_guards or fixed_guards[source] or len(rows[source][1]) != 1):
@@ -11728,7 +11751,9 @@ class _Compiler:
                     and test.get("QuestionIDFromLocator", source) == source):
                 return self.answer_test(test, rows[source], allow_missing=True)
             if source in rows and local_visibility.get(source) and (
-                row_block is not None or (
+                row_block is not None
+                or (same_section and test.get("Operator") == "Selected")
+                or (
                     ordered_page and source not in page_answers
                     and test.get("Operator") == "Selected" and self.block_placements[block.id] > 1
                 )
@@ -11802,7 +11827,7 @@ class _Compiler:
                     or (
                         test.get("ChoiceLocator") == f"q://{source}/ChoiceTextEntryValue"
                         and test.get("Operator") in (
-                            "EqualTo", "NotEqualTo", "Contains", "DoesNotContain",
+                            "EqualTo", "NotEqualTo", "Contains", "DoesNotContain", "Empty",
                             "LessThan", "GreaterThan", "LessThanOrEqual", "GreaterThanOrEqual",
                         )
                     )
@@ -11818,8 +11843,12 @@ class _Compiler:
                 # source omits an explicit page break. Recheck its visibility
                 # so a stale answer cannot activate a now hidden route.
                 evidence = None
+                local_visit = False
                 if source in rows and source not in eligibility and ordered_page:
                     evidence = entry_visits.get(source)
+                    # A repeated block has a different answer name on each visit.
+                    # Only use this visit's own scalar on a submitted page.
+                    local_visit = row_block is None and source in visit_guards and source not in page_answers
                 elif (
                     fixed_within_block and not ordered_page and source in fixed_guards
                     and source not in eligibility and source not in page_answers
@@ -11840,7 +11869,7 @@ class _Compiler:
                     skipped, answer = evidence
                     match = (
                         self.numeric_row_condition(test, answer) if self.numeric_row_locator(test)
-                        else self.entry_condition(test, answer)
+                        else self.entry_condition(test, answer, local_visit=local_visit)
                     )
                     if match:
                         return f"(not ({skipped}) and ({match}))" if skipped else match
