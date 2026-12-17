@@ -2728,6 +2728,31 @@ intact. These findings retain source IDs and settings. A draft may include
 alternatives in source order without allocation.
 Use `--strict` to prevent saving it with unresolved findings.
 
+### Restoring an archived screening question
+
+If a screen ends with an invalid OR condition, inspect `data.restored_screens`
+in the draft from `ep surveys import-qsf`. EDSL can propose moving one
+deleted radio question to the end of the preceding block. Confirm that
+the study should still ask it, where it belongs and which choice should
+trigger the exit. A shared export tag can also belong to a separate
+consent question. Check the question IDs and the text of both questions.
+
+Save the entire mapping as `screens.json`. Change only `operator` from
+`null` to `Selected` or `NotSelected`. For example, if choosing Yes is
+required to continue, verify that `choice_id` identifies Yes and use
+`NotSelected` to end the interview when Yes was not chosen.
+
+```sh
+ep surveys import-qsf study.qsf -o study.ep --restored-screens screens.json
+```
+
+The Python entry points `import_qsf` and `Survey.from_qsf` take the same
+mapping as `restored_screens`. The record includes a hash of the source.
+A stale decision or edited placement fails validation. Without a decision
+the question stays in the trash and the branch remains unresolved. After
+restoring it, test each earlier condition, both radio answers and any
+separate consent exit. Check the next page for eligible respondents.
+
 ### Copied choice tests in parallel branches
 
 Inspect `data.paired_branch_operands` from `ep surveys import-qsf` and

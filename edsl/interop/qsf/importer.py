@@ -803,6 +803,7 @@ class QSFImportResult(_GraphicCaptions):
     quotas: list[dict] = field(default_factory=list)
     inactive_quotas: list[dict] = field(default_factory=list)
     quota_references: dict[str, dict] = field(default_factory=dict)
+    restored_screens: dict[str, dict] = field(default_factory=dict)
     quota_membership: dict[str, dict] = field(default_factory=dict)
     quota_exit_conflicts: list[dict] = field(default_factory=list)
     default_completion_text: str | None = None
@@ -1124,6 +1125,7 @@ def import_qsf(
     empty_branch_conditions=None,
     quota_exit_priority=None,
     quota_references=None,
+    restored_screens=None,
     quota_membership=None,
     completion_model=None,
     time_zone="UTC",
@@ -1172,6 +1174,8 @@ def import_qsf(
     any country_screen cases. Parent guards still apply.
     For a missing simple quota in a branch, copy quota_references from
     the draft and set replacement_id to a confirmed branch counter.
+    To restore a deleted screen, confirm its placement and set operator in
+    the draft restored_screens record to Selected or NotSelected.
     For unlisted automatic counters, copy the draft quota_membership and
     set include to a confirmed boolean for each ID.
     When simultaneous automatic exits disagree, pass quota_exit_priority
@@ -1188,11 +1192,13 @@ def import_qsf(
         _load(source, encoding), library_blocks, lambda donor: _load(donor, encoding)
     )
     original = QSFParser(data).parse()
+    from .restored_screens import bind_restored_screens
     from .quota_membership import bind_quota_membership
     from .quota_references import bind_quota_references
     from .slider_sources import bind_slider_sources
     from .scale_totals import bind_scale_totals
 
+    data, screens = bind_restored_screens(data, original, restored_screens)
     data, totals, total_evidence = bind_scale_totals(data, scale_totals, scale_total_evidence)
     data, bindings = bind_slider_sources(data, slider_sources)
 
@@ -1233,7 +1239,7 @@ def import_qsf(
     data, repeats = collapse_adjacent_choice_ids(data)
     revised = (
         choice_layouts or repeats or slider_sources or scale_totals
-        or quota_membership is not None or quota_references is not None
+        or restored_screens is not None or quota_membership is not None or quota_references is not None
     )
     parsed, after_end = _reachable_root(QSFParser(data).parse() if revised else original)
     exits = country_exit_inputs(original, parsed.flow, country_code_replacements)
@@ -1309,6 +1315,14 @@ def import_qsf(
     if compiler.branch_decisions:
         raise ValueError(f"Could not apply empty branch conditions for {sorted(compiler.branch_decisions)}")
     result.quota_references = references
+    result.restored_screens = screens
+    if restored_screens is not None:
+        for key, entry in screens.items():
+            visits = [r for r in result.questions if r["qid"] == entry["question_id"]]
+            if (len(visits) != 1 or len(visits[0]["edsl_names"]) != 1
+                    or not any(e["flow_id"] == entry["exit_id"] for e in result.flow_endings)
+                    or any(d.feature == "BranchLogic" and d.source_id == key for d in result.diagnostics)):
+                raise ValueError(f"Could not apply restored_screens at {key}")
     result.quota_membership = membership
     applied = exits.keys() - compiler.country_exits.keys() if not compiler.scripted else set()
     unused = (country_code_replacements or {}).keys() - applied

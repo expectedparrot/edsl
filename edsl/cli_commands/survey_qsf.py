@@ -136,6 +136,10 @@ def _scenario_attachment(package):
     help="JSON from data.country_code_replacements with confirmed ISO replacement_code values.",
 )
 @click.option(
+    "--restored-screens", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="JSON from data.restored_screens confirming placement and Selected or NotSelected for a deleted radio item.",
+)
+@click.option(
     "--empty-branch-conditions", type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="JSON from data.empty_branch_conditions with a confirmed Boolean take_branch per supplied flow ID.",
 )
@@ -184,6 +188,7 @@ def import_qsf_command(
     scale_total_evidence,
     slider_sources,
     country_code_replacements,
+    restored_screens,
     empty_branch_conditions,
 ):
     """Convert a local QSF or HTTP(S) QSF URL into a reviewable Survey draft.
@@ -661,6 +666,8 @@ def import_qsf_command(
                 _read_mapping(country_code_replacements, "flow IDs to country code replacements")
                 if country_code_replacements else None
             ),
+            restored_screens=_read_mapping(restored_screens, "flow IDs to confirmed screens")
+            if restored_screens else None,
             empty_branch_conditions=(
                 _read_mapping(empty_branch_conditions, "flow IDs to empty branch conditions")
                 if empty_branch_conditions else None
@@ -818,6 +825,7 @@ def import_qsf_command(
         "video_bindings": report.video_bindings,
         "slider_sources": report.slider_sources,
         "country_code_replacements": report.country_code_replacements,
+        "restored_screens": report.restored_screens,
         "empty_branch_conditions": report.empty_branch_conditions,
         "text_prefills": {
             name: entry["initial_text"] for name, entry in report.preselected_choices.items()
@@ -1869,6 +1877,7 @@ def import_qsf_command(
         "video_bindings": report.video_bindings,
         "slider_sources": report.slider_sources,
         "country_code_replacements": report.country_code_replacements,
+        "restored_screens": report.restored_screens,
         "empty_branch_conditions": report.empty_branch_conditions,
         "repeated_choice_ids": report.repeated_choice_ids,
         "inferred_duration_screens": summary["inferred_duration_screens"],
