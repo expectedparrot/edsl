@@ -21,6 +21,14 @@ Suppose you are testing a grocery delivery service. Showing shoppers the deliver
 
 The Python recipes below use the local model runner. The worked choice example runs without a provider key. For web respondents, see [assigning versions to human participants](#assign-versions-to-human-participants).
 
+To reproduce a Humanize attempt in a Coopr backend test, call
+`draw_randomization(survey, rng=random.Random(17))` with a fresh
+`random.Random` instance for each replay. With the same survey and question
+plan, this reproduces fixed choice shuffles, sampled or piped choices, scale
+directions and matrix row seeds. For piped lists, supply the same earlier
+answers too. Question and block order use a separate question plan. In live
+surveys, keep the saved draw for each respondent when they refresh.
+
 For diagrams of these policies, nested whole-block orders, and answer-based balanced allocation, see [Randomization, illustrated](/en/latest/guides/randomization_visual_tutorial).
 
 ## Shuffle sections and keep the questions in each section together

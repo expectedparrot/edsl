@@ -17,8 +17,8 @@ draw or record that order differently. Four kinds of draw:
   Once its rows are resolved, ``replay_row_draw`` shuffles them from that seed,
   keeping ``items_to_pin`` in place.
 
-All use the global generator by default, as the runner always has, so
-``random.seed()`` makes a run repeatable.
+All use the global generator by default. Pass one ``rng`` through the draw
+functions to replay an attempt without changing global random state.
 """
 
 import random
@@ -75,6 +75,8 @@ def draw_option_permutations(
     questions: Iterable["QuestionBase"],
     questions_to_randomize: Collection[str],
     options_to_pin: Mapping[str, list] | None = None,
+    *,
+    rng: SeedSource = random,
 ) -> dict[str, tuple[int, list]]:
     """Each fixed option list's seed and the order it draws, by question name.
 
@@ -96,7 +98,7 @@ def draw_option_permutations(
         options = getattr(question, "question_options", None)
         if options and isinstance(options, list) and len(options) > 1:
             draw: OptionRandomization = {
-                "seed": random.getrandbits(64),
+                "seed": rng.getrandbits(64),
                 "pin_options": list((options_to_pin or {}).get(name, [])),
             }
             permutations[name] = (
@@ -111,6 +113,8 @@ def draw_deferred_options(
     questions_to_randomize: Collection[str],
     option_sample_sizes: Mapping[str, int],
     options_to_pin: Mapping[str, list] | None = None,
+    *,
+    rng: SeedSource = random,
 ) -> dict[str, OptionRandomization]:
     """The seed of each draw made once options are resolved, by question name.
 
@@ -124,7 +128,7 @@ def draw_deferred_options(
         name = question.question_name
         if name in option_sample_sizes:
             draws[name] = {
-                "seed": random.getrandbits(64),
+                "seed": rng.getrandbits(64),
                 "pin_options": [],
                 "sample_size": option_sample_sizes[name],
             }
@@ -132,7 +136,7 @@ def draw_deferred_options(
             question.to_dict().get("question_options"), (str, dict)
         ):
             draws[name] = {
-                "seed": random.getrandbits(64),
+                "seed": rng.getrandbits(64),
                 "pin_options": list((options_to_pin or {}).get(name, [])),
             }
     return draws

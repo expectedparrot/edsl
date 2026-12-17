@@ -96,6 +96,12 @@ pinned, hidden or sampled options. Check multiple sessions, repeat visits,
 answer codes and any enclosing block draw. Use the native option or row
 shuffle for new designs. Never treat a test layout as recovered evidence.
 
+For shuffled picture cards, check the original choice IDs as well as the
+pictures. Two cards can use the same file. Select both, save and reload, then
+check that each ID has its own rank. In a Coopr backend test, pass a fresh
+`random.Random(seed)` to `draw_randomization` for each repeat. Keep the
+question plan and any earlier answers fixed while comparing the draws.
+
 For a missing two-item layout, review a local UTF-8 CSV with one header
 row and one rank column per ID, such as `bid_DO_3` and `bid_DO_5`. Use the
 same study and survey version. Remove metadata rows and unrelated columns.
