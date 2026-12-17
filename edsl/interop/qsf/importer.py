@@ -1169,7 +1169,8 @@ def import_qsf(
     mapping as choice_layouts. The original source stays unchanged.
     Review proposed_choice_layouts for fixed scales in shuffled groups and
     full shuffles in parallel grids or graded quizzes. Pass order_evidence
-    to check a local two-item rank CSV instead.
+    to review a local Qualtrics CSV with ranks, display orders or matrix
+    responses, or a legacy SPSS .sav with numbered display order parts.
     Only counts and proposed_choice_layouts are returned. No proposal is applied.
     Review conflicting bar or slider totals with scale_total_evidence, a local
     three-header CSV. Only explicit scale_totals decisions change validation.

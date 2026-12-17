@@ -2344,6 +2344,34 @@ save only confirmed entries to `orders.json` and reimport with
 order_evidence="ranks.csv")` to get the same two report fields. Individual
 responses are never included in the report.
 
+**Review recorded choice or matrix row orders.** When the QSF omits an
+advanced layout, use the original export from the same version. Keep one
+order format per file and include a question with a known full shuffle.
+
+```sh
+ep surveys import-qsf study.qsf -o review.ep --order-evidence orders.csv
+```
+
+For a UTF-8 CSV keep the three Qualtrics header rows. A column such as
+`trust_DO` must have the matching question ID in its metadata, for example
+`{"ImportId":"QID7_DO"}`. Each nonblank cell must list every choice ID once,
+as in `9|3|5`. For a legacy SPSS export install `pyreadstat` and pass
+`--order-evidence study.sav`. EDSL reads order columns such as
+`DO_Q_trustPt1` and `DO_Q_trustPt2`.
+
+Inspect `data.order_evidence[QID].parts`. A fixed order proposal requires
+at least 30 observations, all in the declared order, and variation in a
+known shuffle. CSV comparisons require 30 shared records. SPSS comparisons
+require at least two consecutive parts starting at one, each with 30 or
+more observations for both questions. Check `comparison.joint_observations`.
+Zero means the comparison checks the export across separate groups.
+The report retains aggregate counts and question IDs.
+
+An unobserved alternative order is still possible. Confirm the layout
+before copying entries from `data.proposed_choice_layouts` to a JSON file.
+Pass it with `--choice-layouts orders.json` and keep the evidence option
+to check for recorded orders that contradict a fixed decision.
+
 For a single-answer Likert or bipolar matrix missing its advanced row
 layout, run `ep surveys import-qsf study.qsf -o review.ep --order-evidence responses.csv`.
 Use the same survey version. Keep the three original Qualtrics header rows

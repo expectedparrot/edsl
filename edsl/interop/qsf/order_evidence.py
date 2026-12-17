@@ -1,4 +1,4 @@
-"""Review a Qualtrics wide display-order export without importing respondent data."""
+"""Review a Qualtrics display-order export without importing respondent data."""
 
 from collections import Counter
 import csv
@@ -29,16 +29,20 @@ def _position(row, indexes):
 
 
 def review_choice_orders(data, layouts, path):
-    """Summarize observed permutations and suggest, but never apply, a shuffle.
+    """Review observed orders. Only confirmed choice_layouts change the survey.
 
     Two items have exactly two permutations. Require both as well as all four
     combinations with an independently varying, known full shuffle on the same
     records. This checks for a shared reversal and a mistaken column mapping.
-    A single observed order cannot establish a fixed policy.
+    For full sequences, check the declared order against a known shuffle.
     """
     questions = [e["Payload"] for e in data["SurveyElements"] if e["Element"] == "SQ"]
     tags = Counter(str(q.get("DataExportTag") or "").casefold() for q in questions)
     qids = Counter(q.get("QuestionID") for q in questions)
+    from .display_sequences import csv_sequences, sav_sequences
+
+    if Path(path).suffix.lower() == ".sav":
+        return sav_sequences(questions, layouts, tags, qids, path)
     targets, controls = {}, {}
     with Path(path).open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.reader(stream, strict=True)
@@ -81,6 +85,9 @@ def review_choice_orders(data, layouts, path):
             if columns:
                 (targets if missing else controls)[qid] = columns
         if not targets:
+            sequences = csv_sequences(questions, layouts, tags, qids, headers, reader)
+            if sequences is not None:
+                return sequences
             from .matrix_coverage import review_matrix_coverage
 
             return review_matrix_coverage(
