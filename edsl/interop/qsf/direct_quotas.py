@@ -160,7 +160,7 @@ class DirectQuotaPlan(QuotaPlan):
     include_branch_counters = True
 
     def _field_points(self, compiler, positions):
-        """An unconditional literal becomes available where its reader executes."""
+        """Schedule field checks after the full hidden page that produces each value."""
         points = {}
         self.contact_inputs = {}
         guarded = {name for name, _ in compiler.rules}
@@ -180,6 +180,23 @@ class DirectQuotaPlan(QuotaPlan):
                 ):
                     points[key] = boundaries[positions[name]], ()
                     self.contact_inputs[key] = name
+        # A computed integer score is first known at the assignment, even
+        # when the contributing questions appeared several pages earlier.
+        self.score_points = {}
+        root_writes = {n.id for n in compiler.execution_flow.children if n.type == "embedded_data"}
+        for plan in compiler.assignments:
+            if plan.get("kind") != "score_field_write" or plan["flow_id"] not in root_writes:
+                continue
+            for key, name in plan["fields"].items():
+                if (
+                    compiler.writer_spellings[key.casefold()] == 1
+                    and key in compiler.integer_scores and key not in compiler.optional_numeric_fields
+                    and compiler.numeric_fields.get(key) == name and compiler.score_domains.get(name)
+                    and compiler.fields.get(key, (None,))[0] == name
+                    and name not in guarded and positions.get(name) in boundaries
+                ):
+                    points[key] = boundaries[positions[name]], ()
+                    self.score_points[key] = name
         prior_exits = defaultdict(list)
         compiled = {step["flow_id"] for step in compiler.flow_endings}
         for node in compiler.execution_flow.children:
@@ -898,10 +915,20 @@ class DirectQuotaPlan(QuotaPlan):
 
     def _exclusive_choices(self, compiler, keys):
         """Different exit settings on one page need mutually exclusive matches."""
-        source = None
-        choices = set()
-
         def selected(term):
+            if term.get("LogicType") == "EmbeddedField":
+                field = term.get("LeftOperand")
+                name = self.score_points.get(field)
+                value = term.get("RightOperand")
+                if (
+                    name and term.get("Operator") == "EqualTo"
+                    and isinstance(value, str) and re.fullmatch(r"-?(0|[1-9][0-9]{0,8})", value)
+                    and value in compiler.score_domains[name]
+                    and compiler.condition_test(term, flow_branch=True)
+                    == "{{ " + name + ".answer }} == " + str(int(value))
+                ):
+                    return {("score", name): int(value)}
+                return None
             if term.get("LogicType") != "Question" or term.get("Operator") != "Selected":
                 return None
             qid = term.get("QuestionID")
@@ -914,17 +941,29 @@ class DirectQuotaPlan(QuotaPlan):
             # Compare compiled tests so aliases for the same value cannot
             # masquerade as disjoint alternatives.
             expr = compiler.answer_test(term, answer)
-            return (qid, expr) if expr else None
+            return {("answer", qid): expr} if expr else None
 
+        def intersect(op, parts):
+            if op != "and":
+                return None
+            result = {}
+            for part in parts:
+                if result.keys() & part.keys():
+                    return None
+                result.update(part)
+            return result
+
+        # Each pair must disagree on a shared, single-valued requirement.
+        # Distinct tuples alone do not rule out partially overlapping cells.
+        previous = []
         for key in keys:
-            pair = boolean_expression(self.definitions[key]["Logic"], selected, lambda *_: None)
-            if not pair:
+            required = boolean_expression(self.definitions[key]["Logic"], selected, intersect)
+            if not required:
                 return False
-            qid, expr = pair
-            if source not in (None, qid) or expr in choices:
-                return False
-            source = qid
-            choices.add(expr)
+            for other in previous:
+                if not any(required[k] != other[k] for k in required.keys() & other.keys()):
+                    return False
+            previous.append(required)
         return True
 
     def _exit(self, compiler, key, options):

@@ -809,6 +809,31 @@ lists the two field names in order. Try an incoming yes, no and blank
 with a full counter and an open counter. An entire page may shuffle if
 all choices used in the condition still submit together.
 
+A quota can combine an earlier single choice with an integer score.
+For example, assign a band from the age answer, then check each
+combination of region and band. A region-only quota can stop the
+respondent on the first page. The combined check runs after the whole
+score assignment. Verify that only one band can match and that filling
+one cell leaves other cells open. Overlapping conditions with different
+exits can still require an explicit priority.
+
+When a branch refers to a missing simple quota, inspect
+`data.quota_references`. A listed counter is a possible target. Verify
+its definition and limit with the author before using it. Copy the
+mapping to JSON and set each `replacement_id` to a confirmed counter
+from `counter_limits`. Keep the source hash, flow IDs and limits intact.
+
+```sh
+ep surveys import-qsf study.qsf -o review.ep --allocation-scope wave1
+ep surveys import-qsf study.qsf -o confirmed.ep --allocation-scope wave1 --quota-references references.json
+```
+
+In Python, pass the mapping as `quota_references` to `import_qsf`.
+The original export remains available in `report.source`. The execution
+copy changes both references in the test and keeps the existing counter
+and limit. If the study needs a separate counter, recover its definition
+before importing. Never infer the target from its name alone.
+
 A QSF may declare an automatic counter outside its only `PlaceInAll`
 group. Inspect `data.quota_membership` before enabling it. Each unlisted
 ID has its original `group_id`, `limit` and an unset `include`. Ask the

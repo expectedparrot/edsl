@@ -792,6 +792,7 @@ class QSFImportResult(_GraphicCaptions):
     inactive_regions: list[dict] = field(default_factory=list)
     quotas: list[dict] = field(default_factory=list)
     inactive_quotas: list[dict] = field(default_factory=list)
+    quota_references: dict[str, dict] = field(default_factory=dict)
     quota_membership: dict[str, dict] = field(default_factory=dict)
     quota_exit_conflicts: list[dict] = field(default_factory=list)
     default_completion_text: str | None = None
@@ -1103,6 +1104,7 @@ def import_qsf(
     slider_sources=None,
     empty_branch_conditions=None,
     quota_exit_priority=None,
+    quota_references=None,
     quota_membership=None,
     completion_model=None,
     time_zone="UTC",
@@ -1142,6 +1144,8 @@ def import_qsf(
     referenced by both a branch and a prompt. Preserve the draft record.
     For an empty branch predicate, pass the corresponding empty_branch_conditions
     entry with take_branch set to the confirmed Boolean. Parent guards still apply.
+    For a missing simple quota in a branch, copy quota_references from
+    the draft and set replacement_id to a confirmed branch counter.
     For unlisted automatic counters, copy the draft quota_membership and
     set include to a confirmed boolean for each ID.
     When simultaneous automatic exits disagree, pass quota_exit_priority
@@ -1159,6 +1163,7 @@ def import_qsf(
     )
     original = QSFParser(data).parse()
     from .quota_membership import bind_quota_membership
+    from .quota_references import bind_quota_references
     from .slider_sources import bind_slider_sources
 
     data, bindings = bind_slider_sources(data, slider_sources)
@@ -1166,6 +1171,9 @@ def import_qsf(
     if quota_membership is not None and not allocation_scope:
         raise ValueError("quota_membership requires allocation_scope")
     data, membership = bind_quota_membership(data, quota_membership)
+    if quota_references is not None and not allocation_scope:
+        raise ValueError("quota_references requires allocation_scope")
+    data, references = bind_quota_references(data, quota_references)
     if quota_exit_priority is not None:
         if not allocation_scope:
             raise ValueError("quota_exit_priority requires allocation_scope")
@@ -1187,9 +1195,11 @@ def import_qsf(
 
         evidence, proposed = review_choice_orders(data, layouts, order_evidence)
     data, repeats = collapse_adjacent_choice_ids(data)
-    parsed, after_end = _reachable_root(
-        QSFParser(data).parse() if choice_layouts or repeats or slider_sources or quota_membership is not None else original
+    revised = (
+        choice_layouts or repeats or slider_sources
+        or quota_membership is not None or quota_references is not None
     )
+    parsed, after_end = _reachable_root(QSFParser(data).parse() if revised else original)
     conditions = empty_branch_inputs(original, parsed.flow, empty_branch_conditions)
     raw_questions = {}
     duplicate_qids = set()
@@ -1257,6 +1267,7 @@ def import_qsf(
     result.source = original
     if compiler.branch_decisions:
         raise ValueError(f"Could not apply empty branch conditions for {sorted(compiler.branch_decisions)}")
+    result.quota_references = references
     result.quota_membership = membership
     result.empty_branch_conditions = conditions
     result.slider_sources = bindings
