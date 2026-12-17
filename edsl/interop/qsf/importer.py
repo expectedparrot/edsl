@@ -800,6 +800,8 @@ class QSFImportResult(_GraphicCaptions):
     hot_spot_settings: dict[str, dict] = field(default_factory=dict)
     library_blocks: dict[str, dict] = field(default_factory=dict)
     choice_layouts: dict[str, dict] = field(default_factory=dict)
+    order_evidence: dict[str, dict] = field(default_factory=dict)
+    proposed_choice_layouts: dict[str, dict] = field(default_factory=dict)
     slider_sources: dict[str, dict] = field(default_factory=dict)
     empty_branch_conditions: dict[str, dict] = field(default_factory=dict)
     repeated_choice_ids: dict[str, dict] = field(default_factory=dict)
@@ -1095,6 +1097,7 @@ def import_qsf(
     completion_messages=None,
     library_blocks=None,
     choice_layouts=None,
+    order_evidence=None,
     slider_sources=None,
     empty_branch_conditions=None,
     quota_exit_priority=None,
@@ -1131,6 +1134,8 @@ def import_qsf(
     For an absent advanced choice or row layout, fill the randomization
     policy in the returned choice_layouts entry and pass the confirmed
     mapping as choice_layouts. The original source stays unchanged.
+    Pass a local wide CSV as order_evidence to review missing two-item orders.
+    Only counts and proposed_choice_layouts are returned. No proposal is applied.
     Use slider_sources to bind a confirmed replacement for a missing slider
     referenced by both a branch and a prompt. Preserve the draft record.
     For an empty branch predicate, pass the corresponding empty_branch_conditions
@@ -1175,6 +1180,10 @@ def import_qsf(
         ):
             raise ValueError("quota_exit_priority needs distinct EndCurrentSurvey quota IDs")
     data, layouts = restore_choice_layouts(data, choice_layouts)
+    if order_evidence is not None:
+        from .order_evidence import review_choice_orders
+
+        evidence, proposed = review_choice_orders(data, layouts, order_evidence)
     data, repeats = collapse_adjacent_choice_ids(data)
     parsed, after_end = _reachable_root(
         QSFParser(data).parse() if choice_layouts or repeats or slider_sources or quota_membership is not None else original
@@ -1263,6 +1272,9 @@ def import_qsf(
                 raise ValueError("The replacement slider did not bind every branch and prompt")
     result.library_blocks = supplied_blocks
     result.choice_layouts = layouts
+    if order_evidence is not None:
+        result.order_evidence = evidence
+        result.proposed_choice_layouts = proposed
     result.repeated_choice_ids = repeats
     for qid in repeats:
         result.diagnostics.append(QSFDiagnostic(

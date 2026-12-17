@@ -123,6 +123,11 @@ def _scenario_attachment(package):
     help="JSON from data.empty_branch_conditions with a confirmed Boolean take_branch per supplied flow ID.",
 )
 @click.option(
+    "--order-evidence", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Review missing two-item orders against a local CSV with <tag>_DO_<id> ranks. "
+         "Inspect data.order_evidence and data.proposed_choice_layouts. Does not apply proposals.",
+)
+@click.option(
     "--choice-layouts", type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="JSON mapping QIDs to confirmed choice_ids and randomization for missing advanced layouts. Start with data.choice_layouts.",
 )
@@ -156,6 +161,7 @@ def import_qsf_command(
     media_urls,
     completion_messages,
     choice_layouts,
+    order_evidence,
     slider_sources,
     empty_branch_conditions,
 ):
@@ -588,6 +594,7 @@ def import_qsf_command(
             encoding=encoding,
             graphics=graphics,
             media_urls=_read_mapping(media_urls, "media URLs to playback URLs") if media_urls else None,
+            order_evidence=order_evidence,
             choice_layouts=_read_mapping(choice_layouts, "QIDs to choice layouts") if choice_layouts else None,
             slider_sources=_read_mapping(slider_sources, "missing slider IDs to bindings") if slider_sources else None,
             empty_branch_conditions=(
@@ -731,6 +738,8 @@ def import_qsf_command(
         "inactive_branch_sources": report.inactive_branch_sources,
         "library_blocks": report.library_blocks,
         "choice_layouts": report.choice_layouts,
+        "order_evidence": report.order_evidence,
+        "proposed_choice_layouts": report.proposed_choice_layouts,
         "slider_sources": report.slider_sources,
         "empty_branch_conditions": report.empty_branch_conditions,
         "text_prefills": {
@@ -1754,6 +1763,8 @@ def import_qsf_command(
         "quotas": report.quotas,
         "library_blocks": report.library_blocks,
         "choice_layouts": report.choice_layouts,
+        "order_evidence": report.order_evidence,
+        "proposed_choice_layouts": report.proposed_choice_layouts,
         "slider_sources": report.slider_sources,
         "empty_branch_conditions": report.empty_branch_conditions,
         "repeated_choice_ids": report.repeated_choice_ids,

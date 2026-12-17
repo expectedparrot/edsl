@@ -96,6 +96,27 @@ pinned, hidden or sampled options. Check multiple sessions, repeat visits,
 answer codes and any enclosing block draw. Use the native option or row
 shuffle for new designs. Never treat a test layout as recovered evidence.
 
+For a missing two-item layout, review a local UTF-8 CSV with one header
+row and one rank column per ID, such as `bid_DO_3` and `bid_DO_5`. Use the
+same study and survey version. Remove metadata rows and unrelated columns.
+Retain another two-item question with a known full shuffle as a comparison.
+
+```sh
+ep surveys import-qsf study.qsf -o review.ep --order-evidence ranks.csv
+```
+
+Inspect `data.order_evidence` for counts in declared order, reversed order
+and blank pairs. The importer requires a unique export tag, both ranks
+exactly once or both blank, and no balancing or reversal settings. It proposes
+a full shuffle in `data.proposed_choice_layouts` only when at least 30 paired
+observations show all four combinations with a known shuffle. That threshold
+is a review heuristic. Observations alone cannot prove the original sampling
+probabilities. The draft keeps the unresolved layout. Confirm the design,
+save only confirmed entries to `orders.json` and reimport with
+`--choice-layouts orders.json`. In Python use `import_qsf(data,
+order_evidence="ranks.csv")` to get the same two report fields. Individual
+responses are never included in the report.
+
 Before using a screening rule, inspect `data.inactive_branch_sources`
 for `deleted_radio`, `missing_entry` and `missing_numeric_entry`. For a
 numeric attention check, verify the required value and any conditional
