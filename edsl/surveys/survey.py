@@ -1824,6 +1824,7 @@ class Survey(Base):
         choice_layouts: Optional[dict] = None,
         empty_branch_conditions: Optional[dict] = None,
         quota_exit_priority: Optional[list[str]] = None,
+        completion_model: Optional[str] = None,
     ) -> Survey:
         """Import a Qualtrics instrument in survey-flow order.
 
@@ -1853,6 +1854,7 @@ class Survey(Base):
             choice_layouts=choice_layouts,
             empty_branch_conditions=empty_branch_conditions,
             quota_exit_priority=quota_exit_priority,
+            completion_model=completion_model,
         ).as_survey(strict=strict)
 
     @classmethod

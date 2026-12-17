@@ -2858,7 +2858,30 @@ branch can compare the supplied result to a text code. The report records
 and reader questions. In addition to fixed inputs and immutable contact
 fields, the importer recognizes version-zero flat JSON requests with
 whole-field inputs and session-IP lookups with static headers. Ambiguous
-writers, chained calls and unrecognized request formats still need review.
+writers, other chained calls and unrecognized request formats still need review.
+
+For a completion followed by moderation and a fallback branch, inspect
+`data.moderated_text`. Each entry identifies the prior answer, generated
+field, source model, token limit, temperature and the exact `empty_field`
+tested alongside the flag. That test can refer to an earlier response.
+Compare both branches with the source before deployment.
+
+The importer recognizes groups that call OpenAI's legacy completions API
+with one text answer, check the returned text with OpenAI moderation, and
+substitute literal text when flagged or empty. It discards request headers
+and session identifiers. Keep the original QSF private. Importing makes
+no model calls. [OpenAI retired text-davinci-003](https://developers.openai.com/api/docs/deprecations),
+so the default package stops before generation. After reviewing participant
+consent, model access, cost and changes in wording, reimport with
+`--completion-model gpt-4o-mini` or `completion_model="gpt-4o-mini"` using
+your approved chat model. The new model can produce different responses.
+
+Use Humanize on Coopr with server-side credentials. The background step
+sends the prompt and prior answer to OpenAI, then checks nonempty output
+with [OpenAI moderation](https://developers.openai.com/api/docs/guides/moderation).
+Only approved text or the fallback enters the response. A missing decision
+stops the step. The batch survey runner cannot perform this check and
+rejects these surveys before inference.
 
 For a branch that checks an external service result, inspect
 `data.service_inputs` from `ep surveys import-qsf`. Match each

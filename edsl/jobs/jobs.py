@@ -2254,6 +2254,11 @@ class Jobs(MarkdownPreviewMixin, Base):
 
         """
 
+        # The batch runner sends prompts directly to providers and caches raw
+        # completions. It must never bypass a mandatory moderation step.
+        if any(getattr(q, "_thinking_moderation", None) is not None for q in self.survey.questions):
+            raise ValueError("Moderated background text requires Humanize on Coopr")
+
         self._logger.info("Starting job execution")
         self._logger.info(
             f"Job configuration: {self.num_interviews} total interviews, "

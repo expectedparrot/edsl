@@ -83,6 +83,11 @@ def _scenario_attachment(package):
     ),
 )
 @click.option(
+    "--completion-model", metavar="OPENAI_GPT_MODEL",
+    help="Replace a retired completion model for moderated background text. "
+         "Running sends prior answers to OpenAI. Review data.moderated_text.",
+)
+@click.option(
     "--quota-membership", type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="JSON from data.quota_membership with include set to true or false for each unlisted "
          "automatic counter. Requires --allocation-scope.",
@@ -143,6 +148,7 @@ def import_qsf_command(
     allocation_scope,
     quota_exit_priority,
     quota_membership,
+    completion_model,
     time_zone,
     include_archived_questions,
     graphic_paths,
@@ -591,6 +597,7 @@ def import_qsf_command(
             completion_messages=json.loads(completion_messages.read_text(encoding="utf-8")) if completion_messages else None,
             allocation_scope=allocation_scope,
             quota_exit_priority=quota_exit_priority or None,
+            completion_model=completion_model,
             quota_membership=_read_mapping(quota_membership, "quota IDs to membership decisions")
             if quota_membership else None,
             time_zone=time_zone,
@@ -826,6 +833,7 @@ def import_qsf_command(
             a for a in report.assignments if a.get("kind") == "score_field_write" and "visit_flow_id" in a
         ],
         "choice_keys": [a for a in report.assignments if a.get("kind") == "choice_keys"],
+        "moderated_text": [a for a in report.assignments if a.get("kind") == "moderated_text"],
         "service_inputs": [
             a for a in report.assignments if a.get("kind") == "service_scenario_input"
         ],

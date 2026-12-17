@@ -1767,6 +1767,29 @@ when both use the same empty-field test. Check that the supplied value skips
 the prompt and the entered value controls later branches. An external service
 with independent response fields still requires separate review.
 
+For a completion followed by moderation and a fallback branch, inspect
+`data.moderated_text`. Each entry identifies the prior answer, generated
+field, source model, token limit, temperature and the exact `empty_field`
+tested alongside the flag. That test can refer to an earlier response.
+Compare both branches with the source before deployment.
+
+The importer recognizes groups that call OpenAI's legacy completions API
+with one text answer, check the returned text with OpenAI moderation, and
+substitute literal text when flagged or empty. It discards request headers
+and session identifiers. Keep the original QSF private. Importing makes
+no model calls. [OpenAI retired text-davinci-003](https://developers.openai.com/api/docs/deprecations),
+so the default package stops before generation. After reviewing participant
+consent, model access, cost and changes in wording, reimport with
+`--completion-model gpt-4o-mini` or `completion_model="gpt-4o-mini"` using
+your approved chat model. The new model can produce different responses.
+
+Use Humanize on Coopr with server-side credentials. The background step
+sends the prompt and prior answer to OpenAI, then checks nonempty output
+with [OpenAI moderation](https://developers.openai.com/api/docs/guides/moderation).
+Only approved text or the fallback enters the response. A missing decision
+stops the step. The batch survey runner cannot perform this check and
+rejects these surveys before inference.
+
 For a branch that checks an external service result, inspect
 `data.service_inputs` from `ep surveys import-qsf`. Match each
 `response_keys` entry to the provider result, then supply verified text in

@@ -89,6 +89,7 @@ from .ordinal_groups import compile_ordinal_groups
 from .counter_pages import compile_counter_pages
 from .prompt_content import styled_prompt
 from .text_prefills import text_prefills
+from .moderated_text import bind_moderated_text
 from .video import archived_embed, archived_flash_object, choice_video, legacy_youtube, native_player, responsive_frame, youtube_message
 from .questions import (
     archived_player, bound_choice_passage, budget_slider_positions, choice_spacer, convert_item, display, profile_checkboxes,
@@ -1098,6 +1099,7 @@ def import_qsf(
     empty_branch_conditions=None,
     quota_exit_priority=None,
     quota_membership=None,
+    completion_model=None,
     time_zone="UTC",
 ) -> QSFImportResult:
     """Read a path, URL, FileStore or QSF dict and return a reviewable translation.
@@ -1112,6 +1114,8 @@ def import_qsf(
     (source_qsf, source_block_id)}. Only the selected questions and layout
     are imported. Original IDs must agree with the parent survey's references.
     Map original HTTPS clips to verified playback URLs with ``media_urls``.
+    Set ``completion_model`` only after approving a replacement OpenAI model
+    for moderated Humanize text. The retired source model cannot run.
     Set ``time_zone`` to the source account's IANA zone for start-date routing.
     A uniform entry draw over literal fields becomes a randomly sampled
     ScenarioList. Set attach_random_rows=False to keep an in-survey draw.
@@ -1193,7 +1197,13 @@ def import_qsf(
         static_https_url(original_url): static_https_url(replacement)
         for original_url, replacement in (media_urls or {}).items()
     }
+    if completion_model is not None and (
+        not isinstance(completion_model, str)
+        or not re.fullmatch(r"gpt-[A-Za-z0-9._-]+", completion_model)
+    ):
+        raise ValueError("completion_model must be an OpenAI GPT chat model name")
     settings = dict(
+        completion_model=completion_model,
         media_urls=media_urls,
         duplicate_qids=duplicate_qids,
         allocation_scope=allocation_scope,
@@ -1274,8 +1284,9 @@ class _Compiler:
     def __init__(
         self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True, graphics=None, completion_messages=None,
         ignore_editor_fields=False, duplicate_qids=frozenset(), time_zone="UTC", source_data=None,
-        quota_exit_priority=None, media_urls=None,
+        quota_exit_priority=None, media_urls=None, completion_model=None,
     ):
+        self.completion_model = completion_model
         self.media_urls = media_urls or {}
         self.duplicate_qids = duplicate_qids
         self.completion_messages = validate_completion_library(completion_messages)
@@ -6196,6 +6207,8 @@ class _Compiler:
         self.budget_math = BudgetMath(self, children)
         ordered = iter(enumerate(children))
         for index, child in ordered:
+            if bind_moderated_text(self, child):
+                continue
             if self.budget_math.visit(child):
                 continue
             if index == len(children) - 1 and save_visit_prompts(self, child):
@@ -13840,7 +13853,15 @@ class _Compiler:
                     suffix = " | verbatim" if (
                         field in self.piped_text_fields or field in self.recipient_fields
                     ) else ""
-                    return "{{ " + self.positioned_fields[field] + ".answer" + suffix + " }}"
+                    name = self.positioned_fields[field]
+                    if q.raw_text.strip() == match[0] and any(
+                        a.get("kind") == "moderated_text" and a["question"] == name
+                        and a["empty_field"] != field for a in self.assignments
+                    ):
+                        # This branch tests a different answer. A blank generation
+                        # is valid, but EDSL requires a nonempty prompt string.
+                        return "{{ (" + name + ".answer or ' ') | verbatim }}"
+                    return "{{ " + name + ".answer" + suffix + " }}"
                 if (
                     self.scenario_list is not None
                     and field in self.fields
