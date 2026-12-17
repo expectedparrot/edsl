@@ -118,6 +118,21 @@ lists the two field names in order. Try an incoming yes, no and blank
 with a full counter and an open counter. An entire page may shuffle if
 all choices used in the condition still submit together.
 
+When an overall panel quota ID is missing, check
+`data.inferred_quota_references`. With an allocation scope, the draft
+can use a single existing completion counter when the entry branch
+sets `gc=3` with a quota reason, all early exits exclude counts and
+only the final completion writes `gc=1`. The limit comes from the
+counter's `Occurrences` field. A number in a display label can be stale.
+
+Confirm the counter and limit before fielding. The draft warns and
+`--strict` stops before saving. For confirmation, copy
+`data.quota_references`, fill in `replacement_id` and pass the JSON to
+`--quota-references`. The confirmed mapping takes precedence. To test
+a new design, use a shared completion counter. Start one below the
+limit, finish one eligible session and verify the next entrant stops
+before the first question without changing any counts.
+
 A QSF may declare an automatic counter outside its only `PlaceInAll`
 group. Inspect `data.quota_membership` before enabling it. Each unlisted
 ID has its original `group_id`, `limit` and an unset `include`. Ask the

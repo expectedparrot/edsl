@@ -232,6 +232,8 @@ def import_qsf_command(
     effect of each decision on a screened exit. Keep the complete entry,
     including flow_sha256. Set only take_branch. A true value still
     requires every parent condition. Omit unresolved entries.
+    Inspect data.inferred_quota_references for an inferred overall limit.
+    Confirm the completion counter with --quota-references before launch.
     Check data.inferred_duration_screens before launch. A transposed
     clock field can control a screen that discards the response.
     Check data.repeated_followups for inferred wrappers around the last
@@ -875,6 +877,7 @@ def import_qsf_command(
         "inactive_display_sources": report.inactive_display_sources,
         "inactive_quotas": report.inactive_quotas,
         "quota_references": report.quota_references,
+        "inferred_quota_references": report.inferred_quota_references,
         "quota_membership": report.quota_membership,
         "quota_exit_conflicts": report.quota_exit_conflicts,
         "excluded_question_placements": report.excluded_question_placements,
@@ -1922,6 +1925,7 @@ def import_qsf_command(
         "inactive_display_sources": report.inactive_display_sources,
         "inactive_quotas": report.inactive_quotas,
         "quota_references": report.quota_references,
+        "inferred_quota_references": report.inferred_quota_references,
         "quota_membership": report.quota_membership,
         "quota_exit_conflicts": report.quota_exit_conflicts,
         "excluded_question_placements": report.excluded_question_placements,
@@ -2146,6 +2150,12 @@ def import_qsf_command(
     except Exception as exc:
         error("QSF_WRITE_ERROR", str(exc), details=[summary], exit_code=EXIT_ERROR)
     warnings = []
+    if summary["inferred_quota_references"]:
+        warnings.append({
+            "code": "QSF_INFERRED_OVERALL_QUOTA",
+            "message": "Confirm the inferred completion counter and limit in "
+                       "inferred_quota_references before opening the panel.",
+        })
     if summary["inferred_duration_screens"]:
         warnings.append({
             "code": "QSF_INFERRED_DURATION_SCREEN",

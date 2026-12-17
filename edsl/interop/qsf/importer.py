@@ -804,6 +804,7 @@ class QSFImportResult(_GraphicCaptions):
     quotas: list[dict] = field(default_factory=list)
     inactive_quotas: list[dict] = field(default_factory=list)
     quota_references: dict[str, dict] = field(default_factory=dict)
+    inferred_quota_references: dict[str, dict] = field(default_factory=dict)
     admission_displays: dict[str, dict] = field(default_factory=dict)
     arm_formula_repairs: dict[str, dict] = field(default_factory=dict)
     restored_screens: dict[str, dict] = field(default_factory=dict)
@@ -1179,6 +1180,8 @@ def import_qsf(
     any country_screen cases. Parent guards still apply.
     For a missing simple quota in a branch, copy quota_references from
     the draft and set replacement_id to a confirmed branch counter.
+    Inspect inferred_quota_references for any draft overall gate using
+    an inferred completion counter. Confirm its limit before deployment.
     Use admission_displays for confirmed external display records on a balanced draw.
     To correct a malformed numeric write in a balanced arm, supply the draft
     arm_formula_repairs with a confirmed replacement formula.
@@ -1211,7 +1214,7 @@ def import_qsf(
     original = QSFParser(data).parse()
     from .restored_screens import bind_restored_screens
     from .quota_membership import bind_quota_membership
-    from .quota_references import bind_quota_references
+    from .quota_references import bind_quota_references, infer_overall_quota
     from .slider_sources import bind_slider_sources
     from .scale_totals import bind_scale_totals
 
@@ -1225,6 +1228,14 @@ def import_qsf(
     if quota_references is not None and not allocation_scope:
         raise ValueError("quota_references requires allocation_scope")
     data, references = bind_quota_references(data, quota_references)
+    inferred = {}
+    if allocation_scope and quota_references is None and references:
+        inferred = infer_overall_quota(data, references)
+        if inferred:
+            data, _ = bind_quota_references(data, {
+                key: dict(references[key], replacement_id=info["counter_id"])
+                for key, info in inferred.items()
+            })
     if quota_exit_priority is not None:
         if not allocation_scope:
             raise ValueError("quota_exit_priority requires allocation_scope")
@@ -1255,7 +1266,7 @@ def import_qsf(
         )
     data, repeats = collapse_adjacent_choice_ids(data)
     revised = (
-        choice_layouts or repeats or slider_sources or scale_totals
+        choice_layouts or repeats or slider_sources or scale_totals or inferred
         or restored_screens is not None or quota_membership is not None or quota_references is not None
     )
     parsed, after_end = _reachable_root(QSFParser(data).parse() if revised else original)
@@ -1335,6 +1346,17 @@ def import_qsf(
     if compiler.branch_decisions:
         raise ValueError(f"Could not apply empty branch conditions for {sorted(compiler.branch_decisions)}")
     result.quota_references = references
+    for key, info in inferred.items():
+        if any(plan["quota_id"] == info["counter_id"] and any(
+            check.get("flow_id") == info["flow_id"] for check in plan.get("checks", [])
+        ) for plan in result.quotas):
+            result.inferred_quota_references[key] = info
+            result.diagnostics.append(QSFDiagnostic(
+                info["flow_id"], "InferredOverallQuota",
+                f"Missing overall quota {key}. The draft uses {info['counter_id']} "
+                f"for gc=1 completions. Confirm the counter and limit of {info['limit']} "
+                "before launch. The full exit sets gc=3 and excludes quota increments.",
+            ))
     verify_formula_repairs(compiler, result)
     verify_admission_displays(compiler, result)
     result.restored_screens = screens
