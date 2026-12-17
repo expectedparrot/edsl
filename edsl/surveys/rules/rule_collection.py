@@ -9,7 +9,7 @@ from ..exceptions import (
 )
 
 from .rule import Rule
-from ..base import EndOfSurvey
+from ..base import EndOfSurvey, EndOfSurveyParent
 from ..dag import DAG
 
 NextQuestion = namedtuple(
@@ -222,22 +222,21 @@ class RuleCollection(UserList):
         >>> rule_collection.skip_question_before_running(1, {})
         False
         """
+        return self.before_rule_destination(q_now, answers) is not None
+
+    def before_rule_destination(
+        self, q_now: int, answers: dict[str, Any]
+    ) -> int | EndOfSurveyParent | None:
+        """Return the first matching skip destination, or None to show this question."""
         for rule in self.applicable_rules(q_now, before_rule=True):
             try:
                 if rule.evaluate(answers):
-                    return True
-            except SurveyRuleCannotEvaluateError as e:
-                # Handle undefined variable errors gracefully, consistent with
-                # next_question() and should_stop_survey(). A before-rule (skip
-                # rule) can reference a variable from a question that was itself
-                # skipped, leaving its answer undefined. Rather than crashing the
-                # whole interview, treat this rule as not applicable (i.e. it does
-                # not force a skip).
-                if "is undefined" in str(e):
-                    continue
-                # Re-raise genuine evaluation errors (syntax/type errors, etc.)
-                raise
-        return False
+                    return rule.next_q
+            except SurveyRuleCannotEvaluateError as exc:
+                # A previous skipped question can leave its answer undefined.
+                if "is undefined" not in str(exc):
+                    raise
+        return None
 
     def applicable_rules(self, q_now: int, before_rule: bool = False) -> list:
         """Show the rules that apply at the current node.
@@ -285,6 +284,12 @@ class RuleCollection(UserList):
 
         This rule is applied after the question is answered.
 
+        The question's own rules come first: a block exit rule applies only when none
+        of them does. Within each kind, the highest priority wins. A shuffled block's
+        exit rules are checked after whichever question is shown last, so comparing
+        priorities across the two would let the order shown decide whether a stop
+        rule ends the survey.
+
         :param q_now: The current question index.
         :param answers: The answers to the survey questions so far, including the current question.
 
@@ -296,6 +301,7 @@ class RuleCollection(UserList):
         expressions_evaluating_to_true = 0
         next_q = None
         highest_priority = -2  # start with -2 to 'pick up' the default rule added
+        highest_rank = (False, highest_priority)
         num_rules_found = 0
 
         for rule in self.applicable_rules(q_now, before_rule=False):
@@ -303,9 +309,13 @@ class RuleCollection(UserList):
             try:
                 if rule.evaluate(answers):  # evaluates to True
                     expressions_evaluating_to_true += 1
-                    if rule.priority > highest_priority:  # higher priority
+                    # The default rule (priority -1) ranks below a block exit.
+                    is_own_rule = rule.priority > -1 and not rule.block_exit
+                    rank = (is_own_rule, rule.priority)
+                    if rank > highest_rank:
                         # we have a new champ!
                         next_q, highest_priority = rule.next_q, rule.priority
+                        highest_rank = rank
             except SurveyRuleCannotEvaluateError as e:
                 # Handle undefined variable errors gracefully
                 error_msg = str(e)
@@ -345,7 +355,7 @@ class RuleCollection(UserList):
         :return: True if survey should stop, False otherwise
 
         >>> rule_collection = RuleCollection()
-        >>> from ..base import EndOfSurvey
+        >>> from ..base import EndOfSurvey, EndOfSurveyParent
         >>> stop_rule = Rule(current_q=1, expression="{{ q1.answer }} != 'None'",
         ...                  next_q=EndOfSurvey, priority=0,
         ...                  question_name_to_index={'q1': 1}, before_rule=False)

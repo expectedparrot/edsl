@@ -5,7 +5,12 @@ import random
 from typing import Optional, List, Callable, TYPE_CHECKING, Union
 from jinja2 import Environment, meta
 from jinja2.exceptions import SecurityError
-from ..utilities.jinja import make_environment, make_native_environment, require_sandbox
+from .._persona_aliases import add_persona_alias
+from ..utilities.jinja import (
+    make_environment,
+    make_native_environment,
+    require_sandbox,
+)
 
 if TYPE_CHECKING:
     from .question_base import QuestionBase
@@ -31,7 +36,8 @@ class TemplateRenderer:
             require_sandbox(jinja_env) if jinja_env is not None else make_environment()
         )
 
-    def has_jinja_syntax(self, template_str: str) -> bool:
+    @staticmethod
+    def has_jinja_syntax(template_str: str) -> bool:
         """Check if the template string contains any Jinja2 syntax.
 
         Args:
@@ -88,6 +94,11 @@ class TemplateRenderer:
             # Render at least once if there's any Jinja2 syntax, then continue while there are unrendered variables
             should_render = self.has_jinja_syntax(result)
 
+            if not should_render:
+                return result
+            from ..utilities.verbatim import CONTEXT_KEY, VerbatimFragments
+
+            fragments = VerbatimFragments()
             while should_render:
                 if nesting_count >= self.max_nesting:
                     raise exception_class(
@@ -96,7 +107,7 @@ class TemplateRenderer:
                     )
 
                 template = self.jinja_env.from_string(result)
-                new_result = template.render(replacement_dict)
+                new_result = template.render(replacement_dict, **{CONTEXT_KEY: fragments})
                 if new_result == result:  # Break if no changes made
                     break
                 result = new_result
@@ -105,7 +116,7 @@ class TemplateRenderer:
                 # After first render, only continue if there are unrendered variables
                 should_render = self.has_unrendered_variables(result)
 
-            return result
+            return fragments.restore(result)
         except SecurityError:
             raise
         except exception_class:  # type: ignore[misc]
@@ -428,12 +439,20 @@ class QuestionBaseGenMixin:
         # This allows both {{ scenario.x }} and {{ scenario }} to work
         # {{ scenario.x }} accesses keys, {{ scenario }} converts to string
         # Filter out keys starting with underscore (private/internal keys)
+        # Prompt construction supplies an explicit scenario namespace. Preserve
+        # it when question fields (such as prices) share scenario variable names.
+        from collections.abc import Mapping
+
+        scenario_values = replacement_dict.get("scenario")
+        if not isinstance(scenario_values, Mapping):
+            scenario_values = strings_only_replacement_dict
         scenario_dict_for_template = {
             k: v
-            for k, v in strings_only_replacement_dict.items()
+            for k, v in scenario_values.items()
             if not k.startswith("_")
         }
         strings_only_replacement_dict["scenario"] = scenario_dict_for_template
+        add_persona_alias(strings_only_replacement_dict)
 
         # Create or use provided template renderer
         if template_renderer is None:
@@ -455,7 +474,13 @@ class QuestionBaseGenMixin:
             native_env = make_native_environment(template_renderer.jinja_env)
             return native_env.from_string(value).render(strings_only_replacement_dict)
 
-        rendered_dict = self._apply_function_dict(render_string)
+        if self.question_type == "drawing":
+            rendered_dict = self._apply_function_dict(
+                render_string, ["question_name", "question_type", *self.geometry_fields]
+            )
+            rendered_dict.update(self._render_geometry(render_native, render_string))
+        else:
+            rendered_dict = self._apply_function_dict(render_string)
 
         original_question_options = self.data.get("question_options")
         if isinstance(original_question_options, str):
@@ -483,6 +508,40 @@ class QuestionBaseGenMixin:
             except Exception:
                 pass
 
+        # Numerical bounds must retain their native type after template
+        # substitution. The regular string renderer intentionally returns text,
+        # but question descriptors reject resolved values such as "12".
+        for key in ("min_value", "max_value"):
+            original_value = self.data.get(key)
+            if isinstance(original_value, str):
+                try:
+                    native_value = render_native(original_value)
+                    if isinstance(native_value, (int, float)) or native_value is None:
+                        rendered_dict[key] = native_value
+                except Exception:
+                    pass
+
+        original_prices = self.data.get("prices")
+        if isinstance(original_prices, str):
+            try:
+                native_prices = render_native(original_prices)
+                if isinstance(native_prices, tuple):
+                    native_prices = list(native_prices)
+                if isinstance(native_prices, list):
+                    try:
+                        rendered_dict["prices"] = [
+                            float(price) for price in native_prices
+                        ]
+                    except (TypeError, ValueError) as exc:
+                        from .exceptions import QuestionCreationValidationError
+
+                        raise QuestionCreationValidationError(
+                            "QuestionDemand prices must resolve to a list of numbers."
+                        ) from exc
+            except SecurityError:
+                raise
+            except Exception:
+                pass
         if return_dict:
             return rendered_dict
         else:
@@ -522,7 +581,7 @@ class QuestionBaseGenMixin:
 
         d = copy.deepcopy(self.to_dict(add_edsl_version=False))
         for key, value in d.items():
-            if key in exclude_components:
+            if key in exclude_components or key in ("permissive", "choice_fields"):
                 continue
             if isinstance(value, dict):
                 for k, v in value.items():
@@ -534,6 +593,15 @@ class QuestionBaseGenMixin:
                 d[key] = value
                 continue
             d[key] = func(value)
+        if "choice_fields" in d and "choice_fields" not in exclude_components:
+            # The rules belong to options. Reuse each transformed label, including
+            # when the template itself draws a random value.
+            fields = d["choice_fields"]
+            d["choice_fields"] = {
+                label: fields[original]
+                for original, label in zip(self.question_options, d["question_options"])
+                if original in fields
+            }
         return d
 
 

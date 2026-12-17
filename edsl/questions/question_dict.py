@@ -19,6 +19,7 @@ import ast
 import json
 import re
 
+from . import markdown_layout as md
 from .question_base import QuestionBase
 from .descriptors import (
     AnswerKeysDescriptor,
@@ -37,6 +38,7 @@ def _parse_type_string(type_str: str) -> Any:
       - "int"   -> int
       - "float" -> float
       - "str"   -> str
+      - "bool"  -> bool
       - "list[str]" -> List[str]
       - ...
     Expand this as needed for more advanced usage.
@@ -48,6 +50,8 @@ def _parse_type_string(type_str: str) -> Any:
         return float
     elif type_str == "str":
         return str
+    elif type_str == "bool":
+        return bool
     elif type_str == "list":
         return List[Any]
     elif type_str.startswith("list["):
@@ -419,6 +423,8 @@ class DictResponseValidator(ResponseValidatorABC):
                                     fixed_answer[key] = 0
                                 elif type_str == "float":
                                     fixed_answer[key] = 0.0
+                                elif type_str == "bool":
+                                    fixed_answer[key] = False
                                 elif type_str.startswith("list") or type_str == "list":
                                     fixed_answer[key] = []
                                 else:
@@ -526,6 +532,8 @@ class DictResponseValidator(ResponseValidatorABC):
                             fixed_answer[key] = 0
                         elif type_str == "float":
                             fixed_answer[key] = 0.0
+                        elif type_str == "bool":
+                            fixed_answer[key] = False
                         elif type_str.startswith("list") or type_str == "list":
                             fixed_answer[key] = []
                         else:
@@ -584,7 +592,7 @@ class QuestionDict(QuestionBase):
     with specific keys and value types. It dynamically builds a pydantic model
     so that Pydantic automatically raises ValidationError for missing/invalid fields.
 
-    Documentation: https://docs.expectedparrot.com/en/latest/questions#questiondict
+    Documentation: https://docs.expectedparrot.com/en/latest/questions#question-type-details
 
     Parameters
     ----------
@@ -689,6 +697,8 @@ class QuestionDict(QuestionBase):
                     answer[key] = [1]
                 elif inner == "float":
                     answer[key] = [1.0]
+                elif inner == "bool":
+                    answer[key] = [True]
                 else:
                     answer[key] = []
             elif t_str == "str":
@@ -697,6 +707,8 @@ class QuestionDict(QuestionBase):
                 answer[key] = 1
             elif t_str == "float":
                 answer[key] = 1.0
+            elif t_str == "bool":
+                answer[key] = True
             elif t_str == "list":
                 answer[key] = []
             else:
@@ -825,6 +837,17 @@ class QuestionDict(QuestionBase):
     def _simulate_answer(self) -> dict:
         """Simulate an answer for the question."""
         return {"answer": self._get_default_answer(), "comment": None}
+
+    def _markdown_answer(self, view):
+        fields = []
+        for i, key in enumerate(self.answer_keys):
+            field = f"- {md.text(key)}"
+            if self.value_types:
+                field += f" ({md.text(self.value_types[i])})"
+            if self.value_descriptions:
+                field += f" — {md.text(self.value_descriptions[i])}"
+            fields.append(field)
+        return md.lines(fields)
 
 
 if __name__ == "__main__":

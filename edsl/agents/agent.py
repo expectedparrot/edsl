@@ -54,6 +54,7 @@ from typing import (
     List,
 )
 
+from edsl.utilities.object_markdown import MarkdownPreviewMixin
 from ..base import Base
 
 # from ..scenarios import Scenario
@@ -118,7 +119,7 @@ class DirectAnswerMethod(Protocol):
     ) -> Any: ...
 
 
-class Agent(Base):
+class Agent(MarkdownPreviewMixin, Base):
     """A class representing an AI agent with customizable traits that can answer questions.
 
     An Agent in EDSL represents an entity with specific characteristics (traits) that can
@@ -813,7 +814,7 @@ class Agent(Base):
     ) -> None:
         """Add a method to the agent that can answer a particular question type.
 
-        See: https://docs.expectedparrot.com/en/latest/agents#agent-direct-answering-methods
+        See: https://docs.expectedparrot.com/en/latest/agents#supply-deterministic-answers
 
         Args:
             method: A method that can answer a question directly

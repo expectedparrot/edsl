@@ -17,6 +17,33 @@ class SurveyError(BaseException):
     doc_page = "surveys"
 
 
+class SurveyRoutingDependencyError(SurveyError):
+    """A surviving routing rule needs the answer to the question being removed."""
+
+    def __init__(self, question_name: str, affected_rules: list[dict]):
+        self.question_name = question_name
+        self.affected_rules = affected_rules
+        owners = ", ".join(dict.fromkeys(rule["question"] for rule in affected_rules))
+        super().__init__(
+            f"Cannot remove {question_name!r}: routing at {owners} reads its answer.",
+            show_docs=False,
+        )
+
+
+class SurveySamplingCapacityError(SurveyError):
+    """Removing an item would leave fewer eligible questions than the configured draw."""
+
+    def __init__(self, question_name: str, remaining: int, sample_size: int):
+        self.question_name = question_name
+        self.remaining = remaining
+        self.sample_size = sample_size
+        super().__init__(
+            f"Removing {question_name!r} leaves an eligible pool of {remaining} for a "
+            f"sample of {sample_size}. Change the eligible pool or sample size first.",
+            show_docs=False,
+        )
+
+
 class SurveyCreationError(SurveyError):
     """
     Exception raised when there's an error creating or modifying a survey.
@@ -41,7 +68,7 @@ class SurveyCreationError(SurveyError):
         ```
     """
 
-    doc_anchor = "creating-surveys"
+    doc_anchor = "assemble-questions"
 
 
 class SurveyHasNoRulesError(SurveyError):
@@ -63,7 +90,7 @@ class SurveyHasNoRulesError(SurveyError):
         ```
     """
 
-    relevant_doc = "https://docs.expectedparrot.com/en/latest/surveys#rules"
+    doc_anchor = "logic-piping-and-memory"
 
 
 class SurveyRuleSendsYouBackwardsError(SurveyError):
@@ -87,7 +114,7 @@ class SurveyRuleSendsYouBackwardsError(SurveyError):
         ```
     """
 
-    relevant_doc = "https://docs.expectedparrot.com/en/latest/surveys#rules"
+    doc_anchor = "logic-piping-and-memory"
 
 
 class SurveyRuleSkipLogicSyntaxError(SurveyError):
@@ -109,7 +136,7 @@ class SurveyRuleSkipLogicSyntaxError(SurveyError):
         ```
     """
 
-    relevant_doc = "https://docs.expectedparrot.com/en/latest/surveys#rules"
+    doc_anchor = "logic-piping-and-memory"
 
 
 class SurveyRuleReferenceInRuleToUnknownQuestionError(SurveyError):
@@ -151,7 +178,7 @@ class SurveyRuleRefersToFutureStateError(SurveyError):
         ```
     """
 
-    relevant_doc = "https://docs.expectedparrot.com/en/latest/surveys#rules"
+    doc_anchor = "logic-piping-and-memory"
 
 
 class SurveyRuleCollectionHasNoRulesAtNodeError(SurveyError):
@@ -174,9 +201,7 @@ class SurveyRuleCollectionHasNoRulesAtNodeError(SurveyError):
         ```
     """
 
-    relevant_doc = (
-        "https://docs.expectedparrot.com/en/latest/surveys#rule-collections"
-    )
+    doc_anchor = "logic-piping-and-memory"
 
 
 class SurveyRuleCannotEvaluateError(SurveyError):
@@ -201,7 +226,7 @@ class SurveyRuleCannotEvaluateError(SurveyError):
         ```
     """
 
-    relevant_doc = "https://docs.expectedparrot.com/en/latest/surveys#rules"
+    doc_anchor = "logic-piping-and-memory"
 
 
 class SurveyQuestionsToRandomizeError(SurveyCreationError):
@@ -228,7 +253,7 @@ class SurveyQuestionsToRandomizeError(SurveyCreationError):
         ```
     """
 
-    doc_anchor = "creating-surveys"
+    doc_anchor = "assemble-questions"
 
 
 class DuplicateQuestionNameError(SurveyCreationError):
@@ -253,7 +278,7 @@ class DuplicateQuestionNameError(SurveyCreationError):
         ```
     """
 
-    doc_anchor = "creating-surveys"
+    doc_anchor = "assemble-questions"
 
 
 class SurveyPipingReferenceError(SurveyCreationError):
@@ -285,4 +310,4 @@ class SurveyPipingReferenceError(SurveyCreationError):
         ```
     """
 
-    doc_anchor = "creating-surveys"
+    doc_anchor = "logic-piping-and-memory"

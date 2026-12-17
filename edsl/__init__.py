@@ -36,6 +36,7 @@ __all__ = [
     "__version__",
     "modify_settings",
     "show_settings",
+    "InterviewSchedule",
 ]
 
 # Define modules for lazy loading
@@ -46,8 +47,12 @@ _LAZY_MODULES = {
     "questions",
     "image_generation",
     "scenarios",
+    "collections",
+    "file_trees",
+    "research_agent_sessions",
     "language_models",
     "embeddings",
+    "evaluations",
     "results",
     "caching",
     "notebooks",
@@ -56,8 +61,9 @@ _LAZY_MODULES = {
     "jobs",
     "base",
     "extensions",
-    "macros",
     "study",
+    "causal",
+    "conversations",
 }
 
 # Cache for lazy-loaded modules
@@ -66,25 +72,42 @@ _module_cache = {}
 # Direct mapping of common exports to their module — avoids importing
 # every module in random set order just to find one class.
 _EXPORT_TO_MODULE = {
+    "JudgmentModel": "evaluations",
+    "Evaluation": "evaluations",
+    "EvaluationPlan": "evaluations",
     # questions
     "QuestionFreeText": "questions",
+    "QuestionEdit": "questions",
+    "QuestionGroupDiscussion": "questions",
     "QuestionURL": "questions",
     "QuestionMultipleChoice": "questions",
     "ProbabilisticResponse": "questions",
     "QuestionCheckBox": "questions",
+    "QuestionCheckboxMatrix": "questions",
+    "QuestionDate": "questions",
+    "QuestionDateTime": "questions",
     "QuestionLinearScale": "questions",
     "QuestionNumerical": "questions",
+    "QuestionNumericalRange": "questions",
     "QuestionYesNo": "questions",
     "QuestionList": "questions",
     "QuestionRank": "questions",
     "QuestionBudget": "questions",
     "QuestionDistribution": "questions",
     "QuestionExtract": "questions",
+    "QuestionEmail": "questions",
     "QuestionMatrix": "questions",
+    "QuestionSideBySide": "questions",
+    "QuestionMatrixWithText": "questions",
     "QuestionTopK": "questions",
     "QuestionFunctional": "questions",
+    "QuestionDetectAI": "questions",
+    "DetectAI": "questions",
     "QuestionBase": "questions",
     "QuestionDiagram": "questions",
+    "QuestionDrawing": "questions",
+    "Stem": "stem",
+    "literal": "stem",
     "QuestionImageGeneration": "questions",
     "SurveyMessage": "questions",
     # surveys
@@ -92,12 +115,19 @@ _EXPORT_TO_MODULE = {
     # agents
     "Agent": "agents",
     "AgentList": "agents",
+    "Persona": "agents",
+    "PersonaList": "agents",
     # scenarios
     "Scenario": "scenarios",
     "ScenarioList": "scenarios",
+    "Collection": "collections",
+    "FileTree": "file_trees",
+    "ResearchAgentSession": "research_agent_sessions",
+    "CollectionItem": "collections",
     "FileStore": "scenarios",
     # language_models
     "Model": "language_models",
+    "HostedModel": "language_models",
     "ModelList": "language_models",
     "LanguageModel": "language_models",
     # embeddings
@@ -116,6 +146,7 @@ _EXPORT_TO_MODULE = {
     "Coop": "coop",
     # jobs
     "Jobs": "jobs",
+    "InterviewSchedule": "jobs",
     # caching
     "Cache": "caching",
     "CacheEntry": "caching",

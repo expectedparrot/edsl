@@ -15,7 +15,8 @@ Key features include:
 
 from __future__ import annotations
 import warnings
-from typing import Optional, TYPE_CHECKING
+from math import isnan
+from typing import Optional, Sequence, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .agent_list import AgentList
@@ -37,6 +38,7 @@ class AgentListBuilder:
         instructions: Optional[str] = None,
         codebook: Optional[dict[str, str]] = None,
         name_field: Optional[str] = None,
+        select_fields: Optional[Sequence[str]] = None,
         **kwargs,
     ) -> "AgentList":
         """
@@ -67,6 +69,7 @@ class AgentListBuilder:
                      If a CSV file is provided, it should have 2 columns: original keys and descriptions.
                      Keys will be automatically converted to pythonic names.
             name_field: The name of the field to use as the agent name (for CSV/Excel sources).
+            select_fields: Source columns to import. A requested name field is always included.
             **kwargs: Additional keyword arguments to pass to the source-specific method.
 
         Returns:
@@ -93,22 +96,47 @@ class AgentListBuilder:
         """
         from ..scenarios import ScenarioList
         from .agent_list import AgentList
+        from .exceptions import AgentImportFieldError
 
         # Create ScenarioList from the source (it handles auto-detection)
-        scenario_list = ScenarioList.from_source(source_type_or_data, *args, **kwargs)
+        from ..scenarios.scenario_snakifier import ScenarioSnakifier
 
-        # Convert to AgentList
+        snakify = kwargs.pop("snakify", True)
+        scenario_list = ScenarioList.from_source(source_type_or_data, *args, snakify=False, **kwargs)
+        field_names = {}
+        if snakify:
+            field_names = ScenarioSnakifier(scenario_list).create_key_mapping()
+            scenario_list = scenario_list.rename(field_names)
+            name_field = field_names.get(name_field, name_field)
+
+        if select_fields is not None:
+            fields = [select_fields] if isinstance(select_fields, str) else list(select_fields)
+            fields = [field_names.get(field, field) for field in fields]
+            if name_field and name_field not in fields:
+                fields.append(name_field)
+            projected = []
+            for index, scenario in enumerate(scenario_list, 1):
+                try:
+                    projected.append(scenario.select(fields))
+                except KeyError as exc:
+                    missing = next(field for field in fields if field not in scenario)
+                    raise AgentImportFieldError(missing, index, scenario.keys()) from exc
+            scenario_list = ScenarioList(projected)
+
+        # A missing numeric cell must not become the literal respondent name "nan".
+        identity_field = name_field or "name"
+        for scenario in scenario_list:
+            value = scenario.get(identity_field)
+            if isinstance(value, float) and isnan(value):
+                scenario[identity_field] = None
+
         agent_list = AgentList.from_scenario_list(scenario_list)
-
-        # Apply name field if specified (for CSV-like sources)
-        if name_field and hasattr(agent_list, "data") and len(agent_list.data) > 0:
-            new_agents = []
-            for agent in agent_list.data:
+        if name_field:
+            for index, (scenario, agent) in enumerate(zip(scenario_list, agent_list), 1):
                 if name_field in agent.traits:
-                    agent_name = agent.traits.pop(name_field)
-                    agent.name = agent_name
-                new_agents.append(agent)
-            agent_list.data = new_agents
+                    agent.name = agent.traits.pop(name_field)
+                elif name_field != "name" or ("name" not in scenario and agent.name is None):
+                    raise AgentImportFieldError(name_field, index, scenario.keys())
 
         # Apply instructions if specified
         if instructions:

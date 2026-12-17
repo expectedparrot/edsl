@@ -9,7 +9,7 @@ The key component is an expression specifiying the logic of the rule, which can 
 The expression must be about questions "before" the current question.
 
 Only one rule should apply at each priority level.
-If multiple rules apply, the one with the highest priority is used. 
+If multiple rules apply, the one with the highest priority is used.
 If there are conflicting rules, an exception is raised.
 
 If no rule is specified, the next question is given as the default.
@@ -70,6 +70,7 @@ class Rule:
         question_name_to_index: dict[str, int],
         priority: int,
         before_rule: bool = False,
+        block_exit: bool = False,
     ):
         """Represent a rule for determining the next question presented to an agent.
 
@@ -87,6 +88,7 @@ class Rule:
         self.question_name_to_index = question_name_to_index
         self.priority = priority
         self.before_rule = before_rule
+        self.block_exit = block_exit
 
         if not self.next_q == EndOfSurvey:
             if self.next_q <= self.current_q:
@@ -116,6 +118,16 @@ class Rule:
                 )
 
             extracted_question_names = extract_variable_names(self.ast_tree)
+            # Jinja renders references inside Python string literals too. Python's
+            # AST alone treats these as constants and misses their dependencies.
+            if any(isinstance(node, ast.Constant) and isinstance(node.value, str)
+                   and "{{" in node.value for node in ast.walk(self.ast_tree)):
+                from jinja2.meta import find_undeclared_variables
+                from ...utilities.jinja import make_environment
+
+                template = make_environment().parse(self.expression)
+                embedded = find_undeclared_variables(template)
+                extracted_question_names.extend(sorted(embedded - set(extracted_question_names)))
 
             # Cache for future use
             Rule._expression_cache[self.expression] = (
@@ -124,8 +136,11 @@ class Rule:
             )
 
         # make sure all the variables in the expression are known questions
+        context_names = {"agent", "persona", "scenario"}
         invalid_question_names = [
-            q for q in extracted_question_names if q not in question_name_to_index
+            q
+            for q in extracted_question_names
+            if q not in question_name_to_index and q not in context_names
         ]
         if invalid_question_names:
             available_questions = list(question_name_to_index.keys())
@@ -187,6 +202,8 @@ class Rule:
         if include_question_name_to_index:
             result["question_name_to_index"] = self.question_name_to_index
         result["before_rule"] = self.before_rule
+        if self.block_exit:
+            result["block_exit"] = True
         return result
 
     @classmethod
@@ -211,6 +228,7 @@ class Rule:
             priority=rule_dict["priority"],
             question_name_to_index=rule_dict["question_name_to_index"],
             before_rule=rule_dict["before_rule"],
+            block_exit=rule_dict.get("block_exit", False),
         )
 
     def __repr__(self):
@@ -330,6 +348,7 @@ class Rule:
         ...     assert len(w) == 1  # Verify warning was issued
         ...     assert result == True
         """
+        from ..._persona_aliases import add_persona_alias
         from ...utilities.jinja import safe_template as Template
 
         def jinja_ize_dictionary(dictionary):
@@ -392,6 +411,8 @@ class Rule:
                     if passed_name in self.question_name_to_index:
                         jinja_dict[passed_name][value_type] = formatted_value
 
+            if "persona" not in self.question_name_to_index:
+                add_persona_alias(jinja_dict)
             return jinja_dict
 
         def substitute_in_answers(expression, current_info_env):

@@ -77,14 +77,15 @@ class InstructionCollection(UserDict):
             question_name = question.name
 
         instructions_before, changes_before = self._entries_before(question_name)
-        keep_list = []
-        drop_list = []
-        for change in changes_before:
-            keep_list.extend(change.keep)
-            drop_list.extend(change.drop)
+        dropped = set()
+        for change in sorted(changes_before, key=lambda item: item.pseudo_index):
+            dropped.update(change.drop)
+            # Within one change keep takes precedence. Later changes may
+            # disable a previously restored instruction again.
+            dropped.difference_update(change.keep)
 
         for instruction in instructions_before:
-            if instruction.name in keep_list or instruction.name not in drop_list:
+            if instruction.name not in dropped:
                 yield instruction
 
     def __len__(self):

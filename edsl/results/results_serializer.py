@@ -109,6 +109,8 @@ class ResultsSerializer:
             "survey": self.results.survey.to_dict(add_edsl_version=add_edsl_version),
             "created_columns": self.results.created_columns,
         }
+        if self.results.shared_state is not None:
+            d["shared_state"] = self.results.shared_state
         if include_cache:
             d.update(
                 {
@@ -121,6 +123,8 @@ class ResultsSerializer:
                     )
                 }
             )
+        if self.results._total_results is not None:
+            d["total_results"] = self.results._total_results
         if self.results.name is not None:
             d["name"] = self.results.name
 
@@ -191,6 +195,8 @@ class ResultsSerializer:
             "cache": cache,
             "task_history": task_history,
             "name": name,
+            "total_results": data.get("total_results"),
+            "shared_state": data.get("shared_state"),
         }
 
         try:
@@ -247,6 +253,8 @@ class ResultsSerializer:
         yield json.dumps({
             "created_columns": self.results.created_columns,
             "name": self.results.name,
+            "total_results": self.results._total_results,
+            "shared_state": self.results.shared_state,
             "n_survey_lines": len(survey_rows),
             "n_task_history_lines": len(task_history_rows),
         })
@@ -260,7 +268,13 @@ class ResultsSerializer:
 
         # Result rows
         for result in self.results.data:
-            yield json.dumps(result.to_dict(add_edsl_version=True))
+            # The package and JSONL readers restore these flags from each row.
+            # Keep legacy rows without cache evidence byte-compatible.
+            row = result.to_dict(
+                add_edsl_version=True,
+                include_cache_info=bool(result.get("cache_used_dict")),
+            )
+            yield json.dumps(row)
 
     def to_jsonl(
         self,
@@ -314,6 +328,7 @@ class ResultsSerializer:
 
         created_columns = manifest.get("created_columns", [])
         name = manifest.get("name", None)
+        shared_state = manifest.get("shared_state")
 
         # Task-history section.  Older inline packages have no count and retain
         # the legacy empty-history behavior.
@@ -352,6 +367,8 @@ class ResultsSerializer:
             cache=cache,
             task_history=task_history,
             name=name,
+            total_results=manifest.get("total_results"),
+            shared_state=shared_state,
         )
         for result in results_data:
             results.append(result)

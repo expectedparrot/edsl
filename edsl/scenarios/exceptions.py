@@ -61,7 +61,7 @@ class ScenarioError(BaseException):
         message: A description of the error that occurred.
     """
 
-    documentation = "https://docs.expectedparrot.com/en/latest/scenarios#module-edsl.scenarios.Scenario"
+    documentation = "https://docs.expectedparrot.com/en/latest/scenarios#clean-and-transform-rows"
 
     def __init__(self, message: str):
         """
@@ -159,8 +159,8 @@ class ImportScenarioError(ScenarioError):
 
     Examples:
         ```python
-        # When attempting to load a PDF without the pdf dependencies
-        Scenario.from_pdf("document.pdf")  # Raises ImportScenarioError
+        # When attempting to load a Word document without python-docx
+        Scenario.from_docx("document.docx")  # Raises ImportScenarioError
         ```
     """
 

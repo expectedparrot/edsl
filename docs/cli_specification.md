@@ -511,7 +511,7 @@ Load a serialized Results `.ep`, JSON, or JSON.gz file and run select/filter/ord
 
 | Flag | Description |
 |------|-------------|
-| `--file` | Path to serialized Results `.ep`, JSON, or JSON.gz |
+| `FILE` or `--file FILE` | One serialized Results `.ep`, JSON, or JSON.gz input |
 
 ```json
 {
@@ -532,7 +532,7 @@ Load a serialized Results `.ep`, JSON, or JSON.gz file and run select/filter/ord
 
 | Flag | Short | Description |
 |------|-------|-------------|
-| `--file` | | Path to serialized Results `.ep`, JSON, or JSON.gz (required) |
+| `FILE` or `--file FILE` | | One serialized Results `.ep`, JSON, or JSON.gz input |
 | `--column` | | Column to select; repeat for multiple columns. Supports wildcards like `"answer.*"` |
 | `--filter` | `-f` | Filter expression using EDSL's existing expression syntax |
 | `--order_by` | | Sort by column |
@@ -575,14 +575,14 @@ edsl results select --file results.ep --column answer.q0 --column agent.age --fi
 
 ### `edsl search` — Search shared objects
 
-Search for shared EDSL objects.
+Search object descriptions with positional words or `--query`. By default the search covers objects you own or that were shared with you. Use `ep search onboarding --type survey --community` to find public surveys from other users.
 
 | Flag | Short | Description |
 |------|-------|-------------|
 | `--query` | `-q` | Search by description |
 | `--type` | | Filter by object type (survey, agent_list, scenario_list, results, etc.) |
 | `--visibility` | | public, private, unlisted |
-| `--community` | | Search community objects (not just your own) |
+| `--community` | | Search public objects from other users |
 | `--page` | | Page number (default: 1) |
 | `--page_size` | | Results per page (default: 10, max: 100) |
 
@@ -678,6 +678,7 @@ edsl humanize create --jobs jobs.ep --scenario_method randomize
 edsl humanize list --page 1 --page_size 20
 edsl humanize status <human_survey_uuid>
 edsl humanize responses <human_survey_uuid> --output responses.ep
+edsl humanize responses <human_survey_uuid> --include-partial --output responses.ep
 edsl humanize qr <human_survey_uuid> --output qr.png
 edsl humanize preview --survey survey.ep --schema humanize.json
 edsl humanize schema validate --survey survey.ep --schema humanize.json
@@ -693,6 +694,7 @@ edsl humanize schema set <human_survey_uuid> --clear-logo
 edsl humanize schema set <human_survey_uuid> --javascript rating:question.ready=rating.js
 edsl humanize schema set <human_survey_uuid> --clear-javascript rating
 edsl humanize custom-js-access
+edsl humanize email-access
 edsl humanize respondents <human_survey_uuid> --page 1 --page_size 50
 edsl humanize events <human_survey_uuid> --limit 50
 edsl humanize events <human_survey_uuid> --all --output events.jsonl
@@ -722,6 +724,8 @@ edsl humanize callbacks list <human_survey_uuid>
 `edsl humanize assets` manages the image library a survey's logo is drawn from. Upload once and reference the asset uuid with `--logo-asset`, or pass `--logo-file` to `edsl humanize schema set` to upload and apply in one step. `edsl humanize schema create` makes no server calls, so it accepts `--logo-asset` only. Setting a new logo requires `--logo-alt` or `--logo-decorative`, since alt text is required. Uploading a file already in the library returns the existing asset with `deduplicated: true`, and deleting an asset leaves surveys already using it unchanged.
 
 `edsl humanize schema create` and `edsl humanize schema set` take `--javascript QUESTION:HOOK=FILE` to attach a JavaScript file to a question's hook, for example `--javascript rating:question.ready=rating.js`; `question.ready` is the only hook today. `edsl humanize schema set` also takes `--clear-javascript QUESTION` to remove a question's JavaScript. Custom JavaScript is available on approved accounts only; check with `edsl humanize custom-js-access`. `edsl humanize events` returns the events a survey's scripts logged, oldest first, one batch at a time (`--limit`, at most 200); `--all` fetches every batch and requires `--output` (`.json` or `.jsonl`), so a whole log is written to a file rather than printed. Every result carries `next_cursor`: pass it as `--after` to get only newer events. Fetching only new events can occasionally miss one that was still being saved, so use it to check a survey while it collects, and download the full log for analysis once fielding has ended, at least an hour after the last response. `--count` returns how many events the survey has without fetching any.
+
+Survey email is available on approved accounts only; check with `edsl humanize email-access`.
 
 Delivery, schedule, and callback commands accept optional `--routes` JSON files where supported. A route file may be a single route object or a list of route objects. Simple routes can also be created with helper flags such as `--owner-email-template owner_response_received` or `--respondent-email-template respondent_invitation`.
 

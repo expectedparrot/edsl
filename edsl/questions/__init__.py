@@ -32,6 +32,7 @@ Core Question Types:
 - QuestionExtract: Extraction of specific information from text or data
 - QuestionDropdown: BM25-powered search through large option sets
 - QuestionInterview: Simulates interview dialogue between interviewer and respondent
+- QuestionDrawing: Freehand paths and named curves in data coordinates
 - QuestionDiagram: Renders Graphviz DOT source as an SVG or PNG FileStore
 
 Derived Question Types:
@@ -116,18 +117,26 @@ from .question_registry import Question
 
 # Core Questions
 from .question_check_box import QuestionCheckBox
+from .question_checkbox_matrix import QuestionCheckboxMatrix
+from .question_date import QuestionDate, QuestionDateTime
 from .question_extract import QuestionExtract
+from .question_email import QuestionEmail
 from .question_free_text import QuestionFreeText
+from .question_edit import QuestionEdit
 from .question_url import QuestionURL
 from .question_markdown import QuestionMarkdown
 from .question_functional import QuestionFunctional
 from .question_compute import QuestionCompute
+from .question_detect_ai import QuestionDetectAI, DetectAI
 from .question_list import QuestionList
+from .question_side_by_side import QuestionSideBySide
 from .question_matrix import QuestionMatrix
+from .question_matrix_with_text import QuestionMatrixWithText
 from .question_dict import QuestionDict
 from .question_multiple_choice import QuestionMultipleChoice
 from .probabilistic_response import ProbabilisticResponse
 from .question_numerical import QuestionNumerical
+from .question_numerical_range import QuestionNumericalRange
 from .question_budget import QuestionBudget
 from .question_distribution import QuestionDistribution
 from .question_demand import QuestionDemand
@@ -135,7 +144,9 @@ from .question_rank import QuestionRank
 from .question_random import QuestionRandom
 from .question_dropdown import QuestionDropdown
 from .question_interview import QuestionInterview
+from .question_group_discussion import QuestionGroupDiscussion
 from .question_diagram import QuestionDiagram
+from .question_drawing import QuestionDrawing
 
 # Questions derived from core questions
 from .question_likert_five import QuestionLikertFive
@@ -177,24 +188,36 @@ __all__ = [
     "Question",
     # Core question types
     "QuestionFreeText",
+    "QuestionEdit",
     "QuestionURL",
     "QuestionMarkdown",
     "QuestionMultipleChoice",
     "QuestionCheckBox",
+    "QuestionCheckboxMatrix",
+    "QuestionDate",
+    "QuestionDateTime",
     "QuestionDict",
     "QuestionExtract",
+    "QuestionEmail",
     "QuestionFunctional",
     "QuestionCompute",
+    "QuestionDetectAI",
+    "DetectAI",
     "QuestionList",
     "QuestionMatrix",
+    "QuestionSideBySide",
+    "QuestionMatrixWithText",
     "QuestionNumerical",
+    "QuestionNumericalRange",
     "QuestionBudget",
     "QuestionDemand",
     "QuestionRank",
     "QuestionRandom",
     "QuestionDropdown",
     "QuestionInterview",
+    "QuestionGroupDiscussion",
     "QuestionDiagram",
+    "QuestionDrawing",
     # Derived question types
     "QuestionLinearScale",
     "QuestionTopK",

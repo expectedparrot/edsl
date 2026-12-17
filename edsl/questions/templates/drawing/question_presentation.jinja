@@ -1,0 +1,14 @@
+{{ question_text }}
+
+Drawing area ({{ background }}). The lower left is the minimum of both axes.
+x{% if x_label %} ({{ x_label }}){% endif %} increases rightward in {{ x_range | tojson }}.
+y{% if y_label %} ({{ y_label }}){% endif %} increases upward in {{ y_range | tojson }}.
+{% for ref in initial_lines %}
+Locked reference, do not submit or modify: {{ ref | tojson }}
+{% endfor %}
+{% if lines %}
+Use only these line names. Draw at least one stroke for each required line.
+{% for line in lines %}
+{{ line.name | tojson }} ({{ line.label | default(line.name) }}): {{ "required" if line.required | default(true) else "optional" }}, {{ line.style | default("solid") }}
+{% endfor %}
+{% endif %}

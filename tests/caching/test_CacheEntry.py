@@ -54,6 +54,27 @@ def test_CacheEntry_key_property():
     assert entry.key == "5513286eb6967abc0511211f0402587d"
 
 
+def test_execution_deadline_does_not_change_cache_records_or_keys():
+    original = CacheEntry.example()
+    data = original.to_dict()
+    parameters = {**data["parameters"], "api_timeout": 1800}
+    changed = CacheEntry(**{**data, "parameters": parameters})
+    assert changed == original
+    assert changed.key == original.key
+    assert changed.to_dict()["parameters"] == original.parameters
+    assert parameters["api_timeout"] == 1800
+    assert (
+        CacheEntry.gen_key(
+            model=original.model,
+            parameters=parameters,
+            system_prompt=original.system_prompt,
+            user_prompt=original.user_prompt,
+            iteration=original.iteration,
+        )
+        == original.key
+    )
+
+
 def test_CacheEntry_to_dict():
     entry = CacheEntry.example()
     entry_dict = entry.to_dict()

@@ -14,6 +14,7 @@ import base64
 from .storage import StorageProtocol
 from .stores import JobStore, InterviewStore, TaskStore, AnswerStore
 from .models import TaskDefinition, TaskStatus, InterviewDefinition
+from .service import JobService
 
 # EDSL imports - relative since this module lives inside edsl package
 from ..scenarios import Scenario
@@ -25,6 +26,25 @@ from ..surveys.memory import MemoryPlan
 from ..invigilators.prompt_constructor import PromptConstructor
 from ..invigilators.prompt_helpers import PromptPlan
 from ..caching import CacheEntry
+from .presentation import capture_presentation
+
+
+def _question_from_data_with_presentation_order(question_data: dict):
+    """Restore a question while allowing a reversed linear-scale presentation.
+
+    QuestionLinearScale enforces ascending option values at construction time.
+    Randomized presentation changes only the display order, so construct from the
+    canonical ascending values and then set the validated display list directly.
+    """
+    if question_data.get("question_type") == "linear_scale":
+        options = question_data.get("question_options")
+        if isinstance(options, list) and options != sorted(options):
+            canonical = dict(question_data)
+            canonical["question_options"] = sorted(options)
+            question = QuestionBase.from_dict(canonical)
+            question.__dict__["_question_options"] = list(options)
+            return question
+    return QuestionBase.from_dict(question_data)
 
 
 @dataclass
@@ -49,6 +69,10 @@ class RenderedPrompt:
     )
     agent_name: str | None = None
     question_type: str | None = None
+    # Exact question definition used to render this prompt. Validation must use
+    # this schema rather than independently resolving the original question.
+    resolved_question: dict[str, Any] | None = None
+    question_presentation: dict[str, Any] | None = None
 
 
 class RenderService:
@@ -203,9 +227,11 @@ class RenderService:
 
         # Load stored objects
         scenario_data = self._jobs.get_scenario(job_id, task_def.scenario_id)
+        scenario_data = dict(scenario_data or {})
+        scenario_data["run"] = {"round": task_def.iteration + 1}
+        agent_data = self._jobs.get_agent(job_id, task_def.agent_id)
         # Restore any offloaded FileStore blobs
         scenario_data = self._restore_scenario_filestores(scenario_data)
-        agent_data = self._jobs.get_agent(job_id, task_def.agent_id)
         model_data = self._jobs.get_model(job_id, task_def.model_id)
         question_data = self._jobs.get_question(job_id, task_def.question_id)
 
@@ -217,6 +243,13 @@ class RenderService:
         )
         # Get current answers for memory/piping
         current_answers = self._get_current_answers(job_id, interview_id, task_def)
+        if task_def.question_name in interview_def.question_option_randomizations:
+            question_data = {
+                **question_data,
+                "question_options": JobService._resolve_interview_options(
+                    question_data, interview_def, current_answers, scenario_data
+                ),
+            }
         item_randomization_seed = interview_def.question_item_randomization_seeds.get(
             task_def.question_name
         )
@@ -238,6 +271,7 @@ class RenderService:
             prompts["system_prompt"],
             prompts["user_prompt"],
             iteration=task_def.iteration,
+            files_list=prompts.get("files_list"),
         )
         estimated_tokens = (
             len(prompts["system_prompt"]) + len(prompts["user_prompt"])
@@ -261,6 +295,10 @@ class RenderService:
             agent_name=agent_data.get("name") if agent_data else None,
             question_type=(
                 question_data.get("question_type") if question_data else None
+            ),
+            resolved_question=prompts.get("resolved_question"),
+            question_presentation=capture_presentation(
+                prompts.get("resolved_question"), source="prompt"
             ),
         )
 
@@ -344,7 +382,7 @@ class RenderService:
         ) + (_t.time() - _t0)
 
         _t0 = _t.time()
-        question = QuestionBase.from_dict(question_data)
+        question = _question_from_data_with_presentation_order(question_data)
         question._item_randomization_seed = item_randomization_seed
         self._profile_times["question_from_dict"] = self._profile_times.get(
             "question_from_dict", 0
@@ -391,6 +429,7 @@ class RenderService:
 
         _t0 = _t.time()
         prompts = prompt_constructor.get_prompts()
+        resolved_question = self._resolved_question(prompt_constructor)
         self._profile_times["get_prompts"] = self._profile_times.get(
             "get_prompts", 0
         ) + (_t.time() - _t0)
@@ -408,7 +447,48 @@ class RenderService:
             "system_prompt": system_prompt,
             "user_prompt": str(prompts.get("user_prompt", "")),
             "files_list": prompts.get("files_list"),
+            "resolved_question": resolved_question,
         }
+
+    @staticmethod
+    def _resolved_question(prompt_constructor: PromptConstructor) -> dict[str, Any]:
+        """Serialize the exact runtime-resolved question used for the prompt."""
+
+        from ..invigilators.question_template_replacements_builder import (
+            QuestionTemplateReplacementsBuilder,
+        )
+
+        builder = QuestionTemplateReplacementsBuilder.from_prompt_constructor(
+            prompt_constructor
+        )
+        replacements = builder.build_replacement_dict(prompt_constructor.question.data)
+        rendered = prompt_constructor.question_instruction_builder.render_question()
+        if isinstance(prompt_constructor.question.data.get("question_options"), dict):
+            from ..invigilators.question_option_processor import QuestionOptionProcessor
+            from ..questions.question_base_gen_mixin import TemplateRenderer
+            from ..utilities.verbatim import CONTEXT_KEY, VerbatimFragments
+
+            # The authored {from, add} form is not a runtime question schema.
+            # Match both prompt stages: resolve the list, then expand nested
+            # templates. Protect explicitly quoted fragments across both stages.
+            fragments = VerbatimFragments()
+            processor = QuestionOptionProcessor(
+                prompt_constructor.scenario,
+                {**prompt_constructor.prior_answers_dict(), CONTEXT_KEY: fragments},
+            )
+            options = processor.get_question_options(prompt_constructor.question.data)
+            renderer = TemplateRenderer()
+            rendered["question_options"] = fragments.restore(
+                [
+                    renderer.render_string(
+                        option,
+                        replacements,
+                        exception_class=prompt_constructor.question.MaxTemplateNestingExceeded,
+                    )
+                    for option in options
+                ]
+            )
+        return _question_from_data_with_presentation_order(rendered).to_dict()
 
     def _render_with_objects(
         self,
@@ -419,6 +499,7 @@ class RenderService:
         survey: "Survey",
         memory_plan: "MemoryPlan",
         current_answers: dict[str, Any],
+        remembered_question_texts: dict[str, str] | None = None,
     ) -> dict[str, str]:
         """Render prompts using pre-built EDSL objects (avoids redundant from_dict)."""
         import time as _t
@@ -435,6 +516,7 @@ class RenderService:
             survey=survey,
             model=model,
             current_answers=current_answers,
+            remembered_question_texts=remembered_question_texts,
             memory_plan=memory_plan,
             prompt_plan=PromptPlan(),
         )
@@ -444,6 +526,7 @@ class RenderService:
 
         _t0 = _t.time()
         prompts = prompt_constructor.get_prompts()
+        resolved_question = self._resolved_question(prompt_constructor)
         self._profile_times["get_prompts"] = self._profile_times.get(
             "get_prompts", 0
         ) + (_t.time() - _t0)
@@ -461,6 +544,7 @@ class RenderService:
             "system_prompt": system_prompt,
             "user_prompt": str(prompts.get("user_prompt", "")),
             "files_list": prompts.get("files_list"),
+            "resolved_question": resolved_question,
         }
 
     def get_profile_stats(self) -> dict:
@@ -476,7 +560,8 @@ class RenderService:
         self._profile_counts = {}
 
     def _compute_cache_key(
-        self, model_data: dict, system_prompt: str, user_prompt: str, iteration: int = 0
+        self, model_data: dict, system_prompt: str, user_prompt: str,
+        iteration: int = 0, files_list=None,
     ) -> str:
         """Compute cache key for the rendered prompt.
 
@@ -487,7 +572,7 @@ class RenderService:
             model=model_data.get("model", "") if model_data else "",
             parameters=model_data.get("parameters", {}) if model_data else {},
             system_prompt=system_prompt,
-            user_prompt=user_prompt,
+            user_prompt=CacheEntry.prompt_with_file_hashes(user_prompt, files_list),
             iteration=iteration,
         )
 
@@ -523,6 +608,7 @@ class RenderWorker:
         max_tasks: int = 100,
         debug: bool = False,
         job_data: dict | None = None,
+        defer_queue_status: bool = False,
     ) -> list[RenderedPrompt]:
         """
         Render all ready tasks for a job using batch operations.
@@ -661,13 +747,13 @@ class RenderWorker:
         # Debug counters to verify optimization
         ops_counter = {
             "get_survey": 0,
-            "survey_from_dict": 0,
+            "survey_copies": 0,
             "gather_answers": 0,
             "skip_task_calls": 0,
         }
 
         if self._job_service is not None:
-            # Fetch and reconstruct survey ONCE
+            # Fetch one isolated copy of the validated survey template per batch.
             # Use job_data if available, otherwise fetch from PostgreSQL
             _t_survey = _time.time()
             if job_data and job_data.get("survey"):
@@ -680,8 +766,8 @@ class RenderWorker:
 
             _t_survey_parse = _time.time()
             if survey_data:
-                cached_survey = Survey.from_dict(survey_data)
-                ops_counter["survey_from_dict"] = 1
+                cached_survey = self._job_service._survey_cache.get(survey_data)
+                ops_counter["survey_copies"] = 1
 
                 # Build question_name -> index map ONCE
                 cached_question_index_map = {
@@ -751,6 +837,10 @@ class RenderWorker:
                 cached_survey.rule_collection, "non_default_rules", None
             )
             _has_skip_rules = non_default is not None and len(non_default) > 0
+        _has_group_stop = (
+            self._job_service is not None
+            and self._job_service.has_group_stop_condition(job_id)
+        )
 
         for task_id in task_ids:
             task_def = all_task_defs.get(task_id)
@@ -766,8 +856,8 @@ class RenderWorker:
                 direct_answer_tasks.append(task_id)
                 continue
 
-            # Check skip logic only if survey has user-defined skip rules
-            if self._job_service is not None and _has_skip_rules:
+            # Group stop conditions also require just-in-time skip evaluation.
+            if self._job_service is not None and (_has_skip_rules or _has_group_stop):
                 _, interview_id = locations[task_id]
 
                 # Get cached answers for this interview
@@ -785,6 +875,7 @@ class RenderWorker:
                         cached_question_index_map=cached_question_index_map,
                         cached_answers=cached_answers,
                         cached_task_def=task_def,
+                        cached_interview_def=interview_defs.get(interview_id),
                     )
                 except Exception as skip_exc:
                     # Defense-in-depth: skip-rule evaluation must never take down
@@ -842,7 +933,7 @@ class RenderWorker:
                 f"    - get_survey() calls: {ops_counter['get_survey']} (was {len(task_ids)} before)"
             )
             print(
-                f"    - Survey.from_dict() calls: {ops_counter['survey_from_dict']} (was {len(task_ids)} before)"
+                f"    - Survey template copies: {ops_counter['survey_copies']} (one per batch)"
             )
             print(
                 f"    - _gather_current_answers() calls: {ops_counter['gather_answers']} (was {len(task_ids)} before)"
@@ -853,7 +944,7 @@ class RenderWorker:
             )  # 2 DB calls + ~50 answer fetches per task
             new_complexity = (
                 ops_counter["get_survey"]
-                + ops_counter["survey_from_dict"]
+                + ops_counter["survey_copies"]
                 + ops_counter["gather_answers"] * 50
             )
             print(
@@ -907,6 +998,8 @@ class RenderWorker:
             {}
         )  # interview_id -> {question_name -> answer}
 
+        remembered_texts_by_interview: dict[str, dict[str, str]] = {}
+
         # Collect all dependency task IDs from tasks being rendered
         dep_task_ids_by_interview: dict[str, set[str]] = (
             {}
@@ -934,11 +1027,17 @@ class RenderWorker:
                     job_id, interview_id, question_names
                 )
                 cache_entry = {}
+                remembered_texts = {}
                 for qn, a in answers.items():
+                    presentation = a.question_presentation or {}
+                    text = presentation.get("attributes", {}).get("question_text")
+                    if isinstance(text, str):
+                        remembered_texts[qn] = text
                     cache_entry[qn] = a.answer
                     if a.comment:
                         cache_entry[f"{qn}_comment"] = a.comment
                 answers_cache[interview_id] = cache_entry
+                remembered_texts_by_interview[interview_id] = remembered_texts
         _step_timings["step8_answer_cache"] = _time.time() - _t0
 
         if debug:
@@ -1049,6 +1148,34 @@ class RenderWorker:
                 if interview_def
                 else None
             )
+            current_answers = answers_cache.get(interview_id, {})
+            if (
+                interview_def
+                and task_def.question_name
+                in interview_def.question_option_randomizations
+            ):
+                try:
+                    option_perms = JobService._resolve_interview_options(
+                        questions[task_def.question_id],
+                        interview_def,
+                        current_answers,
+                        scenario,
+                    )
+                except Exception as option_exc:
+                    if self._job_service is None:
+                        raise
+                    self._job_service.on_task_failed(
+                        job_id,
+                        interview_id,
+                        task_id,
+                        error_type=type(option_exc).__name__,
+                        error_message=(
+                            f"Dynamic option resolution failed for "
+                            f"{task_def.question_name}: {option_exc}"
+                        ),
+                        force_permanent=True,
+                    )
+                    continue
             item_seed = (
                 interview_def.question_item_randomization_seeds.get(
                     task_def.question_name
@@ -1056,7 +1183,7 @@ class RenderWorker:
                 if interview_def
                 else None
             )
-            if option_perms or item_seed is not None:
+            if option_perms is not None or item_seed is not None:
                 _perm_key = (
                     task_def.question_id,
                     tuple(str(o) for o in option_perms or []),
@@ -1064,12 +1191,17 @@ class RenderWorker:
                 )
                 if _perm_key not in _permuted_questions:
                     q_data = questions.get(task_def.question_id)
-                    q_data = self._render_service._apply_option_permutation(
-                        q_data,
-                        task_def.question_name,
-                        interview_def.question_option_permutations,
+                    if option_perms is not None:
+                        q_data = {**q_data, "question_options": option_perms}
+                    else:
+                        q_data = self._render_service._apply_option_permutation(
+                            q_data,
+                            task_def.question_name,
+                            interview_def.question_option_permutations,
+                        )
+                    _permuted_questions[_perm_key] = (
+                        _question_from_data_with_presentation_order(q_data)
                     )
-                    _permuted_questions[_perm_key] = QuestionBase.from_dict(q_data)
                 question = _permuted_questions[_perm_key]
 
             if interview_def:
@@ -1078,9 +1210,6 @@ class RenderWorker:
                         task_def.question_name
                     )
                 )
-
-            # Get current answers from cache
-            current_answers = answers_cache.get(interview_id, {})
 
             # Get or build Survey + MemoryPlan (cached by question + answer keys)
             _t_survey = _time.time()
@@ -1120,6 +1249,17 @@ class RenderWorker:
             survey, memory_plan = _survey_cache[survey_key]
             _survey_build_time += _time.time() - _t_survey
 
+            shared_version = None
+            render_scenario = scenario | {"run": {"round": task_def.iteration + 1}}
+            if self._job_service is not None:
+                traits = dict(agent.traits)
+                if agent.name:
+                    traits.setdefault("name", agent.name)
+                state_view, read_versions = self._job_service.read_state_for_question(
+                    job_id, survey, task_def, interview_id, traits
+                )
+                render_scenario = render_scenario | {"shared_state": state_view}
+                shared_version = read_versions
             # Render prompts using pre-built objects (cached by input combination)
             _t_edsl = _time.time()
             prompt_key = (
@@ -1127,20 +1267,26 @@ class RenderWorker:
                 task_def.agent_id,
                 task_def.model_id,
                 task_def.question_id,
+                task_def.iteration,
                 _perm_key,  # None if no permutation, otherwise (qid, perm_tuple)
+                interview_id if current_answers else None,
                 answer_names,
+                shared_version,
             )
             if prompt_key in _prompt_cache:
                 prompts = _prompt_cache[prompt_key]
             else:
                 prompts = self._render_service._render_with_objects(
-                    scenario=scenario,
+                    scenario=render_scenario,
                     agent=agent,
                     model=model,
                     question=question,
                     survey=survey,
                     memory_plan=memory_plan,
                     current_answers=current_answers,
+                    remembered_question_texts=remembered_texts_by_interview.get(
+                        interview_id
+                    ),
                 )
                 _prompt_cache[prompt_key] = prompts
             _edsl_render_time += _time.time() - _t_edsl
@@ -1153,6 +1299,7 @@ class RenderWorker:
                 prompts["system_prompt"],
                 prompts["user_prompt"],
                 iteration=task_def.iteration,
+                files_list=prompts.get("files_list"),
             )
             estimated_tokens = (
                 len(prompts["system_prompt"]) + len(prompts["user_prompt"])
@@ -1181,6 +1328,12 @@ class RenderWorker:
                     iteration=task_def.iteration,
                     agent_name=agent_data.get("name") if agent_data else None,
                     question_type=getattr(question, "question_type", None),
+                    resolved_question=prompts.get("resolved_question"),
+                    question_presentation=capture_presentation(
+                        prompts.get("resolved_question"),
+                        source="prompt",
+                        read_versions=shared_version or (),
+                    ),
                 )
             )
             _append_time += _time.time() - _t_ap
@@ -1248,7 +1401,10 @@ class RenderWorker:
         # Step 10: Batch set statuses to QUEUED
         _t0 = _time.time()
         task_ids_rendered = [r.task_id for r in rendered]
-        self._tasks.set_statuses_batch(task_ids_rendered, TaskStatus.QUEUED)
+        # A distributed caller can publish the queue entry and QUEUED status
+        # atomically. Until then an interrupted render remains recoverable.
+        if not defer_queue_status:
+            self._tasks.set_statuses_batch(task_ids_rendered, TaskStatus.QUEUED)
         _step_timings["step10_set_queued"] = _time.time() - _t0
 
         # Compute total render time

@@ -1,0 +1,41 @@
+---
+name: edsl-results-validation
+description: Audit assignment coverage, exposure and answer completeness in saved Results. Compare simulated and human responses, draw stratified review samples, and verify reporting denominators.
+tags: [edsl, results, human-data, validation, analysis]
+---
+
+# Audit saved Results
+
+```bash
+ep results check-survey responses.ep --against planned.ep
+ep results check-assignments responses.ep --against planned.ep --iterations 2
+ep results outcomes responses.ep --question choice --column scenario.visit
+```
+
+Use the planned iteration count. Coverage checks the joint agent, scenario, model and iteration. A duplicate can mask a missing assignment in the total count. `outcomes` distinguishes skips, failures and missing evidence using saved task and validation records.
+
+## Exposure and denominators
+
+- `ep results exposure responses.ep --question shade --question lights` distinguishes presentation from completion order. Concurrent model answers can finish out of order. Keep ties and missing evidence explicit.
+- `ep results rate results.ep --column answer.services --all-options --group-by agent.branch -o rates.csv` uses the saved menu, including zero-count choices. Empty checkbox lists count as answered. Nulls are excluded from the default answered base.
+- Use `--denominator filtered` for all eligible interviews and `--filter` to specify eligibility or wave. Use `--among-offered` for people with a confirmed display, recorded menu and submitted answer. An option never offered has a blank percentage.
+- `--weight agent.survey_weight` adds represented bases. Report actual `answered` alongside `answered_weight` or `total_weight`. A zero-weight reply counts as a reply. A zero weighted base yields a blank percentage.
+- For item completion by wave, use the [exposure and answer audit](references/item-completion.md). The [numeric audit script](scripts/item_completion.py) takes known complete exposure lists, counts zero-valued answers and includes unseen items.
+
+## Compare and sample
+
+Compare simulated and human distributions on compatible wording, options, scale direction, routing and stimuli. For record-level agreement, join on stable study IDs and check unmatched and duplicate records. `agent.name` is the stored name or null. `agent.agent_name` can generate a different display label on a subset. `scenario.scenario_index` is job-local.
+
+For repeated respondents or scenarios, resample at the independent unit. A human split-half distance is a descriptive noise reference. A positive bootstrap interval for a nonnegative distance alone cannot establish a difference.
+
+```bash
+ep results sample visits.ep --filter "answer.followup == 'Yes'" --group-by scenario.site --rows 3 --seed 41 -o review.ep
+```
+
+The sampled Results retain complete selected interviews and the survey. The receipt gives eligible and sampled counts per stratum. Different seeds can produce overlapping packets.
+
+## Summaries and evidence
+
+`ep results review results.ep --column answer.choice --column answer.rating --group-by agent.district` returns counts and numeric means. Repeated grouping flags produce pooled and joint summaries. Inspect `numeric_counts`, `groups_truncated` and `values_truncated` before reporting denominators or complete tables.
+
+For model pairing, roster joins, event-log overlaps or structured-answer exports, see [Results queries and handoffs](references/queries-and-handoffs.md). For verbatim respondent turns and original paragraph breaks see [interview quotes](references/interview-quotes.md). For recorded fresh, cached or unknown costs see `edsl:edsl-surveys-cost`.

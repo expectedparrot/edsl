@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Any
+
+from ..surveys.option_draw import OptionRandomization
 import uuid
 
 
@@ -113,6 +115,9 @@ class RetryPolicy:
 
 # Default retry policies by error type
 DEFAULT_RETRY_POLICIES = {
+    "output_token_limit": RetryPolicy(
+        max_attempts=1, base_delay_seconds=0, retryable=False
+    ),
     "network_timeout": RetryPolicy(
         max_attempts=3, base_delay_seconds=1.0, retryable=True
     ),
@@ -163,6 +168,7 @@ class JobDefinition:
     # Iterations - number of times to run each interview
     n_iterations: int = 1
     preserve_interview_order: bool = False
+    interview_schedule: str | dict = "concurrent"
 
     def storage_key(self) -> str:
         return f"job:{self.job_id}:meta"
@@ -181,6 +187,7 @@ class JobDefinition:
             "question_ids": self.question_ids,
             "n_iterations": self.n_iterations,
             "preserve_interview_order": self.preserve_interview_order,
+            "interview_schedule": self.interview_schedule,
         }
 
     @classmethod
@@ -201,6 +208,7 @@ class JobDefinition:
             question_ids=data["question_ids"],
             n_iterations=data.get("n_iterations", 1),
             preserve_interview_order=data.get("preserve_interview_order", False),
+            interview_schedule=data.get("interview_schedule", "concurrent"),
         )
 
 
@@ -274,8 +282,31 @@ class InterviewDefinition:
     # Randomized question options per question (question_name -> permuted options list)
     # Only populated for questions in survey.questions_to_randomize
     question_option_permutations: dict[str, list] = field(default_factory=dict)
+    # The seed each fixed list's permutation was shuffled from. A reversed scale is
+    # a permutation too, but its seed is in scale_direction_seeds.
+    question_option_permutation_seeds: dict[str, int] = field(default_factory=dict)
     question_item_randomization_seeds: dict[str, int] = field(default_factory=dict)
+    treatment_assignment: dict | None = None
+
+    scale_directions: dict[str, str] = field(default_factory=dict)
+    scale_direction_seeds: dict[str, int] = field(default_factory=dict)
+    scale_direction_assignment_id: str | None = None
+    sampled_questions: list[str] = field(default_factory=list)
+    unselected_questions: list[str] = field(default_factory=list)
+    question_sampling_seed: int | None = None
+    question_sampling_assignment_id: str | None = None
+    question_order: list[str] = field(default_factory=list)
+    question_order_seeds: dict[str, int] = field(default_factory=dict)
+    # The order's root seed: it draws every block order and derives each
+    # question_order_seeds entry, so it replays the whole order.
+    question_order_root_seed: int | None = None
+    question_order_blocks: dict[str, list[str]] = field(default_factory=dict)
+    randomization_assignment_id: str | None = None
+    planned_block_order: dict[str, list[str]] = field(default_factory=dict)
     indices: dict[str, int] | None = None
+    question_option_randomizations: dict[str, OptionRandomization] = field(
+        default_factory=dict
+    )
 
     def storage_key(self) -> str:
         return f"job:{self.job_id}:interview:{self.interview_id}"
@@ -289,8 +320,25 @@ class InterviewDefinition:
             "task_ids": self.task_ids,
             "iteration": self.iteration,
             "question_option_permutations": self.question_option_permutations,
+            "question_option_permutation_seeds": self.question_option_permutation_seeds,
             "question_item_randomization_seeds": self.question_item_randomization_seeds,
+            "treatment_assignment": self.treatment_assignment,
+
+            "scale_directions": self.scale_directions,
+            "scale_direction_seeds": self.scale_direction_seeds,
+            "scale_direction_assignment_id": self.scale_direction_assignment_id,
+            "sampled_questions": self.sampled_questions,
+            "unselected_questions": self.unselected_questions,
+            "question_sampling_seed": self.question_sampling_seed,
+            "question_sampling_assignment_id": self.question_sampling_assignment_id,
+            "planned_block_order": self.planned_block_order,
+            "question_order": self.question_order,
+            "question_order_seeds": self.question_order_seeds,
+            "question_order_root_seed": self.question_order_root_seed,
+            "question_order_blocks": self.question_order_blocks,
+            "randomization_assignment_id": self.randomization_assignment_id,
             "indices": self.indices,
+            "question_option_randomizations": self.question_option_randomizations,
         }
 
     @classmethod
@@ -307,10 +355,33 @@ class InterviewDefinition:
             task_ids=data["task_ids"],
             iteration=data.get("iteration", 0),
             question_option_permutations=data.get("question_option_permutations", {}),
+            question_option_permutation_seeds=data.get(
+                "question_option_permutation_seeds", {}
+            ),
             question_item_randomization_seeds=data.get(
                 "question_item_randomization_seeds", {}
             ),
+            treatment_assignment=data.get("treatment_assignment"),
+
+            scale_directions=data.get("scale_directions", {}),
+            scale_direction_seeds=data.get("scale_direction_seeds", {}),
+            scale_direction_assignment_id=data.get("scale_direction_assignment_id"),
+            sampled_questions=data.get("sampled_questions", []),
+            unselected_questions=data.get("unselected_questions", []),
+            question_sampling_seed=data.get("question_sampling_seed"),
+            question_sampling_assignment_id=data.get(
+                "question_sampling_assignment_id"
+            ),
+            planned_block_order=data.get("planned_block_order") or {},
+            question_order=data.get("question_order", []),
+            question_order_seeds=data.get("question_order_seeds", {}),
+            question_order_root_seed=data.get("question_order_root_seed"),
+            question_order_blocks=data.get("question_order_blocks", {}),
+            randomization_assignment_id=data.get("randomization_assignment_id"),
             indices=data.get("indices"),
+            question_option_randomizations=data.get(
+                "question_option_randomizations", {}
+            ),
         )
 
 
@@ -551,11 +622,15 @@ class Answer:
     # Cache and validation info
     cache_key: str | None = None
     validated: bool | None = None
+    answer_source: str | None = None
     reasoning_summary: str | None = None
     distribution: list[float] | None = None
     resolution_draw: Any = None
     resolution_seed: int | None = None
     resolution_method: str | None = None
+    response_metadata: dict | None = None
+    # Captured before execution; absent for older answers or non-presented tasks.
+    question_presentation: dict[str, Any] | None = None
 
     def storage_key(self) -> str:
         return f"job:{self.job_id}:interview:{self.interview_id}:answer:{self.question_name}"
@@ -568,6 +643,8 @@ class Answer:
         return (self.input_tokens or 0) + (self.output_tokens or 0)
 
     def to_dict(self) -> dict:
+        from copy import deepcopy
+
         return {
             "answer": _encode_answer_value(self.answer),
             "created_at": self.created_at.isoformat(),
@@ -585,17 +662,26 @@ class Answer:
             "output_price_per_million_tokens": self.output_price_per_million_tokens,
             "cache_key": self.cache_key,
             "validated": self.validated,
+            "answer_source": self.answer_source,
             "reasoning_summary": self.reasoning_summary,
             "distribution": self.distribution,
             "resolution_draw": self.resolution_draw,
             "resolution_seed": self.resolution_seed,
             "resolution_method": self.resolution_method,
+            "response_metadata": self.response_metadata,
+            **(
+                {"question_presentation": deepcopy(self.question_presentation)}
+                if self.question_presentation is not None
+                else {}
+            ),
         }
 
     @classmethod
     def from_dict(
         cls, job_id: str, interview_id: str, question_name: str, data: dict
     ) -> "Answer":
+        from copy import deepcopy
+
         return cls(
             job_id=job_id,
             interview_id=interview_id,
@@ -616,11 +702,14 @@ class Answer:
             output_price_per_million_tokens=data.get("output_price_per_million_tokens"),
             cache_key=data.get("cache_key"),
             validated=data.get("validated"),
+            answer_source=data.get("answer_source"),
             reasoning_summary=data.get("reasoning_summary"),
             distribution=data.get("distribution"),
             resolution_draw=data.get("resolution_draw"),
             resolution_seed=data.get("resolution_seed"),
             resolution_method=data.get("resolution_method"),
+            response_metadata=data.get("response_metadata"),
+            question_presentation=deepcopy(data.get("question_presentation")),
         )
 
 

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 import sys
-import time
 from contextlib import redirect_stdout
 from io import StringIO
 from typing import Optional
 
 import click
 
+from edsl.cli_commands.jobs import _wait_for_remote_job, checked_assignment_summary
 from edsl.cli_shared import (
     EXIT_ERROR,
     EXIT_USAGE,
@@ -18,6 +18,7 @@ from edsl.cli_shared import (
     error,
     jsonable,
     load_any_object,
+    load_list_input,
     output,
     raw_output_written,
     save_results,
@@ -30,32 +31,35 @@ def register(app: click.Group) -> None:
     # ---------------------------------------------------------------------------
 
     @app.command("run")
-    @click.option("--jobs", default=None, help="Path to serialized Jobs JSON.")
-    @click.option("--survey", default=None, help="Path to serialized Survey JSON.")
+    @click.option("--jobs", default=None, help="Path to a saved Jobs .ep or JSON file.")
+    @click.option("--survey", default=None, help="Path to a saved Survey .ep or JSON file.")
     @click.option("--json", "--json_data", "json_data", default=None, help="Inline JSON.")
     @click.option("--question", "-q", default=None, help="Question text.")
-    @click.option("--agent_list", default=None, help="Path to AgentList JSON.")
-    @click.option("--scenario_list", default=None, help="Path to ScenarioList JSON.")
-    @click.option("--model_list", default=None, help="Path to ModelList JSON.")
-    @click.option("--model", "-m", default=None, help="Model name.")
+    @click.option("--agents", "--agent-list", "--agent_list", "--personas", "--persona-list", "--persona_list",
+                  "agent_list", help="Use a saved AgentList (.ep or JSON) or a CSV with one respondent per row. CSV columns become traits.")
+    @click.option("--scenarios", "--scenario-list", "--scenario_list", "scenario_list", help="Use a saved ScenarioList (.ep or JSON) or a CSV with one scenario per row.")
+    @click.option("--models", "--model-list", "--model_list", "model_list", help="Run with every entry in a saved ModelList (.ep or JSON), including its saved settings.")
+    @click.option("--model", "-m", default=None, help="Construct one model by name. Use --models FILE for a saved panel.")
     @click.option("--service", default=None, help="Inference service for --model.")
     @click.option("--base-url", default=None, help="Base URL for an OpenAI-compatible --model endpoint.")
     @click.option("--api-key-env", default=None, help="Environment variable containing the endpoint API key.")
     @click.option("--type", "-t", "qtype", default="free_text", help="Question type.")
-    @click.option("--options", default=None, help="JSON array for MC/checkbox.")
+    @click.option("--options", default=None, help="JSON array of question options, e.g. '[1,2,3,4,5]' for linear_scale.")
     @click.option("--name", default=None, help="Question name.")
     @click.option("--progress/--no_progress", default=False, help="Show progress bar on stderr.")
     @click.option("--background", is_flag=True, default=False, help="Submit remote job and return immediately.")
-    @click.option("--wait", is_flag=True, default=False, help="With --background, poll until the remote job reaches a terminal status.")
+    @click.option("--wait", is_flag=True, default=False, help="Poll a --background job. Foreground runs already wait for results.")
     @click.option("--poll_interval", default=10.0, type=float, help="Seconds between status checks with --wait.")
     @click.option("--timeout", default=None, type=float, help="Maximum seconds to wait with --wait.")
     @click.option("--task-timeout", default=None, type=click.IntRange(min=1), help="Maximum seconds for each remotely executed interview.")
     @click.option("--remote_inference_description", default=None, help="Description for the remote job.")
     @click.option("--remote_inference_results_visibility", default="private", type=click.Choice(["private", "public", "unlisted"]), help="Visibility for remote results.")
-    @click.option("--results_description", default=None, help="Description for the remote results object.")
+    @click.option("--results_description", default=None, help="Display name for the remote Results object. Defaults to 'Untitled results'.")
     @click.option("--fresh", is_flag=True, default=False, help="Ignore cache.")
     @click.option("--n", "-n", "iterations", default=1, type=int, show_default=True, help="Number of iterations per question/scenario/agent/model combination.")
-    @click.option("--local", is_flag=True, default=False, help="Disable remote inference and run locally.")
+    @click.option("--expect-interviews", type=click.IntRange(min=0),
+                  help="Require this many planned interviews per iteration after component overrides, before inference.")
+    @click.option("--local", is_flag=True, default=False, help="Run EDSL on this machine. Hosted models still call their providers.")
     @click.option("--allow-partial", is_flag=True, default=False, help="Save and return usable partial remote results.")
     @click.option("--max-concurrency", default=None, type=click.IntRange(min=1), help="Maximum concurrent local interviews.")
     @click.option("--api-timeout", default=None, type=click.FloatRange(min=0.001), help="Local model API timeout in seconds.")
@@ -66,14 +70,20 @@ def register(app: click.Group) -> None:
             model_list, model, service, base_url, api_key_env, qtype, options, name, progress, background,
             wait, poll_interval, timeout, task_timeout, remote_inference_description,
             remote_inference_results_visibility, results_description, fresh,
-            iterations, local, allow_partial, max_concurrency, api_timeout, save, output_path, input_path):
+            iterations, expect_interviews, local, allow_partial, max_concurrency, api_timeout, save, output_path, input_path):
         """Run question(s) and get results.
+
+        Use --models FILE to replace the saved job's panel for this run. A
+        panel of test models runs offline with --local and uses each model's
+        saved replies. To supply one new reply map across all assignments,
+        use ep jobs test-case JOB.ep --all --responses replies.json.
 
         \b
         Examples:
-          ep run --question "What is 2+2?" --model gpt-4o
-          ep run --question "Pick one." --type multiple_choice --options '["A","B"]' --name choice
-          ep run --survey survey.ep --agent_list agents.ep --scenario_list scenarios.ep --model gpt-4o --output results.ep
+          ep run --question "What is 2+2?" --model gpt-4o --output results.ep
+          ep run --question "Pick one." --type multiple_choice --options '["A","B"]' --name choice --output results.ep
+          ep run --question "Rate your interest in {{ scenario.item }}." --type linear_scale --options '[1,2,3,4,5]' --name interest --agents people.csv --scenarios items.csv --models readers.ep --local -o ratings.ep
+          ep run study.ep --models readers.ep --expect-interviews 12 --local --output rehearsal.ep
           ep run --jobs jobs.ep --local --output results.ep
           ep run --jobs jobs.ep --background
           ep run --jobs jobs.ep --background --wait --timeout 600 --output results.ep
@@ -88,12 +98,13 @@ def register(app: click.Group) -> None:
 
         # Check mutually exclusive model flags
         if model and model_list:
-            error("USAGE_ERROR", "--model and --model_list are mutually exclusive.",
+            error("USAGE_ERROR", "--model and --models (--model_list) are mutually exclusive.",
                    exit_code=EXIT_USAGE)
         if (service or base_url or api_key_env) and not model:
             error("USAGE_ERROR", "--service, --base-url, and --api-key-env require --model.", exit_code=EXIT_USAGE)
         if wait and not background:
             error("USAGE_ERROR", "--wait requires --background.",
+                   suggestion="Omit --wait and use --output FILE to save results when the run finishes. For a background job, use --background --wait.",
                    exit_code=EXIT_USAGE)
         if poll_interval <= 0:
             error("USAGE_ERROR", "--poll_interval must be greater than 0.",
@@ -149,37 +160,24 @@ def register(app: click.Group) -> None:
                    suggestion="Use 'ep validate' to check your input.",
                    exit_code=EXIT_ERROR)
 
-        # Step 3: Apply component overrides
+        # Step 3: Replace components on the loaded job so its schedule,
+        # dependencies, filters, and assignment metadata survive the override.
         try:
             if agent_list:
-                agents_obj = load_any_object(
-                    agent_list, expected_object_type="AgentList"
-                )
+                agents_obj = load_list_input(agent_list, AgentListClass, require_csv_rows=True)
                 if not isinstance(agents_obj, AgentListClass):
                     raise TypeError(
                         f"--agent_list requires AgentList, got {type(agents_obj).__name__}"
                     )
-                job = Jobs(
-                    survey=job.survey,
-                    agents=agents_obj,
-                    models=job.models,
-                    scenarios=job.scenarios,
-                )
+                job.agents = agents_obj
             if scenario_list:
-                scenarios_obj = load_any_object(
-                    scenario_list, expected_object_type="ScenarioList"
-                )
+                scenarios_obj = load_list_input(scenario_list, ScenarioListClass, require_csv_rows=True)
                 if not isinstance(scenarios_obj, ScenarioListClass):
                     raise TypeError(
                         "--scenario_list requires ScenarioList, "
                         f"got {type(scenarios_obj).__name__}"
                     )
-                job = Jobs(
-                    survey=job.survey,
-                    agents=job.agents,
-                    models=job.models,
-                    scenarios=scenarios_obj,
-                )
+                job.scenarios = scenarios_obj
             if model_list:
                 models_obj = load_any_object(
                     model_list, expected_object_type="ModelList"
@@ -188,24 +186,14 @@ def register(app: click.Group) -> None:
                     raise TypeError(
                         f"--model_list requires ModelList, got {type(models_obj).__name__}"
                     )
-                job = Jobs(
-                    survey=job.survey,
-                    agents=job.agents,
-                    models=models_obj,
-                    scenarios=job.scenarios,
-                )
+                job.models = models_obj
             if model:
                 connection_kwargs = {}
                 if base_url:
                     connection_kwargs["base_url"] = base_url
                 if api_key_env:
                     connection_kwargs["api_key_env"] = api_key_env
-                job = Jobs(
-                    survey=job.survey,
-                    agents=job.agents,
-                    models=[ModelClass(model, service_name=service, **connection_kwargs)],
-                    scenarios=job.scenarios,
-                )
+                job.models = [ModelClass(model, service_name=service, **connection_kwargs)]
         except SystemExit:
             raise
         except Exception as e:
@@ -229,7 +217,15 @@ def register(app: click.Group) -> None:
                    suggestion="Use 'ep jobs results <job_uuid> --output results.ep' after the job completes.",
                    exit_code=EXIT_USAGE)
 
-        envelope_warnings = []
+        from .jobs import scenario_field_warnings
+
+        if expect_interviews is not None:
+            try:
+                checked_assignment_summary(job, expect_interviews)
+            except Exception as exc:
+                error("VALIDATION_ERROR", f"Cannot determine the planned interview count: {exc}",
+                      exit_code=EXIT_VALIDATION)
+        envelope_warnings = scenario_field_warnings(job)
         from edsl.config import CONFIG
         original_api_timeout = CONFIG.EDSL_API_TIMEOUT
         try:
@@ -348,6 +344,8 @@ def register(app: click.Group) -> None:
                     output_path=output_path or save,
                 )
                 meta["remote_job"]["wait"] = wait_data
+                if "result_count" in wait_data:
+                    meta["result_count"] = wait_data["result_count"]
                 if wait_data.get("saved") is not None:
                     meta["saved"] = wait_data["saved"]
                     if raw_output_written(wait_data["saved"]):
@@ -358,8 +356,24 @@ def register(app: click.Group) -> None:
             meta["remote_job"] = jsonable(remote_status)
 
         if not background:
+            completion = (
+                results_obj.completion_summary()
+                if hasattr(results_obj, "completion_summary")
+                else None
+            )
+            if completion is not None:
+                meta["completion"] = completion
             task_history = getattr(results_obj, "task_history", None)
             failed_count = len(getattr(task_history, "unfixed_exceptions", []) or [])
+            if completion is not None:
+                failed_count = max(failed_count, completion["unsuccessful_interviews"])
+                if completion["truncated_responses"]:
+                    envelope_warnings.append(
+                        {
+                            "code": "TRUNCATED_RESPONSES",
+                            "message": f"{completion['truncated_responses']} responses reached a provider token limit; parsed answers remain available.",
+                        }
+                    )
             if remote_status is not None and str(
                 remote_status.get("status") or ""
             ).lower() in {"partial_failed", "partially_failed"}:
@@ -371,83 +385,21 @@ def register(app: click.Group) -> None:
             meta["failed_interview_count"] = failed_count
             meta["completed_interview_count"] = max(result_count - failed_count, 0)
             if failed_count:
-                envelope_warnings.append({
-                    "code": "PARTIAL_RESULTS",
-                    "message": f"{failed_count} of {result_count} interviews had unfixed exceptions.",
-                })
+                message = f"{failed_count}/{result_count} interviews failed."
+                if completion is not None:
+                    message = (
+                        f"Found answers in {completion['answered_interviews']}/{completion['row_count']} "
+                        f"result rows. {message}"
+                    )
+                warning = {"code": "PARTIAL_RESULTS", "message": message}
+                if local and job.models and all(getattr(m, "model", None) == "test" for m in job.models):
+                    warning["suggestion"] = (
+                        "For a local regression check, use ep jobs test-case JOB.ep "
+                        "--responses replies.json --expect answers.json. Supply a separate reply for each question."
+                    )
+                envelope_warnings.append(warning)
 
         output({"results": [], "meta": meta}, warnings=envelope_warnings)
-
-
-    def _wait_for_remote_job(
-        job_uuid: str,
-        poll_interval: float,
-        timeout: Optional[float],
-        output_path: Optional[str],
-    ) -> dict:
-        if not job_uuid:
-            error(
-                "RUN_ERROR",
-                "Background job did not return a job UUID.",
-                exit_code=EXIT_ERROR,
-            )
-
-        from edsl.coop import Coop
-
-        coop = Coop()
-        terminal_statuses = {
-            "completed",
-            "failed",
-            "partial_failed",
-            "partially_failed",
-            "cancelled",
-            "canceled",
-        }
-        started_at = time.monotonic()
-        polls = 0
-
-        while True:
-            status_data = coop.new_remote_inference_get(job_uuid=job_uuid)
-            polls += 1
-            last_status = status_data.get("status")
-            normalized_status = str(last_status or "").lower()
-            if normalized_status in terminal_statuses:
-                break
-            if timeout is not None and time.monotonic() - started_at >= timeout:
-                return {
-                    "completed": False,
-                    "timed_out": True,
-                    "polls": polls,
-                    "elapsed_seconds": round(time.monotonic() - started_at, 3),
-                    "last_status": last_status,
-                    "status": jsonable(status_data),
-                }
-            time.sleep(poll_interval)
-
-        data = {
-            "completed": normalized_status == "completed",
-            "timed_out": False,
-            "polls": polls,
-            "elapsed_seconds": round(time.monotonic() - started_at, 3),
-            "last_status": last_status,
-            "status": jsonable(status_data),
-        }
-
-        results_uuid = status_data.get("results_uuid") if status_data else None
-        if normalized_status == "completed" and results_uuid:
-            results_obj = coop.pull(results_uuid, expected_object_type="results")
-            data["results_uuid"] = results_uuid
-            data["result_count"] = len(results_obj) if hasattr(results_obj, "__len__") else None
-            if output_path:
-                data["saved"] = save_results(results_obj, output_path)
-        elif normalized_status in {"failed", "partial_failed", "partially_failed"}:
-            data["commands"] = {
-                "errors": f"ep jobs errors {job_uuid} --output error.md",
-            }
-
-        return data
-
-
 
 
     def _remote_job_meta_from_results(results_obj) -> dict:

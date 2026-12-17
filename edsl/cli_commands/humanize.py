@@ -5,6 +5,10 @@ from __future__ import annotations
 import gzip
 import json
 import re
+import sys
+from contextlib import redirect_stdout
+from itertools import zip_longest
+import shlex
 from pathlib import Path
 from typing import Optional
 
@@ -17,13 +21,16 @@ from edsl.cli_humanize_helpers import (
     wait_for_delivery as wait_for_delivery_helper,
 )
 from edsl.cli_shared import (
+    EXIT_AUTH,
     EXIT_ERROR,
+    EXIT_NOT_FOUND,
     EXIT_REMOTE,
     EXIT_USAGE,
     EXIT_VALIDATION,
     error,
     jsonable,
     load_git_object,
+    load_json_object,
     load_openable_json,
     private_output,
     output,
@@ -48,7 +55,173 @@ _ASSET_NOT_FOUND_SUGGESTION = (
 _PENDING_LOGO_ASSET_UUID = "00000000-0000-0000-0000-000000000000"
 
 
+def _load_costable_object(path: Path, *, local=False):
+    if path.is_dir() or path.suffix == ".ep":
+        return load_git_object(path, sync_coop=not local)
+    return load_openable_json(path)
+
+
+def _load_survey_object(path: str, *, local=False):
+    from edsl.surveys import Survey
+
+    obj = _load_costable_object(Path(path), local=local)
+    if not isinstance(obj, Survey):
+        error(
+            "UNSUPPORTED_OBJECT",
+            f"Expected a Survey object, got {type(obj).__name__}.",
+            exit_code=EXIT_VALIDATION,
+        )
+    return obj
+
+
+def _read_json_or_gzip(path: str) -> dict:
+    return read_serialized_object(Path(path))
+
+
+def _validate_humanize_schema(survey, schema: dict, survey_path: str, *, warnings=None) -> None:
+    from shlex import join
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema, HumanizeSchemaValidationError
+
+    try:
+        validate_humanize_schema(survey, schema, warnings=warnings)
+    except HumanizeSchemaValidationError:
+        entries = schema.get("questions") if isinstance(schema, dict) else None
+        for q in survey.questions:
+            entry = entries.get(q.question_name) if isinstance(entries, dict) else None
+            interview_keys = {"interview_mode", "text_interview_config", "voice_interview_config"}
+            if q.question_type != "interview" and isinstance(entry, dict) and interview_keys.intersection(entry):
+                command = join(["ep", "surveys", "add-question", survey_path, "--replace",
+                                "--question-name", q.question_name, "--question-type", "interview",
+                                "--question-text", str(q.question_text), "--question-json",
+                                json.dumps({"interview_guide": "Ask about the participant's experience."})])
+                error("VALIDATION_ERROR",
+                      f"Interview settings on {q.question_name!r} require an interview question. "
+                      f"The saved question has type {q.question_type!r}.",
+                      suggestion=f"Replace the question in place, adapting the guide, then revalidate: {command}",
+                      exit_code=EXIT_VALIDATION)
+        raise
+
+
+def validate_local_schema(survey_path, schema_path, *, answers=None, expect_page_count=None,
+                          page_specs=(), assistant_pages=(), wording_cases=None, wording_csv=None):
+    """Check the local browser schema, layout, and optional approved copy."""
+    try:
+        from edsl.coop.coop_humanize_schema import describe_humanize_layout
+        from .humanize_interviews import describe_survey_context
+
+        survey = _load_survey_object(survey_path, local=True)
+        humanize_schema_data = _read_json_or_gzip(schema_path) if schema_path is not None else {}
+        schema_warnings = []
+        _validate_humanize_schema(survey, humanize_schema_data, survey_path, warnings=schema_warnings)
+        if wording_cases is not None and answers is not None:
+            error("USAGE_ERROR", "Choose --answers for one preview or --wording-cases for a suite.", exit_code=EXIT_USAGE)
+        if wording_csv is not None and wording_cases is None:
+            error("USAGE_ERROR", "--wording-csv requires --wording-cases.", exit_code=EXIT_USAGE)
+        samples = load_json_object(answers) if answers is not None else None
+        context, warnings = describe_survey_context(survey, humanize_schema_data, samples)
+        layout = describe_humanize_layout(survey, humanize_schema_data)
+        _check_expected_pages(layout, expect_page_count, page_specs)
+        if assistant_pages:
+            context["assistant_page_checks"] = _check_assistant_pages(layout, assistant_pages, schema_warnings)
+        if wording_cases is not None:
+            from .humanize_wording import check_wording
+
+            context["wording"] = check_wording(
+                survey, humanize_schema_data, wording_cases, wording_csv,
+                [survey_path, schema_path] if schema_path is not None else [survey_path]
+            )
+        output({"valid": True, **context, "layout": layout}, warnings=[*schema_warnings, *warnings])
+    except SystemExit:
+        raise
+    except Exception as e:
+        error(
+            "VALIDATION_ERROR",
+            str(e),
+            suggestion="Check that the schema matches the survey questions and supported humanize options.",
+            exit_code=EXIT_VALIDATION,
+        )
+
+
+def _check_assistant_pages(layout, assistant_pages, schema_warnings):
+    """Compare the effective local screen policy with the researcher's protocol."""
+    checks = []
+    for number, chat, context in assistant_pages:
+        page = layout["pages"][number - 1] if number <= len(layout["pages"]) else None
+        assistant = page.get("assistant") if page is not None else None
+        expected = {"chat": chat == "shown", "context": context == "included"}
+        actual = {key: assistant[key] for key in expected} if assistant else None
+        checks.append({
+            "page": number, "group": page["group"] if page else None,
+            "expected": expected, "actual": actual, "matches": actual == expected,
+        })
+    if any(not check["matches"] for check in checks):
+        error(
+            "VALIDATION_ERROR",
+            "The configured assistant pages do not match the requested protocol.",
+            "Check the page number, whether the assistant is enabled, and chat/context "
+            "overrides for all items sharing the page.",
+            EXIT_VALIDATION,
+            details=[{"page_count": layout["page_count"], "assistant_enabled": layout["assistant"]["enabled"],
+                      "assistant_page_checks": checks, "schema_warnings": schema_warnings}],
+        )
+    return checks
+
+
+def _check_expected_pages(layout, page_count, page_specs):
+    """Compare page boundaries after schema validation and before emitting success."""
+    if page_count is None and not page_specs:
+        return
+    expected = []
+    for spec in page_specs:
+        names = [part.strip() for part in spec.split(",")] if spec.strip() else []
+        if "" in names:
+            error(
+                "USAGE_ERROR",
+                "Empty question name inside --expect-page.",
+                "Use comma-separated names, or an empty string for an instruction-only page.",
+                EXIT_USAGE,
+            )
+        expected.append(names)
+    if expected and page_count is not None and len(expected) != page_count:
+        error(
+            "USAGE_ERROR",
+            "--expect-page-count differs from the number of --expect-page flags.",
+            "Supply one --expect-page per page in the complete layout.",
+            EXIT_USAGE,
+        )
+    actual = [page["question_names"] for page in layout["pages"]]
+    count = len(expected) if expected else page_count
+    if count == len(actual) and (not expected or expected == actual):
+        return
+    details = {
+        "expected_page_count": count,
+        "actual_page_count": len(actual),
+        "presentation": layout["presentation"],
+        "actual_pages": actual,
+    }
+    message = f"Expected {count} pages, found {len(actual)}."
+    if expected:
+        for index, (wanted, found) in enumerate(zip_longest(expected, actual), start=1):
+            if wanted != found:
+                details.update(
+                    page=index, expected_questions=wanted, actual_questions=found
+                )
+                message = f"The saved layout first differs from the expected layout on page {index}."
+                break
+    error(
+        "VALIDATION_ERROR",
+        message,
+        "Check group boundaries with 'ep surveys set-groups --help' and the schema's presentation setting.",
+        EXIT_VALIDATION,
+        details=[details],
+    )
+
+
 def register(humanize: click.Group) -> None:
+    from .humanize_contacts import check_contacts
+
+    humanize.add_command(check_contacts)
+
     @humanize.group("schema", invoke_without_command=True)
     @click.pass_context
     def humanize_schema(ctx):
@@ -57,6 +230,7 @@ def register(humanize: click.Group) -> None:
         \b
         Examples:
           ep humanize schema create --survey survey.ep --optional feedback --output humanize.json
+          ep humanize schema create --survey survey.ep --base-schema approved.json --optional feedback -o revised.json
           ep humanize schema validate --survey survey.ep --schema humanize.json
           ep humanize schema get <uuid> --out humanize.json
           ep humanize schema set <uuid> --format rating=dropdown --comment rating="Why?"
@@ -71,11 +245,19 @@ def register(humanize: click.Group) -> None:
     @humanize.group("css", invoke_without_command=True)
     @click.pass_context
     def humanize_css(ctx):
-        """Manage humanize CSS."""
+        """Manage survey CSS. For a horizontal radio scale, use schema create --inline-options QUESTION.
+
+        Style question wording with .edsl-question-text and choice labels with
+        .edsl-option-label. For the available selectors, run ep skills show
+        edsl-human-survey-css.
+
+        For local settings, use ep humanize schema create --survey survey.ep
+        --base-schema approved.json --append-css designer.css -o pilot.json.
+        """
         if ctx.invoked_subcommand is None:
             output({
                 "commands": ["patch"],
-                "help": "Use 'ep humanize css <command> --help' for details.",
+                "help": "Use ep humanize css patch for a deployed survey, or ep humanize schema create for a local stylesheet. Use --inline-options QUESTION for a horizontal, wrapping radio layout.",
             })
 
 
@@ -144,9 +326,10 @@ def register(humanize: click.Group) -> None:
         if ctx.invoked_subcommand is None:
             output({
                 "commands": ["get", "patch"],
-                "help": "Use 'ep humanize agent-list <command> --help' for details.",
+                "help": f"Use 'ep humanize {ctx.info_name} <command> --help' for details.",
             })
 
+    humanize.add_command(humanize_agent_list, "persona-list")
 
     @humanize.group("agent-access", invoke_without_command=True)
     @click.pass_context
@@ -165,7 +348,11 @@ def register(humanize: click.Group) -> None:
         """Manage Prolific studies for human surveys."""
         if ctx.invoked_subcommand is None:
             output({
-                "commands": ["filters", "cost", "create", "publish", "responses"],
+                "commands": [
+                    "filters", "cost", "settings", "create", "list", "get", "update",
+                    "preflight", "publish", "pause", "resume", "stop", "delete", "responses",
+                    "demographics",
+                ],
                 "help": "Use 'ep humanize prolific <command> --help' for details.",
             })
 
@@ -250,6 +437,19 @@ def register(humanize: click.Group) -> None:
             error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
 
 
+    @humanize_prolific.command("settings")
+    def humanize_prolific_settings():
+        """Show whose Prolific account new studies run on, and the participant limit."""
+        try:
+            from edsl.coop import Coop
+
+            output(jsonable(Coop().get_prolific_study_settings()))
+        except SystemExit:
+            raise
+        except Exception as e:
+            error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
+
+
     @humanize_prolific.command("create")
     @click.argument("human_survey_uuid")
     @click.option("--config", "config_path", required=True, type=click.Path(exists=True), help="Prolific study config JSON.")
@@ -262,6 +462,178 @@ def register(humanize: click.Group) -> None:
             if not isinstance(config, dict):
                 error("USAGE_ERROR", "Prolific config must be a JSON object.", exit_code=EXIT_USAGE)
             output(jsonable(Coop().create_prolific_study(human_survey_uuid, **config)))
+        except SystemExit:
+            raise
+        except Exception as e:
+            error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
+
+
+    @humanize_prolific.command("list")
+    @click.argument("human_survey_uuid")
+    def humanize_prolific_list(human_survey_uuid):
+        """List Prolific studies linked to a human survey."""
+        try:
+            from edsl.coop import Coop
+
+            studies = Coop().list_prolific_studies(human_survey_uuid)
+            output({
+                "human_survey_uuid": human_survey_uuid,
+                "studies": jsonable(studies),
+                "returned_count": len(studies),
+            })
+        except SystemExit:
+            raise
+        except Exception as e:
+            error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
+
+
+    @humanize_prolific.command("get")
+    @click.argument("human_survey_uuid")
+    @click.argument("study_id")
+    def humanize_prolific_get(human_survey_uuid, study_id):
+        """Get Prolific study details."""
+        try:
+            from edsl.coop import Coop
+
+            output(jsonable(Coop().get_prolific_study(human_survey_uuid, study_id)))
+        except SystemExit:
+            raise
+        except Exception as e:
+            error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
+
+
+    @humanize_prolific.command("update")
+    @click.argument("human_survey_uuid")
+    @click.argument("study_id")
+    @click.option(
+        "--config",
+        "config_path",
+        required=True,
+        type=click.Path(exists=True),
+        help="JSON object with fields to update.",
+    )
+    def humanize_prolific_update(human_survey_uuid, study_id, config_path):
+        """Update Prolific study fields from a JSON object."""
+        try:
+            from edsl.coop import Coop
+
+            config = _read_json_or_gzip(config_path)
+            if not isinstance(config, dict):
+                error(
+                    "USAGE_ERROR",
+                    "Prolific update config must be a JSON object.",
+                    exit_code=EXIT_USAGE,
+                )
+            if not config:
+                error(
+                    "USAGE_ERROR",
+                    "Provide at least one field to update.",
+                    exit_code=EXIT_USAGE,
+                )
+            allowed_fields = {
+                "name",
+                "description",
+                "num_participants",
+                "estimated_completion_time_minutes",
+                "participant_payment_cents",
+                "device_compatibility",
+                "peripheral_requirements",
+                "filters",
+                "approval_mode",
+            }
+            unknown_fields = sorted(set(config) - allowed_fields)
+            if unknown_fields:
+                error(
+                    "USAGE_ERROR",
+                    "Unsupported Prolific study update field(s): "
+                    + ", ".join(unknown_fields),
+                    suggestion="Check the update command documentation for supported fields.",
+                    exit_code=EXIT_USAGE,
+                )
+            updated = Coop().update_prolific_study(
+                human_survey_uuid, study_id, **config
+            )
+            output(jsonable(updated))
+        except SystemExit:
+            raise
+        except Exception as e:
+            error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
+
+
+    @humanize_prolific.command("pause")
+    @click.argument("human_survey_uuid")
+    @click.argument("study_id")
+    def humanize_prolific_pause(human_survey_uuid, study_id):
+        """Pause recruitment for a Prolific study."""
+        try:
+            from edsl.coop import Coop
+
+            output(jsonable(Coop().pause_prolific_study(human_survey_uuid, study_id)))
+        except SystemExit:
+            raise
+        except Exception as e:
+            error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
+
+
+    @humanize_prolific.command("resume")
+    @click.argument("human_survey_uuid")
+    @click.argument("study_id")
+    def humanize_prolific_resume(human_survey_uuid, study_id):
+        """Resume a paused Prolific study."""
+        try:
+            from edsl.coop import Coop
+
+            output(jsonable(Coop().resume_prolific_study(human_survey_uuid, study_id)))
+        except SystemExit:
+            raise
+        except Exception as e:
+            error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
+
+
+    @humanize_prolific.command("stop")
+    @click.argument("human_survey_uuid")
+    @click.argument("study_id")
+    @click.option(
+        "--yes", is_flag=True, default=False, help="Confirm permanently stopping the study."
+    )
+    def humanize_prolific_stop(human_survey_uuid, study_id, yes):
+        """Permanently stop a Prolific study; it cannot be resumed."""
+        if not yes:
+            error(
+                "CONFIRMATION_REQUIRED",
+                "Permanently stopping a Prolific study requires --yes.",
+                suggestion="Re-run with --yes if you intend to end this study permanently.",
+                exit_code=EXIT_USAGE,
+            )
+        try:
+            from edsl.coop import Coop
+
+            output(jsonable(Coop().stop_prolific_study(human_survey_uuid, study_id)))
+        except SystemExit:
+            raise
+        except Exception as e:
+            error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
+
+
+    @humanize_prolific.command("delete")
+    @click.argument("human_survey_uuid")
+    @click.argument("study_id")
+    @click.option(
+        "--yes", is_flag=True, default=False, help="Confirm deleting the draft study."
+    )
+    def humanize_prolific_delete(human_survey_uuid, study_id, yes):
+        """Delete an unpublished Prolific draft study."""
+        if not yes:
+            error(
+                "CONFIRMATION_REQUIRED",
+                "Deleting a Prolific study requires --yes.",
+                suggestion="Re-run with --yes if you intend to delete this draft study.",
+                exit_code=EXIT_USAGE,
+            )
+        try:
+            from edsl.coop import Coop
+
+            output(jsonable(Coop().delete_prolific_study(human_survey_uuid, study_id)))
         except SystemExit:
             raise
         except Exception as e:
@@ -349,6 +721,46 @@ def register(humanize: click.Group) -> None:
             error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
 
 
+    @humanize_prolific.command("demographics")
+    @click.argument("human_survey_uuid")
+    @click.argument("study_id")
+    @click.option("--output", "-o", "output_path", default=None, help="Save the demographics CSV to this path.")
+    def humanize_prolific_demographics(human_survey_uuid, study_id, output_path):
+        """Fetch Prolific participants' demographics as a CSV (survey owner only).
+
+        One row per submission; join to the responses on "Submission id", which
+        matches each result's prolific_submission_id trait.
+        """
+        try:
+            import csv
+            import io
+
+            from edsl.coop import Coop
+
+            csv_text = Coop().get_prolific_study_demographics(
+                human_survey_uuid, study_id, save_path=output_path
+            )
+            rows = list(csv.reader(io.StringIO(csv_text)))
+            data = {
+                "human_survey_uuid": human_survey_uuid,
+                "study_id": study_id,
+                "participant_count": max(len(rows) - 1, 0),
+                "columns": rows[0] if rows else [],
+            }
+            if output_path:
+                data["saved"] = {"path": str(Path(output_path)), "format": "csv"}
+            else:
+                data["next_step"] = (
+                    f"Use 'ep humanize prolific demographics {human_survey_uuid} {study_id} "
+                    "--output demographics.csv' to save the demographics."
+                )
+            output(data)
+        except SystemExit:
+            raise
+        except Exception as e:
+            error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
+
+
     @humanize.command("status")
     @click.argument("human_survey_uuid")
     def humanize_status(human_survey_uuid):
@@ -375,6 +787,67 @@ def register(humanize: click.Group) -> None:
                 "HUMANIZE_ERROR",
                 str(e),
                 suggestion="Check the human survey UUID and Expected Parrot API key.",
+                exit_code=EXIT_REMOTE,
+            )
+
+
+    @humanize.command("field-link")
+    @click.argument("human_survey_uuid", type=click.UUID)
+    def humanize_field_link(human_survey_uuid):
+        """Get an offline fieldworker link for an existing Humanize survey."""
+        from edsl.coop import Coop
+        from edsl.coop.exceptions import CoopServerResponseError
+
+        try:
+            data = Coop(interactive=False).create_human_survey_field_link(human_survey_uuid)
+        except CoopServerResponseError as exc:
+            code, exit_code = {
+                401: ("AUTH_ERROR", EXIT_AUTH),
+                403: ("AUTH_ERROR", EXIT_AUTH),
+                404: ("NOT_FOUND", EXIT_NOT_FOUND),
+                422: ("VALIDATION_ERROR", EXIT_VALIDATION),
+            }.get(exc.status_code, ("REMOTE_ERROR", EXIT_REMOTE))
+            error(code, str(exc), exit_code=exit_code)
+        except Exception as exc:
+            error("REMOTE_ERROR", str(exc), exit_code=EXIT_REMOTE)
+        data["commands"] = {"results": f"ep humanize responses {human_survey_uuid} --output responses.ep"}
+        output(data)
+
+
+    @humanize.command("pause")
+    @click.argument("human_survey_uuid")
+    def humanize_pause(human_survey_uuid):
+        """Pause response collection: new respondents are told the survey is closed."""
+        try:
+            from edsl.coop import Coop
+
+            output(jsonable(Coop().pause_human_survey(human_survey_uuid)))
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check the human survey UUID and that you own the survey.",
+                exit_code=EXIT_REMOTE,
+            )
+
+
+    @humanize.command("resume")
+    @click.argument("human_survey_uuid")
+    def humanize_resume(human_survey_uuid):
+        """Resume response collection for a paused human survey."""
+        try:
+            from edsl.coop import Coop
+
+            output(jsonable(Coop().resume_human_survey(human_survey_uuid)))
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check the human survey UUID and that you own the survey.",
                 exit_code=EXIT_REMOTE,
             )
 
@@ -408,29 +881,31 @@ def register(humanize: click.Group) -> None:
     @humanize_schema.command("validate")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey .ep, JSON, or package directory.")
     @click.option("--schema", "schema_path", required=True, type=click.Path(exists=True), help="Humanize schema JSON.")
-    def humanize_schema_validate(survey_path, schema_path):
-        """Validate a humanize schema against a survey."""
-        try:
-            from edsl.coop.coop_humanize_schema import validate_humanize_schema
-
-            survey = _load_survey_object(survey_path)
-            humanize_schema_data = _read_json_or_gzip(schema_path)
-            validate_humanize_schema(survey, humanize_schema_data)
-            output({"valid": True})
-        except SystemExit:
-            raise
-        except Exception as e:
-            error(
-                "VALIDATION_ERROR",
-                str(e),
-                suggestion="Check that the schema matches the survey questions and supported humanize options.",
-                exit_code=EXIT_VALIDATION,
-            )
+    @click.option("--answers", help="Sample answers as JSON or a file. Render local question wording and interview guides for all branches. Use surveys check-paths for routing.")
+    @click.option("--expect-page-count", type=click.IntRange(min=0), help="Require this many configured pages before routing.")
+    @click.option("--expect-page", "page_specs", multiple=True, metavar="Q1,Q2",
+                  help="Require these question names in order. Repeat once for every page. Use '' for an instruction-only page.")
+    @click.option("--expect-assistant-page", "assistant_pages", multiple=True,
+                  type=(click.IntRange(min=1), click.Choice(["shown", "hidden"]), click.Choice(["included", "excluded"])),
+                  metavar="PAGE CHAT CONTEXT", help="Require an enabled helper and the specified settings on a one-based configured page. Example: --expect-assistant-page 2 hidden excluded. Repeat for more pages.")
+    @click.option("--wording-cases", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+                  help='Check exact local text for JSON cases with name, answers, and expected (question name to approved text).')
+    @click.option("--wording-csv", type=click.Path(dir_okay=False, path_type=Path),
+                  help="Write every wording comparison, including mismatches, to a CSV.")
+    def humanize_schema_validate(survey_path, schema_path, answers, expect_page_count, page_specs,
+                                 assistant_pages, wording_cases, wording_csv):
+        """Validate the web layout, chat availability and later context per page, and interview settings."""
+        validate_local_schema(
+            survey_path, schema_path, answers=answers, expect_page_count=expect_page_count,
+            page_specs=page_specs, assistant_pages=assistant_pages, wording_cases=wording_cases, wording_csv=wording_csv,
+        )
 
 
     @humanize_schema.command("create")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey .ep, JSON, or package directory.")
+    @click.option("--base-schema", "base_path", type=click.Path(exists=True, dir_okay=False), help="Start with this local Humanize JSON or JSON.gz and apply the requested changes.")
     @click.option("--output", "-o", "output_path", default=None, help="Write schema JSON to this path. Use a .json.gz suffix for gzip. Omit to return it in the JSON envelope.")
+    @click.option("--presentation", type=click.Choice(["question", "group"]), help="Display one question or one question group per page.")
     @click.option("--optional", "optional_questions", multiple=True, help="Question to mark optional. Repeat or use 'all'.")
     @click.option("--required", "required_questions", multiple=True, help="Question to mark required. Repeat or use 'all'.")
     @click.option("--format", "format_specs", multiple=True, help="QUESTION=radio|dropdown|input. Repeat for multiple questions.")
@@ -438,6 +913,7 @@ def register(humanize: click.Group) -> None:
     @click.option("--comment", "comment_specs", multiple=True, help="QUESTION=LABEL comment field. Repeat for multiple questions.")
     @click.option("--select-exact-answer", "exact_answer_specs", multiple=True, help="QUESTION=ANSWER multiple-choice attention check.")
     @click.option("--interview-mode", "interview_mode_specs", multiple=True, help="QUESTION=text|voice|both.")
+    @click.option("--text-language", "text_language_specs", multiple=True, help="QUESTION=LANGUAGE for typed interviews. Use with --voice-language for both modes.")
     @click.option("--voice-language", "voice_language_specs", multiple=True, help="QUESTION=LANGUAGE for voice interviews.")
     @click.option("--interviewer-name", "interviewer_name_specs", multiple=True, help="QUESTION=NAME for text interviews.")
     @click.option("--end-interview-message", "end_message_specs", multiple=True, help="QUESTION=MESSAGE shown when a text interview ends.")
@@ -446,16 +922,23 @@ def register(humanize: click.Group) -> None:
     @click.option("--checklist-item", "checklist_item_specs", multiple=True, help="QUESTION:ID:LABEL:INSTRUCTIONS checklist item.")
     @click.option("--checklist-hidden", "hidden_checklist_questions", multiple=True, help="Question whose checklist is hidden from participants.")
     @click.option("--checklist-visible", "visible_checklist_questions", multiple=True, help="Question whose checklist is visible to participants.")
-    @click.option("--custom-css", "custom_css_path", default=None, type=click.Path(exists=True), help="CSS file to store in survey.custom_css.")
-    @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE JavaScript file to run on a question hook, e.g. rating:question.ready=rating.js. Repeat for multiple questions or hooks.")
+    @click.option("--custom-css", "custom_css_path", type=click.Path(exists=True, dir_okay=False), help="Replace the survey stylesheet. Target .edsl-question-text for prompt wording or .edsl-option-label for choice labels. See ep skills show edsl-human-survey-css.")
+    @click.option("--inline-options", "inline_questions", multiple=True, metavar="QUESTION", help="Arrange the radio options of a linear scale or multiple-choice question in a horizontal row that wraps on smaller screens. Repeat for additional questions.")
+    @click.option("--append-css", "append_css_paths", multiple=True, type=click.Path(exists=True, dir_okay=False), help="Embed additional CSS after the existing styles. Repeat in cascade order.")
+    @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE, e.g. rating:question.ready=rating.js. Use this.getQuestionContainer() for the question and ep.log(eventName, payload) to record an event. Repeat for multiple questions.")
+    @click.option("--clear-javascript", "clear_javascript_questions", multiple=True, metavar="QUESTION", help="Remove this question's JavaScript from the local settings. Repeat for additional questions.")
     @click.option("--logo-asset", "logo_asset", default=None, help="Asset UUID to show as the survey's logo. Upload one with 'ep humanize assets upload'.")
     @click.option("--logo-file", "logo_file", default=None, type=click.Path(exists=True), help="Not available here: upload with 'ep humanize assets upload', then pass --logo-asset.")
     @click.option("--logo-alt", "logo_alt", default=None, help="Alt text naming the organization the logo identifies, e.g. \"Acme Research logo\".")
     @click.option("--logo-decorative", "logo_decorative", is_flag=True, default=False, help="Mark the logo decorative, rendering it with an empty alt.")
     @click.option("--logo-position", "logo_position", default=None, type=click.Choice(["left", "center", "right"]), help="Where the logo sits in the banner. Omit to use the default.")
+    @click.option("--back-button", is_flag=True, default=False, help="Enable Back navigation for respondents.")
+    @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question name where Back to earlier questions becomes unavailable. Later questions can still return here.")
     def humanize_schema_create(
         survey_path,
+        base_path,
         output_path,
+        presentation,
         optional_questions,
         required_questions,
         format_specs,
@@ -464,6 +947,7 @@ def register(humanize: click.Group) -> None:
         exact_answer_specs,
         interview_mode_specs,
         voice_language_specs,
+        text_language_specs,
         interviewer_name_specs,
         end_message_specs,
         end_policy_specs,
@@ -472,23 +956,30 @@ def register(humanize: click.Group) -> None:
         hidden_checklist_questions,
         visible_checklist_questions,
         custom_css_path,
+        append_css_paths,
+        inline_questions,
         javascript_specs,
+        clear_javascript_questions,
         logo_asset,
         logo_file,
         logo_alt,
         logo_decorative,
         logo_position,
+        back_button,
+        no_back_past_questions,
     ):
-        """Create a humanize schema from CLI controls.
+        """Create or revise a local Humanize schema and validate it against the survey.
 
         \b
         Examples:
           ep humanize schema create --survey survey.ep --output humanize.json
+          ep humanize schema create --survey survey.ep --base-schema current.json --back-button --no-back-past reveal --output revised.json
           ep humanize schema create --survey survey.ep --optional feedback --format rating=dropdown --comment rating="Why?"
           ep humanize schema create --survey survey.ep --slider age:18:99:1 --output humanize.json
-          ep humanize schema create --survey survey.ep --interview-mode interview=both --voice-language interview=spanish
+          ep humanize schema create --survey survey.ep --interview-mode interview=both --text-language interview=spanish --voice-language interview=spanish
           ep humanize schema create --survey survey.ep --logo-asset <asset-uuid> --logo-alt "Acme Research logo"
           ep humanize schema create --survey survey.ep --javascript rating:question.ready=rating.js --output humanize.json
+          ep humanize schema create --survey survey.ep --base-schema pilot.json.gz --clear-javascript rating --output public.json
         """
         _validate_logo_flags(
             allow_logo_file=False,
@@ -500,10 +991,13 @@ def register(humanize: click.Group) -> None:
             clear_logo=False,
         )
         try:
-            survey = _load_survey_object(survey_path)
+            survey = _load_survey_object(survey_path, local=True)
+            base_schema = _read_json_or_gzip(base_path) if base_path else None
+            if base_path and not isinstance(base_schema, dict):
+                raise ValueError("--base-schema must contain a JSON object.")
             schema = _build_humanize_schema_from_controls(
                 survey=survey,
-                base_schema=None,
+                base_schema=base_schema,
                 optional_questions=optional_questions,
                 required_questions=required_questions,
                 format_specs=format_specs,
@@ -512,6 +1006,7 @@ def register(humanize: click.Group) -> None:
                 exact_answer_specs=exact_answer_specs,
                 interview_mode_specs=interview_mode_specs,
                 voice_language_specs=voice_language_specs,
+                text_language_specs=text_language_specs,
                 interviewer_name_specs=interviewer_name_specs,
                 end_message_specs=end_message_specs,
                 end_policy_specs=end_policy_specs,
@@ -520,25 +1015,33 @@ def register(humanize: click.Group) -> None:
                 hidden_checklist_questions=hidden_checklist_questions,
                 visible_checklist_questions=visible_checklist_questions,
                 custom_css_path=custom_css_path,
+                append_css_paths=append_css_paths,
+                inline_questions=inline_questions,
                 javascript_specs=javascript_specs,
+                clear_javascript_questions=clear_javascript_questions,
                 logo_asset=logo_asset,
                 logo_alt=logo_alt,
                 logo_decorative=logo_decorative,
                 logo_position=logo_position,
                 clear_logo=False,
+                back_button=back_button,
+                no_back_past_questions=no_back_past_questions,
             )
-            _validate_humanize_schema(survey, schema)
+            if presentation is not None:
+                _schema_section(schema, "survey")["presentation"] = presentation
+            warnings = []
+            _validate_humanize_schema(survey, schema, survey_path, warnings=warnings)
             data = {"schema": schema, "valid": True}
             if output_path:
                 data["saved"] = _write_json_schema(schema, output_path)
-            output(data)
+            output(data, warnings=warnings)
         except SystemExit:
             raise
         except Exception as e:
             error(
                 "VALIDATION_ERROR",
                 str(e),
-                suggestion="Check the survey path and humanize schema controls.",
+                suggestion=f"Check the schema controls and use ep surveys questions {shlex.quote(survey_path)} to see question names and wording.",
                 exit_code=EXIT_VALIDATION,
             )
 
@@ -546,23 +1049,35 @@ def register(humanize: click.Group) -> None:
     @humanize.command("responses")
     @click.argument("human_survey_uuid")
     @click.option("--output", "-o", "output_path", default=None, help="Save responses to .ep, .json, or .json.gz.")
-    def humanize_responses(human_survey_uuid, output_path):
-        """Fetch human survey responses."""
+    @click.option(
+        "--include-partial",
+        "include_partial",
+        is_flag=True,
+        default=False,
+        help="Also fetch responses still in progress; agent.response_status tells them apart.",
+    )
+    def humanize_responses(human_survey_uuid, output_path, include_partial):
+        """Fetch human survey responses (completed only, unless --include-partial)."""
         try:
             from edsl.coop import Coop
 
-            response_obj = Coop().get_human_survey_responses(human_survey_uuid)
+            response_obj = Coop().get_human_survey_responses(
+                human_survey_uuid, include_partial=include_partial
+            )
             data = {
                 "human_survey_uuid": human_survey_uuid,
+                "include_partial": include_partial,
                 "object_type": type(response_obj).__name__,
                 "result_count": len(response_obj) if hasattr(response_obj, "__len__") else None,
             }
             if output_path:
                 data["saved"] = _save_edsl_object(response_obj, output_path)
             else:
+                # Repeat the flag, so the save gets the same responses just listed.
+                partial_flag = " --include-partial" if include_partial else ""
                 data["next_step"] = (
-                    f"Use 'ep humanize responses {human_survey_uuid} --output responses.ep' "
-                    "to save the response data."
+                    f"Use 'ep humanize responses {human_survey_uuid}{partial_flag} "
+                    "--output responses.ep' to save the response data."
                 )
             output(data)
         except SystemExit:
@@ -714,11 +1229,19 @@ def register(humanize: click.Group) -> None:
     @click.option("--all", "fetch_all", is_flag=True, default=False, help="Fetch every event, not one batch. Requires --output.")
     @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save events to a .json or .jsonl file.")
     @click.option("--count", "count_only", is_flag=True, default=False, help="Print how many events the survey has, and fetch none.")
-    def humanize_events(human_survey_uuid, after, limit, fetch_all, output_path, count_only):
+    @click.option("--include-previews", is_flag=True, default=False, help="Also include events from preview links, each marked is_preview.")
+    def humanize_events(human_survey_uuid, after, limit, fetch_all, output_path, count_only, include_previews):
         """Get the events a human survey's custom JavaScript logged, oldest first.
 
-        Events from preview links are included and marked is_preview. Each result
-        carries next_cursor: pass it back as --after to get only newer events.
+        A question hook records an event with ep.log(eventName, payload). Each
+        downloaded event includes its question_name and response_uuid so you can
+        associate it with the respondent's answers. For a hook example, run
+        ep skills show edsl-human-survey-javascript --reference references/detailed-guide.md.
+
+        Events from preview links are left out unless --include-previews. Each result
+        carries next_cursor: pass it back as --after, with the same --include-previews,
+        to get only newer events. Use ep results event-summary to count respondents
+        who logged an event in full downloads. For custom joins, see ep results sql --help.
 
         \b
         Examples:
@@ -741,16 +1264,24 @@ def register(humanize: click.Group) -> None:
             if count_only:
                 output({
                     "human_survey_uuid": human_survey_uuid,
-                    "total": coop.count_human_survey_events(human_survey_uuid),
+                    "total": coop.count_human_survey_events(
+                        human_survey_uuid, include_previews=include_previews
+                    ),
                 })
                 return
             if fetch_all:
                 batches = coop._iter_human_survey_event_batches(
-                    human_survey_uuid, after=after, limit=limit
+                    human_survey_uuid,
+                    after=after,
+                    limit=limit,
+                    include_previews=include_previews,
                 )
             else:
                 batch = coop.get_human_survey_events(
-                    human_survey_uuid, after=after, limit=limit
+                    human_survey_uuid,
+                    after=after,
+                    limit=limit,
+                    include_previews=include_previews,
                 )
                 if not output_path:
                     output(jsonable(batch))
@@ -778,13 +1309,588 @@ def register(humanize: click.Group) -> None:
             )
 
 
+    @humanize.command("interactions")
+    @click.argument("human_survey_uuid")
+    @click.option("--after", default=None, help="Only rows after this one's id, e.g. the next_cursor from an earlier run.")
+    @click.option("--limit", default=100, type=int, help="Rows per request, at most 100.")
+    @click.option("--response", "response_uuid", default=None, help="Only this response's rows.")
+    @click.option("--all", "fetch_all", is_flag=True, default=False, help="Fetch every row, not one batch. Requires --output.")
+    @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save rows to a .json or .jsonl file.")
+    @click.option("--count", "count_only", is_flag=True, default=False, help="Print how many rows there are, and fetch none.")
+    @click.option("--include-previews", is_flag=True, default=False, help="Also include rows from preview links, each marked is_preview.")
+    def humanize_interactions(human_survey_uuid, after, limit, response_uuid, fetch_all, output_path, count_only, include_previews):
+        """Get a survey's interaction trace, in the order rows were received: what
+        respondents did on a survey with the AI assistant on. Sort a response's rows
+        by session_started_at, then seq, for the order they happened.
+
+        Rows from preview links are left out unless --include-previews. Each result
+        carries next_cursor: pass it back as --after, with the same filters, to get
+        only newer rows.
+
+        \b
+        Examples:
+          ep humanize interactions <uuid>
+          ep humanize interactions <uuid> --all --output interactions.jsonl
+          ep humanize interactions <uuid> --response <response-uuid> --all -o one.json
+          ep humanize interactions <uuid> --count
+        """
+        if count_only and (fetch_all or output_path or after):
+            _humanize_usage_error("--count cannot be combined with --all, --after or --output.")
+        # Rows hold respondents' answers as they typed them, so a whole trace goes to
+        # a file rather than the terminal.
+        if fetch_all and not output_path:
+            _humanize_usage_error("--all requires --output.")
+        file_format = _events_file_format(output_path) if output_path else None
+        filters = {"response_uuid": response_uuid, "include_previews": include_previews}
+        try:
+            from edsl.coop import Coop
+
+            coop = Coop()
+            if count_only:
+                output({
+                    "human_survey_uuid": human_survey_uuid,
+                    "total": coop.count_human_survey_interactions(human_survey_uuid, **filters),
+                })
+                return
+            if fetch_all:
+                batches = coop._iter_human_survey_interaction_batches(
+                    human_survey_uuid, after=after, limit=limit, **filters
+                )
+            else:
+                batch = coop.get_human_survey_interactions(
+                    human_survey_uuid, after=after, limit=limit, **filters
+                )
+                if not output_path:
+                    output(jsonable(batch))
+                    return
+                batches = [batch]
+            row_count, last_batch = _stream_events_to_file(
+                batches, output_path, file_format, key="interactions"
+            )
+            output({
+                "human_survey_uuid": human_survey_uuid,
+                "saved_to": output_path,
+                "format": file_format,
+                "interaction_count": row_count,
+                "next_cursor": last_batch["next_cursor"] if last_batch else after,
+                "has_more": bool(last_batch and last_batch["has_more"]),
+            })
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check the human survey UUID, output path, and Expected Parrot API key.",
+                exit_code=EXIT_REMOTE,
+            )
+
+
+    @humanize.group("assistant", invoke_without_command=True)
+    @click.pass_context
+    def humanize_assistant(ctx):
+        """Get what a survey's AI assistant did: its conversations, turns and the
+        answers it filled.
+
+        \b
+        Examples:
+          ep humanize assistant conversations <uuid> --output conversations.jsonl
+          ep humanize assistant messages <uuid> --all --output messages.jsonl
+          ep humanize assistant turns <uuid> --all --output turns.jsonl
+          ep humanize assistant edits <uuid> --turn <turn-uuid>
+        """
+        if ctx.invoked_subcommand is None:
+            output({
+                "commands": ["summary", "conversations", "threads", "messages", "turns", "edits", "pages", "configs"],
+                "help": "Use 'ep humanize assistant <command> --help' for details.",
+            })
+
+    @humanize_assistant.command("threads")
+    @click.argument("human_survey_uuid")
+    @click.option("--after", default=None, help="Only threads after this one, e.g. the next_cursor from an earlier run.")
+    @click.option("--limit", default=100, type=int, help="Rows per request, at most 100.")
+    @click.option("--response", "response_uuid", default=None, help="Only this response's thread.")
+    @click.option("--all", "fetch_all", is_flag=True, default=False, help="Fetch every row, not one batch. Requires --output.")
+    @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save rows to a .json or .jsonl file.")
+    @click.option("--include-previews", is_flag=True, default=False, help="Also include threads from preview links, each marked is_preview.")
+    def humanize_assistant_threads(human_survey_uuid, after, limit, response_uuid, fetch_all, output_path, include_previews):
+        """Get a survey's AI assistant threads, in the order they began: one per
+        response the assistant was offered to, whether or not the respondent
+        chatted, with its status, turn count, trace state and, for the survey's
+        owner, credits.
+
+        Rows from preview links are left out unless --include-previews. Each result
+        carries next_cursor: pass it back as --after, with the same filters, to get
+        only newer threads.
+
+        \b
+        Examples:
+          ep humanize assistant threads <uuid>
+          ep humanize assistant threads <uuid> --all --output threads.jsonl
+        """
+        _humanize_rows(
+            human_survey_uuid,
+            key="threads",
+            fetch_name="get_human_survey_assistant_threads",
+            iterate_name="_iter_human_survey_assistant_thread_batches",
+            after=after,
+            limit=limit,
+            fetch_all=fetch_all,
+            output_path=output_path,
+            filters={"response_uuid": response_uuid, "include_previews": include_previews},
+        )
+
+    @humanize_assistant.command("pages")
+    @click.argument("human_survey_uuid")
+    @click.option("--after", default=None, help="Only pages after this one, e.g. the next_cursor from an earlier run.")
+    @click.option("--limit", default=100, type=int, help="Rows per request, at most 100.")
+    @click.option("--response", "response_uuid", default=None, help="Only this response's pages.")
+    @click.option("--all", "fetch_all", is_flag=True, default=False, help="Fetch every row, not one batch. Requires --output.")
+    @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save rows to a .json or .jsonl file.")
+    @click.option("--include-previews", is_flag=True, default=False, help="Also include preview links.")
+    def humanize_assistant_pages(human_survey_uuid, after, limit, response_uuid, fetch_all, output_path, include_previews):
+        """Get the pages a survey served with the AI assistant on, in the order
+        they were served: what each offered (whether the chat was shown, which
+        questions it could fill) and the config its turns ran on.
+
+        Rows from preview links are left out unless --include-previews. Each result
+        carries next_cursor: pass it back as --after, with the same filters, to get
+        only newer rows.
+
+        \b
+        Examples:
+          ep humanize assistant pages <uuid>
+          ep humanize assistant pages <uuid> --all --output pages.jsonl
+        """
+        _humanize_rows(
+            human_survey_uuid,
+            key="pages",
+            fetch_name="get_human_survey_assistant_pages",
+            iterate_name="_iter_human_survey_assistant_page_batches",
+            after=after,
+            limit=limit,
+            fetch_all=fetch_all,
+            output_path=output_path,
+            filters={"response_uuid": response_uuid, "include_previews": include_previews},
+        )
+
+    @humanize_assistant.command("configs")
+    @click.argument("human_survey_uuid")
+    @click.option("--after", default=None, help="Only configs after this one, e.g. the next_cursor from an earlier run.")
+    @click.option("--limit", default=20, type=int, help="Rows per request, at most 20.")
+    @click.option("--response", "response_uuid", default=None, help="Only the configs this response's pages ran on.")
+    @click.option("--all", "fetch_all", is_flag=True, default=False, help="Fetch every row, not one batch. Requires --output.")
+    @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save rows to a .json or .jsonl file.")
+    @click.option("--include-previews", is_flag=True, default=False, help="Also include preview links.")
+    def humanize_assistant_configs(human_survey_uuid, after, limit, response_uuid, fetch_all, output_path, include_previews):
+        """Get the AI assistant configs a survey's pages were served with: the
+        settings with one page's question overrides, as served, and how many
+        pages ran on each. Question overrides make several configs even when
+        nothing changed during fielding.
+
+        Rows from preview links are left out unless --include-previews. Each result
+        carries next_cursor: pass it back as --after, with the same filters, to get
+        only newer rows.
+
+        \b
+        Examples:
+          ep humanize assistant configs <uuid>
+          ep humanize assistant configs <uuid> --all --output configs.jsonl
+        """
+        _humanize_rows(
+            human_survey_uuid,
+            key="configs",
+            fetch_name="get_human_survey_assistant_configs",
+            iterate_name="_iter_human_survey_assistant_config_batches",
+            after=after,
+            limit=limit,
+            fetch_all=fetch_all,
+            output_path=output_path,
+            filters={"response_uuid": response_uuid, "include_previews": include_previews},
+        )
+
+    @humanize_assistant.command("turns")
+    @click.argument("human_survey_uuid")
+    @click.option("--after", default=None, help="Only turns after this one, e.g. the next_cursor from an earlier run.")
+    @click.option("--limit", default=100, type=int, help="Rows per request, at most 100.")
+    @click.option("--response", "response_uuid", default=None, help="Only this response's turns.")
+    @click.option("--all", "fetch_all", is_flag=True, default=False, help="Fetch every row, not one batch. Requires --output.")
+    @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save rows to a .json or .jsonl file.")
+    @click.option("--include-previews", is_flag=True, default=False, help="Also include turns from preview links, each marked is_preview.")
+    def humanize_assistant_turns(human_survey_uuid, after, limit, response_uuid, fetch_all, output_path, include_previews):
+        """Get a survey's AI assistant turns, in the order they ended: one per
+        respondent message it answered, with how it ended, timing, tokens, edit
+        counts, errors and, for the survey's owner, credits. No message text.
+
+        Rows from preview links are left out unless --include-previews. Each result
+        carries next_cursor: pass it back as --after, with the same filters, to get
+        only newer turns.
+
+        \b
+        Examples:
+          ep humanize assistant turns <uuid>
+          ep humanize assistant turns <uuid> --all --output turns.jsonl
+          ep humanize assistant turns <uuid> --response <response-uuid>
+        """
+        _humanize_rows(
+            human_survey_uuid,
+            key="turns",
+            fetch_name="get_human_survey_assistant_turns",
+            iterate_name="_iter_human_survey_assistant_turn_batches",
+            after=after,
+            limit=limit,
+            fetch_all=fetch_all,
+            output_path=output_path,
+            filters={"response_uuid": response_uuid, "include_previews": include_previews},
+        )
+
+    @humanize_assistant.command("edits")
+    @click.argument("human_survey_uuid")
+    @click.option("--after", default=None, help="Only edits after this one, e.g. the next_cursor from an earlier run.")
+    @click.option("--limit", default=100, type=int, help="Rows per request, at most 100.")
+    @click.option("--response", "response_uuid", default=None, help="Only this response's edits.")
+    @click.option("--turn", "turn", default=None, help="Only this turn's edits.")
+    @click.option("--all", "fetch_all", is_flag=True, default=False, help="Fetch every row, not one batch. Requires --output.")
+    @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save rows to a .json or .jsonl file.")
+    @click.option("--include-previews", is_flag=True, default=False, help="Also include edits from preview links, each marked is_preview.")
+    def humanize_assistant_edits(human_survey_uuid, after, limit, response_uuid, turn, fetch_all, output_path, include_previews):
+        """Get the answers a survey's AI assistant asked to fill in, rejected ones
+        included, in the order their turns ended, with each one's latest outcome in
+        the form.
+
+        Rows from preview links are left out unless --include-previews. Each result
+        carries next_cursor: pass it back as --after, with the same filters, to get
+        only newer edits.
+
+        \b
+        Examples:
+          ep humanize assistant edits <uuid>
+          ep humanize assistant edits <uuid> --turn <turn-uuid>
+          ep humanize assistant edits <uuid> --all --output edits.jsonl
+        """
+        _humanize_rows(
+            human_survey_uuid,
+            key="edits",
+            fetch_name="get_human_survey_assistant_edits",
+            iterate_name="_iter_human_survey_assistant_edit_batches",
+            after=after,
+            limit=limit,
+            fetch_all=fetch_all,
+            output_path=output_path,
+            filters={
+                "response_uuid": response_uuid,
+                "turn": turn,
+                "include_previews": include_previews,
+            },
+        )
+
+    @humanize_assistant.command("messages")
+    @click.argument("human_survey_uuid")
+    @click.option("--after", default=None, help="Only turns after this one, e.g. the next_cursor from an earlier run.")
+    @click.option("--limit", default=100, type=int, help="Turns per request, at most 100.")
+    @click.option("--response", "response_uuid", default=None, help="Only this response's conversation.")
+    @click.option("--turn", "turn", default=None, help="Only this turn's rows.")
+    @click.option("--all", "fetch_all", is_flag=True, default=False, help="Fetch every row, not one batch. Requires --output.")
+    @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save rows to a .json or .jsonl file.")
+    @click.option("--include-previews", is_flag=True, default=False, help="Also include rows from preview links, each marked is_preview.")
+    def humanize_assistant_messages(human_survey_uuid, after, limit, response_uuid, turn, fetch_all, output_path, include_previews):
+        """Get a survey's AI assistant conversations: one row per thing the chat
+        showed, each turn's rows together and in order.
+
+        Rows from preview links are left out unless --include-previews. Each result
+        carries next_cursor: pass it back as --after, with the same filters, to get
+        only newer turns.
+
+        \b
+        Examples:
+          ep humanize assistant messages <uuid> --all --output messages.jsonl
+          ep humanize assistant messages <uuid> --response <response-uuid>
+          ep humanize assistant messages <uuid> --turn <turn-uuid>
+        """
+        _humanize_rows(
+            human_survey_uuid,
+            key="messages",
+            fetch_name="get_human_survey_assistant_messages",
+            iterate_name="_iter_human_survey_assistant_message_batches",
+            after=after,
+            limit=limit,
+            fetch_all=fetch_all,
+            output_path=output_path,
+            filters={
+                "response_uuid": response_uuid,
+                "turn": turn,
+                "include_previews": include_previews,
+            },
+        )
+
+    @humanize_assistant.command("summary")
+    @click.argument("human_survey_uuid")
+    @click.option("--include-previews", is_flag=True, default=False, help="Also count preview links.")
+    def humanize_assistant_summary(human_survey_uuid, include_previews):
+        """Get a survey's AI assistant data in numbers: respondents offered and who
+        chatted, turns by status, the assistant's edits by outcome, the interaction
+        trace's size, settings versions and, for the survey's owner, credits.
+
+        Start here to decide what else to fetch.
+        """
+        try:
+            from edsl.coop import Coop
+
+            output(
+                Coop().get_human_survey_assistant_summary(
+                    human_survey_uuid, include_previews=include_previews
+                )
+            )
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check the human survey UUID and Expected Parrot API key.",
+                exit_code=EXIT_REMOTE,
+            )
+
+    @humanize_assistant.command("conversations")
+    @click.argument("human_survey_uuid")
+    @click.option("--response", "response_uuid", default=None, help="Only this response's rows.")
+    @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save rows to a .json or .jsonl file. Required unless --response.")
+    @click.option("--include-previews", is_flag=True, default=False, help="Also include rows from preview links, each marked is_preview.")
+    def humanize_assistant_conversations(human_survey_uuid, response_uuid, output_path, include_previews):
+        """Get each respondent's survey with the AI assistant as the owner's page
+        shows it: the chat, the assistant's edits and everything the respondent
+        did, in one order, one row per thing that happened.
+
+        Rows are grouped by response, in position order; each row's kind decides
+        its fields. Rows from preview links are left out unless
+        --include-previews.
+
+        \b
+        Examples:
+          ep humanize assistant conversations <uuid> --output conversations.jsonl
+          ep humanize assistant conversations <uuid> --response <response-uuid>
+        """
+        # Rows hold what respondents wrote, so a whole survey goes to a file rather
+        # than the terminal.
+        if not response_uuid and not output_path:
+            _humanize_usage_error("--output is required unless --response is given.")
+        file_format = _events_file_format(output_path) if output_path else None
+        try:
+            from edsl.coop import Coop
+
+            rows = Coop().get_all_human_survey_assistant_conversations(
+                human_survey_uuid,
+                response_uuid=response_uuid,
+                include_previews=include_previews,
+            )
+            if not output_path:
+                output(jsonable({"conversations": rows}))
+                return
+            row_count, _ = _stream_events_to_file(
+                [{"conversations": rows}], output_path, file_format, key="conversations"
+            )
+            output({
+                "human_survey_uuid": human_survey_uuid,
+                "saved_to": output_path,
+                "format": file_format,
+                "row_count": row_count,
+            })
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check the human survey UUID, output path, and Expected Parrot API key.",
+                exit_code=EXIT_REMOTE,
+            )
+
+    def _humanize_rows(
+        human_survey_uuid, *, key, fetch_name, iterate_name, after, limit,
+        fetch_all, output_path, filters,
+    ):
+        """Print one batch of a collection, or save one batch or every batch to a
+        file: what each assistant data command does with its own Coop methods."""
+        # Rows can hold respondents' answers, so a whole collection goes to a file
+        # rather than the terminal.
+        if fetch_all and not output_path:
+            _humanize_usage_error("--all requires --output.")
+        file_format = _events_file_format(output_path) if output_path else None
+        try:
+            from edsl.coop import Coop
+
+            coop = Coop()
+            if fetch_all:
+                batches = getattr(coop, iterate_name)(
+                    human_survey_uuid, after=after, limit=limit, **filters
+                )
+            else:
+                batch = getattr(coop, fetch_name)(
+                    human_survey_uuid, after=after, limit=limit, **filters
+                )
+                if not output_path:
+                    output(jsonable(batch))
+                    return
+                batches = [batch]
+            row_count, last_batch = _stream_events_to_file(
+                batches, output_path, file_format, key=key
+            )
+            output({
+                "human_survey_uuid": human_survey_uuid,
+                "saved_to": output_path,
+                "format": file_format,
+                f"{key[:-1]}_count": row_count,
+                "next_cursor": last_batch["next_cursor"] if last_batch else after,
+                "has_more": bool(last_batch and last_batch["has_more"]),
+            })
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check the human survey UUID, output path, and Expected Parrot API key.",
+                exit_code=EXIT_REMOTE,
+            )
+
+    @humanize.group("background", invoke_without_command=True)
+    @click.pass_context
+    def humanize_background(ctx):
+        """Debug a survey's background questions (thinking and image generation
+        questions): how their runs went, and what the model was sent and returned.
+
+        \b
+        Examples:
+          ep humanize background summary <uuid>
+          ep humanize background runs <uuid> --failed
+          ep humanize background run <uuid> <run-uuid>
+        """
+        if ctx.invoked_subcommand is None:
+            output({
+                "commands": ["summary", "runs", "run"],
+                "help": "Use 'ep humanize background <command> --help' for details.",
+            })
+
+    @humanize_background.command("summary")
+    @click.argument("human_survey_uuid")
+    @click.option("--response", "response_uuid", default=None, help="Count only this response's runs.")
+    @click.option("--question", "question_name", default=None, help="Count only this question's runs.")
+    @click.option("--include-previews", is_flag=True, default=False, help="Also count runs from preview links.")
+    def humanize_background_summary(human_survey_uuid, response_uuid, question_name, include_previews):
+        """Get where a survey's background questions stand: runs by status,
+        failures by error kind, retries and the latest failure, overall and per
+        question.
+
+        Start here, then list the failing runs with 'runs --failed'.
+        """
+        try:
+            from edsl.coop import Coop
+
+            output(
+                Coop().get_human_survey_background_runs_summary(
+                    human_survey_uuid,
+                    response_uuid=response_uuid,
+                    question_name=question_name,
+                    include_previews=include_previews,
+                )
+            )
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check the human survey UUID and Expected Parrot API key.",
+                exit_code=EXIT_REMOTE,
+            )
+
+    @humanize_background.command("runs")
+    @click.argument("human_survey_uuid")
+    @click.option("--after", default=None, help="Only runs after this one, e.g. the next_cursor from an earlier run.")
+    @click.option("--limit", default=100, type=int, help="Rows per request, at most 200.")
+    @click.option("--response", "response_uuid", default=None, help="Only this response's runs.")
+    @click.option("--question", "question_name", default=None, help="Only this question's runs.")
+    @click.option("--status", "status", multiple=True, type=click.Choice(["queued", "running", "succeeded", "failed", "timed_out", "abandoned"]), help="Only runs with this status. Repeat for several.")
+    @click.option("--failed", "failed_only", is_flag=True, default=False, help="Only runs that ended without an answer (failed, timed_out, abandoned).")
+    @click.option("--all", "fetch_all", is_flag=True, default=False, help="Fetch every row, not one batch. Requires --output.")
+    @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save rows to a .json or .jsonl file.")
+    @click.option("--include-previews", is_flag=True, default=False, help="Also include runs from preview links, each marked is_preview.")
+    def humanize_background_runs(human_survey_uuid, after, limit, response_uuid, question_name, status, failed_only, fetch_all, output_path, include_previews):
+        """Get a survey's background-question runs, oldest first, retries
+        included: the question, attempt, status, model, timing and, for a run that
+        failed, its error. For the survey's owner, credits. For the prompts and
+        the model's reply, use 'run'.
+
+        Rows from preview links are left out unless --include-previews. Each result
+        carries next_cursor: pass it back as --after, with the same filters, to get
+        only newer runs.
+
+        \b
+        Examples:
+          ep humanize background runs <uuid> --failed
+          ep humanize background runs <uuid> --question classify_feedback --status timed_out
+          ep humanize background runs <uuid> --all --output runs.jsonl
+        """
+        if failed_only and status:
+            _humanize_usage_error("Pass --failed or --status, not both.")
+        _humanize_rows(
+            human_survey_uuid,
+            key="runs",
+            fetch_name="get_human_survey_background_runs",
+            iterate_name="_iter_human_survey_background_run_batches",
+            after=after,
+            limit=limit,
+            fetch_all=fetch_all,
+            output_path=output_path,
+            filters={
+                "response_uuid": response_uuid,
+                "question_name": question_name,
+                "status": list(status) or None,
+                "failed_only": failed_only,
+                "include_previews": include_previews,
+            },
+        )
+
+    @humanize_background.command("run")
+    @click.argument("human_survey_uuid")
+    @click.argument("run_uuid")
+    def humanize_background_run(human_survey_uuid, run_uuid):
+        """Get one background-question run in full: the prompts as sent, after
+        piping, the files attached, the model and its parameters, the reply, the
+        answer recorded, token usage and, for a run that failed, its error.
+
+        \b
+        Examples:
+          ep humanize background run <uuid> <run-uuid>
+        """
+        try:
+            from edsl.coop import Coop
+
+            output(
+                jsonable(
+                    Coop().get_human_survey_background_run(human_survey_uuid, run_uuid)
+                )
+            )
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check the human survey UUID, the run UUID, and Expected Parrot API key.",
+                exit_code=EXIT_REMOTE,
+            )
+
     @humanize.command("custom-js-access")
     def humanize_custom_js_access():
         """Check whether your account may use custom JavaScript in a humanize schema."""
         try:
             from edsl.coop import Coop
+            from edsl.coop.coop import noninteractive_requests
 
-            allowed = Coop().get_custom_js_access()
+            # A bad key must be an error here, not a login prompt and a "no".
+            with noninteractive_requests(), redirect_stdout(sys.stderr):
+                allowed = Coop().get_custom_js_access()
             data = {"custom_js_allowed": allowed}
             if not allowed:
                 data["next_step"] = (
@@ -802,6 +1908,32 @@ def register(humanize: click.Group) -> None:
                 exit_code=EXIT_REMOTE,
             )
 
+    @humanize.command("email-access")
+    def humanize_email_access():
+        """Check whether your account may send email from human surveys."""
+        try:
+            from edsl.coop import Coop
+            from edsl.coop.coop import noninteractive_requests
+
+            # A bad key must be an error here, not a login prompt and a "no".
+            with noninteractive_requests(), redirect_stdout(sys.stderr):
+                allowed = Coop().get_humanize_email_access()
+            data = {"email_allowed": allowed}
+            if not allowed:
+                data["next_step"] = (
+                    "Survey email is available on approved accounts only. "
+                    "Email info@expectedparrot.com to request access."
+                )
+            output(data)
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check your Expected Parrot API key with 'ep auth status'.",
+                exit_code=EXIT_REMOTE,
+            )
 
     @humanize_schema.command("get")
     @click.argument("human_survey_uuid")
@@ -855,6 +1987,7 @@ def register(humanize: click.Group) -> None:
     @click.option("--comment", "comment_specs", multiple=True, help="QUESTION=LABEL comment field. Repeat for multiple questions.")
     @click.option("--select-exact-answer", "exact_answer_specs", multiple=True, help="QUESTION=ANSWER multiple-choice attention check.")
     @click.option("--interview-mode", "interview_mode_specs", multiple=True, help="QUESTION=text|voice|both.")
+    @click.option("--text-language", "text_language_specs", multiple=True, help="QUESTION=LANGUAGE for typed interviews. Use with --voice-language for both modes.")
     @click.option("--voice-language", "voice_language_specs", multiple=True, help="QUESTION=LANGUAGE for voice interviews.")
     @click.option("--interviewer-name", "interviewer_name_specs", multiple=True, help="QUESTION=NAME for text interviews.")
     @click.option("--end-interview-message", "end_message_specs", multiple=True, help="QUESTION=MESSAGE shown when a text interview ends.")
@@ -863,8 +1996,8 @@ def register(humanize: click.Group) -> None:
     @click.option("--checklist-item", "checklist_item_specs", multiple=True, help="QUESTION:ID:LABEL:INSTRUCTIONS checklist item.")
     @click.option("--checklist-hidden", "hidden_checklist_questions", multiple=True, help="Question whose checklist is hidden from participants.")
     @click.option("--checklist-visible", "visible_checklist_questions", multiple=True, help="Question whose checklist is visible to participants.")
-    @click.option("--custom-css", "custom_css_path", default=None, type=click.Path(exists=True), help="CSS file to store in survey.custom_css.")
-    @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE JavaScript file to run on a question hook, e.g. rating:question.ready=rating.js. Repeat for multiple questions or hooks.")
+    @click.option("--custom-css", "custom_css_path", default=None, type=click.Path(exists=True), help="Replace the deployed stylesheet. Target .edsl-question-text for prompt wording or .edsl-option-label for choice labels. See ep skills show edsl-human-survey-css.")
+    @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE, e.g. rating:question.ready=rating.js. Use this.getQuestionContainer() for the question and ep.log(eventName, payload) to record an event. Repeat for multiple questions.")
     @click.option("--clear-javascript", "clear_javascript_questions", multiple=True, help="Question whose JavaScript to remove. Repeat for multiple questions.")
     @click.option("--logo-asset", "logo_asset", default=None, help="Asset UUID to show as the survey's logo. Upload one with 'ep humanize assets upload'.")
     @click.option("--logo-file", "logo_file", default=None, type=click.Path(exists=True), help="Image to upload and use as the logo, in one step.")
@@ -872,6 +2005,8 @@ def register(humanize: click.Group) -> None:
     @click.option("--logo-decorative", "logo_decorative", is_flag=True, default=False, help="Mark the logo decorative, rendering it with an empty alt.")
     @click.option("--logo-position", "logo_position", default=None, type=click.Choice(["left", "center", "right"]), help="Where the logo sits in the banner. Omit to leave it unchanged.")
     @click.option("--clear-logo", "clear_logo", is_flag=True, default=False, help="Remove the survey's logo.")
+    @click.option("--back-button", is_flag=True, default=False, help="Enable Back navigation for respondents.")
+    @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question name where Back to earlier questions becomes unavailable. Later questions can still return here.")
     def humanize_schema_set(
         human_survey_uuid,
         schema_path,
@@ -885,6 +2020,7 @@ def register(humanize: click.Group) -> None:
         exact_answer_specs,
         interview_mode_specs,
         voice_language_specs,
+        text_language_specs,
         interviewer_name_specs,
         end_message_specs,
         end_policy_specs,
@@ -901,6 +2037,8 @@ def register(humanize: click.Group) -> None:
         logo_decorative,
         logo_position,
         clear_logo,
+        back_button,
+        no_back_past_questions,
     ):
         """Patch a human survey schema from a file or direct CLI controls.
 
@@ -921,6 +2059,7 @@ def register(humanize: click.Group) -> None:
             exact_answer_specs,
             interview_mode_specs,
             voice_language_specs,
+            text_language_specs,
             interviewer_name_specs,
             end_message_specs,
             end_policy_specs,
@@ -937,6 +2076,8 @@ def register(humanize: click.Group) -> None:
             logo_decorative,
             logo_position,
             clear_logo,
+            back_button,
+            no_back_past_questions,
         ):
             error(
                 "USAGE_ERROR",
@@ -972,6 +2113,7 @@ def register(humanize: click.Group) -> None:
                 exact_answer_specs=exact_answer_specs,
                 interview_mode_specs=interview_mode_specs,
                 voice_language_specs=voice_language_specs,
+                text_language_specs=text_language_specs,
                 interviewer_name_specs=interviewer_name_specs,
                 end_message_specs=end_message_specs,
                 end_policy_specs=end_policy_specs,
@@ -987,9 +2129,11 @@ def register(humanize: click.Group) -> None:
                 logo_decorative=logo_decorative,
                 logo_position=logo_position,
                 clear_logo=clear_logo,
+                back_button=back_button,
+                no_back_past_questions=no_back_past_questions,
             )
             if survey is not None and validate_schema:
-                _validate_humanize_schema(survey, _schema_for_local_validation(schema))
+                _validate_humanize_schema(survey, _schema_for_local_validation(schema), survey_path)
 
             uploaded_asset = None
             if logo_file:
@@ -1772,10 +2916,15 @@ def register(humanize: click.Group) -> None:
     @humanize_callbacks.command("create")
     @click.argument("human_survey_uuid")
     @click.option("--name", required=True, help="Callback name.")
-    @click.option("--type", "callback_type", required=True, help="Callback event type.")
+    @click.option("--type", "callback_type", help="Callback event type. Defaults to human_survey.answer_matched with --question; use human_survey.response_submitted to check the final answer.")
+    @click.option("--callback-url", "--webhook-url", multiple=True, help="POST matching events to this HTTPS URL. Repeat for multiple destinations.")
+    @click.option("--question", help="Question name for an answer callback.")
+    @click.option("--equals", help="Match this exact answer.")
+    @click.option("--contains", help="Match a list answer containing this exact member.")
+    @click.option("--json-value", is_flag=True, help="Parse the match value as a JSON scalar (e.g. 1 or false).")
     @click.option("--routes", "routes_path", default=None, type=click.Path(exists=True), help="Routes JSON list.")
     @click.option("--max_fires", default=None, type=int, help="Maximum callback fires.")
-    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript"]), help="Create an owner email route with this built-in template.")
+    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_answer_matched"]), help="Create an owner email route with this built-in template.")
     @click.option("--respondent-email-template", default=None, type=click.Choice(["respondent_invitation", "respondent_transcript"]), help="Create a respondent email route with this built-in template.")
     @click.option("--template_file", default=None, type=click.Path(exists=True), help="Inline HTML template file for a respondent email route.")
     @click.option("--respondent_filter", "respondent_filter_path", default=None, type=click.Path(exists=True), help="Respondent filter JSON for respondent email route.")
@@ -1784,6 +2933,7 @@ def register(humanize: click.Group) -> None:
         human_survey_uuid,
         name,
         callback_type,
+        callback_url, question, equals, contains, json_value,
         routes_path,
         max_fires,
         owner_email_template,
@@ -1796,19 +2946,53 @@ def register(humanize: click.Group) -> None:
         try:
             from edsl.coop import Coop
 
+            condition_options = {}
+            match_requested = any(option is not None for option in (question, equals, contains))
+            if match_requested or json_value or callback_type == "human_survey.answer_matched":
+                if callback_type not in (None, "human_survey.answer_matched", "human_survey.response_submitted"):
+                    _humanize_usage_error(
+                        "Answer conditions require --type human_survey.answer_matched "
+                        "or human_survey.response_submitted."
+                    )
+                if not question or (equals is None) == (contains is None):
+                    _humanize_usage_error("Supply --question and exactly one of --equals or --contains.")
+                from edsl.coop.coop_humanize_notifications import AnswerCondition
+
+                callback_type = callback_type or "human_survey.answer_matched"
+                raw = equals if equals is not None else contains
+                try:
+                    condition = AnswerCondition(
+                        question_name=question,
+                        operator="equals" if equals is not None else "contains",
+                        value=json.loads(raw) if json_value else raw,
+                    )
+                except ValueError as exc:
+                    _humanize_usage_error(str(exc))
+                condition_options["answer_condition"] = condition.model_dump()
+                if not callback_url and not routes_path and not owner_email_template:
+                    owner_email_template = "owner_answer_matched"
+            elif not callback_type:
+                _humanize_usage_error("Supply --type or an answer condition.")
+
+            routes = _build_routes_input(
+                routes_path,
+                owner_email_template,
+                respondent_email_template,
+                template_file,
+                respondent_filter_path,
+                subject,
+            )
+            if callback_url:
+                routes = list(routes or [])
+                routes.extend({"channel": "webhook", "subtype": "endpoint", "url": url} for url in callback_url)
+
             output(jsonable(Coop().create_human_survey_callback(
                 human_survey_uuid,
                 name=name,
                 callback_type=callback_type,
-                routes=_build_routes_input(
-                    routes_path,
-                    owner_email_template,
-                    respondent_email_template,
-                    template_file,
-                    respondent_filter_path,
-                    subject,
-                ),
+                routes=routes,
                 max_fires=max_fires,
+                **condition_options,
             )))
         except SystemExit:
             raise
@@ -1885,8 +3069,9 @@ def register(humanize: click.Group) -> None:
     @humanize_callbacks.command("route-add")
     @click.argument("human_survey_uuid")
     @click.argument("callback_uuid")
+    @click.option("--callback-url", "--webhook-url", help="Add a webhook destination for this callback.")
     @click.option("--route", "route_path", default=None, type=click.Path(exists=True), help="Route JSON object.")
-    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript"]), help="Create an owner email route with this built-in template.")
+    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_answer_matched"]), help="Create an owner email route with this built-in template.")
     @click.option("--respondent-email-template", default=None, type=click.Choice(["respondent_invitation", "respondent_transcript"]), help="Create a respondent email route with this built-in template.")
     @click.option("--template_file", default=None, type=click.Path(exists=True), help="Inline HTML template file for a respondent email route.")
     @click.option("--respondent_filter", "respondent_filter_path", default=None, type=click.Path(exists=True), help="Respondent filter JSON for respondent email route.")
@@ -1894,6 +3079,7 @@ def register(humanize: click.Group) -> None:
     def humanize_callbacks_route_add(
         human_survey_uuid,
         callback_uuid,
+        callback_url,
         route_path,
         owner_email_template,
         respondent_email_template,
@@ -1905,18 +3091,15 @@ def register(humanize: click.Group) -> None:
         try:
             from edsl.coop import Coop
 
-            output(jsonable(Coop().add_human_survey_callback_route(
-                human_survey_uuid,
-                callback_uuid,
-                _build_route_input(
-                    route_path,
-                    owner_email_template,
-                    respondent_email_template,
-                    template_file,
-                    respondent_filter_path,
-                    subject,
-                ),
-            )))
+            if callback_url is not None:
+                if any((route_path, owner_email_template, respondent_email_template, template_file, respondent_filter_path, subject)):
+                    _humanize_usage_error("Add one destination at a time with route-add.")
+                route = {"channel": "webhook", "subtype": "endpoint", "url": callback_url}
+            else:
+                route = _build_route_input(route_path, owner_email_template, respondent_email_template,
+                                           template_file, respondent_filter_path, subject)
+
+            output(jsonable(Coop().add_human_survey_callback_route(human_survey_uuid, callback_uuid, route)))
         except SystemExit:
             raise
         except Exception as e:
@@ -2006,16 +3189,16 @@ def register(humanize: click.Group) -> None:
     @click.option("--schema", "schema_path", default=None, type=click.Path(exists=True), help="Humanize schema JSON.")
     @click.option("--scenario_list", "scenario_list_path", default=None, type=click.Path(exists=True), help="ScenarioList .ep, JSON, or package directory.")
     @click.option("--scenario_method", default=None, type=click.Choice(["randomize", "loop", "single_scenario", "ordered"]), help="Scenario assignment method.")
-    @click.option("--agent_list", "agent_list_path", default=None, type=click.Path(exists=True), help="AgentList .ep, JSON, or package directory.")
+    @click.option("--agent_list", "--persona_list", "--persona-list", "--personas", "agent_list_path", default=None, type=click.Path(exists=True), help="AgentList or PersonaList .ep, JSON, or package directory.")
     @click.option("--survey_description", default=None, help="Description for uploaded survey.")
     @click.option("--survey_alias", default=None, help="Alias for uploaded survey.")
     @click.option("--survey_visibility", default="private", help="private, public, or unlisted.")
     @click.option("--scenario_list_description", default=None, help="Description for uploaded scenario list.")
     @click.option("--scenario_list_alias", default=None, help="Alias for uploaded scenario list.")
     @click.option("--scenario_list_visibility", default="private", help="private, public, or unlisted.")
-    @click.option("--agent_list_description", default=None, help="Description for uploaded agent list.")
-    @click.option("--agent_list_alias", default=None, help="Alias for uploaded agent list.")
-    @click.option("--agent_list_visibility", default="private", help="private, public, or unlisted.")
+    @click.option("--agent_list_description", "--persona_list_description", default=None, help="Description for uploaded respondent list.")
+    @click.option("--agent_list_alias", "--persona_list_alias", default=None, help="Alias for uploaded respondent list.")
+    @click.option("--agent_list_visibility", "--persona_list_visibility", default="private", help="private, public, or unlisted.")
     @click.option("--delivery_map", "delivery_map_path", default=None, type=click.Path(exists=True), help="Delivery map JSON.")
     def humanize_create(
         survey_path,
@@ -2132,11 +3315,6 @@ def register(humanize: click.Group) -> None:
             )
 
 
-    def _load_costable_object(path: Path):
-        if path.is_dir() or path.suffix == ".ep":
-            return load_git_object(path)
-        return load_openable_json(path)
-
     def _build_humanize_schema_from_controls(
         *,
         survey,
@@ -2149,6 +3327,7 @@ def register(humanize: click.Group) -> None:
         exact_answer_specs,
         interview_mode_specs,
         voice_language_specs,
+        text_language_specs,
         interviewer_name_specs,
         end_message_specs,
         end_policy_specs,
@@ -2164,10 +3343,14 @@ def register(humanize: click.Group) -> None:
         logo_decorative=False,
         logo_position=None,
         clear_logo=False,
+        back_button=False,
+        no_back_past_questions=(),
+        append_css_paths=(),
+        inline_questions=(),
     ) -> dict:
         schema = json.loads(json.dumps(base_schema or {}))
-        questions = schema.setdefault("questions", {})
-        if survey is not None and not questions and not _has_humanize_schema_controls(
+        questions = schema.get("questions", {})
+        if base_schema is None and survey is not None and not questions and not _has_humanize_schema_controls(
             optional_questions,
             required_questions,
             format_specs,
@@ -2176,6 +3359,7 @@ def register(humanize: click.Group) -> None:
             exact_answer_specs,
             interview_mode_specs,
             voice_language_specs,
+            text_language_specs,
             interviewer_name_specs,
             end_message_specs,
             end_policy_specs,
@@ -2183,7 +3367,7 @@ def register(humanize: click.Group) -> None:
             checklist_item_specs,
             hidden_checklist_questions,
             visible_checklist_questions,
-            custom_css_path,
+            custom_css_path or append_css_paths or inline_questions,
             javascript_specs,
             clear_javascript_questions,
             logo_asset,
@@ -2191,6 +3375,8 @@ def register(humanize: click.Group) -> None:
             logo_decorative,
             logo_position,
             clear_logo,
+            back_button,
+            no_back_past_questions,
         ):
             for question_name in getattr(survey, "question_names", []):
                 questions[question_name] = {}
@@ -2228,28 +3414,29 @@ def register(humanize: click.Group) -> None:
 
         for question_name, language in _parse_key_value_specs(voice_language_specs, "--voice-language"):
             entry = _question_entry(questions, question_name)
-            entry.setdefault("voice_interview_config", {})["language"] = language
+            _schema_section(entry, "voice_interview_config")["language"] = language
+
+        for question_name, language in _parse_key_value_specs(text_language_specs, "--text-language"):
+            entry = _question_entry(questions, question_name)
+            entry.setdefault("text_interview_config", {})["language"] = language
 
         for question_name, interviewer_name in _parse_key_value_specs(interviewer_name_specs, "--interviewer-name"):
             entry = _question_entry(questions, question_name)
-            entry.setdefault("text_interview_config", {})["interviewer_name"] = interviewer_name
+            _schema_section(entry, "text_interview_config")["interviewer_name"] = interviewer_name
 
         for question_name, message in _parse_key_value_specs(end_message_specs, "--end-interview-message"):
             entry = _question_entry(questions, question_name)
-            entry.setdefault("text_interview_config", {})["end_interview_message"] = message
+            _schema_section(entry, "text_interview_config")["end_interview_message"] = message
 
         for question_name, control in _parse_key_value_specs(end_policy_specs, "--end-policy"):
             if control not in {"respondent", "interviewer_gated"}:
                 _humanize_usage_error("--end-policy values must be respondent or interviewer_gated.")
             entry = _question_entry(questions, question_name)
-            entry.setdefault("text_interview_config", {})["end_policy"] = {"control": control}
+            _schema_section(entry, "text_interview_config")["end_policy"] = {"control": control}
 
         for question_name, message in _parse_key_value_specs(complete_message_specs, "--interview-complete-message"):
             entry = _question_entry(questions, question_name)
-            end_policy = entry.setdefault("text_interview_config", {}).setdefault(
-                "end_policy",
-                {"control": "interviewer_gated"},
-            )
+            end_policy = _schema_section(entry, "text_interview_config", "end_policy")
             end_policy["control"] = "interviewer_gated"
             end_policy["interview_marked_complete_message"] = {
                 "message": message,
@@ -2258,10 +3445,7 @@ def register(humanize: click.Group) -> None:
 
         for question_name, item_id, label, instructions in _parse_checklist_item_specs(checklist_item_specs):
             entry = _question_entry(questions, question_name)
-            checklist = entry.setdefault("text_interview_config", {}).setdefault(
-                "checklist",
-                {"initial": {"type": "manual", "items": []}},
-            )
+            checklist = _schema_section(entry, "text_interview_config", "checklist")
             checklist.setdefault("initial", {"type": "manual", "items": []})
             checklist["initial"].setdefault("type", "manual")
             checklist["initial"].setdefault("items", []).append(
@@ -2273,18 +3457,41 @@ def register(humanize: click.Group) -> None:
             )
 
         for question_name in _expand_question_names(hidden_checklist_questions, survey):
-            checklist = _question_entry(questions, question_name).setdefault(
-                "text_interview_config", {}
-            ).setdefault("checklist", {"initial": {"type": "manual", "items": []}})
+            entry = _question_entry(questions, question_name)
+            checklist = _schema_section(entry, "text_interview_config", "checklist")
+            checklist.setdefault("initial", {"type": "manual", "items": []})
             checklist["participant_visibility"] = "hidden"
         for question_name in _expand_question_names(visible_checklist_questions, survey):
-            checklist = _question_entry(questions, question_name).setdefault(
-                "text_interview_config", {}
-            ).setdefault("checklist", {"initial": {"type": "manual", "items": []}})
+            entry = _question_entry(questions, question_name)
+            checklist = _schema_section(entry, "text_interview_config", "checklist")
+            checklist.setdefault("initial", {"type": "manual", "items": []})
             checklist["participant_visibility"] = "visible"
 
         if custom_css_path:
-            schema.setdefault("survey", {})["custom_css"] = Path(custom_css_path).read_text(encoding="utf-8")
+            _schema_section(schema, "survey")["custom_css"] = Path(custom_css_path).read_text(encoding="utf-8")
+        if append_css_paths:
+            settings = _schema_section(schema, "survey")
+            parts = [settings["custom_css"]] if settings.get("custom_css") else []
+            parts.extend(Path(path).read_text(encoding="utf-8-sig") for path in append_css_paths)
+            settings["custom_css"] = "\n".join(parts)
+
+        for name in dict.fromkeys(inline_questions):
+            if survey is None or name not in survey.question_names:
+                _humanize_usage_error(f"--inline-options needs a named question in --survey. Unknown question: {name!r}.")
+            if survey[name].question_type not in {"linear_scale", "multiple_choice"}:
+                _humanize_usage_error(f"--inline-options supports linear_scale and multiple_choice. {name!r} is {survey[name].question_type}.")
+            entry = questions.get(name, {})
+            if (entry.get("format") or {}).get("type", "radio") != "radio":
+                _humanize_usage_error(f"--inline-options requires radio options for {name!r}.")
+            selector = f'.edsl-survey-item[data-question-name={json.dumps(name, ensure_ascii=False)}] .edsl-options'
+            rules = (
+                f"{selector} {{ display: flex; flex-flow: row wrap; align-items: center; gap: 0.5rem; }}\n"
+                f"{selector} > .edsl-option {{ margin-block: 0; max-width: 100%; overflow-wrap: anywhere; }}"
+            )
+            settings = _schema_section(schema, "survey")
+            css = settings.get("custom_css") or ""
+            if rules not in css:
+                settings["custom_css"] = f"{css}\n{rules}" if css else rules
 
         scripted = set()
         for question_name, hook, script_path in _parse_javascript_specs(javascript_specs):
@@ -2313,12 +3520,31 @@ def register(humanize: click.Group) -> None:
             logo_position=logo_position,
             clear_logo=clear_logo,
         )
+        if back_button:
+            _schema_section(schema, "survey", "navigation")[
+                "back_button"
+            ] = True
+        for question_name in _expand_question_names(no_back_past_questions, survey):
+            _schema_section(questions, question_name, "navigation")[
+                "allow_back_past"
+            ] = False
 
+        if questions or base_schema is None:
+            schema["questions"] = questions
         return schema
 
 
     def _has_humanize_schema_controls(*values) -> bool:
         return any(bool(value) for value in values)
+
+
+    def _schema_section(mapping: dict, *keys: str) -> dict:
+        """Open a section being edited; an optional section may be explicitly null."""
+        for key in keys:
+            if mapping.get(key) is None:
+                mapping[key] = {}
+            mapping = mapping[key]
+        return mapping
 
 
     def _question_entry(questions: dict, question_name: str) -> dict:
@@ -2379,38 +3605,17 @@ def register(humanize: click.Group) -> None:
         return parsed
 
 
-    def _validate_humanize_schema(survey, schema: dict) -> None:
-        from edsl.coop.coop_humanize_schema import validate_humanize_schema
-
-        validate_humanize_schema(survey, schema)
-
-
     def _write_json_schema(schema: dict, output_path: str) -> dict:
         path = Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        if path.name.endswith(".json.gz"):
-            with gzip.open(path, "wt", encoding="utf-8") as f:
-                json.dump(schema, f, indent=2, default=str)
-            return {
-                "path": str(path),
-                "format": "json.gz",
-                "object_type": "HumanizeSchema",
-            }
-        path.write_text(json.dumps(schema, indent=2, default=str), encoding="utf-8")
-        return {"path": str(path), "format": "json", "object_type": "HumanizeSchema"}
-
-
-    def _load_survey_object(path: str):
-        from edsl.surveys import Survey
-
-        obj = _load_costable_object(Path(path))
-        if not isinstance(obj, Survey):
-            error(
-                "UNSUPPORTED_OBJECT",
-                f"Expected a Survey object, got {type(obj).__name__}.",
-                exit_code=EXIT_VALIDATION,
-            )
-        return obj
+        compressed = path.name.endswith(".json.gz")
+        with private_output(path) as temporary:
+            if compressed:
+                with gzip.open(temporary, "wt", encoding="utf-8") as stream:
+                    json.dump(schema, stream, indent=2, default=str)
+            else:
+                temporary.write_text(json.dumps(schema, indent=2, default=str), encoding="utf-8")
+        return {"path": str(path), "format": "json.gz" if compressed else "json", "object_type": "HumanizeSchema"}
 
 
     def _load_jobs_object(path: str):
@@ -2450,10 +3655,6 @@ def register(humanize: click.Group) -> None:
                 exit_code=EXIT_VALIDATION,
             )
         return obj
-
-
-    def _read_json_or_gzip(path: str) -> dict:
-        return read_serialized_object(Path(path))
 
 
     def _read_routes_json(path: Optional[str]):
@@ -2545,9 +3746,10 @@ def register(humanize: click.Group) -> None:
         _humanize_usage_error("--output must end in .json or .jsonl.")
 
 
-    def _stream_events_to_file(batches, path: str, file_format: str):
-        """Write event batches to ``path`` as they arrive. Returns the number of
-        events written and the last batch, for its cursor.
+    def _stream_events_to_file(batches, path: str, file_format: str, key: str = "events"):
+        """Write event batches to ``path`` as they arrive, each batch's rows under
+        ``key``. Returns the number of rows written and the last batch, for its
+        cursor.
 
         One batch is in memory at a time, however long the log. Through
         ``private_output``, so a download that fails part way leaves no file that
@@ -2561,7 +3763,7 @@ def register(humanize: click.Group) -> None:
                 f.write("[")
             for batch in batches:
                 last_batch = batch
-                for event in batch["events"]:
+                for event in batch[key]:
                     text = json.dumps(event, ensure_ascii=False, default=str)
                     if file_format == "jsonl":
                         f.write(text + "\n")
@@ -2692,14 +3894,14 @@ def register(humanize: click.Group) -> None:
         Clearing the logo writes an explicit null.
         """
         if clear_logo:
-            schema.setdefault("survey", {})["branding"] = {"logo": None}
+            _schema_section(schema, "survey")["branding"] = {"logo": None}
             return
         if not any(
             [logo_asset, logo_alt is not None, logo_decorative, logo_position]
         ):
             return
 
-        survey = schema.setdefault("survey", {})
+        survey = _schema_section(schema, "survey")
         branding = survey.get("branding") or {}
         logo = branding.get("logo") or {}
 

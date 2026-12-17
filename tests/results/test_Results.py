@@ -22,6 +22,16 @@ class TestResults(unittest.TestCase):
         with self.assertRaises(Exception):
             self.example_results.select("poop")
 
+    def test_overlapping_selectors_preserve_rows_and_cached_values(self):
+        for repeated in ("answer.*", "how_feeling", "answer.how_feeling"):
+            with self.subTest(repeated=repeated):
+                results = Results.from_dict(self.example_results.to_dict())
+                expected = [row.answer["how_feeling"] for row in results]
+                selected = results.select("answer.how_feeling", repeated)
+                copies = [col["answer.how_feeling"] for col in selected if "answer.how_feeling" in col]
+                self.assertEqual(copies, [expected, expected])
+                self.assertEqual(results.select("how_feeling").to_list(), expected)
+
     def test_bad_mutate(self):
         with self.assertRaises(ResultsBadMutationstringError):
             self.example_results.mutate('how_feeling_two -> how_feeling + "!!"')

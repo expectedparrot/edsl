@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
+import sys
+import shlex
 
 import click
 
 from edsl.cli_shared import (
+    cli_object_type,
+    coop_content_identifier,
+    EXIT_NOT_FOUND,
     EXIT_REMOTE,
     EXIT_USAGE,
     EXIT_VALIDATION,
@@ -18,21 +24,58 @@ from edsl.cli_shared import (
 )
 
 
+def object_search_options(command):
+    command = click.option("--page_size", default=10, type=int, help="Results per page (max 100).")(command)
+    command = click.option("--page", default=1, type=int, help="Page number.")(command)
+    command = click.option("--community", is_flag=True, default=False, help="Search other users' public objects.")(command)
+    command = click.option("--visibility", default=None, help="Filter this scope by visibility (public, private, unlisted).")(command)
+    command = click.option("--type", "obj_type", type=cli_object_type, metavar="TEXT", default=None, help="Filter by object type.")(command)
+    command = click.option("--query", "-q", default=None, help="Search by description.")(command)
+    return command
+
+
 def register(app: click.Group) -> None:
     @app.command("clone")
     @click.argument("identifier")
     @click.option("--path", "output_path", default=None, help="Package path to save to.")
     def clone_object(identifier, output_path):
-        """Clone a shared EDSL object into a git-backed package."""
+        """Clone an EDSL object into a git-backed .ep package.
+
+        IDENTIFIER is a git remote URL (.../obj-<uuid>.git), a uuid, an
+        owner/alias, or a Coop URL. An object whose git repo you can read comes
+        with its full history; any other is fetched from Coop. Cloning adds no
+        commit of its own.
+        """
         try:
+            from edsl.base import git_package as gitpkg
             from edsl.config import CONFIG
             from edsl.coop import Coop
 
-            coop_identifier = _coop_content_identifier(identifier, CONFIG.EXPECTED_PARROT_URL)
+            url_uuid = gitpkg.uuid_from_remote_url(identifier)
+            if url_uuid:
+                if not _git_clone(identifier, output_path, source=identifier):
+                    error(
+                        "EMPTY_REPO",
+                        f"{gitpkg.without_credentials(identifier)} has no commits yet.",
+                        suggestion=f"Clone its uuid to fetch the object from Coop: ep clone {url_uuid}",
+                        exit_code=EXIT_NOT_FOUND,
+                    )
+                return
+
+            coop_identifier = coop_content_identifier(identifier, CONFIG.EXPECTED_PARROT_URL)
             coop_client = Coop()
+            coop_info = None if _is_uuid(identifier) else _plain_dict(
+                coop_client.get_metadata(coop_identifier)
+            )
+            object_uuid = identifier if coop_info is None else coop_info.get("uuid")
+            remote_url = _own_repo_url(coop_client, object_uuid)
+            alias = coop_info and coop_info.get("alias")
+            if remote_url and _git_clone(remote_url, output_path, source=identifier, alias=alias):
+                return
+
             obj = coop_client.get(coop_identifier)
-            coop_info = coop_client.get_metadata(coop_identifier)
-            coop_info = _plain_dict(coop_info)
+            if coop_info is None:
+                coop_info = _plain_dict(coop_client.get_metadata(coop_identifier))
 
             if not hasattr(obj, "git"):
                 class_name = type(obj).__name__
@@ -44,10 +87,8 @@ def register(app: click.Group) -> None:
                 )
 
             save_path = output_path or _default_clone_path(identifier, coop_info, obj)
-            save_info = obj.git.save(save_path, message=f"Clone {identifier}")
-            coop_commit_info = obj.git._write_coop_info_and_commit(
-                coop_info,
-                message=f"Store Coop info for {identifier}",
+            save_info = obj.git._save_overwriting_package(
+                save_path, message=f"Clone {identifier}", coop_info=coop_info
             )
 
             data = {
@@ -55,11 +96,12 @@ def register(app: click.Group) -> None:
                 "path": str(obj.git.path),
                 "source": identifier,
                 "resolved_identifier": coop_identifier,
+                "operation": "coop",
                 "coop_info": coop_info,
                 "save": save_info,
-                "commit": coop_commit_info.get("commit"),
-                "branch": coop_commit_info.get("branch"),
-                "message": coop_commit_info.get("message"),
+                "commit": save_info.get("commit"),
+                "branch": save_info.get("branch"),
+                "message": save_info.get("message"),
             }
             output(data)
 
@@ -69,20 +111,82 @@ def register(app: click.Group) -> None:
             error(
                 "CLONE_ERROR",
                 str(e),
-                suggestion="Check the owner/alias, your API key, and the destination path.",
+                suggestion="Check the identifier, your API key, and the destination path.",
                 exit_code=EXIT_REMOTE,
             )
 
 
-    def _coop_content_identifier(identifier: str, expected_parrot_url: str) -> str:
-        if identifier.startswith(("http://", "https://")):
-            return identifier
-        is_uuid = len(identifier) == 36 and identifier.count("-") == 4
-        if is_uuid:
-            return identifier
-        if "/" in identifier:
-            return f"{expected_parrot_url.rstrip('/')}/content/{identifier.strip('/')}"
-        return identifier
+    def _git_clone(remote_url: str, output_path, *, source: str, alias=None) -> bool:
+        """Clone ``remote_url`` into a package and output it; False, writing
+        nothing, when the repo has no commits."""
+        import shutil
+
+        from edsl.base import git_package as gitpkg
+
+        object_uuid = gitpkg.uuid_from_remote_url(remote_url)
+        save_path = output_path or _safe_clone_name(alias or f"obj-{object_uuid}")
+        destination = gitpkg.clone_destination(save_path, package_suffix=".ep")
+        if destination.exists():
+            error(
+                "USAGE_ERROR",
+                f"Destination already exists: {destination}",
+                suggestion="Pass --path to clone somewhere else.",
+                exit_code=EXIT_USAGE,
+            )
+        worktree_path = gitpkg.clone_package(remote_url, destination, package_suffix=".ep")
+        if worktree_path is None:
+            return False
+        try:
+            commit = gitpkg.head_commit(worktree_path)
+            branch = gitpkg.current_branch(worktree_path)
+            origin = gitpkg.remote_url(worktree_path, gitpkg.REMOTE_NAME)
+            obj = load_git_object(destination, sync_coop=False)
+        except BaseException:
+            destination.unlink(missing_ok=True)
+            raise
+        finally:
+            shutil.rmtree(worktree_path, ignore_errors=True)
+        output(
+            {
+                "object_type": type(obj).__name__,
+                "path": str(destination),
+                "source": source,
+                "operation": "git",
+                "remote_url": origin,
+                "object_uuid": object_uuid,
+                "coop_info": obj.git._read_coop_info(),
+                "commit": commit,
+                "branch": branch,
+            }
+        )
+        return True
+
+
+    def _is_uuid(value: str) -> bool:
+        from uuid import UUID
+
+        try:
+            UUID(value)
+        except (TypeError, ValueError):
+            return False
+        return True
+
+
+    def _own_repo_url(coop_client, object_uuid):
+        """The remote URL of your git repo for ``object_uuid``; None if you have
+        none, or Coop has no git host."""
+        if not object_uuid:
+            return None
+        try:
+            response = coop_client._send_server_request(uri="api/v0/git-repos", method="GET")
+            coop_client._resolve_server_response(response)
+            repos = response.json().get("objects", [])
+        except Exception:
+            return None
+        return next(
+            (repo["remote_url"] for repo in repos if repo.get("uuid") == str(object_uuid)),
+            None,
+        )
 
 
     def _default_clone_path(identifier: str, coop_info: dict, obj) -> str:
@@ -110,7 +214,7 @@ def register(app: click.Group) -> None:
         return {"value": str(value)}
 
 
-    def _remote_identifier(target: str) -> str:
+    def _remote_identifier(target: str, *, missing_info_hint: str | None = None) -> str:
         """Resolve a UUID/URL/owner-alias or a local .ep package to a remote identifier."""
         path = Path(target)
         if path.exists():
@@ -127,13 +231,13 @@ def register(app: click.Group) -> None:
                 error(
                     "NO_COOP_INFO",
                     f"No coop_info.json found for package: {target}",
-                    suggestion="Use 'ep clone <owner>/<alias>' or 'ep push <path.ep>' first.",
+                    suggestion=missing_info_hint or "Use 'ep clone <owner>/<alias>' or 'ep push <path.ep>' first.",
                     exit_code=EXIT_VALIDATION,
                 )
             return obj.git._coop_identifier(coop_info)
         from edsl.config import CONFIG
 
-        return _coop_content_identifier(target, CONFIG.EXPECTED_PARROT_URL)
+        return coop_content_identifier(target, CONFIG.EXPECTED_PARROT_URL)
 
 
     @app.command("push")
@@ -146,7 +250,16 @@ def register(app: click.Group) -> None:
         """Push or patch an EDSL object on Expected Parrot.
 
         OBJECT_PATH is a git-backed .ep package, or a .json/.json.gz file for
-        objects that have no package format, such as prompts.
+objects that have no package format, such as prompts. Other regular files
+        are published as FileStore objects. A package goes to Coop, which picks
+        its uuid on the first push; the package records it, then its history goes
+        to the obj-<uuid> git repo Coop hands out, unless Coop has no git host.
+
+        \b
+        Examples:
+          ep push survey.ep
+          ep push prompt.json --alias my-prompt
+          ep push report.html --alias my-report --visibility unlisted
         """
         source_path = Path(object_path)
         try:
@@ -154,11 +267,23 @@ def register(app: click.Group) -> None:
                 _push_json_object(source_path, alias, description, visibility, force)
                 return
 
+            if source_path.is_file() and source_path.suffix != ".ep":
+                _push_raw_file(source_path, alias, description, visibility, force)
+                return
+
             if not (source_path.is_dir() or source_path.suffix == ".ep"):
                 error(
                     "USAGE_ERROR",
-                    f"Push requires a git-backed .ep package or a .json file: {object_path}",
-                    suggestion="Save the object as a .ep package (or .json for prompts), then run 'ep push <path>'.",
+                    f"Push requires an existing file or a git-backed .ep package: {object_path}",
+                    suggestion="Pass a regular file to publish it as a FileStore, or pass an EDSL .ep package.",
+                    exit_code=EXIT_USAGE,
+                )
+
+            if source_path.is_dir() and not (source_path / "manifest.json").is_file():
+                error(
+                    "USAGE_ERROR",
+                    f"Directory is not an EDSL .ep package: {object_path}",
+                    suggestion="Pass a regular file to publish it as a FileStore, or pass a directory containing an EDSL package manifest.",
                     exit_code=EXIT_USAGE,
                 )
 
@@ -171,14 +296,25 @@ def register(app: click.Group) -> None:
                     exit_code=EXIT_VALIDATION,
                 )
 
+            from edsl.base.git_accessor import GitPushError
+
             had_coop_info = _object_has_coop_info(obj)
-            info = obj.git.coop_push(
-                description=description,
-                alias=alias,
-                visibility=visibility,
-                force=force,
-                message=f"Push {source_path.name} to Expected Parrot",
-            )
+            try:
+                info = obj.git.coop_push(
+                    description=description,
+                    alias=alias,
+                    visibility=visibility,
+                    force=force,
+                    message=f"Push {source_path.name} to Expected Parrot",
+                )
+            except GitPushError as exc:
+                error(
+                    "GIT_PUSH_ERROR",
+                    str(exc),
+                    suggestion="Coop has the object. Run 'ep push' again to retry the git push.",
+                    exit_code=EXIT_REMOTE,
+                    details=[jsonable(exc.result)],
+                )
 
             output(
                 {
@@ -187,6 +323,7 @@ def register(app: click.Group) -> None:
                     "path": str(obj.git.path) if getattr(obj.git, "path", None) else None,
                     "operation": "patch" if had_coop_info else "push",
                     "coop_info": info.get("coop_info"),
+                    "remote_url": obj.git.remotes().get(info["git"]["remote"]) if "git" in info else None,
                     "commit": info.get("commit"),
                     "branch": info.get("branch"),
                     "message": info.get("message"),
@@ -203,6 +340,51 @@ def register(app: click.Group) -> None:
                 suggestion="Check the object path, alias, visibility, and Expected Parrot API key.",
                 exit_code=EXIT_REMOTE,
             )
+
+
+    def _push_raw_file(source_path: Path, alias, description, visibility, force):
+        """Wrap a regular file in FileStore and publish it as a new object."""
+        import base64
+
+        from edsl.coop import Coop
+        from edsl.scenarios import FileStore
+
+        try:
+            source_bytes = source_path.read_bytes()
+            try:
+                source_bytes.decode("utf-8")
+                binary = False
+            except UnicodeDecodeError:
+                binary = True
+            file_store = FileStore(
+                str(source_path),
+                binary=binary,
+                base64_string=base64.b64encode(source_bytes).decode("ascii"),
+            )
+        except Exception:
+            error(
+                "FILE_READ_ERROR",
+                f"Could not read file for publishing: {source_path.name}",
+                suggestion="Check that the file is readable and is a supported FileStore input.",
+                exit_code=EXIT_VALIDATION,
+            )
+
+        push_kwargs = {"description": description, "alias": alias, "force": force}
+        if visibility is not None:
+            push_kwargs["visibility"] = visibility
+
+        # Coop's FileStore upload helper prints progress directly to stdout.
+        # Keep the CLI's stdout reserved for its JSON response.
+        with contextlib.redirect_stdout(sys.stderr):
+            info = Coop().push(file_store, **push_kwargs)
+        output(
+            {
+                "object_type": "FileStore",
+                "source": str(source_path),
+                "operation": "push",
+                "coop_info": jsonable(info),
+            }
+        )
 
 
     def _push_json_object(source_path: Path, alias, description, visibility, force):
@@ -235,12 +417,74 @@ def register(app: click.Group) -> None:
         )
 
 
+    @app.command("log")
+    @click.argument("object_path", type=click.Path(exists=True))
+    @click.option("-n", "--max-count", type=int, default=None, help="Show at most this many commits.")
+    @click.option("--oneline", is_flag=True, default=False, help="One '<short commit> <message>' line per commit.")
+    def log_object(object_path, max_count, oneline):
+        """Show the commit history in a git-backed .ep package, newest first.
+
+        Compare two survey saves with ep surveys diff. To recover a draft by its
+        question wording or choices, use ep surveys find-revisions.
+        Use ep inspect FILE --ref COMMIT --save COPY.ep to export one revision.
+        """
+        import shutil
+
+        from edsl.base import git_package as gitpkg
+        from edsl.surveys.survey_git import FORMAT_NAME as survey_format
+
+        source_path = Path(object_path)
+        try:
+            unpacked = not source_path.is_dir()
+            worktree_path = (
+                gitpkg.unpack_package_archive(source_path, package_suffix=".ep")
+                if unpacked
+                else source_path
+            )
+            try:
+                commits = gitpkg.GitPackage(
+                    worktree_path, package_suffix=".ep", object_type="object"
+                ).log()
+                is_survey_history = len(commits) > 1 and gitpkg.read_manifest_file(worktree_path).get("format") == survey_format
+            finally:
+                if unpacked:
+                    shutil.rmtree(worktree_path, ignore_errors=True)
+            commits = commits[:max_count] if max_count is not None else commits
+            if oneline:
+                commits = [f"{entry['commit'][:7]} {entry['message']}" for entry in commits]
+            data = {"path": str(source_path), "commits": commits}
+            if is_survey_history:
+                data["find_by_question"] = shlex.join(["ep", "surveys", "find-revisions", str(source_path), "--help"])
+                data["compare_latest"] = shlex.join(["ep", "surveys", "diff", str(source_path)])
+            if source_path.is_file():
+                data["revision_help"] = (
+                    f"Use ep inspect {shlex.quote(str(source_path))} --ref COMMIT --markdown to read "
+                    "a listed revision, or replace --markdown with --save COPY.ep to export it."
+                )
+            output(data)
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "LOG_ERROR",
+                str(e),
+                suggestion="Pass a git-backed .ep package.",
+                exit_code=EXIT_VALIDATION,
+            )
+
+
     @app.command("pull")
     @click.argument("object_path", type=click.Path(exists=True))
     def pull_object(object_path):
-        """Fetch the latest Expected Parrot object into a git-backed package."""
+        """Update a git-backed package from its git repo, then from Coop.
+
+        Fast-forwards from origin if the package has one, then fetches the
+        Coop object if Coop has a newer version than the package records.
+        """
         source_path = Path(object_path)
         try:
+            from edsl.base import git_package as gitpkg
+
             if not (source_path.is_dir() or source_path.suffix == ".ep"):
                 error(
                     "USAGE_ERROR",
@@ -249,38 +493,40 @@ def register(app: click.Group) -> None:
                     exit_code=EXIT_USAGE,
                 )
 
-            obj = load_git_object(source_path)
-            if not _object_has_coop_info(obj):
+            obj = load_git_object(source_path, sync_coop=False)
+            has_origin = gitpkg.REMOTE_NAME in obj.git.remotes()
+            if not has_origin and not _object_has_coop_info(obj):
                 error(
-                    "NO_COOP_INFO",
-                    f"No coop_info.json found for package: {object_path}",
-                    suggestion="Use 'ep clone <owner>/<alias>' or 'ep push <object>' first.",
+                    "NO_REMOTE",
+                    f"Package has no git remote and no coop_info.json: {object_path}",
+                    suggestion="Use 'ep clone <owner>/<alias>' or 'ep push <path.ep>' first.",
                     exit_code=EXIT_VALIDATION,
                 )
 
-            info = obj.git._coop_pull_if_remote_updated(
-                message=f"Pull {source_path.name} from Expected Parrot"
-            )
-            coop_info = obj.git._read_coop_info()
-            if info is None:
-                info = {
-                    "status": "unchanged",
-                    "path": str(obj.git.path),
-                    "commit": getattr(obj.git, "commit", None),
-                    "branch": getattr(obj.git, "current_branch", None),
-                    "message": "remote metadata is not newer",
-                }
-            status = info.get("status")
+            before = obj.git.commit
+            binding = obj.git._read_coop_info() if _object_has_coop_info(obj) else None
+            git_info = info = None
+            if type(obj).__name__ == "FileTree" and binding:
+                info = obj.git.coop_pull()
+                changed = obj.git.commit != before
+            else:
+                git_info = obj.git.pull(remote=gitpkg.REMOTE_NAME) if has_origin else None
+                if _object_has_coop_info(obj):
+                    info = obj.git._coop_pull_if_remote_updated(
+                        message=f"Pull {source_path.name} from Expected Parrot"
+                    )
+                    binding = obj.git._read_coop_info()
+                changed = info is not None or obj.git.commit != before
             output(
                 {
                     "object_type": type(obj).__name__,
                     "source": str(source_path),
                     "path": str(obj.git.path) if getattr(obj.git, "path", None) else str(source_path),
-                    "operation": "unchanged" if status == "unchanged" else "updated",
-                    "coop_info": coop_info,
-                    "commit": info.get("commit"),
-                    "branch": info.get("branch"),
-                    "message": info.get("message"),
+                    "operation": "updated" if changed else "unchanged",
+                    "coop_info": binding,
+                    "commit": obj.git.commit,
+                    "branch": obj.git.current_branch,
+                    "git": git_info,
                     "result": info,
                 }
             )
@@ -291,7 +537,7 @@ def register(app: click.Group) -> None:
             error(
                 "PULL_ERROR",
                 str(e),
-                suggestion="Check the package path, stored Coop info, and Expected Parrot API key.",
+                suggestion="Check the package path, its remotes, and your Expected Parrot API key.",
                 exit_code=EXIT_REMOTE,
             )
 
@@ -306,11 +552,14 @@ def register(app: click.Group) -> None:
     @app.command("metadata")
     @click.argument("target")
     def metadata(target):
-        """Get metadata for a remote object or local .ep package."""
+        """Get remote metadata by identifier or linked .ep package. Use ep inspect for local contents."""
         try:
             from edsl.coop import Coop
 
-            identifier = _remote_identifier(target)
+            identifier = _remote_identifier(
+                target,
+                missing_info_hint=f"Inspect the local package with {shlex.join(['ep', 'inspect', '--', target])}.",
+            )
             output(jsonable(Coop().get_metadata(identifier)))
         except SystemExit:
             raise
@@ -425,7 +674,10 @@ def register(app: click.Group) -> None:
     @click.argument("target")
     @click.option("--yes", is_flag=True, default=False, help="Confirm deletion.")
     def delete(target, yes):
-        """Delete a remote object."""
+        """Delete a remote object, and its git repo with it.
+
+        TARGET is a uuid, URL, owner/alias, or a pushed .ep package.
+        """
         if not yes:
             error(
                 "CONFIRMATION_REQUIRED",
@@ -454,6 +706,8 @@ def register(app: click.Group) -> None:
     # ---------------------------------------------------------------------------
 
     def _search_objects(query, obj_type, visibility, community, page, page_size):
+        from requests.exceptions import ConnectionError, Timeout
+
         try:
             from edsl.coop import Coop
             coop_client = Coop()
@@ -498,10 +752,20 @@ def register(app: click.Group) -> None:
                     data[attr] = getattr(result, attr)
             if hasattr(result, "page_size"):
                 data["page_size"] = getattr(result, "page_size")
-            output(data)
+            warnings = []
+            if not objects and page == 1 and not community and visibility in (None, "public"):
+                warnings.append(
+                    "Searched objects you own or that were shared with you. "
+                    "Add --community to search the public library."
+                )
+            output(data, warnings=warnings)
 
         except SystemExit:
             raise
+        except (ConnectionError, Timeout) as e:
+            error("SEARCH_ERROR", str(e),
+                  suggestion="Check network access to the Expected Parrot API, then retry the search.",
+                  exit_code=EXIT_REMOTE)
         except Exception as e:
             error("SEARCH_ERROR", str(e),
                    suggestion="Check your API key with 'ep auth status'.",
@@ -509,14 +773,18 @@ def register(app: click.Group) -> None:
 
 
     @app.command("search")
-    @click.option("--query", "-q", default=None, help="Search by description.")
-    @click.option("--type", "obj_type", default=None, help="Filter by object type.")
-    @click.option("--visibility", default=None, help="public, private, unlisted.")
-    @click.option("--community", is_flag=True, default=False, help="Search community objects.")
-    @click.option("--page", default=1, type=int, help="Page number.")
-    @click.option("--page_size", default=10, type=int, help="Results per page (max 100).")
-    def search(query, obj_type, visibility, community, page, page_size):
-        """Search for shared EDSL objects."""
+    @click.argument("terms", nargs=-1)
+    @object_search_options
+    def search(terms, query, obj_type, visibility, community, page, page_size):
+        """Search descriptions of objects you own or that were shared with you.
+
+        For the public library, use ep objects search "research topic" --community.
+        """
+        if terms:
+            if query is not None:
+                error("USAGE_ERROR", "Search text supplied twice.",
+                      suggestion="Use positional search terms or --query.", exit_code=EXIT_USAGE)
+            query = " ".join(terms)
         _search_objects(query, obj_type, visibility, community, page, page_size)
 
 

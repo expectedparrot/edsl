@@ -24,6 +24,7 @@ class QuestionType(EnumWithChecks):
     BUDGET = "budget"
     CHECKBOX = "checkbox"
     EXTRACT = "extract"
+    DRAWING = "drawing"
     FUNCTIONAL = "functional"
     LIST = "list"
     NUMERICAL = "numerical"
@@ -59,6 +60,7 @@ class InferenceServiceType(EnumWithChecks):
     REPLICATE = "replicate"
     OPENAI = "openai"
     OPENAI_V2 = "openai_v2"
+    XAI_RESPONSES = "xai_responses"
     GOOGLE = "google"
     TEST = "test"
     ANTHROPIC = "anthropic"
@@ -73,6 +75,7 @@ class InferenceServiceType(EnumWithChecks):
     XAI = "xai"
     OPEN_ROUTER = "open_router"
     META = "meta"
+    PERSIMMON = "persimmon"
 
 
 # unavoidable violation of the DRY principle but it is necessary
@@ -83,6 +86,7 @@ InferenceServiceLiteral = Literal[
     "replicate",
     "openai",
     "openai_v2",
+    "xai_responses",
     "google",
     "test",
     "anthropic",
@@ -97,12 +101,14 @@ InferenceServiceLiteral = Literal[
     "xai",
     "open_router",
     "meta",
+    "persimmon",
 ]
 
 available_models_urls = {
     "anthropic": "https://docs.anthropic.com/en/docs/about-claude/models",
     "openai": "https://platform.openai.com/docs/models/gp",
     "openai_v2": "https://platform.openai.com/docs/models/gp",
+    "xai_responses": "https://docs.x.ai/developers/tools/overview",
     "groq": "https://console.groq.com/docs/models",
     "google": "https://cloud.google.com/vertex-ai/generative-ai/docs/learn/models",
     "meta": "https://dev.meta.ai/docs/getting-started/overview/",
@@ -114,6 +120,7 @@ service_to_api_keyname = {
     InferenceServiceType.REPLICATE.value: "TBD",
     InferenceServiceType.OPENAI.value: "OPENAI_API_KEY",
     InferenceServiceType.OPENAI_V2.value: "OPENAI_API_KEY",
+    InferenceServiceType.XAI_RESPONSES.value: "XAI_API_KEY",
     InferenceServiceType.GOOGLE.value: "GOOGLE_API_KEY",
     InferenceServiceType.TEST.value: "TBD",
     InferenceServiceType.ANTHROPIC.value: "ANTHROPIC_API_KEY",
@@ -127,7 +134,9 @@ service_to_api_keyname = {
     InferenceServiceType.XAI.value: "XAI_API_KEY",
     InferenceServiceType.OPEN_ROUTER.value: "OPEN_ROUTER_API_KEY",
     InferenceServiceType.META.value: "META_API_KEY",
+    InferenceServiceType.PERSIMMON.value: "PERSIMMON_API_KEY",
     InferenceServiceType.OLLAMA.value: "OLLAMA_API_KEY",
+    InferenceServiceType.OPENAI_COMPATIBLE.value: "OPENAI_COMPATIBLE_API_KEY",
 }
 
 

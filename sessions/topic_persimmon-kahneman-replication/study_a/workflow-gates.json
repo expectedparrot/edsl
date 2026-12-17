@@ -1,0 +1,19 @@
+{
+  "gates": [
+    {
+      "name": "plan-approved",
+      "description": "User approved plan.md and its definition of done",
+      "verification": {"type": "user-approval"}
+    },
+    {
+      "name": "results-valid",
+      "description": "Saved results satisfy the planned survey invariants",
+      "verification": {"type": "command", "command": "make qa"}
+    },
+    {
+      "name": "report-validated",
+      "description": "The compiled HTML report passes report checks",
+      "verification": {"type": "command", "command": "make report-check"}
+    }
+  ]
+}

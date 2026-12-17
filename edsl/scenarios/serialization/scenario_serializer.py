@@ -64,6 +64,7 @@ class ScenarioSerializer:
             >>> serializer.to_dict(add_edsl_version=False)
             {'food': 'wood chips'}
         """
+        from edsl.file_trees import FileTree
         from edsl.scenarios import FileStore
         from edsl.scenarios.contrib.dimension import Dimension
         from edsl.prompts import Prompt
@@ -73,6 +74,9 @@ class ScenarioSerializer:
             # Check for NaN values and replace with None for JSON serialization
             if isinstance(value, float) and math.isnan(value):
                 d[key] = None
+            elif isinstance(value, FileTree):
+                # A nested value needs its type tag even in a versionless Jobs row.
+                d[key] = {**value.to_dict(add_edsl_version), "edsl_class_name": "FileTree"}
             elif isinstance(value, Dimension):
                 d[key] = value.to_dict()
             elif isinstance(value, FileStore) or isinstance(value, Prompt):
@@ -138,7 +142,7 @@ class ScenarioSerializer:
     @classmethod
     def from_dict(cls, d: dict) -> "Scenario":
         """
-        Creates a Scenario from a dictionary, with special handling for FileStore and Dimension objects.
+        Creates a Scenario from a dictionary, with special handling for FileTree, FileStore and Dimension objects.
 
         This method creates a Scenario using the provided dictionary. It has special handling
         for dictionary values that represent serialized FileStore or Dimension objects, which it will
@@ -156,6 +160,7 @@ class ScenarioSerializer:
             Scenario({'food': 'wood chips'})
 
         Notes:
+            - Values explicitly tagged as FileTree restore the selected snapshot
             - Any dictionary values that match the FileStore format will be converted to FileStore objects
             - Any dictionary values that match the Dimension format will be converted to Dimension objects
             - The method detects FileStore objects by looking for "base64_string" and "path" keys
@@ -163,6 +168,7 @@ class ScenarioSerializer:
             - EDSL version information is automatically removed
             - This method is commonly used when deserializing scenarios from JSON or other formats
         """
+        from edsl.file_trees import FileTree
         from edsl.scenarios import FileStore
         from edsl.scenarios.contrib.dimension import Dimension
 
@@ -172,8 +178,9 @@ class ScenarioSerializer:
         data_copy.pop("edsl_class_name", None)
 
         for key, value in data_copy.items():
-            # Check if it's a Dimension object
-            if (
+            if isinstance(value, dict) and value.get("edsl_class_name") == "FileTree":
+                data_copy[key] = FileTree.from_dict(value)
+            elif (
                 isinstance(value, dict)
                 and "name" in value
                 and "description" in value

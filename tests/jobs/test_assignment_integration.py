@@ -112,7 +112,7 @@ def test_length_change_fails_before_mutating_job(assignment_job, axis):
 
 
 def test_filter_is_recomputed_after_component_replacement(assignment_job):
-    job = assignment_job.include_when("{{ agent.person == scenario.topic }}")
+    job = assignment_job.include_when("{{ persona.person == scenario.topic }}")
     assert len(job) == 2
     job.scenarios = [Scenario({"topic": 0})]
     assert list(job.assignment_plan.iter_indices()) == [(0, 0, 0)]

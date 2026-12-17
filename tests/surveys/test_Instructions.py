@@ -69,3 +69,28 @@ def test_serialization():
 
 if __name__ == "__main__":
     pytest.main()
+
+
+def test_dropping_a_restored_instruction_changes_only_that_instruction():
+    q = [
+        QuestionFreeText(question_name=f"q{i}", question_text="Why?") for i in range(4)
+    ]
+    s = Survey(
+        [
+            Instruction(name="general", text="Continue."),
+            Instruction(name="hint", text="Use the guide."),
+            q[0],
+            ChangeInstruction(drop=["hint"]),
+            q[1],
+            ChangeInstruction(keep=["hint"]),
+            q[2],
+            ChangeInstruction(drop=["hint"]),
+            q[3],
+        ]
+    )
+    assert [[i.name for i in s._relevant_instructions(x)] for x in q] == [
+        ["general", "hint"],
+        ["general"],
+        ["general", "hint"],
+        ["general"],
+    ]

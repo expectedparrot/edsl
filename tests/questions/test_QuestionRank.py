@@ -282,19 +282,68 @@ def test_QuestionRank_integer_options():
         num_selections=3,
         use_code=True,
     )
-    
+
     # Test basic validation - should work with indices
     response_with_indices = {"answer": [0, 1, 2], "comment": "test"}
     q._validate_answer(response_with_indices)
-    
+
     # Test that translation works
     translated = q._translate_answer_code_to_answer([0, 2, 1])
     assert translated == ['1', '3', '2']
-    
+
     # Test that simulation works correctly for integer options
     simulated = q._simulate_answer(human_readable=True)
     assert isinstance(simulated["answer"], list)
     assert all(isinstance(x, int) and 0 <= x < len(q.question_options) for x in simulated["answer"])
-    
+
     # Test validation of simulated answer
     q._validate_answer(simulated)
+
+
+def test_rank_choice_fields_required_text_numeric_bounds_and_simulation():
+    from edsl.questions.exceptions import (
+        QuestionAnswerValidationError,
+        QuestionCreationValidationError,
+    )
+
+    q = QuestionRank(
+        "trip",
+        "Rank both.",
+        ["X", "Y"],
+        use_code=False,
+        choice_fields={
+            "X": {"type": "integer", "required": True, "minimum": -4, "maximum": -0.5},
+            "Y": {"type": "text", "required": True},
+        },
+    )
+    restored = QuestionRank.from_dict(q.to_dict())
+    answer = {"ranking": ["Y", "X"], "choice_values": {"X": -1, "Y": "reason"}}
+    assert restored._validate_answer({"answer": answer})["answer"] == answer
+    for values in (
+        {"X": -1},
+        {"X": 0, "Y": "reason"},
+        {"X": -1.5, "Y": "reason"},
+        {"X": -1, "Y": "  "},
+    ):
+        with pytest.raises(QuestionAnswerValidationError):
+            q._validate_answer({"answer": {**answer, "choice_values": values}})
+    q._validate_answer(q._simulate_answer(human_readable=False))
+    with pytest.raises(QuestionCreationValidationError):
+        QuestionRank(
+            "bad", "Rank both.", ["X", "Y"], choice_fields={"Z": {"type": "number"}}
+        )
+
+
+def test_render_rank_choice_fields_with_option_labels():
+    option = "{{ scenario.trip }}"
+    fields = {option: {"type": "text", "required": True}}
+    q = QuestionRank(
+        "destinations", "Rank your trips.", [option, "Rome"],
+        use_code=False, choice_fields=fields,
+    )
+    rendered = q.render({"scenario": {"trip": "Paris"}})
+    assert rendered.question_options == ["Paris", "Rome"]
+    assert rendered.choice_fields == {"Paris": fields[option]}
+    answer = {"ranking": ["Rome", "Paris"], "choice_values": {"Paris": "Museums"}}
+    assert rendered._validate_answer({"answer": answer})["answer"] == answer
+    assert q.choice_fields == fields
