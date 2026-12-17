@@ -1354,6 +1354,16 @@ to `["mobile", "iphone"]`, set to `[]` for desktop, and omitted for unknown.
 With no observation both positive and negative device tests fail. A skipped
 page must leave browser measurements blank.
 
+For `missing_slider_threshold` in `data.inactive_branch_sources`, the
+source has no definition or placement for the numeric row. An ordered
+comparison requires two numbers. It fails even at a threshold of zero.
+The importer checks that the field starts at zero, that only this branch
+can set it to one and that every message using the missing amount requires
+one. Those visits retain their guards and show a blank amount if inspected.
+Check `threshold`, `flag`, `write_flow_id` and `prompt_visits` against the
+saved results. A similarly named slider can change who qualifies.
+Use `--slider-sources` only for an intentional, confirmed change.
+
 If a branch and a prompt reference a missing numeric slider, inspect
 `data.slider_sources`. Supply `--slider-sources approved.json` only with
 confirmed records. Keep the missing ID as the key and fill in

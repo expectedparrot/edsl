@@ -1564,6 +1564,16 @@ bounded input in the range −100 to 100. Review any
 `data.arm_calculation_reviews` in the source editor. The importer leaves
 unmatched parentheses unresolved.
 
+For `missing_slider_threshold` in `data.inactive_branch_sources`, the
+source has no definition or placement for the numeric row. An ordered
+comparison requires two numbers. It fails even at a threshold of zero.
+The importer checks that the field starts at zero, that only this branch
+can set it to one and that every message using the missing amount requires
+one. Those visits retain their guards and show a blank amount if inspected.
+Check `threshold`, `flag`, `write_flow_id` and `prompt_visits` against the
+saved results. A similarly named slider can change who qualifies.
+Use `--slider-sources` only for an intentional, confirmed change.
+
 When an imported score lists `default_recodes` in `data.field_calculations`,
 check those inferred option codes against the study codebook before using the
 score for routing.

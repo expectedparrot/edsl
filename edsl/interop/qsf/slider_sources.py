@@ -134,3 +134,82 @@ def bind_slider_sources(data, supplied):
             raise ValueError("Some slider references remain unbound")
         manifest[qid]["replacement_qid"] = target
     return working, manifest
+
+
+def inactive_slider_test(compiler, node):
+    """Prove a missing numeric comparison cannot enable any of its prompt visits."""
+    from .logic import boolean_expression
+    from .scoring import arithmetic_field
+    from .treatment import field_values_for_logic, initial_literals
+
+    if (not compiler.unbound_sliders or not compiler.closed_inventory or compiler.duplicate_qids
+            or len(node.children) != 1 or node.children[0].type != "embedded_data"
+            or not node.branch_logic or not node.id or not node.children[0].id
+            or node.raw.keys() - {"Type", "FlowID", "Description", "BranchLogic", "Flow"}
+            or len(node.children[0].raw.get("EmbeddedData") or []) != 1):
+        return None
+    test = boolean_expression(node.branch_logic, lambda term: term, lambda *_: None)
+    if not test or test.get("Type") != "Expression" or test.get("LogicType") != "Question":
+        return None
+    qid = test.get("QuestionID")
+    binding = compiler.unbound_sliders.get(qid) if isinstance(qid, str) else None
+    if (not binding or binding["branch_ids"] != [node.id]
+            or qid in compiler.raw or qid in compiler.questions or compiler.question_placements[qid]
+            or test.get("Operator") not in ("GreaterThan", "LessThan", "GreaterThanOrEqual", "LessThanOrEqual")):
+        return None
+    row = binding["row_id"]
+    path = f"q://{qid}/ChoiceNumericEntryValue/{row}"
+    rhs = test.get("RightOperand")
+    ref = arithmetic_field(rhs.strip()) if isinstance(rhs, str) else None
+    if (not re.fullmatch(r"[1-9][0-9]*", row)
+            or not compiler.valid_entry_locator(test, qid, path)
+            or not ref or not compiler.numeric_field_source(ref[1])):
+        return None
+    # Like ordered_operands, a missing answer has no numeric order, even
+    # against zero. Require an initialized flag and exactly one possible update.
+    writes = initial_literals(node.children[0])
+    if not writes or len(writes) != 1:
+        return None
+    flag, value = next(iter(writes.items()))
+    if (value != "1" or flag not in compiler.conditional_fields
+            or compiler.writers[flag] != 2 or compiler.writer_spellings[flag.casefold()] != 2
+            or compiler.guaranteed_field_domains.get(flag) != {"0"}
+            or compiler.fields.get(flag, (None, None))[1] != {"0"}):
+        return None
+    prompts = {entry["qid"] for entry in binding["prompts"] if not entry["language"]}
+    blocks = set()
+    for dest in prompts:
+        raw = compiler.raw.get(dest, {})
+        if (raw.get("QuestionType") != "DB" or raw.get("Selector") != "TB"
+                or raw.get("Choices") or raw.get("QuestionJS") or raw.get("DisplayLogic")
+                or re.search(r"<[^>]*\$\{|\$e\{", raw.get("QuestionText", ""))):
+            return None
+        owners = [block.id for block in compiler.source.blocks
+                  if any(e.question_id == dest for e in block.elements)]
+        if len(owners) != 1 or not compiler.question_placements[dest]:
+            return None
+        blocks.update(owners)
+
+    def visits(step):
+        if step.block_id in blocks:
+            yield step.id
+        for child in step.children:
+            yield from visits(child)
+
+    after_comparison, reached = False, []
+    for step in compiler.source.flow.children:
+        if step is node:
+            after_comparison = True
+        placements = list(visits(step))
+        if not placements:
+            continue
+        if (not after_comparison or step.type != "branch" or not step.branch_logic
+                or field_values_for_logic(step.branch_logic, flag, {"0", "1"}, other_tests_match=True) != {"1"}):
+            return None
+        reached.extend(placements)
+    if not reached or not all(reached) or len(set(reached)) != len(reached):
+        return None
+    return dict(flow_id=node.id, qid=qid, row_id=row, operator=test["Operator"],
+                definition_present=False, reason="missing_slider_threshold", threshold=ref[1],
+                flag=flag, write_flow_id=node.children[0].id, prompt_ids=sorted(prompts),
+                prompt_visits=reached)

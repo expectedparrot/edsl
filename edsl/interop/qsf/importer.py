@@ -165,6 +165,7 @@ from .randomization import (
     uses_source_order,
 )
 from .arm_calculations import calculated_arms, emit_batch
+from .slider_sources import inactive_slider_test
 from .field_math import calculation, default_recodes, isolated_scores
 from .image_calculations import ImageCalculations
 from .conditional_math import (
@@ -1270,6 +1271,9 @@ def import_qsf(
     rejected = set()
     while True:
         compiler = _Compiler(parsed, raw_questions, **settings)
+        compiler.unbound_sliders = {
+            key: entry for key, entry in bindings.items() if entry["replacement_qid"] is None
+        }
         compiler.repeated_followups = repeated_followups(compiler, conditions)
         if not compiler.scripted:
             compiler.country_exits = exits.copy()
@@ -1572,6 +1576,8 @@ class _Compiler:
         self.quota_exit_priority = {key: i for i, key in enumerate(quota_exit_priority or (), 1)}
         self.pick_one_sources = {}
         self.inactive_branch_sources = []
+        self.unbound_sliders = {}
+        self.inactive_slider_pipes = {}
         self.inactive_choices = []
         self.inactive_regions = []
         self.closed_inventory = not self.scripted and _closed_question_inventory(parsed)
@@ -5588,6 +5594,20 @@ class _Compiler:
                 f"Confirm the final test on {plan['source_qid']} or supply empty_branch_conditions.",
             )
             expr = "True"
+        elif (not guard and not uncertain and not position_test
+              and (inactive := inactive_slider_test(self, node))):
+            self.inactive_branch_sources.append(inactive)
+            qid = inactive["qid"]
+            for entry in self.unbound_sliders[qid]["prompts"]:
+                if not entry["language"]:
+                    for visit in inactive["prompt_visits"]:
+                        self.inactive_slider_pipes[visit, entry["qid"]] = entry["token"]
+            expr = "False"
+            self.report(
+                node.id, "InactiveSelection",
+                f"{qid} has no numeric answer. {inactive['flag']} remains zero and its dependent "
+                "messages cannot be reached. Review slider_sources before changing eligibility.",
+            )
         elif position_test:
             expr = position_test
         elif self.quotas and not uncertain and _uses_quota(node.branch_logic):
@@ -13774,6 +13794,9 @@ class _Compiler:
         original_choices = q.choices
         if self.entry_routes and not archived and "/ChoiceTextEntryValue}" in q.raw_text:
             text_answers = {**self.routed_text_pipes(q.raw_text), **(text_answers or {})}
+        if not archived and (token := self.inactive_slider_pipes.get((flow_id, q.id))):
+            q = replace(q, raw_text=q.raw_text.replace(token, ""))
+            content = content.replace(token, "")
         if self.slider_visits and not archived and "ChoiceNumericEntryValue/" in q.raw_text:
             text_answers = {**(text_answers or {}), **self.routed_slider_pipes(q.raw_text)}
         if (text_answers or self.choice_path) and ("${q://" in content or "$e{" in content):

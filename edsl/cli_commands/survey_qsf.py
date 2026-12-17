@@ -200,6 +200,9 @@ def import_qsf_command(
     data.scale_totals records with independent set to true if confirmed.
     For data.slider_sources, confirm the missing ID against the branch and
     every referenced prompt before filling in replacement_qid.
+    In data.inactive_branch_sources, missing_slider_threshold identifies
+    an absent amount whose comparison cannot enable its own feedback.
+    Check the flag against exported outcomes, including a zero threshold.
     Review unreachable exits in data.country_code_replacements.
     Supply replacement_code only if the author confirms which country
     should trigger the exit. Keep the original IDs and literal.

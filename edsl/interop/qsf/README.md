@@ -2706,6 +2706,16 @@ both read a numeric row from an absent question. Check the listed
 flow IDs, prompts, languages and row against the original design. An
 export tag or similar label alone cannot confirm the intended question.
 
+For `missing_slider_threshold` in `data.inactive_branch_sources`, the
+source has no definition or placement for the numeric row. An ordered
+comparison requires two numbers. It fails even at a threshold of zero.
+The importer checks that the field starts at zero, that only this branch
+can set it to one and that every message using the missing amount requires
+one. Those visits retain their guards and show a blank amount if inspected.
+Check `threshold`, `flag`, `write_flow_id` and `prompt_visits` against the
+saved results. A similarly named slider can change who qualifies.
+Use `--slider-sources` only for an intentional, confirmed change.
+
 Copy only the records you can confirm to a JSON object keyed by missing
 QID. Keep the source digest and every locator. Set `replacement_qid`
 to the confirmed single-row horizontal slider with the same row ID.
