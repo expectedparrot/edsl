@@ -6043,6 +6043,26 @@ and Humanize settings. Run
 `ep skills show edsl-surveys --reference references/sampled-options.md`
 for a construction example.
 
+### Repeat a public response code
+
+An active prompt containing `${e://Field/ResponseID}` can use one saved
+`QuestionRandom` answer. Check `data.response_ids` after running
+`ep surveys import-qsf`. Each record names the result column in `question`
+and the source placements in `source_ids`. A field declaration, a web
+service that might write that name or an authored script prevents this
+automatic binding.
+
+The importer creates a new code for each response. The code has an
+`R_` prefix and 16 random letters and digits. A refresh or a later
+message in the same response reads the stored value. It is independent
+of historical Qualtrics IDs and Coopr session credentials. It can be
+visible before submission. Verify completion against submitted results.
+
+Review every entry in `external_source_ids`. A code in a displayed URL
+can link responses across services. The importer leaves unsupported
+frames as text and does not send the code to another site. Verify the
+destination, consent and the external workflow before launch.
+
 ### Display a participant completion code
 
 Check `data.completion_code_providers` after running `ep surveys import-qsf`.

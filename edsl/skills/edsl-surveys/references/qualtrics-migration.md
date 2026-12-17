@@ -443,6 +443,15 @@ or `"random_direction"`. Otherwise omit it. Reopen the same attempt and
 check the positions and answer keys. Try new attempts to check the draw.
 Keep the original template and any unknown historical layout unchanged.
 
+For a public code that follows a respondent across pages, create
+`QuestionRandom(question_name="receipt", result_type="response_id")`
+before the first page. Pipe `{{ receipt.answer }}` into each message.
+After `ep surveys import-qsf`, use `data.response_ids[].question` to find
+the corresponding answer column. Reload a page, then start a separate
+response. Check that only the new response gets a different code.
+Review `external_source_ids` with the study owner before sharing a code
+with a third party. Keep authentication and payment verification separate.
+
 For a TurkPrime completion code, compare `data.completion_code_providers`
 with the active question text. Preserve the instructions and the provider
 on the same message. Skip it on refusal. Never copy a code from an editor

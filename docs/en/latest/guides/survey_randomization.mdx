@@ -902,6 +902,26 @@ offers.add_rule("standard", "True", "end")
 
 `QuestionRandom` generates a number from zero up to (but excluding) one without calling a model. Inspect `answer.offer_draw` to reconstruct the assignment. Branch expressions also accept `random()`, but each evaluation draws again. Use a named draw for routing that needs to be auditable. A 25% probability allows uneven realized counts. For a fixed count or an assignment that must stay the same across models, use a schedule.
 
+### Show the same public code on two pages
+
+Put one draw before both messages. The respondent can copy the code
+and the researcher can find it in `answer.receipt`.
+
+```python
+from edsl import QuestionRandom, Survey, SurveyMessage
+
+survey = Survey([
+    QuestionRandom(question_name="receipt", result_type="response_id"),
+    SurveyMessage(question_name="save_code", question_text="Save {{ receipt.answer }}"),
+    SurveyMessage(question_name="check_code", question_text="Your code is {{ receipt.answer }}"),
+])
+```
+
+Coopr saves the draw on the first visit and reuses it on refresh.
+Each new response draws a fresh code independently of Python's random
+seed. Anyone who sees the message can copy the code. Use submitted
+results to confirm completion and keep session credentials private.
+
 ## Preserve a default when a group is skipped
 
 Give each respondent an initial code such as `00`. When eligible, reserve

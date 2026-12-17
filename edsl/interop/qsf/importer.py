@@ -1976,6 +1976,7 @@ class _Compiler:
         self.order_occurrences = {}
         self.question_plans = []
         self.fields = {}
+        self.response_id_name = None
         self.recipient_fields = set()
         self.piped_text_fields = set()
         self.numeric_pipe_names = set()
@@ -2155,6 +2156,41 @@ class _Compiler:
                 [Scenario({**row, **files}) for row in self.scenario_list]
             )
 
+    def bind_response_id(self, root):
+        """Provide one public draw for live prompts using the built-in field."""
+        token = "${e://Field/ResponseID}"
+        if self.scripted or "responseid" in self.writer_spellings:
+            return
+        live = [
+            qid for qid, count in self.question_placements.items()
+            if count and qid not in self.duplicate_qids
+            and isinstance(text := self.raw.get(qid, {}).get("QuestionText"), str)
+            and token in text and token in display(text)
+        ]
+        if not live or not known_field_writers(root, protected={"responseid"}):
+            return
+        name = make_name("qsf_response_id", root.id, self.names)
+        self.response_id_name = name
+        position = len(self.items)
+        self.items.append(QuestionRandom(question_name=name, result_type="response_id"))
+        self.field_windows.append((position, position))
+        external = []
+        for qid in live:
+            text = self.raw[qid]["QuestionText"]
+            if any(m[1] is None and token in m[0] for m in PROMPT_FIELD.finditer(text)) or re.search(
+                r"https?://[^\s<>]*" + re.escape(token), text, re.I
+            ):
+                external.append(qid)
+                self.report(
+                    qid, "ResponseIdLink",
+                    "Review where this public code goes. External links and frames require separate setup.",
+                    category="question_content",
+                )
+        self.assignments.append(dict(
+            kind="response_id", question=name, field="ResponseID",
+            source_ids=live, external_source_ids=external,
+        ))
+
     def build(self, survey_class):
         root = self.execution_flow
         if root.type != "root":
@@ -2226,6 +2262,7 @@ class _Compiler:
                 self.quotas.begin(self)
             from .entry_selections import bind_selections
 
+            self.bind_response_id(root)
             self.entry_selection_tests, self.entry_selection_fields = bind_selections(self, root)
             self.visit_root(root)
             if self.quotas and self.quotas.final is None:
@@ -14364,7 +14401,11 @@ class _Compiler:
                 treatment_css.extend(sheet.css)
                 content = " ".join([sheet.text] + [str(c.text) for c in q.choices + q.scale])
         caption_numbers = {}
-        if self.fields and "${e://Field/" in q.raw_text and not (
+        response_id = self.response_id_name if (
+            not archived and q.id not in self.duplicate_qids
+            and "${e://Field/ResponseID}" in q.raw_text
+        ) else None
+        if (self.fields or response_id) and "${e://Field/" in q.raw_text and not (
             self.budget_math and self.budget_math.enabled and "$e{" in q.raw_text
         ):
 
@@ -14372,6 +14413,8 @@ class _Compiler:
                 key = match[1] and prompt_field_key(match[1])
                 if not key:
                     return match[0]
+                if response_id and key == "ResponseID":
+                    return "{{ " + response_id + ".answer }}"
                 field = self.field_key(key)
                 if field in self.stimulus_fields:
                     prompt = self.stimulus_fields[field]
@@ -15280,6 +15323,13 @@ class _Compiler:
                 )
                 if shuffles_all_choices(raw):
                     self.shuffled_questions.append(name)
+            # display() keeps an unsupported iframe's source as bracketed
+            # plain text. Bind that text only, never an HTML attribute.
+            if (response_id and isinstance(item, SurveyMessage) and name not in self.message_prompts
+                    and "<iframe" in q.raw_text.lower() and "${e://Field/ResponseID}" in item.question_text):
+                item.question_text = item.question_text.replace(
+                    "${e://Field/ResponseID}", "{{ " + response_id + ".answer }}"
+                )
             if item.question_name != name:
                 item.question_name = make_name(item.question_name, q.id, self.names)
         if pictures:

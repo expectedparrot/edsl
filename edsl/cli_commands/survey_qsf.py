@@ -767,6 +767,7 @@ def import_qsf_command(
         diagnostic_count += len(report.archived_questions.diagnostics)
     review_required = bool(diagnostic_count)
     summary = {
+        "response_ids": [a for a in report.assignments if a.get("kind") == "response_id"],
         "unselected_matrix_rows": [
             {"qid": row["qid"], "flow_id": row["flow_id"], **row["unselected_matrix_rows"]}
             for row in report.questions if row.get("unselected_matrix_rows")
