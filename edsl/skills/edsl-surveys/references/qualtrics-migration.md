@@ -2589,6 +2589,16 @@ For a submitted follow-up, check whether both timers precede the
 implicit page break. Keep both source keys on that page, then exercise
 both answer paths and check that neither timer follows the grid.
 
+When the brief calls for nine equally likely prompts and an equal
+chance of seeing none, put a single `QuestionRandom` before the page.
+Use ten equal intervals and skip each prompt outside its own interval.
+Leave one interval with all nine skipped. Reuse the stored draw when
+the page reopens. Check the midpoint of every interval. The importer
+uses this design for a pick-one block containing nine prompts and
+one passive timer. Inspect `data.inactive_timer_draws` for the timer
+ID, the empty alternative and the retained metric names. There is no
+page measurement on that path.
+
 ## Pick, Group, & Rank with library pictures
 
 Supply the original files with repeated `--graphic IM_id@version path`

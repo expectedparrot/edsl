@@ -17,6 +17,7 @@ class QuestionDraw:
     sample_page: int | None = None
     by_placement: bool = False
     timer_slot: str | None = None
+    inactive_timer: dict | None = None
     sample_runs: list[tuple[int, int]] | None = None
     dependent_pages: dict | None = None
 
@@ -1123,6 +1124,27 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False, reserved
     }
     if not isinstance(advanced, dict) or set(advanced) - fields:
         raise ValueError("unrecognized advanced randomization layout")
+    if (mode == "RandomWithOnlyX" and evenly in (False, "false")
+            and advanced["TotalRandSubset"] == 1 and len(advanced["RandomSubSet"]) > 1
+            and str(advanced.get("QuestionsPerPage")) in ("0", "1") and raw_questions):
+        # Basic mode samples all current entries, including a passive clock.
+        # If the clock wins, no visible page exists. Keeping its interval
+        # in the draw also preserves the probability of every other item.
+        candidates = advanced["RandomSubSet"]
+        clocks = [k for k in candidates if raw_questions.get(k, {}).get("QuestionType") == "Timing"]
+        if len(clocks) == 1 and all(
+            e.kind == "question" and not e.raw.get("SkipLogic")
+            and raw_questions.get(e.question_id, {}).get("QuestionType") not in (None, "Meta")
+            and not any(raw_questions[e.question_id].get(field) for field in
+                        ("DisplayLogic", "InPageDisplayLogic", "SkipLogic", "QuestionJS"))
+            for e in block.elements
+        ):
+            from .timing import controls
+
+            source = next(e for e in block.elements if e.question_id == clocks[0])
+            timer = controls(raw_questions[clocks[0]], source)
+            if not any(timer.get(k) for k in ("show_timer", "min_seconds", "auto_advance_seconds")):
+                return block, QuestionDraw(candidates, 1, single_page=True, inactive_timer=timer)
     if mode == "RandomWithXPerPage" and evenly in (False, "false"):
         pool = advanced["RandomizeAll"]
         if len(set(pool)) != len(pool):

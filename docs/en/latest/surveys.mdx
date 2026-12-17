@@ -2445,6 +2445,14 @@ of each passive timer around the original prompt. When both clocks
 precede the same implicit submit, they record the same visit under
 different source IDs. Check the skipped path as well.
 
+If a basic randomizer instead picks one entry from a list containing
+a passive timer, the timer itself can win. That outcome shows no
+question and produces no timing measurement. Each of nine prompts
+in a ten-entry list then has a 10% chance of appearing. Inspect
+`data.inactive_timer_draws` to see the empty alternative and the
+source fields. A timer meant to run on every draw needs to be fixed
+outside the pool on the same page.
+
 ## Validate image regions and route on clicks
 
 `QuestionImageClick` stores an ordered list of coordinates. Supply a raster

@@ -1952,9 +1952,15 @@ class _Compiler:
                 if "inactive_template" in record
                 else record.get("reason", "Requires Humanize browser metadata capture"),
             )
+        # Exclude only successfully compiled one-of-N draws with a single
+        # passive timer. That source is a draw outcome, never a page visit.
+        untimed = {
+            (a["flow_id"], a["source_id"]) for a in self.assignments
+            if a.get("kind") == "uniform_page_sample" and a.get("inactive_timer")
+        }
         timers = bind_timers(
             survey,
-            self.occurrences,
+            [v for v in self.occurrences if (v[1], v[0].id) not in untimed],
             self.raw,
             self.source.options.raw,
             {
@@ -12397,6 +12403,7 @@ class _Compiler:
                 self.assignments.append(dict(
                     kind="uniform_page_sample", flow_id=node.id, source_id=block.id,
                     draw=name, alternatives=alternatives,
+                    **({"inactive_timer": draw.inactive_timer} if draw.inactive_timer else {}),
                     **({"page_questions": [item.question_name for item in self.items[gate_position + 1:]]}
                        if expanded_slot and not positioned_sample else {}),
                 ))

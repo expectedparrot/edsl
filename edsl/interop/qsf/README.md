@@ -120,6 +120,16 @@ the shared page group in `page_timers`. If the entire group is skipped,
 neither timer should record a visit. This rule does not assign a timer
 to an arbitrary member of a random subset.
 
+For a basic `RandomWithOnlyX` block drawing one question, a passive
+timer participates in the draw just like the visible questions. On
+the timer outcome there is no page to time. Removing that outcome
+would increase each visible item's probability. Look in
+`data.inactive_timer_draws` for the original metric keys and the empty
+alternative. Test all intervals of the stored `QuestionRandom` answer
+after reopening the survey. This import requires an unbalanced draw
+with no display conditions, one passive clock and no other hidden
+metadata. A fixed clock outside the pool has different semantics.
+
 ## Counterbalanced quizzes with scores
 
 A balanced pick-one draw can offer several orders of the same fixed

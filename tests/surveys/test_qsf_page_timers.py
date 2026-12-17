@@ -3085,3 +3085,55 @@ def test_passive_clocks_around_controller_end_before_implicit_break(active):
     assert {t["page"]["group"] for t in clocks} == {first["group_name"]}
     for answer, expected in (("Oui", "feedback"), ("Non", "closing")):
         assert saved.next_group(first["group_name"], {"consent": answer})["question_names"] == [expected]
+
+
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_pick_one_passive_timer_consumes_one_interval_without_a_visit(position):
+    data, block, timer = source()
+    timer["Configuration"] = {"MinSeconds": "0", "MaxSeconds": "0"}
+    choice, _, followup, clock = block["BlockElements"]
+    block["BlockElements"] = [choice, followup]
+    block["BlockElements"].insert(position, clock)
+    block["Options"] = {
+        "RandomizeQuestions": "RandomWithOnlyX",
+        "Randomization": {"Advanced": {"TotalRandSubset": "1", "QuestionsPerPage": 0,
+                                        "FixedOrder": ["QID2", "QID3"]}},
+    }
+    report = import_qsf(data)
+    assert not report.page_timers
+    draw, = [r for r in report.assignments if r["kind"] == "uniform_page_sample"]
+    assert draw["inactive_timer"]["source"]["qid"] == "QID3"
+    assert draw["alternatives"] == {"QID1": ["consent"], "QID2": ["feedback"], "QID3": []}
+    saved = Survey.from_dict(report.survey.to_dict())
+    for index, element in enumerate(block["BlockElements"]):
+        answers = {draw["draw"] + ".answer": (index + .5) / 3}
+        first = saved.next_group(answers=answers)
+        assert first["question_names"] == [draw["draw"]]
+        page = saved.next_group(first["group_name"], answers=answers)
+        expected = draw["alternatives"][element["QuestionID"]]
+        if expected:
+            assert page["question_names"] == expected
+        else:
+            assert page["is_end"]
+
+
+@pytest.mark.parametrize("problem", ["two", "visible", "limit", "conditional", "balanced"])
+def test_do_not_silence_an_active_or_shared_timer_in_a_draw(problem):
+    data, block, timer = source()
+    del block["BlockElements"][1]
+    timer["Configuration"] = {}
+    settings = {"Advanced": {"TotalRandSubset": 1, "QuestionsPerPage": 0}}
+    block["Options"] = {"RandomizeQuestions": "RandomWithOnlyX", "Randomization": settings}
+    if problem == "two":
+        settings["Advanced"]["TotalRandSubset"] = 2
+    elif problem == "visible":
+        timer["Configuration"]["ShowTimer"] = True
+    elif problem == "limit":
+        timer["Configuration"]["MaxSeconds"] = 5
+    elif problem == "balanced":
+        settings["EvenPresentation"] = True
+    else:
+        timer["DisplayLogic"] = conditional_source()[2]["DisplayLogic"]
+    report = import_qsf(data)
+    assert not any(a.get("inactive_timer") for a in report.assignments)
+    assert any("reason" in row for row in report.page_timers)

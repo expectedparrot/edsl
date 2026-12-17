@@ -320,6 +320,8 @@ def import_qsf_command(
     With --include-archived-questions, data.matrix_slider_restoration lists
     deleted sliders that need an explicit replacement matrix answer ID.
     Run data.scale_restoration_guide before rebinding them.
+    For one-of-N draws with a passive timer, check data.inactive_timer_draws.
+    The timer consumes its slot without a page or measurement.
     For uniform matrix samples, check data.matrix_row_pools and the saved draw IDs.
     For balanced slider and matrix samples, check data.allocations[].rows
     against source row IDs. Run data.row_sample_guide to check the draw.
@@ -1110,6 +1112,10 @@ def import_qsf_command(
     }
     if agents:
         summary["user_agent_fields"] = agents
+    inactive = [a for a in report.assignments
+                if a.get("kind") == "uniform_page_sample" and a.get("inactive_timer")]
+    if inactive:
+        summary["inactive_timer_draws"] = inactive
     samples = {}
     for plan in report.assignments:
         if plan.get("kind") == "balanced_page_sample":
