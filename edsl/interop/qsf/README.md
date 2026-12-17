@@ -3404,6 +3404,16 @@ as well as the empty case. With a three-option source, try selecting
 the last and first in that order, then deselect one. The original
 choice IDs should still identify the same rows.
 
+For a one-column checkbox matrix, `SelectedChoices` can supply the
+statements in a later single-answer Likert grid. For example, ask which
+skills a course helped students develop, then ask them to rate their
+prior ability on just those skills. Check `data.selected_checkbox_rows`
+for the column's `answer_id` and the mapping from source IDs to row keys.
+Shuffle the first grid and select a row with a write-in. The rating uses
+the statement label. The entered text stays on the first grid. Clear
+the selection and confirm that the rating disappears. A source with
+several columns needs a more specific rule.
+
 For a form repeated in different branches, use the fields from the
 current visit. Check `flow_id` in `data.entered_form_rows` and try the
 same label twice. Both entries should have separate keys. A local

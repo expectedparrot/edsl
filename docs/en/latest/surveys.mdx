@@ -1849,6 +1849,16 @@ A summary can list the selected labels beside an attached diagram in a
 Markdown table. The row's write-in remains a separate answer. Check the
 layout and labels before deployment.
 
+For a one-column checkbox matrix, `SelectedChoices` can supply the
+statements in a later single-answer Likert grid. For example, ask which
+skills a course helped students develop, then ask them to rate their
+prior ability on just those skills. Check `data.selected_checkbox_rows`
+for the column's `answer_id` and the mapping from source IDs to row keys.
+Shuffle the first grid and select a row with a write-in. The rating uses
+the statement label. The entered text stays on the first grid. Clear
+the selection and confirm that the rating disappears. A source with
+several columns needs a more specific rule.
+
 `data.unselected_matrix_rows` describes a checkbox of unanswered rows.
 A row with any selection disappears. The display count measures answered
 rows. EDSL filters the eligible keys before shuffling and keeps surviving

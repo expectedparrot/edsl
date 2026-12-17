@@ -160,3 +160,66 @@ def test_opaque_enclosing_branch_keeps_only_submitted_local_fields():
     data["SurveyElements"][-2]["Payload"][0]["BlockElements"].pop(1)
     draft = import_qsf(data)
     assert not any(r.get("entered_form_rows") for r in draft.questions)
+
+
+def statement_grid():
+    data = choices(explicit=True, shuffle=False)
+    source = data["SurveyElements"][0]["Payload"]
+    source.update(QuestionType="Matrix", Selector="Likert", SubSelector="MultipleAnswer",
+                  Answers={"7": {"Display": "Pick"}}, AnswerOrder=["7"])
+    source["Choices"]["8"]["TextEntry"] = "true"
+    return data
+
+
+@pytest.mark.parametrize("archive", [False, True])
+def test_only_checked_statements_are_rated(archive):
+    data = statement_grid()
+    if archive:
+        blocks = data["SurveyElements"][-2]["Payload"]
+        deleted = blocks[0]["BlockElements"].pop()
+        blocks.append({"ID": "BL_old", "Type": "Trash", "BlockElements": [deleted]})
+    report = import_qsf(data, include_archived_questions=archive)
+    if archive:
+        assert all(r["qid"] != "QIDrate" for r in report.questions)
+        report = report.archived_questions.carry_forward_blocks["QIDrate"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    validate_humanize_schema(survey, report.humanize_schema)
+    source, target = report.questions
+    name, = source["edsl_names"]
+    field = source["row_text_questions"]["8"]
+    follow, = target["edsl_names"]
+    assert target["selected_checkbox_rows"] == {
+        "source_id": "QIDnames", "question": name, "answer_id": "7",
+        "rows": {"3": "row_3", "1": "row_1", "8": "row_8"},
+    }
+    skip, = survey.rule_collection.applicable_rules(survey.question_names.index(follow), before_rule=True)
+    assert skip.evaluate({})
+    for answer, expected in [
+        ({}, {}), ({"Red": []}, {}), ({"Red": ["Pick"]}, {"row_8": "Red"}),
+        ({"O'Brien": ["Pick"], 'A "quoted" name': ["Pick"], "Red": []},
+         {"row_3": 'A "quoted" name', "row_1": "O'Brien"}),
+        ({"Red": ["Else"]}, {}),
+    ]:
+        assert skip.evaluate({name: answer, field: "note"}) == (not expected)
+        if expected:
+            item = survey[follow].render({name: {"answer": answer}, field: {"answer": "note"}})
+            assert item.question_items == list(expected)
+            assert item.item_labels == expected
+
+
+@pytest.mark.parametrize("problem", ["columns", "duplicate", "missing", "mixed"])
+def test_ambiguous_statements_require_review(problem):
+    data = statement_grid()
+    source, target = [e["Payload"] for e in data["SurveyElements"][:2]]
+    if problem == "columns":
+        source["Answers"]["2"] = {"Display": "Second"}
+        source["AnswerOrder"].append("2")
+    elif problem == "duplicate":
+        source["Choices"]["3"] = dict(source["Choices"]["1"])
+    elif problem == "missing":
+        source["ChoiceOrder"].pop()
+    else:
+        target["Choices"] = {"1": {"Display": "Fixed"}}
+    report = import_qsf(data)
+    assert not any(r.get("selected_checkbox_rows") for r in report.questions)
+    assert any(d.feature == "DynamicChoices" for d in report.diagnostics)

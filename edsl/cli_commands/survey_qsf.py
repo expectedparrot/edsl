@@ -278,7 +278,8 @@ def import_qsf_command(
     For grids built from submitted fields, data.matrix_column_keys lists the possible keys.
     Check data.exclusive_matrix_options for columns that must be selected alone in a row.
     Check data.selected_checkbox_rows for matrix rows supplied by a
-    checkbox. Match each row key to its source choice before shuffling.
+    checkbox or a one-column checkbox matrix. Match each row key to its
+    source choice and check answer_id for the matrix column.
     Check data.entered_form_rows for submitted text fields used as matrix rows
     and data.required_form_fields for fields required by local validation.
     Check data.choice_group_reversals for shared direction and source group membership.

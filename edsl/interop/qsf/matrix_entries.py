@@ -319,6 +319,44 @@ def form_option_params(binding):
     return dict(question_options=keys, option_labels=labels)
 
 
+def _selected_statements(compiler, parent, item, definition, raw, keys):
+    """A single checkbox column makes statement membership unambiguous."""
+    from .skips import matrix_cell
+
+    if (
+        item.question_type != "checkbox_matrix" or not isinstance(item.question_items, list)
+        or len(parent.scale) != 1 or item.option_labels
+        or any(definition.get(k) for k in ("AnswerDisplayLogic", "DynamicAnswers", "DynamicAnswersData"))
+        or raw.get("RecodeValues") or raw.get("DisplayLogic")
+    ):
+        return None
+    column = parent.scale[0].id
+    answers = definition.get("Answers")
+    order = definition.get("AnswerOrder")
+    if (
+        not re.fullmatch("[0-9]+", column) or not isinstance(answers, dict) or set(answers) != {column}
+        or not isinstance(order, list) or list(map(str, order)) != [column]
+        or not isinstance(answers[column], dict) or answers[column].get("DisplayLogic")
+    ):
+        return None
+    texts = [display(c.text) for c in parent.choices]
+    if len(set(texts)) != len(keys) or any(not s or re.search(r"[{}]", s) for s in texts):
+        return None
+    inputs = compiler.matrix_inputs.get(item.question_name, {})
+    if set(inputs) != {k for k in keys if flagged(definition["Choices"][k].get("TextEntry"))}:
+        return None
+    conditions = {}
+    for key in keys:
+        cell = matrix_cell({
+            "ChoiceLocator": f"q://{parent.id}/SelectableChoice/{key}/{column}", "Operator": "Selected",
+        }, parent, item, definition)
+        if not cell or cell.row != display(definition["Choices"][key].get("Display", "")):
+            return None
+        conditions[keys[key]] = "(" + cell.template_test(multiple=True) + ")"
+    empty = "'{{ " + " or ".join(conditions.values()) + " }}' != 'True'"
+    return conditions, empty, column
+
+
 def selected_checkbox_rows(compiler, question, raw, rows, guards, guard):
     """Bind a Likert follow-up to stable IDs from a submitted checkbox."""
     from ...surveys.in_page_conditions import literal
@@ -344,10 +382,7 @@ def selected_checkbox_rows(compiler, question, raw, rows, guards, guard):
     definition = compiler.raw[source]
     ids = [c.id for c in parent.choices]
     if (
-        parent.type != "multi_choice" or len(items) != 1 or items[0].question_type != "checkbox"
-        or items[0].use_code or getattr(items[0], "option_labels", None)
-        or getattr(items[0], "write_in_options", None) or getattr(items[0], "option_content", None)
-        or not isinstance(definition.get("Choices"), dict) or not ids
+        len(items) != 1 or not isinstance(definition.get("Choices"), dict) or not ids
         or not isinstance(definition.get("ChoiceOrder"), list)
         or list(map(str, definition["ChoiceOrder"])) != ids
         or len(ids) != len(set(ids)) or set(ids) != set(definition["Choices"])
@@ -356,28 +391,42 @@ def selected_checkbox_rows(compiler, question, raw, rows, guards, guard):
             "DisplayLogic", "InPageDisplayLogic", "SkipLogic", "DynamicChoices", "DynamicChoicesData",
             "DefaultChoices", "Language", "ChoiceDisplayLogic", "CarryForwardChoices", "ChoiceGroups",
         ))
-        or any(not isinstance(c, dict) or c.get("DisplayLogic") or flagged(c.get("TextEntry"))
-               for c in definition["Choices"].values())
+        or any(not isinstance(c, dict) or c.get("DisplayLogic") for c in definition["Choices"].values())
     ):
         return None
     item = items[0]
-    options = [display(c.text) for c in parent.choices]
-    if (
-        item.question_options != options or len(set(options)) != len(options)
-        or any(not text or "{" in text or "}" in text for text in options)
-    ):
-        return None
     name = item.question_name
     keys = {key: "row_" + key for key in ids}
-    conditions = {
-        keys[key]: f"({name} is defined and {literal(text)} in ({name}.answer or []))"
-        for key, text in zip(ids, options, strict=True)
-    }
-    empty = "'{{ " + name + " is defined and (" + name + ".answer or []) | length > 0 }}' != 'True'"
+    binding = dict(source_id=source, question=name, rows=keys)
+    if parent.type == "matrix_multi":
+        statements = _selected_statements(compiler, parent, item, definition, raw, keys)
+        if not statements:
+            return None
+        conditions, empty, binding["answer_id"] = statements
+    else:
+        if (
+            parent.type != "multi_choice" or item.question_type != "checkbox"
+            or item.use_code or getattr(item, "option_labels", None)
+            or getattr(item, "write_in_options", None) or getattr(item, "option_content", None)
+            or any(flagged(c.get("TextEntry")) for c in definition["Choices"].values())
+        ):
+            return None
+        options = [display(c.text) for c in parent.choices]
+        if (
+            item.question_options != options or len(set(options)) != len(options)
+            or any(not text or "{" in text or "}" in text for text in options)
+        ):
+            return None
+        conditions = {
+            keys[key]: f"({name} is defined and {literal(text)} in ({name}.answer or []))"
+            for key, text in zip(ids, options, strict=True)
+        }
+        empty = "'{{ " + name + " is defined and (" + name + ".answer or []) | length > 0 }}' != 'True'"
+    # Keep optional text inputs attached to the source. The target asks
+    # for the selected statements and has no new write-in fields.
     choices = [replace(c, recode=None, export_tag=None) for c in parent.choices]
     local = dict(raw, DynamicChoices=None, ChoiceOrder=ids,
                  Choices={c.id: {"Display": c.text} for c in choices})
-    binding = dict(source_id=source, question=name, rows=keys)
     return replace(question, choices=choices), local, conditions, empty, binding
 
 
