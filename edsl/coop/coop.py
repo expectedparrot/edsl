@@ -6198,11 +6198,15 @@ class Coop(CoopFunctionsMixin):
         packets: Optional[int] = None,
         page_size: Optional[str] = None,
         transcribe_handwriting: Optional[bool] = None,
+        variants: "Optional[list[dict]]" = None,
     ) -> dict:
         """Register a paper form and return its PDF, UUID and layout summary.
 
         collection_mode selects proctor, self_upload or either. Only proctor
         disables participant uploads. Organizer scans are always available.
+        Pass variants for a mixed run of fixed question subsets. Each variant
+        supplies its own label, packet count and ordered questions, so omit
+        the top-level packets argument. All share one PDF and upload endpoint.
         Pass packets=N for N unique sets. By default one-page sheets can be
         photocopied and longer forms generate a single unique set. Opting into
         transcription prints a disclosure. An explicit upload or draft request
@@ -6228,11 +6232,17 @@ class Coop(CoopFunctionsMixin):
             page_size=page_size,
             transcribe_handwriting=transcribe_handwriting,
         )
+        uri = f"api/v0/human-surveys/{human_survey_uuid}/paper-forms"
+        if variants is not None:
+            if not variants or packets is not None:
+                raise ValueError("Specify a nonempty variants list and omit packets.")
+            uri += "/variants"
+            options["variants"] = variants
         response = self._send_server_request(
-            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms",
+            uri=uri,
             method="POST",
             payload={k: v for k, v in options.items() if v is not None},
-            timeout=60,
+            timeout=180 if variants else 60,
         )
         self._resolve_server_response(response)
         form = response.json()

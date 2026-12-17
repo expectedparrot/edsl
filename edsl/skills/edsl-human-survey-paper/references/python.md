@@ -61,3 +61,5 @@ Once the survey has completed responses, inspect the same columns used for web c
 results = coop.get_human_survey_responses(uid)
 results.select("agent.collection_interface", "answer.rating", "answer.comments")
 ```
+
+For a mixed print run, pass the [version list](collection.md#mix-versions-under-one-survey) as `variants` to `coop.create_paper_form(uid, "class.pdf", variants=versions)`. One PDF contains the versions in list order. For local testing pass `fill_pdf` a list of answer dictionaries in the same packet order. Questions omitted by a version are unpresented in Results. Inspect `scenario.paper_version`, `scenario.paper_packet`, `scenario.paper_parameters` and `scenario.paper_question_order` alongside the answers.

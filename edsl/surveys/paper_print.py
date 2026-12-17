@@ -21,16 +21,20 @@ def print_sheets(data: bytes, stock="letter", copies=None):
     reader = PdfReader(io.BytesIO(data))
     prefix = "EDSL-PAPER-1:"
     raw = (reader.metadata or {}).get("/Keywords", "")
-    if not raw.startswith(prefix):
+    mixed = raw.startswith("EDSL-PAPER-2:")
+    if not mixed and not raw.startswith(prefix):
         raise ValueError("Use an original EDSL feedback card PDF.")
-    info = json.loads(base64.b64decode(raw[len(prefix) :], validate=True))
-    if (
+    manifest = json.loads(base64.b64decode(raw[len(prefix) :], validate=True))
+    parts = manifest if mixed else [manifest]
+    if not parts or any(
         info.get("pages") != 1
         or info.get("canvas_size", [0, 0])[1] != 432
+        or info.get("canvas_size") != parts[0].get("canvas_size")
         or info.get("fillable")
+        for info in parts
     ):
         raise ValueError("Use a single-sided feedback card without interactive fields.")
-    packets = info["packets"]
+    packets = sum(info["packets"] for info in parts)
     if len(reader.pages) != (packets or 1):
         raise ValueError("Card count does not match the original layout.")
     if packets and copies is not None:
@@ -101,5 +105,5 @@ def print_sheets(data: bytes, stock="letter", copies=None):
         sheets=len(writer.pages),
         per_sheet=capacity,
         stock=stock,
-        registered=info["live"],
+        registered=mixed or parts[0]["live"],
     )

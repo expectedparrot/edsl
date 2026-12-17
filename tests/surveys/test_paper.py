@@ -103,6 +103,13 @@ def test_coop_paper_methods(monkeypatch, tmp_path):
         "transcribe_handwriting": True,
     }
     assert send.call_args.kwargs["uri"] == "api/v0/human-surveys/survey/paper-forms"
+    variants = [{"label": "A", "packets": 2, "questions": [{"name": "q"}]}]
+    response.json.return_value = {"uuid": "mixed", "warnings": [], "pdf_base64": base64.b64encode(pdf).decode()}
+    client.create_paper_form("survey", target, variants=variants)
+    assert send.call_args.kwargs["uri"].endswith("/paper-forms/variants")
+    assert send.call_args.kwargs["payload"] == {"variants": variants}
+    with pytest.raises(ValueError, match="omit packets"):
+        client.create_paper_form("survey", target, packets=1, variants=variants)
 
     def post(url, files, data, **kwargs):
         assert url.endswith("/human-surveys/survey/paper-scans")

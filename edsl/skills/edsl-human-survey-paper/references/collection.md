@@ -73,3 +73,16 @@ ep humanize responses SURVEY_UUID --output results.ep
 ```
 
 Check the resolution status. A mixed packet may still need online answers. Use `--discard --yes` in place of `--answers` only for an explicitly authorized discard. Accepted responses use the usual EDSL Results workflow. Check `agent.collection_interface` to distinguish paper records. Confirm counts and a sample of typed answers before analysis.
+
+## Mix versions under one survey
+
+Use a single bank of independent, static questions and one registered form. Resolve EDSL sampling, question order, option order and scenario text before registration. Do not send answer keys, names or unused scenario columns. Place the printed questions in order, with a unique label and a packet count per version. For example, given bank questions `price` and `reason`, save this list in `versions.json`.
+
+```json
+[
+  {"label":"A","packets":10,"questions":[{"name":"price"},{"name":"reason"}]},
+  {"label":"B","packets":10,"questions":[{"name":"reason"},{"name":"price","text":"What would you pay for two tickets?"}]}
+]
+```
+
+Run `ep humanize paper create SURVEY_UUID --variants versions.json -o class.pdf`. Omit `--packets`. The printed packet number restarts within each version. Keep the version label and packet number together on the distribution list. Upload mixed scans to the same form in any order. For programmatic review use the fields on the pending page. The accepted response UUID links back to the packet. The regular web link shows the bank without a packet assignment.

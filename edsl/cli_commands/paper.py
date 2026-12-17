@@ -207,6 +207,7 @@ paper.add_command(fill_pdf_command)
     help="Unique sets, up to 500 printed pages total. 0 allows single-page photocopies on paper-only forms.",
 )
 @click.option("--page-size", type=PAGE_SIZE)
+@click.option("--variants", type=FILE, help="JSON list of named question subsets and packet counts for one mixed print run.")
 @click.option("--phone-upload/--no-phone-upload", default=None)
 @click.option(
     "--transcribe-handwriting/--no-transcribe-handwriting",
@@ -218,6 +219,7 @@ paper.add_command(fill_pdf_command)
 def create(
     uuid,
     packets,
+    variants,
     phone_upload,
     transcribe_handwriting,
     destination,
@@ -226,6 +228,10 @@ def create(
     collection_instructions,
 ):
     """Register a form using the deployed defaults and save the printable PDF."""
+    if variants is not None:
+        variants = json.loads(variants.read_text(encoding="utf8"))
+        if not isinstance(variants, list) or not variants or packets is not None:
+            raise ValueError("Use --variants with a nonempty list and omit --packets.")
     with private_output(destination) as target, warnings.catch_warnings(record=True):
         details = _client().create_paper_form(
             str(uuid),
@@ -234,6 +240,7 @@ def create(
             collection_mode=collection_mode,
             collection_instructions=collection_instructions,
             packets=packets,
+            variants=variants,
             page_size=page_size,
             transcribe_handwriting=transcribe_handwriting,
         )

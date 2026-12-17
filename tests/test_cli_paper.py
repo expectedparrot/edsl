@@ -381,3 +381,20 @@ def test_bracket_layout(tmp_path):
     reader=pypdf.PdfReader(str(proof))
     assert set(reader.get_fields())=={"window.1","window.2"}
     assert "Draw a bracket" in reader.pages[0].extract_text()
+
+
+def test_register_mixed_print_run(tmp_path, monkeypatch):
+    client = Mock()
+    monkeypatch.setattr("edsl.cli_commands.paper._client", lambda: client)
+    plans = [{"label": "A", "packets": 1, "questions": [{"name": "one"}]}]
+    source = tmp_path / "variants.json"
+    source.write_text(json.dumps(plans))
+    def create(uid, path, **kwargs):
+        assert kwargs["variants"] == plans and kwargs["packets"] is None
+        Path(path).write_bytes(b"%PDF")
+        return {"uuid": "print-run", "pdf": object(), "warnings": []}
+    client.create_paper_form.side_effect = create
+    args = ("humanize", "paper", "create", uuid4(), "--variants", source, "-o", tmp_path / "run.pdf")
+    run(*args, "--packets", 2, fail=True)
+    assert not client.create_paper_form.called
+    assert run(*args)["uuid"] == "print-run"

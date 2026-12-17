@@ -150,32 +150,40 @@ def fill_pdf(source, answers, destination):
     reader = PdfReader(io.BytesIO(Path(source).read_bytes()))
     metadata = (reader.metadata or {}).get("/Keywords", "")
     prefix = "EDSL-PAPER-1:"
-    if not metadata.startswith(prefix):
+    mixed = metadata.startswith("EDSL-PAPER-2:")
+    if not mixed and not metadata.startswith(prefix):
         raise ValueError(
             "Use an original EDSL paper PDF with embedded layout. Re-export older forms."
         )
-    manifest = json.loads(base64.b64decode(metadata[len(prefix) :], validate=True))
-    count = manifest["pages"]
-    fields = manifest["fields"]
+    decoded = json.loads(base64.b64decode(metadata[len(prefix) :], validate=True))
+    manifests = decoded if mixed else [decoded]
     responses = answers if isinstance(answers, list) else [answers]
     if not responses or not all(isinstance(row, dict) for row in responses):
         raise ValueError("Supply a JSON answer object or an array of answer objects.")
-    packets = manifest["packets"]
+    packets = sum(part["packets"] for part in manifests)
     if packets and len(responses) > packets:
         raise ValueError(f"This PDF contains only {packets} numbered packet(s).")
-    if len(reader.pages) != count * (packets or 1) or count < 1:
+    total = sum(part["pages"] * (part["packets"] or 1) for part in manifests)
+    if (not manifests or total != len(reader.pages)
+            or any(part["pages"] < 1 or part["packets"] < int(mixed) for part in manifests)):
         raise ValueError("PDF page count does not match its original layout.")
-    if len(responses) * count > 500:
+    if len(responses) > 500:
         raise ValueError("Fill up to 500 sheets at a time.")
+    sequence = (part for part in manifests for _ in range(part["packets"] or len(responses)))
     writer = PdfWriter()
+    offset = 0
     for n, row in enumerate(responses):
+        manifest = next(sequence)
+        count, fields = manifest["pages"], manifest["fields"]
+        if len(writer.pages) + count > 500:
+            raise ValueError("Fill up to 500 sheets at a time.")
         unknown = set(row) - {f["name"] for f in fields}
         if unknown:
             raise ValueError(
                 f"Unknown questions in answer set {n+1}: {sorted(unknown)}"
             )
         for i in range(count):
-            original = reader.pages[(n * count if packets else 0) + i]
+            original = reader.pages[offset + i]
             # Clone per copy so earlier answers cannot bleed into a later one.
             writer.reset_translation(reader)
             page = copy(original)
@@ -202,8 +210,10 @@ def fill_pdf(source, answers, destination):
             page.merge_page(layer)
             # Clone after merging so PyPDF2 writes an indirect content stream.
             writer.add_page(page)
+        if packets:
+            offset += count
     with Path(destination).open("wb") as stream:
         writer.write(stream)
     return dict(
-        responses=len(responses), sheets=len(writer.pages), registered=manifest["live"]
+        responses=len(responses), sheets=len(writer.pages), registered=mixed or manifest["live"]
     )
