@@ -30,8 +30,9 @@ def known_field_writers(flow, *, protected=None, panels=()):
         legacy = (
             flow.raw.keys() <= {
                 "Type", "FlowID", "URL", "RequestParams", "ResponseMap", "FireAndForget",
-                "Method", "Body", "EditBodyParams", "Headers", "ContentType",
+                "Method", "Body", "EditBodyParams", "Headers", "ContentType", "StringifyValues",
             }
+            and type(flow.raw.get("StringifyValues", False)) is bool
             and flow.raw.get("Method", "GET") in ("GET", "POST")
             and all(not flow.raw.get(k) for k in ("Body", "EditBodyParams", "Headers"))
             and isinstance(flow.raw.get("URL"), str) and flow.raw["URL"].strip()
@@ -44,7 +45,11 @@ def known_field_writers(flow, *, protected=None, panels=()):
             and all(
                 isinstance(entry, dict) and entry.keys() == {"key", "value"}
                 and isinstance(entry["key"], str) and entry["key"]
-                and isinstance(entry["value"], str) and entry["value"].isidentifier()
+                and isinstance(entry["value"], str)
+                and (entry["value"].isidentifier() or (
+                    legacy and entry["key"] == entry["value"]
+                    and re.fullmatch(r"[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+", entry["value"])
+                ))
                 and entry["value"].casefold() not in protected
                 for entry in mapping
             )

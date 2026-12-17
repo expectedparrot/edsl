@@ -591,6 +591,75 @@ class DirectQuotaPlan(QuotaPlan):
         self.audit[data["ID"]]["recipient_versions" if incoming else "segment_versions"] = {field: names}
         return points
 
+    def _recipient_points(self, compiler, data, positions, pages):
+        """Check an incoming panel flag and its later, qualifying literal.
+
+        A positive match can only persist or become true. All choice inputs
+        must arrive together, after the declaration and before the write.
+        The ordinary multiple-check path retains an earlier observation.
+        """
+        if not compiler.literal_writes:
+            return {}
+        fields, boundaries = set(), set()
+
+        def inspect(term):
+            if term.get("LogicType") == "EmbeddedField":
+                field, value = term.get("LeftOperand"), term.get("RightOperand")
+                if (isinstance(field, str) and term.get("Operator") == "EqualTo"
+                        and isinstance(value, str) and value and term.get("Type") == "Expression"
+                        and not term.keys() - {"Type", "LogicType", "LeftOperand", "RightOperand",
+                                               "Operator", "Description", "Conjunction", "Conjuction"}):
+                    fields.add((field, value))
+                    return True
+                return None
+            qid = term.get("QuestionID")
+            if (term.get("LogicType") == "Question" and term.get("Operator") == "Selected"
+                    and isinstance(qid, str) and qid in pages and qid in compiler.earlier_answers
+                    and not compiler.raw[qid].get("DisplayLogic")
+                    and compiler.earlier_answers[qid][1][0].question_type == "multiple_choice"):
+                boundaries.add(pages[qid])
+                return True
+            return None
+
+        if (not boolean_expression(data["Logic"], inspect, lambda op, parts: all(parts))
+                or len(fields) != 1 or len(boundaries) > 1):
+            return {}
+        (field, value), = fields
+        if compiler.writers[field] != 2 or compiler.writer_spellings[field.casefold()] != 2:
+            return {}
+        writes = [a for a in compiler.assignments if isinstance(a.get("fields"), dict) and field in a["fields"]]
+        if [a["kind"] for a in writes] != ["recipient_scenario_input", "literal_write"]:
+            return {}
+        first, last = writes
+        roots = compiler.execution_flow.children
+        if (not any(n.id == first["flow_id"] and field in recipient_inputs(n) for n in roots)
+                or not any(n.id == last["flow_id"] and (initial_literals(n) or {}).get(field) == value
+                           for n in roots)):
+            return {}
+        names = [a["fields"][field] for a in writes]
+        windows = {i: b + 1 for a, b in compiler.field_windows for i in range(a, b + 1)}
+        if (compiler.fields.get(field, (None,))[0] != names[-1]
+                or any(name in names for name, _ in compiler.rules)
+                or any(positions.get(name) not in windows for name in names)):
+            return {}
+        start, end = [windows[positions[name]] for name in names]
+        submitted = next(iter(boundaries), start)
+        if not start <= submitted < end:
+            return {}
+        groups = {}
+        for name, point in zip(names, (submitted, end)):
+            def condition(term):
+                if term.get("LogicType") == "EmbeddedField":
+                    return field_predicate(term, {field: (name, set())}, {}, recipient_fields={field})
+                return compiler.condition_test(term, flow_branch=True)
+
+            expression = boolean_expression(data["Logic"], condition)
+            if not expression:
+                return {}
+            groups[point] = expression
+        self.audit[data["ID"]]["recipient_gate"] = {field: names}
+        return groups
+
     def _choice_points(self, compiler, data, pages):
         """Split an OR of stationary choice and number tests at the actual submit boundaries.
 
@@ -682,8 +751,22 @@ class DirectQuotaPlan(QuotaPlan):
         }
         pages = {}
         for block, flow_id, _, rows, _, _ in compiler.occurrences:
-            if flow_id not in root_blocks or not uses_source_order(block):
+            if flow_id not in root_blocks:
                 continue
+            if not uses_source_order(block):
+                # Permuting every question within one page never moves its
+                # submit boundary. A subset or a multi-page draw can.
+                names = [item.question_name for _, items in rows.values() for item in items]
+                if (not names or len({ends.get(name) for name in names}) != 1
+                        or not all(len(items) == 1 for _, items in rows.values())
+                        or not any(
+                            plan.get("kind") == "question_order" and plan.get("flow_id") == flow_id
+                            and plan.get("source_id") == block.id
+                            and plan.get("questions") == plan.get("page_questions") == names
+                            and plan.get("sample_size") == len(names)
+                            for plan in compiler.question_plans
+                        )):
+                    continue
             for qid, (_, items) in rows.items():
                 if compiler.question_placements[qid] != 1 or len(items) != 1:
                     continue
@@ -796,12 +879,20 @@ class DirectQuotaPlan(QuotaPlan):
         # _exit has already checked every option. Keep the original markers
         # distinct for deployment review. Never choose between live URLs,
         # or between exits with different counting or collection policies.
-        common = dict(options[0], EOSRedirectURL=None)
+        def policy(opt):
+            # _ending_options ignores an empty summary switch. It cannot
+            # distinguish two otherwise equivalent uncounted redirects.
+            result = dict(opt, EOSRedirectURL=None)
+            if result.get("ResponseSummary") == "":
+                del result["ResponseSummary"]
+            return result
+
+        common = policy(options[0])
         return all(
             opt.get("SurveyTermination") == "Redirect"
             and opt.get("CountQuotas") == "No"
             and completion_url(opt) is None
-            and dict(opt, EOSRedirectURL=None) == common
+            and policy(opt) == common
             for opt in options
         )
 
@@ -1160,11 +1251,14 @@ class DirectQuotaPlan(QuotaPlan):
             options = data.get("EndSurveyOptions")
             if not point and key in automatic and isinstance(options, dict) and options.get("CountQuotas") == "No":
                 alternatives = self._choice_points(compiler, data, pages)
-            if not point and not alternatives and key in automatic:
-                alternatives = self._visit_points(compiler, data)
+            gates = {}
             replacements = {}
             if not point and not alternatives and key in automatic:
-                replacements = self._version_points(compiler, data, positions)
+                gates = self._recipient_points(compiler, data, positions, pages)
+                if not gates:
+                    alternatives = self._visit_points(compiler, data)
+                if not gates and not alternatives:
+                    replacements = self._version_points(compiler, data, positions)
             if not point and key not in automatic:
                 terminal_points = self._terminal_points(compiler, data, positions)
                 if terminal_points:
@@ -1172,7 +1266,7 @@ class DirectQuotaPlan(QuotaPlan):
                     for end, (_, condition) in terminal_points.items():
                         checkpoints[end][key] = condition
                     continue
-            if not point and not alternatives and not replacements:
+            if not point and not alternatives and not replacements and not gates:
                 compiler.report(
                     key, "Quota", "no single safe checkpoint for the quota condition"
                 )
@@ -1185,9 +1279,12 @@ class DirectQuotaPlan(QuotaPlan):
                     key, "Quota", "unresolved automatic quota exit settings"
                 )
                 return
-            if replacements or alternatives:
+            if replacements or alternatives or gates:
                 self.multiple_checks.add(key)
-            if replacements:
+            if gates:
+                for end, condition in gates.items():
+                    checkpoints[end][key] = condition
+            elif replacements:
                 previous = None
                 for end, (name, condition) in replacements.items():
                     checkpoints[end][key] = condition

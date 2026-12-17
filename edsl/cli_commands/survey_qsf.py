@@ -83,6 +83,11 @@ def _scenario_attachment(package):
     ),
 )
 @click.option(
+    "--quota-membership", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="JSON from data.quota_membership with include set to true or false for each unlisted "
+         "automatic counter. Requires --allocation-scope.",
+)
+@click.option(
     "--quota-exit-priority", multiple=True, metavar="QUOTA_ID",
     help="Repeat in confirmed order, highest first, for every ID at a conflicting page. "
          "See data.quota_exit_conflicts. Requires --allocation-scope.",
@@ -133,6 +138,7 @@ def import_qsf_command(
     strict,
     allocation_scope,
     quota_exit_priority,
+    quota_membership,
     time_zone,
     include_archived_questions,
     graphic_paths,
@@ -562,6 +568,8 @@ def import_qsf_command(
             completion_messages=json.loads(completion_messages.read_text(encoding="utf-8")) if completion_messages else None,
             allocation_scope=allocation_scope,
             quota_exit_priority=quota_exit_priority or None,
+            quota_membership=_read_mapping(quota_membership, "quota IDs to membership decisions")
+            if quota_membership else None,
             time_zone=time_zone,
             include_archived_questions=include_archived_questions,
         )
@@ -717,6 +725,7 @@ def import_qsf_command(
         "inactive_field_draws": report.inactive_field_draws,
         "inactive_display_sources": report.inactive_display_sources,
         "inactive_quotas": report.inactive_quotas,
+        "quota_membership": report.quota_membership,
         "quota_exit_conflicts": report.quota_exit_conflicts,
         "excluded_question_placements": report.excluded_question_placements,
         "inactive_choices": report.inactive_choices,
@@ -1704,6 +1713,7 @@ def import_qsf_command(
         "inactive_field_draws": report.inactive_field_draws,
         "inactive_display_sources": report.inactive_display_sources,
         "inactive_quotas": report.inactive_quotas,
+        "quota_membership": report.quota_membership,
         "quota_exit_conflicts": report.quota_exit_conflicts,
         "excluded_question_placements": report.excluded_question_placements,
         "inactive_choices": report.inactive_choices,

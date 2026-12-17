@@ -783,6 +783,7 @@ class QSFImportResult(_GraphicCaptions):
     inactive_regions: list[dict] = field(default_factory=list)
     quotas: list[dict] = field(default_factory=list)
     inactive_quotas: list[dict] = field(default_factory=list)
+    quota_membership: dict[str, dict] = field(default_factory=dict)
     quota_exit_conflicts: list[dict] = field(default_factory=list)
     default_completion_text: str | None = None
 
@@ -1086,6 +1087,7 @@ def import_qsf(
     choice_layouts=None,
     empty_branch_conditions=None,
     quota_exit_priority=None,
+    quota_membership=None,
     time_zone="UTC",
 ) -> QSFImportResult:
     """Read a path, URL, FileStore or QSF dict and return a reviewable translation.
@@ -1117,6 +1119,8 @@ def import_qsf(
     mapping as choice_layouts. The original source stays unchanged.
     For an empty branch predicate, pass the corresponding empty_branch_conditions
     entry with take_branch set to the confirmed Boolean. Parent guards still apply.
+    For unlisted automatic counters, copy the draft quota_membership and
+    set include to a confirmed boolean for each ID.
     When simultaneous automatic exits disagree, pass quota_exit_priority
     as a confirmed list of quota IDs, highest priority first. Check
     quota_exit_conflicts on the draft for the IDs at each unresolved page.
@@ -1131,6 +1135,11 @@ def import_qsf(
         _load(source, encoding), library_blocks, lambda donor: _load(donor, encoding)
     )
     original = QSFParser(data).parse()
+    from .quota_membership import bind_quota_membership
+
+    if quota_membership is not None and not allocation_scope:
+        raise ValueError("quota_membership requires allocation_scope")
+    data, membership = bind_quota_membership(data, quota_membership)
     if quota_exit_priority is not None:
         if not allocation_scope:
             raise ValueError("quota_exit_priority requires allocation_scope")
@@ -1149,7 +1158,7 @@ def import_qsf(
     data, layouts = restore_choice_layouts(data, choice_layouts)
     data, repeats = collapse_adjacent_choice_ids(data)
     parsed, after_end = _reachable_root(
-        QSFParser(data).parse() if choice_layouts or repeats else original
+        QSFParser(data).parse() if choice_layouts or repeats or quota_membership is not None else original
     )
     conditions = empty_branch_inputs(original, parsed.flow, empty_branch_conditions)
     raw_questions = {}
@@ -1211,6 +1220,7 @@ def import_qsf(
     result.source = original
     if compiler.branch_decisions:
         raise ValueError(f"Could not apply empty branch conditions for {sorted(compiler.branch_decisions)}")
+    result.quota_membership = membership
     result.empty_branch_conditions = conditions
     result.library_blocks = supplied_blocks
     result.choice_layouts = layouts
@@ -6418,6 +6428,17 @@ class _Compiler:
             return copies, replaced
         declared = set()
         read = set()
+        if isinstance(self.quotas, DirectQuotaPlan):
+            # An automatic quota can read the incoming value before the
+            # unconditional replacement, even without a separate flow branch.
+            read.update(
+                field for data in self.quotas.definitions.values()
+                if data["QuotaAction"] == "EndCurrentSurvey"
+                for group in data["Logic"].values() if isinstance(group, dict)
+                for term in group.values() if isinstance(term, dict)
+                and term.get("LogicType") == "EmbeddedField"
+                and isinstance(field := term.get("LeftOperand"), str) and field in inputs
+            )
         for node in children:
             if node.type == "branch" and isinstance(node.branch_logic, dict):
                 read.update(
@@ -6442,7 +6463,7 @@ class _Compiler:
                 if (source.isidentifier() and not source.startswith(("_", "Q_"))
                         and self.writer_spellings[source.casefold()] == count == 1):
                     copies[id(node)] = (values, source)
-            elif key in read and self.writers[key] == count == 2 and initial_literals(node):
+            elif key in declared and key in read and self.writers[key] == count == 2 and initial_literals(node):
                 # Keep the original panel value for the earlier decision.
                 replaced.add(key)
         return copies, replaced

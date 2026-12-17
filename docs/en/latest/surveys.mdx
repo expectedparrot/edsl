@@ -602,6 +602,38 @@ field, supply the exact key listed in `contact_inputs`, including spaces.
 Check that the editor and the quota condition agree on the spelling.
 A missing value cannot match a nonempty code.
 
+A later field assignment can make an earlier answer eligible. For example,
+suppose a panel supplies `ready` and the survey writes `ready=yes` after
+the main task. The quota requires a selected region and `ready=yes`.
+Keep both versions of the field. Check the incoming value when the region
+page submits, then check the new value if the quota has not already
+matched. A full quota stops the respondent at the first matching check.
+An open match counts once on completion. In the CLI, `recipient_gate`
+lists the two field names in order. Try an incoming yes, no and blank
+with a full counter and an open counter. An entire page may shuffle if
+all choices used in the condition still submit together.
+
+A QSF may declare an automatic counter outside its only `PlaceInAll`
+group. Inspect `data.quota_membership` before enabling it. Each unlisted
+ID has its original `group_id`, `limit` and an unset `include`. Ask the
+author whether the counter belongs in the group. Copy the mapping to a
+JSON file and fill in every `include` with a confirmed boolean. Keep
+the IDs and limits intact. A false decision leaves the definition in
+the source and omits it from execution. A referenced counter cannot
+be excluded.
+
+```sh
+ep surveys import-qsf study.qsf -o review.ep --allocation-scope wave1
+ep surveys import-qsf study.qsf -o confirmed.ep --allocation-scope wave1 --quota-membership membership.json
+```
+
+In Python, pass the same mapping as `quota_membership` to `import_qsf`.
+Review `data.quota_exit_conflicts` again after confirming membership.
+If two full counters could stop the same person with different counting
+policies, supply a separate confirmed order using `--quota-exit-priority`
+once per ID, highest first. The order of the exported definitions does
+not establish priority.
+
 For branches that assign a segment without an incoming column, inspect
 `segment_versions`. A skipped assignment keeps the previous value. A new
 code checks the new quota immediately. If either check sees a full segment,
