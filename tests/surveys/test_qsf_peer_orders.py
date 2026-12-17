@@ -202,3 +202,72 @@ def test_conflicting_parallel_evidence(change):
     else:
         items[2]["Payload"]["DataVisibility"] = {"Hidden": True}
     assert not import_qsf(data).proposed_choice_layouts
+
+
+def checkbox_grids():
+    data = instrument([["first", "second", "third", "fixed"]])
+    for i, element in enumerate(data["SurveyElements"][:-2]):
+        q = element["Payload"]
+        ids = ["2", "5", "6", str(8 + i)]
+        choices = {k: {"Display": f"Item {k}"} for k in ids}
+        choices[ids[-1]] = dict(Display="Other:" if i else "Other", TextEntry="true")
+        q.update(QuestionType="Matrix", Selector="Likert", SubSelector="MultipleAnswer",
+                 ChoiceOrder=ids, Choices=choices, QuestionText=f"Choose activities {i}",
+                 AnswerOrder=["1"], Answers={"1": {"Display": "Important"}},
+                 Randomization={"Type": "Advanced", "Advanced": {
+                     "FixedOrder": ["{~Randomized~}"] * 3 + ids[-1:], "RandomizeAll": ids[:-1],
+                     "RandomSubSet": [], "Undisplayed": [], "TotalRandSubset": 0,
+                 }})
+    data["SurveyElements"][0]["Payload"]["Randomization"]["Advanced"] = None
+    data["SurveyElements"][3]["Payload"]["Randomization"] = {"Type": "None"}
+    return data
+
+
+def test_proposed_write_in_uses_target_ids_and_keeps_other_last():
+    data = checkbox_grids()
+    original = deepcopy(data)
+    draft = import_qsf(data)
+    assert draft.order_evidence == {"QIDfirst": {
+        "kind": "pinned_write_in", "witnesses": ["QIDsecond", "QIDthird"], "fixed_controls": ["QIDfixed"],
+    }}
+    assert draft.choice_layouts["QIDfirst"]["randomization"] is None
+    assert not draft.survey["first"].randomize_items
+    assert any(d.feature == "Randomization" and d.source_id == "QIDfirst" for d in draft.diagnostics)
+    proposed = draft.proposed_choice_layouts
+    layout = proposed["QIDfirst"]["randomization"]["Advanced"]
+    assert layout["RandomizeAll"] == ["2", "5", "6"]
+    assert layout["FixedOrder"] == ["{~Randomized~}"] * 3 + ["8"]
+    confirmed = import_qsf(data, choice_layouts=proposed)
+    assert confirmed.survey["first"].randomize_items
+    assert confirmed.survey["first"].items_to_pin == ["Other"]
+    assert not confirmed.proposed_choice_layouts and data == original
+
+
+@pytest.mark.parametrize("change", ["other_column", "unpin", "subset", "other_label", "second_write_in",
+                                     "missing", "duplicate", "hidden", "fixed_advanced", "answer_shuffle"])
+def test_require_agreement_on_pinned_write_in(change):
+    data = checkbox_grids()
+    q = data["SurveyElements"][1]["Payload"]
+    if change == "other_column":
+        q["Answers"]["1"]["Display"] = "Different"
+    elif change == "unpin":
+        q["Randomization"] = {"Type": "All"}
+    elif change == "subset":
+        q["Randomization"]["Advanced"]["RandomSubSet"] = ["5"]
+    elif change == "other_label":
+        q["Choices"]["9"]["Display"] = "Your name"
+    elif change == "second_write_in":
+        q["Choices"]["5"]["TextEntry"] = "true"
+    elif change == "missing":
+        q["Randomization"]["Advanced"] = None
+    elif change == "duplicate":
+        q["Choices"]["5"]["Display"] = "Item 6"
+    elif change == "hidden":
+        q["DataVisibility"] = {"Hidden": True}
+    elif change == "answer_shuffle":
+        q["AnswerRandomization"] = {"Type": "All"}
+    else:
+        data["SurveyElements"][3]["Payload"]["Randomization"] = {
+            "Type": "Advanced", "Advanced": {"FixedOrder": ["2", "5", "6", "11"]}
+        }
+    assert not import_qsf(data).proposed_choice_layouts

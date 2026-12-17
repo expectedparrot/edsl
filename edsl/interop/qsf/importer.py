@@ -1227,7 +1227,9 @@ def import_qsf(
         from .peer_orders import propose_peer_orders
 
         reachable, _ = _reachable_root(original)
-        evidence, proposed = propose_peer_orders(data, _block_placements(reachable), layouts)
+        evidence, proposed = propose_peer_orders(
+            data, _block_placements(reachable), layouts, questions={q.id: q for q in original.questions}
+        )
     data, repeats = collapse_adjacent_choice_ids(data)
     revised = (
         choice_layouts or repeats or slider_sources or scale_totals

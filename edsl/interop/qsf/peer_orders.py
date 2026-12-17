@@ -201,7 +201,87 @@ def _shuffle_evidence(blocks, definitions, targets):
     return evidence
 
 
-def peer_order_evidence(data, placements, targets):
+def _write_in_grid(q):
+    """Group comparable checkbox grids by their single final write-in label."""
+    if (q.get("QuestionType") != "Matrix" or q.get("Selector") != "Likert"
+            or q.get("SubSelector") != "MultipleAnswer" or not _plain(q)):
+        return
+    choices, order = q.get("Choices"), q.get("ChoiceOrder")
+    if (not isinstance(choices, dict) or not isinstance(order, list) or len(order) < 4
+            or sorted(map(str, order)) != sorted(choices)):
+        return
+    labels = []
+    for i, key in enumerate(order):
+        row = choices[str(key)]
+        if not isinstance(row, dict) or not isinstance(row.get("Display"), str) or "$" in row["Display"]:
+            return
+        if i == len(order) - 1:
+            if (row.get("TextEntry") not in (True, "true")
+                    or row.keys() - {"Display", "TextEntry", "InputHeight", "InputWidth"}):
+                return
+        elif set(row) != {"Display"}:
+            return
+        labels.append(display(row["Display"]).casefold().rstrip(":").strip())
+    answers = q.get("Answers")
+    if not isinstance(answers, dict) or len(answers) != 1:
+        return
+    column = next(iter(answers.values()))
+    if not isinstance(column, dict) or not isinstance(column.get("Display"), str):
+        return
+    heading = display(column["Display"])
+    if heading and "$" not in heading and all(labels) and len(set(labels)) == len(labels):
+        return heading, labels[-1]
+
+
+def _write_in_evidence(blocks, definitions, targets, questions):
+    from .choices import matrix_row_layout
+
+    groups = defaultdict(list)
+    for _, keys in blocks:
+        for key in keys:
+            label = _write_in_grid(definitions[key])
+            if label:
+                groups[label].append(key)
+    result = {}
+    for keys in groups.values():
+        if len(keys) < 3 or not targets.intersection(keys):
+            continue
+        pinned = set()
+        fixed = set()
+        for key in keys:
+            q = definitions[key]
+            ids = list(map(str, q["ChoiceOrder"]))
+            if key not in questions:
+                continue
+            if _fixed(q):
+                fixed.add(key)
+                continue
+            layout = matrix_row_layout(questions[key], q)
+            if layout and layout[1] == {ids[-1]} and layout[0][-1] == ids[-1] and set(layout[0]) == set(ids):
+                pinned.add(key)
+        for key in targets.intersection(keys):
+            # We know the missing setting used Advanced. A plain fixed grid
+            # is a useful control, but cannot establish an advanced layout.
+            policy = definitions[key].get("Randomization")
+            if not isinstance(policy, dict) or policy.get("Type") != "Advanced":
+                continue
+            others = set(keys) - {key}
+            if len(others & pinned) >= 2 and others <= pinned | fixed:
+                result[key] = dict(kind="pinned_write_in", witnesses=sorted(others & pinned),
+                                   fixed_controls=sorted(others & fixed))
+    return result
+
+
+def _proposal(ids, kind):
+    if kind == "pinned_write_in":
+        return dict(Type="Advanced", Advanced=dict(
+            FixedOrder=["{~Randomized~}"] * (len(ids) - 1) + ids[-1:],
+            RandomizeAll=ids[:-1], RandomSubSet=[], Undisplayed=[], TotalRandSubset=0,
+        ))
+    return {"Type": "All" if kind in ("graded_text_choices", "parallel_shuffled_grids") else "None"}
+
+
+def peer_order_evidence(data, placements, targets, *, questions=None):
     """Return witnesses only. Do not use the target's policy as evidence."""
     definitions = {}
     blocks = []
@@ -268,10 +348,12 @@ def peer_order_evidence(data, placements, targets):
                         kind="repeated_matrices", witnesses=[p[pool.index(k)] for p in others]
                     )
     evidence.update(_shuffle_evidence(comparable, definitions, targets))
+    if questions is not None:
+        evidence.update(_write_in_evidence(comparable, definitions, targets, questions))
     return evidence
 
 
-def propose_peer_orders(data, placements, layouts):
+def propose_peer_orders(data, placements, layouts, *, questions):
     """Keep absent policies unresolved until an author confirms the proposal."""
     candidates = set()
     for element in data["SurveyElements"]:
@@ -281,11 +363,9 @@ def propose_peer_orders(data, placements, layouts):
         policy = element["Payload"]["Randomization"]
         if not policy.get("EvenPresentation") and not policy.get("ConsistentScaleReversal"):
             candidates.add(key)
-    evidence = peer_order_evidence(data, placements, candidates) if candidates else {}
-    proposals = {
-        key: dict(choice_ids=layouts[key]["choice_ids"].copy(), randomization={
-            "Type": "All" if row["kind"] in ("graded_text_choices", "parallel_shuffled_grids") else "None"
-        })
-        for key, row in evidence.items()
-    }
+    evidence = peer_order_evidence(data, placements, candidates, questions=questions) if candidates else {}
+    proposals = {}
+    for key, row in evidence.items():
+        ids = layouts[key]["choice_ids"].copy()
+        proposals[key] = dict(choice_ids=ids, randomization=_proposal(ids, row["kind"]))
     return evidence, proposals

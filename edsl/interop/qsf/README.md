@@ -59,6 +59,16 @@ Two patterns can suggest a full shuffle.
   Check `witnesses` and `fixed_controls` for a pinned option or another
   exception to that pattern.
 
+For a single-column checkbox grid, `pinned_write_in` suggests shuffling
+the regular rows and keeping the final write-in last. Check that at least
+two other advanced grids with the same column and write-in labels pin
+that row. Review any `fixed_controls` separately. Verify the original
+pool and the write-in position with the author before applying the file.
+For a new design, use `QuestionCheckboxMatrix` with `randomize_items=True`
+and `items_to_pin=[items[-1]]`, where `items` lists the row keys and the
+last key identifies the write-in row. Configure the text input separately
+with Humanize `row_text_questions`.
+
 These suggestions leave the original diagnostic in place. Pass only
 confirmed entries to `--choice-layouts`. Test that rows or choices move
 as intended, scale points and fixed controls stay in order, and reloading
