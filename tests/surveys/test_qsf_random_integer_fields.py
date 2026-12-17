@@ -93,6 +93,11 @@ def test_legacy_random_service_returns_its_configured_response_type(stringify):
         {plan["draw"]: {"answer": 0.5}}
     )["answer"]
     assert answer == ("25" if stringify else 25)
+    service["RequestParams"][1]["value"] = "30 "
+    assert import_qsf(data).assignments == result.assignments
+    service["RequestParams"][1]["value"] = "3 0"
+    assert not any(p.get("kind") == "random_integer" for p in import_qsf(data).assignments)
+    service["RequestParams"][1]["value"] = "30"
     service["Headers"] = [{"key": "X-Custom", "value": "test"}]
     result = import_qsf(data)
     assert not any(p.get("kind") == "random_integer" for p in result.assignments)

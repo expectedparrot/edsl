@@ -961,7 +961,7 @@ def random_integer_service(node):
         if (
             key not in ("min", "max")
             or not isinstance(value, str)
-            or not re.fullmatch(r"-?[0-9]{1,16}", value)
+            or not re.fullmatch(r"-?[0-9]{1,16}", value.strip(" "))
         ):
             return None
         bounds[key] = int(value)

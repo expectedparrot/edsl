@@ -59,3 +59,40 @@ ID and loop row in the import report. Check that the name was submitted
 before its follow-up appeared. A [same-page condition](live-loop-rows.md)
 can reveal a question while someone is typing or choosing an answer.
 It does not submit the name for piping.
+
+## Quote the reply on the active route
+
+Ask one of two questions, then quote the reply. Both values might still
+exist after an edit. Check the route first. When a randomizer selects
+the route, read its original saved answer in both the skip rule and the
+recap. Never draw again to render a prompt.
+
+```python
+from edsl import QuestionFreeText, QuestionMultipleChoice, Survey
+
+route = QuestionMultipleChoice(
+    question_name="place", question_text="Where did you go?",
+    question_options=["Cafe", "Park"],
+)
+cafe = QuestionFreeText(question_name="cafe", question_text="Who was at the cafe?")
+park = QuestionFreeText(question_name="park", question_text="Who was at the park?")
+reply = (
+    "{{ (cafe.answer if place.answer == 'Cafe' and cafe is defined and cafe.answer is string "
+    "else park.answer if place.answer == 'Park' and park is defined and park.answer is string "
+    "else 'the other person') | verbatim }}"
+)
+recap = QuestionFreeText(question_name="recap", question_text="What did " + reply + " say?")
+survey = Survey([route, cafe, park, recap])
+survey.add_skip_rule("cafe", "{{ place.answer }} != 'Cafe'")
+survey.add_skip_rule("park", "{{ place.answer }} != 'Park'")
+saved = Survey.from_dict(survey.to_dict())
+answers = {"place": {"answer": "Cafe"}, "park": {"answer": "Jo"}}
+assert saved["recap"].render(answers).question_text == "What did the other person say?"
+answers["cafe"] = {"answer": "Alex {{ place.answer }}"}
+assert saved["recap"].render(answers).question_text == "What did Alex {{ place.answer }} say?"
+answers["place"] = {"answer": "Park"}
+assert saved["recap"].render(answers).question_text == "What did Jo say?"
+```
+
+An unanswered route uses neutral wording. Put the recap after the page
+collecting the reply.

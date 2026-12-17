@@ -2426,10 +2426,20 @@ for a runnable example. Piping submitted text requires a page break.
 When copying a block for a second treatment, give each entry a distinct
 name and refer to that treatment's entry in its follow-up. For a QSF
 import, inspect `data.recovered_entry_pipes` from `ep surveys import-qsf`.
-These are inferred local references in mutually exclusive blocks. Compare
+For copied alternatives, compare
 each translated prompt with its saved draft and the corresponding prompt
 in the other treatment. Try a distinct response in each treatment and
 check that the follow-up shows only that treatment's answer.
+
+A repeated block can also supply a reply to a later conversation. The
+follow-up must recheck the route and any saved draw after an edit.
+A blank reply on the new path stays blank. For an example run
+`ep skills show edsl-surveys --reference references/visit-pipes.md`.
+
+When an imported conversation has missing question IDs, check entries
+with `kind="transcript"` in `data.recovered_entry_pipes`. Inspect the
+history before each missing turn and compare `local_id` with the later
+pages listed in `witness_ids`. Confirm these inferences before launch.
 
 For **Entered Choices Text Entry** (`EnteredChoicesTextEntry`), each
 filled field on a submitted form creates a visit. If a participant lists

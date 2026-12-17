@@ -4830,6 +4830,29 @@ and `data.recovered_form_references` before deploying. The original,
 replacement, submitted question name and matching question IDs allow
 a reviewer to check this inference against the QSF.
 
+### Text answers in repeated conversations
+
+A later prompt can quote a free-text reply from a block that appears
+on several paths. EDSL requires every placement to be accounted for
+and each pair of paths to be mutually exclusive. It checks the selected
+answer and the saved uniform draw again when rendering. Change the
+branch after answering both versions. The earlier response must stay
+hidden even if the active response is empty.
+
+A missing text ID sometimes occurs in several copies of a transcript.
+Inspect `data.recovered_entry_pipes` for `kind="transcript"`. The importer
+matches the entire visible history up to the missing turn, including
+at least two distinct earlier text references. It requires one matching
+input, two or more prompts with the missing ID and agreement among
+recaps that supply an ID. At least two later pages in the input block
+must confirm the same answer in that position. The original QSF stays
+unchanged.
+
+Check `referenced_id`, `local_id`, `block_id` and `witness_ids` against
+the source. This reconstructs the likely intended conversation. Confirm
+each inference before fielding. A valid reference to a different arm
+keeps its ID, even if that makes one reply blank.
+
 ### Text answers in copied alternatives
 
 A translated radio question can still refer to a missing text question or

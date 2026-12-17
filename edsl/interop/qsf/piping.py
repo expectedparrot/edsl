@@ -291,6 +291,17 @@ class RoutedSlider:
         return "{{ " + " ~ ".join(terms) + " }}"
 
 
+@dataclass(frozen=True)
+class RoutedText:
+    visits: tuple[tuple[str, str], ...]
+
+    def expression(self):
+        # At most one route can match. An empty active answer stays empty.
+        terms = [f"({text_answer_expression(name)} if {condition} else '')"
+                 for condition, name in self.visits]
+        return "(" + " ~ ".join(terms) + ")"
+
+
 def text_answer_expression(name):
     return f"({name}.answer if {name} is defined and {name}.answer is string else '')"
 
@@ -799,7 +810,7 @@ def pipe_text(text, answers, *, prompt=False, expanded=False, keyed_label=False)
                 return match[0]
             expression = name.expression(match[2] == "ChoiceGroup/SelectedChoicesTextEntry")
             return "{{ " + expression + " | verbatim }}" if expression else match[0]
-        if isinstance(name, WriteInText):
+        if isinstance(name, (WriteInText, RoutedText)):
             if not prompt:
                 return match[0]
             return "{{ " + name.expression() + " | verbatim }}"
@@ -986,6 +997,86 @@ def excluded_entry_pipe(compiler, qid, text, answers):
             result = text[:match.start()] + text[match.end():]
             if display(result):
                 return result, dict(source_id=match[1], draw=draw, source_arm=other, target_arm=arm)
+
+
+def transcript_entry_pipe(compiler, qid, text, answers):
+    """Recover one missing turn from the same transcript on later source pages."""
+    from .randomization import uses_source_order
+
+    def plain(value):
+        return " ".join(display(value).split()) if isinstance(value, str) else ""
+
+    def entry(key):
+        return key, "ChoiceTextEntryValue", None
+
+    if (not compiler.closed_inventory or compiler.duplicate_qids
+            or compiler.question_placements[qid] != 1 or text != compiler.raw[qid].get("QuestionText")):
+        return
+    tokens = [m for m in _TEXT.finditer(text) if m[1]]
+    absent = [m for m in tokens if m[1] not in compiler.raw]
+    if len(absent) != 1 or not re.fullmatch(r"QID[0-9]+", absent[0][1]):
+        return
+    token, = absent
+    missing = token[1]
+    if (token.groups() != entry(missing) or compiler.question_placements[missing]
+            or text.count(token[0]) != 1 or token[0] not in plain(text)):
+        return
+    prefix = plain(text).split(token[0])[0]
+    previous = [m for m in tokens if m.start() < token.start()]
+    if (len({m[1] for m in previous}) < 2
+            or any(m.groups() != entry(m[1]) or not isinstance(answers.get(m.groups()), str)
+                   for m in previous)):
+        return
+
+    # The same history must identify one slot everywhere it occurs. Require
+    # the original input prompt as well as independent submitted recaps.
+    sources, refs, targets = [], {}, []
+    for key, raw in compiler.raw.items():
+        prompt = plain(raw.get("QuestionText"))
+        if token[0] in prompt and not prompt.startswith(prefix + token[0]):
+            return
+        if not prompt.startswith(prefix) or not compiler.question_placements[key]:
+            continue
+        if (raw.get("DisplayLogic") or raw.get("DataVisibility") not in (None, {"Hidden": False, "Private": False})
+                or compiler.question_placements[key] != 1):
+            return
+        tail = prompt[len(prefix):]
+        match = _TEXT.match(tail)
+        if match and match.groups() == entry(match[1]):
+            if match[1] == missing:
+                targets.append(key)
+            else:
+                refs[key] = match[1]
+        elif (raw.get("QuestionType") == "TE" and raw.get("Selector") in ("SL", "ML", "ESTB")
+              and tail and "$" not in tail):
+            sources.append(key)
+        else:
+            return
+    if len(sources) != 1 or len(targets) < 2 or set(refs.values()) != set(sources):
+        return
+    local, = sources
+    if not isinstance(answers.get(entry(local)), str):
+        return
+    for block in compiler.source.blocks:
+        if block.type == "trash" or not any(e.question_id == local for e in block.elements):
+            continue
+        if (compiler.block_placements[block.id] != 1 or not uses_source_order(block)
+                or (block.raw.get("Options") or {}).get("Looping")):
+            return
+        pages, page = {}, 0
+        for element in block.elements:
+            if element.kind == "page_break":
+                page += 1
+            elif element.kind == "question":
+                pages[element.question_id] = page
+        witnesses = [k for k in pages if k in refs and pages[k] > pages[local]]
+        if len({pages[k] for k in witnesses}) < 2:
+            return
+        replacement = "$" + "{q://" + local + "/ChoiceTextEntryValue}"
+        return text.replace(token[0], replacement), dict(
+            kind="transcript", referenced_id=missing, local_id=local,
+            block_id=block.id, witness_ids=witnesses,
+        )
 
 
 def copied_entry_pipe(compiler, qid, text, answers):

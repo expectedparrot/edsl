@@ -100,10 +100,10 @@ from .sliders import (
     slider_row_pool, slider_settings, star_slider,
 )
 from .piping import (
-    SliderValues, RoutedSlider, NumericalEntry, budget_entries, ChoiceRecode, SelectedLabel, SelectedPictures, RankedChoices, choice_field_values,
+    SliderValues, RoutedSlider, RoutedText, NumericalEntry, budget_entries, ChoiceRecode, SelectedLabel, SelectedPictures, RankedChoices, choice_field_values,
     static_choice, write_in_sources, checkbox_sources, matrix_sources, rank_sources,
     table_entry_sources, recover_form_reference,
-    copied_entry_pipe,
+    copied_entry_pipe, transcript_entry_pipe,
     unsubmitted_entry_text, redundant_choice_pipe, excluded_entry_pipe,
     pipe_answer_math, pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
     text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
@@ -1667,6 +1667,8 @@ class _Compiler:
         self.submitted_messages = defaultdict(list)
         self.choice_path = {}
         self.choice_visits = defaultdict(list)
+        self.entry_routes = defaultdict(list)
+        self.uniform_arms = {}
         self.partition_visits = defaultdict(list)
         self.slider_visits = defaultdict(list)
         self.guarded_choices = {}
@@ -3255,19 +3257,58 @@ class _Compiler:
                 pipes[qid, "ChoiceNumericEntryValue", row] = RoutedSlider(tuple(choices), decimals)
         return pipes
 
+    def entry_route(self, guard):
+        """Build a prompt condition only if the known choices explain the entire skip rule."""
+        expected = None
+        terms = []
+        for name, (allowed, condition) in self.choice_path.items():
+            if not allowed:
+                return
+            if all(isinstance(v, str) and "{" not in v and "}" not in v for v in allowed):
+                skip = f"not ({condition})"
+                match = f"{name}.answer in {sorted(allowed)!r}"
+            elif len(allowed) == 1 and (arm := self.uniform_arms.get((name, next(iter(allowed))))):
+                skip, lower, upper = arm
+                match = (
+                    f"{name}.answer is number and {name}.answer is not boolean and "
+                    f"{lower!r} <= {name}.answer and {name}.answer < {upper!r}"
+                )
+            else:
+                return
+            expected = exclude_when(expected, skip)
+            terms.append(f"{name} is defined and {match}")
+        if terms and guard == expected:
+            return " and ".join(terms)
+
+    def routed_text_pipes(self, text):
+        pipes = {}
+        for qid in set(re.findall(r"\$\{q://(QID\w+)/ChoiceTextEntryValue\}", text)):
+            visits = self.entry_routes.get(qid)
+            if (not visits or len(visits) < 2 or qid in self.duplicate_qids
+                    or len(visits) != self.question_placements[qid] or len(visits) != self.referenced[qid]):
+                continue
+            if self.disjoint_paths([path for path, _, _ in visits]):
+                pipes[qid, "ChoiceTextEntryValue", None] = RoutedText(
+                    tuple((condition, name) for _, condition, name in visits)
+                )
+        return pipes
+
+    @staticmethod
+    def disjoint_paths(paths):
+        return all(
+            any(path[key][0].isdisjoint(other[key][0]) for key in path.keys() & other.keys())
+            for i, path in enumerate(paths) for other in paths[:i]
+        )
+
     def exclusive_selection(self, qid, test):
         """A positive selection can come from at most one reachable visit."""
         visits = self.choice_visits.get(qid)
         if not visits or len(visits) < 2 or len(visits) != self.referenced[qid]:
             return None
         parts = []
-        for i, (path, answer) in enumerate(visits):
-            for earlier, _ in visits[:i]:
-                if not any(
-                    path[key][0].isdisjoint(earlier[key][0])
-                    for key in path.keys() & earlier.keys()
-                ):
-                    return None
+        if not self.disjoint_paths([path for path, _ in visits]):
+            return None
+        for path, answer in visits:
             expression = self.answer_test(test, answer, allow_missing=True)
             if not expression:
                 return None
@@ -9779,6 +9820,7 @@ class _Compiler:
             for i, child in enumerate(node.children):
                 n = len(node.children)
                 skip = f"not ({i/n!r} <= {answer} and {answer} < {(i+1)/n!r})"
+                self.uniform_arms[draw, i] = skip, i / n, (i + 1) / n
                 with self.selected_path(draw, i, skip):
                     if child.type == "group":
                         steps = ordered[i] if ordered else self.selected_arm_steps(child, nested=True)
@@ -12808,6 +12850,17 @@ class _Compiler:
                     ):
                         self.slider_visits[qid].append((partition, answer))
                     if (
+                        known_placement and self.choice_path and draw is None
+                        and self.question_placements[qid] > 1 and qid not in eligibility
+                        and self.raw[qid].get("QuestionType") == "TE"
+                        and self.raw[qid].get("Selector") in ("SL", "ML", "ESTB")
+                        and len(items) == 1 and items[0].question_type == "free_text"
+                        and not self.raw[qid].get("DisplayLogic")
+                        and not any(skip_statements(e) for e in block.elements)
+                        and (route := self.entry_route(guard))
+                    ):
+                        self.entry_routes[qid].append((self.choice_path, route, items[0].question_name))
+                    if (
                         known_placement and self.choice_path
                         and self.question_placements[qid] > 1 and qid not in eligibility
                         and len(items) == 1 and items[0].question_type in (
@@ -13540,6 +13593,8 @@ class _Compiler:
         choice_labels = None
         column_bank = None
         original_choices = q.choices
+        if self.entry_routes and not archived and "/ChoiceTextEntryValue}" in q.raw_text:
+            text_answers = {**self.routed_text_pipes(q.raw_text), **(text_answers or {})}
         if self.slider_visits and not archived and "ChoiceNumericEntryValue/" in q.raw_text:
             text_answers = {**(text_answers or {}), **self.routed_slider_pipes(q.raw_text)}
         if (text_answers or self.choice_path) and ("${q://" in content or "$e{" in content):
@@ -13560,6 +13615,18 @@ class _Compiler:
                     replace(choice, text="column_" + choice.id) for choice in q.scale
                 ])
             text = pipe_answer_math(q.raw_text, text_answers) if "$e{" in q.raw_text else q.raw_text
+            if (not archived and q.id not in self.loop_positions and "/ChoiceTextEntryValue}" in text
+                    and raw.get("QuestionType") in ("DB", "TE")):
+                repair = transcript_entry_pipe(self, q.id, text, text_answers)
+                if repair:
+                    text, proof = repair
+                    self.recovered_entry_pipes[q.id] = proof
+                    self.report(
+                        q.id, "EntryReference",
+                        f"Inferred {proof['local_id']} in place of {proof['referenced_id']} "
+                        "from matching transcript prompts. Verify before launch.",
+                        category="question_content",
+                    )
             if not archived and q.type == "single_choice" and q.id not in self.loop_positions:
                 repair = copied_entry_pipe(self, q.id, text, text_answers)
                 if repair:
