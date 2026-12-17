@@ -676,6 +676,42 @@ blank on page one. Its ID must still be absent on page two. For imported
 surveys, inspect `data.slider_row_pools` in the CLI receipt to find the
 saved draw and both mappings.
 
+## Repeat the same row order across pages
+
+Ask for the cost of three services, then their quality in the same random
+order. Create a group for each page. List services in the same order
+in both calls, using a separate question name for each answer.
+
+```python
+from edsl import QuestionNumerical, Survey
+
+services = ["bus", "train", "taxi"]
+survey = Survey([
+    QuestionNumerical(question_name=f"{measure}_{service}",
+                      question_text=f"Rate {service} {measure} from 1 to 5.",
+                      min_value=1, max_value=5)
+    for measure in ("cost", "quality") for service in services
+])
+survey.add_question_group("cost_bus", "cost_taxi", "cost")
+survey.add_question_group("quality_bus", "quality_taxi", "quality")
+survey.randomize_question_order(
+    "fees", ["cost_bus", "cost_train", "cost_taxi"], fixed_page_slots=True,
+)
+survey.randomize_question_order(
+    "ratings", ["quality_bus", "quality_train", "quality_taxi"],
+    fixed_page_slots=True, follow_order_of="fees",
+)
+order = survey.draw_question_plan(order_seed=7)["order"]
+assert [q.split("_")[1] for q in order[:3]] == [q.split("_")[1] for q in order[3:]]
+```
+
+The second block reuses the first permutation by position. Each block
+needs the same number of slots. A third page can follow `fees` directly.
+To rate a subset twice, save membership once and skip the same omitted
+IDs on each page after ordering. Individual sampling before the shuffle
+could remove a different slot from each page and is rejected. In Humanize,
+use group presentation and compare both pages after resuming the survey.
+
 ## Balance a subset of rating rows
 
 Suppose each respondent rates nine of sixteen services. Use a shared
@@ -1206,6 +1242,7 @@ received a reservation and which questions they actually saw.
 | Keep each follow-up with its screener as the blocks move | `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md` |
 | Follow up if any sampled copy of a message appeared | `ep skills show edsl-surveys --reference references/message-exposure.md` |
 | Count matching ratings after a shuffle and branch on the count | `ep skills show edsl-surveys --reference references/numeric-row-counts.md` |
+| Shuffle rating rows and repeat the same order on follow-up pages | `ep skills show edsl-surveys --reference references/matched-rows.md` |
 | Shuffle numeric boxes within a page and move the whole page | `ep skills show edsl-surveys --reference references/numeric-rows.md` |
 | Keep a write-in beside Other when rating rows shuffle | `ep skills show edsl-surveys --reference references/matrix-write-ins.md` |
 | Ask a follow-up when every shuffled rating equals zero | `ep skills show edsl-surveys --reference references/all-loop-ratings.md` |

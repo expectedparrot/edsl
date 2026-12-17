@@ -288,6 +288,9 @@ def import_qsf_command(
     For uniform matrix samples, check data.matrix_row_pools and the saved draw IDs.
     For balanced slider and matrix samples, check data.allocations[].rows
     against source row IDs. Run data.row_sample_guide to check the draw.
+    For repeated slider samples, data.slider_row_pools[].displayed lists
+    each follow-up and the order it follows. Check the displayed IDs even
+    when a respondent leaves a rating blank.
     Review fixed_export_ids in data.allocations for recovered fixed matrix slots.
     Inspect data.pre_branch_inputs when a draw reads an incoming scenario
     value before a later branch can overwrite it.

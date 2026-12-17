@@ -2319,10 +2319,12 @@ class Survey(Base):
         blocks_seen: set[str] = set()
         within_page = {}
         page_slot_blocks = []
+        independent_slots = {}
         for block in plan["blocks"]:
             if not isinstance(block, dict) or set(block) not in (
                 {"name", "questions", "method"},
                 {"name", "questions", "method", "fixed_page_slots"},
+                {"name", "questions", "method", "fixed_page_slots", "follow_order_of"},
             ):
                 raise SurveyError(
                     "Each question-order block needs name, questions, and method."
@@ -2360,6 +2362,14 @@ class Survey(Base):
                     or block["method"] != "permute"
                 ):
                     raise SurveyError("fixed_page_slots requires a permuted block.")
+                if "follow_order_of" in block:
+                    source = block["follow_order_of"]
+                    if not isinstance(source, str) or independent_slots.get(source) != len(members):
+                        raise SurveyError(
+                            "follow_order_of requires an earlier independent page-slot shuffle of equal size."
+                        )
+                else:
+                    independent_slots[name] = len(members)
                 page_slot_blocks.append((block, positions))
                 continue
             if positions != list(range(min(positions), max(positions) + 1)):
@@ -2405,7 +2415,7 @@ class Survey(Base):
                     raise SurveyError(
                         f"Moving blocks in {policy['name']!r} would split display groups."
                     )
-            self._validate_block_order_sampling(plan, self.question_sampling)
+        self._validate_block_order_sampling(plan, self.question_sampling)
 
         if plan["blocks"]:
             if page_slot_blocks:
@@ -2451,14 +2461,20 @@ class Survey(Base):
         )
 
     def randomize_question_order(
-        self, block: str, questions: list[str], *, fixed_page_slots: bool = False
+        self, block: str, questions: list[str], *, fixed_page_slots: bool = False,
+        follow_order_of: Optional[str] = None,
     ) -> Survey:
         """Shuffle the named questions per interview.
 
         With fixed_page_slots, permute only their authored slots. Intervening
         questions stay put and each slot retains its original display group.
+        Use follow_order_of to repeat an earlier page-slot shuffle by position.
         """
-        self._add_question_orders([(block, questions, fixed_page_slots)])
+        if follow_order_of is not None and (not fixed_page_slots or not isinstance(follow_order_of, str)):
+            from .exceptions import SurveyError
+            raise SurveyError("follow_order_of needs a named source and fixed_page_slots=True.")
+        order = (block, questions, fixed_page_slots)
+        self._add_question_orders([order if follow_order_of is None else (*order, follow_order_of)])
         return self
 
     def _add_question_orders(self, orders):
@@ -2467,7 +2483,7 @@ class Survey(Base):
 
         candidate = self.question_order
         by_name = {b["name"]: b for b in candidate["blocks"]}
-        for name, questions, fixed_slots in orders:
+        for name, questions, fixed_slots, *leader in orders:
             if not isinstance(name, str):
                 raise SurveyError("Question-order block names must be strings.")
             existing = by_name.get(name)
@@ -2481,6 +2497,8 @@ class Survey(Base):
                 raise SurveyError(f"Question-order block {name!r} already exists.")
             if fixed_slots:
                 existing["fixed_page_slots"] = True
+                if leader:
+                    existing["follow_order_of"], = leader
         self._validate_question_order(candidate)
         self._question_order = candidate
 
@@ -2780,6 +2798,20 @@ class Survey(Base):
         from .exceptions import SurveyError
 
         from .block_order import sampled_block_orders
+
+        # Matched slots require the same positional bank on both pages.
+        # Skip rules can hide rows after ordering. Pre-order samples cannot.
+        linked = {b["follow_order_of"] for b in plan["blocks"] if "follow_order_of" in b}
+        if linked:
+            paired = {q for b in plan["blocks"] if b["name"] in linked or "follow_order_of" in b
+                      for q in b["questions"]}
+            if sampling and sampling["sample_size"] < len(sampling["eligible_questions"]):
+                optional = set(sampling["eligible_questions"]) - set(sampling["required_questions"])
+                if paired.intersection(optional):
+                    raise SurveyError("Question sampling cannot remove matched page slots.")
+            sampled = {name for p in sampled_block_orders(plan) for name in p["blocks"]}
+            if any(b["name"] in sampled and paired.intersection(b["questions"]) for b in plan["blocks"]):
+                raise SurveyError("Block sampling cannot remove matched page slots.")
 
         if sampling:
             members = {b["name"]: b["questions"] for b in plan["blocks"]}

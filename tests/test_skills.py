@@ -1749,3 +1749,19 @@ def test_picture_recipe_reopens_files_and_checks_routes(tmp_path, design):
         result = runner.invoke(app, ["surveys", "show", "pictures.ep"])
         assert result.exit_code == 0, result.output
         assert command in json.loads(result.output)["data"]["randomization_guides"]
+
+
+def test_matched_rows_guide_saves_one_permutation_for_two_pages(tmp_path):
+    import re
+    import shlex
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    command = "ep skills show edsl-surveys --reference references/matched-rows.md"
+    recipe = json.loads(runner.invoke(app, command.split()[1:]).output)["data"]["files"][0]["content"]
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        for line in re.search(r"```sh\n(.*?)\n```", recipe, re.S)[1].splitlines():
+            result = runner.invoke(app, shlex.split(line)[1:])
+            assert result.exit_code == 0, result.output
+        assert command in json.loads(result.output)["data"]["randomization_guides"]
+        exec(re.search(r"```python\n(.*?)\n```", recipe, re.S)[1], {})

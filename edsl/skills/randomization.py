@@ -25,6 +25,7 @@ _RANDOMIZATION_GUIDES = {
     "conditional-matrix-rows": ("edsl-surveys", "Shuffle only the matrix rows with names entered earlier"),
     "message-exposure": ("edsl-surveys", "Sample pages and follow up if a repeated message was shown"),
     "numeric-row-counts": ("edsl-surveys", "Shuffle ratings and count matching rows for a follow-up"),
+    "matched-rows": ("edsl-surveys", "Shuffle rating rows and repeat the same order on follow-up pages"),
     "numeric-rows": ("edsl-surveys", "Shuffle numeric rows and show a running total"),
     "matrix-write-ins": ("edsl-surveys", "Shuffle rating rows with a write-in beside Other"),
     "matrix-rows": ("edsl-surveys", "Shuffle days in an activity grid and keep Tuesday second"),
@@ -83,6 +84,7 @@ _GUIDE_TERMS = {
     "conditional-matrix-rows": "conditional visible entered previously named roster",
     "message-exposure": "displayed exposure notice stimulus copy continued seen message",
     "numeric-row-counts": "tally count matching numerical slider threshold followup",
+    "matched-rows": "repeat same order matched synchronized follow-up slider displayed rows ratings paired",
     "numeric-rows": "numerical number numeric boxes sum total units row input",
     "matrix-write-ins": "matrix writein write text box field other row",
     "matrix-rows": "matrix row grid fixed position pin",
@@ -434,6 +436,13 @@ def guides_for_brief(brief):
             "sampled-options", "screened-draws", "balanced-arms", "stratified-images", "quota-filtered-draws", "quota-fallback", "eligible-block-samples", "balanced-question-samples",
             "mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles", "fixed-section-endings", "conditional-arm-shuffles", "numeric-draws",
         } and design != policy:
+            continue
+        if design == "matched-rows" and not (
+            terms.intersection(map(query.stem, ("row", "rating", "slider", "slot", "question")))
+            and ("same" in query.words or terms.intersection(
+                map(query.stem, ("matched", "paired", "repeat", "synchronized", "reuse"))
+            ))
+        ):
             continue
         if design == "picture-options" and not (
             terms.intersection(map(query.stem, ("image", "picture", "photo", "symbol", "logo", "graphic")))

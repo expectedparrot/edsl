@@ -272,8 +272,11 @@ def _compiler_payload(raw):
         ):
             # Distinguish an explicit uniform row sample from an export
             # missing the presentation flag.
-            if (raw.get("QuestionType") in ("Slider", "Matrix") and key == "Randomization"
-                    and isinstance(policy.get("Advanced"), dict) and policy["Advanced"].get("RandomSubSet")):
+            if key == "Randomization" and (
+                (raw.get("QuestionType") == "Slider" and policy.get("Type") == "SubSet")
+                or (raw.get("QuestionType") in ("Slider", "Matrix")
+                    and isinstance(policy.get("Advanced"), dict) and policy["Advanced"].get("RandomSubSet"))
+            ):
                 continue
             raw = {
                 **raw,
@@ -2673,7 +2676,8 @@ class _Compiler:
                     ):
                         raise ValueError("Shuffled rows require a shared source page")
                     candidate.randomize_question_order(
-                        plan["name"], plan["questions"], fixed_page_slots=True
+                        plan["name"], plan["questions"], fixed_page_slots=True,
+                        follow_order_of=plan.get("follow_order_of"),
                     )
                 elif plan["kind"] == "question_order":
                     names = plan["questions"]
@@ -11277,9 +11281,9 @@ class _Compiler:
                 resolved = preference_ranking(self, q, raw, page_answers)
                 if resolved:
                     q, raw, preference = resolved
-            complement = None
+            slider_sample = None
             if ordered_page and row_block is None and not (display or reactive or display_unknown or uncertain or matrix_carry):
-                complement = self.adjacent_slider_sample(node, q, raw)
+                slider_sample = self.prior_slider_sample(node, q, raw)
             # In-page visibility can change without submitting an entry.
             # Preserve the original page, including any automatic page limit.
             redundant = None
@@ -11358,7 +11362,7 @@ class _Compiler:
                         if raw.get("Selector") == "CS" and fixed_pages and source_reachable
                         and not (prior_exit or current_guard or page_test or display_unknown) else ()
                     ),
-                    complement=complement, budget_inputs=budget_inputs and bool(entry_rows)
+                    slider_sample=slider_sample, budget_inputs=budget_inputs and bool(entry_rows)
                 )
             )
             if conditional_slots and items:
@@ -12313,12 +12317,12 @@ class _Compiler:
             "randomize_items": sample.count > 1, "items_to_pin": pins,
         }), inserted
 
-    def adjacent_slider_sample(self, node, q, raw):
-        """Only reuse a sample on the immediately following, equally guarded page."""
+    def prior_slider_sample(self, node, q, raw):
+        """Reuse a saved row draw only when the source precedes this page."""
         dynamic = raw.get("DynamicChoices")
         if not isinstance(dynamic, dict) or raw.get("QuestionType") != "Slider":
             return None
-        match = re.fullmatch(r"q://([^/{}]+)/ChoiceGroup/NotDisplayedChoices", str(dynamic.get("Locator")))
+        match = re.fullmatch(r"q://([^/{}]+)/ChoiceGroup/((?:Not)?DisplayedChoices)", str(dynamic.get("Locator")))
         if not match:
             return None
         source = match[1]
@@ -12329,6 +12333,23 @@ class _Compiler:
         if len(plans) != 1:
             return None
         plan, = plans
+        if match[2] == "DisplayedChoices":
+            # The source must be an unconditional earlier sibling on this
+            # path. A subsequent nested branch or allocation can narrow it.
+            def follows(parent):
+                if parent.type in ("root", "branch", "group"):
+                    for i, step in enumerate(parent.children):
+                        if step.id == plan["flow_id"] and step.type in ("block", "standard"):
+                            return any(contains(child) for child in parent.children[i+1:])
+                return any(follows(child) for child in parent.children)
+
+            def contains(step):
+                return step.id == node.id or any(contains(child) for child in step.children)
+
+            if (not node.id or not plan["flow_id"] or self.scripted or not follows(self.execution_flow)
+                    or raw.get("Randomization") and not simple_order(raw["Randomization"], "None")):
+                return None
+            return plan, match[2]
 
         def single(step, qid):
             block = self.blocks.get(step.block_id)
@@ -12343,7 +12364,7 @@ class _Compiler:
                         return True
             return any(adjacent(child) for child in parent.children)
 
-        return plan if adjacent(self.execution_flow) else None
+        return (plan, match[2]) if adjacent(self.execution_flow) else None
 
     def allocate_slider_rows(self, node, q, items, sample, page_start, guard):
         """Reserve membership at page entry. Shuffle the original row slots independently."""
@@ -12547,7 +12568,7 @@ class _Compiler:
             c.id: item.question_name for c, item in zip(question.choices, items, strict=True)
         }}
 
-    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, label_fields=None, carry=None, row_conditions=None, row_sample=None, complement=None, budget_inputs=False, deleted_rating=None, form_choices=None, required_cells=()):
+    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, label_fields=None, carry=None, row_conditions=None, row_sample=None, slider_sample=None, budget_inputs=False, deleted_rating=None, form_choices=None, required_cells=()):
         if (not archived and q.type == "matrix_single" and raw.get("Selector") == "Likert"
                 and not q.scale and not drawn_prompt and q.id not in self.loop_positions):
             messages = display_matrix(self, q, raw, flow_id)
@@ -12556,7 +12577,8 @@ class _Compiler:
         inherited = None
         if raw.get("QuestionType") == "Slider" and raw.get("DynamicChoices"):
             inherited = carried_slider_rows(
-                q, raw, self.questions, self.raw, archived=archived, undisplayed=complement is not None
+                q, raw, self.questions, self.raw, archived=archived,
+                slider_group=slider_sample[1] if slider_sample else None,
             )
             if inherited:
                 _, choices, fields = inherited
@@ -13856,13 +13878,29 @@ class _Compiler:
             if inherited and not settings:
                 self.report(q.id, "DynamicChoices", "Inherited slider settings require review")
                 return []
-            if inherited and complement:
-                gate = complement["question"]
+            if inherited and slider_sample:
+                membership, group = slider_sample
+                gate = membership["question"]
                 answer = "{{ " + gate + ".answer if " + gate + " else None }}"
                 rows = {c.id[1:]: item.question_name for c, item in zip(q.choices, items, strict=True)}
-                for cid, target in rows.items():
-                    self.rules.append((target, f"not {answer} or {'|' + cid + '|'!r} in ({answer} or '')"))
-                complement["not_displayed"] = dict(source_id=q.id, flow_id=flow_id, rows=rows)
+                follower = dict(source_id=q.id, flow_id=flow_id, rows=rows)
+                if group == "DisplayedChoices":
+                    leader = next(p for p in self.question_plans
+                                  if p["kind"] == "slider_row_order" and p["source_id"] == inherited[0])
+                    follower["follow_order_of"] = leader["name"]
+                    membership.setdefault("displayed", []).append(follower)
+                    self.question_plans.append(dict(
+                        kind="slider_row_order", source_id=q.id, flow_id=flow_id,
+                        follow_order_of=leader["name"], rows=list(rows.values()),
+                        name=make_name(f"{name}_row_order", q.id, self.names),
+                        questions=list(rows.values()), sample_size=len(rows),
+                    ))
+                    for cid, target in rows.items():
+                        self.rules.append((target, f"{'|' + cid + '|'!r} not in ({answer} or '')"))
+                else:
+                    for cid, target in rows.items():
+                        self.rules.append((target, f"not {answer} or {'|' + cid + '|'!r} in ({answer} or '')"))
+                    membership["not_displayed"] = follower
             self.slider_settings.update(settings)
             if picture_rules or slider_prompt_css:
                 for item in items:

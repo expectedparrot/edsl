@@ -87,12 +87,12 @@ def _archived_slider_bank(question, raw, questions, definitions):
     return bank
 
 
-def carried_slider_rows(question, raw, questions, definitions, *, archived, undisplayed=False):
+def carried_slider_rows(question, raw, questions, definitions, *, archived, slider_group=None):
     """Copy the source labels. A verified draw can separately gate their visibility."""
     if raw.get("Selector") not in ("HSLIDER", "HBAR"):
         return None
-    bank = all_choice_bank(question, raw, questions, definitions, slider=True, undisplayed=undisplayed)
-    if not bank and archived and not undisplayed:
+    bank = all_choice_bank(question, raw, questions, definitions, slider=True, slider_group=slider_group)
+    if not bank and archived and not slider_group:
         bank = _archived_slider_bank(question, raw, questions, definitions)
     if not bank:
         return None

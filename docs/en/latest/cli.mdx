@@ -387,6 +387,14 @@ any other conditions that can still show the follow-up.
 
 ### Check instructions to continue
 
+Use `ep surveys add-question-order-block` with `--fixed-page-slots` and
+`--follow-order-of ratings` to repeat the permutation of a previously
+defined page-slot block called `ratings`. List the new questions in the
+same underlying item order. After a QSF import, compare each entry in
+`data.slider_row_pools[].displayed` with the source row IDs. Run
+`ep skills show edsl-surveys --reference references/matched-rows.md`
+for a worked example.
+
 Review `data.navigation_messages` after `ep surveys import-qsf`. Compare
 each source question with its `optional_source` and check the original
 `force_response` flag and `unused_recodes`. In preview, verify that the

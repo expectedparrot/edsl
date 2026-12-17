@@ -599,3 +599,71 @@ def test_uniform_grid_requires_complete_unambiguous_slots(fault):
     report = import_qsf(data)
     assert not report.assignments
     assert any(d.feature == "Randomization" for d in report.diagnostics)
+
+
+def repeated_sliders():
+    data = split_sliders()
+    first, second = [e["Payload"] for e in data["SurveyElements"][:2]]
+    first["Randomization"] = dict(Type="SubSet", Advanced=None, TotalRandSubset="2", EvenPresentation=False)
+    second.pop("Randomization")
+    second["DynamicChoices"]["Locator"] = "q://QIDrating/ChoiceGroup/DisplayedChoices"
+    return data
+
+
+def test_displayed_sliders_reuse_membership_and_order(tmp_path):
+    import json
+    from tests.test_cli_qsf import invoke
+
+    source = tmp_path / "repeated.qsf"
+    source.write_text(json.dumps(repeated_sliders()))
+    result, response = invoke(source, tmp_path / "repeated.ep")
+    assert result.exit_code == 0, result.output
+    plan, = response["data"]["slider_row_pools"]
+    later, = plan["displayed"]
+    assert plan["pool"] == ["1", "2", "3"] and plan["sample_size"] == 2
+    assert later["source_id"] == "QIDlater"
+    saved = Survey.load(str(tmp_path / "repeated.ep"))
+    leader, follower = saved.question_order["blocks"]
+    assert follower["follow_order_of"] == later["follow_order_of"] == leader["name"]
+    orders = set()
+    for seed in range(24):
+        draw = saved.draw_question_plan(order_seed=seed)
+        assert len(set(draw["question_order_seeds"].values())) == 1
+        first, second = [
+            tuple(key for n in draw["order"] for key, name in bank["rows"].items() if name == n)
+            for bank in (plan, later)
+        ]
+        assert first == second
+        orders.add(first)
+    assert len(orders) == 6
+    for bank in (plan, later):
+        for key, name in bank["rows"].items():
+            idx = saved.question_names.index(name)
+            rule, = saved.rule_collection.applicable_rules(idx, before_rule=True)
+            assert rule.evaluate({plan["question"] + ".answer": "|1|3|"}) == (key == "2")
+            assert rule.evaluate({plan["question"] + ".answer": None})
+
+
+@pytest.mark.parametrize("change", ["missing_flag", "balanced", "no_count", "bad_order", "another_draw", "reversed", "siblings"])
+def test_displayed_slider_needs_a_known_prior_draw(change):
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    data = repeated_sliders()
+    first, second, _, flow = [e["Payload"] for e in data["SurveyElements"]]
+    if change == "missing_flag":
+        del first["Randomization"]["EvenPresentation"]
+    if change == "balanced":
+        first["Randomization"]["EvenPresentation"] = True
+    if change == "no_count":
+        first["Randomization"]["TotalRandSubset"] = ""
+    if change == "bad_order":
+        first["ChoiceOrder"] = [1, 2, 2]
+    if change == "another_draw":
+        second["Randomization"] = {"Type": "All"}
+    if change == "reversed":
+        flow["Flow"].reverse()
+    if change == "siblings":
+        flow["Flow"] = [randomizer(flow["Flow"], SubSet=1, EvenPresentation=True)]
+    report = import_qsf(data, allocation_scope="test")
+    assert any(d.feature == "DynamicChoices" for d in report.diagnostics)
+    assert not any("displayed" in a for a in report.assignments)

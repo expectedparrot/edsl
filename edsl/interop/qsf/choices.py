@@ -8,7 +8,7 @@ import re
 from .randomization import position_list
 
 
-def all_choice_bank(question, raw, questions, definitions, *, slider=False, label_only=False, undisplayed=False):
+def all_choice_bank(question, raw, questions, definitions, *, slider=False, label_only=False, slider_group=None):
     """Resolve an explicit unfiltered copy in definition order, never respondent order."""
     from .questions import display
 
@@ -26,7 +26,7 @@ def all_choice_bank(question, raw, questions, definitions, *, slider=False, labe
         ))
     ):
         return None
-    group = "NotDisplayedChoices" if undisplayed else r"AllChoices\?displayLogic=0"
+    group = re.escape(slider_group) if slider_group else r"AllChoices\?displayLogic=0"
     match = re.fullmatch(r"q://([^/{}]+)/ChoiceGroup/" + group, str(dynamic.get("Locator")))
     if not match or match[1] == question.id or match[1] not in questions:
         return None
@@ -975,6 +975,20 @@ def row_subset(q, raw):
         policy["EvenPresentation"] = False
     elif policy.get("EvenPresentation") not in (True, "true"):
         return None
+    if slider and policy.get("Type") == "SubSet":
+        count = str(policy.get("TotalRandSubset"))
+        order = raw.get("ChoiceOrder")
+        if (
+            policy.keys() - {"Type", "Advanced", "TotalRandSubset", "EvenPresentation"}
+            or policy.get("Advanced") is not None or policy["EvenPresentation"] is not False
+            or not re.fullmatch(r"[1-9][0-9]{0,8}", count) or int(count) >= len(q.choices)
+            or not isinstance(order, list) or list(map(str, order)) != [c.id for c in q.choices]
+            or not isinstance(raw.get("Choices"), dict) or set(raw["Choices"]) != set(map(str, order))
+        ):
+            return None
+        policy = dict(Type="Advanced", EvenPresentation=False, Advanced=dict(
+            FixedOrder=["{~SubSet~}"] * int(count), RandomSubSet=order, TotalRandSubset=count,
+        ))
     sample = static_subset(q, {**raw, "Randomization": policy}, allow_fixed=matrix)
     if (
         sample and sample.count < len(sample.ids) and not policy["Advanced"].get("Undisplayed")

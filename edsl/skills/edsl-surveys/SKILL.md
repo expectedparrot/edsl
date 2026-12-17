@@ -96,6 +96,8 @@ For [a shuffled card sort with a conditional follow-up](references/group-rank.md
 
 For a follow-up about a [notice repeated in several arms](references/message-exposure.md), give each message a separate name. Test for any `continued` response after all the arms. Exercise each copy and a path without the notice.
 
+To [repeat a shuffled order across pages](references/matched-rows.md), use `follow_order_of` with equal-sized groups of fixed page slots. Share the membership rule when both pages rate the same sample.
+
 To [shuffle boxes inside a moving page](references/numeric-rows.md), group the inputs first, use fixed page slots for the rows and a separate block order for the pages. Reopen both files and check all four paths. A displayed total does not enforce a required sum.
 
 For a [write-in beside a shuffled matrix row](references/matrix-write-ins.md), put a native free-text question after the grid on its page. Map its exact row key in `row_text_questions`. Test changes to the rating and the write-in independently.

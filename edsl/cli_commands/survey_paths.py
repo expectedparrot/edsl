@@ -94,7 +94,10 @@ def _routes(survey, case):
     names = survey.question_names
     policies = {policy["name"]: policy for policy in plan.get("block_order", [])}
     sampling = survey.question_sampling
-    shuffled_blocks = [b for b in plan["blocks"] if b["method"] == "permute"]
+    # Followers derive their slots from a leader, including for explicit path checks.
+    shuffled_blocks = [
+        b for b in plan["blocks"] if b["method"] == "permute" and "follow_order_of" not in b
+    ]
     members_of = {block["name"]: block["questions"] for block in plan["blocks"]}
 
     def check_sequence(order_name, sequence):

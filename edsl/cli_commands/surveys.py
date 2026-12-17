@@ -822,8 +822,13 @@ def register(surveys_group: click.Group) -> None:
         "--fixed-page-slots", is_flag=True,
         help="Shuffle only the listed slots inside existing page groups. Other prompts stay fixed.",
     )
+    @click.option(
+        "--follow-order-of", default=None,
+        help="Match the positions of an earlier equal-sized --fixed-page-slots shuffle.",
+    )
     def add_question_order_block(
         survey_path: str,
+        follow_order_of: str | None,
         fixed_page_slots: bool,
         block_name: str,
         questions: tuple[str, ...],
@@ -841,7 +846,8 @@ def register(surveys_group: click.Group) -> None:
         try:
             survey = _load_survey(survey_path, preview=True)
             survey.randomize_question_order(
-                block_name, list(questions), fixed_page_slots=fixed_page_slots
+                block_name, list(questions), fixed_page_slots=fixed_page_slots,
+                follow_order_of=follow_order_of,
             )
             saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
@@ -2154,6 +2160,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
                 guides.append(_guide_command("live-loop-rows"))
     if any(b.get("fixed_page_slots") for b in survey.question_order["blocks"]):
         guides.append(_guide_command("page-slots"))
+    if any("follow_order_of" in b for b in survey.question_order["blocks"]):
+        guides.append(_guide_command("matched-rows"))
     # The Humanize file is separate. Suggest the recipe only for a
     # within-page permutation of multiple numerical answers.
     numerical = {q.question_name for q in survey.questions if q.question_type == "numerical"}

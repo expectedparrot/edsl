@@ -397,16 +397,20 @@ def arrange(plan, names, shuffled, drawn):
     """
     order = list(names)
     present = set(order)
+    members_of = {block["name"]: block["questions"] for block in plan["blocks"]}
     for block in plan["blocks"]:
         if block["method"] != "permute":
             continue
         members = [q for q in block["questions"] if q in present]
-        chunk = [q for q in shuffled.get(block["name"], members) if q in present]
+        if "follow_order_of" in block:
+            source = block["follow_order_of"]
+            paired = dict(zip(members_of[source], block["questions"], strict=True))
+            chunk = [paired[q] for q in shuffled.get(source, members_of[source]) if paired[q] in present]
+        else:
+            chunk = [q for q in shuffled.get(block["name"], members) if q in present]
         spots = sorted(order.index(q) for q in members)
         for spot, shown in zip(spots, chunk):
             order[spot] = shown
-
-    members_of = {block["name"]: block["questions"] for block in plan["blocks"]}
 
     def size(policy):
         return sum(len(members_of[name]) for name in policy["blocks"])

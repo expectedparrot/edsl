@@ -303,6 +303,9 @@ For a uniform slider sample, inspect `data.slider_row_pools`. Compare
 `question` to the saved membership result. If `not_displayed` is present,
 leave one visible row unanswered. Check that the next bank shows exactly
 the remaining IDs and that refreshing either page preserves its order.
+When `displayed` is present, compare each bank's row IDs and order with
+the first page, including unanswered rows. Check each branch and revisit
+each timed page. Use [matched rows](matched-rows.md) to build this design.
 For `hidden_slider_rows`, verify the named controls never appear. When a
 timed page samples whole banks, every row in the chosen bank must appear
 together with the fixed prompts and a single clock.

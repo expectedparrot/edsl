@@ -2100,6 +2100,21 @@ blocks under the same ordered parent. Leaving a visible slider unanswered
 does not move it to the second page. Inspect `uniform_slider_subset` and
 its optional `not_displayed` mapping in `data.slider_row_pools`.
 
+### Repeat displayed slider rows
+
+A simple `SubSet` with an explicit uniform draw and a complete ordered
+bank can use the same membership mechanism. A later `DisplayedChoices`
+slider can reuse it when the source block precedes the follow-up on
+every route to that block. The follow-up may sit inside a subsequent
+branch or allocation. Each entry in `data.slider_row_pools[].displayed`
+records its own response names by source ID. A skipped branch shows
+none of its rows. Each page retains its own timer, scale and starts.
+
+The locator specifies membership. In the absence of a separate ordering
+policy, the importer repeats the source permutation with `follow_order_of`.
+Confirm that order against the author's design. An independent draw on
+the target or a source in an alternative branch remains under review.
+
 An advanced permutation with explicit `Undisplayed` IDs keeps those rows
 permanently skipped and outside the shuffle. See `hidden_slider_rows` in
 the same receipt. A single uniform question slot on a timed page can

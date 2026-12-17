@@ -56,6 +56,9 @@ def draw_order(plan, names, seed):
         if block["method"] != "permute":
             continue
         name = block["name"]
+        if "follow_order_of" in block:
+            block_seeds[name] = block_seeds[block["follow_order_of"]]
+            continue
         digest = hashlib.sha256(f"question-order-v1:{seed}:{name}".encode()).digest()
         block_seeds[name] = int.from_bytes(digest[:8], "big")
         chunk = [q for q in block["questions"] if q in present]
