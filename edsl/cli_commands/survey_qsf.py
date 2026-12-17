@@ -216,7 +216,8 @@ def import_qsf_command(
     scales. The local report can contain answer keys in choice_scoring.
     The import never applies a proposal. For parallel blocks in one draw,
     check data.inferred_matrix_orders for fixed or independently shuffled
-    rows in the draft. Check data.inferred_card_shuffles
+    rows in the draft. See data.inferred_scale_shuffles for missing row
+    order among shuffled scales. Check data.inferred_card_shuffles
     and data.inferred_slider_shuffles for draft full shuffles in balanced
     picture and two-row slider tasks. Confirm or override
     these with --choice-layouts before launch.
@@ -851,6 +852,7 @@ def import_qsf_command(
         "proposed_choice_layouts": report.proposed_choice_layouts,
         "inferred_card_shuffles": report.inferred_card_shuffles,
         "inferred_option_orders": report.inferred_option_orders,
+        "inferred_scale_shuffles": report.inferred_scale_shuffles,
         "inferred_matrix_orders": report.inferred_matrix_orders,
         "inferred_slider_shuffles": report.inferred_slider_shuffles,
         "scale_totals": report.scale_totals,
@@ -1913,6 +1915,7 @@ def import_qsf_command(
         "proposed_choice_layouts": report.proposed_choice_layouts,
         "inferred_card_shuffles": report.inferred_card_shuffles,
         "inferred_option_orders": report.inferred_option_orders,
+        "inferred_scale_shuffles": report.inferred_scale_shuffles,
         "inferred_matrix_orders": report.inferred_matrix_orders,
         "inferred_slider_shuffles": report.inferred_slider_shuffles,
         "scale_totals": report.scale_totals,
@@ -2179,6 +2182,12 @@ def import_qsf_command(
             "code": "QSF_INFERRED_OPTION_ORDER",
             "message": "The draft follows comparable choices in a shuffled block. "
                        "Review inferred_option_orders and confirm the option order before launch.",
+        })
+    if summary["inferred_scale_shuffles"]:
+        warnings.append({
+            "code": "QSF_INFERRED_SCALE_SHUFFLE",
+            "message": "Only the sibling scales specify item order. Review inferred_scale_shuffles "
+                       "and confirm the missing grid layout before launch.",
         })
     if summary["inferred_matrix_orders"]:
         warnings.append({

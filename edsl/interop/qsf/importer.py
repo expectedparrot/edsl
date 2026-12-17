@@ -824,6 +824,7 @@ class QSFImportResult(_GraphicCaptions):
     proposed_choice_layouts: dict[str, dict] = field(default_factory=dict)
     choice_scoring: dict[str, dict] = field(default_factory=dict)
     inferred_option_orders: dict[str, dict] = field(default_factory=dict)
+    inferred_scale_shuffles: dict[str, dict] = field(default_factory=dict)
     inferred_matrix_orders: dict[str, dict] = field(default_factory=dict)
     inferred_slider_shuffles: dict[str, dict] = field(default_factory=dict)
     inferred_card_shuffles: dict[str, dict] = field(default_factory=dict)
@@ -1193,6 +1194,7 @@ def import_qsf(
     full shuffles in parallel grids or graded quizzes. Pass order_evidence
     to review a local Qualtrics CSV with ranks, display orders or matrix
     responses, or a legacy SPSS .sav with numbered display order parts.
+    Check inferred_scale_shuffles for a proposed row shuffle inside an item battery.
     Check inferred_matrix_orders for fixed or shuffled rows in repeated blocks.
     Inspect inferred_option_orders for draft order in graded quizzes and
     numbered scales. Use encode_scored_choices to map saved answers locally.
@@ -1292,6 +1294,7 @@ def import_qsf(
             raise ValueError("quota_exit_priority needs distinct EndCurrentSurvey quota IDs")
     data, layouts = restore_choice_layouts(data, choice_layouts)
     evidence, proposed, inferred_layouts = {}, {}, {}
+    scale_shuffles = {}
     card_shuffles, slider_shuffles, matrix_orders, option_orders = {}, {}, {}, {}
     if order_evidence is not None:
         from .order_evidence import review_choice_orders
@@ -1309,7 +1312,11 @@ def import_qsf(
         )
         matrix_orders = infer_matrix_orders(reachable, data, placements, layouts, evidence)
         option_orders = infer_option_orders(reachable, data, placements, layouts, evidence)
-        if matrix_orders or option_orders:
+        if not evidence:
+            from .scale_shuffles import infer_scale_shuffle
+
+            scale_shuffles = infer_scale_shuffle(reachable, data, placements, layouts)
+        if matrix_orders or option_orders or scale_shuffles:
             proposed = {}
         if allocation_scope:
             from .card_shuffles import infer_card_shuffles
@@ -1317,7 +1324,7 @@ def import_qsf(
 
             card_shuffles = infer_card_shuffles(reachable, data, placements, layouts)
             slider_shuffles = infer_slider_shuffles(reachable, data, placements, layouts)
-        inferred_layouts = {**card_shuffles, **slider_shuffles, **matrix_orders, **option_orders}
+        inferred_layouts = {**card_shuffles, **slider_shuffles, **matrix_orders, **option_orders, **scale_shuffles}
         if inferred_layouts:
             data, _ = restore_choice_layouts(data, {
                 key: dict(choice_ids=row["choice_ids"], randomization=row["randomization"])
@@ -1488,6 +1495,13 @@ def import_qsf(
             key, "InferredOptionOrder",
             f"Missing option layout in {info['block_id']}. The draft {order}. "
             "Confirm the answer order separately from the question shuffle before launch.",
+        ))
+    for key, info in scale_shuffles.items():
+        result.inferred_scale_shuffles[key] = info
+        result.diagnostics.append(QSFDiagnostic(
+            key, "InferredScaleShuffle",
+            f"Missing matrix layout in {info['flow_id']}. Only sibling question shuffles survive. "
+            "The draft shuffles all rows. Confirm whether rows were pinned, sampled or reversed.",
         ))
     for key, info in matrix_orders.items():
         result.inferred_matrix_orders[key] = info

@@ -124,6 +124,25 @@ null stays null. Unknown labels raise an error. Unmapped questions are
 omitted. The lookup leaves categories separate and adds no score to
 the survey or Humanize schema.
 
+**Review shuffled scales with a missing matrix layout.** Suppose
+a flow randomizer permutes three or more blocks. All but one start with
+instructions and shuffle every rating question on one page. The last
+scale uses a single matrix with an empty advanced row layout. Check
+`data.inferred_scale_shuffles` for the flow, matrix block, sibling item
+pools and draft order. The importer uses the native question plan to
+shuffle each set of statements and `randomize_items=True` for the matrix.
+Answer columns stay fixed. A saved `ConsistentScaleReversal` flag is
+retained in the record. It does not identify any reversing slots.
+
+The `QSF_INFERRED_SCALE_SHUFFLE` warning means that only the sibling
+scales specify their item order. A full shuffle, a forward or reverse
+draw, pinned rows and a subset can yield different experiments. Strict
+mode requires review. Supply `--order-evidence` to inspect records without
+applying this draft. To confirm or override it, pass `--choice-layouts`
+with just `choice_ids` and `randomization` under the grid QID, preserving
+the original consistency flag. For a new design, choose the row policy
+explicitly and test it independently of the block and question shuffles.
+
 **Check repeated matrices inside one flow draw.** The order of blocks,
 the order of whole grids inside a block and the order of rows inside a grid
 are separate decisions. Inspect `data.inferred_matrix_orders` first. The
