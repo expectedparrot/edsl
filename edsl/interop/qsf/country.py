@@ -1,5 +1,6 @@
 """Country comparisons and externally supplied location text."""
 
+from collections import Counter
 import re
 
 # ISO 3166-1 alpha-2. Use the same domain at import and on the respondent server.
@@ -17,6 +18,65 @@ VN VU WF WS YE YT ZA ZM ZW
 
 # Only accept exact, verified Qualtrics display labels.
 _COUNTRY_NAMES = {"United States": "US", "France": "FR"}
+
+
+def _impossible_country_exit(node):
+    """Match a single positive equality guarding only a survey exit."""
+    if (node.type != "branch" or len(node.children) != 1
+            or node.children[0].type != "end_survey"
+            or node.raw.keys() - {"Type", "FlowID", "Description", "BranchLogic", "Flow"}):
+        return None
+    logic = node.branch_logic
+    if not isinstance(logic, dict) or logic.get("Type") != "BooleanExpression" or len(logic) != 2:
+        return None
+    group = logic.get("0")
+    if not isinstance(group, dict) or group.get("Type") != "If" or len(group) != 2:
+        return None
+    test = group.get("0")
+    if (not isinstance(test, dict) or test.get("Type") != "Expression"
+            or test.get("LogicType") != "GeoIP" or test.get("LeftOperand") != "loc://CountryCode"
+            or test.get("Operator") != "EqualTo"
+            or test.keys() - {"Type", "LogicType", "LeftOperand", "Operator", "RightOperand", "Description"}):
+        return None
+    # Preserve the literal comparison only for static uppercase tokens.
+    # Leave unrecognized two-letter codes and piped operands for review.
+    value = test.get("RightOperand")
+    if isinstance(value, str) and re.fullmatch("[A-Z]{3,32}", value):
+        return value
+
+
+def country_exit_inputs(source, reachable, supplied):
+    """Bind each author correction to the original survey, branch, exit and literal."""
+    if supplied is None:
+        supplied = {}
+    if not isinstance(supplied, dict) or not all(isinstance(k, str) for k in supplied):
+        raise ValueError("country_code_replacements must map flow IDs to confirmed country exits")
+
+    def walk(node):
+        yield node
+        for child in node.children:
+            yield from walk(child)
+
+    manifest = {}
+    counts = None
+    for node in reachable.children:
+        literal = _impossible_country_exit(node)
+        if not literal or not isinstance(source.id, str) or not source.id.strip():
+            continue
+        if counts is None:
+            counts = Counter(step.id for step in walk(source.flow) if isinstance(step.id, str))
+        end = node.children[0].id
+        if all(isinstance(k, str) and k.strip() and counts[k] == 1 for k in (node.id, end)):
+            manifest[node.id] = dict(survey_id=source.id, end_flow_id=end,
+                                     literal=literal, replacement_code=None)
+    for key, entry in supplied.items():
+        if (key not in manifest or not isinstance(entry, dict)
+                or not isinstance(entry.get("replacement_code"), str)
+                or entry["replacement_code"] not in COUNTRY_CODES
+                or dict(entry, replacement_code=None) != manifest[key]):
+            raise ValueError(f"{key} needs the original country exit IDs, literal and an ISO replacement_code")
+        manifest[key]["replacement_code"] = entry["replacement_code"]
+    return manifest
 
 
 def country_operand(test):

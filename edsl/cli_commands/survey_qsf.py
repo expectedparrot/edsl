@@ -124,6 +124,10 @@ def _scenario_attachment(package):
     help="JSON from data.slider_sources with a confirmed replacement_qid for each missing slider.",
 )
 @click.option(
+    "--country-code-replacements", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="JSON from data.country_code_replacements with confirmed ISO replacement_code values.",
+)
+@click.option(
     "--empty-branch-conditions", type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="JSON from data.empty_branch_conditions with a confirmed Boolean take_branch per supplied flow ID.",
 )
@@ -169,6 +173,7 @@ def import_qsf_command(
     choice_layouts,
     order_evidence,
     slider_sources,
+    country_code_replacements,
     empty_branch_conditions,
 ):
     """Convert a local QSF or HTTP(S) QSF URL into a reviewable Survey draft.
@@ -182,6 +187,9 @@ def import_qsf_command(
     Omit unresolved questions from the --choice-layouts file.
     For data.slider_sources, confirm the missing ID against the branch and
     every referenced prompt before filling in replacement_qid.
+    Review unreachable exits in data.country_code_replacements.
+    Supply replacement_code only if the author confirms which country
+    should trigger the exit. Keep the original IDs and literal.
     For data.empty_branch_conditions, keep the survey and flow IDs and
     set take_branch only for confirmed conditions. A true value still
     requires every parent condition. Omit unresolved entries.
@@ -613,6 +621,10 @@ def import_qsf_command(
             order_evidence=order_evidence,
             choice_layouts=_read_mapping(choice_layouts, "QIDs to choice layouts") if choice_layouts else None,
             slider_sources=_read_mapping(slider_sources, "missing slider IDs to bindings") if slider_sources else None,
+            country_code_replacements=(
+                _read_mapping(country_code_replacements, "flow IDs to country code replacements")
+                if country_code_replacements else None
+            ),
             empty_branch_conditions=(
                 _read_mapping(empty_branch_conditions, "flow IDs to empty branch conditions")
                 if empty_branch_conditions else None
@@ -759,6 +771,7 @@ def import_qsf_command(
         "order_evidence": report.order_evidence,
         "proposed_choice_layouts": report.proposed_choice_layouts,
         "slider_sources": report.slider_sources,
+        "country_code_replacements": report.country_code_replacements,
         "empty_branch_conditions": report.empty_branch_conditions,
         "text_prefills": {
             name: entry["initial_text"] for name, entry in report.preselected_choices.items()
@@ -1789,6 +1802,7 @@ def import_qsf_command(
         "order_evidence": report.order_evidence,
         "proposed_choice_layouts": report.proposed_choice_layouts,
         "slider_sources": report.slider_sources,
+        "country_code_replacements": report.country_code_replacements,
         "empty_branch_conditions": report.empty_branch_conditions,
         "repeated_choice_ids": report.repeated_choice_ids,
         "inferred_duration_screens": summary["inferred_duration_screens"],

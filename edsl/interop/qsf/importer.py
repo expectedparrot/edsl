@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 
 from .country import (
     LOCATION_TEXT, country_alias_test, country_aliases, country_condition,
-    country_operand, country_name_fragment, location_aliases, location_map_codes,
+    country_exit_inputs, country_operand, country_name_fragment, location_aliases, location_map_codes,
 )
 from .response_quality import (
     quality_expression, quality_inputs, quality_key, quality_predicate, quality_sources,
@@ -806,6 +806,7 @@ class QSFImportResult(_GraphicCaptions):
     order_evidence: dict[str, dict] = field(default_factory=dict)
     proposed_choice_layouts: dict[str, dict] = field(default_factory=dict)
     slider_sources: dict[str, dict] = field(default_factory=dict)
+    country_code_replacements: dict[str, dict] = field(default_factory=dict)
     empty_branch_conditions: dict[str, dict] = field(default_factory=dict)
     repeated_choice_ids: dict[str, dict] = field(default_factory=dict)
 
@@ -1102,6 +1103,7 @@ def import_qsf(
     choice_layouts=None,
     order_evidence=None,
     slider_sources=None,
+    country_code_replacements=None,
     empty_branch_conditions=None,
     quota_exit_priority=None,
     quota_references=None,
@@ -1143,6 +1145,8 @@ def import_qsf(
     Only counts and proposed_choice_layouts are returned. No proposal is applied.
     Use slider_sources to bind a confirmed replacement for a missing slider
     referenced by both a branch and a prompt. Preserve the draft record.
+    For an unreachable country exit, supply a confirmed replacement_code
+    in the corresponding country_code_replacements record.
     For an empty branch predicate, pass the corresponding empty_branch_conditions
     entry with take_branch set to the confirmed Boolean. Parent guards still apply.
     For a missing simple quota in a branch, copy quota_references from
@@ -1207,6 +1211,7 @@ def import_qsf(
         or quota_membership is not None or quota_references is not None
     )
     parsed, after_end = _reachable_root(QSFParser(data).parse() if revised else original)
+    exits = country_exit_inputs(original, parsed.flow, country_code_replacements)
     conditions = empty_branch_inputs(original, parsed.flow, empty_branch_conditions)
     raw_questions = {}
     duplicate_qids = set()
@@ -1253,6 +1258,8 @@ def import_qsf(
     while True:
         compiler = _Compiler(parsed, raw_questions, **settings)
         compiler.repeated_followups = repeated_followups(compiler, conditions)
+        if not compiler.scripted:
+            compiler.country_exits = exits.copy()
         compiler.branch_decisions = {
             key: entry["take_branch"] for key, entry in conditions.items()
             if entry["take_branch"] is not None
@@ -1276,6 +1283,11 @@ def import_qsf(
         raise ValueError(f"Could not apply empty branch conditions for {sorted(compiler.branch_decisions)}")
     result.quota_references = references
     result.quota_membership = membership
+    applied = exits.keys() - compiler.country_exits.keys() if not compiler.scripted else set()
+    unused = (country_code_replacements or {}).keys() - applied
+    if unused:
+        raise ValueError(f"Could not apply country_code_replacements for {sorted(unused)}")
+    result.country_code_replacements = {k: v for k, v in exits.items() if k in applied}
     result.empty_branch_conditions = conditions
     result.slider_sources = bindings
     for entry in bindings.values():
@@ -1726,6 +1738,7 @@ class _Compiler:
         self.has_repeats = any(n > 1 for n in self.question_placements.values())
         self.rotation_scores = rotation_scores(self, self.execution_flow) if self.has_repeats else {}
         self.prior_choice_pages = {}
+        self.country_exits = {}
         self.branch_decisions = {}
         self.repeated_followups = {}
         self.active_answer_branch = None
@@ -5513,7 +5526,21 @@ class _Compiler:
         ):
             self.assignments.append(dict(kind="empty_branch", flow_id=node.id))
             return
-        if (self.branch_decisions and node.id in self.branch_decisions and not position_test and not uncertain
+        if (self.country_exits and node.id in self.country_exits
+                and not guard and not uncertain and not position_test):
+            exit_input = self.country_exits.pop(node.id)
+            if code := exit_input["replacement_code"]:
+                test = dict(node.branch_logic["0"]["0"], RightOperand=code)
+                expr = self.condition_test(test, flow_branch=True)
+            else:
+                expr = "False"
+                self.report(
+                    node.id, "UnreachableCountryExit",
+                    f"Country code {exit_input['literal']!r} cannot match a two-letter code. "
+                    f"Exit {exit_input['end_flow_id']} is unreachable. Confirm the literal or "
+                    "supply country_code_replacements before fielding.",
+                )
+        elif (self.branch_decisions and node.id in self.branch_decisions and not position_test and not uncertain
                 and node.branch_logic == {"Type": "BooleanExpression"}):
             expr = str(self.branch_decisions.pop(node.id))
         elif (self.repeated_followups and node.id in self.repeated_followups

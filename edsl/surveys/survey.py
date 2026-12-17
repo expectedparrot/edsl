@@ -1822,6 +1822,7 @@ class Survey(Base):
         graphics: Optional[dict] = None,
         library_blocks: Optional[dict] = None,
         choice_layouts: Optional[dict] = None,
+        country_code_replacements: Optional[dict] = None,
         empty_branch_conditions: Optional[dict] = None,
         quota_exit_priority: Optional[list[str]] = None,
         completion_model: Optional[str] = None,
@@ -1832,6 +1833,7 @@ class Survey(Base):
         Supply Heat Map images as a graphics mapping from GraphicID to FileStore.
         Map missing local IDs to (source QSF, block ID) with library_blocks.
         Use choice_layouts for author-confirmed orders missing from the QSF.
+        Use country_code_replacements for confirmed corrections to unreachable exits.
         Pass confirmed take_branch values in empty_branch_conditions from the draft.
         List simultaneous automatic exits in quota_exit_priority, highest first.
         Partial translations emit a QSFImportWarning with source locations.
@@ -1852,6 +1854,7 @@ class Survey(Base):
             graphics=graphics,
             library_blocks=library_blocks,
             choice_layouts=choice_layouts,
+            country_code_replacements=country_code_replacements,
             empty_branch_conditions=empty_branch_conditions,
             quota_exit_priority=quota_exit_priority,
             completion_model=completion_model,

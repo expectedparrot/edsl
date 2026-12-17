@@ -1388,6 +1388,23 @@ single-answer questions in one uniquely placed source block, the timed
 package can replay them before the notice. Use the archived timed package
 to test both the labels and clock. The live survey remains unchanged.
 
+Check `data.country_code_replacements` for a direct survey exit such as
+`CountryCode EqualTo REPLACELATER`. The literal can never match Coopr's
+two-letter country code or its blank value for an unknown country. EDSL
+keeps the ending, skips it without requesting a country provider and reports
+`UnreachableCountryExit`. Strict import rejects this draft. Confirm which
+country, if any, should **end** the survey before fielding.
+
+To correct the test, copy the entry keyed by branch ID, keep `survey_id`,
+`end_flow_id` and `literal`, and set `replacement_code` to a confirmed
+uppercase ISO alpha-2 code. Pass the mapping as `--country-code-replacements
+confirmed.json` or `import_qsf(source, country_code_replacements=confirmed)`.
+Omit unconfirmed entries. Test a match, a different country and an unknown
+location through the trusted country provider. This correction applies only
+to a single equality on a root branch with one exit and a static uppercase
+token of 3–32 letters. Two-letter unknowns, nested or combined tests and
+other actions still need review.
+
 GeoIP comparisons on a branch or a question support `EqualTo` and `NotEqualTo` on two-letter ISO country codes, explicit blank values and the exact country names `United States` and `France`. Other names and placeholder operands remain in review. The generated skip rules use `report.country_code_field`. Supply this field in a scenario for a synthetic run. For a browser attempt, publish the companion Humanize schema and configure the trusted country provider in Coopr. Unknown country data matches an explicit blank check and cannot satisfy a named-country inequality.
 
 ## Choice follow-ups

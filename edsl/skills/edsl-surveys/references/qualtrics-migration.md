@@ -2720,6 +2720,23 @@ to `residence` exactly once. Supply the two-letter code in `country_code_field`
 for a simulation. Check any `EmbeddedData` findings for exports or other uses
 of the raw location value separately.
 
+Check `data.country_code_replacements` for a direct survey exit such as
+`CountryCode EqualTo REPLACELATER`. The literal can never match Coopr's
+two-letter country code or its blank value for an unknown country. EDSL
+keeps the ending, skips it without requesting a country provider and reports
+`UnreachableCountryExit`. Strict import rejects this draft. Confirm which
+country, if any, should **end** the survey before fielding.
+
+To correct the test, copy the entry keyed by branch ID, keep `survey_id`,
+`end_flow_id` and `literal`, and set `replacement_code` to a confirmed
+uppercase ISO alpha-2 code. Pass the mapping as `--country-code-replacements
+confirmed.json` or `import_qsf(source, country_code_replacements=confirmed)`.
+Omit unconfirmed entries. Test a match, a different country and an unknown
+location through the trusted country provider. This correction applies only
+to a single equality on a root branch with one exit and a static uppercase
+token of 3–32 letters. Two-letter unknowns, nested or combined tests and
+other actions still need review.
+
 If `report.country_code_field` is set, keep the Humanize schema and check the Coopr country provider before collecting responses. Replay the branch with the expected two-letter code, another code and a blank value in that scenario field. Check both the first page and resume. Unknown country data should never trigger a foreign-country exclusion by itself. Check untranslated names separately.
 
 ## Verify assignments across draws

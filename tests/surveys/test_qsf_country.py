@@ -210,3 +210,97 @@ def test_provider_result_drives_a_local_interview():
         progress_bar=False, stop_on_exceptions=True,
     )
     assert {r.scenario[check.field]: r.answer.get("consent") for r in result} == {True: None, False: "Oui"}
+
+
+def country_exit():
+    data = country_survey("REPLACELATER", "EqualTo")
+    data["SurveyEntry"]["SurveyID"] = "SV_test"
+    branch = data["SurveyElements"][-1]["Payload"]["Flow"][0]
+    branch["Flow"] = [{"Type": "EndSurvey", "FlowID": "FL_exit", "EndingType": "Default"}]
+    return data
+
+
+def test_impossible_exit_and_author_correction(tmp_path):
+    import json
+    from tests.test_cli_qsf import invoke
+    from edsl.interop.qsf.country import COUNTRY_CODES
+
+    data = country_exit()
+    path = tmp_path / "exit.qsf"
+    path.write_text(json.dumps(data))
+    result, draft = invoke(path, tmp_path / "draft.ep")
+    assert result.exit_code == 0, result.output
+    mapping = draft["data"]["country_code_replacements"]
+    report = import_qsf(data)
+    assert report.country_code_field is None
+    assert mapping == report.country_code_replacements == {
+        "FL_device": dict(survey_id="SV_test", end_flow_id="FL_exit",
+                          literal="REPLACELATER", replacement_code=None)
+    }
+    assert [d.feature for d in report.diagnostics] == ["UnreachableCountryExit"]
+    assert report.flow_endings[0]["flow_id"] == "FL_exit"
+    assert report.flow_endings[0]["skip_if"] == "not (False)"
+    result, _ = invoke(path, tmp_path / "strict.ep", "--strict")
+    assert result.exit_code != 0
+
+    mapping["FL_device"]["replacement_code"] = "FR"
+    settings = tmp_path / "confirmed.json"
+    settings.write_text(json.dumps(mapping))
+    output = tmp_path / "confirmed.ep"
+    result, receipt = invoke(path, output, "--strict", "--country-code-replacements", str(settings))
+    assert result.exit_code == 0, result.output
+    assert receipt["data"]["country_code_replacements"] == mapping
+    confirmed = import_qsf(data, country_code_replacements=mapping)
+    field = "scenario." + confirmed.country_code_field
+    for survey in (Survey.git.load(output, sync_coop=False),
+                   Survey.from_qsf(data, country_code_replacements=mapping, strict=True)):
+        rule, = [r for r in survey.rule_collection.non_default_rules if r.before_rule]
+        for code in (*COUNTRY_CODES, "", None, "REPLACELATER", "fr"):
+            assert rule.evaluate({field: code}) == (code not in ("FR", "fr"))
+        assert rule.evaluate({})
+    assert data == country_exit()
+
+
+@pytest.mark.parametrize("update", [
+    {"survey_id": "SV_other"}, {"literal": "OTHER"}, {"end_flow_id": "FL_other"},
+    {"extra": True}, {"replacement_code": "XX"}, {"replacement_code": "us"},
+    {"replacement_code": []}, {"replacement_code": None},
+])
+def test_country_correction_rejects_stale_or_invalid_record(update):
+    data = country_exit()
+    mapping = import_qsf(data).country_code_replacements
+    mapping["FL_device"]["replacement_code"] = "US"
+    mapping["FL_device"].update(update)
+    with pytest.raises(ValueError, match="replacement_code"):
+        import_qsf(data, country_code_replacements=mapping)
+
+
+@pytest.mark.parametrize("case", [
+    "compound", "duplicate", "nested", "operator", "dynamic", "two", "actions", "script",
+])
+def test_ambiguous_country_exit_remains_untranslated(case):
+    data = country_exit()
+    mapping = import_qsf(data).country_code_replacements
+    mapping["FL_device"]["replacement_code"] = "US"
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    branch = flow[0]
+    group = branch["BranchLogic"]["0"]
+    if case == "compound":
+        group["1"] = dict(group["0"], RightOperand="US", Conjunction="Or")
+    elif case == "duplicate":
+        flow[1]["FlowID"] = "FL_exit"
+    elif case == "nested":
+        flow[0] = dict(branch, FlowID="FL_parent", Flow=[branch])
+    elif case == "operator":
+        group["0"]["Operator"] = "NotEqualTo"
+    elif case in ("dynamic", "two"):
+        group["0"]["RightOperand"] = "XX" if case == "two" else "${e://Field/code}"
+    elif case == "actions":
+        branch["Flow"].append(flow.pop())
+    else:
+        data["SurveyElements"][0]["Payload"]["QuestionJS"] = "alert(1)"
+    report = import_qsf(data)
+    assert report.country_code_replacements == {}
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+    with pytest.raises(ValueError):
+        import_qsf(data, country_code_replacements=mapping)
