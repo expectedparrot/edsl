@@ -392,6 +392,8 @@ def import_qsf_command(
     alternative, displayed_qid and optional entry_qid for each arm.
     For cross quotas, match subquota_id (the exported index) to cell_id
     (the coordinate). Compare source_occurrences with the integer limit.
+    A confirmed override_occurrences supersedes percentage_target.
+    Test the automatic exit_question at each cell's own limit.
     For a block jump after a quota check, inspect data.deferred_jumps.
     Compare after_check with each matching page's exit_question before fielding.
     A question quota reads before_qid at page entry. Check hidden_qid

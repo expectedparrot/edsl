@@ -74,6 +74,18 @@ def direct_quota_plan(compiler, *, flow_quotas=False, independent=False):
             return None
         plan = DirectQuotaPlan.prepare(compiler)
         return plan if plan and plan.excluded else None
+    if any(action.get("LogicType") == "Cross" for action in actions):
+        from .cross_quotas import cross_counters
+
+        definitions = _definitions(
+            compiler.source.metadata["qsf_misc_elements"], "EndCurrentSurvey",
+            include_branch_counters=True, allow_cross=True,
+        )
+        counters = definitions and cross_counters(compiler, definitions)
+        plan = DirectQuotaPlan.prepare(compiler, counters=counters) if counters else None
+        if not plan:
+            compiler.report(compiler.source.id, "Quota", "unresolved automatic cross quota grid or scope")
+        return plan
     plan = DirectQuotaPlan.prepare(compiler)
     if plan and independent:
         # Validate all IDs and matching policy before separating counters.
@@ -220,7 +232,14 @@ class DirectQuotaPlan(QuotaPlan):
             tail = compiler.execution_flow.children
             if self.final:
                 tail = tail[:-1]
-            if tail and (values := initial_literals(tail[-1])):
+            values = initial_literals(tail[-1]) if tail else None
+            kinds = {"literal_write"}
+            if tail and tail[-1].id in compiler.recipient_writes:
+                # Only literal siblings of a recognized recipient calculation
+                # have a fixed domain. Never use the formula as a string.
+                values = compiler.recipient_writes[tail[-1].id][0]
+                kinds = {"recipient_remainder_write", "recipient_difference_write"}
+            if values:
                 for key, value in values.items():
                     if key in points or compiler.writer_spellings[key.casefold()] != compiler.writers[key]:
                         continue
@@ -228,7 +247,7 @@ class DirectQuotaPlan(QuotaPlan):
                     if (
                         domain == {value} and name in positions and name not in guarded
                         and positions[name] in final_fields
-                        and any(a.get("kind") == "literal_write" and a["flow_id"] == tail[-1].id
+                        and any(a.get("kind") in kinds and a["flow_id"] == tail[-1].id
                                 and a["fields"].get(key) == name for a in compiler.assignments)
                     ):
                         points[key] = len(compiler.items), ()
@@ -895,7 +914,8 @@ class DirectQuotaPlan(QuotaPlan):
 
         return all(
             boolean_expression(
-                self.definitions[key]["Logic"], different_choice, lambda op, parts: all(parts)
+                self.definitions[key]["Logic"], different_choice,
+                lambda op, parts: any(parts) if op == "and" else all(parts),
             )
             for key in stage
         )

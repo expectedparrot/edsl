@@ -832,6 +832,10 @@ A check with `flow_id` reads the counter at an explicit branch. One counter
 can have both checks. Only `EndCurrentSurvey` has an automatic stop in
 `exit_question`. For mixed groups, follow `data.mixed_quota_guide` and
 inspect `exit_records` on every matching counter, including `ForBranching`.
+For a cross quota, compare `subquota_id`, `cell_id` and `limit` for each
+segment. An explicit `override_occurrences` takes precedence over the
+`percentage_target` when it agrees with the saved cell threshold. Test
+one full segment and one open segment before launch.
 The `source_public_dashboard` flag describes the source sharing setting.
 Importing never publishes counts. The final
 write appears in `question`. After saving, `ep surveys show` lists

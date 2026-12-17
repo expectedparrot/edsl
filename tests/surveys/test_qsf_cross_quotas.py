@@ -115,3 +115,87 @@ def test_cli_reports_both_source_identifiers(tmp_path):
     assert [(p["subquota_id"], p["cell_id"]) for p in plans] == [
         ("0", "0X0"), ("1", "0X1"), ("2", "1X0"), ("3", "1X1")
     ]
+
+
+def automatic_grid():
+    data, quota, _ = grid()
+    elements = data["SurveyElements"]
+    root = next(e["Payload"] for e in elements if e["Element"] == "FL")
+    root["Flow"].pop(1)
+    age = next(e["Payload"] for e in elements if e.get("PrimaryAttribute") == "QIDage")
+    age.pop("ChoiceOrder")
+    age.pop("Choices")
+    age.update(QuestionType="TE", Selector="SL", Validation={"Settings": {
+        "ForceResponse": "ON", "Type": "ContentType", "ContentType": "ValidNumber",
+        "ValidNumber": {"Min": "0", "Max": "100", "NumDecimals": "0"},
+    }})
+    bounds = {"Type": "If"}
+    for i, (operator, operand) in enumerate([("GreaterThanOrEqual", "18"), ("LessThanOrEqual", "29")]):
+        bounds[str(i)] = dict(Type="Expression", LogicType="Question", QuestionID="QIDage",
+                              ChoiceLocator="q://QIDage/ChoiceTextEntryValue", Operator=operator,
+                              RightOperand=operand, Conjuction="50%" if not i else "And")
+    quota["Logic"][1]["0"] = bounds
+    quota.update(QuotaAction="EndCurrentSurvey", EndSurveyOptions={
+        "CountQuotas": "No", "IgnoreResponse": "Yes", "ResponseFlag": "QuotaMet",
+    })
+    cells = quota["CrossLogicDef"] = quota["CrossLogicDef"][::2]
+    for cell in cells:
+        cell["Logic"]["1"] = dict(deepcopy(bounds), Type="AndIf")
+    cells[0].update(Occurrences=1, OverrideOccurrences=1)
+    return data, quota
+
+
+def test_automatic_cross_quota_with_interval_and_override(tmp_path):
+    data, _ = automatic_grid()
+    original = deepcopy(data)
+    report = import_qsf(data, allocation_scope="automatic_grid")
+    assert data == original
+    assert not [d for d in report.diagnostics if d.feature == "Quota"]
+    first, second = report.quotas
+    assert first["percentage_target"] == 1.25
+    assert first["limit"] == first["override_occurrences"] == 1
+    assert second["source_occurrences"] == 1.25 and second["limit"] == 2
+    stop = first["exit_question"]
+    assert stop == second["exit_question"]
+    assert report.humanize_schema["survey"]["discard_on_exit"] == [stop]
+    path = tmp_path / "auto.ep"
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    for i, (gender, age, expected) in enumerate([
+        ("Woman", 17, None), ("Woman", 18, first), ("Woman", 29, "full"),
+        ("Woman", 30, None), ("Man", 24, second), ("Man", 29, second), ("Man", 18, "full"),
+    ]):
+        answers = run(survey, [(str(i), gender, age)])[0].answer
+        assert (answers.get(stop) == "QuotaMet") == (expected == "full")
+        assert [p for p in report.quotas if answers.get(p["question"]) == "counted"] == (
+            [expected] if expected in report.quotas else []
+        )
+
+
+@pytest.mark.parametrize("bad", ["mismatch", "implicit", "bool", "join", "reversed", "other", "stale", "axis"])
+def test_automatic_grid_fails_as_a_unit(bad):
+    data, quota = automatic_grid()
+    cells = quota["CrossLogicDef"]
+    if bad == "mismatch":
+        cells[0]["OverrideOccurrences"] = 2
+    elif bad == "implicit":
+        cells[0].pop("OverrideOccurrences")
+    elif bad == "bool":
+        cells[0]["OverrideOccurrences"] = True
+    elif bad == "axis":
+        quota["Logic"][0]["0"]["0"]["Conjuction"] = "101%"
+    elif bad == "stale":
+        cells[1]["Logic"]["1"]["1"]["RightOperand"] = "28"
+    else:
+        bounds = quota["Logic"][1]["0"]
+        if bad == "join":
+            bounds["1"]["Conjuction"] = "Or"
+        elif bad == "reversed":
+            bounds["0"]["RightOperand"] = "30"
+        else:
+            bounds["1"]["QuestionID"] = "QIDother"
+        for cell in cells:
+            cell["Logic"]["1"] = dict(deepcopy(bounds), Type="AndIf")
+    report = import_qsf(data, allocation_scope="automatic_grid")
+    assert not report.quotas
+    assert any(d.feature == "Quota" for d in report.diagnostics)

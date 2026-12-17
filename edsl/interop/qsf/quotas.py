@@ -42,7 +42,10 @@ def _definitions(
         action_name = data.get("QuotaAction")
         branch_only = include_branch_counters and action_name == "ForBranching"
         hide_block = include_block_counters and action_name == "DontDisplayBlock"
-        cross = allow_cross and data.get("LogicType") == "Cross" and action_name == "ForBranching"
+        cross = (
+            allow_cross and data.get("LogicType") == "Cross"
+            and action_name in ("ForBranching", "EndCurrentSurvey")
+        )
         if (
             not isinstance(key, str)
             or not key

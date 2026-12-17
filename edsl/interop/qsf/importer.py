@@ -7122,8 +7122,23 @@ class _Compiler:
     def bind_recipient_calculations(self, node):
         """Compute from an earlier scenario reader, never from a pasted formula."""
         literals, calculations = self.recipient_writes[node.id]
-        if any(self.writers[k] != 1 and k not in self.conditional_fields for k in literals):
-            return False
+        repeated = {k for k in literals if self.writers[k] != 1 and k not in self.conditional_fields}
+        if repeated:
+            # A final disposition may also be written immediately before
+            # excluded exits. None of those values reaches this declaration.
+            tail = self.execution_flow.children
+            if not (
+                isinstance(self.quotas, DirectQuotaPlan) and len(tail) >= 2
+                and tail[-2] is node and tail[-1] is self.quotas.final
+            ):
+                return False
+            exits = Counter(
+                k for a in self.assignments if a.get("kind") == "exit_literal_write"
+                and a["exit_flow_id"] in self.quotas.excluded for k in a["fields"]
+            )
+            if any(self.writer_spellings[k.casefold()] != self.writers[k]
+                   or self.writers[k] != 1 + exits[k] for k in repeated):
+                return False
         inputs, expressions = {}, {}
         kind = "recipient_remainder_write"
         for key, calc in calculations.items():

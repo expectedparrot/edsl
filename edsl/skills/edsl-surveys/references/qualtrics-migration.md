@@ -667,7 +667,7 @@ draw. An exit with `CountQuotas=No` keeps its slot but skips that write.
 Test an open group, a full group and an early exit. Check that an early
 exit skips the normal completion write even when both conditions match.
 
-For a cross quota used in a branch, inspect `data.completion_quotas`
+For a cross quota used in a branch or an automatic exit, inspect `data.completion_quotas`
 after `ep surveys import-qsf` with `--allocation-scope`. Each cell has
 its own shared counter. The `subquota_id` is the zero-based index in
 `CrossLogicDef`. The `cell_id` gives the coordinates, such as `1X0`.
@@ -679,8 +679,24 @@ EDSL compares completed interviews with the exported `source_occurrences`.
 For 1.25 the first whole count at or above the threshold is 2, shown as
 `limit`. Check fractional thresholds against the original study before
 launch. The importer checks the complete grid against its percentage
-axes. It supports submitted single-choice answers, independent counts
-and branch actions. Automatic cross-quota exits need separate review.
+axes. A saved integer `OverrideOccurrences` must agree with that cell's
+`Occurrences`. The report retains both `override_occurrences` and the
+original `percentage_target`. For example, a target of 5.26 becomes a
+limit of 6 unless the source explicitly sets the cell to 5.
+
+To build a comparable study, collect age as a number and group membership
+as a single choice. Use one `completion_quota(limit)` per combination.
+Read the matching counter once both answers have been submitted. If full,
+end the interview before the next page. Record a qualifying completion
+only at the appropriate exit. A separate overall counter can be checked
+at entry and again before the final write.
+
+The importer recognizes single-choice axes and a numeric interval with
+inclusive integer bounds. Test both endpoints, both adjacent values and
+a different group. Fill one cell and confirm that a neighboring cell
+stays open. Check `exit_question` and `discard_on_exit` on the automatic
+stop. When the source excludes that exit from counts, neither the cell
+nor an overall counter should advance.
 
 After import, inspect `data.completion_quotas` in the CLI result. In
 `checks`, `display_page` identifies a visibility read within the named
