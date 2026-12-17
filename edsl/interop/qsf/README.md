@@ -1627,6 +1627,29 @@ Look in `data.archived_independent_scales` for deleted definitions. Each
 control has its own bounds. A saved thumb position controls initial
 appearance only when custom starts are enabled. It supplies no answer.
 
+When a Constant Sum bar or slider lists conflicting totals such as
+`50, 100`, inspect `data.scale_totals`. The draft leaves the question
+unmapped. To check available evidence, use a local Qualtrics response
+CSV with column names, descriptions and ImportIds in the first three
+rows. The importer matches both `<tag>_<row>` and `<QID>_<row>` for
+each whole-number scale. The receipt includes only aggregate counts in
+`data.scale_total_evidence`. A response that matches neither total can
+indicate a different survey version or a validation problem.
+
+```sh
+ep surveys import-qsf study.qsf -o draft.ep --scale-total-evidence responses.csv
+ep surveys import-qsf study.qsf -o confirmed.ep --scale-totals confirmed.json
+```
+
+Use the second command only after the author confirms that each row
+moves independently with no required sum. Copy just the confirmed entries
+from `data.scale_totals`, keyed by question ID, retaining the survey ID,
+digest, row IDs and source total. Set `independent` to `true`. In Python
+use `import_qsf(source, scale_total_evidence=path)` for the review and
+`import_qsf(source, scale_totals=confirmed)` to apply the decision.
+If a total should be enforced, restore that rule at the source. Recheck
+all rows on the same page and the shuffle that contains them.
+
 For a single numerical text box with a picture, pass the original
 `FileStore` under its Qualtrics graphic ID. Inspect `data.numerical_pictures`
 and verify the Humanize `prompt_content` against the attachment in the

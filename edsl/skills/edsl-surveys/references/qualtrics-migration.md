@@ -475,6 +475,29 @@ Inspect `data.independent_scales` and `data.archived_independent_scales`
 for the imported row keys. Try two values that exceed the nominal sum
 together. Check the thumb positions before submitting either value.
 
+When a Constant Sum bar or slider lists conflicting totals such as
+`50, 100`, inspect `data.scale_totals`. The draft leaves the question
+unmapped. To check available evidence, use a local Qualtrics response
+CSV with column names, descriptions and ImportIds in the first three
+rows. The importer matches both `<tag>_<row>` and `<QID>_<row>` for
+each whole-number scale. The receipt includes only aggregate counts in
+`data.scale_total_evidence`. A response that matches neither total can
+indicate a different survey version or a validation problem.
+
+```sh
+ep surveys import-qsf study.qsf -o draft.ep --scale-total-evidence responses.csv
+ep surveys import-qsf study.qsf -o confirmed.ep --scale-totals confirmed.json
+```
+
+Use the second command only after the author confirms that each row
+moves independently with no required sum. Copy just the confirmed entries
+from `data.scale_totals`, keyed by question ID, retaining the survey ID,
+digest, row IDs and source total. Set `independent` to `true`. In Python
+use `import_qsf(source, scale_total_evidence=path)` for the review and
+`import_qsf(source, scale_totals=confirmed)` to apply the decision.
+If a total should be enforced, restore that rule at the source. Recheck
+all rows on the same page and the shuffle that contains them.
+
 For a budget with a write-in, follow `data.budget_row_guide` and match
 `data.budget_row_inputs` to the source choice IDs. Put the amount and
 text on the same page and check that changing the text leaves the sum

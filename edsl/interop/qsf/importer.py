@@ -805,6 +805,8 @@ class QSFImportResult(_GraphicCaptions):
     choice_layouts: dict[str, dict] = field(default_factory=dict)
     order_evidence: dict[str, dict] = field(default_factory=dict)
     proposed_choice_layouts: dict[str, dict] = field(default_factory=dict)
+    scale_totals: dict[str, dict] = field(default_factory=dict)
+    scale_total_evidence: dict[str, dict] = field(default_factory=dict)
     slider_sources: dict[str, dict] = field(default_factory=dict)
     country_code_replacements: dict[str, dict] = field(default_factory=dict)
     empty_branch_conditions: dict[str, dict] = field(default_factory=dict)
@@ -1102,6 +1104,8 @@ def import_qsf(
     library_blocks=None,
     choice_layouts=None,
     order_evidence=None,
+    scale_totals=None,
+    scale_total_evidence=None,
     slider_sources=None,
     country_code_replacements=None,
     empty_branch_conditions=None,
@@ -1143,6 +1147,8 @@ def import_qsf(
     Review proposed_choice_layouts for matching fixed response scales in
     shuffled groups. Pass order_evidence to check a local two-item rank CSV instead.
     Only counts and proposed_choice_layouts are returned. No proposal is applied.
+    Review conflicting bar or slider totals with scale_total_evidence, a local
+    three-header CSV. Only explicit scale_totals decisions change validation.
     Use slider_sources to bind a confirmed replacement for a missing slider
     referenced by both a branch and a prompt. Preserve the draft record.
     For an unreachable country exit, supply a confirmed replacement_code
@@ -1170,7 +1176,9 @@ def import_qsf(
     from .quota_membership import bind_quota_membership
     from .quota_references import bind_quota_references
     from .slider_sources import bind_slider_sources
+    from .scale_totals import bind_scale_totals
 
+    data, totals, total_evidence = bind_scale_totals(data, scale_totals, scale_total_evidence)
     data, bindings = bind_slider_sources(data, slider_sources)
 
     if quota_membership is not None and not allocation_scope:
@@ -1207,7 +1215,7 @@ def import_qsf(
         evidence, proposed = propose_fixed_orders(data, _block_placements(reachable), layouts)
     data, repeats = collapse_adjacent_choice_ids(data)
     revised = (
-        choice_layouts or repeats or slider_sources
+        choice_layouts or repeats or slider_sources or scale_totals
         or quota_membership is not None or quota_references is not None
     )
     parsed, after_end = _reachable_root(QSFParser(data).parse() if revised else original)
@@ -1289,6 +1297,21 @@ def import_qsf(
         raise ValueError(f"Could not apply country_code_replacements for {sorted(unused)}")
     result.country_code_replacements = {k: v for k, v in exits.items() if k in applied}
     result.empty_branch_conditions = conditions
+    result.scale_totals = totals
+    result.scale_total_evidence = total_evidence
+    for qid, entry in totals.items():
+        if entry["independent"]:
+            visits = [r for r in result.questions if r["qid"] == qid]
+            if compiler.scripted or not visits or any(
+                list(r.get("independent_scales", {})) != entry["row_ids"] for r in visits
+            ):
+                raise ValueError(f"{qid} could not preserve all independent scales")
+        elif any(r["qid"] == qid for r in result.questions):
+            result.diagnostics.append(QSFDiagnostic(
+                qid, "AmbiguousScaleTotal",
+                f"Multiple totals in {entry['source_total']!r}. Check scale_totals with the author. "
+                "Only confirm independent controls if no total should be enforced.",
+            ))
     result.slider_sources = bindings
     for entry in bindings.values():
         if target := entry["replacement_qid"]:

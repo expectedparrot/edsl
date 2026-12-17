@@ -120,6 +120,14 @@ def _scenario_attachment(package):
     help="Attach a missing library block from another QSF. Preserve original question IDs. Repeat per block.",
 )
 @click.option(
+    "--scale-total-evidence", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Review ambiguous scale totals against a local Qualtrics CSV with ImportIds. Reports counts only.",
+)
+@click.option(
+    "--scale-totals", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="JSON from data.scale_totals with independent set to true for author-confirmed independent controls.",
+)
+@click.option(
     "--slider-sources", type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="JSON from data.slider_sources with a confirmed replacement_qid for each missing slider.",
 )
@@ -172,6 +180,8 @@ def import_qsf_command(
     completion_messages,
     choice_layouts,
     order_evidence,
+    scale_totals,
+    scale_total_evidence,
     slider_sources,
     country_code_replacements,
     empty_branch_conditions,
@@ -185,6 +195,9 @@ def import_qsf_command(
     Check the matching question IDs in data.order_evidence before using
     data.proposed_choice_layouts. The import never applies a proposal.
     Omit unresolved questions from the --choice-layouts file.
+    For ambiguous bar or slider totals, check data.scale_total_evidence.
+    Observed sums cannot establish the intended validation. Only supply
+    data.scale_totals records with independent set to true if confirmed.
     For data.slider_sources, confirm the missing ID against the branch and
     every referenced prompt before filling in replacement_qid.
     Review unreachable exits in data.country_code_replacements.
@@ -621,6 +634,8 @@ def import_qsf_command(
             media_urls=_read_mapping(media_urls, "media URLs to playback URLs") if media_urls else None,
             order_evidence=order_evidence,
             choice_layouts=_read_mapping(choice_layouts, "QIDs to choice layouts") if choice_layouts else None,
+            scale_total_evidence=scale_total_evidence,
+            scale_totals=_read_mapping(scale_totals, "question IDs to total decisions") if scale_totals else None,
             slider_sources=_read_mapping(slider_sources, "missing slider IDs to bindings") if slider_sources else None,
             country_code_replacements=(
                 _read_mapping(country_code_replacements, "flow IDs to country code replacements")
@@ -775,6 +790,8 @@ def import_qsf_command(
         "choice_layouts": report.choice_layouts,
         "order_evidence": report.order_evidence,
         "proposed_choice_layouts": report.proposed_choice_layouts,
+        "scale_totals": report.scale_totals,
+        "scale_total_evidence": report.scale_total_evidence,
         "slider_sources": report.slider_sources,
         "country_code_replacements": report.country_code_replacements,
         "empty_branch_conditions": report.empty_branch_conditions,
@@ -1806,6 +1823,8 @@ def import_qsf_command(
         "choice_layouts": report.choice_layouts,
         "order_evidence": report.order_evidence,
         "proposed_choice_layouts": report.proposed_choice_layouts,
+        "scale_totals": report.scale_totals,
+        "scale_total_evidence": report.scale_total_evidence,
         "slider_sources": report.slider_sources,
         "country_code_replacements": report.country_code_replacements,
         "empty_branch_conditions": report.empty_branch_conditions,

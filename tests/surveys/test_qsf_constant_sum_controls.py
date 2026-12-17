@@ -112,3 +112,92 @@ def test_text_budget_with_spacer_keeps_total_and_no_default():
     with pytest.raises(ValueError):
         bounded(answer=[0, 100])
     assert bounded(answer=[1, 99]).answer == [1, 99]
+
+
+def ambiguous_scales(selector="HBAR"):
+    data, raw = scales(selector)
+    data["SurveyEntry"]["SurveyID"] = "SV_scales"
+    raw["Validation"]["Settings"] = {"Type": "ChoicesTotal", "ChoiceTotal": "50, 100"}
+    raw["QuestionText"] = "Estimate ${q://QIDother/QuestionText} twice ${q://QIDother/QuestionText}"
+    return data
+
+
+def evidence(path, *, field="QIDtrips_7", last="55"):
+    import csv
+
+    with path.open("w", newline="") as stream:
+        csv.writer(stream).writerows([
+            ["trips_2", "Respondent", "trips_7"],
+            ["Train", "Name", "Bus"],
+            [json.dumps({"ImportId": k}) for k in ("QIDtrips_2", "Name", field)],
+            [25, "Private example", 25], [60, "Private example", 40],
+            [75, "Private example", last], ["", "Private example", 30],
+        ])
+    return path
+
+
+@pytest.mark.parametrize("selector", ["HBAR", "HSLIDER"])
+def test_total_evidence_never_changes_constraints(tmp_path, selector):
+    data = ambiguous_scales(selector)
+    path = tmp_path / "source.qsf"
+    path.write_text(json.dumps(data))
+    table = evidence(tmp_path / "local.csv")
+    draft = import_qsf(data, scale_total_evidence=table)
+    assert draft.scale_total_evidence == {
+        "QIDtrips": dict(complete=3, incomplete=1, matching={"50": 1, "100": 1}, other=1)
+    }
+    assert not draft.questions[0]["edsl_names"]
+    assert any(d.feature == "AmbiguousScaleTotal" for d in draft.diagnostics)
+    _, receipt = invoke(path, tmp_path / "draft.ep", "--scale-total-evidence", str(table))
+    assert receipt["data"]["scale_total_evidence"] == draft.scale_total_evidence
+    assert "Private example" not in json.dumps(receipt)
+    mapping = receipt["data"]["scale_totals"]
+    assert mapping == draft.scale_totals
+    assert mapping["QIDtrips"]["independent"] is None
+    mapping["QIDtrips"]["independent"] = True
+    confirmed = tmp_path / "confirmed.json"
+    confirmed.write_text(json.dumps(mapping))
+    target = tmp_path / "confirmed.ep"
+    result, receipt = invoke(path, target, "--scale-totals", str(confirmed))
+    assert result.exit_code == 0, result.output
+    assert receipt["data"]["scale_totals"] == mapping
+    report = import_qsf(data, scale_totals=mapping)
+    assert report.source.questions[0].raw_text == data["SurveyElements"][0]["Payload"]["QuestionText"]
+    assert data == ambiguous_scales(selector)
+    for saved in (Survey.git.load(target, sync_coop=False), Survey.from_qsf(data, scale_totals=mapping)):
+        validate_humanize_schema(saved, report.humanize_schema)
+        assert saved.question_names[:2] == ["trips_7", "trips_2"]
+        for name in saved.question_names[:2]:
+            assert "Estimate other twice other" in saved[name].question_text
+            assert saved[name].create_response_model()(answer=99).answer == 99
+
+
+@pytest.mark.parametrize("change", ["swapped", "wrong_id", "text", "range"])
+def test_total_evidence_rejects_inconsistent_rows(tmp_path, change):
+    table = evidence(tmp_path / "data.csv", field={"swapped": "QIDtrips_2", "wrong_id": "QIDx_7"}.get(
+        change, "QIDtrips_7"), last={"text": "missing", "range": "101"}.get(change, "55"))
+    with pytest.raises(ValueError, match="QIDtrips"):
+        import_qsf(ambiguous_scales(), scale_total_evidence=table)
+
+
+@pytest.mark.parametrize("case", [
+    "unconfirmed", "number", "different", "value", "prompt", "source", "valid", "missing", "duplicate",
+])
+def test_confirmed_total_requires_same_question_and_copied_text(case):
+    data = ambiguous_scales()
+    mapping = import_qsf(data).scale_totals
+    mapping["QIDtrips"]["independent"] = {"unconfirmed": None, "number": 1}.get(case, True)
+    elements = data["SurveyElements"]
+    raw = elements[0]["Payload"]
+    if case == "different":
+        data["SurveyEntry"]["SurveyID"] = "SV_other"
+    if case in ("value", "valid"):
+        raw["Validation"]["Settings"]["ChoiceTotal"] = "10, 90" if case == "value" else "100"
+    if case == "prompt":
+        raw["QuestionText"] += "!!"
+    if case in ("source", "missing"):
+        elements[1]["Payload"]["QuestionText"] = "Revised" if case == "source" else "${e://Field/name}"
+    if case == "duplicate":
+        elements.insert(0, deepcopy(elements[0]))
+    with pytest.raises(ValueError, match="scale_totals"):
+        import_qsf(data, scale_totals=mapping)
