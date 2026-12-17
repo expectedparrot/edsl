@@ -253,6 +253,7 @@ def import_qsf_command(
     Check data.displayed_choice_loops for loops driven by one saved option draw.
     Check data.cell_followups for tables filtered by submitted matrix cells.
     Match source IDs and column IDs before checking shuffled row order.
+    Check entry_kind for text or number validation on entry grids.
     For follow-ups on a matrix, check data.carried_matrix_rows for the
     source, scale ID and row keys, rank columns or slider names.
     Check data.piped_rankings for rankings built from earlier preferences.

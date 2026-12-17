@@ -57,7 +57,7 @@ from .display_graphics import archived_graphic_link, attach_picture_form, bound_
 from .treatment_prompts import formatted_message, panel_fragments, label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .best_worst import best_worst
 from .branch_followups import branch_followup
-from .cell_followups import cell_followup, numeric_table
+from .cell_followups import cell_followup, entry_table
 from .displayed_choices import field_sample, option_lookup
 from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
 from .highlights import highlight
@@ -11169,7 +11169,19 @@ class _Compiler:
             grid = None
             if (ordered_page and row_block is None and not row_conditions
                     and not (subset or reactive or display_unknown or uncertain)):
-                grid = cell_followup(self, q, raw, self.preceding_blocks.get((block.id, node.id), ()))
+                # A page break makes a fixed source in this block available.
+                # An answer from a prior visit or a hidden page may be stale.
+                local_grids = None
+                if raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "TE":
+                    local_grids = {
+                        src: rows[src] for src, skip in fixed_guards.items()
+                        if src in rows and src not in page_answers and src not in eligibility
+                        and skip == guard and self.question_placements[src] == 1
+                    }
+                grid = cell_followup(
+                    self, q, raw, self.preceding_blocks.get((block.id, node.id), ()),
+                    submitted=local_grids,
+                )
                 if grid:
                     row_conditions, empty = grid.conditions, grid.empty
             recovered_form = None
@@ -12540,7 +12552,7 @@ class _Compiler:
                     # carried_slider_rows proved that every position trades.
                     raw["Randomization"] = {"Type": "All"}
                 self.carried_sliders[q.id] = inherited
-        numeric_grid = bool(row_conditions and raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "TE")
+        entry_grid = bool(row_conditions and raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "TE")
         if row_conditions and q.type != "side_by_side":
             # Display conditions are now represented on question_items. Let
             # ordinary row-order handling operate on the remaining settings.
@@ -12652,7 +12664,7 @@ class _Compiler:
                 or flip_options or group_flip or (not row_conditions and matrix_reversal(q, raw) is not None)
                 or matrix_row_layout(q, raw) is not None
                 or (
-                    (q.type == "side_by_side" or numeric_grid)
+                    (q.type == "side_by_side" or entry_grid)
                     and any(
                         simple_order(raw.get(key), kind) for kind in ("All", "None")
                     )
@@ -12687,7 +12699,7 @@ class _Compiler:
                     "Validation",
                     "Additional source rank validation settings require review",
                 )
-        elif not (bounds or required or required_rows or max_diff or numeric_grid) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot", "HL") and q.validation and (
+        elif not (bounds or required or required_rows or max_diff or entry_grid) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot", "HL") and q.validation and (
             q.validation.force_response
             or (
                 q.validation.type not in (None, "None")
@@ -13410,8 +13422,8 @@ class _Compiler:
                 settings = drag_drop_matrix_settings(raw)
                 items = convert_item(q, raw, name, notes)
                 self.matrix_settings[name] = settings
-            elif numeric_grid:
-                items = [numeric_table(q, raw, name, row_conditions)]
+            elif entry_grid:
+                items = [entry_table(q, raw, name, row_conditions)]
             elif q.type == "side_by_side":
                 item, mapping = side_by_side_question(q, raw, name, notes, compiler=self, row_conditions=row_conditions)
                 self.side_by_side[name] = mapping

@@ -108,6 +108,13 @@ section before starting the second. For QSF imports, `data.cell_followups`
 identifies each controlling source cell. Check that selecting the same
 product at a different position still reveals the same price field.
 
+For a signup form, put a page break after the activity matrix. Use
+a `QuestionSideBySide` text column with two required fields per selected
+activity, such as availability and contact details. Check that changing
+the selection removes the old row and that declining every activity skips
+the form. The import report records `entry_kind` as `text` for plain inputs
+and `number` for fields with numeric validation.
+
 ## Reuse a follow-up across balanced arms
 
 Suppose the tea and coffee arms each ask whether the respondent wants

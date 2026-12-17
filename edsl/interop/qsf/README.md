@@ -463,18 +463,24 @@ question, `draw` is its allocator, `rows` lists the source choice IDs and
 a resumed page. Multiple displayed slots, ambiguous source visits and an
 additional random row sample still require review.
 
-### Ask for numbers only on selected rows
+### Ask for text or numbers only on selected rows
 
 A respondent might check which products they tried and then enter prices.
-A submitted matrix cell can control a row in a later numeric entry grid or
-side-by-side table. The source and target may belong to separate full block
+A submitted matrix cell can control a row in a later text or numeric entry
+grid or side-by-side table. A fixed block can collect the selection on one
+page and ask for details after a page break. In-page changes require review.
+The source and target may also belong to separate full block
 shuffles. A source still waiting in the same shuffle is ineligible.
 
 Inspect `data.cell_followups` from `ep surveys import-qsf`. In each record,
 `sources` maps the source QIDs to native question names. For target row
 `4`, a binding `cells["4"] == ["QID1", "9", "8"]` means that source row 9
 must have answer 8 selected. The destination key is `row_4` regardless of
-where either row appears. Numeric entries use a `side_by_side` question.
+where either row appears. Entry grids use a `side_by_side` question.
+Check `entry_kind` for `text` or `number`. The importer follows the validation
+settings even when a field label suggests another type. For example, a
+required plain text grid with Minutes and Contact needs both strings on
+each visible row. Minutes can retain leading zeroes.
 Read a value for field 3 at `answer["row_4"]["entry"]["3"]`. Unconditional
 rows remain visible when all boxes are empty. If every row is conditional,
 the importer installs a skip rule for an empty table.

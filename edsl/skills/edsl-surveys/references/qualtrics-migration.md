@@ -27,8 +27,11 @@ Compare each `draw` with the source question's assignment. Replay with
 a blank response, resume the timed page and verify one matching row.
 For a selected-choice loop, use the participant's submitted answer.
 
-For a follow-up asking for numbers on selected rows, use a submitted
-matrix followed by a `QuestionSideBySide` with a number column. Give
+For a follow-up asking for details on selected rows, put a page break
+between the matrix and a `QuestionSideBySide`. For a required contact
+and note, use one `kind="text"` column with `required=True` and two
+named fields. For validated numbers use `kind="number"`. Confirm
+`data.cell_followups[].entry_kind` against the source validation. Give
 each row a stable key and use `item_labels` for its wording. Keep the
 source page before the follow-up even if both sections shuffle. Install
 a skip rule for an empty table unless some rows always appear. On QSF

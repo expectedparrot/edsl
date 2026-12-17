@@ -16,23 +16,31 @@ class CellFollowup:
     sources: dict
     cells: dict
     empty: str | None
-    numeric: bool
+    entry_kind: str | None
 
     def binding(self):
         return dict(sources=self.sources, cells=self.cells, skip_if_empty=self.empty,
-                    column="entry" if self.numeric else None)
+                    column="entry" if self.entry_kind else None, entry_kind=self.entry_kind)
 
 
-def _number_grid(q, raw):
+def _entry_kind(q, raw):
     validation = raw.get("Validation")
     if not isinstance(validation, dict) or validation.keys() - {"Settings"} or not q.validation:
-        return False
-    settings = validation.get("Settings") or {}
-    return (
+        return None
+    settings = validation.get("Settings")
+    if not isinstance(settings, dict):
+        return None
+    if settings.get("Type") == "ContentType" and settings.get("ContentType") == "ValidNumber":
+        kind = "number"
+    elif settings.get("Type") == "None" and not settings.keys() - {
+        "Type", "ForceResponse", "ForceResponseType",
+    }:
+        kind = "text"
+    else:
+        return None
+    if (
         raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "TE"
         and raw.get("SubSelector") in ("Short", "Medium", "Long")
-        and isinstance(settings, dict) and settings.get("Type") == "ContentType"
-        and settings.get("ContentType") == "ValidNumber"
         and not settings.keys() - {
             "Type", "ContentType", "ForceResponse", "ForceResponseType",
             "ValidDateType", "ValidPhoneType", "ValidZipType",
@@ -48,10 +56,12 @@ def _number_grid(q, raw):
         and all(not raw.get(k) for k in ("Language", "AnswerDisplayLogic", "DefaultAnswers"))
         and not re.search(r"\$\{|\{[\{%#]|<(?:img|iframe|video|audio|object|embed|script)\b",
                           " ".join(str(c.text) for c in q.choices + q.scale) + q.raw_text, re.I)
-    )
+    ):
+        return kind
+    return None
 
 
-def cell_followup(compiler, q, raw, prior, *, archived=None):
+def cell_followup(compiler, q, raw, prior, *, archived=None, submitted=None):
     """Bind only complete mappings. Never use positions in either shuffled axis."""
     choices = raw.get("Choices")
     if (raw.get("QuestionType") not in ("Matrix", "SBS")
@@ -67,8 +77,8 @@ def cell_followup(compiler, q, raw, prior, *, archived=None):
                 simple_order(raw["Randomization"], k) for k in ("All", "None")
             )):
         return None
-    numeric = raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "TE"
-    if not (q.type == "side_by_side" or numeric and _number_grid(q, raw)):
+    entry_kind = _entry_kind(q, raw) if raw.get("QuestionType") == "Matrix" else None
+    if not (q.type == "side_by_side" or entry_kind):
         return None
     if (len(q.choices) != len(choices) or set(choices) != {c.id for c in q.choices}
             or any(not re.fullmatch(r"[0-9]+", k) or not isinstance(c, dict)
@@ -91,6 +101,8 @@ def cell_followup(compiler, q, raw, prior, *, archived=None):
     }
     if archived:
         grids.update(archived)
+    if submitted:
+        grids.update(submitted)
 
     def selected(test):
         src, path = test.get("QuestionID"), test.get("ChoiceLocator")
@@ -130,11 +142,11 @@ def cell_followup(compiler, q, raw, prior, *, archived=None):
     if len(cells) == len(choices):
         tests = ", ".join(f"({expr})" for expr in conditions.values())
         empty = "'{{ [" + tests + "] | select | list | length == 0 }}' == 'True'"
-    return CellFollowup(conditions, sources, cells, empty, numeric)
+    return CellFollowup(conditions, sources, cells, empty, entry_kind)
 
 
-def numeric_table(q, raw, name, conditions):
-    """Keep numeric fields and their visibility together through a row shuffle."""
+def entry_table(q, raw, name, conditions):
+    """Keep entry fields and their visibility together through a row shuffle."""
     labels = {"row_" + c.id: display(c.text) for c in q.choices}
     entries = [
         f"{key!r} if {conditions[key]} else none" if key in conditions else repr(key)
@@ -145,7 +157,7 @@ def numeric_table(q, raw, name, conditions):
         question_items="{{ [" + ", ".join(entries) + "] | reject('none') | list }}",
         item_labels=labels, randomize_items=simple_order(raw.get("Randomization"), "All"),
         question_columns=[dict(
-            key="entry", kind="number", label="", required=q.validation.force_response,
+            key="entry", kind=_entry_kind(q, raw), label="", required=q.validation.force_response,
             fields=[dict(key=c.id, label=display(c.text)) for c in q.scale],
         )],
     )
