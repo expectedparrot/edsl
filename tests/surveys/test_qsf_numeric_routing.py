@@ -356,3 +356,89 @@ def test_cli_identifies_required_rows_by_choice_id(tmp_path):
     result, receipt = invoke(path, tmp_path / "required.ep", "--strict")
     assert result.exit_code == 0, result.output
     assert receipt["data"]["numeric_rows"][0]["required_choice_ids"] == ["2"]
+
+
+def minimum_boxes(minimum="0.1"):
+    data, group = required_boxes()
+    group["0"].update(Operator="GreaterThanOrEqual", RightOperand=minimum)
+    locator = "q://QIDtrips/ChoiceNumericEntryValue/7"
+    group["1"] = dict(group["0"], Conjuction="Or", LeftOperand=locator, ChoiceLocator=locator)
+    return data, group
+
+
+@pytest.mark.parametrize("minimum", ["0", "0.1"])
+def test_shared_box_minimum_survives_shuffle_and_cli(tmp_path, minimum):
+    import json
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+    from tests.test_cli_qsf import invoke
+
+    data, _ = minimum_boxes(minimum)
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert data == original and not report.diagnostics
+    saved = Survey.from_dict(report.as_survey(strict=True).to_dict())
+    validate_humanize_schema(saved, report.humanize_schema)
+    for name in ["trips_2", "trips_7"]:
+        cfg = report.humanize_schema["questions"][name]
+        assert cfg["optional"]
+        assert cfg["format"]["at_least_one_min"] == float(minimum)
+        assert saved[name].min_value == 0 and saved[name].max_value == 90
+    path = tmp_path / "minimum.qsf"
+    path.write_text(json.dumps(data))
+    result, receipt = invoke(path, tmp_path / "minimum.ep", "--strict")
+    assert result.exit_code == 0, result.output
+    row, = receipt["data"]["numeric_rows"]
+    assert row["at_least_one_min"] == float(minimum)
+    assert row["required_choice_ids"] == []
+
+
+@pytest.mark.parametrize("case", ["different", "subset", "foreign", "nan", "rounding", "and", "mixed", "impossible"])
+def test_decline_inexact_group_limits(case):
+    data, group = minimum_boxes()
+    if case == "different":
+        group["1"]["RightOperand"] = "0.2"
+    elif case == "subset":
+        del group["1"]
+    elif case == "foreign":
+        group["0"]["QuestionID"] = "QIDother"
+    elif case == "nan":
+        group["1"]["RightOperand"] = "NaN"
+    elif case == "rounding":
+        group["1"]["RightOperand"] = group["0"]["RightOperand"] = "0.10000000000000001"
+    elif case == "and":
+        group["1"]["Conjuction"] = "And"
+    elif case == "mixed":
+        group["2"] = dict(group["1"], Conjuction="And")
+    else:
+        group["1"]["RightOperand"] = group["0"]["RightOperand"] = "91"
+    result = import_qsf(data)
+    assert not result.numeric_row_settings
+    assert any(d.source_id == "QIDtrips" for d in result.diagnostics)
+
+
+def test_group_minimum_must_match_on_every_row():
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+    from edsl.coop.exceptions import HumanizeSchemaValidationError
+
+    report = import_qsf(minimum_boxes()[0])
+    schema = deepcopy(report.humanize_schema)
+    del schema["questions"]["trips_2"]["format"]["at_least_one_min"]
+    with pytest.raises(HumanizeSchemaValidationError):
+        validate_humanize_schema(report.survey, schema)
+
+
+def test_cli_keeps_archived_group_minimum_off_live_questions(tmp_path):
+    import json
+    from tests.test_cli_qsf import invoke
+
+    data, _ = minimum_boxes()
+    data["SurveyElements"][-1]["Payload"] = numbers()["SurveyElements"][-1]["Payload"]
+    data["SurveyElements"][-1]["Payload"]["Flow"].pop(0)
+    path = tmp_path / "archived.qsf"
+    path.write_text(json.dumps(data))
+    result, receipt = invoke(path, tmp_path / "archived.ep", "--include-archived-questions")
+    assert result.exit_code == 0, result.output
+    assert "numeric_rows" not in receipt["data"]
+    row, = receipt["data"]["archived_numeric_rows"]
+    assert row["qid"] == "QIDtrips" and row["at_least_one_min"] == 0.1
+    assert row["required_choice_ids"] == []

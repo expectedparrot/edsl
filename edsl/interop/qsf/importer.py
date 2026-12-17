@@ -3848,17 +3848,17 @@ class _Compiler:
 
         return custom, choices
 
-    def required_numeric_rows(self, q, raw):
-        """Require exactly the independent CS boxes named by a local AND of NotEmpty tests."""
+    def numeric_row_requirements(self, q, raw):
+        """Resolve per-row requirements or one common minimum across the whole group."""
         if (
             raw.get("QuestionType") != "CS" or raw.get("Selector") not in ("VR", "HR", "VRTL")
             or raw.get("SubSelector") != "TX"
         ):
-            return set()
+            return set(), None
         validation = raw.get("Validation")
         settings = validation.get("Settings") if isinstance(validation, dict) else None
         if not isinstance(settings, dict) or settings.get("Type") != "CustomValidation":
-            return set()
+            return set(), None
         custom = settings.get("CustomValidation")
         if (
             not isinstance(custom, dict) or custom.keys() - {"Logic", "Message"}
@@ -3866,30 +3866,54 @@ class _Compiler:
             or settings.get("ForceResponse", "OFF") != "OFF"
             or settings.get("ForceResponseType", "ON") not in ("OFF", "ON")
         ):
-            return set()
+            return set(), None
         message = custom.get("Message") or {}
         if (not isinstance(message, dict) or message.get("messageID") or message.get("libraryID")
                 or message.get("subMessageID") not in (None, "VE_FORCE_RESPONSE")
                 or message.keys() - {"messageID", "libraryID", "subMessageID", "description"}):
-            return set()
+            return set(), None
         ids = {choice.id for choice in q.choices}
 
-        def required(test):
+        def constraint(test):
             locator = test.get("ChoiceLocator")
             key = locator.rsplit("/", 1)[-1] if isinstance(locator, str) else None
             if (
-                key in ids and test.get("Type") == "Expression" and test.get("LogicType") == "Question"
-                and test.get("QuestionID") == q.id and test.get("Operator") == "NotEmpty"
-                and test.get("RightOperand") in (None, "")
-                and self.valid_entry_locator(test, q.id, f"q://{q.id}/ChoiceNumericEntryValue/{key}")
+                key not in ids or test.get("Type") != "Expression" or test.get("LogicType") != "Question"
+                or test.get("QuestionID") != q.id
+                or not self.valid_entry_locator(test, q.id, f"q://{q.id}/ChoiceNumericEntryValue/{key}")
             ):
-                return {key}
+                return None
+            value = test.get("RightOperand")
+            if test.get("Operator") == "NotEmpty" and value in (None, ""):
+                return {key}, None
+            if test.get("Operator") == "GreaterThanOrEqual":
+                try:
+                    minimum = source_number(value)
+                except ValueError:
+                    return None
+                if abs(minimum) < 2**53:
+                    return {key}, minimum
             return None
 
-        def conjunction(op, parts):
-            return set().union(*parts) if op == "and" else None
+        def combine(op, parts):
+            if None in parts:
+                return None
+            limits = {limit for _, limit in parts}
+            if len(limits) != 1:
+                return None
+            minimum, = limits
+            if op != ("and" if minimum is None else "or"):
+                return None
+            return set().union(*(keys for keys, _ in parts)), minimum
 
-        return boolean_expression(custom.get("Logic"), required, combine=conjunction) or set()
+        required, minimum = boolean_expression(
+            custom.get("Logic"), constraint, combine=combine
+        ) or (set(), None)
+        if minimum is None:
+            return required, None
+        if len(ids) < 2 or required != ids:
+            return set(), None
+        return set(), minimum
 
     def form_requirements(self, q, raw):
         """Only a complete conjunction can require individual text fields."""
@@ -13035,8 +13059,8 @@ class _Compiler:
         number_formats = None
         rank_pictures = None
         required_numbers = False
-        required_rows = self.required_numeric_rows(q, raw)
-        if required_rows:
+        required_rows, group_minimum = self.numeric_row_requirements(q, raw)
+        if required_rows or group_minimum is not None:
             # The formatter handles bounds and row ordering. Keep the per-ID
             # requirements separate until the question names are finalized.
             settings = dict(raw["Validation"]["Settings"], Type="None")
@@ -13129,7 +13153,7 @@ class _Compiler:
                     "Validation",
                     "Additional source rank validation settings require review",
                 )
-        elif not (bounds or required or required_rows or max_diff or entry_grid or checkbox_column_limits(q, raw)) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot", "HL") and q.validation and (
+        elif not (bounds or required or required_rows or group_minimum is not None or max_diff or entry_grid or checkbox_column_limits(q, raw)) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot", "HL") and q.validation and (
             q.validation.force_response
             or (
                 q.validation.type not in (None, "None")
@@ -13905,6 +13929,11 @@ class _Compiler:
                              "Review duplicate values, gaps and numeric bounds before fielding.")
             elif independent_numbers(raw):
                 items, number_formats = numeric_rows(q, raw, name)
+                if group_minimum is not None:
+                    if all(i.max_value is not None and i.max_value < group_minimum for i in items):
+                        raise ValueError("No numeric row can reach the group minimum")
+                    for fmt in number_formats:
+                        fmt["at_least_one_min"] = group_minimum
             elif raw.get("QuestionType") == "HeatMap":
                 items = [heat_map(q, raw, name, self.graphics, self.message_css, self.map_prompts)]
             elif raw.get("QuestionType") == "SS":

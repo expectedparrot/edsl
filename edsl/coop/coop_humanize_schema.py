@@ -1764,6 +1764,7 @@ class NumericalRowSchema(HumanizeSchemaBase):
     suffix: str = ""
     layout: Literal["vertical", "horizontal"] = "vertical"
     show_total: bool = False
+    at_least_one_min: Optional[float] = Field(default=None, strict=True, allow_inf_nan=False)
 
 
 def validate_slider_ticks(slider):
@@ -2205,9 +2206,15 @@ def validate_numeric_rows(questions, groups, configs, presentation):
             if q.get("not_applicable_label"):
                 raise ValueError(f"Numeric row {name!r} cannot include a nonnumeric option.")
             indices.append(i)
-            settings.add((row.heading, row.layout, row.show_total))
+            settings.add((row.heading, row.layout, row.show_total, row.at_least_one_min))
         if len(settings) != 1:
-            raise ValueError(f"Numeric rows in {group!r} need the same heading, layout and total setting.")
+            raise ValueError(f"Numeric rows in {group!r} need the same heading, layout, total setting and minimum.")
+        minimum = members[0][1].at_least_one_min
+        if minimum is not None and (len(indices) < 2 or all(
+            items[name][1].get("max_value") is not None and items[name][1]["max_value"] < minimum
+            for name, _ in members
+        )):
+            raise ValueError(f"Numeric group {group!r} needs multiple rows and a reachable minimum.")
         first, last = min(indices), max(indices)
         if last - first + 1 != len(members) or not any(
             a <= first and last <= b for a, b in groups.values()

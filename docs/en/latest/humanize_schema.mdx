@@ -299,6 +299,13 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
     `vertical` and also accepts `horizontal`. The optional total is off by
     default and imposes no constraint on the sum. Use numbers only in these rows.
 
+    To require at least one answer of 0.1 or more, put
+    `"at_least_one_min": 0.1` in every row format in a group of two or more
+    fields. Mark each question optional if the other fields can be blank.
+    Coopr evaluates the group on submission. An explicit zero can meet a
+    zero threshold. A blank cannot. Two entries of 0.09 fail a threshold
+    of 0.1 even with the running total enabled.
+
     Use `tick_values` when evenly spaced positions submit uneven numbers.
     For example, set `QuestionNumerical("level", "Level?", min_value=0, max_value=5, allowed_values=[0, 2, 3, 5])`
     and use `{"type":"slider","min":0,"max":5,"step":1,"grid_intervals":3,"tick_values":[0,2,3,5]}`.

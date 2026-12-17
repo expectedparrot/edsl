@@ -96,5 +96,44 @@ than four months, test both zero and blank years. Only an explicit zero
 satisfies that comparison.
 
 On QSF import, match `data.numeric_rows[].required_choice_ids` to the
-source keys in `numeric_rows`. Review an OR across rows separately.
-Requiring both entries would change who can continue.
+source keys in `numeric_rows`.
+
+## Let either field meet a minimum
+
+For a duration entered in years and months, accept either field at 0.1
+or above. Both boxes can be optional individually. Put the same threshold
+in each row format and save the Humanize schema with the survey.
+
+```python
+import json
+from pathlib import Path
+from edsl import QuestionNumerical, Survey
+from edsl.coop.coop_humanize_schema import validate_humanize_schema
+
+duration = Survey([
+    QuestionNumerical(question_name=name, question_text=f"Duration in {name}?", min_value=0)
+    for name in ("years", "months")
+])
+duration.add_question_group("years", "months", "duration")
+settings = {
+    "survey": {"presentation": "group"},
+    "questions": {
+        name: {"optional": True, "format": {
+            "type": "numeric_row", "group": "duration", "heading": "How long?",
+            "label": name.title(), "at_least_one_min": 0.1,
+        }} for name in duration.question_names
+    },
+}
+validate_humanize_schema(duration, settings)
+duration.git.save("duration.ep", sync_coop=False)
+Path("duration.json").write_text(json.dumps(settings))
+```
+
+Run `ep humanize schema validate --survey duration.ep --schema duration.json`.
+In Coopr, enter 0.1 in either box and leave the other blank. Either way
+the page should advance. Clear both boxes or enter 0.09 twice and check
+that submission fails. This is a Humanize page rule. Separate numerical
+answers in a model interview need a check on the collected values.
+
+On import, inspect `at_least_one_min` in `data.numeric_rows` or
+`data.archived_numeric_rows`. Preserve source row IDs when the order changes.

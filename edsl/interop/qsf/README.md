@@ -1405,7 +1405,12 @@ For independent boxes, a custom rule can require specific answers with
 `NotEmpty`. Every test must reference a row of this question, joined
 by AND. The CLI lists their source IDs under `required_choice_ids`
 within each `data.numeric_rows` record. Zero is a submitted number.
-OR conditions and rules that compare amounts across rows still need review.
+For an OR of `GreaterThanOrEqual` tests covering all boxes with the same
+threshold, check `at_least_one_min` in the CLI record and the Humanize
+format of each row. Check `data.archived_numeric_rows` for inactive
+questions. Coopr checks the submitted page. A bare model interview
+answers the numerical questions separately. Mixed operators, different
+thresholds and references to other questions still need review.
 
 Inspect `data.numeric_rows` in the CLI response for the choice ID to
 answer name mapping by question and flow. A full row shuffle uses fixed

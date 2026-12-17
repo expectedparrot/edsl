@@ -153,7 +153,8 @@ def import_qsf_command(
     Look for ties, gaps and shuffled row IDs. A select box uses a rank list.
     For independent numeric boxes, data.numeric_rows maps original choice IDs
     to numerical answers. Check required_choice_ids for boxes that cannot
-    be left blank. The optional running total is display-only.
+    be left blank. With at_least_one_min, any one box can meet the threshold.
+    See data.archived_numeric_rows for inactive questions. The optional running total is display-only.
     Check data.form_bounds for inclusive limits on individual text form rows.
     Inspect data.form_images and data.archived_form_images for picture fields.
     Review default_recodes in data.field_calculations against the source codes.
@@ -1426,17 +1427,22 @@ def import_qsf_command(
     if selected_entries:
         summary["selected_rank_entries"] = selected_entries
         summary["selected_rank_guide"] = "ep skills show edsl-surveys --reference references/sampled-options.md"
-    numeric_rows = [
-        {key: record[key] for key in ("qid", "flow_id", "numeric_rows")}
-        for record in report.questions if record.get("numeric_rows")
-    ]
-    if numeric_rows:
-        for row in numeric_rows:
-            row["required_choice_ids"] = [
-                key for key, name in row["numeric_rows"].items()
-                if not report.numeric_row_settings[name]["optional"]
-            ]
-        summary["numeric_rows"] = numeric_rows
+    for package, key in ((report, "numeric_rows"), (report.archived_questions, "archived_numeric_rows")):
+        if not package:
+            continue
+        for record in package.questions:
+            rows = record.get("numeric_rows")
+            if not rows:
+                continue
+            row = {"qid": record["qid"], "numeric_rows": rows}
+            if "flow_id" in record:
+                row["flow_id"] = record["flow_id"]
+            settings = package.numeric_row_settings
+            minimum = settings[next(iter(rows.values()))]["format"].get("at_least_one_min")
+            if minimum is not None:
+                row["at_least_one_min"] = minimum
+            row["required_choice_ids"] = [cid for cid, name in rows.items() if not settings[name]["optional"]]
+            summary.setdefault(key, []).append(row)
     limits = [
         {key: record[key] for key in ("qid", "flow_id", "edsl_names", "budget_limits")}
         for record in report.questions if record.get("budget_limits")
@@ -1457,7 +1463,7 @@ def import_qsf_command(
     ]
     if numeric_cells:
         summary["numeric_cells"] = numeric_cells
-    if numeric_rows or numeric_cells:
+    if "numeric_rows" in summary or "archived_numeric_rows" in summary or numeric_cells:
         summary["numeric_row_guide"] = _guide_command("numeric-rows")
     entries = [
         {key: record[key] for key in ("qid", "flow_id", "edsl_names", "row_text_questions")}

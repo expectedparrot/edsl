@@ -1207,11 +1207,13 @@ def test_numeric_row_recipe_reopens_both_files_and_checks_all_orders(tmp_path):
     reply = runner.invoke(app, command.split()[1:])
     assert reply.exit_code == 0, reply.output
     recipe = json.loads(reply.output)["data"]["files"][0]["content"]
-    build, check = re.findall(r"```python\n(.*?)\n```", recipe, re.S)
+    build, check, duration = re.findall(r"```python\n(.*?)\n```", recipe, re.S)
     with runner.isolated_filesystem(temp_dir=tmp_path):
-        for code in (build, check):
+        for code in (build, check, duration):
             Path("example.py").write_text(code)
             runpy.run_path("example.py")
+        result = runner.invoke(app, "humanize schema validate --survey duration.ep --schema duration.json".split())
+        assert result.exit_code == 0, result.output
         shown = runner.invoke(app, ["surveys", "show", "travel.ep"])
         assert shown.exit_code == 0, shown.output
         assert command in json.loads(shown.output)["data"]["randomization_guides"]
