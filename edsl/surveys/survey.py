@@ -8,8 +8,10 @@ Surveys can include skip logic, memory management, and question groups.
 """
 
 from __future__ import annotations
+import copy
 import re
 import random
+import re
 from uuid import uuid4
 from pathlib import Path
 
@@ -71,6 +73,38 @@ from .exceptions import (
     SurveyCreationError,
     SurveyError,
 )
+
+
+def _sanitize_source_template(text: str) -> str:
+    """Neutralize source-answer and logic templates for use in a meta-survey.
+
+    Source *answer* references cannot resolve in the meta-survey (the source
+    questions are not asked there), so they are rewritten to prose. Scenario
+    references, however, are the subject of the question and must survive so the
+    meta-survey can still be run across scenarios via ``.by(scenarios)``. A bare
+    ``{{ field }}`` (no dotted path) is treated as a scenario/field reference and
+    preserved; a dotted ``{{ q0.answer }}`` becomes prose; anything else piped is
+    replaced with a neutral placeholder. ``{% ... %}`` logic blocks are removed.
+    """
+
+    def _replace(match: "re.Match") -> str:
+        inner = match.group(1).strip()
+        head = inner.split("|")[0].strip()  # ignore any Jinja filters
+        # Scenario subject -> keep verbatim so scenarios still fill it at run time.
+        if head.startswith("scenario.") or head.startswith("scenario["):
+            return match.group(0)
+        # Bare field name (no dotted path) -> scenario/agent fill; keep verbatim.
+        if re.fullmatch(r"[A-Za-z_]\w*", head):
+            return match.group(0)
+        # Source answer reference -> readable prose.
+        answer_ref = re.fullmatch(r"([A-Za-z_]\w*)\.answer", head)
+        if answer_ref:
+            return f"the answer to {answer_ref.group(1)}"
+        return "[a piped source value]"
+
+    text = re.sub(r"\{\{(.*?)\}\}", _replace, text)
+    text = re.sub(r"\{%.*?%\}", "[conditional source text]", text)
+    return text
 
 
 class Survey(Base):
@@ -138,6 +172,9 @@ class Survey(Base):
         name: Optional[str] = None,
         questions_to_randomize: Optional[List[str]] = None,
         options_to_pin: Optional[Dict[str, List]] = None,
+        scale_direction_randomization: Optional[dict] = None,
+        question_sampling: Optional[dict] = None,
+        question_order: Optional[dict] = None,
         _internal_copy: bool = False,
     ):
         """Initialize a new Survey instance.
@@ -157,6 +194,11 @@ class Survey(Base):
             name: DEPRECATED. The name of the survey.
             questions_to_randomize: A list of question names to randomize when the
                 survey is drawn. This affects the order of options in these questions.
+            question_sampling: Versioned policy for exact-count sampling from
+                explicitly named eligible questions. Prefer ``sample_questions``.
+            question_order: Versioned plan of named question blocks. Prefer
+                ``randomize_question_order`` for within-block shuffling or
+                ``randomize_block_order`` to shuffle complete blocks.
 
         Examples:
             Create a basic survey with three questions:
@@ -202,6 +244,9 @@ class Survey(Base):
         # if a rule collection is provided, use it instead of the constructed one
         if rule_collection is not None:
             self.rule_collection = rule_collection
+        # The question list is authoritative, including for older serialized
+        # surveys whose count was not updated after adding questions.
+        self.rule_collection.num_questions = len(self.questions)
 
         self.name = name
 
@@ -209,6 +254,26 @@ class Survey(Base):
         self.questions_to_randomize = questions_to_randomize
 
         self.options_to_pin: Dict[str, List] = options_to_pin or {}
+        self._scale_direction_randomization = None
+        if scale_direction_randomization is not None:
+            self._validate_scale_direction_randomization(
+                scale_direction_randomization
+            )
+            self._scale_direction_randomization = copy.deepcopy(
+                scale_direction_randomization
+            )
+        self._question_sampling = None
+        if question_sampling is not None:
+            self._validate_question_sampling(question_sampling)
+            self._question_sampling = copy.deepcopy(question_sampling)
+        self._question_order = {
+            "version": 1,
+            "blocks": [],
+            "memory": {"mode": "preserve"},
+        }
+        if question_order is not None:
+            self._validate_question_order(question_order)
+            self._question_order = copy.deepcopy(question_order)
 
         self._seed: Optional[int] = None
 
@@ -224,12 +289,554 @@ class Survey(Base):
             # This will raise SurveyPipingReferenceError if questions are in wrong order
             self.dag()
 
+    def to_meta_survey(
+        self,
+        sample_size: Optional[int] = None,
+        question_framing: str = "For the population described by you",
+        themes_by_question: Optional[dict[str, list[str]]] = None,
+    ) -> "Survey":
+        """Return a survey that elicits population response estimates for this survey.
+
+        The returned survey is intended to be run with an Agent whose traits or
+        instructions describe the target population. It translates known response
+        spaces into typed EDSL distribution questions: one distribution for each
+        single-choice question, one binary distribution per checkbox option, and
+        one distribution per rank position. Free-text questions use a typed
+        dictionary containing generated themes and their estimated proportions,
+        unless a fixed theme codebook is supplied for that source question.
+        Applicable skip conditions from the source survey are included explicitly.
+
+        Args:
+            sample_size: Optional number of respondents to estimate. When given,
+                request estimated respondent counts as well as proportions.
+            question_framing: Lead-in used to frame each generated question. The
+                default is suitable when the Agent describes the target population.
+            themes_by_question: Optional mapping from free-text source question
+                names to fixed theme labels. Questions with a supplied codebook
+                become ``QuestionDistribution`` questions over those labels (and
+                a skipped outcome when applicable), instead of generating labels.
+        """
+        if sample_size is not None and (
+            isinstance(sample_size, bool)
+            or not isinstance(sample_size, int)
+            or sample_size < 1
+        ):
+            raise ValueError("sample_size must be a positive integer or None")
+        if not isinstance(question_framing, str) or not question_framing.strip():
+            raise ValueError("question_framing must be a non-empty string")
+        question_framing = question_framing.strip().rstrip(".,;:")
+        if themes_by_question is None:
+            themes_by_question = {}
+        if not isinstance(themes_by_question, dict):
+            raise ValueError(
+                "themes_by_question must be a mapping of question names to theme lists"
+            )
+        source_questions_by_name = {
+            question.question_name: question
+            for question in self.questions
+            if hasattr(question, "question_name")
+        }
+        for source_name, themes in themes_by_question.items():
+            if source_name not in source_questions_by_name:
+                raise ValueError(
+                    f"themes_by_question refers to unknown source question {source_name!r}"
+                )
+            if (
+                getattr(source_questions_by_name[source_name], "question_type", None)
+                != "free_text"
+            ):
+                raise ValueError(
+                    f"A fixed theme codebook can only be supplied for a free-text "
+                    f"question; {source_name!r} is not free-text."
+                )
+            if (
+                not isinstance(themes, list)
+                or len(themes) < 2
+                or any(
+                    not isinstance(theme, str) or not theme.strip()
+                    for theme in themes
+                )
+                or len({theme.strip().casefold() for theme in themes}) != len(themes)
+            ):
+                raise ValueError(
+                    f"Themes for {source_name!r} must be a list of at least two "
+                    "non-empty, unique strings."
+                )
+        from ..questions import QuestionDistribution, QuestionDict, QuestionList
+
+        converted = []
+        meta_names_by_source: dict[str, list[str]] = {}
+
+        source_text_as_prose = _sanitize_source_template
+
+        def _is_default_rule(rule) -> bool:
+            return rule.expression == "True" and rule.priority == -1
+
+        def _jumps_past(rule, question_index: int) -> bool:
+            next_q = rule.next_q
+            return next_q is EndOfSurvey or (
+                isinstance(next_q, int) and question_index < next_q
+            )
+
+        def skip_conditions(
+            question_index: int,
+        ) -> list[tuple[str, list[str]]]:
+            """Get source skip conditions and their source question names.
+
+            Honors rule priority. A rule that jumps past this question only skips
+            respondents when no competing rule of equal-or-higher priority at the
+            same source question routes them into it (EDSL fires the highest
+            priority true rule at each node). Flows where priority makes the skip
+            population undecidable from static text are rejected rather than
+            silently mislabeled.
+            """
+            conditions = []
+            for rule in self.rule_collection:
+                if _is_default_rule(rule):
+                    continue
+                direct_skip = rule.current_q == question_index and rule.before_rule
+                jump_skips = rule.current_q < question_index and _jumps_past(
+                    rule, question_index
+                )
+                if jump_skips:
+                    # If another rule at the same source question has equal or
+                    # higher priority but does NOT jump past this question, it can
+                    # route some of the same respondents into it. Which population
+                    # a shared condition actually skips is then undecidable from the
+                    # expression text alone, so refuse rather than guess.
+                    for other in self.rule_collection:
+                        if (
+                            other is rule
+                            or other.before_rule
+                            or _is_default_rule(other)
+                            or other.current_q != rule.current_q
+                        ):
+                            continue
+                        if other.priority >= rule.priority and not _jumps_past(
+                            other, question_index
+                        ):
+                            raise ValueError(
+                                "Survey.to_meta_survey cannot faithfully derive "
+                                "the skip condition for source question index "
+                                f"{question_index}: a rule jumping past it shares "
+                                "the source question with a higher- or "
+                                "equal-priority rule that routes into it. Simplify "
+                                "the survey flow or convert it manually."
+                            )
+                if direct_skip or jump_skips:
+                    source_names = re.findall(
+                        r"\{\{\s*([A-Za-z_]\w*)\.answer\b",
+                        rule.expression,
+                    )
+                    expression = source_text_as_prose(rule.expression)
+                    item = (expression, source_names)
+                    if item not in conditions:
+                        conditions.append(item)
+            return conditions
+
+        def sample_text() -> str:
+            if sample_size is None:
+                return "Report proportions."
+            return (
+                f"Assume a sample size of {sample_size}; report proportions and "
+                "approximate respondent counts."
+            )
+
+        def skip_text(
+            conditions: list[tuple[str, list[str]]],
+            *,
+            include_skip_outcome: bool = True,
+        ) -> str:
+            if not conditions:
+                return "This question has no skip condition in the source survey."
+            source_names = list(
+                dict.fromkeys(
+                    source_name
+                    for _expression, references in conditions
+                    for source_name in references
+                )
+            )
+            piped_estimates = []
+            for source_name in source_names:
+                for meta_name in meta_names_by_source.get(source_name, []):
+                    piped_estimates.append(
+                        f"Estimated population distribution for source question "
+                        f"{source_name!r}: {{{{ {meta_name}.answer }}}}"
+                    )
+            pipe_context = (
+                " Previous source estimates are provided here: "
+                + "; ".join(piped_estimates)
+                + "."
+                if piped_estimates
+                else ""
+            )
+            expressions = "; ".join(expression for expression, _refs in conditions)
+            skip_representation = (
+                "Represent these respondents with the 'Skipped by survey logic' "
+                "outcome."
+                if include_skip_outcome
+                else "Report this share in the skipped_proportion field."
+            )
+            distribution_instruction = (
+                "Estimate the response distribution among respondents who are not "
+                "skipped, then scale it by the share reaching this question so all "
+                "outcomes, including skipped, sum to 1."
+                if include_skip_outcome
+                else "Estimate theme proportions conditional on answering; keep the "
+                "skipped share separate from those theme proportions."
+            )
+            return (
+                "Respondents meeting the source skip condition(s) are skipped: "
+                + expressions
+                + ". "
+                + skip_representation
+                + " Use the piped source estimate(s) to determine the population "
+                "share meeting each condition. "
+                + distribution_instruction
+                + pipe_context
+            )
+
+        def _is_templated(value) -> bool:
+            return isinstance(value, str) and any(
+                marker in value for marker in ("{{", "{%", "{#")
+            )
+
+        def _options_are_dynamic(options) -> bool:
+            """True when response options are piped/templated rather than literal.
+
+            QuestionOptionsDescriptor accepts a literal list, a template string
+            (e.g. ``"{{ choices }}"``), or a combine mapping
+            (e.g. ``{"from": "{{ choices }}", "add": ["Other"]}``). Only a literal
+            list can be converted mechanically; the string and mapping forms, and
+            a list containing a templated entry, are dynamic.
+            """
+            if _is_templated(options):
+                return True
+            if isinstance(options, dict):
+                return True
+            if isinstance(options, (list, tuple)):
+                return any(_is_templated(option) for option in options)
+            return False
+
+        for index, question in enumerate(self.questions):
+            if not hasattr(question, "question_name"):
+                continue
+            name = question.question_name
+            conditions = skip_conditions(index)
+            kind = getattr(question, "question_type", "unknown")
+            options = getattr(question, "question_options", None)
+            source_question_text = source_text_as_prose(question.question_text)
+            generated_for_source = []
+            if options is not None and _options_are_dynamic(options):
+                raise ValueError(
+                    f"Survey.to_meta_survey cannot mechanically convert question "
+                    f"{name!r} because its response options are dynamically piped."
+                )
+            if kind in {"multiple_choice", "yes_no", "linear_scale"} and options:
+                outcomes = [str(option) for option in options]
+                if conditions:
+                    outcomes.append("Skipped by survey logic")
+                labels = getattr(question, "option_labels", None)
+                label_text = ""
+                if isinstance(labels, dict) and labels:
+                    rendered = "; ".join(
+                        f"{key} = {value}" for key, value in labels.items()
+                    )
+                    label_text = (
+                        f" The outcome values carry these meanings: {rendered}. "
+                        "Treat the numeric values as the outcome keys."
+                    )
+                prompt = (
+                    f"{question_framing}, estimate the response "
+                    f"distribution for this question: {source_question_text}\n\n"
+                    f"Use exactly these outcomes: {outcomes!r}.{label_text} "
+                    "Report probabilities that sum to 1. "
+                    + skip_text(conditions)
+                    + " "
+                    + sample_text()
+                )
+                meta_name = f"meta_{index}_{name}"
+                converted.append(
+                    QuestionDistribution(
+                        question_name=meta_name,
+                        question_text=prompt,
+                        question_options=outcomes,
+                    )
+                )
+                generated_for_source.append(meta_name)
+            elif kind == "checkbox" and options:
+                all_choices = [str(choice) for choice in options]
+                min_sel = getattr(question, "min_selections", None)
+                max_sel = getattr(question, "max_selections", None)
+                limits = []
+                if min_sel is not None:
+                    limits.append(f"at least {min_sel}")
+                if max_sel is not None:
+                    limits.append(f"at most {max_sel}")
+                limit_text = (
+                    f" Respondents must select {' and '.join(limits)} of the options."
+                    if limits
+                    else ""
+                )
+                for option_index, option in enumerate(options):
+                    outcomes = ["Selected", "Not selected"]
+                    if conditions:
+                        outcomes.append("Skipped by survey logic")
+                    prompt = (
+                        f"{question_framing}, estimate whether "
+                        f"respondents would select {option!r} for: "
+                        f"{source_question_text}\n\nThe full set of options is "
+                        f"{all_choices!r}.{limit_text} Estimate this one option "
+                        "accounting for the competing choices and any selection "
+                        f"limit. Use exactly these outcomes: {outcomes!r}. Report "
+                        "probabilities that sum to 1. "
+                        + skip_text(conditions)
+                        + " "
+                        + sample_text()
+                    )
+                    meta_name = f"meta_{index}_{name}_option_{option_index}"
+                    converted.append(
+                        QuestionDistribution(
+                            question_name=meta_name,
+                            question_text=prompt,
+                            question_options=outcomes,
+                        )
+                    )
+                    generated_for_source.append(meta_name)
+            elif kind == "rank" and options:
+                num_positions = min(
+                    getattr(question, "num_selections", len(options)) or len(options),
+                    len(options),
+                )
+                for position in range(num_positions):
+                    outcomes = [str(option) for option in options]
+                    if getattr(question, "permissive", False):
+                        outcomes.append(f"No item at rank {position + 1}")
+                    if conditions:
+                        outcomes.append("Skipped by survey logic")
+                    prompt = (
+                        f"{question_framing}, estimate the "
+                        f"distribution of the item placed at rank {position + 1} "
+                        f"for: {source_question_text}\n\nUse exactly these "
+                        f"outcomes: {outcomes!r}. Report probabilities that sum "
+                        "to 1. "
+                        + skip_text(conditions)
+                        + " "
+                        + sample_text()
+                    )
+                    meta_name = f"meta_{index}_{name}_rank_{position + 1}"
+                    converted.append(
+                        QuestionDistribution(
+                            question_name=meta_name,
+                            question_text=prompt,
+                            question_options=outcomes,
+                        )
+                    )
+                    generated_for_source.append(meta_name)
+            elif kind == "free_text" and name in themes_by_question:
+                theme_outcomes = [
+                    theme.strip() for theme in themes_by_question[name]
+                ]
+                if conditions and any(
+                    theme.casefold() == "skipped by survey logic"
+                    for theme in theme_outcomes
+                ):
+                    raise ValueError(
+                        f"The theme label 'Skipped by survey logic' is reserved "
+                        f"for the skip outcome in question {name!r}."
+                    )
+                outcomes = list(theme_outcomes)
+                if conditions:
+                    outcomes.append("Skipped by survey logic")
+                prompt = (
+                    f"{question_framing}, estimate the distribution of response "
+                    f"themes for: {source_question_text}\n\n"
+                    f"Use exactly these theme outcomes: {theme_outcomes!r}. "
+                    "Classify each answer into its single best-fitting theme; treat "
+                    "the themes as the complete, mutually exclusive codebook. Report "
+                    "probabilities summing to 1 across the full population. "
+                    + skip_text(conditions)
+                    + " "
+                    + sample_text()
+                )
+                meta_name = f"meta_{index}_{name}"
+                converted.append(
+                    QuestionDistribution(
+                        question_name=meta_name,
+                        question_text=prompt,
+                        question_options=outcomes,
+                    )
+                )
+                generated_for_source.append(meta_name)
+            elif kind == "free_text":
+                # Themes are not in the source response space, so this is the one
+                # case where the model must generate outcome labels.
+                prompt = (
+                    f"{question_framing}, estimate the distribution "
+                    f"of themes in responses to: {source_question_text}\n\n"
+                    "Return themes and matching proportions for respondents who "
+                    "answer the question; do not include skipped respondents as a "
+                    "theme. Those theme proportions should sum to 1 among answerers. "
+                    "Report the skipped share separately as a proportion of the full "
+                    "sample. "
+                    + skip_text(conditions, include_skip_outcome=False)
+                    + " "
+                    + sample_text()
+                )
+                meta_name = f"meta_{index}_{name}"
+                converted.append(
+                    QuestionDict(
+                        question_name=meta_name,
+                        question_text=prompt,
+                        answer_keys=["themes", "proportions", "skipped_proportion"],
+                        value_types=["list[str]", "list[float]", "float"],
+                        value_descriptions=[
+                            "Generated response themes",
+                            "Estimated share for each theme, in matching order",
+                            "Share skipped under the listed source rule(s), or 0 if none",
+                        ],
+                        answering_instructions=(
+                            "Return JSON with exactly the requested fields. Keep themes "
+                            "and proportions the same length. Theme proportions sum to "
+                            "1 among respondents who answered; skipped_proportion is "
+                            "the separate share of the full sample that skipped. Do not "
+                            "include skipping as a theme."
+                        ),
+                    )
+                )
+                generated_for_source.append(meta_name)
+            else:
+                raise ValueError(
+                    f"Survey.to_meta_survey cannot mechanically convert question "
+                    f"{name!r} of type {kind!r}; supported types are multiple_choice, "
+                    "yes_no, linear_scale, checkbox, rank, and free_text."
+                )
+            meta_names_by_source[name] = generated_for_source
+
+        return Survey(converted)
+
+    def to_meta_theme_survey(
+        self,
+        num_themes: int = 6,
+    ) -> "Survey":
+        """Return a survey that proposes fixed theme codebooks for free-text items.
+
+        Run this auxiliary survey once, review the proposed labels, and pass the
+        approved mapping to :meth:`to_meta_survey` as ``themes_by_question``.
+        The Agent used to run it can describe a target population when the theme
+        set should be tailored to that population.
+
+        Args:
+            num_themes: Exact number of theme labels to propose per free-text
+                question. Defaults to six.
+        """
+        if (
+            isinstance(num_themes, bool)
+            or not isinstance(num_themes, int)
+            or num_themes < 2
+        ):
+            raise ValueError("num_themes must be an integer of at least 2")
+        from ..questions import QuestionList
+
+        suggestions = []
+        for index, question in enumerate(self.questions):
+            if getattr(question, "question_type", None) != "free_text":
+                continue
+            source_question_text = _sanitize_source_template(question.question_text)
+            prompt = (
+                f"For responses to this survey question: {source_question_text}\n\n"
+                f"Propose exactly {num_themes} concise themes that are collectively "
+                "exhaustive and mutually exclusive for classifying one response. "
+                "Make them specific to the question, use plain-language labels, and "
+                "avoid catch-all categories unless needed for coverage."
+            )
+            suggestions.append(
+                QuestionList(
+                    question_name=f"meta_themes_{index}_{question.question_name}",
+                    question_text=prompt,
+                    min_list_items=num_themes,
+                    max_list_items=num_themes,
+                    answering_instructions=(
+                        f'Return exactly a JSON list of {num_themes} quoted strings, '
+                        'for example ["theme one", "theme two"]. Do not number '
+                        "items or add prose. Each label should be concise, distinct, "
+                        "and suitable as one mutually exclusive response category."
+                    ),
+                )
+            )
+        if not suggestions:
+            raise ValueError(
+                "This survey has no free-text questions to propose themes for"
+            )
+        return Survey(suggestions)
+
     def clipboard_data(self) -> str:
         """Return the clipboard data for the survey."""
         text = []
         for question in self.questions:
             text.append(question.human_readable())
         return "\n\n".join(text)
+
+    def update_questions(self, patches):
+        """Return a revised survey from a mapping of question names to field patches."""
+        from .questionnaire_review import update_questions
+
+        return update_questions(self, patches)
+
+    def review_questionnaire(self, *, proposals=None, model=None):
+        """Audit item wording and measurement changes using a reviewer or supplied proposals."""
+        from .questionnaire_review import review_questionnaire
+
+        return review_questionnaire(self, proposals=proposals, model=model)
+
+    def apply_review(self, review, accepted):
+        """Return a revised copy containing the named accepted edits."""
+        from .questionnaire_review import apply_review
+
+        return apply_review(self, review, accepted)
+
+    def create_review_survey(
+        self,
+        *,
+        screenshot_paths=None,
+        output_dir=None,
+        scenario=None,
+        reviewer_question_text=(
+            "What is your name? (Your name will be attached to your review comments.)"
+        ),
+        reviewer_question_name="reviewer_name",
+        approval_options=("Looks good", "Has an issue"),
+        review_question_text=None,
+        feedback_question_text=None,
+        question_name_prefix="review",
+        screenshot_key_prefix="review_screenshot",
+    ):
+        """Create a visual survey for reviewing each question in this survey.
+
+        By default, question cards are captured with Playwright. Existing PNGs can
+        instead be supplied with ``screenshot_paths``. Returns a ``(Survey,
+        Scenario)`` tuple; pass the scenario when running or humanizing the review.
+
+        Examples:
+            >>> from edsl import Survey
+            >>> source = Survey.example()
+            >>> review, scenario = source.create_review_survey()  # doctest: +SKIP
+        """
+        from .survey_review import create_review_survey
+
+        return create_review_survey(
+            self,
+            screenshot_paths=screenshot_paths,
+            output_dir=output_dir,
+            scenario=scenario,
+            reviewer_question_text=reviewer_question_text,
+            reviewer_question_name=reviewer_question_name,
+            approval_options=approval_options,
+            review_question_text=review_question_text,
+            feedback_question_text=feedback_question_text,
+            question_name_prefix=question_name_prefix,
+            screenshot_key_prefix=screenshot_key_prefix,
+        )
 
     #: Default upper bound on loop iterations when ``loop_over`` is called
     #: without an explicit ``max_items``. See :meth:`loop_over`.
@@ -604,7 +1211,11 @@ class Survey(Base):
         }
 
     def draw(self) -> "Survey":
-        """Return a new survey with a randomly selected permutation of the options."""
+        """Return a new survey with a randomly selected permutation of the options.
+
+        Scale-direction policies are applied by the Jobs runner, which can persist
+        a per-interview assignment and expose it in Results.
+        """
         if self._seed is None:  # only set once
             self._seed = hash(self)
             random.seed(self._seed)  # type: ignore
@@ -628,6 +1239,13 @@ class Survey(Base):
         # Preserve any non-serialized attributes from the new_questions
         for i, new_question in enumerate(new_questions):
             survey_question = new_survey.questions[i]
+            stem_reads = getattr(new_question.question_text, "_stem_question_reads", None)
+            if stem_reads is not None:
+                from ..stem import CompiledStem
+
+                copied_text = CompiledStem(str(survey_question.question_text))
+                copied_text._stem_question_reads = stem_reads
+                survey_question.question_text = copied_text
             if hasattr(new_question, "exception_to_throw"):
                 survey_question.exception_to_throw = new_question.exception_to_throw
             if hasattr(new_question, "override_answer"):
@@ -637,8 +1255,116 @@ class Survey(Base):
 
     def _process_raw_questions(self, questions: Optional[List["QuestionType"]]) -> list:
         """Process the raw questions passed to the survey."""
+        from ..sharedstate.model import StateRead, StateWrite
+        from ..sharedstate.exceptions import SharedStateAuthoringError
+        from ..questions import QuestionBase
+
+        ordinary = []
+        state_reads, state_writes, state_before_writes = {}, {}, {}
+        pending_reads, pending_before_writes = [], []
+        state_definitions = {}
+        step_ids = set()
+        preceding_question = None
+        known_questions = set()
+
+        def register_step(step):
+            previous = state_definitions.setdefault(step.state_id, step.definition)
+            if previous.to_dict() != step.definition.to_dict():
+                raise SharedStateAuthoringError(
+                    f"state_id {step.state_id!r} is used with conflicting definitions"
+                )
+            if step.step_id in step_ids:
+                raise SharedStateAuthoringError(
+                    f"duplicate shared-state step_id {step.step_id!r}"
+                )
+            step_ids.add(step.step_id)
+
+        def answer_refs(value):
+            from ..sharedstate.refs import AnswerRef
+
+            if isinstance(value, AnswerRef):
+                yield value
+            elif isinstance(value, dict):
+                for nested in value.values():
+                    yield from answer_refs(nested)
+            elif isinstance(value, (list, tuple)):
+                for nested in value:
+                    yield from answer_refs(nested)
+
+        for item in questions or []:
+            if isinstance(item, StateRead):
+                register_step(item)
+                pending_reads.append(item)
+                continue
+            if isinstance(item, StateWrite):
+                register_step(item)
+                machine = item.definition.machines[item.target]
+                command = machine.commands.get(item.command)
+                if command is not None and command.timing == "before_question":
+                    unavailable = sorted(
+                        {
+                            ref.question_name
+                            for ref in answer_refs(item.inputs)
+                            if ref.question_name not in known_questions
+                        }
+                    )
+                    if unavailable:
+                        raise SharedStateAuthoringError(
+                            "before-question state write references unavailable "
+                            f"answers {unavailable}"
+                        )
+                    pending_before_writes.append(item)
+                    continue
+                if preceding_question is None:
+                    raise SharedStateAuthoringError(
+                        "a state write must follow a question"
+                    )
+                unavailable = sorted(
+                    {
+                        ref.question_name
+                        for ref in answer_refs(item.inputs)
+                        if ref.question_name not in known_questions
+                    }
+                )
+                if unavailable:
+                    raise SharedStateAuthoringError(
+                        f"state write after {preceding_question!r} references "
+                        f"unavailable answers {unavailable}"
+                    )
+                state_writes.setdefault(preceding_question, []).append(item)
+                continue
+            ordinary.append(item)
+            if isinstance(item, QuestionBase):
+                stem_reads = getattr(item.question_text, "_stem_question_reads", ())
+                unavailable_stem_reads = sorted(
+                    name for name in stem_reads if name not in known_questions
+                )
+                if unavailable_stem_reads:
+                    from ..stem import StemError
+
+                    raise StemError(
+                        f"Question {item.question_name!r} uses Stem answer references "
+                        f"that are not available earlier in the survey: {unavailable_stem_reads}"
+                    )
+                preceding_question = item.question_name
+                known_questions.add(preceding_question)
+                if pending_before_writes:
+                    state_before_writes.setdefault(preceding_question, []).extend(
+                        pending_before_writes
+                    )
+                    pending_before_writes = []
+                if pending_reads:
+                    state_reads.setdefault(preceding_question, []).extend(pending_reads)
+                    pending_reads = []
+        if pending_reads or pending_before_writes:
+            raise SharedStateAuthoringError(
+                "a before-question state step must be followed by its question"
+            )
+        self._state_reads = state_reads
+        self._state_writes = state_writes
+        self._state_before_writes = state_before_writes
         handler = InstructionHandler(self)
-        result = handler.separate_questions_and_instructions(questions or [])
+        result = handler.separate_questions_and_instructions(ordinary)
 
         # Handle result safely for mypy
         if (
@@ -647,7 +1373,9 @@ class Survey(Base):
             and hasattr(result, "pseudo_indices")
         ):
             # It's the SeparatedComponents dataclass
-            self._instruction_names_to_instructions = result.instruction_names_to_instructions  # type: ignore
+            self._instruction_names_to_instructions = (
+                result.instruction_names_to_instructions
+            )  # type: ignore
             self._pseudo_indices = PseudoIndices(result.pseudo_indices)  # type: ignore
             return result.true_questions  # type: ignore
         else:
@@ -685,12 +1413,27 @@ class Survey(Base):
             # no survey-level instructions.
             return []
 
+    def stress_test(self, **kwargs):
+        """Check seeded, interleaved interviews using supplied participants and answers."""
+        from edsl.sharedstate.stress import stress_test
+
+        return stress_test(self, **kwargs)
+
+    def explore(self, **kwargs):
+        """Launch a local shared-state explorer. Return a server with .url and .close()."""
+        from edsl.sharedstate.explorer_server import explore
+
+        return explore(self, **kwargs)
+
     def show_flow(self, filename: Optional[str] = None, renderer: Optional[str] = None):
-        """Show the flow of the survey.
+        """Show authored routing, groups, randomization policies, and state steps.
+
+        This is a design diagram, not a sampled interview or live state snapshot.
+        Rendering does not draw assignments or read/write a state backend.
 
         Args:
-            filename: Optional path to save the output.
-            renderer: "mermaid" or "pydot" (default: auto-detect).
+            filename: Optional path to save the output without opening a window.
+            renderer: "mermaid" (default, text) or "pydot" (PNG, requires Graphviz).
         """
         from edsl.surveys.extras.survey_flow_visualization import (
             SurveyFlowVisualization,
@@ -872,6 +1615,23 @@ class Survey(Base):
             ),
             "question_groups": self.question_groups,
         }
+        if self._state_reads or self._state_writes or self._state_before_writes:
+            from ..sharedstate.model import step_to_dict
+
+            d["state_steps"] = {
+                "reads": {
+                    anchor: [step_to_dict(step) for step in steps]
+                    for anchor, steps in self._state_reads.items()
+                },
+                "before_writes": {
+                    anchor: [step_to_dict(step) for step in steps]
+                    for anchor, steps in self._state_before_writes.items()
+                },
+                "writes": {
+                    anchor: [step_to_dict(step) for step in steps]
+                    for anchor, steps in self._state_writes.items()
+                },
+            }
         if self.name is not None:
             d["name"] = self.name
 
@@ -882,6 +1642,15 @@ class Survey(Base):
         # Include pinned options if present
         if self.options_to_pin:
             d["options_to_pin"] = self.options_to_pin
+
+        if self._scale_direction_randomization is not None:
+            d["scale_direction_randomization"] = copy.deepcopy(
+                self._scale_direction_randomization
+            )
+        if self._question_sampling is not None:
+            d["question_sampling"] = copy.deepcopy(self._question_sampling)
+        if self._question_order["blocks"]:
+            d["question_order"] = copy.deepcopy(self._question_order)
 
         # Add version information if requested
         if add_edsl_version:
@@ -965,7 +1734,8 @@ class Survey(Base):
                 from ..instructions import Instruction
 
                 return Instruction
-            elif class_name == "ChangeInstruction":
+            # Version-free .ep packages store changes as just the keep/drop lists.
+            elif class_name == "ChangeInstruction" or pass_dict.keys() == {"keep", "drop"}:
                 from ..instructions import ChangeInstruction
 
                 return ChangeInstruction
@@ -983,6 +1753,30 @@ class Survey(Base):
             cls_type = get_class(q_dict)
             questions.append(cls_type.from_dict(q_dict))
 
+        state_data = data.get("state_steps")
+        if state_data:
+            from ..sharedstate.model import step_from_dict
+
+            rebuilt = []
+            for question in questions:
+                question_name = getattr(question, "question_name", "")
+                rebuilt.extend(
+                    step_from_dict(item)
+                    for item in state_data.get("before_writes", {}).get(
+                        question_name, []
+                    )
+                )
+                rebuilt.extend(
+                    step_from_dict(item)
+                    for item in state_data.get("reads", {}).get(question_name, [])
+                )
+                rebuilt.append(question)
+                rebuilt.extend(
+                    step_from_dict(item)
+                    for item in state_data.get("writes", {}).get(question_name, [])
+                )
+            questions = rebuilt
+
         # Deserialize the memory plan
         memory_plan = MemoryPlan.from_dict(data["memory_plan"])
 
@@ -994,6 +1788,9 @@ class Survey(Base):
 
         # Get the pinned options if present
         options_to_pin = data.get("options_to_pin", None)
+        scale_direction_randomization = data.get("scale_direction_randomization")
+        question_sampling = data.get("question_sampling")
+        question_order = data.get("question_order")
 
         if "name" in data:
             name = data["name"]
@@ -1005,7 +1802,9 @@ class Survey(Base):
         rule_collection_data = data["rule_collection"]
         if not rule_collection_data.get("question_name_to_index"):
             rule_collection_data["question_name_to_index"] = {
-                q.question_name: i for i, q in enumerate(questions)
+                q.question_name: i
+                for i, q in enumerate(questions)
+                if hasattr(q, "question_name")
             }
 
         # Create and return the reconstructed survey
@@ -1019,391 +1818,38 @@ class Survey(Base):
             questions_to_randomize=questions_to_randomize,
             name=name,
             options_to_pin=options_to_pin,
+            scale_direction_randomization=scale_direction_randomization,
+            question_sampling=question_sampling,
+            question_order=question_order,
             _internal_copy=_internal_copy,
         )
 
         return survey
 
-    # @classmethod
-    # def from_qsf(
-    #     cls, qsf_path: Union[str, "Path"], encoding: str = "utf-8"
-    # ) -> "Survey":
-    #     """Create a Survey from a Qualtrics QSF file or URL.
+    @classmethod
+    def from_qsf(
+        cls,
+        source,
+        encoding: str = "utf-8",
+        *,
+        strict: bool = False,
+        allocation_scope: Optional[str] = None,
+    ) -> Survey:
+        """Import a Qualtrics instrument in survey-flow order.
 
-    #     This class method converts a Qualtrics Survey Format (QSF) file into an EDSL Survey.
-    #     It handles the parsing of QSF JSON structure and maps Qualtrics question types to
-    #     appropriate EDSL question types.
+        Accepts a path, HTTP(S) URL, FileStore or decoded QSF dictionary.
+        Partial translations emit a QSFImportWarning with source locations.
+        Set strict=True to raise on reported limitations. For the question
+        crosswalk and the complete list of findings use edsl.interop.qsf.import_qsf.
+        Set allocation_scope to opt into shared-state balanced one-of-N blocks.
+        This requires stable agent.respondent_id traits and counts reservations
+        on entry, not completed responses or confirmed browser exposure.
+        """
+        from ..interop.qsf import import_qsf
 
-    #     Args:
-    #         qsf_path: Path to the QSF file, Path object, or URL to download the QSF from
-    #         encoding: File encoding, defaults to "utf-8"
-
-    #     Returns:
-    #         Survey: A new Survey object with questions converted from the QSF file
-
-    #     Examples:
-    #         Load a survey from a local QSF file:
-
-    #         >>> survey = Survey.from_qsf("my_survey.qsf")  # doctest: +SKIP
-    #         >>> print(f"Loaded survey with {len(survey.questions)} questions")  # doctest: +SKIP
-
-    #         Load a survey from a URL:
-
-    #         >>> url = "https://dataverse.harvard.edu/api/access/datafile/:persistentId?persistentId=doi:10.7910/DVN/EOFAKX/T10GWZ"  # doctest: +SKIP
-    #         >>> survey = Survey.from_qsf(url)  # doctest: +SKIP
-
-    #         Run the converted survey with an agent:
-
-    #         >>> from edsl import Agent  # doctest: +SKIP
-    #         >>> results = survey.by(Agent()).run()  # doctest: +SKIP
-
-    #     Note:
-    #         This method requires a valid QSF file with proper Qualtrics format.
-    #         Complex QSF features like advanced branching logic may require manual
-    #         adjustment after conversion.
-    #     """
-    #     from pathlib import Path
-    #     import tempfile
-    #     import urllib.request
-    #     import urllib.parse
-    #     from .qsf_parser import QSFParser
-
-    #     # Check if qsf_path is a URL
-    #     if isinstance(qsf_path, str) and (
-    #         qsf_path.startswith("http://") or qsf_path.startswith("https://")
-    #     ):
-    #         print(f"Downloading QSF from URL: {qsf_path}")
-
-    #         try:
-    #             # Create a temporary file to store the downloaded QSF
-    #             with tempfile.NamedTemporaryFile(
-    #                 mode="w+b", suffix=".qsf", delete=False
-    #             ) as temp_file:
-    #                 # Create request with user agent to avoid 403 errors
-    #                 req = urllib.request.Request(
-    #                     qsf_path,
-    #                     headers={
-    #                         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
-    #                     },
-    #                 )
-
-    #                 # Download the file
-    #                 with urllib.request.urlopen(req) as response:
-    #                     temp_file.write(response.read())
-    #                 temp_file_path = temp_file.name
-
-    #             print(f"Downloaded to temporary file: {temp_file_path}")
-
-    #             # Parse the downloaded file
-    #             parser = QSFParser.from_file(temp_file_path, encoding)
-    #             qsf_survey = parser.parse()
-
-    #             # Clean up the temporary file
-    #             Path(temp_file_path).unlink()
-    #             print("Temporary file cleaned up")
-
-    #         except Exception as e:
-    #             # Clean up temp file if it was created
-    #             if "temp_file_path" in locals() and Path(temp_file_path).exists():
-    #                 Path(temp_file_path).unlink()
-
-    #             # Try curl as fallback
-    #             print("urllib failed, trying curl as fallback...")
-    #             try:
-    #                 import subprocess
-    #                 import tempfile
-
-    #                 with tempfile.NamedTemporaryFile(
-    #                     mode="w+b", suffix=".qsf", delete=False
-    #                 ) as temp_file:
-    #                     temp_file_path = temp_file.name
-
-    #                 # Use curl to download
-    #                 result = subprocess.run(
-    #                     ["curl", "-L", qsf_path, "-o", temp_file_path],
-    #                     capture_output=True,
-    #                     text=True,
-    #                     timeout=60,
-    #                 )
-
-    #                 if result.returncode == 0:
-    #                     print(f"Downloaded successfully with curl to: {temp_file_path}")
-    #                     # Parse the downloaded file
-    #                     parser = QSFParser.from_file(temp_file_path, encoding)
-    #                     qsf_survey = parser.parse()
-
-    #                     # Clean up the temporary file
-    #                     Path(temp_file_path).unlink()
-    #                     print("Temporary file cleaned up")
-    #                 else:
-    #                     # Clean up temp file on curl failure
-    #                     if Path(temp_file_path).exists():
-    #                         Path(temp_file_path).unlink()
-    #                     raise Exception(f"Curl download failed: {result.stderr}")
-
-    #             except Exception as curl_error:
-    #                 # Clean up temp file
-    #                 if "temp_file_path" in locals() and Path(temp_file_path).exists():
-    #                     Path(temp_file_path).unlink()
-    #                 raise Exception(
-    #                     f"Failed to download QSF from URL. urllib error: {e}, curl error: {curl_error}"
-    #                 )
-
-    #     else:
-    #         # Handle as local file path
-    #         parser = QSFParser.from_file(qsf_path, encoding)
-    #         qsf_survey = parser.parse()
-
-    #     # Convert QSF questions to EDSL questions
-    #     questions = cls._convert_qsf_questions(qsf_survey.questions)
-
-    #     # Extract question groups from QSF blocks
-    #     question_groups = cls._extract_question_groups(qsf_survey.blocks, questions)
-
-    #     # Extract questions to randomize from QSF flow
-    #     questions_to_randomize = cls._extract_randomized_questions(
-    #         qsf_survey.flow, qsf_survey.blocks, questions
-    #     )
-
-    #     # Create the Survey
-    #     survey = cls(
-    #         questions=questions,
-    #         question_groups=question_groups if question_groups else None,
-    #         questions_to_randomize=(
-    #             questions_to_randomize if questions_to_randomize else None
-    #         ),
-    #     )
-
-    #     # Set survey name from QSF
-    #     if hasattr(survey, "_name"):
-    #         survey._name = qsf_survey.name
-
-    #     return survey
-
-    # @classmethod
-    # def _convert_qsf_questions(cls, qsf_questions: List) -> List["QuestionType"]:
-    #     """Convert QSF questions to EDSL questions."""
-    #     from ..questions import (
-    #         QuestionMultipleChoice,
-    #         QuestionCheckBox,
-    #         QuestionFreeText,
-    #         QuestionMatrix,
-    #         QuestionLinearScale,
-    #         QuestionYesNo,
-    #     )
-    #     from ..instructions import Instruction
-
-    #     edsl_questions = []
-    #     used_names = set()  # Track used names to ensure uniqueness
-
-    #     for qsf_q in qsf_questions:
-    #         base_question_name = cls._sanitize_name(qsf_q.export_tag or qsf_q.id)
-    #         question_text = qsf_q.text
-
-    #         # Ensure unique question names
-    #         question_name = base_question_name
-    #         counter = 1
-    #         while question_name in used_names:
-    #             question_name = f"{base_question_name}_{counter}"
-    #             counter += 1
-    #         used_names.add(question_name)
-
-    #         # Ensure question text meets EDSL minimum length requirements
-    #         if not question_text or len(question_text.strip()) < 3:
-    #             question_text = (
-    #                 f"Question {question_name}"
-    #                 if not question_text
-    #                 else f"Question {question_name}: {question_text}"
-    #             )
-
-    #         try:
-    #             if qsf_q.type == "descriptive":
-    #                 # Convert descriptive text to instructions
-    #                 edsl_questions.append(
-    #                     Instruction(name=question_name, text=question_text)
-    #                 )
-
-    #             elif qsf_q.type == "single_choice":
-    #                 options = [
-    #                     choice.text
-    #                     for choice in qsf_q.choices
-    #                     if choice.text and choice.text.strip()
-    #                 ]
-    #                 if not options:
-    #                     options = [
-    #                         "Option 1",
-    #                         "Option 2",
-    #                     ]  # Default options if none found
-
-    #                 if len(options) == 2 and cls._is_yes_no(options):
-    #                     edsl_questions.append(
-    #                         QuestionYesNo(
-    #                             question_name=question_name,
-    #                             question_text=question_text,
-    #                             question_options=options,
-    #                         )
-    #                     )
-    #                 else:
-    #                     edsl_questions.append(
-    #                         QuestionMultipleChoice(
-    #                             question_name=question_name,
-    #                             question_text=question_text,
-    #                             question_options=options,
-    #                         )
-    #                     )
-
-    #             elif qsf_q.type == "multi_choice":
-    #                 options = [
-    #                     choice.text
-    #                     for choice in qsf_q.choices
-    #                     if choice.text and choice.text.strip()
-    #                 ]
-    #                 if not options:
-    #                     options = [
-    #                         "Option 1",
-    #                         "Option 2",
-    #                         "Option 3",
-    #                     ]  # Default options if none found
-
-    #                 edsl_questions.append(
-    #                     QuestionCheckBox(
-    #                         question_name=question_name,
-    #                         question_text=question_text,
-    #                         question_options=options,
-    #                     )
-    #                 )
-
-    #             elif qsf_q.type == "text":
-    #                 edsl_questions.append(
-    #                     QuestionFreeText(
-    #                         question_name=question_name, question_text=question_text
-    #                     )
-    #                 )
-
-    #             elif qsf_q.type == "matrix_single":
-    #                 options = [
-    #                     choice.text
-    #                     for choice in qsf_q.choices
-    #                     if choice.text and choice.text.strip()
-    #                 ]
-    #                 items = (
-    #                     [
-    #                         scale_item.text
-    #                         for scale_item in qsf_q.scale
-    #                         if scale_item.text and scale_item.text.strip()
-    #                     ]
-    #                     if qsf_q.scale
-    #                     else []
-    #                 )
-
-    #                 if not options:
-    #                     options = ["Poor", "Fair", "Good", "Excellent"]
-    #                 if not items:
-    #                     items = ["Item 1", "Item 2"]
-
-    #                 edsl_questions.append(
-    #                     QuestionMatrix(
-    #                         question_name=question_name,
-    #                         question_text=question_text,
-    #                         question_options=options,
-    #                         question_items=items,
-    #                     )
-    #                 )
-
-    #             elif qsf_q.type == "slider":
-    #                 try:
-    #                     if qsf_q.choices:
-    #                         options = []
-    #                         option_labels = {}
-    #                         for choice in qsf_q.choices:
-    #                             try:
-    #                                 num_value = int(choice.text)
-    #                                 options.append(num_value)
-    #                             except ValueError:
-    #                                 options.append(choice.order)
-    #                                 option_labels[choice.order] = choice.text
-
-    #                         edsl_questions.append(
-    #                             QuestionLinearScale(
-    #                                 question_name=question_name,
-    #                                 question_text=question_text,
-    #                                 question_options=sorted(options),
-    #                                 option_labels=(
-    #                                     option_labels if option_labels else {}
-    #                                 ),
-    #                             )
-    #                         )
-    #                     else:
-    #                         edsl_questions.append(
-    #                             QuestionLinearScale(
-    #                                 question_name=question_name,
-    #                                 question_text=question_text,
-    #                                 question_options=list(range(1, 8)),
-    #                             )
-    #                         )
-    #                 except Exception:
-    #                     # Fallback to multiple choice
-    #                     options = [
-    #                         choice.text
-    #                         for choice in qsf_q.choices
-    #                         if choice.text and choice.text.strip()
-    #                     ]
-    #                     if not options:
-    #                         options = [
-    #                             "1",
-    #                             "2",
-    #                             "3",
-    #                             "4",
-    #                             "5",
-    #                         ]  # Default scale if none found
-
-    #                     edsl_questions.append(
-    #                         QuestionMultipleChoice(
-    #                             question_name=question_name,
-    #                             question_text=question_text,
-    #                             question_options=options,
-    #                         )
-    #                     )
-
-    #             elif qsf_q.type in ["dropdown", "choice"]:
-    #                 options = [
-    #                     choice.text
-    #                     for choice in qsf_q.choices
-    #                     if choice.text and choice.text.strip()
-    #                 ]
-    #                 if not options:
-    #                     options = [
-    #                         "Option 1",
-    #                         "Option 2",
-    #                         "Option 3",
-    #                     ]  # Default options if none found
-
-    #                 edsl_questions.append(
-    #                     QuestionMultipleChoice(
-    #                         question_name=question_name,
-    #                         question_text=question_text,
-    #                         question_options=options,
-    #                     )
-    #                 )
-
-    #             else:
-    #                 # Default to free text for unknown types
-    #                 edsl_questions.append(
-    #                     QuestionFreeText(
-    #                         question_name=question_name, question_text=question_text
-    #                     )
-    #                 )
-
-    #         except Exception as e:
-    #             print(f"Warning: Could not convert question '{question_name}': {e}")
-    #             # Fallback to free text
-    #             edsl_questions.append(
-    #                 QuestionFreeText(
-    #                     question_name=question_name, question_text=question_text
-    #                 )
-    #             )
-
-    #     return edsl_questions
+        return import_qsf(
+            source, encoding=encoding, survey_class=cls, allocation_scope=allocation_scope
+        ).as_survey(strict=strict)
 
     @classmethod
     def _extract_question_groups(
@@ -1585,12 +2031,50 @@ class Survey(Base):
                 "Cannot combine two surveys with non-default rules. Please use the 'clear_non_default_rules' method to remove non-default rules from the survey.",
             )
 
-        return Survey(questions=self.questions + other.questions)
+        scale_policies = [policy for policy in (self.scale_direction_randomization, other.scale_direction_randomization) if policy]
+        scale_policy = None
+        if scale_policies:
+            scale_names = [name for policy in scale_policies for name in policy["questions"]]
+            if len(set(scale_names)) != len(scale_names):
+                raise SurveyCreationError("Cannot combine surveys with overlapping scale-direction targets.")
+            scale_policy = {**scale_policies[0], "questions": scale_names}
+        sampling_policies = [policy for policy in (self.question_sampling, other.question_sampling) if policy]
+        if len(sampling_policies) > 1:
+            raise SurveyCreationError("Cannot combine surveys that both define question sampling.")
+        combined = Survey(questions=self.questions + other.questions,
+                          scale_direction_randomization=scale_policy,
+                          question_sampling=sampling_policies[0] if sampling_policies else None)
+        blocks = self.question_order["blocks"] + other.question_order["blocks"]
+        if blocks:
+            plan = {"version": 1, "blocks": blocks, "memory": {"mode": "preserve"}}
+            orders = [
+                policy
+                for s in (self, other)
+                for policy in s.question_order.get("block_order", [])
+            ]
+            names = [policy["name"] for policy in orders]
+            for name in names:
+                if names.count(name) > 1:
+                    raise SurveyCreationError(
+                        f"Both surveys have a block order named {name!r}; rename one "
+                        "with randomize_block_order before combining."
+                    )
+            if orders:
+                plan.update(version=2, block_order=orders)
+            combined._validate_question_order(plan)
+            combined._question_order = plan
+        return combined
 
     def move_question(self, identifier: Union[str, int], new_index: int) -> Survey:
-        """
-        >>> from edsl import QuestionMultipleChoice, Survey
-        >>> s = Survey.example()
+        """Move a question to a zero-based position, in place.
+
+        Default routing follows the new order. A before-rule pointing to the
+        immediate successor skips one question in the new order. Other jumps
+        retain their destinations. Instructions stay at their positions.
+        A move that breaks a dependency or splits a group raises before editing.
+
+        >>> from edsl import Survey
+        >>> s = Survey(Survey.example().questions)
         >>> s.question_names
         ['q0', 'q1', 'q2']
         >>> s.move_question("q0", 2).question_names
@@ -1617,6 +2101,543 @@ class Survey(Base):
         0
         """
         return self._editor.delete_question(identifier)
+
+    @property
+    def question_sampling(self) -> Optional[dict]:
+        """Return the optional exact-count question-sampling policy."""
+        return copy.deepcopy(self._question_sampling)
+
+    def _validate_question_sampling(self, policy: dict) -> None:
+        """Validate exact-count sampling over independent eligible questions."""
+        from .exceptions import SurveyError
+
+        expected_keys = {
+            "version",
+            "eligible_questions",
+            "sample_size",
+            "required_questions",
+            "method",
+        }
+        if not isinstance(policy, dict) or set(policy) != expected_keys:
+            raise SurveyError(
+                "question_sampling must contain version, eligible_questions, "
+                "sample_size, required_questions, and method."
+            )
+        if (
+            isinstance(policy["version"], bool)
+            or not isinstance(policy["version"], int)
+            or policy["version"] != 1
+        ):
+            raise SurveyError("Unsupported question_sampling version; supported version is 1.")
+        if policy["method"] != "uniform_without_replacement":
+            raise SurveyError(
+                "Question sampling method must be 'uniform_without_replacement'."
+            )
+        eligible = policy["eligible_questions"]
+        required = policy["required_questions"]
+        sample_size = policy["sample_size"]
+        if not isinstance(eligible, list) or not eligible or not all(
+            isinstance(name, str) for name in eligible
+        ):
+            raise SurveyError("eligible_questions must be a non-empty list of question names.")
+        if len(set(eligible)) != len(eligible):
+            raise SurveyError("eligible_questions cannot contain duplicate names.")
+        if not isinstance(required, list) or not all(
+            isinstance(name, str) for name in required
+        ):
+            raise SurveyError("required_questions must be a list of question names.")
+        if len(set(required)) != len(required):
+            raise SurveyError("required_questions cannot contain duplicate names.")
+        if not set(required).issubset(eligible):
+            raise SurveyError("Every required question must be in eligible_questions.")
+        if isinstance(sample_size, bool) or not isinstance(sample_size, int):
+            raise SurveyError("sample_size must be an integer, not a boolean.")
+        if sample_size < max(1, len(required)) or sample_size > len(eligible):
+            raise SurveyError(
+                "sample_size must be at least one, at least the number of required "
+                "questions, and no greater than the number of eligible questions."
+            )
+
+        names = set(self.question_names)
+        missing = set(eligible) - names
+        if missing:
+            raise SurveyError(
+                f"Question sampling names unknown questions: {sorted(missing)}."
+            )
+        positions = [self.question_names.index(name) for name in eligible]
+        if positions != sorted(positions):
+            raise SurveyError(
+                "eligible_questions must follow the survey's declared question order."
+            )
+
+        eligible_set = set(eligible)
+        required_set = set(required)
+        names_by_index = {index: q.question_name for index, q in enumerate(self.questions)}
+        index_by_name = {name: index for index, name in names_by_index.items()}
+        for group_name, (start, end) in self.question_groups.items():
+            grouped = set(self.question_names[start : end + 1])
+            if grouped.intersection(eligible_set):
+                raise SurveyError(
+                    f"Question sampling does not yet support display group {group_name!r}."
+                )
+
+        from .dag.execution import content_dependencies
+
+        for child_index, parents in content_dependencies(self).items():
+            child = names_by_index.get(child_index)
+            for parent_index in parents:
+                parent = names_by_index.get(parent_index)
+                if (
+                    child in eligible_set
+                    and parent in index_by_name
+                    and index_by_name[parent] > child_index
+                ):
+                    raise SurveyError(
+                        f"Question sampling prerequisite {parent!r} appears after "
+                        f"dependent question {child!r}."
+                    )
+                if parent in eligible_set and parent not in required_set:
+                    raise SurveyError(
+                        f"Question sampling cannot guarantee prerequisite {parent!r} "
+                        f"for dependent question {child!r}; mark it required or remove "
+                        "the dependency."
+                    )
+
+    def sample_questions(
+        self,
+        eligible_questions: list[str],
+        sample_size: int,
+        required_questions: Optional[list[str]] = None,
+    ) -> Survey:
+        """Sample exactly ``sample_size`` eligible questions per assignment.
+
+        Required questions are always included and count toward ``sample_size``.
+        Questions outside the eligible set remain fixed and are always presented.
+        """
+        policy = {
+            "version": 1,
+            "eligible_questions": list(eligible_questions),
+            "sample_size": sample_size,
+            "required_questions": list(required_questions or []),
+            "method": "uniform_without_replacement",
+        }
+        self._validate_question_sampling(policy)
+        self._validate_block_order_sampling(self.question_order, policy)
+        self._question_sampling = policy
+        return self
+
+    def _inherit_question_sampling(self, new_survey: Survey) -> None:
+        """Preserve the policy only when a derived survey retains its full pool."""
+        if self._question_sampling is None:
+            return
+        old_eligible = set(self._question_sampling["eligible_questions"])
+        selected = set(new_survey.question_names)
+        overlap = old_eligible.intersection(selected)
+        if overlap and overlap != old_eligible:
+            from .exceptions import SurveyError
+
+            raise SurveyError(
+                "A derived survey cannot contain only part of the question-sampling "
+                "pool; retain the full pool or remove it entirely."
+            )
+        if overlap:
+            new_survey._validate_question_sampling(self._question_sampling)
+            new_survey._question_sampling = copy.deepcopy(self._question_sampling)
+
+    @property
+    def question_order(self) -> dict:
+        """Return the versioned random question-order plan."""
+        return copy.deepcopy(self._question_order)
+
+    def _validate_question_order(self, plan: dict) -> None:
+        """Validate within-block shuffling and optional whole-block ordering."""
+        from .exceptions import SurveyError
+        from .block_order import (
+            validate_block_order,
+            validate_order_dependencies,
+            validate_order_rules,
+        )
+        from .dag.execution import execution_dependencies
+
+        version = plan.get("version") if isinstance(plan, dict) else None
+        if version not in (1, 2):
+            raise SurveyError("Unsupported question_order version (expected 1 or 2).")
+        keys = {"version", "blocks", "memory"}
+        if version == 2:
+            keys.add("block_order")
+        if set(plan) != keys:
+            raise SurveyError(
+                f"question_order version {version} requires {sorted(keys)}."
+            )
+        if plan["memory"] != {"mode": "preserve"}:
+            raise SurveyError(
+                "Question-order randomization currently supports "
+                "memory.mode='preserve' only."
+            )
+        if not isinstance(plan["blocks"], list):
+            raise SurveyError("question_order.blocks must be a list.")
+
+        sequence = self._recombined_questions_and_instructions()
+        sequence_names = [getattr(item, "question_name", None) for item in sequence]
+        all_names = [name for name in sequence_names if name is not None]
+        blocks_seen: set[str] = set()
+        for block in plan["blocks"]:
+            if not isinstance(block, dict) or set(block) != {
+                "name",
+                "questions",
+                "method",
+            }:
+                raise SurveyError(
+                    "Each question-order block needs name, questions, and method."
+                )
+            name, members = block["name"], block["questions"]
+            if not isinstance(name, str) or not name.strip() or name in blocks_seen:
+                raise SurveyError(
+                    "Question-order block names must be unique, non-empty strings."
+                )
+            blocks_seen.add(name)
+            if block["method"] != "permute" and not (
+                version == 2 and block["method"] == "fixed"
+            ):
+                raise SurveyError("Invalid question-order block method.")
+            if (
+                not isinstance(members, list)
+                or len(members) < (2 if block["method"] == "permute" else 1)
+                or not all(isinstance(q, str) for q in members)
+            ):
+                raise SurveyError(
+                    "Each block needs named questions (at least two for within-block shuffling)."
+                )
+            if len(set(members)) != len(members):
+                raise SurveyError(f"Question-order block {name!r} repeats a question name.")
+            missing = set(members) - set(all_names)
+            if missing:
+                raise SurveyError(
+                    f"Question-order block {name!r} names unknown questions: "
+                    f"{sorted(missing)}."
+                )
+            positions = [sequence_names.index(q) for q in members]
+            if positions != list(range(min(positions), max(positions) + 1)):
+                raise SurveyError(
+                    f"Question-order block {name!r} must be contiguous in the declared survey."
+                )
+            declared = [
+                q
+                for q in sequence_names[min(positions) : max(positions) + 1]
+                if q is not None
+            ]
+            if declared != members:
+                raise SurveyError(
+                    f"Question-order block {name!r} members must follow "
+                    "declared survey order."
+                )
+
+            for group_name, (start, end) in self.question_groups.items():
+                grouped = set(self.question_names[start : end + 1])
+                intersection = grouped.intersection(members)
+                if block["method"] == "fixed" and grouped.issubset(members):
+                    continue
+                if intersection and grouped != set(members):
+                    raise SurveyError(
+                        f"Question-order block {name!r} intersects display group "
+                        f"{group_name!r}; the group must contain exactly the block members."
+                    )
+
+        self._validate_block_nesting(plan)
+        if version == 2:
+            validate_block_order(plan, sequence_names)
+            self._validate_block_order_sampling(plan, self.question_sampling)
+
+        if plan["blocks"]:
+            validate_order_rules(
+                plan, sequence_names, self.rule_collection, self.question_names
+            )
+            validate_order_dependencies(
+                plan, sequence_names, execution_dependencies(self, written_order=False)
+            )
+
+    def add_block_exit_rule(
+        self,
+        block: str,
+        expression: str,
+        next_question: Union["QuestionBase", str, int, EndOfSurveyParent],
+    ) -> Survey:
+        """Branch after every question in a named question-order block has been answered.
+
+        Declare the block with `randomize_question_order` first. Expressions can
+        read any of its named answers, regardless of presentation order. Rules
+        use the same destinations as `add_rule`. A stop rule on a question in the
+        block comes first; among exit rules, the most recently added match wins.
+
+        >>> from edsl import QuestionFreeText
+        >>> s = Survey([QuestionFreeText(question_name=n, question_text=n) for n in ["q0", "q1", "q2"]])
+        >>> _ = s.randomize_question_order("first_two", ["q0", "q1"])
+        >>> s.add_block_exit_rule("first_two", "{{ q0.answer }} == 'yes'", EndOfSurvey) is s
+        True
+        """
+
+        for entry in self._question_order["blocks"]:
+            if entry["name"] == block:
+                # The runner evaluates an after-rule on the last declared slot at block exit.
+                return RuleManager(self).add_rule(
+                    entry["questions"][-1], expression, next_question, block_exit=True
+                )
+        raise SurveyError(
+            f"Unknown question-order block {block!r}. Declare it with randomize_question_order first."
+        )
+
+    def randomize_question_order(self, block: str, questions: list[str]) -> Survey:
+        """Add a named contiguous block whose questions may be permuted per interview."""
+        from .exceptions import SurveyError
+
+        candidate = self.question_order
+        existing = next((b for b in candidate["blocks"] if b["name"] == block), None)
+        if existing is None:
+            candidate["blocks"].append(
+                {"name": block, "questions": list(questions), "method": "permute"}
+            )
+        elif existing["method"] == "fixed" and existing["questions"] == list(questions):
+            existing["method"] = "permute"
+        else:
+            raise SurveyError(f"Question-order block {block!r} already exists.")
+        self._validate_question_order(candidate)
+        self._question_order = candidate
+        return self
+
+    @staticmethod
+    def _validate_block_nesting(plan: dict) -> None:
+        """Blocks may sit inside one another, but not partly overlap.
+
+        A block holding another block can't also shuffle its own questions.
+        """
+        from .exceptions import SurveyError
+
+        order_of = {
+            name: policy["name"]
+            for policy in plan.get("block_order") or []
+            for name in policy["blocks"]
+        }
+        blocks = plan["blocks"]
+        for index, first in enumerate(blocks):
+            for second in blocks[index + 1 :]:
+                a, b = set(first["questions"]), set(second["questions"])
+                if not a & b:
+                    continue
+                if not (a <= b or b <= a):
+                    raise SurveyError(
+                        f"Blocks {first['name']!r} and {second['name']!r} partly "
+                        "overlap. Blocks must be disjoint, or sit inside one block "
+                        "of another order."
+                    )
+                outer, inner = (second, first) if a <= b else (first, second)
+                if outer["method"] == "permute":
+                    held = order_of.get(inner["name"])
+                    what = f"order {held!r}" if held else f"block {inner['name']!r}"
+                    raise SurveyError(
+                        f"Block {outer['name']!r} contains {what}, so its questions "
+                        "can't also be shuffled."
+                    )
+
+    def _within_block_order(self) -> dict:
+        plan = self.question_order
+        plan.pop("block_order", None)
+        plan["version"] = 1
+        plan["blocks"] = [b for b in plan["blocks"] if b["method"] == "permute"]
+        return plan
+
+    def _without_block_order(self, name: str) -> dict:
+        """The plan with one block order removed, and its unshuffled blocks."""
+        plan = self.question_order
+        orders = [o for o in plan.get("block_order", []) if o["name"] != name]
+        kept = {block for o in orders for block in o["blocks"]}
+        plan["blocks"] = [
+            b for b in plan["blocks"] if b["method"] == "permute" or b["name"] in kept
+        ]
+        if orders:
+            plan["block_order"] = orders
+        else:
+            plan.pop("block_order", None)
+            plan["version"] = 1
+        return plan
+
+    def clear_block_order(self, name: Optional[str] = None) -> Survey:
+        """Restore authored block positions, preserving within-block shuffling.
+
+        With a name, clear only that block order; otherwise clear every one.
+        """
+        from .exceptions import SurveyError
+
+        if name is None:
+            candidate = self._within_block_order()
+        else:
+            if name not in [o["name"] for o in self._question_order.get("block_order", [])]:
+                raise SurveyError(f"The survey has no block order named {name!r}.")
+            candidate = self._without_block_order(name)
+        self._validate_question_order(candidate)
+        self._question_order = candidate
+        return self
+
+    def draw_question_plan(
+        self,
+        sampling_seed: Optional[int] = None,
+        order_seed: Optional[int] = None,
+    ) -> dict:
+        """Draw which questions one respondent is asked, and in what order.
+
+        Applies question sampling first, then every block order and every
+        shuffle inside a block. Model runs draw each respondent's plan with
+        this, so a human survey drawing with it matches them.
+
+        Two independent seeds: ``sampling_seed`` for the sample, and
+        ``order_seed`` for the order. A seed that isn't given is drawn fresh
+        and returned in the plan, so the same seeds always replay the same
+        plan.
+
+        Returns a dict with ``order`` (the questions asked, in the order
+        shown), ``sampled``, ``unselected``, ``block_order`` (each block
+        order's blocks as drawn), ``sampling_seed``,
+        ``question_order_root_seed`` (the order seed, which replays the whole
+        order) and ``question_order_seeds`` (each shuffled block's seed,
+        derived from it). Pass ``order`` and ``unselected`` to
+        ``next_question_with_instructions`` or ``next_group`` to navigate it.
+
+        >>> from edsl import QuestionFreeText
+        >>> s = Survey([QuestionFreeText(question_name=n, question_text=n) for n in ["q0", "q1", "q2"]])
+        >>> _ = s.randomize_question_order("pair", ["q1", "q2"])
+        >>> plan = s.draw_question_plan(order_seed=7)
+        >>> plan["order"][0], sorted(plan["order"][1:])
+        ('q0', ['q1', 'q2'])
+        >>> s.draw_question_plan(order_seed=7) == plan
+        True
+        """
+        from .question_plan import draw_question_plan
+
+        return draw_question_plan(self, sampling_seed, order_seed)
+
+    def randomize_block_order(
+        self,
+        name: str,
+        blocks: dict[str, list[str]],
+        *,
+        allowed_orders: Optional[list[list[str]]] = None,
+    ) -> Survey:
+        """Move adjacent named blocks as units, once per agent/scenario/iteration.
+
+        Name the order, then list its blocks and their members in questionnaire
+        order. By default all permutations are equally likely. Supply
+        allowed_orders to draw uniformly from a specific set of sequences.
+        Questions keep their within-block order unless the same block also uses
+        randomize_question_order().
+
+        A survey can have several orders: each call adds one, and calling again
+        with a name already used replaces that order. An order's blocks must sit
+        inside a single block of another order, or apart from it:
+
+            survey.randomize_block_order("sections", {"a": [...], "b": [...]})
+            survey.randomize_block_order("pages", {"p1": [...], "p2": [...]})  # inside "a"
+        """
+        from .exceptions import SurveyError
+
+        if not isinstance(name, str) or not name.strip():
+            raise SurveyError("Name the block order with a non-empty string.")
+        if not isinstance(blocks, dict):
+            raise SurveyError("blocks must map block names to lists of question names.")
+        candidate = self._without_block_order(name)
+        existing = {b["name"]: b for b in candidate["blocks"]}
+        order_of = {
+            block: o["name"]
+            for o in candidate.get("block_order", [])
+            for block in o["blocks"]
+        }
+        for block, members in blocks.items():
+            if block in order_of:
+                raise SurveyError(
+                    f"Block {block!r} is already in order {order_of[block]!r}."
+                )
+            if block not in existing:
+                candidate["blocks"].append(
+                    {
+                        "name": block,
+                        "questions": copy.deepcopy(members),
+                        "method": "fixed",
+                    }
+                )
+            elif existing[block]["questions"] != members:
+                raise SurveyError(
+                    f"Block {block!r} is already defined with other questions."
+                )
+        candidate["version"] = 2
+        candidate["block_order"] = [
+            *candidate.get("block_order", []),
+            {
+                "name": name,
+                "blocks": list(blocks),
+                "allowed_orders": copy.deepcopy(allowed_orders),
+            },
+        ]
+        self._validate_question_order(candidate)
+        self._question_order = candidate
+        return self
+
+    @staticmethod
+    def _validate_block_order_sampling(plan, sampling):
+        """Every moving block must remain intact in every interview."""
+        from .exceptions import SurveyError
+
+        if (
+            not sampling
+            or "block_order" not in plan
+            or sampling["sample_size"] == len(sampling["eligible_questions"])
+        ):
+            return
+        optional = set(sampling["eligible_questions"]) - set(
+            sampling["required_questions"]
+        )
+        moving = {name for policy in plan["block_order"] for name in policy["blocks"]}
+        for block in plan["blocks"]:
+            if block["name"] in moving and optional.intersection(
+                block["questions"]
+            ):
+                raise SurveyError(
+                    f"Question sampling can omit members of whole block {block['name']!r}."
+                )
+
+    def _inherit_question_order(self, new_survey: Survey) -> None:
+        """Carry complete blocks into derived surveys and reject partial blocks."""
+        from .exceptions import SurveyError
+
+        selected = set(new_survey.question_names)
+        blocks = []
+        for block in self._question_order["blocks"]:
+            members = set(block["questions"])
+            overlap = selected.intersection(members)
+            if overlap and overlap != members:
+                raise SurveyError(
+                    f"Subset contains only part of question-order block "
+                    f"{block['name']!r}; retain all block questions or none."
+                )
+            if overlap:
+                blocks.append(copy.deepcopy(block))
+        if blocks:
+            plan = copy.deepcopy(self._question_order)
+            plan["blocks"] = blocks
+            kept = {b["name"] for b in blocks}
+            orders = []
+            for policy in plan.get("block_order", []):
+                retained = kept.intersection(policy["blocks"])
+                if retained and retained != set(policy["blocks"]):
+                    raise SurveyError(
+                        f"Subset contains only part of block order {policy['name']!r}."
+                    )
+                if retained:
+                    orders.append(policy)
+            if orders:
+                plan["block_order"] = orders
+            else:
+                plan.pop("block_order", None)
+                plan["version"] = 1
+            new_survey._validate_question_order(plan)
+            new_survey._question_order = plan
 
     def add_question(
         self, question: QuestionBase, index: Optional[int] = None
@@ -1874,6 +2895,110 @@ class Survey(Base):
         )
         return self.add_question(compute_q)
 
+    @property
+    def scale_direction_randomization(self) -> Optional[dict]:
+        """Return a copy of the optional forward/reverse scale policy."""
+        return copy.deepcopy(self._scale_direction_randomization)
+
+    def _validate_scale_direction_randomization(self, policy: dict) -> None:
+        from .exceptions import SurveyError
+
+        expected_keys = {
+            "version",
+            "questions",
+            "method",
+            "assignment_unit",
+            "balance",
+        }
+        if not isinstance(policy, dict) or set(policy) != expected_keys:
+            raise SurveyError(
+                "scale_direction_randomization must contain version, questions, "
+                "method, assignment_unit, and balance."
+            )
+        if (
+            isinstance(policy["version"], bool)
+            or not isinstance(policy["version"], int)
+            or policy["version"] != 1
+        ):
+            raise SurveyError(
+                "Unsupported scale-direction policy version; supported version is 1."
+            )
+        if policy["method"] != "uniform_forward_reverse":
+            raise SurveyError(
+                "Scale-direction method must be 'uniform_forward_reverse'."
+            )
+        if policy["assignment_unit"] != "agent_scenario_iteration":
+            raise SurveyError(
+                "Scale-direction assignment_unit must be 'agent_scenario_iteration'."
+            )
+        if policy["balance"] != "none":
+            raise SurveyError("Scale-direction v1 does not provide balance guarantees.")
+        names = policy["questions"]
+        if not isinstance(names, list) or not names or not all(
+            isinstance(name, str) and name for name in names
+        ):
+            raise SurveyError(
+                "Scale-direction questions must be non-empty question names."
+            )
+        if len(set(names)) != len(names):
+            raise SurveyError("Scale-direction questions cannot contain duplicates.")
+        known = set(self.question_names)
+        unknown = set(names) - known
+        if unknown:
+            raise SurveyError(
+                f"Scale-direction policy references unknown questions: {sorted(unknown)}."
+            )
+        question_by_name = self.question_names_to_questions()
+        non_scales = [
+            name
+            for name in names
+            if getattr(question_by_name[name], "question_type", None)
+            != "linear_scale"
+        ]
+        if non_scales:
+            raise SurveyError(
+                "Scale-direction randomization only supports QuestionLinearScale; "
+                f"unsupported question(s): {non_scales}."
+            )
+        conflicts = set(names).intersection(self.questions_to_randomize or [])
+        if conflicts:
+            raise SurveyError(
+                "Scale-direction questions cannot also use ordinary option shuffling: "
+                f"{sorted(conflicts)}."
+            )
+        for name in names:
+            options = question_by_name[name].question_options
+            if not isinstance(options, list) or len(options) < 2:
+                raise SurveyError(
+                    f"Scale-direction question {name!r} must have at least two options."
+                )
+
+    def randomize_scale_direction(self, *question_names) -> "Survey":
+        """Randomize a linear scale between its declared and reversed order.
+
+        One direction is assigned per agent/scenario/iteration and shared across
+        model variants. V1 uses independent draws and promises no exact balance.
+        Pass question names as arguments or as one list.
+        """
+        if len(question_names) == 1 and not isinstance(question_names[0], str):
+            question_names = tuple(question_names[0])
+        questions = list(question_names)
+        policy = {
+            "version": 1,
+            "questions": questions,
+            "method": "uniform_forward_reverse",
+            "assignment_unit": "agent_scenario_iteration",
+            "balance": "none",
+        }
+        self._validate_scale_direction_randomization(policy)
+        self._scale_direction_randomization = policy
+        return self
+
+    def clear_scale_direction_randomization(self) -> "Survey":
+        """Remove the forward/reverse scale assignment policy."""
+        self._scale_direction_randomization = None
+        return self
+
     def _recombined_questions_and_instructions(
         self,
     ) -> List[Union["QuestionBase", "Instruction"]]:
@@ -1910,7 +3035,8 @@ class Survey(Base):
         Examples:
             >>> s = Survey.example().set_full_memory_mode()
         """
-        MemoryManagement(self)._set_memory_plan(lambda i: self.question_names[:i])
+        names = self.question_names
+        MemoryManagement(self)._set_memory_plan(lambda i: names[:i])
         return self
 
     def set_lagged_memory(self, lags: int) -> Survey:
@@ -1922,7 +3048,8 @@ class Survey(Base):
 
         Args:
             lags: The number of previous questions to remember. For example, if lags=2,
-                only the two most recent questions and answers will be remembered.
+                the two preceding questions in the saved order are eligible for recall.
+                Zero clears all recall. Setting a window replaces the previous plan.
 
         Returns:
             Survey: The modified survey instance (allows for method chaining).
@@ -1932,9 +3059,13 @@ class Survey(Base):
 
             >>> s = Survey.example().set_lagged_memory(2)
         """
-        MemoryManagement(self)._set_memory_plan(
-            lambda i: self.question_names[max(0, i - lags) : i]
-        )
+        from operator import index
+
+        lags = index(lags)
+        if lags < 0:
+            raise ValueError("lags must be a non-negative integer.")
+        names = self.question_names
+        MemoryManagement(self)._set_memory_plan(lambda i: names[max(0, i - lags) : i])
         return self
 
     def _set_memory_plan(self, prior_questions_func: Callable) -> None:
@@ -2656,9 +3787,9 @@ class Survey(Base):
             q_and_a_dict: A dictionary of question names and answers.
         """
         try:
-            assert set(q_and_a_dict.keys()) == set(
-                self.question_names
-            ), "q_and_a_dict must have the same keys as the survey"
+            assert set(q_and_a_dict.keys()) == set(self.question_names), (
+                "q_and_a_dict must have the same keys as the survey"
+            )
         except AssertionError:
             raise ValueError(
                 "q_and_a_dict must have the same keys as the survey",
@@ -2674,6 +3805,16 @@ class Survey(Base):
 
         gold_agent.add_direct_question_answering_method(f)
         return self.by(gold_agent).run(disable_remote_inference=True)[0]
+
+    def to_evaluation(self):
+        """Create a fluent workload for batched, independent typed judgments.
+
+        Bind scenarios and JudgmentModel objects with ``.by()``. ``compile()``
+        validates support without inference; ``run()`` returns standard Results.
+        """
+        from ..evaluations import Evaluation
+
+        return Evaluation(self)
 
     def to_jobs(self) -> "Jobs":
         """Convert the survey to a Jobs object without adding components.
@@ -2942,6 +4083,9 @@ class Survey(Base):
         current_group: Optional[str] = None,
         answers: Optional[Dict[str, Any]] = None,
         include_instructions: bool = True,
+        *,
+        order: Optional[List[str]] = None,
+        unselected: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
         Return the next renderable group for human-facing grouped survey presentation.
@@ -2957,6 +4101,9 @@ class Survey(Base):
             answers: Answers collected so far, including answers from current_group.
             include_instructions: Whether to include instructions that fall before or
                 inside the returned group.
+            order: For a respondent whose questions were shuffled, their stored
+                question order. Pages then follow it.
+            unselected: The questions sampling left out for this respondent.
 
         Returns:
             A dictionary with ``group_name``, ``items``, ``question_names``, and
@@ -2976,6 +4123,8 @@ class Survey(Base):
             current_group=current_group,
             answers=answers,
             include_instructions=include_instructions,
+            order=order,
+            unselected=unselected,
         )
 
     def get_question_group(self, question: Union[str, "QuestionBase"]) -> Optional[str]:
@@ -3009,6 +4158,9 @@ class Survey(Base):
         self,
         current_item: Optional[Union[str, "QuestionBase", "Instruction"]] = None,
         answers: Optional[Dict[str, Any]] = None,
+        *,
+        order: Optional[List[str]] = None,
+        unselected: Optional[List[str]] = None,
     ) -> Union["QuestionBase", "Instruction", EndOfSurveyParent]:
         """
         Return the next question or instruction in a survey, including instructions in sequence.
@@ -3025,6 +4177,14 @@ class Survey(Base):
         - For questions, it uses the rule logic to determine the next question, then returns any
           instructions that come before that target question, or the target question itself.
         - If the next item would be past the end of the survey, an EndOfSurvey object is returned.
+
+        For a respondent whose questions were shuffled or sampled, pass their
+        stored order as ``order`` and the questions sampling left out as
+        ``unselected``. Rules then apply in that order, unselected questions are
+        never returned, and a rule that reads one sees no answer (None).
+        Instructions keep their written places, so one just before a shuffled
+        region shows before whichever question comes first. Without either,
+        navigation follows the written order.
 
         Returns:
             Union["QuestionBase", "Instruction", EndOfSurveyParent]: The next question, instruction, or EndOfSurvey.
@@ -3044,7 +4204,15 @@ class Survey(Base):
             >>> hasattr(next_item, 'question_name')  # Questions have question_name attribute
             True
         """
-        return self._navigator.next_question_with_instructions(current_item, answers)
+        return self._navigator.next_question_with_instructions(
+            current_item, answers, order=order, unselected=unselected
+        )
+
+    def start_session(self, humanize_schema=None):
+        """Start a stateful local session using human navigation policy."""
+        from .survey_session import SurveySession
+
+        return SurveySession(self, humanize_schema=humanize_schema)
 
     def next_question_group_with_instructions(
         self,
@@ -3259,6 +4427,20 @@ class Survey(Base):
             if relevant_randomization:
                 new_survey.questions_to_randomize = relevant_randomization
 
+        scale_policy = self.scale_direction_randomization
+        if scale_policy is not None:
+            relevant_scales = [
+                name
+                for name in scale_policy["questions"]
+                if name in {q.question_name for q in selected_questions}
+            ]
+            if relevant_scales:
+                scale_policy["questions"] = relevant_scales
+                new_survey._validate_scale_direction_randomization(scale_policy)
+                new_survey._scale_direction_randomization = scale_policy
+        self._inherit_question_sampling(new_survey)
+        self._inherit_question_order(new_survey)
+
         return new_survey
 
     def __getitem__(
@@ -3334,7 +4516,10 @@ class Survey(Base):
 
         kept_questions = [self.get(name) for name in question_names]
         assert all(kept_questions), f"Question(s) {question_names} not found in survey"
-        return Survey(questions=kept_questions)
+        new_survey = self._create_subsurvey(kept_questions)
+        self._inherit_question_sampling(new_survey)
+        self._inherit_question_order(new_survey)
+        return new_survey
 
     def drop(self, *question_names) -> "Survey":
         """Create a new Survey with specified questions removed by name.
@@ -3527,7 +4712,9 @@ class Survey(Base):
         """Return a new Survey with the specified questions renamed.
 
         Args:
-            rename_dict: A dictionary mapping old question names to new question names.
+            rename_dict: Original question names mapped to their final names. Swaps
+                and cycles are applied simultaneously. Rule references, piped answers,
+                memory, and randomization settings follow the renamed questions.
 
         Returns:
             A new Survey instance with the renamed questions.
@@ -3550,23 +4737,9 @@ class Survey(Base):
             ...
             ValueError: The following question names in rename_dict do not exist in the survey: {'nonexistent'}
         """
-        # Validate that all keys in rename_dict exist in the survey
-        existing_question_names = set(self.question_names)
-        rename_keys = set(rename_dict.keys())
-        invalid_keys = rename_keys - existing_question_names
+        from .question_renamer import QuestionRenamer
 
-        if invalid_keys:
-            raise ValueError(
-                f"The following question names in rename_dict do not exist in the survey: {invalid_keys}"
-            )
-
-        new_questions = []
-        for question in self.questions:
-            new_question = question.duplicate()
-            if question.question_name in rename_dict:
-                new_question.question_name = rename_dict[question.question_name]
-            new_questions.append(new_question)
-        return Survey(questions=new_questions)
+        return QuestionRenamer.with_renamed_questions(self, rename_dict)
 
     def with_edited_question(
         self,
@@ -3790,6 +4963,18 @@ class Survey(Base):
         """
         return self._exporter.docx(filename)
 
+    @classmethod
+    def from_docx(cls, source) -> "Survey":
+        """Rebuild a Survey from the visible fields in a programming DOCX.
+
+        ``source`` may be a path, file-like object, or FileStore. Question
+        wording, options, settings, and supported navigation rules are read
+        from the document body; no hidden copy of the original Survey is used.
+        """
+        from .survey_export import survey_from_docx
+
+        return survey_from_docx(source)
+
     def to_html(
         self,
         scenario: Optional[dict] = None,
@@ -3826,14 +5011,48 @@ class Survey(Base):
             include_question_name=include_question_name,
         )
 
-    def to_markdown(self) -> str:
-        """Generate a markdown string representation of the survey.
+    def to_offline_html(self, filename, *, survey_id=None, title=None):
+        """Write a standalone fieldwork app."""
+        from .offline.snapshot import export_html
 
-        Converts Jinja2 braces ({{ }}) to << >> to indicate piping.
+        return export_html(self, filename, survey_id=survey_id, title=title)
 
-        Returns:
-            str: Markdown formatted string representation of the survey.
+    def to_markdown(
+        self,
+        *,
+        style: str = "table",
+        with_question_names: bool = False,
+        with_question_types: bool = False,
+        expand_options: bool = False,
+    ) -> str:
+        """Return the question table or a respondent-facing questionnaire with routing.
+
+        The default table uses << >> for piping. The questionnaire preserves the
+        authored templates, lists response options, and describes routing in survey order.
+        Pass `expand_options=True` to list every dropdown choice in that style.
+
+        >>> from edsl import QuestionFreeText, Survey
+        >>> survey = Survey([QuestionFreeText(question_name="name", question_text="Your name?")])
+        >>> print(survey.to_markdown(style="questionnaire"))
+        # Survey
+        <BLANKLINE>
+        **1. “Your name?”**
+        <BLANKLINE>
+        *Free-text response*
         """
+        if style == "questionnaire":
+            from .survey_markdown import questionnaire
+
+            return questionnaire(
+                self,
+                with_question_names=with_question_names,
+                with_question_types=with_question_types,
+                expand_options=expand_options,
+            )
+        if style != "table":
+            raise ValueError("Markdown style must be 'table' or 'questionnaire'.")
+        if with_question_names or with_question_types or expand_options:
+            raise ValueError("Display options apply to the questionnaire style.")
         text = self.table().to_markdown_table()
         # Replace Jinja2 braces with << >> to indicate piping
         text = re.sub(r"\{\{", "<<", text)

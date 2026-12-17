@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 import io
+import json
 import csv
 import base64
 import sqlite3
@@ -124,21 +125,32 @@ class ExcelExport(TabularExport):
         super().__init__(*args, **kwargs)
         self.sheet_name = sheet_name or "Results"
 
-    def format_data(self) -> bytes:
+    def format_data(self, *, literal_strings: bool = False, sheet_titles=None) -> bytes:
+        from itertools import chain
         from openpyxl import Workbook
 
+        if sheet_titles is None:
+            groups = {self.sheet_name: self.rows}
+        else:
+            groups = {}
+            for title, row in zip(sheet_titles, self.rows, strict=True):
+                groups.setdefault(title, []).append(row)
+            if not groups:
+                groups[self.sheet_name] = []
+
         wb = Workbook()
-        ws = wb.active
-        ws.title = self.sheet_name
-
-        # Write header
-        for col, value in enumerate(self.header, 1):
-            ws.cell(row=1, column=col, value=value)
-
-        # Write data rows
-        for row_idx, row_data in enumerate(self.rows, 2):
-            for col, value in enumerate(row_data, 1):
-                ws.cell(row=row_idx, column=col, value=value)
+        wb.remove(wb.active)
+        for title, rows in groups.items():
+            ws = wb.create_sheet(title)
+            for row_index, row in enumerate(chain([self.header], rows), start=1):
+                for col_index, value in enumerate(row, start=1):
+                    if isinstance(value, (list, dict, tuple)):
+                        value = json.dumps(value, ensure_ascii=False, default=str)
+                    if literal_strings and isinstance(value, str) and len(value) > 32767:
+                        raise ValueError(f"Text at row {row_index}, column {col_index} exceeds Excel's 32,767-character limit.")
+                    cell = ws.cell(row=row_index, column=col_index, value=value)
+                    if literal_strings and isinstance(value, str):
+                        cell.data_type = "s"
 
         # Save to bytes buffer
         buffer = io.BytesIO()

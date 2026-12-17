@@ -24,6 +24,7 @@ consistent interface regardless of which model provider is being used.
 """
 
 from __future__ import annotations
+import copy
 from functools import wraps
 import asyncio
 import json
@@ -39,6 +40,7 @@ from typing import (
     Callable,
 )
 
+from edsl.utilities.object_markdown import MarkdownPreviewMixin
 from ..base import DiffMethodsMixin
 
 from .exceptions import LanguageModelValueError
@@ -150,6 +152,7 @@ class classproperty:
 
 
 class LanguageModel(
+    MarkdownPreviewMixin,
     PersistenceMixin,
     RepresentationMixin,
     HashingMixin,
@@ -229,7 +232,9 @@ class LanguageModel(
                 is used (agent info in system prompt, question info in user prompt).
                 Use ``PromptPlan.user_prompt_only()`` for models that don't support
                 system prompts (e.g., reasoning models like o1/o3).
-            **kwargs: Additional parameters to pass to the model provider
+            **kwargs: Additional model parameters. ``api_timeout`` is an EDSL
+                execution setting: a positive finite total deadline in seconds
+                per API attempt, preserved in model/job serialization.
 
         The initialization process:
         1. Sets up the model identifier from the class attribute
@@ -246,6 +251,35 @@ class LanguageModel(
         # Set up model parameters by combining defaults with provided values
         default_parameters = getattr(self, "_parameters_", None)
         parameters = self._overide_default_parameters(kwargs, default_parameters)
+        from .output_token_policy import (
+            TOKEN_LIMIT_PARAMETERS,
+            resolve_output_token_limit,
+        )
+
+        supplied = kwargs.get("parameters", kwargs)
+        # Execution settings must survive model/job serialization, but are not
+        # provider generation parameters. Omit the default to preserve existing
+        # serialized models and cache identities.
+        if "api_timeout" in supplied:
+            import math
+
+            api_timeout = supplied["api_timeout"]
+            if (
+                isinstance(api_timeout, bool)
+                or not isinstance(api_timeout, (int, float))
+                or not math.isfinite(api_timeout)
+                or api_timeout <= 0
+            ):
+                raise LanguageModelValueError(
+                    "api_timeout must be a positive, finite number of seconds"
+                )
+            parameters["api_timeout"] = api_timeout
+        if self._inference_service_ != "test":
+            for name in TOKEN_LIMIT_PARAMETERS:
+                if name in parameters and name not in supplied:
+                    parameters[name] = resolve_output_token_limit(
+                        self.model, parameters=parameters
+                    )
         self.parameters = parameters
 
         # Warn about unknown parameters
@@ -342,8 +376,8 @@ class LanguageModel(
     def _compute_timeout(self, files_list: Optional[List["FileStore"]] = None) -> float:
         """Compute the timeout for API calls based on file sizes.
 
-        This method calculates an appropriate timeout value for API calls,
-        adjusting the base timeout based on the total size of attached files.
+        An explicit ``api_timeout`` is the total per-attempt deadline, including
+        uploads. Otherwise, adjust the configured base timeout for attached files.
         Larger files require longer timeouts to accommodate slower upload times.
 
         Args:
@@ -356,6 +390,8 @@ class LanguageModel(
         import logging
 
         logger = logging.getLogger(__name__)
+        if "api_timeout" in self.parameters:
+            return float(self.parameters["api_timeout"])
         base_timeout = float(CONFIG.get("EDSL_API_TIMEOUT"))
 
         # Adjust timeout if files are present
@@ -568,6 +604,72 @@ class LanguageModel(
         """
         return getattr(self, key)
 
+    def with_tools(
+        self, *tools: dict[str, Any], tool_choice: Any = None
+    ) -> "LanguageModel":
+        """Return a copy configured with provider-native tool declarations.
+
+        Tool schemas are sent to the configured provider and serialized with the
+        model, so they participate in Jobs and cache identity. This initial
+        implementation supports provider-hosted tools through OpenAI Responses
+        (``service_name="openai_v2"``), Anthropic Messages
+        (``service_name="anthropic"``), Google Gemini
+        (``service_name="google"``), and Meta's Responses API
+        (``service_name="meta"``); it does not execute application function
+        tools returned by the provider.
+
+        Example:
+            ``Model("gpt-4.1", service_name="openai_v2").with_tools(
+                {"type": "web_search"}
+            )``
+        """
+        if self._inference_service_ not in {
+            "openai_v2",
+            "xai_responses",
+            "anthropic",
+            "google",
+            "meta",
+        }:
+            raise LanguageModelValueError(
+                "Provider-hosted tools are currently supported for "
+                "service_name='openai_v2' (OpenAI Responses), "
+                "service_name='xai_responses' (xAI Responses), "
+                "service_name='anthropic' (Anthropic Messages), and "
+                "service_name='google' (Google Gemini), and "
+                "service_name='meta' (Meta Responses)."
+            )
+        if not tools:
+            raise LanguageModelValueError("with_tools() requires at least one tool.")
+
+        if len(tools) == 1 and isinstance(tools[0], (list, tuple)):
+            tools = tuple(tools[0])
+        normalized_tools = []
+        for tool in tools:
+            if not isinstance(tool, dict) or not tool:
+                raise LanguageModelValueError(
+                    "Each tool must be a non-empty provider tool dictionary."
+                )
+            normalized_tools.append(copy.deepcopy(tool))
+
+        try:
+            json.dumps(normalized_tools)
+            json.dumps(tool_choice)
+        except TypeError as exc:
+            raise LanguageModelValueError(
+                "Provider tool declarations and tool_choice must be JSON serializable."
+            ) from exc
+
+        configured_model = self.copy()
+        configured_model.parameters = dict(configured_model.parameters)
+        configured_model.tools = normalized_tools
+        configured_model.parameters["tools"] = normalized_tools
+        configured_model.tool_choice = tool_choice
+        if tool_choice is None:
+            configured_model.parameters.pop("tool_choice", None)
+        else:
+            configured_model.parameters["tool_choice"] = tool_choice
+        return configured_model
+
     def hello(self, verbose=False):
         """Run a simple test to verify the model connection is working.
 
@@ -624,7 +726,7 @@ class LanguageModel(
         Examples:
             >>> m = LanguageModel.example()
             >>> hash(m)  # Actual value may vary
-            1865859436931396641
+            1782250594623006057
         """
         return dict_hash(self.to_dict(add_edsl_version=False))
 
@@ -826,7 +928,8 @@ class LanguageModel(
         Args:
             raw_response: The complete response dictionary from the model API
             is_free_text: If True, the full model text is the answer (no
-                COMMENT:/newline splitting). Used for ``free_text`` questions.
+                COMMENT:/newline splitting). Used for ``free_text`` and
+                ``edit`` questions.
 
         Returns:
             EDSLOutput: Standardized output structure with answer and optional comment
@@ -876,12 +979,9 @@ class LanguageModel(
             >>> m._get_intended_model_call_outcome(user_prompt="Hello", system_prompt="hello", cache=Cache())
             ModelResponse(...)
         """
-        # Add file hashes to the prompt if files are provided
-        if files_list:
-            files_hash = "+".join(sorted([str(hash(file)) for file in files_list]))
-            user_prompt_with_hashes = user_prompt + f" {files_hash}"
-        else:
-            user_prompt_with_hashes = user_prompt
+        from ..caching import CacheEntry
+
+        user_prompt_with_hashes = CacheEntry.prompt_with_file_hashes(user_prompt, files_list)
         # Prepare parameters for cache lookup
         cache_parameters = self.parameters.copy()
         if self.model == "test":
@@ -978,7 +1078,12 @@ class LanguageModel(
             TIMEOUT = self._compute_timeout(files_list)
 
             # Execute the model call with timeout
-            response = await asyncio.wait_for(f(**params), timeout=TIMEOUT)
+            try:
+                response = await asyncio.wait_for(f(**params), timeout=TIMEOUT)
+            except Exception as exc:
+                exc.provider_call_attempted = True
+                exc.cache_key = cache_key
+                raise
 
             # Store the response in the cache
             new_cache_key = cache.store(
@@ -1057,8 +1162,9 @@ class LanguageModel(
             iteration: The iteration number (default: 1)
             files_list: Optional list of files to include in the prompt
             **kwargs: Additional parameters (invigilator, response_schema,
-                question_type, etc.). For ``question_type="free_text"``,
-                ``parse_response`` is called with ``is_free_text=True``.
+                question_type, etc.). For ``question_type="free_text"`` or
+                ``question_type="edit"``, ``parse_response`` is called with
+                ``is_free_text=True`` so the complete response remains literal.
 
         Returns:
             AgentResponseDict: Complete response object with inputs, raw outputs, and parsed data
@@ -1090,7 +1196,7 @@ class LanguageModel(
         if "response_schema_name" in kwargs:
             params.update({"response_schema_name": kwargs["response_schema_name"]})
 
-        is_free_text = kwargs.get("question_type") == "free_text"
+        is_free_text = kwargs.get("question_type") in {"free_text", "edit"}
 
         # Create structured input record
         model_inputs = ModelInputs(user_prompt=user_prompt, system_prompt=system_prompt)
@@ -1100,10 +1206,17 @@ class LanguageModel(
         )
 
         # Parse the response into EDSL's standard format
-        edsl_dict: EDSLOutput = self.parse_response(
-            model_outputs.response,
-            is_free_text=is_free_text,
-        )
+        try:
+            edsl_dict: EDSLOutput = self.parse_response(
+                model_outputs.response,
+                is_free_text=is_free_text,
+            )
+        except Exception as exc:
+            # Parsing can fail after a billable response. Keep evidence for the
+            # runner rather than letting the failed interview become an empty row.
+            exc.model_outputs = model_outputs
+            exc.provider_call_attempted = not model_outputs.cache_used
+            raise
 
         # Combine everything into a complete response object
         agent_response_dict = AgentResponseDict(

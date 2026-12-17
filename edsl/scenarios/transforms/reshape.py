@@ -9,6 +9,20 @@ if TYPE_CHECKING:
     from ..scenario_list import ScenarioList
 
 
+class DuplicatePivotCell(ValueError):
+    """Two source rows would write the same output field."""
+
+    def __init__(self, identifiers, field, rows, values):
+        self.details = dict(identifiers=identifiers, field=field, rows=rows, values=values)
+        super().__init__(f"Source rows {rows[0]} and {rows[1]} both supply {field!r} for {identifiers}.")
+
+
+def _check_output_names(names):
+    reserved = {"edsl_version", "edsl_class_name"}.intersection(names)
+    if reserved:
+        raise ValueError(f"Output columns use reserved EDSL metadata names: {sorted(reserved)}.")
+
+
 class ReshapeMixin:
     """Mixin providing reshape operations on ScenarioList."""
 
@@ -16,6 +30,7 @@ class ReshapeMixin:
         self,
         id_vars: "list[str] | None" = None,
         value_vars: "list[str] | None" = None,
+        *, var_name: str = "variable", value_name: str = "value",
     ) -> "ScenarioList":
         """Unpivot the ScenarioList, allowing for id variables to be specified."""
         from ..scenario_list import ScenarioList  # type: ignore
@@ -23,6 +38,11 @@ class ReshapeMixin:
 
         if id_vars is None:
             id_vars = []
+        _check_output_names([*id_vars, var_name, value_name])
+        if not var_name or not value_name or var_name == value_name or var_name in id_vars or value_name in id_vars:
+            raise ValueError("The two output column names and identifier columns must be distinct.")
+        if value_vars is None and not self._scenario_list:
+            return ScenarioList([])
         if value_vars is None:
             value_vars = [
                 field for field in self._scenario_list[0].keys() if field not in id_vars
@@ -32,8 +52,8 @@ class ReshapeMixin:
         for scenario in self._scenario_list:
             for var in value_vars:
                 new_scenario = {id_var: scenario[id_var] for id_var in id_vars}
-                new_scenario["variable"] = var
-                new_scenario["value"] = scenario[var]
+                new_scenario[var_name] = var
+                new_scenario[value_name] = scenario[var]
                 new_scenarios.append(Scenario(new_scenario))
 
         return new_scenarios
@@ -43,27 +63,53 @@ class ReshapeMixin:
         id_vars: "list[str] | None" = None,
         var_name: str = "variable",
         value_name: str = "value",
+        *, strict: bool = False,
     ) -> "ScenarioList":
-        """Pivot the ScenarioList from long to wide format."""
+        """Pivot long rows to wide. Strict mode rejects duplicate cells and fills absent cells with None."""
         from ..scenario_list import ScenarioList  # type: ignore
         from ..scenario import Scenario
 
         if id_vars is None:
             id_vars = []
 
+        _check_output_names(id_vars)
         pivoted_dict: dict[tuple, dict] = {}
 
-        for scenario in self._scenario_list:
-            id_key = tuple(scenario[id_var] for id_var in id_vars)
+        source_rows = {}
+        columns = {}
+        for row, scenario in enumerate(self._scenario_list, start=1):
+            identifiers = {name: scenario[name] for name in id_vars}
+            if strict:
+                for field, identifier in identifiers.items():
+                    try:
+                        hash(identifier)
+                    except TypeError:
+                        raise ValueError(f"Row {row}: identifier {field!r} must be a scalar.") from None
+                # Python considers 1 == True; those are distinct JSON identifiers.
+                id_key = tuple((type(value), value) for value in identifiers.values())
+            else:
+                id_key = tuple(identifiers.values())
             if id_key not in pivoted_dict:
-                pivoted_dict[id_key] = {id_var: scenario[id_var] for id_var in id_vars}
+                pivoted_dict[id_key] = identifiers
             variable = scenario[var_name]
             value = scenario[value_name]
+            _check_output_names([variable])
+            if strict:
+                if not isinstance(variable, str) or not variable or variable in id_vars:
+                    raise ValueError(f"Row {row}: {var_name!r} must name a nonempty output field distinct from {id_vars}.")
+                cell = (id_key, variable)
+                if cell in source_rows:
+                    raise DuplicatePivotCell(identifiers, variable, [source_rows[cell], row],
+                                             [pivoted_dict[id_key][variable], value])
+                source_rows[cell] = row
+                columns[variable] = None
             pivoted_dict[id_key][variable] = value
 
-        new_sl = ScenarioList(data=[], codebook=getattr(self._scenario_list, "codebook", {}))
-        for id_key, values in pivoted_dict.items():
-            new_sl.append(Scenario(dict(zip(id_vars, id_key), **values)))
+        new_sl = ScenarioList(data=[], codebook={} if strict else getattr(self._scenario_list, "codebook", {}))
+        for values in pivoted_dict.values():
+            if strict:
+                values = {k: values.get(k) for k in (*id_vars, *columns)}
+            new_sl.append(Scenario(values))
         return new_sl
 
     def group_by(

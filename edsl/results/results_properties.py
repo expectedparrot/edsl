@@ -61,14 +61,23 @@ class ResultsProperties:
 
         answer_keys = self._results._cache_manager.data_type_to_keys["answer"]
         answer_keys = {k for k in answer_keys if "_comment" not in k}
-        questions_text = [
-            self._results.survey._get_question_by_name(k).question_text
-            for k in answer_keys
-        ]
-        short_question_text = [shorten_string(q, 80) for q in questions_text]
-        initial_dict = dict(zip(answer_keys, short_question_text))
-        sorted_dict = {key: initial_dict[key] for key in sorted(initial_dict)}
-        return sorted_dict
+        # A single name can span revisions. Use its first recorded wording.
+        recorded = {}
+        for row in self._results.data:
+            attributes = row.data.get("question_to_attributes") or {}
+            for name in row.answer:
+                text = attributes.get(name, {}).get("question_text")
+                if text is not None:
+                    recorded.setdefault(name, text)
+        return {
+            name: shorten_string(
+                recorded[name]
+                if name in recorded
+                else self._results.survey._get_question_by_name(name).question_text,
+                80,
+            )
+            for name in sorted(answer_keys)
+        }
 
     @property
     def agents(self) -> "AgentList":
@@ -120,7 +129,7 @@ class ResultsProperties:
             >>> from edsl.results import Results
             >>> r = Results.example()
             >>> r.agent_keys
-            ['agent_index', 'agent_instruction', 'agent_name', 'status']
+            ['agent_index', 'agent_instruction', 'agent_name', 'name', 'status']
         """
         return sorted(self._results._cache_manager.data_type_to_keys["agent"])
 

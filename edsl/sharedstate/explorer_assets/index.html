@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>EDSL · State explorer</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true">
+          <rect width="36" height="36" rx="10" fill="#086b60" />
+          <path
+            d="M10 10v16m0-8h9a6 6 0 006-6v-2m-6 8a6 6 0 016 6v2"
+            stroke="white"
+            stroke-width="2"
+            fill="none"
+          />
+          <g fill="#b6f6d8">
+            <circle cx="10" cy="10" r="3" />
+            <circle cx="10" cy="26" r="3" />
+            <circle cx="25" cy="10" r="3" />
+            <circle cx="25" cy="26" r="3" />
+          </g>
+        </svg>
+        EDSL <span>/</span> <strong>State explorer</strong>
+      </div>
+      <div class="group">
+        <span id="mode"></span><button id="export">Export HTML</button
+        ><button id="definition">Definition</button
+        ><button id="setup">Participants</button>
+      </div>
+    </header>
+    <main>
+      <section id="report" hidden></section>
+      <div class="toolbar">
+        <div>
+          <select id="examples" aria-label="Example" hidden></select>
+          <h1 id="title"></h1>
+          <div class="muted" id="subtitle"></div>
+        </div>
+        <div class="group">
+          <button id="layout" hidden>Bird’s-eye view</button>
+          <select id="speed" aria-label="Playback speed">
+            <option value="1">1×</option>
+            <option value="2">2×</option>
+            <option value="4">4×</option>
+            <option value="fit">~20 s</option>
+          </select>
+          <button id="reset">↺ Reset</button><button id="back">← Back</button
+          ><button id="step">Step →</button
+          ><button id="play" class="primary">▶ Run</button>
+        </div>
+      </div>
+      <div id="notice" role="alert" hidden></div>
+      <div id="scrubber" hidden>
+        <button id="begin" aria-label="First event">|◀</button>
+        <input
+          type="range"
+          id="seek"
+          min="0"
+          value="0"
+          step="1"
+          aria-label="Timeline position"
+        />
+        <button id="end" aria-label="Latest event">▶|</button>
+        <output id="position" for="seek"></output>
+      </div>
+      <div id="grid">
+        <section>
+          <div class="head">
+            <h2 id="flowTitle">Survey flow</h2>
+            <small id="count"></small>
+          </div>
+          <div id="flow"></div>
+        </section>
+        <section
+          id="connector"
+          hidden
+          aria-label="Survey and state machine exchange"
+        >
+          <div class="endpoint leftEnd">
+            <small id="surveyName"></small><strong id="surveyValue"></strong>
+          </div>
+          <div class="wires">
+            <div class="wire outbound"><span id="sendValue"></span></div>
+            <div class="wire inbound"><span id="receiveValue"></span></div>
+          </div>
+          <div class="endpoint rightEnd">
+            <small id="machineName"></small><strong id="machineValue"></strong>
+          </div>
+          <button id="repeat" aria-label="Replay or skip this exchange">
+            ↻ Replay
+          </button>
+        </section>
+        <section id="networkPanel" hidden>
+          <div class="head">
+            <h2>Respondents</h2>
+            <small id="overviewCount"></small>
+          </div>
+          <div id="race" hidden></div>
+          <div id="lesson" hidden></div>
+          <div id="network">
+            <svg id="links" aria-hidden="true"></svg>
+            <div class="nodes" id="leftNodes"></div>
+            <div id="hub">
+              <small id="hubScope"></small>
+              <h2 id="hubName"></h2>
+              <div id="hubChart"></div>
+              <div id="hubEvent"></div>
+            </div>
+            <div class="nodes" id="rightNodes"></div>
+          </div>
+          <div id="action">
+            <strong id="actionName"></strong><span id="actionValue"></span>
+          </div>
+        </section>
+        <div class="middle">
+          <section id="card"></section>
+          <section id="detail"></section>
+        </div>
+        <section>
+          <div class="head">
+            <h2>State inspector</h2>
+            <small id="version"></small>
+          </div>
+          <div id="visual"></div>
+          <div class="tabs">
+            <button id="exchange" hidden>Data flow</button
+            ><button id="visibility">Visibility</button
+            ><button id="state">Internal</button
+            ><button id="view">Last read</button
+            ><button id="diff">Changes</button>
+          </div>
+          <div id="inspector"></div>
+        </section>
+      </div>
+      <section class="history">
+        <div class="head">
+          <h2>Timeline</h2>
+          <div class="group">
+            <select aria-label="Jump to participant" id="jump" hidden></select
+            ><select aria-label="History branch" id="branch"></select
+            ><button id="compare">Compare</button><span id="counter"></span>
+          </div>
+        </div>
+        <div id="events"></div>
+      </section>
+      <footer>
+        Local session · No model calls
+        <span>Use ← and → to move through events</span>
+      </footer>
+    </main>
+    <dialog id="modal">
+      <form method="dialog">
+        <button aria-label="Close" class="close">×</button>
+      </form>
+      <h2 id="dialogtitle"></h2>
+      <div id="body"></div>
+    </dialog>
+  </body>
+</html>

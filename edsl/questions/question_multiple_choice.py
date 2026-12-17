@@ -6,6 +6,7 @@ from ..utilities.jinja import safe_template as Template
 from jinja2.exceptions import SecurityError
 from pydantic import BaseModel, Field, StrictFloat, StrictInt
 
+from . import markdown_layout as md
 from .question_base import QuestionBase
 from .descriptors import QuestionOptionsDescriptor
 from .decorators import inject_exception
@@ -504,10 +505,11 @@ class QuestionMultipleChoice(QuestionBase):
         ```
 
     See also:
-        https://docs.expectedparrot.com/en/latest/questions#questionmultiplechoice-class
+        https://docs.expectedparrot.com/en/latest/questions#question-type-details
     """
 
     question_type = "multiple_choice"
+    _markdown_answer = md.single_choice
     purpose = "When options are known and limited"
     question_options = QuestionOptionsDescriptor()
     _response_model = None
@@ -525,6 +527,7 @@ class QuestionMultipleChoice(QuestionBase):
         question_presentation: Optional[str] = None,
         permissive: bool = False,
         probabilistic_response: ProbabilisticResponse | dict | None = None,
+        option_sample_size: int | None = None,
     ):
         """
         Initialize a new multiple choice question.
@@ -546,6 +549,9 @@ class QuestionMultipleChoice(QuestionBase):
             - Numbers: [1, 2, 3, 4, 5] or [0.1, 0.2, 0.3]
             - Template strings: ["{{var1}}", "{{var2}}"] which will be rendered with scenario variables
 
+        option_sample_size : int, optional
+            Draw this many distinct choices from the resolved pool for each model
+            interview. Responses use the resulting display order.
         include_comment : bool, default=True
             Whether to include a comment field in the response, allowing the model to provide
             additional explanation beyond just selecting an option.
@@ -610,11 +616,29 @@ class QuestionMultipleChoice(QuestionBase):
         else:
             self._enumeration = AnswerEnumeration.NONE
 
+        if option_sample_size is not None:
+            from .exceptions import QuestionValueError
+
+            if type(option_sample_size) is not int or option_sample_size < 1:
+                raise QuestionValueError(
+                    "option_sample_size must be a positive integer."
+                )
+            if isinstance(question_options, list) and option_sample_size > len(
+                question_options
+            ):
+                raise QuestionValueError(
+                    "option_sample_size exceeds the number of choices."
+                )
+            self._option_sample_size = option_sample_size
+
         # Validate letter enumeration limit
         if self._enumeration in (AnswerEnumeration.LETTERS, AnswerEnumeration.LETTERS_LOWER):
-            if isinstance(question_options, list) and len(question_options) > 26:
+            displayed_count = option_sample_size
+            if displayed_count is None and isinstance(question_options, list):
+                displayed_count = len(question_options)
+            if displayed_count is not None and displayed_count > 26:
                 raise ValueError(
-                    f"Letter enumeration supports at most 26 options (A-Z), got {len(question_options)}."
+                    f"Letter enumeration supports at most 26 options (A-Z), got {displayed_count}."
                 )
 
         self.question_name = question_name
@@ -665,6 +689,11 @@ class QuestionMultipleChoice(QuestionBase):
             else:
                 cleaned_options.append(option)
         return cleaned_options
+
+    @property
+    def option_sample_size(self) -> int | None:
+        """Number of choices to draw without replacement when this question is reached."""
+        return getattr(self, "_option_sample_size", None)
 
     @property
     def enumeration(self) -> AnswerEnumeration:
@@ -778,9 +807,14 @@ class QuestionMultipleChoice(QuestionBase):
         """
         if replacements_dict is None:
             replacements_dict = {}
-        translated_options = self._translate_question_options(
-            self.question_options, replacements_dict
-        )
+        if getattr(self, "_options_already_rendered", False):
+            # Use the labels displayed to this respondent. Rendering them again
+            # could interpret a quoted respondent answer as a new template.
+            translated_options = [str(option) for option in self.question_options]
+        else:
+            translated_options = self._translate_question_options(
+                self.question_options, replacements_dict
+            )
 
         if self._enumeration.is_enumerated:
             try:

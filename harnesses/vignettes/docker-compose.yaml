@@ -1,0 +1,21 @@
+services:
+  main:
+    image: ep-vignettes:local
+    command: ["sh", "-ec", "cp -R /packet/. /study/ && chown -R node:node /study && exec python /root/service/start.py"]
+    volumes:
+      - ./packet:/packet:ro
+      - ./service:/root/service:ro
+    networks: [offline]
+    depends_on: [model]
+    environment:
+      HTTPS_PROXY: http://model:8888
+      HTTP_PROXY: http://model:8888
+      NO_PROXY: localhost,127.0.0.1
+  model:
+    image: ep-vignettes:local
+    command: ["tinyproxy", "-d", "-c", "/opt/proxy.conf"]
+    networks: [offline, outbound]
+networks:
+  offline:
+    internal: true
+  outbound: {}

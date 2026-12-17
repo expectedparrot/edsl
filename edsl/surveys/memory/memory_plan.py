@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 from collections import UserDict, defaultdict
-from typing import Optional
+from typing import Callable, Optional
 
 if TYPE_CHECKING:
     from ...surveys import Survey
@@ -62,12 +62,17 @@ class MemoryPlan(UserDict):
             )
 
     def get_memory_prompt_fragment(
-        self, focal_question: str, answers: dict
+        self,
+        focal_question: str,
+        answers: dict,
+        *,
+        resolve_text: Optional[Callable[[str, str], str]] = None,
     ) -> "Prompt":
-        """Generate the prompt fragment descripting that past question and answer.
+        """Generate the prompt fragment describing the past questions and answers.
 
         :param focal_question: The current question being answered.
         :param answers: A dictionary of question names to answers.
+        :param resolve_text: Optional resolver for authored question text. Answers are copied verbatim.
 
         """
         from ...prompts import Prompt
@@ -81,11 +86,14 @@ class MemoryPlan(UserDict):
         if focal_question not in self:
             return Prompt("")
 
-        q_and_a_pairs = [
-            (self.name_to_text[question_name], answers[question_name])
-            for question_name in self[focal_question]
-            if question_name in answers
-        ]
+        question_texts = self.name_to_text
+        q_and_a_pairs = []
+        for name in self[focal_question]:
+            if name in answers:
+                text = question_texts[name]
+                if resolve_text:
+                    text = resolve_text(name, text)
+                q_and_a_pairs.append((text, answers[name]))
 
         base_prompt_text = """
         Before the question you are now answering, you already answered the following question(s):
@@ -135,6 +143,22 @@ class MemoryPlan(UserDict):
             self[focal_question] = memory
         else:
             self[focal_question].add_prior_question(prior_question)
+
+    def clear_memory_for(self, focal_question: str) -> None:
+        """Clear the prior answers recalled by one question."""
+        self._check_valid_question_name(focal_question)
+        self.pop(focal_question, None)
+
+    def forget_prior_answer(self, focal_question: str, prior_question: str) -> None:
+        """Remove one prior answer while preserving the other memories in order."""
+        self._check_valid_question_name(focal_question)
+        self._check_valid_question_name(prior_question)
+        self._check_order(focal_question, prior_question)
+        if focal_question in self:
+            memory = self[focal_question]
+            memory.remove_prior_question(prior_question)
+            if not memory:
+                del self[focal_question]
 
     def add_memory_collection(
         self, focal_question: str, prior_questions: list[str]

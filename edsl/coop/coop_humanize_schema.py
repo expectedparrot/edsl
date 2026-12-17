@@ -10,13 +10,19 @@ from pydantic import (
     ConfigDict,
     Field,
     PlainSerializer,
+    StrictBool,
     StringConstraints,
     ValidationError,
     field_validator,
     model_validator,
 )
 
-from ..questions import QuestionBase, QuestionCompute, QuestionImageGeneration
+from ..questions import (
+    QuestionBase,
+    QuestionCompute,
+    QuestionDetectAI,
+    QuestionImageGeneration,
+)
 
 from .exceptions import HumanizeSchemaValidationError
 from .voice_interview_languages import (
@@ -33,6 +39,24 @@ class HumanizeSchemaBase(BaseModel):
     """Base for humanize schema models; forbids extra fields."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+class SurveyNavigationConfig(HumanizeSchemaBase):
+    """Human respondent navigation controls for a survey."""
+
+    back_button: StrictBool = False
+
+
+class QuestionNavigationConfig(HumanizeSchemaBase):
+    """Human respondent navigation controls for a question."""
+
+    allow_back_past: StrictBool = True
+
+
+class QuestionHumanizeSchemaBase(HumanizeSchemaBase):
+    """Common controls supported by every humanized question type."""
+
+    navigation: Optional[QuestionNavigationConfig] = None
 
 
 class CalloutSubmittingIndicator(HumanizeSchemaBase):
@@ -235,11 +259,139 @@ class SurveyBranding(HumanizeSchemaBase):
     logo: Optional[SurveyLogo] = None
 
 
+# Caps on the assistant's private text, which the model reads on every turn.
+MAX_ASSISTANT_SYSTEM_PROMPT_CHARS = 20_000
+MAX_ASSISTANT_INSTRUCTIONS_CHARS = 4_000
+# Caps on what the chat displays, so a long line can't take over the panel.
+MAX_ASSISTANT_NAME_CHARS = 60
+MAX_ASSISTANT_EMPTY_STATE_CHARS = 120
+
+AssistantName = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=MAX_ASSISTANT_NAME_CHARS
+    ),
+]
+AssistantEmptyStateText = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=MAX_ASSISTANT_EMPTY_STATE_CHARS
+    ),
+]
+AssistantSystemPrompt = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=MAX_ASSISTANT_SYSTEM_PROMPT_CHARS,
+    ),
+]
+AssistantInstructions = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=MAX_ASSISTANT_INSTRUCTIONS_CHARS,
+    ),
+]
+
+
+class AssistantEmptyState(HumanizeSchemaBase):
+    """What the chat shows before the respondent writes. The assistant never speaks
+    first."""
+
+    # None: the built-in line for the assistant's role.
+    heading: Optional[AssistantEmptyStateText] = None
+    # None: the built-in placeholder.
+    placeholder: Optional[AssistantEmptyStateText] = None
+
+
+class SidebarPresentation(HumanizeSchemaBase):
+    """The chat in a resizable panel beside the form."""
+
+    type: Literal["sidebar"]
+    empty_state: AssistantEmptyState = Field(default_factory=AssistantEmptyState)
+    # The composer's placeholder once the chat has started. None: "Reply".
+    reply_placeholder: Optional[AssistantEmptyStateText] = None
+
+
+class ModalPresentation(HumanizeSchemaBase):
+    """A button in the corner that opens the chat over the page."""
+
+    type: Literal["modal"]
+    empty_state: AssistantEmptyState = Field(default_factory=AssistantEmptyState)
+    # The composer's placeholder once the chat has started. None: "Reply".
+    reply_placeholder: Optional[AssistantEmptyStateText] = None
+
+
+# How the chat appears, chosen by ``type``. A drawer on phones whatever the type.
+AssistantPresentation = Annotated[
+    Union[SidebarPresentation, ModalPresentation], Field(discriminator="type")
+]
+
+
+class AssistantQuestionOverride(HumanizeSchemaBase):
+    """One question's exceptions to the survey's assistant settings.
+
+    The switches default to on, so only ``false`` needs writing. ``chat`` and
+    ``context`` apply to the whole page holding the question: when pages are
+    groups, one question's ``false`` covers its group.
+    """
+
+    # False: the chat stays, but can't fill this question (a consent item, say).
+    fillable: bool = True
+    # False: no chat on the page holding this question.
+    chat: bool = True
+    # False: on later pages the assistant doesn't know about the page holding this
+    # question: not its answers, nor what was said there.
+    context: bool = True
+    # Extra guidance for the assistant while the question is on screen. Never shown
+    # to respondents.
+    instructions: Optional[AssistantInstructions] = None
+
+
+class AssistantModelConfig(HumanizeSchemaBase):
+    """The model the assistant's replies come from. Only OpenAI's gpt-5.5 for now."""
+
+    service: str = "openai"
+    name: str = "gpt-5.5"
+
+
+class SurveyAssistantSchema(HumanizeSchemaBase):
+    """The survey assistant: a chat beside the form that helps the respondent answer.
+
+    One block for the whole survey, since the conversation follows the respondent
+    from page to page; exceptions per question go in ``question_overrides``.
+    """
+
+    # Off unless set, so a block saved ahead of time doesn't switch it on.
+    enabled: bool = False
+    # None: the default name.
+    name: Optional[AssistantName] = None
+    # "express_intent" helps the respondent say what they think and doesn't
+    # recommend; "advise" may recommend answers.
+    role: Literal["express_intent", "advise"] = "express_intent"
+    # How the chat appears. Required: there is no default.
+    presentation: AssistantPresentation
+    # A persona and survey-wide instructions for the assistant. Never shown to
+    # respondents.
+    system_prompt: Optional[AssistantSystemPrompt] = None
+    # False: the assistant can talk but never fills an answer.
+    can_fill_answers: bool = True
+    # A change applies from the assistant's next reply.
+    model: AssistantModelConfig = Field(default_factory=AssistantModelConfig)
+    # Keyed by question name. A survey message may appear too, setting only ``chat``.
+    question_overrides: Dict[str, AssistantQuestionOverride] = {}
+
+
 class SurveyHumanizeSchema(HumanizeSchemaBase):
     """Humanize options for the survey (e.g. custom styling)."""
 
     custom_css: Optional[str] = None
+    # Require an Expected Parrot account for browser respondents.
+    login_required: bool = False
     presentation: Literal["question", "group"] = "question"
+    navigation: Optional[SurveyNavigationConfig] = None
     # How the respondent is shown their position in the survey. Defaults to the
     # bar that shipped before this field existed, so stored configs render
     # identically.
@@ -247,6 +399,8 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     # None: no banner, which is how every survey stored before this field existed
     # renders. Assets it names are checked when the schema is written.
     branding: Optional[SurveyBranding] = None
+    # None: no assistant.
+    assistant: Optional[SurveyAssistantSchema] = None
 
 
 class CommentConfig(HumanizeSchemaBase):
@@ -357,7 +511,7 @@ class QuestionJavaScript(HumanizeSchemaBase):
         return hooks
 
 
-class FreeTextHumanizeSchema(HumanizeSchemaBase):
+class FreeTextHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the free text question type."""
 
     optional: bool = False
@@ -367,7 +521,75 @@ class FreeTextHumanizeSchema(HumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class BudgetHumanizeSchema(HumanizeSchemaBase):
+class DropdownHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for searchable EDSL dropdown questions."""
+
+    optional: bool = False
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class DemandHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the demand question type (no optionality)."""
+
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class DictHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the dict question type (no optionality)."""
+
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class DateHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the date question type."""
+
+    optional: bool = False
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class DateTimeHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the date and time question type."""
+
+    optional: bool = False
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class EditHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the edit question type."""
+
+    optional: bool = False
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class EmailHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the email question type."""
+
+    optional: bool = False
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class BudgetHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the budget question type."""
 
     optional: bool = False
@@ -449,7 +671,21 @@ class DistributionSummary(HumanizeSchemaBase):
         return self
 
 
-class DistributionHumanizeSchema(HumanizeSchemaBase):
+class DrawingHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Drawing geometry and limits belong to the question itself.
+
+    No ``time_limit``: on expiry the page submits what's there, and a half-finished
+    drawing (a required line missing) is refused, so the respondent would have to
+    finish it after time is up.
+    """
+
+    optional: bool = False
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class DistributionHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the distribution question type."""
 
     initial_distribution: InitialDistribution = Field(
@@ -479,7 +715,7 @@ class SelectAllControl(HumanizeSchemaBase):
     label: Optional[Literal["Select all"]] = None
 
 
-class CheckboxHumanizeSchema(HumanizeSchemaBase):
+class CheckboxHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the checkbox question type."""
 
     optional: bool = False
@@ -512,7 +748,21 @@ class CheckboxHumanizeSchema(HumanizeSchemaBase):
         return self
 
 
-class CheckboxWithOtherHumanizeSchema(HumanizeSchemaBase):
+class CheckboxMatrixHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the checkbox matrix question type.
+
+    A table only for now: matrix's one-row-at-a-time carousel moves on when a row
+    is answered, and a checkbox row has no single click that finishes it.
+    """
+
+    optional: bool = False
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class CheckboxWithOtherHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the checkbox with other question type."""
 
     optional: bool = False
@@ -537,7 +787,7 @@ class CheckboxWithOtherHumanizeSchema(HumanizeSchemaBase):
         return self
 
 
-class ComputeHumanizeSchema(HumanizeSchemaBase):
+class ComputeHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the compute question type (no optionality).
 
     No ``submitting_indicator``: compute questions run locally (no LLM) and are
@@ -547,7 +797,7 @@ class ComputeHumanizeSchema(HumanizeSchemaBase):
     pass
 
 
-class ImageGenerationHumanizeSchema(HumanizeSchemaBase):
+class ImageGenerationHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the image generation question type (none).
 
     Like compute, image generation is a background/auto-advanced question the
@@ -558,7 +808,13 @@ class ImageGenerationHumanizeSchema(HumanizeSchemaBase):
     pass
 
 
-class FileUploadHumanizeSchema(HumanizeSchemaBase):
+class DetectAIHumanizeSchema(HumanizeSchemaBase):
+    """Humanize options for the detect AI question type (none)."""
+    pass
+
+
+class FileUploadHumanizeSchema(QuestionHumanizeSchemaBase):
+
     """Humanize options for the file upload question type."""
 
     optional: bool = False
@@ -755,6 +1011,41 @@ class TextInterviewConfig(HumanizeSchemaBase):
 # How long the voice interviewer waits after the respondent pauses before it
 # speaks, from "fastest" (jumps in almost at once) to "slowest" (waits a long time).
 VoiceTurnSpeed = Literal["fastest", "faster", "default", "slower", "slowest"]
+# The first ten work in every voice interview. The rest are GPT-Live only:
+# spoken in Voice only interviews; Voice + live transcript uses the default voice.
+VoiceInterviewVoice = Literal[
+    "alloy",
+    "ash",
+    "ballad",
+    "coral",
+    "echo",
+    "sage",
+    "shimmer",
+    "verse",
+    "marin",
+    "cedar",
+    "beacon",
+    "bossa",
+    "brise",
+    "cinder",
+    "delta",
+    "flitz",
+    "gleam",
+    "harema",
+    "juni",
+    "meridian",
+    "nira",
+    "noeul",
+    "nuri",
+    "quartz",
+    "ripple",
+    "shida",
+    "sillage",
+    "stone",
+    "tempo",
+    "vesper",
+    "willow",
+]
 
 
 class TurnTakingConfig(HumanizeSchemaBase):
@@ -774,6 +1065,9 @@ class VoiceInterviewConfig(HumanizeSchemaBase):
     # (e.g. "english"); the before-validator normalizes case/whitespace, maps
     # None/blank to the default, and rejects unsupported languages.
     language: str = DEFAULT_VOICE_INTERVIEW_LANGUAGE
+    # Built-in voice used by the live voice interviewer. Omit to use the
+    # default voice; OpenAI recommends marin or cedar for best quality.
+    voice_option: Optional[VoiceInterviewVoice] = None
     # Always present rather than Optional: every voice call has a starting speed,
     # so None would only mean "use the default" anyway.
     turn_taking: TurnTakingConfig = Field(default_factory=TurnTakingConfig)
@@ -782,6 +1076,16 @@ class VoiceInterviewConfig(HumanizeSchemaBase):
     @classmethod
     def _validate_language(cls, v: object) -> str:
         return normalize_voice_interview_language(v)
+
+    @field_validator("voice_option", mode="before")
+    @classmethod
+    def _normalize_voice_option(cls, v: object) -> object:
+        # Like the language: case and whitespace are normalized, and blank
+        # means unset. The Literal then rejects unsupported voices.
+        if isinstance(v, str):
+            v = v.strip().lower()
+            return v or None
+        return v
 
 
 class DefaultIntroScreen(HumanizeSchemaBase):
@@ -800,7 +1104,7 @@ class DefaultIntroScreen(HumanizeSchemaBase):
     ]
 
 
-class InterviewHumanizeSchema(HumanizeSchemaBase):
+class InterviewHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the interview question type."""
 
     optional: bool = False
@@ -815,7 +1119,7 @@ class InterviewHumanizeSchema(HumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class LikertHumanizeSchema(HumanizeSchemaBase):
+class LikertHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the likert question type."""
 
     optional: bool = False
@@ -826,7 +1130,7 @@ class LikertHumanizeSchema(HumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class LinearScaleHumanizeSchema(HumanizeSchemaBase):
+class LinearScaleHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the linear scale question type."""
 
     optional: bool = False
@@ -837,7 +1141,7 @@ class LinearScaleHumanizeSchema(HumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class ListHumanizeSchema(HumanizeSchemaBase):
+class ListHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the list question type."""
 
     optional: bool = False
@@ -937,7 +1241,7 @@ class MatrixPreselection(HumanizeSchemaBase):
         return self
 
 
-class MatrixHumanizeSchema(HumanizeSchemaBase):
+class MatrixHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the matrix question type."""
 
     optional: bool = False
@@ -958,7 +1262,7 @@ class MultipleChoiceCustomValidation(HumanizeSchemaBase):
     select_exact_answer: Optional[str] = None
 
 
-class MultipleChoiceHumanizeSchema(HumanizeSchemaBase):
+class MultipleChoiceHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the multiple choice question type."""
 
     optional: bool = False
@@ -970,7 +1274,7 @@ class MultipleChoiceHumanizeSchema(HumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class MultipleChoiceWithOtherHumanizeSchema(HumanizeSchemaBase):
+class MultipleChoiceWithOtherHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the multiple choice with other question type."""
 
     optional: bool = False
@@ -1011,7 +1315,7 @@ NumericalFormatSchema = Union[
 ]
 
 
-class NumericalHumanizeSchema(HumanizeSchemaBase):
+class NumericalHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the numerical question type."""
 
     optional: bool = False
@@ -1022,7 +1326,36 @@ class NumericalHumanizeSchema(HumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class RankHumanizeSchema(HumanizeSchemaBase):
+# Input only for now. A union with a two-thumb slider can join later, as
+# ``NumericalFormatSchema`` does for numerical.
+NumericalRangeFormatSchema = NumericalFormatInputSchema
+
+
+class NumericalRangeHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the numerical range question type."""
+
+    optional: bool = False
+    time_limit: Optional[TimeLimit] = None
+    format: NumericalRangeFormatSchema = Field(
+        default_factory=NumericalFormatInputSchema
+    )
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class RandomHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the random question type (none).
+
+    Like compute, a random question is answered by the server (a draw between 0
+    and 1, no LLM) and never reaches a page, so it has no per-question options and
+    no ``submitting_indicator``.
+    """
+
+    pass
+
+
+class RankHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the rank question type."""
 
     optional: bool = False
@@ -1032,7 +1365,19 @@ class RankHumanizeSchema(HumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class TopKHumanizeSchema(HumanizeSchemaBase):
+class SideBySideHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the side by side question type.
+
+    No ``optional``: each column says whether it is required.
+    """
+
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class TopKHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the top k question type."""
 
     optional: bool = False
@@ -1042,7 +1387,17 @@ class TopKHumanizeSchema(HumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class YesNoHumanizeSchema(HumanizeSchemaBase):
+class URLHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the URL question type."""
+
+    optional: bool = False
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class YesNoHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the yes/no question type."""
 
     optional: bool = False
@@ -1053,7 +1408,7 @@ class YesNoHumanizeSchema(HumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class SurveyMessageHumanizeSchema(HumanizeSchemaBase):
+class SurveyMessageHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize marker for a display-only SurveyMessage.
 
     A message asks nothing, so it exposes no input-oriented configuration: no
@@ -1071,9 +1426,19 @@ HumanizeQuestionSchema = Union[
     FreeTextHumanizeSchema,
     BudgetHumanizeSchema,
     DistributionHumanizeSchema,
+    DrawingHumanizeSchema,
+    DropdownHumanizeSchema,
     CheckboxHumanizeSchema,
+    CheckboxMatrixHumanizeSchema,
     CheckboxWithOtherHumanizeSchema,
     ComputeHumanizeSchema,
+    DateHumanizeSchema,
+    DateTimeHumanizeSchema,
+    DemandHumanizeSchema,
+    DetectAIHumanizeSchema,
+    DictHumanizeSchema,
+    EditHumanizeSchema,
+    EmailHumanizeSchema,
     FileUploadHumanizeSchema,
     ImageGenerationHumanizeSchema,
     InterviewHumanizeSchema,
@@ -1084,8 +1449,12 @@ HumanizeQuestionSchema = Union[
     MultipleChoiceHumanizeSchema,
     MultipleChoiceWithOtherHumanizeSchema,
     NumericalHumanizeSchema,
+    NumericalRangeHumanizeSchema,
+    RandomHumanizeSchema,
     RankHumanizeSchema,
+    SideBySideHumanizeSchema,
     TopKHumanizeSchema,
+    URLHumanizeSchema,
     YesNoHumanizeSchema,
     SurveyMessageHumanizeSchema,
 ]
@@ -1105,9 +1474,19 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "free_text": FreeTextHumanizeSchema,
     "budget": BudgetHumanizeSchema,
     "distribution": DistributionHumanizeSchema,
+    "drawing": DrawingHumanizeSchema,
+    "dropdown": DropdownHumanizeSchema,
     "checkbox": CheckboxHumanizeSchema,
+    "checkbox_matrix": CheckboxMatrixHumanizeSchema,
     "checkbox_with_other": CheckboxWithOtherHumanizeSchema,
     "compute": ComputeHumanizeSchema,
+    "date": DateHumanizeSchema,
+    "date_time": DateTimeHumanizeSchema,
+    "demand": DemandHumanizeSchema,
+    "detect_ai": DetectAIHumanizeSchema,
+    "dict": DictHumanizeSchema,
+    "edit": EditHumanizeSchema,
+    "email": EmailHumanizeSchema,
     "file_upload": FileUploadHumanizeSchema,
     "image_generation": ImageGenerationHumanizeSchema,
     "interview": InterviewHumanizeSchema,
@@ -1118,11 +1497,44 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "multiple_choice": MultipleChoiceHumanizeSchema,
     "multiple_choice_with_other": MultipleChoiceWithOtherHumanizeSchema,
     "numerical": NumericalHumanizeSchema,
+    "numerical_range": NumericalRangeHumanizeSchema,
+    "random": RandomHumanizeSchema,
     "rank": RankHumanizeSchema,
+    "side_by_side": SideBySideHumanizeSchema,
     "top_k": TopKHumanizeSchema,
+    "url": URLHumanizeSchema,
     "yes_no": YesNoHumanizeSchema,
     "survey_message": SurveyMessageHumanizeSchema,
 }
+
+
+def attention_check_sampling_error(question_name: str) -> str:
+    """Why an attention check can't sit on a question that samples its options."""
+    return (
+        f"Question {question_name!r} has an attention check (select_exact_answer) and "
+        "samples its options (option_sample_size). The sample may leave out the "
+        "expected answer, so a respondent shown that sample could not answer it. "
+        "Remove one of the two."
+    )
+
+
+def _validate_attention_check_sampling(
+    question_name: str,
+    question: "QuestionBase",
+    question_schema: Any,
+) -> None:
+    """Refuse an attention check on a question that samples its options.
+
+    Coop refuses the same combination when an attempt opens, so a survey that
+    gains it after publishing stops taking respondents rather than trapping them.
+    """
+    custom_validation = getattr(question_schema, "custom_validation", None)
+    if getattr(custom_validation, "select_exact_answer", None) and (
+        getattr(question, "option_sample_size", None) is not None
+    ):
+        raise HumanizeSchemaValidationError(
+            attention_check_sampling_error(question_name)
+        )
 
 
 def _validate_preselection_targets(
@@ -1161,13 +1573,15 @@ def _validate_preselection_targets(
 def _is_background_question(question: Any) -> bool:
     """Whether a question is answered by the server rather than the respondent.
 
-    Thinking, compute and image generation questions all run without the
-    respondent and are never rendered to one, so a group made up entirely of them
-    is never shown as a page.
+    Thinking, compute, image generation and detect AI questions all run without
+    the respondent and are never rendered to one, so a group made up entirely of
+    them is never shown as a page.
     """
     return isinstance(question, QuestionBase) and (
         getattr(question, "_is_thinking_question", False)
-        or isinstance(question, (QuestionCompute, QuestionImageGeneration))
+        or isinstance(
+            question, (QuestionCompute, QuestionDetectAI, QuestionImageGeneration)
+        )
     )
 
 
@@ -1299,12 +1713,126 @@ def _validate_group_presentation(survey: Survey) -> None:
                 )
 
 
+def describe_humanize_layout(survey: Survey, schema: Dict[str, Any]) -> dict:
+    """Describe one pass through a validated survey before respondent-specific routing."""
+    from bisect import bisect_left
+    from ..instructions import ChangeInstruction, Instruction
+
+    settings = SurveyHumanizeSchema.model_validate(schema.get("survey") or {})
+    grouped = settings.presentation == "group"
+    groups = survey._navigator._ordered_question_groups() if grouped else []
+    ends = [end for _, _, end in groups]
+    pages = []
+    for item in survey.recombined_questions_and_instructions():
+        if isinstance(item, ChangeInstruction) or _is_background_question(item):
+            continue
+        # Group bounds index questions. An instruction between two groups
+        # belongs to the following group, as in the survey navigator.
+        group = None
+        if grouped:
+            group = groups[bisect_left(ends, survey._pseudo_indices[item.name])][0]
+        if not grouped or not pages or pages[-1]["group"] != group:
+            pages.append({"group": group, "question_names": [], "instruction_names": []})
+        if isinstance(item, Instruction):
+            pages[-1]["instruction_names"].append(item.name)
+        else:
+            pages[-1]["question_names"].append(item.question_name)
+
+    assistant = settings.assistant
+    permissions = {"enabled": False, "can_fill_answers": False}
+    if assistant is not None:
+        permissions.update(
+            enabled=assistant.enabled,
+            role=assistant.role,
+            presentation=assistant.presentation.type,
+            can_fill_answers=assistant.enabled and assistant.can_fill_answers,
+            question_overrides={
+                name: override.model_dump(include={"chat", "context", "fillable"})
+                for name, override in assistant.question_overrides.items()
+            },
+        )
+        if assistant.question_overrides:
+            permissions["question_override_scope"] = (
+                "question_overrides includes defaults for omitted fields. A false chat or context "
+                "on any item applies to its entire screen. Read pages[].assistant for the resolved "
+                "settings. An item with fillable=true still requires survey-wide can_fill_answers."
+            )
+        if assistant.enabled:
+            questions = survey.question_names_to_questions()
+            overrides = assistant.question_overrides
+            for page in pages:
+                names = page["question_names"] + page["instruction_names"]
+                chat_off = [n for n in names if n in overrides and not overrides[n].chat]
+                context_off = [n for n in names if n in overrides and not overrides[n].context]
+                interviews = [n for n in page["question_names"] if questions[n].question_type == "interview"]
+                page["assistant"] = {
+                    "chat": not (chat_off or interviews),
+                    "context": not context_off,
+                    "chat_disabled_by": chat_off,
+                    "context_excluded_by": context_off,
+                    "interview_questions": interviews,
+                }
+    return {
+        "scope": "One pass before skip rules and scenario repetition.",
+        "presentation": settings.presentation,
+        "page_count": len(pages),
+        "pages": pages,
+        "assistant": permissions,
+    }
+
+
+def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> list[str]:
+    """Report actual selectable values outside static, enforced numerical bounds."""
+    from fractions import Fraction
+    from math import isfinite
+
+    if question.permissive:
+        return []
+    if not all(isfinite(value) for value in (slider.min, slider.max, slider.step)):
+        return [f"{question.question_name}: specify finite slider endpoints and step."]
+    # The browser's range input starts its grid at min. A displayed maximum
+    # between grid points is not an answer the respondent can select.
+    first, limit, step = (Fraction(str(v)) for v in (slider.min, slider.max, slider.step))
+    last = first + ((limit - first) // step) * step
+    messages = []
+    for endpoint, bound, side in (
+        (first, question.min_value, "minimum"),
+        (last, question.max_value, "maximum"),
+    ):
+        # Templated bounds depend on the respondent's scenario or earlier answers.
+        if not isinstance(bound, (int, float)) or (isinstance(bound, float) and not isfinite(bound)):
+            continue
+        threshold = bound if isinstance(bound, int) else Fraction(str(bound))
+        outside = endpoint < threshold if side == "minimum" else endpoint > threshold
+        if outside:
+            value = int(endpoint) if endpoint.denominator == 1 else float(endpoint)
+            messages.append(
+                f"{question.question_name}: the slider offers {value}, outside the "
+                f"question's {side} of {bound}. Adjust the slider {side} or review "
+                "the questionnaire's answer bounds."
+            )
+    return messages
+
+
+def refuse_rank_choice_fields(survey):
+    """Refuse a survey with per-choice rank values, which Humanize can't collect."""
+    for question in survey.questions:
+        if question.question_type == "rank" and question.choice_fields:
+            raise HumanizeSchemaValidationError(
+                f"{question.question_name}: Humanize cannot collect per-choice rank values"
+            )
+
+
 def validate_humanize_schema(
     survey: Survey,
     humanize_schema: Dict[str, Any],
+    *,
+    warnings: Optional[list[str]] = None,
 ) -> None:
     """
     Validate a humanize schema against the survey.
+
+    Pass a list to collect advisory diagnostics about slider answers and assistant overrides.
 
     Validates overall structure with HumanizeSchema, then for each question in
     the schema validates that entry with the humanize model class for that
@@ -1318,6 +1846,27 @@ def validate_humanize_schema(
         raise HumanizeSchemaValidationError(str(e)) from e
 
     questions: Dict[str, QuestionType] = survey.question_names_to_questions()
+    if warnings is not None and any(
+        getattr(q, "question_type", None) == "drawing" for q in questions.values()
+    ):
+        warnings.append(
+            "Drawing questions require a Humanize deployment with the drawing "
+            "widget. Preview before fielding."
+        )
+    assistant = validated_schema.survey.assistant if validated_schema.survey else None
+    if warnings is not None and assistant and assistant.question_overrides:
+        from difflib import get_close_matches
+        from ..instructions import Instruction
+
+        known = set(questions)
+        known.update(item.name for item in survey.recombined_questions_and_instructions()
+                     if isinstance(item, Instruction))
+        for name in sorted(assistant.question_overrides.keys() - known):
+            matches = get_close_matches(name, sorted(known), n=1)
+            message = f"Assistant override {name!r} matches no survey question or instruction and has no effect."
+            if matches:
+                message += f" Did you mean {matches[0]!r}?"
+            warnings.append(message)
     raw_questions = humanize_schema.get("questions") or {}
 
     # For each question in the schema, validate the raw entry against the
@@ -1325,9 +1874,13 @@ def validate_humanize_schema(
     # FreeTextHumanizeSchema).
     for question_name in validated_schema.questions:
         if question_name not in questions:
+            names = survey.question_names
+            available = ", ".join(names[:12]) or "(none)"
+            if len(names) > 12:
+                available += f", … ({len(names)} total)"
             raise HumanizeSchemaValidationError(
                 f"Humanize schema references question {question_name!r}, "
-                "which is not in the survey."
+                f"which is not in the survey. Available question names: {available}."
             )
         q: QuestionType = questions[question_name]
         if not isinstance(q, QuestionBase):
@@ -1352,6 +1905,10 @@ def validate_humanize_schema(
         # an option exists is a fact about the question, and only this function has
         # both halves.
         _validate_preselection_targets(question_name, q, validated_entry)
+        _validate_attention_check_sampling(question_name, q, validated_entry)
+        if warnings is not None and isinstance(validated_entry, NumericalHumanizeSchema):
+            if isinstance(validated_entry.format, NumericalFormatSliderSchema):
+                warnings.extend(_slider_answer_warnings(q, validated_entry.format))
 
     # Paging by group is a claim about the survey's structure, not about any one
     # question, so it is checked once at the end with the whole survey in hand.

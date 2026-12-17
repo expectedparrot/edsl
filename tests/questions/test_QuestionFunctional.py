@@ -11,7 +11,13 @@ def SillyFunction(scenario, agent_traits):
     return scenario["a"] + scenario["b"]
 
 
-def test_QuestionFunctional_construction_from_function():
+def test_QuestionFunctional_construction_from_function(monkeypatch):
+    from edsl.questions.register_questions_meta import RegisterQuestionsMeta
+
+    # The test subclass inherits the built-in "functional" type. Keep its
+    # registration local to this test.
+    monkeypatch.setattr(RegisterQuestionsMeta, "_registry", RegisterQuestionsMeta._registry.copy())
+
     """Test QuestionFunctional construction from a function"""
 
     scenario_valid = Scenario({"a": 10, "b": 2})

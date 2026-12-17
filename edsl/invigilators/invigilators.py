@@ -332,7 +332,7 @@ class InvigilatorAI(InvigilatorBase):
         if cache_key:
             del self.cache.data[cache_key]
 
-    def _determine_answer(self, raw_answer: str) -> Any:
+    def _determine_answer(self, raw_answer: str, question=None) -> Any:
         """Determine the answer from the raw answer.
 
         >>> i = InvigilatorAI.example()
@@ -368,7 +368,8 @@ class InvigilatorAI(InvigilatorBase):
         substitution_dict = self._prepare_substitution_dict(
             self.survey, self.current_answers, self.scenario
         )
-        return self.question._translate_answer_code_to_answer(
+        question_to_translate = question or self.question
+        return question_to_translate._translate_answer_code_to_answer(
             raw_answer, substitution_dict
         )
 
@@ -495,6 +496,9 @@ class InvigilatorAI(InvigilatorBase):
                     self.scenario | prior_answers_dict | {"agent": self.agent.traits}
                 )
                 question_with_validators = self.question.render(replacement_dict)
+                question_with_validators._options_already_rendered = isinstance(
+                    getattr(question_with_validators, "question_options", None), list
+                )
                 question_with_validators.use_code = self.question.use_code
             else:
                 question_with_validators = self.question
@@ -510,7 +514,10 @@ class InvigilatorAI(InvigilatorBase):
                 )
             )
             validated_edsl_dict = question_with_validators._validate_answer(edsl_dict)
-            answer = self._determine_answer(validated_edsl_dict["answer"])
+            answer_source = validated_edsl_dict.get("answer_source")
+            answer = self._determine_answer(
+                validated_edsl_dict["answer"], question=question_with_validators
+            )
             comment = validated_edsl_dict.get("comment", "")
             distribution = validated_edsl_dict.get("distribution")
             resolution_draw = validated_edsl_dict.get("resolution_draw")
@@ -564,6 +571,7 @@ class InvigilatorAI(InvigilatorBase):
                 "resolution_draw": resolution_draw,
                 "resolution_seed": resolution_seed,
                 "resolution_method": resolution_method,
+                "answer_source": locals().get("answer_source"),
             }
             result = EDSLResultObjectInput(**data)
             return result
@@ -634,6 +642,11 @@ class InvigilatorHuman(InvigilatorBase):
                 resolution_draw = validated_answer.get("resolution_draw")
                 resolution_seed = validated_answer.get("resolution_seed")
                 resolution_method = validated_answer.get("resolution_method")
+            elif self.question.question_type == "drawing":
+                question = self.question.resolve_for(
+                    self.scenario, self.agent, self.current_answers
+                )
+                answer = question._validate_answer({"answer": answer})["answer"]
             elif self.question.question_type == "distribution":
                 answer = self.question._validate_answer({"answer": answer})["answer"]
             elif self.validate_response:
@@ -684,7 +697,13 @@ class InvigilatorFunctional(InvigilatorBase):
         enriched_scenario = (
             self.scenario | prior_answers_dict | {"agent": self.agent.traits}
         )
-        answer = func(scenario=enriched_scenario, agent_traits=self.agent.traits)
+        async_func = getattr(self.question, "async_answer_question_directly", None)
+        if async_func is not None:
+            answer = await async_func(
+                scenario=enriched_scenario, agent_traits=self.agent.traits
+            )
+        else:
+            answer = func(scenario=enriched_scenario, agent_traits=self.agent.traits)
         answer_value = answer["answer"]
         audit_fields = {}
         contract = getattr(self.question, "probabilistic_response", None)

@@ -23,7 +23,7 @@ from .google_sources import GoogleDocSource, GoogleSheetSource
 from .wikipedia_source import WikipediaSource
 from .stata_source import StataSource
 from .parquet_source import ParquetSource
-from .pdf_sources import PDFSource, PDFImageSource
+from .huggingface_source import HuggingFaceSource
 
 __all__ = [
     # Base
@@ -46,6 +46,5 @@ __all__ = [
     "WikipediaSource",
     "StataSource",
     "ParquetSource",
-    "PDFSource",
-    "PDFImageSource",
+    "HuggingFaceSource",
 ]

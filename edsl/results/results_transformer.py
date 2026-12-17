@@ -7,6 +7,7 @@ sorting results.
 """
 
 from typing import Optional, TYPE_CHECKING
+from .._persona_aliases import add_persona_alias, stored_column_name
 
 if TYPE_CHECKING:
     from . import Results
@@ -77,9 +78,9 @@ class ResultsTransformer:
 
         if functions_dict is None:
             functions_dict = {}
-        evaluator = EvalWithCompoundTypes(
-            names=result.combined_dict, functions=functions_dict
-        )
+        names = result.combined_dict.copy()
+        add_persona_alias(names)
+        evaluator = EvalWithCompoundTypes(names=names, functions=functions_dict)
         evaluator.functions.update(int=int, float=float)
         return evaluator
 
@@ -93,7 +94,7 @@ class ResultsTransformer:
             tuple[str, str]: (data_type, key) pair
         """
         if "." in column:
-            return column.split(".", 1)
+            return stored_column_name(column).split(".", 1)
         return self.results._cache_manager.key_to_data_type[column], column
 
     def mutate(

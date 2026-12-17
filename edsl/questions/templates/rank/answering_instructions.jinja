@@ -1,5 +1,10 @@
 {# Answering Instructions #}
-{% if use_code %}
+{% if choice_fields %}
+Return a JSON object with "ranking" (an ordered list of {% if use_code %}displayed option codes{% else %}option labels{% endif %}) and "choice_values" (an object keyed by the exact option labels). Omit optional entries left blank.
+{% for label, field in choice_fields|dictsort %}
+{{ label }}: {{ field.type }}{% if field.required %}, required when ranked{% endif %}{% if field.minimum is defined %}, minimum {{ field.minimum }}{% endif %}{% if field.maximum is defined %}, maximum {{ field.maximum }}{% endif %}
+{% endfor %}
+{% elif use_code %}
 Please respond only with a comma-separated list of the code of the raked options, with square brackets. E.g., [0, 1, 3]
 {% else %}
 Please respond only with a comma-separated list of the ranked options, with square brackets. E.g., ['Good', 'Bad', 'Ugly']

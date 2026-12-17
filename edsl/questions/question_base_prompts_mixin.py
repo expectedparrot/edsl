@@ -290,9 +290,10 @@ class QuestionBasePromptsMixin:
     @property
     def parameters(self) -> set[str]:
         """Return the parameters of the question."""
-        from jinja2 import Environment, meta
+        from jinja2 import meta
+        from ..utilities.jinja import make_environment
 
-        env = Environment()
+        env = make_environment()
         # Parse the template
         txt = self._all_text()
         parsed_content = env.parse(txt)

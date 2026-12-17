@@ -5,6 +5,7 @@ from jinja2 import Template
 from pydantic import BaseModel, Field
 from ..utilities.bm25 import BM25Okapi
 
+from . import markdown_layout as md
 from .question_base import QuestionBase
 from .descriptors import QuestionOptionsDescriptor
 from .decorators import inject_exception
@@ -203,7 +204,6 @@ class QuestionDropdown(QuestionBase):
             question_text="Which city matches your travel preferences for cultural activities?",
             question_options=cities,
             sample_indices=[0, 10, 20, 30, 40],  # Show specific examples
-            max_options_shown=5
         )
         ```
 
@@ -241,7 +241,6 @@ class QuestionDropdown(QuestionBase):
         question_options: Union[list[str], list[list], list[float], list[int]],
         question_options_details: Optional[List[str]] = None,
         sample_indices: Optional[List[int]] = None,
-        max_options_shown: int = 5,
         top_k: int = 5,
         include_comment: bool = True,
         use_code: bool = False,
@@ -272,9 +271,6 @@ class QuestionDropdown(QuestionBase):
         sample_indices : Optional[List[int]], default=None
             List of indices specifying which options to show to the LLM as examples.
             If None, defaults to the first 10 options (or all if fewer than 10).
-
-        max_options_shown : int, default=5
-            Maximum number of top-ranked options to return after BM25 search.
 
         top_k : int, default=5
             Number of top-ranked options to return in the answer list after BM25 search.
@@ -315,7 +311,6 @@ class QuestionDropdown(QuestionBase):
                 )
             self.sample_indices = sample_indices
 
-        self.max_options_shown = max_options_shown
         self.top_k = top_k
 
         # Validate question_options_details if provided
@@ -572,6 +567,20 @@ class QuestionDropdown(QuestionBase):
         else:
             return answer_codes
 
+    def _markdown_answer(self, view):
+        unit = "match" if self.top_k == 1 else "matches"
+        instruction = f"Search returns up to {self.top_k} {unit}."
+        choices = self.question_options
+        if not isinstance(choices, list):
+            return f"{instruction}\n\nOptions from {md.option_list(choices)}"
+        visible = choices if view.expand_options else choices[:5]
+        entries = [f"· {md.text(value)}" for value in visible]
+        remaining = len(choices) - len(visible)
+        if remaining:
+            noun = "choice" if remaining == 1 else "choices"
+            entries.append(f"*{remaining} more {noun}*")
+        return instruction + "\n\n" + md.lines(entries)
+
     @property
     def question_html_content(self) -> str:
         """Return the HTML version of the dropdown question."""
@@ -690,7 +699,6 @@ class QuestionDropdown(QuestionBase):
             question_options_details=city_details,
             question_name="city_preference",
             sample_indices=[0, 5, 10, 15, 20, 25],  # Show specific examples
-            max_options_shown=4,
             top_k=3,
             include_comment=include_comment,
             use_code=use_code,

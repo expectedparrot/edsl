@@ -49,6 +49,26 @@ def run_cli(*args, stdin_data=None, expect_exit=0):
 # Envelope structure
 # ---------------------------------------------------------------------------
 
+def test_missing_export_output_reports_command_help_and_output_format(tmp_path):
+    source = tmp_path / "meeting draft.ep"
+    source.touch()
+    response = run_cli("results", "export", str(source), "--column", "agent.badge", expect_exit=2)
+    assert response["status"] == "error"
+    err = response["error"]
+    assert err["code"] == "USAGE_ERROR"
+    assert "--output" in err["message"]
+    assert "CSV, JSON, JSON Lines or Excel workbook" in err["suggestion"]
+    assert "'ep results export --help'" in err["suggestion"]
+    assert str(source) not in err["suggestion"]
+    assert "agent.badge" not in err["suggestion"]
+
+
+def test_missing_export_argument_is_identified_as_an_argument():
+    err = run_cli("results", "export", "--output", "answers.csv", expect_exit=2)["error"]
+    assert "argument" in err["message"].lower()
+    assert err["suggestion"] == "Run 'ep results export --help' for usage."
+
+
 class TestEnvelope:
     """All commands should return the standard envelope."""
 
@@ -90,6 +110,78 @@ class TestEnvelope:
         assert out["data"]["api_key_configured"] is True
         assert out["data"]["config"]["EXPECTED_PARROT_API_KEY"] == "***"
         assert "ep_test_secret" not in result.output
+
+    def test_survey_question_sampling_cli_authoring_and_inspection(self, tmp_path):
+        from edsl import QuestionFreeText, Survey
+
+        survey_path = tmp_path / "survey.ep"
+        survey = Survey(
+            [
+                QuestionFreeText(question_name=name, question_text=f"{name}?")
+                for name in ("required", "q1", "q2", "fixed")
+            ]
+        )
+        survey.git.save(survey_path)
+
+        configured = run_cli(
+            "surveys",
+            "set-question-sampling",
+            str(survey_path),
+            "--eligible-question",
+            "required",
+            "--eligible-question",
+            "q1",
+            "--eligible-question",
+            "q2",
+            "--sample-size",
+            "2",
+            "--required-question",
+            "required",
+        )
+        assert configured["status"] == "ok"
+        shown = run_cli("surveys", "show", str(survey_path))
+        assert shown["data"]["question_sampling"]["sample_size"] == 2
+        assert run_cli("validate", "--file", str(survey_path))["status"] == "ok"
+        assert Survey.git.load(survey_path).question_sampling["required_questions"] == [
+            "required"
+        ]
+
+
+    def test_survey_question_order_block_cli_authoring_and_inspection(self, tmp_path):
+        from edsl import QuestionFreeText, Survey
+
+        survey_path = tmp_path / "survey.ep"
+        survey = Survey(
+            [
+                QuestionFreeText(question_name=name, question_text=f"{name}?")
+                for name in ("trust", "fairness", "satisfaction")
+            ]
+        )
+        survey.git.save(survey_path)
+
+        edited = run_cli(
+            "surveys",
+            "add-question-order-block",
+            str(survey_path),
+            "--name",
+            "attitudes",
+            "--question",
+            "trust",
+            "--question",
+            "fairness",
+            "--question",
+            "satisfaction",
+        )
+        assert edited["status"] == "ok"
+        shown = run_cli("surveys", "show", str(survey_path))
+        assert shown["status"] == "ok"
+        assert shown["data"]["question_order"]["blocks"][0]["name"] == "attitudes"
+        validated = run_cli("validate", "--file", str(survey_path))
+        assert validated["status"] == "ok"
+        assert (
+            Survey.git.load(survey_path).question_order["blocks"][0]["name"]
+            == "attitudes"
+        )
 
 
 class TestCliModuleBoundaries:
@@ -559,6 +651,83 @@ class TestProfilesCli:
 
 
 class TestObjectTransformCli:
+    def test_scenarios_import_event_jsonl(self, tmp_path):
+        from edsl import ScenarioList
+        from edsl.scenarios.serialization.scenario_list_serializer import ScenarioListSerializer
+
+        fixture = tmp_path / "events.jsonl"
+        target = tmp_path / "events.ep"
+        rows = [{"id": "007", "payload": {"path": "test", "picks": [False, None]}}, {"id": "7"}]
+        original = "\n\n".join(json.dumps(row) for row in rows)
+        fixture.write_text(original)
+        args = ["scenarios", "create", "--from-jsonl", str(fixture), "-o", str(target)]
+        result = CliRunner().invoke(cli_module.app, args)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["scenario_count"] == 2
+        scenarios = ScenarioList.git.load(target)
+        assert [dict(row) for row in scenarios] == rows
+        assert [dict(row) for row in ScenarioListSerializer.iter_scenarios_from_jsonl(fixture)] == rows
+
+        collision = CliRunner().invoke(cli_module.app, args[:-1] + [str(fixture)])
+        assert collision.exit_code == 2
+        assert fixture.read_text() == original
+        wrong_format = CliRunner().invoke(cli_module.app, [*args[:2], "--from-json", *args[3:]])
+        assert "--from-jsonl" in json.loads(wrong_format.stdout)["error"]["suggestion"]
+
+        before = target.read_bytes()
+        for invalid in ("[]", '{"bad": }'):
+            fixture.write_text(original + "\n" + invalid)
+            result = CliRunner().invoke(cli_module.app, args)
+            assert result.exit_code == 2
+            err = json.loads(result.stdout)["error"]
+            assert err["code"] == "INVALID_JSONL" and "line 4" in err["message"]
+            assert target.read_bytes() == before
+
+    def test_scenario_filter_during_import(self, tmp_path):
+        from edsl import ScenarioList
+
+        path = tmp_path / "records.jsonl"
+        target = tmp_path / "real.ep"
+        path.write_text('{"n":0,"preview":false}\n{"n":1,"preview":true}\n')
+        args = ["scenarios", "create", "--from-jsonl", str(path), "-o", str(target), "--filter"]
+        runner = CliRunner()
+        for expr, count in [("not preview", 1), ("n < 0", 0)]:
+            result = runner.invoke(cli_module.app, args + [expr])
+            assert result.exit_code == 0, result.output
+            data = json.loads(result.stdout)["data"]
+            assert data["input_count"] == 2 and data["filtered_out"] == 2 - count
+            assert data["scenario_count"] == count
+            assert [row["n"] for row in ScenarioList.git.load(target)] == [0][:count]
+        original = target.read_bytes()
+        assert runner.invoke(cli_module.app, args + ["unknown"]).exit_code != 0
+        assert target.read_bytes() == original
+
+    def test_scenario_jsonl_headers_and_empty_sources(self, tmp_path):
+        from edsl import Scenario, ScenarioList
+        from edsl.scenarios.serialization.scenario_list_serializer import ScenarioListSerializer
+
+        saved = ScenarioList([Scenario({"badge": "007"})], codebook={"badge": "Badge number"})
+        restored = ScenarioList.from_jsonl(saved.to_jsonl())
+        assert restored.codebook == saved.codebook and restored[0] == saved[0]
+        assert list(ScenarioListSerializer.iter_scenarios_from_jsonl(saved.to_jsonl())) == list(saved)
+        assert len(ScenarioList.from_jsonl(iter([" ", "\n"]))) == 0
+        from edsl import FileStore
+        asset = tmp_path / "receipt.txt"
+        asset.write_text("example receipt")
+        bundle = tmp_path / "records.jsonl"
+        ScenarioList([Scenario({"receipt": FileStore(str(asset))})]).to_jsonl(
+            filename=bundle, offload_filestores=True
+        )
+        attached = ScenarioList.from_jsonl(bundle)[0]["receipt"]
+        assert attached.base64_string == FileStore(str(asset)).base64_string
+        row = {"comment": "x" * 2048}
+        assert dict(ScenarioList.from_jsonl(json.dumps(row))[0]) == row
+        with pytest.raises(ValueError, match="Expected a ScenarioList header"):
+            ScenarioList.from_jsonl(Scenario({"badge": "007"}).to_jsonl())
+        assert dict(ScenarioList.from_jsonl('{"__header__": true, "badge": "007"}')[0]) == {
+            "__header__": True, "badge": "007"
+        }
+
     def test_objects_group_lists_commands(self):
         result = CliRunner().invoke(cli_module.app, ["objects"])
 
@@ -581,6 +750,254 @@ class TestObjectTransformCli:
         assert "Examples:" in create_help.output
         assert "--from-xlsx people.xlsx --sheet Sheet1" in create_help.output
         assert "ep inspect agents.ep" in create_help.output
+
+    def test_agents_create_selects_only_handoff_fields(self, tmp_path):
+        from edsl import AgentList
+
+        source = tmp_path / "roster.csv"
+        source.write_text("name,Badge ID,District,Shift Time,note\nRobin,007,North,Day,private\nEllis,07,South,Night,staff\n")
+        path = tmp_path / "panel.ep"
+        create = CliRunner().invoke(cli_module.app, [
+            "agents", "create", "--from-csv", str(source), "--name-field", "Badge ID",
+            "--select", "District", "--select", "Shift Time", "--output", str(path),
+        ])
+        assert create.exit_code == 0, create.output
+        assert json.loads(create.stdout)["data"]["trait_keys"] == ["district", "shift_time"]
+        agents = AgentList.git.load(path, sync_coop=False)
+        assert [(a.name, a.traits) for a in agents] == [
+            ("007", {"district": "North", "shift_time": "Day"}),
+            ("07", {"district": "South", "shift_time": "Night"}),
+        ]
+
+    def test_agent_import_validates_all_names_before_writing(self, tmp_path):
+        from edsl import AgentList
+
+        source = tmp_path / "team.csv"
+        target = tmp_path / "team.ep"
+        args = ["agents", "create", "--from-csv", str(source), "--name-field", "Badge",
+                "--output", str(target)]
+        runner = CliRunner()
+        source.write_text("Badge,Shift\n007,Night\n07,Night\n")
+        good = runner.invoke(cli_module.app, [*args, "--require-unique-names"])
+        assert good.exit_code == 0, good.output
+        assert [a.name for a in AgentList.git.load(target, sync_coop=False)] == ["007", "07"]
+        original = target.read_bytes()
+        source.write_text("Badge,Shift\nH1,Night\nH2,Day\n,Day\nH1,Day\nH2,Night\n")
+        held = runner.invoke(cli_module.app, [*args, "--require-unique-names"])
+        assert held.exit_code == 5, held.output
+        detail, = json.loads(held.stdout)["error"]["details"]
+        assert detail["field"] == "Badge" and detail["blank_records"] == [3]
+        assert detail["duplicate_names"] == [
+            {"name": "H1", "records": [1, 4]}, {"name": "H2", "records": [2, 5]},
+        ]
+        assert target.read_bytes() == original
+        assert runner.invoke(cli_module.app, args).exit_code == 0
+
+    def test_agent_preflight_validates_workbook_without_saving(self, tmp_path):
+        from edsl import AgentList
+        xlsx = pytest.importorskip("openpyxl")
+        workbook = xlsx.Workbook()
+        north = workbook.active
+        north.title = "North"
+        south = workbook.create_sheet("South")
+        for sheet in (north, south):
+            sheet.append(["Staff ID", "Rotation"])
+            for name in ("007", "07", "nan", "NA"):
+                sheet.append([name, "Day"])
+        south.append([None, "Night"])
+        south.append(["007", "Night"])
+        numeric_text = workbook.create_sheet("Numeric text")
+        numeric_text.append(["Staff ID", "Rotation"])
+        for value in ("0019", "019", "19"):
+            numeric_text.append([value, "Day"])
+        source = tmp_path / "clinic.xlsx"
+        workbook.save(source)
+        runner = CliRunner()
+        args = ["agents", "create", "--from-xlsx", str(source), "--name-field",
+                "Staff ID", "--select", "Rotation", "--require-unique-names"]
+        before = source.read_bytes()
+        checked = runner.invoke(cli_module.app, [*args, "--sheet", "North", "--check-only"])
+        assert checked.exit_code == 0, checked.output
+        summary = json.loads(checked.stdout)["data"]
+        assert summary["agent_count"] == 4 and summary["trait_keys"] == ["rotation"]
+        assert summary["check_only"] is True and "saved" not in summary
+        distinct = runner.invoke(cli_module.app, [*args, "--sheet", "Numeric text", "--check-only"])
+        assert distinct.exit_code == 0, distinct.output
+        assert json.loads(distinct.stdout)["data"]["agent_count"] == 3
+        invalid = runner.invoke(cli_module.app, [*args, "--sheet", "South", "--check-only"])
+        assert invalid.exit_code == 5, invalid.output
+        detail, = json.loads(invalid.stdout)["error"]["details"]
+        assert detail["agent_count"] == 6 and detail["blank_records"] == [5]
+        assert detail["blank_excel_rows"] == [6]
+        assert detail["duplicate_names"] == [{"name": "007", "records": [1, 6], "excel_rows": [2, 7]}]
+        target = tmp_path / "north.ep"
+        for flags in ([], ["--check-only", "--output", str(target)]):
+            usage = runner.invoke(cli_module.app, [*args, "--sheet", "North", *flags])
+            assert usage.exit_code == 2 and json.loads(usage.stdout)["error"]["code"] == "USAGE_ERROR"
+        assert list(tmp_path.iterdir()) == [source]
+        assert source.read_bytes() == before
+        saved = runner.invoke(cli_module.app, [*args, "--sheet", "North", "--output", str(target)])
+        assert saved.exit_code == 0, saved.output
+        assert [a.name for a in AgentList.git.load(target, sync_coop=False)] == ["007", "07", "nan", "NA"]
+
+    def test_projected_import_reports_existing_package_history(self, tmp_path):
+        source = tmp_path / "roster.csv"
+        source.write_text("name,shift,note\nRobin,Day,private\n")
+        path = tmp_path / "panel.ep"
+        runner = CliRunner()
+        args = ["agents", "create", "--from-csv", str(source), "--output", str(path)]
+        first = runner.invoke(cli_module.app, args)
+        assert first.exit_code == 0 and json.loads(first.stdout)["warnings"] == []
+        update = runner.invoke(cli_module.app, [*args[:-1], str(path.with_suffix("")), "--select", "shift"])
+        assert update.exit_code == 0, update.output
+        assert "existing history" in json.loads(update.stdout)["warnings"][0]
+
+    def test_agents_create_selects_excel_columns_without_automatic_source_name(self, tmp_path):
+        from edsl import AgentList
+
+        workbook = pytest.importorskip("openpyxl").Workbook()
+        sheet = workbook.active
+        sheet.append(["name", "district", "hours"])
+        sheet.append(["Private name", "North", 7.5])
+        source = tmp_path / "roster.xlsx"
+        workbook.save(source)
+        path = tmp_path / "hours.ep"
+        result = CliRunner().invoke(cli_module.app, [
+            "agents", "create", "--from-xlsx", str(source), "--sheet", sheet.title,
+            "--select", "hours", "--output", str(path),
+        ])
+        assert result.exit_code == 0, result.output
+        agent, = AgentList.git.load(path, sync_coop=False)
+        assert agent.name is None
+        assert agent.traits == {"hours": 7.5}
+
+    @pytest.mark.parametrize("flags", [["--name-field", "badg_id"], ["--select", "shfit"]])
+    def test_agents_create_rejects_absent_requested_field(self, tmp_path, flags):
+        source = tmp_path / "roster.csv"
+        source.write_text("name,badge_id,shift\nRobin,007,Day\n")
+        path = tmp_path / "existing.ep"
+        path.write_bytes(b"previous contents")
+        result = CliRunner().invoke(cli_module.app, [
+            "agents", "create", "--from-csv", str(source), *flags, "--output", str(path),
+        ])
+        assert result.exit_code == 5, result.output
+        problem = json.loads(result.stdout)["error"]
+        assert problem["code"] == "VALIDATION_ERROR"
+        assert flags[1] in problem["message"]
+        assert problem["details"] == [{"field": flags[1], "record": 1, "available_columns": ["name", "badge_id", "shift"]}]
+        assert path.read_bytes() == b"previous contents"
+
+    def test_agents_transform_keep_mixed_names_and_directions(self, tmp_path):
+        from edsl import Agent, AgentList
+
+        source = tmp_path / "panel.ep"
+        destination = tmp_path / "brief.ep"
+        panel = AgentList([
+            Agent(name="007", instruction="Use the dispatch log.", traits={"role": "lead", "phone": "X1"},
+                  codebook={"role": "Job", "phone": "Extension"}),
+            Agent(traits={"role": "driver", "region": "N"}, codebook={"role": "Job", "region": "Area"}),
+        ])
+        panel.git.save(source)
+        original_bytes = source.read_bytes()
+        args = ["agents", "transform", str(source), "--output", str(destination)]
+        result = CliRunner().invoke(cli_module.app, [*args, "--keep", "name", "--keep", "instruction", "--keep", "role"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["warnings"] == []
+        kept = AgentList.git.load(destination, sync_coop=False)
+        assert [a.name for a in kept] == ["007", None]
+        assert [a.instruction for a in kept] == [a.instruction for a in panel]
+        assert [a.set_instructions for a in kept] == [True, False]
+        assert [a.traits for a in kept] == [{"role": "lead"}, {"role": "driver"}]
+        assert [a.codebook for a in kept] == [{"role": "Job"}, {"role": "Job"}]
+        assert source.read_bytes() == original_bytes
+
+        mixed = CliRunner().invoke(cli_module.app, [
+            *args, "--select", "role", "--keep", "name", "--keep", "instruction",
+        ])
+        assert mixed.exit_code == 0, mixed.output
+        assert AgentList.git.load(destination, sync_coop=False).to_dict() == kept.to_dict()
+
+        before = destination.read_bytes()
+        invalid = CliRunner().invoke(cli_module.app, [*args, "--keep", "rol"])
+        assert invalid.exit_code != 0 and json.loads(invalid.stdout)["status"] == "error"
+        assert destination.read_bytes() == before
+
+        selected = CliRunner().invoke(cli_module.app, [*args, "--select", "role"])
+        assert selected.exit_code == 0, selected.output
+        assert "--keep name --keep instruction" in json.loads(selected.stdout)["warnings"][0]
+        assert AgentList.git.load(destination, sync_coop=False)[0].name is None
+
+    def test_inspect_agent_protocol_and_sample_coverage(self, tmp_path):
+        from edsl import Agent, AgentList
+
+        panel = AgentList([
+            Agent(name="A", traits={"delay": 4}, instruction="Report observed waits.",
+                  codebook={"delay": "Minutes elapsed"}),
+            Agent(name="B", traits={"delay": 5}, codebook={"delay": "Seconds elapsed"}),
+        ])
+        path = tmp_path / "dispatch.ep"
+        panel.git.save(path)
+        for count in (0, 1, 2, 10):
+            result = CliRunner().invoke(cli_module.app, ["inspect", str(path), "--sample", str(count)])
+            assert result.exit_code == 0, result.output
+            data = json.loads(result.stdout)["data"]
+            assert data["sample_count"] == min(count, 2)
+            assert data["agents_not_shown"] == 2 - min(count, 2)
+            if count == 1:
+                assert data["panel_variation"] == {
+                    "varying_fields": ["instruction", "codebook", "traits_presentation_template"],
+                    "scope": "all agents",
+                    "inspect_all": "--sample 2",
+                }
+            else:
+                assert "panel_variation" not in data
+            assert data["trait_keys"] == ["delay"]
+            for row, agent in zip(data["sample"], panel):
+                assert row["name"] == agent.name and row["traits"] == agent.traits
+                assert row["instruction"] == agent.instruction
+                assert row["instruction_source"] == ("explicit" if agent.set_instructions else "default")
+                assert row["traits_presentation_template"] == agent.traits_presentation_template
+                assert row["codebook"] == agent.codebook
+
+    def test_inspect_detects_presentation_difference_beyond_the_sample(self, tmp_path):
+        from edsl import Agent, AgentList
+
+        templates = ["Station {{ station }}."] * 3 + ["Contact {{ relief }}."]
+        panel = AgentList([
+            Agent(name=f"H{index}", traits={"station": "Pier", "relief": "Desk"},
+                  traits_presentation_template=template)
+            for index, template in enumerate(templates)
+        ])
+        source = tmp_path / "staff.ep"
+        panel.git.save(source, sync_coop=False)
+
+        def inspect(*args):
+            result = CliRunner().invoke(cli_module.app, ["inspect", str(source), *args])
+            assert result.exit_code == 0, result.output
+            return json.loads(result.stdout)["data"]
+
+        short = inspect()
+        assert short["sample_count"] == 3
+        assert short["panel_variation"]["varying_fields"] == ["traits_presentation_template"]
+        rows = inspect("--sample", "4")["sample"]
+        assert [row["traits_presentation_template"] for row in rows] == templates
+
+    def test_inspect_dynamic_agent_reads_static_traits(self):
+        from edsl import Agent, AgentList
+        from edsl.cli_commands.inspect import _summary
+
+        calls = []
+
+        def runtime_traits():
+            calls.append(True)
+            return {"computed": "runtime value"}
+
+        agent = Agent(dynamic_traits_function=runtime_traits)
+        summary = _summary(AgentList([agent]), sample=1)
+        assert summary["trait_keys"] == []
+        assert summary["sample"][0]["traits"] == {}
+        assert summary["sample"][0]["has_dynamic_traits"] is True
+        assert calls == []
 
     def test_agents_create_from_csv_saves_expected_agent_list(self, tmp_path):
         from edsl import AgentList
@@ -713,6 +1130,103 @@ class TestObjectTransformCli:
         assert inspected["data"]["object_type"] == "ScenarioList"
         assert inspected["data"]["scenario_count"] == 2
 
+    def test_scenarios_extract_distinguishes_existing_package_history(self, tmp_path):
+        from edsl import Scenario, ScenarioList
+
+        source = tmp_path / "source.ep"
+        dest = tmp_path / "partner.ep"
+        rows = ScenarioList([Scenario({"code": "P01", "private": "old value"})], codebook={"private": "roster"})
+        rows.git.save(source, sync_coop=False)
+        args = ["scenarios", "transform", str(source), "--select", "code", "-o", str(dest)]
+        assert run_cli(*args)["warnings"] == []
+        rows.git.save(dest, sync_coop=False)
+        response = run_cli(*args)
+        assert response["data"]["keys"] == ["code"]
+        assert response["warnings"][0]["code"] == "PACKAGE_HISTORY_RETAINED"
+        assert ScenarioList.git.load(dest, ref="HEAD~1", sync_coop=False)[0]["private"] == "old value"
+        original = source.read_bytes()
+        fresh = run_cli(*args, "--fresh-package")
+        assert fresh["data"]["saved"]["history"] == "fresh"
+        reopened = ScenarioList.git.load(dest, sync_coop=False)
+        assert list(map(dict, reopened)) == [{"code": "P01"}]
+        assert len(reopened.git.log()) == 1
+        assert reopened.codebook == {}
+        assert source.read_bytes() == original
+        alias = tmp_path / "same.ep"
+        alias.symlink_to(source)
+        for target in (alias, source, tmp_path / "output.csv"):
+            err = run_cli("scenarios", "transform", str(source), "-o", str(target), "--fresh-package", expect_exit=2)
+            assert err["error"]["code"] == "USAGE_ERROR"
+        assert source.read_bytes() == original
+
+    def test_csv_column_types_round_trip(self, tmp_path):
+        from edsl import ScenarioList
+
+        src = tmp_path / "routes.csv"
+        out = tmp_path / "routes.ep"
+        src.write_text('ID,Ticket Price,seats,note\n0007,1.25,0,"Ferry, west"\n')
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, [
+            "scenarios", "create", "--from-csv", str(src), "--output", str(out),
+            "--column-type", "Ticket Price=float", "--column-type", "seats=int",
+        ])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["status"] == "ok"
+        row = ScenarioList.git.load(out, sync_coop=False)[0]
+        assert dict(row) == {"id": "0007", "ticket_price": 1.25, "seats": 0, "note": "Ferry, west"}
+        assert type(row["seats"]) is int
+
+        original = out.read_bytes()
+        src.write_text('ID,Ticket Price,seats,note\n7,3,4,"two\nlines"\n8,free,0,x\n')
+        result = runner.invoke(cli_module.app, [
+            "scenarios", "create", "--from-csv", str(src), "--output", str(out),
+            "--column-type", "Ticket Price=float",
+        ])
+        assert result.exit_code == 5, result.output
+        message = json.loads(result.output)["error"]["message"]
+        assert all(fragment in message for fragment in ["row 3", "Ticket Price", "free", "float"])
+        assert out.read_bytes() == original
+
+    @pytest.mark.parametrize("header,specs,exit_code", [
+        ("sku,price", ["absent=int"], 5),
+        ("", ["price=float"], 5),
+        ("sku,price", ["price=number"], 2),
+        ("sku,price", ["price=int", "price=float"], 2),
+        ("sku,price", ["price"], 2),
+    ])
+    def test_invalid_csv_column_types(self, tmp_path, header, specs, exit_code):
+        src, out = tmp_path / "items.csv", tmp_path / "items.ep"
+        src.write_text(header)
+        args = ["scenarios", "create", "--from-csv", str(src), "--output", str(out)]
+        for spec in specs:
+            args.extend(["--column-type", spec])
+        result = CliRunner().invoke(cli_module.app, args)
+        assert result.exit_code == exit_code, result.output
+        assert json.loads(result.output)["status"] == "error"
+        assert not out.exists()
+
+    def test_column_types_require_csv(self, tmp_path):
+        out = tmp_path / "items.ep"
+        result = CliRunner().invoke(cli_module.app, [
+            "scenarios", "create", "--from-list", "1", "--column-type", "value=int", "--output", str(out),
+        ])
+        assert result.exit_code == 2
+        assert "--from-csv" in json.loads(result.output)["error"]["message"]
+        assert not out.exists()
+
+    def test_typed_csv_import_rejects_records_with_the_wrong_width(self, tmp_path):
+        src, dest = tmp_path / "fares.csv", tmp_path / "fares.ep"
+        dest.write_bytes(b"previous file")
+        src.write_text('id,fare,note\n0008,2,"two\nlines"\n0007,0\n')
+        result = CliRunner().invoke(cli_module.app, [
+            "scenarios", "create", "--from-csv", str(src), "--column-type", "fare=float", "--output", str(dest),
+        ])
+        assert result.exit_code == 5, result.output
+        failure = json.loads(result.stdout)["error"]
+        assert failure["code"] == "INVALID_CSV"
+        assert failure["details"][0]["record"] == 2
+        assert dest.read_bytes() == b"previous file"
+
     def test_scenarios_create_from_json_list_and_transform(self, tmp_path):
         from edsl import ScenarioList
 
@@ -787,6 +1301,36 @@ class TestObjectTransformCli:
         scenarios = ScenarioList.git.load(output_path)
         assert len(scenarios) == 1
         assert set(dict(scenarios[0])) == {"topic", "tone"}
+
+    def test_inspect_results_samples_and_replays_recorded_prompts(self, tmp_path):
+        import shlex
+        from edsl import Model, QuestionFreeText, ScenarioList
+
+        q = QuestionFreeText(question_name="commentary", question_text="Comment on {{ town }}.")
+        results = q.by(ScenarioList.from_list("town", ["West", "East"])).by(Model("test")).run(
+            disable_remote_inference=True, disable_remote_cache=True, cache=False,
+        )
+        results[1]["prompt"].pop("commentary_user_prompt")
+        results[1].answer["commentary"] = None
+        path = str(tmp_path / "resident's pilot.ep")
+        results.git.save(path)
+        def call(*args):
+            reply = CliRunner().invoke(cli_module.app, list(args))
+            assert reply.exit_code == 0, reply.output
+            return json.loads(reply.output)["data"]
+
+        assert "sample" not in call("inspect", path)
+        assert call("inspect", path, "--sample", "0")["sample"] == []
+        one = call("inspect", path, "--sample", "1")
+        assert one["sample"] == [{"answer.commentary": results[0].answer["commentary"]}]
+        two = call("inspect", path, "--sample", "2")
+        assert two["sample"][1] == {"answer.commentary": None}
+        command = shlex.split(two["commands"]["inspect_recorded_prompts"])
+        assert command[0] == "ep"
+        rows = call(*command[1:])["data"]
+        assert [r["scenario.town"] for r in rows] == ["West", "East"]
+        assert "Comment on West." in rows[0]["prompt.commentary_user_prompt"]
+        assert rows[1]["prompt.commentary_user_prompt"] is None
 
     def test_inspect_can_save_copy(self, tmp_path):
         from edsl.surveys import Survey
@@ -1352,6 +1896,7 @@ class TestPackageHelpers:
         assert out["data"]["package"] == str(package_path)
         assert out["data"]["temp"] is True
         assert out["data"]["object_type"] == "Survey"
+        assert "analysis" not in out["data"]
         assert extract_path.is_dir()
         assert (extract_path / "manifest.json").is_file()
         assert (extract_path / ".git").is_dir()
@@ -1410,7 +1955,11 @@ class TestOpen:
 
         package_path = tmp_path / "survey.ep"
         html_path = tmp_path / "survey-package.html"
-        Survey.example().git.save(package_path)
+        survey = Survey.example()
+        names = survey.question_names
+        survey.add_question_group(names[0], names[0], "intro")
+        survey.add_question_group(names[1], names[-1], "details")
+        survey.git.save(package_path)
 
         opened_urls = []
         monkeypatch.setattr(
@@ -1433,6 +1982,8 @@ class TestOpen:
         assert "<title>EDSL Survey</title>" in html
         assert "Expected Parrot" in html
         assert "survey-question-table" in html
+        assert "Invalid bounds for question group" not in html
+        assert "references missing questions" not in html
 
     def test_open_survey_package_ref_generates_historical_html(
         self, tmp_path, monkeypatch
@@ -1856,6 +2407,106 @@ class TestValidate:
 # ---------------------------------------------------------------------------
 
 class TestModels:
+    def test_saved_judgment_model_settings(self, tmp_path):
+        from edsl import ModelList
+        from edsl.evaluations.model import JudgmentModel
+
+        source = tmp_path / "judges.ep"
+        ModelList([JudgmentModel()]).git.save(source, sync_coop=False)
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, ["inspect", str(source)])
+        assert result.exit_code == 0, result.output
+        model, = json.loads(result.stdout)["data"]["models"]
+        assert model == {"model_name": "jev-latest", "service_name": "typesafe", "parameters": {}}
+        target = tmp_path / "judges.csv"
+        result = runner.invoke(cli_module.app, ["models", "export", str(source), "--output", str(target)])
+        assert result.exit_code == 0, result.output
+        assert "typesafe" in target.read_text()
+
+    def test_inspect_saved_model_conditions(self, tmp_path):
+        from edsl import Model, ModelList
+
+        models = ModelList([
+            Model("gpt-4o-mini", service_name="openai", temperature=t, max_tokens=n)
+            for t, n in [(0, 128), (0.8, 128), (0, 256), (0, 512)]
+        ])
+        path = tmp_path / "lineup.ep"
+        models.git.save(path)
+        for options, shown in [([], 3), (["--sample", "0"], 0), (["--sample", "8"], 4)]:
+            result = CliRunner().invoke(cli_module.app, ["inspect", str(path), *options])
+            assert result.exit_code == 0, result.output
+            data = json.loads(result.stdout)["data"]
+            assert data["model_count"] == 4
+            assert data["sample_count"] == shown
+            assert data["models_not_shown"] == 4 - shown
+            assert data["models"] == [
+                {"model_name": model.model, "service_name": "openai", "parameters": model.parameters}
+                for model in models[:shown]
+            ]
+
+    def test_model_settings_csv(self, tmp_path):
+        import csv
+        from edsl import Model, ModelList
+
+        first = Model("test", canned_response="one, two")
+        second = Model("test", canned_response="three")
+        second.parameters.update({"details": [1, "two"], "model_name": "custom"})
+        source = tmp_path / "models.ep"
+        ModelList([first, second]).git.save(source)
+        original = source.read_bytes()
+        target = tmp_path / "nested" / "handoff.csv"
+        args = ["models", "export", str(source), "--output", str(target)]
+        fields = ["model_name", "canned_response", "details", "parameters.model_name"]
+        selection = [arg for field in fields for arg in ("--column", field)]
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, args + selection)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["columns"] == fields
+        with target.open(newline="") as stream:
+            assert list(csv.reader(stream)) == [
+                fields, ["test", "one, two", "", ""], ["test", "three", '[1, "two"]', "custom"]
+            ]
+        exported = target.read_bytes()
+        result = runner.invoke(cli_module.app, args + ["--column", "missing"])
+        assert result.exit_code == 2
+        assert "canned_response" in json.loads(result.stdout)["error"]["suggestion"]
+        assert target.read_bytes() == exported
+        assert runner.invoke(cli_module.app, args[:-1] + [str(source)]).exit_code == 2
+        assert source.read_bytes() == original
+
+    def test_model_settings_export_empty_and_wrong_type(self, tmp_path):
+        from edsl import ModelList, Survey
+
+        source = tmp_path / "models.json"
+        source.write_text(json.dumps(ModelList([]).to_dict()))
+        target = tmp_path / "settings.csv"
+        runner = CliRunner()
+        args = ["models", "export", str(source), "--output", str(target)]
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["row_count"] == 0
+        assert target.read_text().splitlines() == ["model_name,service_name"]
+        source.write_text(json.dumps(Survey.example().to_dict()))
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 2
+        assert "Survey" in json.loads(result.stdout)["error"]["message"]
+        assert target.read_text().splitlines() == ["model_name,service_name"]
+
+    def test_inspect_masks_model_authentication_parameters(self):
+        from edsl.cli_commands.models import _inspection_parameters
+
+        assert _inspection_parameters({
+            "max_tokens": 128,
+            "stop_token": "</s>",
+            "extra_headers": {"Authorization": "example"},
+            "options": [{"api-key": "example", "top_p": 0}],
+        }) == {
+            "max_tokens": 128,
+            "stop_token": "</s>",
+            "extra_headers": "***",
+            "options": [{"api-key": "***", "top_p": 0}],
+        }
+
     @pytest.fixture
     def fake_model_catalog(self, monkeypatch, tmp_path):
         import edsl.coop
@@ -1895,6 +2546,51 @@ class TestModels:
 
         monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
 
+    def test_models_seeded_sample_is_stable_across_catalog_order_and_sort(self, fake_model_catalog, monkeypatch):
+        import edsl.coop
+
+        runner = CliRunner()
+        args = ["models", "--text", "--sample", "2", "--seed", "42"]
+        first = runner.invoke(cli_module.app, args)
+        assert first.exit_code == 0, first.output
+        data = json.loads(first.output)["data"]
+        identities = lambda rows: {(m["service_name"], m["model_name"]) for m in rows}
+        selected = identities(data["models"])
+        assert len(selected) == data["count"] == 2
+        assert data["total_count"] == 3
+        assert data["filters"]["sample"] == 2
+        assert data["filters"]["seed"] == 42
+
+        repeated = runner.invoke(cli_module.app, args)
+        assert repeated.exit_code == 0, repeated.output
+        assert json.loads(repeated.output)["data"]["models"] == data["models"]
+        original = edsl.coop.Coop.fetch_working_models
+        monkeypatch.setattr(edsl.coop.Coop, "fetch_working_models", lambda self: list(reversed(original(self))))
+        reordered = runner.invoke(cli_module.app, [*args, "--refresh", "--sort", "input-price"])
+        assert reordered.exit_code == 0, reordered.output
+        rows = json.loads(reordered.output)["data"]["models"]
+        assert identities(rows) == selected
+        assert [m["usd_per_1M_input_tokens"] for m in rows] == sorted(m["usd_per_1M_input_tokens"] for m in rows)
+
+    def test_models_sample_applies_filters_first(self, fake_model_catalog):
+        result = CliRunner().invoke(cli_module.app, ["models", "--service", "openai", "--no-vision", "--sample", "1", "--seed", "0"])
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["count"] == data["total_count"] == 1
+        assert data["models"][0]["model_name"] == "gpt-text-only"
+
+    @pytest.mark.parametrize("args", [
+        ["--sample", "4"],
+        ["--service", "missing", "--sample", "1"],
+        ["--sample", "1", "--limit", "1"],
+        ["--seed", "42"],
+        ["--sample", "0"],
+    ])
+    def test_models_sample_rejects_invalid_requests(self, fake_model_catalog, args):
+        result = CliRunner().invoke(cli_module.app, ["models", *args])
+        assert result.exit_code == cli_module.EXIT_USAGE
+        assert json.loads(result.output)["error"]["code"] == "USAGE_ERROR"
+
     def test_models_returns_list(self, fake_model_catalog):
         result = CliRunner().invoke(cli_module.app, ["models"])
 
@@ -1914,6 +2610,8 @@ class TestModels:
             "vision": None,
             "sort": "service",
             "limit": None,
+            "sample": None,
+            "seed": None,
         }
 
     def test_model_entries_have_fields(self, fake_model_catalog):
@@ -1958,6 +2656,8 @@ class TestModels:
             "vision": None,
             "sort": "service",
             "limit": None,
+            "sample": None,
+            "seed": None,
         }
         assert out["data"]["models"] == [
             {
@@ -2223,7 +2923,12 @@ class TestModels:
 # ---------------------------------------------------------------------------
 
 class TestSearch:
-    def test_search_lists_shared_objects(self, monkeypatch):
+    @pytest.mark.parametrize("search_args", [
+        ["search", "--query", "economic policy"],
+        ["objects", "search", "economic policy"],
+        ["objects", "search", "economic", "policy"],
+    ])
+    def test_search_lists_shared_objects(self, monkeypatch, search_args):
         import edsl.coop
 
         class FakeSearchResult(list):
@@ -2238,7 +2943,7 @@ class TestSearch:
                     "page": 2,
                     "page_size": 5,
                     "community": True,
-                    "search_query": "economics",
+                    "search_query": "economic policy",
                     "object_type": "survey",
                     "visibility": "public",
                 }
@@ -2257,9 +2962,7 @@ class TestSearch:
         result = CliRunner().invoke(
             cli_module.app,
             [
-                "search",
-                "--query",
-                "economics",
+                *search_args,
                 "--type",
                 "survey",
                 "--visibility",
@@ -2282,7 +2985,7 @@ class TestSearch:
         assert out["data"]["current_page"] == 2
         assert out["data"]["total_pages"] == 4
         assert out["data"]["total_count"] == 19
-        assert out["data"]["query"] == "economics"
+        assert out["data"]["query"] == "economic policy"
         assert out["data"]["type"] == "survey"
         assert out["data"]["visibility"] == "public"
         assert out["data"]["community"] is True
@@ -2295,6 +2998,51 @@ class TestSearch:
                 "visibility": "public",
             }
         ]
+
+    @pytest.mark.parametrize("exc_name", ["ConnectionError", "Timeout"])
+    def test_search_network_failure(self, monkeypatch, exc_name):
+        import edsl.coop
+        import requests
+
+        class OfflineCoop:
+            def list(self, **kwargs):
+                raise getattr(requests.exceptions, exc_name)("unreachable")
+
+        monkeypatch.setattr(edsl.coop, "Coop", OfflineCoop)
+        result = CliRunner().invoke(cli_module.app, ["objects", "search", "survey", "--community"])
+        assert result.exit_code == 6
+        payload = json.loads(result.output)
+        assert payload["error"]["code"] == "SEARCH_ERROR"
+        assert "network access" in payload["error"]["suggestion"]
+
+    def test_rejects_duplicate_query(self):
+        result = CliRunner().invoke(cli_module.app, ["objects", "search", "a", "-q", "b"])
+        assert result.exit_code == 2
+        assert json.loads(result.output)["error"]["code"] == "USAGE_ERROR"
+
+    @pytest.mark.parametrize(("args", "kwargs", "expect_hint"), [
+        ([], {}, True),
+        (["--visibility", "public"], {"visibility": "public"}, True),
+        (["--community"], {"community": True}, False),
+        (["--page", "2"], {"page": 2}, False),
+        (["--visibility", "private"], {"visibility": "private"}, False),
+    ])
+    def test_empty_search_scope_hint(self, monkeypatch, args, kwargs, expect_hint):
+        import edsl.coop
+
+        expected = {"community": False, "page": 1, "page_size": 10, **kwargs}
+
+        class FakeCoop:
+            def list(self, **params):
+                assert params == expected
+                return []
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        result = CliRunner().invoke(cli_module.app, ["search", *args])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.output)
+        assert payload["data"]["objects"] == []
+        assert any("--community" in hint for hint in payload["warnings"]) == expect_hint
 
 
 # ---------------------------------------------------------------------------
@@ -2365,6 +3113,139 @@ class TestAuthBalance:
         assert out["error"]["code"] == "AUTH_REQUIRED"
 
 
+class TestBalanceAlert:
+    ALERT = {
+        "enabled": True,
+        "threshold_usd": 10.0,
+        "threshold_credits": 1000.0,
+        "credits_per_usd": 100.0,
+    }
+
+    def _fake_coop(self, monkeypatch, calls):
+        import edsl.coop
+
+        alert = self.ALERT
+
+        class FakeCoop:
+            def __init__(self, api_key=None):
+                assert api_key == "ep_test_key"
+
+            def get_balance(self):
+                calls.append(("get_balance",))
+                return {"credits": 99}
+
+            def get_low_balance_alert(self):
+                calls.append(("get",))
+                return alert
+
+            def update_low_balance_alert(self, enabled=None, threshold_usd=None):
+                calls.append(("update", enabled, threshold_usd))
+                return {**alert, "enabled": enabled, "threshold_usd": threshold_usd}
+
+        monkeypatch.setenv("EXPECTED_PARROT_API_KEY", "ep_test_key")
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+
+    def test_without_options_shows_the_setting(self, monkeypatch):
+        calls = []
+        self._fake_coop(monkeypatch, calls)
+
+        result = CliRunner().invoke(cli_module.app, ["balance", "alert"])
+
+        assert result.exit_code == 0, result.output
+        out = json.loads(result.output)
+        assert out["status"] == "ok"
+        assert out["data"] == self.ALERT
+        # The balance group doesn't also print the balance.
+        assert calls == [("get",)]
+
+    def test_options_update_the_setting(self, monkeypatch):
+        calls = []
+        self._fake_coop(monkeypatch, calls)
+
+        result = CliRunner().invoke(
+            cli_module.app, ["balance", "alert", "--off", "--threshold", "25.5"]
+        )
+
+        assert result.exit_code == 0, result.output
+        out = json.loads(result.output)
+        assert out["data"]["enabled"] is False
+        assert out["data"]["threshold_usd"] == 25.5
+        assert calls == [("update", False, 25.5)]
+
+    def test_threshold_alone_leaves_enabled_unset(self, monkeypatch):
+        calls = []
+        self._fake_coop(monkeypatch, calls)
+
+        result = CliRunner().invoke(
+            cli_module.app, ["balance", "alert", "--threshold", "25"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert calls == [("update", None, 25.0)]
+
+    def test_server_error_is_reported(self, monkeypatch):
+        import edsl.coop
+
+        class FailingCoop:
+            def __init__(self, api_key=None):
+                pass
+
+            def update_low_balance_alert(self, enabled=None, threshold_usd=None):
+                raise RuntimeError("Input should be greater than or equal to 1")
+
+        monkeypatch.setenv("EXPECTED_PARROT_API_KEY", "ep_test_key")
+        monkeypatch.setattr(edsl.coop, "Coop", FailingCoop)
+
+        result = CliRunner().invoke(
+            cli_module.app, ["balance", "alert", "--threshold", "0.5"]
+        )
+
+        assert result.exit_code == cli_module.EXIT_REMOTE
+        out = json.loads(result.output)
+        assert out["error"]["code"] == "BALANCE_ALERT_ERROR"
+
+    def test_requires_api_key(self, monkeypatch):
+        monkeypatch.delenv("EXPECTED_PARROT_API_KEY", raising=False)
+
+        result = CliRunner().invoke(cli_module.app, ["balance", "alert"])
+
+        assert result.exit_code == cli_module.EXIT_AUTH
+        out = json.loads(result.output)
+        assert out["error"]["code"] == "AUTH_REQUIRED"
+
+
+def test_edit_pushes_local_content_without_prompting(tmp_path, monkeypatch):
+    from edsl import Survey
+    from edsl.cli_commands import edit
+    from edsl.coop import Coop
+    from requests import Response
+
+    path = tmp_path / "local.ep"
+    survey = Survey.example()
+    survey.git.save(path, sync_coop=False)
+    load = edit.load_git_object
+    def load_local(path, *, sync_coop):
+        assert sync_coop is False
+        return load(path, sync_coop=sync_coop)
+
+    def push(accessor, **kwargs):
+        print("Server diagnostic")
+        response = Response()
+        response.status_code = 401
+        response.headers["X-EDSL-Version"] = "999.0.0"
+        response._content = b'{"detail":"The API key you provided is invalid"}'
+        Coop()._resolve_server_response(response)
+
+    monkeypatch.setattr(edit, "load_git_object", load_local)
+    monkeypatch.setattr(type(survey.git), "coop_push", push)
+    monkeypatch.setattr("builtins.input", lambda: pytest.fail("Unexpected update prompt"))
+    monkeypatch.setattr(Coop, "_poll_for_api_key", lambda *args: pytest.fail("Unexpected browser login"))
+    response = CliRunner().invoke(cli_module.app, ["edit", str(path), "--no-browser"])
+    assert response.exit_code == 6, response.output
+    assert "API key" in json.loads(response.stdout)["error"]["message"]
+    assert "Server diagnostic" in response.stderr
+
+
 class TestCredits:
     def test_credits_returns_url_without_browser(self):
         result = CliRunner().invoke(cli_module.app, ["credits", "--no-browser"])
@@ -2401,6 +3282,21 @@ class TestCredits:
 # ---------------------------------------------------------------------------
 
 class TestRemoteObjectCommands:
+    def test_metadata_for_unpublished_package_suggests_local_inspection(self, tmp_path):
+        import shlex
+        from edsl import Survey
+
+        path = tmp_path / "survey draft.ep"
+        Survey.example().git.save(path, sync_coop=False)
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, ["metadata", str(path)])
+        assert result.exit_code == cli_module.EXIT_VALIDATION
+        failure = json.loads(result.output)["error"]
+        assert failure["code"] == "NO_COOP_INFO"
+        command = shlex.split(failure["suggestion"].removeprefix("Inspect the local package with ").removesuffix("."))
+        assert command == ["ep", "inspect", "--", str(path)]
+        assert runner.invoke(cli_module.app, command[1:]).exit_code == 0
+
     def test_profile_returns_expected_parrot_profile(self, monkeypatch):
         import edsl.coop
 
@@ -2575,18 +3471,47 @@ class TestJobsCli:
 
         assert result.exit_code == 0, result.output
         out = json.loads(result.output)
-        assert out["data"]["commands"] == [
-            "build",
-            "list",
-            "status",
-            "wait",
-            "results",
-            "errors",
-            "manifest",
-            "page",
-            "cancel",
-            "cost",
-        ]
+        commands = out["data"]["commands"]
+        assert commands == sorted(cli_module.jobs.commands)
+        assert {"build", "status", "variants", "compare-assignments"}.issubset(commands)
+
+    def test_jobs_set_treatment_assignment_and_clear(self, tmp_path):
+        from edsl import Agent, Jobs, Model, QuestionFreeText, Scenario, ScenarioList, Survey
+
+        job_path = tmp_path / "jobs.ep"
+        Jobs(
+            survey=Survey([QuestionFreeText(question_name="q", question_text="{{ condition }}")]),
+            agents=[Agent(traits={"respondent_id": "r1"})],
+            scenarios=ScenarioList(
+                [Scenario({"condition": "control"}), Scenario({"condition": "treatment"})]
+            ),
+            models=[Model("test", canned_response="ok")],
+        ).git.save(job_path)
+        policy = {
+            "version": 1,
+            "conditions": {"control": 0, "treatment": 1},
+            "schedule": {"agent:r1": "control"},
+            "unit": "agent",
+            "unit_id_field": "respondent_id",
+        }
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            ["jobs", "set-treatment-assignment", str(job_path), "--policy", json.dumps(policy)],
+        )
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["treatment_assignment"]["unit"] == "agent"
+        assert json.loads(result.output)["data"]["saved"]["format"] == "ep"
+
+        result = CliRunner().invoke(cli_module.app, ["validate", "--file", str(job_path)])
+        assert result.exit_code == 0, result.output
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            ["jobs", "set-treatment-assignment", str(job_path), "--clear"],
+        )
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["treatment_assignment"] is None
 
     def test_jobs_list(self, monkeypatch):
         import edsl.coop
@@ -2675,6 +3600,42 @@ class TestJobsCli:
         out = json.loads(result.output)
         assert out["data"]["status"] == "completed"
 
+    def test_status_from_results_uuid_returns_job_recovery_commands(self, monkeypatch):
+        from edsl.coop import Coop
+
+        def lookup(self, job_uuid, results_uuid, include_json_string):
+            assert job_uuid is None and results_uuid == "results-uuid"
+            return {"status": "partial_failed", "job_uuid": "original-job", "results_uuid": results_uuid}
+
+        monkeypatch.setattr(Coop, "new_remote_inference_get", lookup)
+        result = CliRunner().invoke(cli_module.app, ["jobs", "status", "--results", "results-uuid"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["commands"] == {
+            "errors": "ep jobs errors original-job --output error.md",
+            "results": "ep jobs results original-job --output partial-results.ep",
+        }
+
+    @pytest.mark.parametrize("prefix", ["", "https://example.com/content/"])
+    def test_inspect_remote_results_exposes_job_lookup(self, tmp_path, monkeypatch, prefix):
+        import edsl.cli_commands.inspect as inspect_command
+        from edsl.results import Results
+
+        identifier = "feac9f17-7b35-4e00-9e6b-69e0859d2499"
+        obj = Results.example()
+        monkeypatch.setattr(inspect_command, "load_any_object", lambda *args, **kwargs: obj)
+        runner = CliRunner()
+        outcome = runner.invoke(cli_module.app, ["inspect", prefix + identifier])
+        assert outcome.exit_code == 0, outcome.output
+        info = json.loads(outcome.output)["data"]
+        assert info["commands"]["job_status"] == f"ep jobs status --results {identifier}"
+
+        local = tmp_path / identifier
+        local.touch()
+        for target in (str(local), "https://example.com/content/team/" + identifier, "-"):
+            outcome = runner.invoke(cli_module.app, ["inspect", target])
+            assert outcome.exit_code == 0, outcome.output
+            assert "job_status" not in json.loads(outcome.output)["data"].get("commands", {})
+
     def test_jobs_cancel_requires_confirmation(self):
         result = CliRunner().invoke(cli_module.app, ["jobs", "cancel", "job-uuid"])
 
@@ -2738,6 +3699,61 @@ class TestJobsCli:
         assert out["data"]["saved"]["format"] == "ep"
         assert output_path.exists()
 
+    @pytest.mark.parametrize("partial_status", ["partial_failed", "partially_failed"])
+    def test_wait_then_recover_partial_results(self, tmp_path, monkeypatch, partial_status):
+        import shlex
+        from edsl.results import Results
+        import edsl.coop
+
+        class FakeCoop:
+            def new_remote_inference_get(self, job_uuid):
+                assert job_uuid == "job-uuid"
+                return {"status": partial_status, "results_uuid": "partial-uuid"}
+
+            def pull(self, identifier, expected_object_type):
+                assert (identifier, expected_object_type) == ("partial-uuid", "results")
+                return Results.example()
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        path = tmp_path / "available rows.ep"
+        runner = CliRunner()
+        wait = runner.invoke(cli_module.app, ["jobs", "wait", "job-uuid", "-o", str(path)])
+        assert wait.exit_code == 0, wait.output
+        receipt = json.loads(wait.output)["data"]
+        assert receipt["completed"] is False
+        assert receipt["results_uuid"] == "partial-uuid"
+        assert not path.exists()
+        command = shlex.split(receipt["commands"]["results"])
+        assert command[0] == "ep"
+        recovered = runner.invoke(cli_module.app, command[1:])
+        assert recovered.exit_code == 0, recovered.output
+        out = json.loads(recovered.output)
+        assert out["data"]["status"] == partial_status
+        assert out["data"]["saved"]["path"] == str(path)
+        assert path.exists()
+        assert out["data"]["commands"]["errors"] == receipt["commands"]["errors"]
+        assert any(isinstance(w, dict) and w.get("code") == "REMOTE_PARTIAL_RESULTS" for w in out["warnings"])
+
+    def test_wait_for_failed_job_without_results(self, monkeypatch):
+        import edsl.coop
+
+        class FakeCoop:
+            def new_remote_inference_get(self, job_uuid):
+                return {"status": "failed", "results_uuid": None}
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        result = CliRunner().invoke(cli_module.app, ["jobs", "wait", "job-uuid"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["commands"] == {
+            "errors": "ep jobs errors job-uuid --output error.md"
+        }
+
+        missing = CliRunner().invoke(cli_module.app, ["jobs", "results", "job-uuid"])
+        assert missing.exit_code == cli_module.EXIT_NOT_FOUND
+        failure = json.loads(missing.output)["error"]
+        assert "failed" in failure["message"]
+        assert "ep jobs errors job-uuid" in failure["suggestion"]
+
     def test_jobs_results_fetches_and_saves_results(self, tmp_path, monkeypatch):
         from edsl.results import Results
         import edsl.coop
@@ -2772,6 +3788,20 @@ class TestJobsCli:
         assert out["data"]["status"] == "completed"
         assert out["data"]["saved"]["format"] == "ep"
         assert output_path.exists()
+
+    def test_direct_results_offer_status_lookup_without_fetching_it(self, monkeypatch):
+        from edsl.coop import Coop
+        from edsl.results import Results
+
+        monkeypatch.setattr(Coop, "pull", lambda self, identifier, expected_object_type: Results.example())
+
+        def unexpected_status(self, **kwargs):
+            pytest.fail("Direct object downloads do not require access to the job")
+
+        monkeypatch.setattr(Coop, "new_remote_inference_get", unexpected_status)
+        result = CliRunner().invoke(cli_module.app, ["jobs", "results", "--results", "results-uuid"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["commands"] == {"status": "ep jobs status --results results-uuid"}
 
     def test_jobs_results_requires_available_results_uuid(self, monkeypatch):
         import edsl.coop
@@ -2877,6 +3907,7 @@ class TestJobsCli:
 
         assert result.exit_code == 0, result.output
         assert json.loads(result.output)["data"]["saved_to"] == str(output_path)
+        assert json.loads(result.output)["data"]["commands"] == {"markdown": "ep jobs errors job-uuid"}
         assert json.loads(output_path.read_text(encoding="utf-8")) == envelope
 
     def test_jobs_errors_rejects_unknown_format(self, monkeypatch):
@@ -3046,20 +4077,28 @@ class TestHumanizeCli:
             "list",
             "create",
             "status",
+            "pause",
+            "resume",
             "responses",
             "qr",
             "preview",
+            "check-contacts",
             "respondents",
             "links",
             "events",
+            "interactions",
+            "assistant",
+            "background",
             "schedules",
             "deliveries",
             "callbacks",
             "agent-list",
+            "persona-list",
             "agent-access",
             "schema",
             "css",
             "custom-js-access",
+            "email-access",
             "assets",
             "prolific",
         ]
@@ -3358,6 +4397,123 @@ class TestHumanizeCli:
         out = json.loads(result.output)
         assert out["data"]["valid"] is True
 
+    def test_schema_validate_interview_context_and_languages(self, tmp_path):
+        from edsl import QuestionFreeText, QuestionInterview, Survey
+
+        survey = Survey([
+            QuestionFreeText(question_name="rating", question_text="Rating?"),
+            QuestionFreeText(question_name="other", question_text="Any other comments about {{ rating.answer }}?"),
+            QuestionInterview(question_name="followup", question_text="Your experience",
+                              interview_guide="{% if rating.answer == 'low' %}What went wrong?{% else %}Why {{ rating.answer }}?{% endif %}"),
+        ])
+        survey.add_targeted_memory("followup", "other")
+        survey.add_targeted_memory("followup", "rating")
+        path, schema = tmp_path / "study.ep", tmp_path / "web.json"
+        survey.git.save(path, sync_coop=False)
+        run_cli("humanize", "schema", "create", "--survey", str(path), "--output", str(schema),
+                "--interview-mode", "followup=both", "--text-language", "followup=spanish",
+                "--voice-language", "followup=french")
+        check = ["humanize", "schema", "validate", "--survey", str(path), "--schema", str(schema)]
+        report = run_cli(*check, "--answers", '{"rating":"low","other":"private detail"}')["data"]
+        assert report["rendered_question_texts"]["other"] == "Any other comments about low?"
+        diagnostic = run_cli(*check)["warnings"]
+        assert len(diagnostic) == 1 and diagnostic[0]["code"] == "INTERVIEW_MEMORY_NOT_PIPED"
+        assert diagnostic[0]["prior_questions"] == ["other"]
+        assert "{{ other.answer }}" in diagnostic[0]["message"]
+        info = report["interviews"]["followup"]
+        assert info["prior_question_references"] == ["rating"]
+        assert info["unreferenced_sample_answers"] == ["other"]
+        assert info["rendered_interview_guide"] == "What went wrong?"
+        assert info["languages"] == {"text": "spanish", "voice": "french"}
+        assert info["missing_sample_answers"] == []
+        assert "private detail" not in json.dumps(info)
+        assert run_cli(*check, "--answers", "{}")["data"]["interviews"]["followup"]["missing_sample_answers"] == ["rating"]
+        assert run_cli(*check, "--answers", '{"typo":3}', expect_exit=5)["error"]["code"] == "VALIDATION_ERROR"
+        rejected = run_cli("humanize", "schema", "create", "--survey", str(path), "--interview-mode", "other=both", expect_exit=5)
+        assert "'free_text'" in rejected["error"]["message"]
+        assert "--replace" in rejected["error"]["suggestion"]
+        assert "--question-type interview" in rejected["error"]["suggestion"]
+
+    @pytest.mark.parametrize("presentation", ["group", "question"])
+    def test_humanize_validate_describes_visible_pages_and_permissions(self, tmp_path, presentation):
+        from edsl import Survey, QuestionFreeText
+        from edsl.instructions import Instruction
+        from edsl.questions import QuestionCompute
+
+        survey = Survey([
+            QuestionFreeText(question_name="frequency", question_text="How often?"),
+            QuestionCompute(question_name="internal", question_text="{{ 1 + 1 }}"),
+            Instruction(name="fare_intro", text="Think about your last trip."),
+            QuestionFreeText(question_name="fare", question_text="How much?"),
+            QuestionFreeText(question_name="payment", question_text="How did you pay?"),
+        ])
+        survey.add_question_group("fare", "payment", "trip")
+        survey.add_question_group("internal", "internal", "automatic")
+        survey.add_question_group("frequency", "frequency", "first")
+        survey_path = tmp_path / "survey.json"
+        survey_path.write_text(json.dumps(survey.to_dict()))
+        schema_path = tmp_path / "schema.json"
+        schema_path.write_text(json.dumps({"survey": {
+            "presentation": presentation,
+            "assistant": {
+                "enabled": True, "presentation": {"type": "sidebar"},
+                "can_fill_answers": False,
+                "question_overrides": {"payment": {"chat": False}},
+            },
+        }}))
+        result = CliRunner().invoke(cli_module.app, [
+            "humanize", "schema", "validate", "--survey", str(survey_path), "--schema", str(schema_path),
+        ])
+        assert result.exit_code == 0, result.output
+        layout = json.loads(result.output)["data"]["layout"]
+        assert layout["presentation"] == presentation
+        if presentation == "group":
+            expected = [("first", ["frequency"], []), ("trip", ["fare", "payment"], ["fare_intro"])]
+        else:
+            expected = [(None, ["frequency"], []), (None, [], ["fare_intro"]),
+                        (None, ["fare"], []), (None, ["payment"], [])]
+        assert layout["page_count"] == len(expected)
+        assert [(p["group"], p["question_names"], p["instruction_names"]) for p in layout["pages"]] == expected
+        assistant = layout["assistant"].copy()
+        assert "pages[].assistant" in assistant.pop("question_override_scope")
+        assert assistant == {
+            "enabled": True, "role": "express_intent", "presentation": "sidebar", "can_fill_answers": False,
+            "question_overrides": {"payment": {"chat": False, "context": True, "fillable": True}},
+        }
+
+    def test_humanize_assert_expected_pages(self, tmp_path):
+        from edsl import Survey
+        from edsl.instructions import Instruction
+        from edsl.questions import QuestionFreeText
+
+        survey = Survey([Instruction(name="intro", text="Welcome"),
+                         QuestionFreeText(question_name="flavor", question_text="Favorite flavor?")])
+        instrument = tmp_path / "survey.json"
+        schema = tmp_path / "web.json"
+        instrument.write_text(json.dumps(survey.to_dict()))
+        schema.write_text("{}")
+        args = ["humanize", "schema", "validate", "--survey", str(instrument), "--schema", str(schema)]
+        runner = CliRunner()
+        for flags in (["--expect-page-count", "2"], ["--expect-page", "", "--expect-page", "flavor"]):
+            result = runner.invoke(cli_module.app, args + flags)
+            assert result.exit_code == 0, result.output
+            assert json.loads(result.output)["data"]["valid"]
+        for flags, expected_code in (
+            (["--expect-page-count", "3"], 5),
+            (["--expect-page", "flavor", "--expect-page", ""], 5),
+            (["--expect-page", "", "--expect-page", "flavor", "--expect-page", "extra"], 5),
+            (["--expect-page", "a,,b"], 2),
+            (["--expect-page-count", "2", "--expect-page", "flavor"], 2),
+        ):
+            result = runner.invoke(cli_module.app, args + flags)
+            assert result.exit_code == expected_code, result.output
+            failure = json.loads(result.output)["error"]
+            if expected_code == 5:
+                assert failure["details"][0]["actual_pages"] == [[], ["flavor"]]
+        result = runner.invoke(cli_module.app, args + ["--expect-page", "", "--expect-page", "wrong"])
+        detail = json.loads(result.output)["error"]["details"][0]
+        assert (detail["page"], detail["actual_questions"], detail["expected_questions"]) == (2, ["flavor"], ["wrong"])
+
     def test_humanize_schema_create_from_direct_controls(self, tmp_path):
         from edsl.questions import (
             QuestionFreeText,
@@ -3411,6 +4567,9 @@ class TestHumanizeCli:
                 "rating=Good",
                 "--custom-css",
                 str(css_path),
+                "--back-button",
+                "--no-back-past",
+                "rating",
                 "--output",
                 str(schema_path),
             ],
@@ -3433,7 +4592,38 @@ class TestHumanizeCli:
             "step": 1.0,
         }
         assert schema["survey"]["custom_css"] == ".edsl-root { color: red; }"
+        assert schema["survey"]["navigation"]["back_button"] is True
+        assert schema["questions"]["rating"]["navigation"]["allow_back_past"] is False
         assert json.loads(schema_path.read_text(encoding="utf-8")) == schema
+
+    def test_humanize_schema_create_revises_local_base(self, tmp_path):
+        survey = self._logo_survey_path(tmp_path)
+        base = tmp_path / "current.json.gz"
+        dest = tmp_path / "revised.json.gz"
+        settings = {"survey": {"login_required": True, "navigation": None},
+                    "questions": {"feedback": {"optional": True, "navigation": None}}}
+        with gzip.open(base, "wt", encoding="utf-8") as stream:
+            json.dump(settings, stream)
+        before = base.read_bytes()
+        args = ["humanize", "schema", "create", "--survey", str(survey), "--base-schema", str(base)]
+        runner = CliRunner()
+        preview = runner.invoke(cli_module.app, args)
+        assert preview.exit_code == 0, preview.output
+        assert json.loads(preview.output)["data"]["schema"] == settings
+        revised = runner.invoke(cli_module.app, [*args, "--back-button", "--no-back-past", "feedback", "-o", str(dest)])
+        assert revised.exit_code == 0, revised.output
+        with gzip.open(dest, "rt", encoding="utf-8") as stream:
+            assert json.load(stream) == {
+                "survey": {"login_required": True, "navigation": {"back_button": True}},
+                "questions": {"feedback": {"optional": True, "navigation": {"allow_back_past": False}}},
+            }
+        assert base.read_bytes() == before
+        invalid = runner.invoke(cli_module.app, [*args, "--no-back-past", "absent", "-o", str(base)])
+        assert invalid.exit_code == 5
+        problem = json.loads(invalid.output)["error"]
+        assert "Available question names: feedback" in problem["message"]
+        assert "ep surveys questions" in problem["suggestion"]
+        assert base.read_bytes() == before
 
     def _logo_survey_path(self, tmp_path):
         from edsl.questions import QuestionFreeText
@@ -3526,6 +4716,37 @@ class TestHumanizeCli:
         out = json.loads(result.output)
         assert out["error"]["code"] == "USAGE_ERROR"
         assert "assets upload" in out["error"]["suggestion"]
+
+    def test_humanize_slider_warnings_use_selectable_values_and_enforced_bounds(self, tmp_path):
+        from edsl import QuestionNumerical, Survey
+
+        survey = Survey([
+            QuestionNumerical(question_name="meal", question_text="Meal?", min_value=5, max_value=45),
+            QuestionNumerical(question_name="fare", question_text="Fare?", min_value=0, max_value=0.3),
+            QuestionNumerical(question_name="notes", question_text="Estimate?", max_value=5, permissive=True),
+            QuestionNumerical(question_name="distance", question_text="Distance?"),
+        ])
+        source = tmp_path / "claims.ep"
+        schema = tmp_path / "settings.json"
+        survey.git.save(source, sync_coop=False)
+        runner = CliRunner()
+        args = ["humanize", "schema", "create", "--survey", str(source), "--output", str(schema)]
+        created = runner.invoke(cli_module.app, [
+            *args, "--slider", "meal:0:52:5", "--slider", "fare:0:0.39:0.1",
+            "--slider", "notes:0:10:1", "--slider", "distance:0:100:10",
+        ])
+        assert created.exit_code == 0, created.output
+        receipt = json.loads(created.output)
+        assert receipt["data"]["valid"] is True
+        low, high = receipt["warnings"]
+        assert "meal" in low and "offers 0" in low and "minimum of 5" in low
+        assert "meal" in high and "offers 50" in high and "maximum of 45" in high
+        checked = runner.invoke(cli_module.app, ["humanize", "schema", "validate", "--survey", str(source), "--schema", str(schema)])
+        assert checked.exit_code == 0, checked.output
+        assert json.loads(checked.output)["warnings"] == [low, high]
+        corrected = runner.invoke(cli_module.app, [*args, "--slider", "meal:10:40:5"])
+        assert corrected.exit_code == 0, corrected.output
+        assert json.loads(corrected.output)["warnings"] == []
 
     def test_humanize_schema_create_logo_requires_alt(self, tmp_path):
         survey_path = self._logo_survey_path(tmp_path)
@@ -4474,8 +5695,9 @@ class TestHumanizeCli:
         output_path = tmp_path / "responses.ep"
 
         class FakeCoop:
-            def get_human_survey_responses(self, human_survey_uuid):
+            def get_human_survey_responses(self, human_survey_uuid, include_partial=False):
                 assert human_survey_uuid == "human-survey-uuid"
+                assert include_partial is False
                 return Results.example()
 
         monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
@@ -4503,8 +5725,9 @@ class TestHumanizeCli:
         import edsl.coop
 
         class FakeCoop:
-            def get_human_survey_responses(self, human_survey_uuid):
+            def get_human_survey_responses(self, human_survey_uuid, include_partial=False):
                 assert human_survey_uuid == "human-survey-uuid"
+                assert include_partial is False
                 return Results.example()
 
         monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
@@ -4517,6 +5740,34 @@ class TestHumanizeCli:
         assert result.exit_code == 0, result.output
         out = json.loads(result.output)
         assert "--output responses.ep" in out["data"]["next_step"]
+
+    def test_humanize_responses_include_partial(self, monkeypatch):
+        from edsl.results import Results
+        import edsl.coop
+
+        calls = []
+
+        class FakeCoop:
+            def get_human_survey_responses(self, human_survey_uuid, include_partial=False):
+                calls.append(include_partial)
+                return Results.example()
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            ["humanize", "responses", "human-survey-uuid", "--include-partial"],
+        )
+
+        assert result.exit_code == 0, result.output
+        out = json.loads(result.output)
+        assert calls == [True]
+        assert out["data"]["include_partial"] is True
+        # The save hint asks for the same responses.
+        assert (
+            "ep humanize responses human-survey-uuid --include-partial --output responses.ep"
+            in out["data"]["next_step"]
+        )
 
     def test_humanize_qr_saves_file(self, tmp_path, monkeypatch):
         import edsl.coop
@@ -4623,6 +5874,44 @@ class TestHumanizeCli:
         assert schema["questions"]["feedback"]["javascript"] == {
             "hooks": {"question.ready": "ep.log('shown');\n"}
         }
+
+    def test_humanize_schema_create_clears_only_selected_scripts(self, tmp_path):
+        from edsl import QuestionFreeText, Survey
+
+        names = ["crossing", "reason", "board"]
+        survey = Survey([QuestionFreeText(question_name=name, question_text=name) for name in names])
+        survey_path = tmp_path / "survey.json"
+        survey_path.write_text(json.dumps(survey.to_dict()))
+        pilot = {
+            "survey": {"custom_css": ".edsl-question-text { color: navy; }"},
+            "questions": {
+                name: {"optional": True, "javascript": {"hooks": {"question.ready": f"ep.log('{name}');"}}}
+                for name in names
+            },
+        }
+        source = tmp_path / "pilot.json.gz"
+        original = gzip.compress(json.dumps(pilot).encode())
+        source.write_bytes(original)
+        output = tmp_path / "public.json"
+        args = [
+            "humanize", "schema", "create", "--survey", str(survey_path),
+            "--base-schema", str(source), "--output", str(output),
+            "--clear-javascript", "crossing", "--clear-javascript", "reason",
+        ]
+        result = CliRunner().invoke(cli_module.app, args)
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["status"] == "ok"
+        assert source.read_bytes() == original
+        for name in ("crossing", "reason"):
+            pilot["questions"][name]["javascript"] = None
+        assert json.loads(output.read_text()) == pilot
+
+        saved = output.read_bytes()
+        result = CliRunner().invoke(cli_module.app, args + ["--clear-javascript", "misspelled"])
+        assert result.exit_code == cli_module.EXIT_VALIDATION, result.output
+        assert "misspelled" in json.loads(result.output)["error"]["message"]
+        assert output.read_bytes() == saved
 
     def test_humanize_schema_create_javascript_on_compute_fails_validation(self, tmp_path):
         script_path = tmp_path / "total.js"
@@ -4759,6 +6048,57 @@ class TestHumanizeCli:
         assert data["custom_js_allowed"] is allowed
         assert ("next_step" in data) is not allowed
 
+    @pytest.mark.parametrize("allowed", [True, False])
+    def test_humanize_email_access(self, monkeypatch, allowed):
+        import edsl.coop
+
+        class FakeCoop:
+            def get_humanize_email_access(self):
+                return allowed
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+
+        result = CliRunner().invoke(cli_module.app, ["humanize", "email-access"])
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["email_allowed"] is allowed
+        assert ("next_step" in data) is not allowed
+
+    @pytest.mark.parametrize("command", ["custom-js-access", "email-access"])
+    @pytest.mark.parametrize(
+        "detail",
+        [
+            "The API key you provided is invalid.",
+            "`Authorization` header is missing.",
+        ],
+    )
+    def test_humanize_access_checks_fail_on_a_bad_key(
+        self, monkeypatch, command, detail
+    ):
+        from requests import Response
+
+        from edsl.coop.coop import Coop
+
+        def unexpected_prompt(*args, **kwargs):
+            pytest.fail("Access check waited for user input")
+
+        response = Response()
+        response.status_code = 401
+        response.headers["X-EDSL-Version"] = "999.0.0"  # would offer an upgrade
+        response._content = json.dumps({"detail": detail}).encode()
+        monkeypatch.setattr(Coop, "_send_server_request", lambda self, **kw: response)
+        monkeypatch.setattr(Coop, "_display_login_url", unexpected_prompt)
+        monkeypatch.setattr(Coop, "_poll_for_api_key", unexpected_prompt)
+        monkeypatch.setattr("builtins.input", unexpected_prompt)
+
+        result = CliRunner().invoke(cli_module.app, ["humanize", command])
+
+        assert result.exit_code == cli_module.EXIT_REMOTE, result.output
+        out = json.loads(result.stdout)
+        assert out["status"] == "error"
+        assert out["error"]["code"] == "HUMANIZE_ERROR"
+
     def _events_coop(self, monkeypatch, fail_after_batches=None):
         """A Coop serving five events by cursor. It inherits the real cursor-following
         loop, so --all is exercised against actual batches."""
@@ -4769,12 +6109,18 @@ class TestHumanizeCli:
         calls = []
 
         class FakeCoop(RealCoop):
+            # include_previews from every request, batch and count alike.
+            previews_asked = []
+
             def __init__(self):
                 pass
 
-            def get_human_survey_events(self, human_survey_uuid, *, after=None, limit=200):
+            def get_human_survey_events(
+                self, human_survey_uuid, *, after=None, limit=200, include_previews=False
+            ):
                 assert human_survey_uuid == "human-survey-uuid"
                 calls.append((after, limit))
+                FakeCoop.previews_asked.append(include_previews)
                 if fail_after_batches is not None and len(calls) > fail_after_batches:
                     raise RuntimeError("connection lost")
                 ids = [event["id"] for event in events]
@@ -4786,8 +6132,9 @@ class TestHumanizeCli:
                     "has_more": start + limit < len(events),
                 }
 
-            def count_human_survey_events(self, human_survey_uuid):
+            def count_human_survey_events(self, human_survey_uuid, *, include_previews=False):
                 assert human_survey_uuid == "human-survey-uuid"
+                FakeCoop.previews_asked.append(include_previews)
                 return len(events)
 
         monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
@@ -4906,6 +6253,26 @@ class TestHumanizeCli:
         assert json.loads(result.output)["data"]["total"] == 5
         assert calls == []
 
+    @pytest.mark.parametrize(
+        "args",
+        [["--limit", "2"], ["--all", "--limit", "2", "--output", "events.jsonl"], ["--count"]],
+    )
+    def test_humanize_events_leaves_previews_out_unless_asked(
+        self, tmp_path, monkeypatch, args
+    ):
+        import edsl.coop
+
+        self._events_coop(monkeypatch)
+        monkeypatch.chdir(tmp_path)
+        base = ["humanize", "events", "human-survey-uuid", *args]
+
+        assert CliRunner().invoke(cli_module.app, base).exit_code == 0
+        assert set(edsl.coop.Coop.previews_asked) == {False}
+        edsl.coop.Coop.previews_asked.clear()
+        result = CliRunner().invoke(cli_module.app, [*base, "--include-previews"])
+        assert result.exit_code == 0, result.output
+        assert set(edsl.coop.Coop.previews_asked) == {True}
+
     def test_humanize_events_count_rejects_fetch_options(self, tmp_path, monkeypatch):
         self._events_coop(monkeypatch)
 
@@ -4915,6 +6282,635 @@ class TestHumanizeCli:
                 "humanize", "events", "human-survey-uuid",
                 "--count", "--all", "--output", str(tmp_path / "events.jsonl"),
             ],
+        )
+
+        assert result.exit_code == cli_module.EXIT_USAGE, result.output
+
+    def _interactions_coop(self, monkeypatch):
+        """A Coop serving five interaction rows by cursor, with the real
+        cursor-following loop. Records every request's filters."""
+        import edsl.coop
+        from edsl.coop.coop import Coop as RealCoop
+
+        rows = [{"id": f"i{n}", "type": "page.shown"} for n in range(1, 6)]
+        calls = []
+
+        class FakeCoop(RealCoop):
+            def __init__(self):
+                pass
+
+            def get_human_survey_interactions(
+                self, human_survey_uuid, *, after=None, limit=100,
+                response_uuid=None, include_previews=False,
+            ):
+                assert human_survey_uuid == "human-survey-uuid"
+                calls.append((after, limit, response_uuid, include_previews))
+                ids = [row["id"] for row in rows]
+                start = ids.index(after) + 1 if after else 0
+                batch = rows[start : start + limit]
+                return {
+                    "interactions": batch,
+                    "next_cursor": batch[-1]["id"] if batch else after,
+                    "has_more": start + limit < len(rows),
+                }
+
+            def count_human_survey_interactions(
+                self, human_survey_uuid, *, response_uuid=None, include_previews=False
+            ):
+                calls.append(("count", response_uuid, include_previews))
+                return len(rows)
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        return rows, calls
+
+    def test_humanize_interactions_prints_one_batch(self, monkeypatch):
+        rows, calls = self._interactions_coop(monkeypatch)
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            ["humanize", "interactions", "human-survey-uuid", "--limit", "2"],
+        )
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["interactions"] == rows[:2]
+        assert (data["next_cursor"], data["has_more"]) == ("i2", True)
+        assert calls == [(None, 2, None, False)]
+
+    @pytest.mark.parametrize("suffix", [".json", ".jsonl"])
+    def test_humanize_interactions_all_follows_the_cursor_with_its_filters(
+        self, tmp_path, monkeypatch, suffix
+    ):
+        rows, calls = self._interactions_coop(monkeypatch)
+        output_path = tmp_path / f"interactions{suffix}"
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            [
+                "humanize", "interactions", "human-survey-uuid",
+                "--all", "--limit", "2", "--output", str(output_path),
+                "--response", "response-uuid", "--include-previews",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["interaction_count"] == 5
+        assert (data["next_cursor"], data["has_more"]) == ("i5", False)
+        assert calls == [
+            (after, 2, "response-uuid", True) for after in (None, "i2", "i4")
+        ]
+        text = output_path.read_text(encoding="utf-8")
+        if suffix == ".jsonl":
+            assert [json.loads(line) for line in text.splitlines()] == rows
+        else:
+            assert json.loads(text) == rows
+
+    def test_humanize_interactions_count(self, monkeypatch):
+        _, calls = self._interactions_coop(monkeypatch)
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            ["humanize", "interactions", "human-survey-uuid", "--count", "--include-previews"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["total"] == 5
+        assert calls == [("count", None, True)]
+
+    @pytest.mark.parametrize(
+        "args", [["--all"], ["--count", "--after", "i1"]]
+    )
+    def test_humanize_interactions_usage_errors(self, monkeypatch, args):
+        self._interactions_coop(monkeypatch)
+
+        result = CliRunner().invoke(
+            cli_module.app, ["humanize", "interactions", "human-survey-uuid", *args]
+        )
+
+        assert result.exit_code == cli_module.EXIT_USAGE, result.output
+
+    def _assistant_coop(self, monkeypatch):
+        """A Coop serving five turns, five edits and three turns' messages by
+        cursor, with the real cursor-following loops. Records every request's
+        filters."""
+        import edsl.coop
+        from edsl.coop.coop import Coop as RealCoop
+
+        turns = [{"turn": f"t{n}"} for n in range(1, 6)]
+        edits = [{"edit": f"e{n}", "turn": f"t{n}"} for n in range(1, 6)]
+        messages = [
+            {"turn": f"t{n}", "seq": seq} for n in range(1, 4) for seq in range(2)
+        ]
+        calls = []
+
+        def serve(rows, key, id_key, after, limit):
+            ids = [row[id_key] for row in rows]
+            start = ids.index(after) + 1 if after else 0
+            batch = rows[start : start + limit]
+            return {
+                key: batch,
+                "next_cursor": batch[-1][id_key] if batch else after,
+                "has_more": start + limit < len(rows),
+            }
+
+        class FakeCoop(RealCoop):
+            def __init__(self):
+                pass
+
+            def get_human_survey_assistant_turns(
+                self, human_survey_uuid, *, after=None, limit=100,
+                response_uuid=None, include_previews=False,
+            ):
+                assert human_survey_uuid == "human-survey-uuid"
+                calls.append(("turns", after, limit, response_uuid, include_previews))
+                return serve(turns, "turns", "turn", after, limit)
+
+            def get_human_survey_assistant_edits(
+                self, human_survey_uuid, *, after=None, limit=100,
+                response_uuid=None, turn=None, include_previews=False,
+            ):
+                assert human_survey_uuid == "human-survey-uuid"
+                calls.append(("edits", after, limit, response_uuid, turn, include_previews))
+                rows = [row for row in edits if turn is None or row["turn"] == turn]
+                return serve(rows, "edits", "edit", after, limit)
+
+            def get_human_survey_assistant_messages(
+                self, human_survey_uuid, *, after=None, limit=100,
+                response_uuid=None, turn=None, include_previews=False,
+            ):
+                """Pages by whole turns, as the server does."""
+                calls.append(("messages", after, limit, response_uuid, turn, include_previews))
+                order = [f"t{n}" for n in range(1, 4) if turn in (None, f"t{n}")]
+                start = order.index(after) + 1 if after else 0
+                page = order[start : start + limit]
+                return {
+                    "messages": [row for row in messages if row["turn"] in page],
+                    "next_cursor": page[-1] if page else after,
+                    "has_more": start + limit < len(order),
+                }
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        return turns, edits, messages, calls
+
+    @staticmethod
+    def _trace(type, response, session, started, seq, **fields):
+        """An interaction row, with every field its type has."""
+        own = {
+            "page.shown": {"page_key": "p"},
+            "page.submitted": {"page_key": "p"},
+            "form.edited": {
+                "question": "q", "value": "v", "draft_type": "free_text",
+                "draft_version": 1, "closed_by": "blur", "change_count": 1,
+                "draft_write": "applied", "value_omitted": False, "chars": None,
+            },
+            "chat.message_sent": {"turn": None, "refused": None},
+            "chat.reply_ended": {"turn": None, "status": "complete", "error_kind": None},
+            "assistant.edit_applied": {
+                "edit": None, "question": "q", "value": "v", "draft_type": "free_text",
+                "draft_version": 1, "draft_write": "applied",
+            },
+            "assistant.edit_undone": {"edit": None, "question": "q", "value": "v"},
+        }[type]
+        return {
+            "type": type, "response_uuid": response, "is_preview": False,
+            "page_id": "p1", "session": session, "session_started_at": started,
+            "seq": seq, "at": f"2026-10-26T14:00:{seq:02d}Z", **own, **fields,
+        }
+
+    @staticmethod
+    def _message(turn, response, kind, turn_status="complete", **fields):
+        return {
+            "kind": kind, "turn": turn, "thread": f"th-{response}",
+            "turn_status": turn_status, "response_uuid": response,
+            "is_preview": False, "page_id": "p1",
+            "seq": 0, "at": "2026-10-26T14:01:00Z", **fields,
+        }
+
+    @staticmethod
+    def _edit(edit, turn, response, server_outcome, **fields):
+        return {
+            "edit": edit, "turn": turn, "response_uuid": response, "is_preview": False,
+            "page_id": "p1", "question": "q", "value": "v", "draft_type": "free_text",
+            "draft_version": 1, "server_outcome": server_outcome, "rejection": None,
+            "outcome": "applied" if server_outcome == "sent" else None, "reason": None,
+            "at": "2026-10-26T14:01:00Z", **fields,
+        }
+
+    def _conversation_coop(self, monkeypatch):
+        """A Coop holding two responses. The first was opened twice, its second
+        visit's rows received first; its one turn filled one answer and was refused
+        another. The second has no trace: its turn's message, an edit its browser
+        never reported, and its reply."""
+        import edsl.coop
+        from edsl.coop.coop import Coop as RealCoop
+
+        trace, msg, edit = self._trace, self._message, self._edit
+        first, second = "2026-10-26T14:00:00Z", "2026-10-26T14:05:00Z"
+        interactions = [
+            trace("page.shown", "r1", "s2", second, 0),
+            trace("page.submitted", "r1", "s2", second, 1),
+            trace("page.shown", "r1", "s1", first, 0),
+            trace("form.edited", "r1", "s1", first, 1, question="job", value="Mana",
+                  closed_by="interval"),
+            trace("chat.message_sent", "r1", "s1", first, 2, turn="t1"),
+            trace("assistant.edit_applied", "r1", "s1", first, 3, edit="e1",
+                  question="job", value="Manager"),
+            trace("chat.reply_ended", "r1", "s1", first, 4, turn="t1"),
+            trace("form.edited", "r1", "s1", first, 5, question="job", value="Lead"),
+        ]
+        messages = [
+            msg("t2", "r2", "respondent_message", text="hi"),
+            msg("t2", "r2", "assistant_text", text="Hello.", status="complete"),
+            msg("t1", "r1", "respondent_message", text="I'm a manager"),
+            msg("t1", "r1", "edit_receipt", edit="e1", question="job"),
+            msg("t1", "r1", "assistant_text", text="Done.", status="complete"),
+        ]
+        edits = [
+            edit("e1", "t1", "r1", "sent", question="job", value="Manager"),
+            edit("e2", "t1", "r1", "rejected", question="age",
+                 rejection={"reason": "not_fillable", "message": "No."}),
+            edit("e3", "t2", "r2", "sent", outcome="sent"),
+        ]
+        calls = []
+
+        class FakeCoop(RealCoop):
+            def __init__(self):
+                self.url = "https://example.test"
+
+            def get_all_human_survey_interactions(
+                self, human_survey_uuid, *, response_uuid=None, include_previews=False,
+            ):
+                calls.append(("interactions", response_uuid, include_previews))
+                return [dict(row) for row in interactions]
+
+            def get_all_human_survey_assistant_messages(
+                self, human_survey_uuid, *, response_uuid=None, include_previews=False,
+            ):
+                calls.append(("messages", response_uuid, include_previews))
+                return [dict(row) for row in messages]
+
+            def get_all_human_survey_assistant_edits(
+                self, human_survey_uuid, *, response_uuid=None, include_previews=False,
+            ):
+                calls.append(("edits", response_uuid, include_previews))
+                return [dict(row) for row in edits]
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        return FakeCoop, calls
+
+    def test_humanize_assistant_conversations_put_the_trace_in_order_and_place_the_rest(
+        self, tmp_path, monkeypatch
+    ):
+        _, calls = self._conversation_coop(monkeypatch)
+        output_path = tmp_path / "conversations.jsonl"
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            ["humanize", "assistant", "conversations", "human-survey-uuid", "--output", str(output_path)],
+        )
+
+        assert result.exit_code == 0, result.output
+        rows = [json.loads(line) for line in output_path.read_text(encoding="utf-8").splitlines()]
+        assert json.loads(result.output)["data"]["row_count"] == len(rows) == 12
+        assert [(r["response_uuid"], r["position"], r["kind"], r["placed"]) for r in rows] == [
+            # The first visit, then the second, though the second's rows came first.
+            ("r1", 0, "page_shown", "trace"),
+            ("r1", 1, "answer", "trace"),
+            ("r1", 2, "message", "trace"),
+            ("r1", 3, "assistant_edit", "trace"),
+            ("r1", 4, "edit_rejected", "before_reply"),
+            ("r1", 5, "reply", "trace"),
+            ("r1", 6, "answer", "trace"),
+            ("r1", 7, "page_shown", "trace"),
+            ("r1", 8, "page_submitted", "trace"),
+            # No trace: placed by its turn, after the response that has one.
+            ("r2", 0, "message", "end"),
+            ("r2", 1, "assistant_edit", "end"),
+            ("r2", 2, "reply", "end"),
+        ]
+        answer, message, filled, rejected, reply, typed = rows[1:7]
+        assert (answer["value"], answer["saved"], answer["turn"]) == ("Mana", "interval", None)
+        assert (message["text"], message["turn"], message["seq"]) == ("I'm a manager", "t1", 2)
+        assert (filled["value"], filled["outcome"], filled["turn"]) == ("Manager", "applied", "t1")
+        assert (rejected["question"], rejected["rejection"]["reason"]) == ("age", "not_fillable")
+        assert (reply["text"], reply["status"], reply["ended"]) == ("Done.", "complete", "complete")
+        assert typed["value"] == "Lead"
+        assert (rows[10]["outcome"], rows[10]["session"], rows[11]["text"]) == ("sent", None, "Hello.")
+        # Every row of a kind has the same fields, filled or not.
+        assert set(rows[1]) == set(rows[6])
+        assert calls == [
+            ("interactions", None, False),
+            ("messages", None, False),
+            ("edits", None, False),
+        ]
+
+    def test_conversations_place_what_a_closed_tab_or_lost_batch_left_out(self):
+        from edsl.coop.human_survey_conversations import AssistantConversations
+
+        trace, msg = self._trace, self._message
+        started = "2026-10-26T14:00:00Z"
+        rows = AssistantConversations.build(
+            [
+                # t1's tab closed before its reply ended.
+                trace("chat.message_sent", "r1", "s1", started, 0, turn="t1"),
+                trace("assistant.edit_applied", "r1", "s1", started, 1, edit="e1"),
+                trace("form.edited", "r1", "s1", started, 2),
+                # t2's message was in a batch that never arrived.
+                trace("chat.reply_ended", "r1", "s1", started, 3, turn="t2",
+                      status="stopped"),
+            ],
+            [
+                msg("t1", "r1", "respondent_message", text="one"),
+                msg("t1", "r1", "assistant_text", text="First.", status="complete"),
+                msg("t2", "r1", "respondent_message", text="two",
+                    turn_status="interrupted"),
+                msg("t2", "r1", "assistant_text", text="Sec", status="interrupted",
+                    turn_status="interrupted"),
+            ],
+            [self._edit("e1", "t1", "r1", "sent")],
+        )
+
+        assert [(r["kind"], r["turn"], r["placed"]) for r in rows] == [
+            ("message", "t1", "trace"),
+            ("assistant_edit", "t1", "trace"),
+            # After the message and the edits that followed it.
+            ("reply", "t1", "after_message"),
+            ("answer", None, "trace"),
+            ("message", "t2", "before_reply"),
+            ("reply", "t2", "trace"),
+        ]
+        assert (rows[2]["text"], rows[2]["ended"]) == ("First.", None)
+        assert (rows[4]["text"], rows[5]["status"], rows[5]["ended"]) == ("two", "interrupted", "stopped")
+        assert [r["position"] for r in rows] == list(range(6))
+
+    def test_conversations_put_an_edit_whose_fill_was_lost_before_its_undo(self):
+        from edsl.coop.human_survey_conversations import AssistantConversations
+
+        trace = self._trace
+        started = "2026-10-26T14:00:00Z"
+        rows = AssistantConversations.build(
+            [
+                trace("chat.message_sent", "r1", "s1", started, 0, turn="t1"),
+                # The batch with e1's assistant.edit_applied was lost; its Undo arrived.
+                trace("assistant.edit_undone", "r1", "s1", started, 2, edit="e1"),
+                trace("chat.reply_ended", "r1", "s1", started, 3, turn="t1"),
+            ],
+            [
+                # Closed while it waited on the browser: its text was all written.
+                self._message("t1", "r1", "respondent_message", text="fill it",
+                              turn_status="interrupted"),
+                self._message("t1", "r1", "assistant_text", text="Done.", status="complete",
+                              turn_status="interrupted"),
+            ],
+            [
+                self._edit("e1", "t1", "r1", "sent", outcome="undone"),
+                self._edit("e2", "t1", "r1", "sent", outcome="sent"),
+            ],
+        )
+
+        assert [(r["kind"], r.get("edit"), r.get("outcome"), r["placed"]) for r in rows] == [
+            ("message", None, None, "trace"),
+            ("assistant_edit", "e1", "applied", "after_message"),
+            ("edit_undone", "e1", None, "trace"),
+            # Never reported at all: after the edits that followed the message.
+            ("assistant_edit", "e2", "sent", "after_message"),
+            ("reply", None, None, "trace"),
+        ]
+        # The turn's status, though its text was complete.
+        assert (rows[-1]["text"], rows[-1]["status"]) == ("Done.", "interrupted")
+
+    def test_humanize_assistant_conversations_for_one_response(self, monkeypatch):
+        _, calls = self._conversation_coop(monkeypatch)
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            ["humanize", "assistant", "conversations", "human-survey-uuid", "--response", "r1"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["conversations"][0]["kind"] == "page_shown"
+        assert calls[0] == ("interactions", "r1", False)
+
+    def test_humanize_assistant_conversations_requires_output_for_a_whole_survey(self, monkeypatch):
+        _, calls = self._conversation_coop(monkeypatch)
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            ["humanize", "assistant", "conversations", "human-survey-uuid"],
+        )
+
+        assert result.exit_code != 0
+        assert calls == []
+
+    def test_human_survey_assistant_url(self, monkeypatch):
+        FakeCoop, _ = self._conversation_coop(monkeypatch)
+
+        assert FakeCoop().get_human_survey_assistant_url("hs-1") == (
+            "https://example.test/home/human-surveys/hs-1/events/assistant"
+        )
+
+    def test_humanize_assistant_threads_all_follows_the_cursor(self, tmp_path, monkeypatch):
+        import edsl.coop
+        from edsl.coop.coop import Coop as RealCoop
+
+        threads = [{"thread": f"th{n}"} for n in range(1, 4)]
+        calls = []
+
+        class FakeCoop(RealCoop):
+            def __init__(self):
+                pass
+
+            def get_human_survey_assistant_threads(
+                self, human_survey_uuid, *, after=None, limit=100,
+                response_uuid=None, include_previews=False,
+            ):
+                calls.append((after, limit, response_uuid, include_previews))
+                ids = [row["thread"] for row in threads]
+                start = ids.index(after) + 1 if after else 0
+                batch = threads[start : start + limit]
+                return {
+                    "threads": batch,
+                    "next_cursor": batch[-1]["thread"] if batch else after,
+                    "has_more": start + limit < len(threads),
+                }
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        output_path = tmp_path / "threads.jsonl"
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            [
+                "humanize", "assistant", "threads", "human-survey-uuid",
+                "--all", "--limit", "2", "--output", str(output_path),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert (data["thread_count"], data["next_cursor"], data["has_more"]) == (3, "th3", False)
+        assert calls == [(None, 2, None, False), ("th2", 2, None, False)]
+        lines = output_path.read_text(encoding="utf-8").splitlines()
+        assert [json.loads(line) for line in lines] == threads
+
+    @pytest.mark.parametrize("command,cursor", [("pages", "r1:p2"), ("configs", "c2")])
+    def test_humanize_assistant_pages_and_configs_follow_the_cursor(
+        self, tmp_path, monkeypatch, command, cursor
+    ):
+        import edsl.coop
+        from edsl.coop.coop import Coop as RealCoop
+
+        key = {"pages": "page", "configs": "config"}[command]
+        rows = (
+            [{"response_uuid": "r1", "page_id": f"p{n}"} for n in range(1, 4)]
+            if command == "pages"
+            else [{"config": f"c{n}"} for n in range(1, 4)]
+        )
+        ids = [f"r1:{r['page_id']}" if command == "pages" else r["config"] for r in rows]
+        calls = []
+
+        def fetch(self, human_survey_uuid, *, after=None, limit=100,
+                  response_uuid=None, include_previews=False):
+            calls.append((after, limit))
+            start = ids.index(after) + 1 if after else 0
+            return {
+                command: rows[start : start + limit],
+                "next_cursor": ids[min(start + limit, len(ids)) - 1],
+                "has_more": start + limit < len(rows),
+            }
+
+        class FakeCoop(RealCoop):
+            def __init__(self):
+                pass
+
+        setattr(FakeCoop, f"get_human_survey_assistant_{command}", fetch)
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        output_path = tmp_path / f"{command}.jsonl"
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            [
+                "humanize", "assistant", command, "human-survey-uuid",
+                "--all", "--limit", "2", "--output", str(output_path),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data[f"{key}_count"] == 3
+        assert calls == [(None, 2), (cursor, 2)]
+        lines = output_path.read_text(encoding="utf-8").splitlines()
+        assert [json.loads(line) for line in lines] == rows
+
+    def test_humanize_assistant_summary_prints_it(self, monkeypatch):
+        import edsl.coop
+        from edsl.coop.coop import Coop as RealCoop
+
+        calls = []
+
+        class FakeCoop(RealCoop):
+            def __init__(self):
+                pass
+
+            def get_human_survey_assistant_summary(self, human_survey_uuid, *, include_previews=False):
+                calls.append((human_survey_uuid, include_previews))
+                return {"respondents": {"responses": 3, "offered": 2, "chatted": 1}}
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            ["humanize", "assistant", "summary", "human-survey-uuid", "--include-previews"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["respondents"]["chatted"] == 1
+        assert calls == [("human-survey-uuid", True)]
+
+    def test_humanize_assistant_turns_prints_one_batch(self, monkeypatch):
+        turns, _, _, calls = self._assistant_coop(monkeypatch)
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            ["humanize", "assistant", "turns", "human-survey-uuid", "--limit", "2"],
+        )
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["turns"] == turns[:2]
+        assert (data["next_cursor"], data["has_more"]) == ("t2", True)
+        assert calls == [("turns", None, 2, None, False)]
+
+    def test_humanize_assistant_turns_all_follows_the_cursor(self, tmp_path, monkeypatch):
+        turns, _, _, calls = self._assistant_coop(monkeypatch)
+        output_path = tmp_path / "turns.jsonl"
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            [
+                "humanize", "assistant", "turns", "human-survey-uuid",
+                "--all", "--limit", "2", "--output", str(output_path),
+                "--response", "response-uuid", "--include-previews",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["turn_count"] == 5
+        assert (data["next_cursor"], data["has_more"]) == ("t5", False)
+        assert calls == [
+            ("turns", after, 2, "response-uuid", True) for after in (None, "t2", "t4")
+        ]
+        lines = output_path.read_text(encoding="utf-8").splitlines()
+        assert [json.loads(line) for line in lines] == turns
+
+    def test_humanize_assistant_edits_narrows_to_one_turn(self, tmp_path, monkeypatch):
+        _, edits, _, calls = self._assistant_coop(monkeypatch)
+        output_path = tmp_path / "edits.json"
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            [
+                "humanize", "assistant", "edits", "human-survey-uuid",
+                "--turn", "t3", "--output", str(output_path),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["edit_count"] == 1
+        assert json.loads(output_path.read_text(encoding="utf-8")) == [edits[2]]
+        assert calls == [("edits", None, 100, None, "t3", False)]
+
+    def test_humanize_assistant_messages_all_follows_turns(self, tmp_path, monkeypatch):
+        _, _, messages, calls = self._assistant_coop(monkeypatch)
+        output_path = tmp_path / "messages.jsonl"
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            [
+                "humanize", "assistant", "messages", "human-survey-uuid",
+                "--all", "--limit", "2", "--output", str(output_path),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["message_count"] == 6
+        assert (data["next_cursor"], data["has_more"]) == ("t3", False)
+        assert calls == [
+            ("messages", None, 2, None, None, False),
+            ("messages", "t2", 2, None, None, False),
+        ]
+        lines = output_path.read_text(encoding="utf-8").splitlines()
+        assert [json.loads(line) for line in lines] == messages
+
+    @pytest.mark.parametrize("command", ["messages", "turns", "edits"])
+    def test_humanize_assistant_all_requires_output(self, monkeypatch, command):
+        self._assistant_coop(monkeypatch)
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            ["humanize", "assistant", command, "human-survey-uuid", "--all"],
         )
 
         assert result.exit_code == cli_module.EXIT_USAGE, result.output
@@ -5153,8 +7149,10 @@ class TestHumanizeCli:
                         "rating": {
                             "format": {"type": "dropdown"},
                             "comment": {"label": "Why?"},
+                            "navigation": {"allow_back_past": False},
                         },
-                    }
+                    },
+                    "survey": {"navigation": {"back_button": True}},
                 }
                 return {"humanize_schema": partial_schema}
 
@@ -5173,6 +7171,9 @@ class TestHumanizeCli:
                 "rating=dropdown",
                 "--comment",
                 "rating=Why?",
+                "--back-button",
+                "--no-back-past",
+                "rating",
             ],
         )
 
@@ -5284,6 +7285,8 @@ class TestHumanizeCli:
 
         config_path = tmp_path / "prolific.json"
         output_path = tmp_path / "prolific-responses.ep"
+        demographics_path = tmp_path / "prolific-demographics.csv"
+        demographics_csv = "Submission id,Age,Sex\ns1,30,Female\ns2,41,Male\n"
         config_path.write_text(
             json.dumps(
                 {
@@ -5316,6 +7319,14 @@ class TestHumanizeCli:
                 assert estimated_completion_time_minutes == 5
                 return {"cost_cents": 240, "cost_credits": 2.4}
 
+            def get_prolific_study_settings(self):
+                return {
+                    "key_source": "ep",
+                    "charged_in_credits": True,
+                    "participant_limit": 100,
+                    "participant_limit_applies": True,
+                }
+
             def create_prolific_study(self, human_survey_uuid, **config):
                 assert human_survey_uuid == "human-survey-uuid"
                 assert config["name"] == "Demo"
@@ -5330,6 +7341,16 @@ class TestHumanizeCli:
                 assert human_survey_uuid == "human-survey-uuid"
                 assert study_id == "study-id"
                 return Results.example()
+
+            def get_prolific_study_demographics(
+                self, human_survey_uuid, study_id, save_path=None
+            ):
+                assert human_survey_uuid == "human-survey-uuid"
+                assert study_id == "study-id"
+                if save_path is not None:
+                    with open(save_path, "w", encoding="utf-8", newline="") as f:
+                        f.write(demographics_csv)
+                return demographics_csv
 
         monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
 
@@ -5357,6 +7378,17 @@ class TestHumanizeCli:
                 "--output",
                 str(output_path),
             ],
+            ["humanize", "prolific", "settings"],
+            [
+                "humanize",
+                "prolific",
+                "demographics",
+                "human-survey-uuid",
+                "study-id",
+                "--output",
+                str(demographics_path),
+            ],
+            ["humanize", "prolific", "demographics", "human-survey-uuid", "study-id"],
         ]
 
         outputs = []
@@ -5365,12 +7397,58 @@ class TestHumanizeCli:
             assert result.exit_code == 0, result.output
             outputs.append(json.loads(result.output)["data"])
 
+        assert outputs[5]["participant_limit"] == 100
+        assert outputs[5]["key_source"] == "ep"
         assert outputs[0]["filter_count"] == 1
         assert outputs[1]["cost_cents"] == 240
         assert outputs[2]["study_id"] == "study-id"
         assert outputs[3]["status"] == "ACTIVE"
         assert outputs[4]["saved"]["format"] == "ep"
         assert output_path.exists()
+        assert outputs[6]["participant_count"] == 2
+        assert outputs[6]["columns"] == ["Submission id", "Age", "Sex"]
+        assert outputs[6]["saved"] == {"path": str(demographics_path), "format": "csv"}
+        assert demographics_path.read_text(encoding="utf-8") == demographics_csv
+        assert "next_step" in outputs[7]
+
+    @pytest.mark.parametrize(
+        ("action", "method_name"),
+        [("stop", "stop_prolific_study"), ("delete", "delete_prolific_study")],
+    )
+    def test_humanize_prolific_irreversible_actions_require_confirmation(
+        self, action, method_name, monkeypatch
+    ):
+        import edsl.coop
+
+        calls = []
+
+        class FakeCoop:
+            def stop_prolific_study(self, human_survey_uuid, study_id):
+                calls.append(("stop_prolific_study", human_survey_uuid, study_id))
+                return {"study_id": study_id, "status": "STOPPED"}
+
+            def delete_prolific_study(self, human_survey_uuid, study_id):
+                calls.append(("delete_prolific_study", human_survey_uuid, study_id))
+                return {"study_id": study_id, "deleted": True}
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        runner = CliRunner()
+        command = [
+            "humanize",
+            "prolific",
+            action,
+            "human-survey-uuid",
+            "study-id",
+        ]
+
+        refused = runner.invoke(cli_module.app, command)
+        assert refused.exit_code == 2
+        assert json.loads(refused.output)["error"]["code"] == "CONFIRMATION_REQUIRED"
+        assert calls == []
+
+        confirmed = runner.invoke(cli_module.app, [*command, "--yes"])
+        assert confirmed.exit_code == 0, confirmed.output
+        assert calls == [(method_name, "human-survey-uuid", "study-id")]
 
     def test_humanize_delivery_create_route_helper(self, monkeypatch):
         import edsl.coop
@@ -5535,6 +7613,56 @@ class TestHumanizeCli:
             result = CliRunner().invoke(cli_module.app, command)
             assert result.exit_code == 0, result.output
 
+    @pytest.mark.parametrize(
+        "type_args,callback_type",
+        [
+            ([], "human_survey.answer_matched"),
+            (["--type", "human_survey.response_submitted"], "human_survey.response_submitted"),
+        ],
+    )
+    def test_humanize_answer_callback(self, type_args, callback_type, monkeypatch):
+        from edsl.coop import Coop
+
+        requests = []
+        def send(self, *, uri, method, payload):
+            requests.append(payload)
+            return MockResponse()
+
+        class MockResponse:
+            def json(self):
+                return {"callback_uuid": "callback-id"}
+
+        monkeypatch.setattr(Coop, "_send_server_request", send)
+        monkeypatch.setattr(Coop, "_resolve_server_response", lambda *args: None)
+        args = ["humanize", "callbacks", "create", "survey-id", "--name", "Urgent",
+                "--question", "priority", "--equals", "urgent", *type_args]
+        result = CliRunner().invoke(cli_module.app, args)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["callback_uuid"] == "callback-id"
+        assert requests[0]["callback_type"] == callback_type
+        assert requests[0]["answer_condition"] == {
+            "question_name": "priority", "operator": "equals", "value": "urgent",
+        }
+        assert requests[0]["routes"][0]["subtype"] == "owner"
+        webhook = {"channel": "webhook", "subtype": "endpoint", "url": "https://alerts.example.org/triage"}
+        result = CliRunner().invoke(cli_module.app, args + ["--callback-url", webhook["url"]])
+        assert result.exit_code == 0, result.output
+        assert requests[-1]["routes"] == [webhook]
+        result = CliRunner().invoke(cli_module.app, args + [
+            "--callback-url", webhook["url"], "--owner-email-template", "owner_answer_matched",
+        ])
+        assert result.exit_code == 0, result.output
+        assert [route["channel"] for route in requests[-1]["routes"]] == ["email", "webhook"]
+        invalid = CliRunner().invoke(cli_module.app, args + ["--contains", "urgent"])
+        assert invalid.exit_code == 2
+        wrong_type = CliRunner().invoke(cli_module.app, [
+            "humanize", "callbacks", "create", "survey-id", "--name", "Urgent",
+            "--type", "human_survey_respondent.completed",
+            "--question", "priority", "--equals", "urgent",
+        ])
+        assert wrong_type.exit_code == 2
+        assert len(requests) == 3
+
     def test_humanize_callback_commands(self, tmp_path, monkeypatch):
         import edsl.coop
 
@@ -5635,6 +7763,98 @@ class TestResults:
         path.write_text(json.dumps(results.to_dict(), indent=2, default=str))
         return str(path)
 
+    @pytest.mark.parametrize("extension,format_flags", [
+        ("ndjson", []), ("jsonl", []), ("txt", ["--format", "ndjson"]), ("txt", ["--format", "jsonl"])
+    ])
+    def test_export_json_lines_partner_projection(self, results_file, tmp_path, extension, format_flags):
+        path = Path(results_file)
+        saved = json.loads(path.read_text())
+        base = saved["data"][0]
+        rows = [
+            ("007", True, [], None, "sí\nline two"),
+            ("private", False, ["X"], 9, "do not include"),
+            ("7", True, None, 0, '"Hey"'),
+            ("0007", True, ["X", "Y"], 2, None),
+        ]
+        saved["data"] = [
+            {**base, "scenario": {"ticket": ticket, "internal": "private"},
+             "answer": {"ok": ok, "things": things, "days": days, "q0": text}}
+            for ticket, ok, things, days, text in rows
+        ]
+        path.write_text(json.dumps(saved))
+        original = path.read_bytes()
+        dest = tmp_path / f"handoff.{extension}"
+        args = ["results", "export", results_file, "--output", str(dest), *format_flags]
+        for column, label in [("scenario.ticket", "ticket"), ("answer.things", "requests"),
+                              ("answer.days", "days"), ("answer.q0", "note")]:
+            if extension == "txt":
+                args.extend(["--column", column, "--header", column, label])
+            else:
+                args.extend(["--field", column, label])
+        result = CliRunner().invoke(cli_module.app, [*args, "--filter", "answer.ok == True"])
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.stdout)["data"]
+        assert data["format"] == "jsonl" and data["row_count"] == 3
+        assert data["headers"] == ["ticket", "requests", "days", "note"]
+        assert [json.loads(line) for line in dest.read_text().splitlines()] == [
+            {"ticket": t, "requests": choices, "days": d, "note": n} for t, ok, choices, d, n in rows if ok
+        ]
+        result = CliRunner().invoke(cli_module.app, [*args, "--filter", "answer.days == 100"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["row_count"] == 0
+        assert dest.read_bytes() == b""
+        assert path.read_bytes() == original
+
+    def test_overlapping_feed_columns_write_one_record_per_result(self, results_file, tmp_path):
+        dest = tmp_path / "feed.jsonl"
+        run = CliRunner().invoke(cli_module.app, ["results", "export", results_file,
+                                 "--column", "answer.q0", "--column", "answer.*", "-o", str(dest)])
+        assert run.exit_code == 0, run.output
+        assert json.loads(run.stdout)["data"]["row_count"] == 1
+        assert [json.loads(line) for line in dest.read_text().splitlines()] == [{"answer.q0": "hello"}]
+
+    def test_ambiguous_field_spec_preserves_existing_export(self, results_file, tmp_path):
+        dest = tmp_path / "partner.ndjson"
+        dest.write_text("previous")
+        args = ["results", "export", results_file, "--field", "answer.q0", "reply", "-o", str(dest)]
+        for extra in (["--column", "agent.age", "--header", "agent.age", "reply"],
+                      ["--header", "answer.q0", "answer"],
+                      ["--field", "agent.age", "reply"], ["--field", "answer.q0", "second"]):
+            run = CliRunner().invoke(cli_module.app, args + extra)
+            assert run.exit_code == 2, run.output
+            assert dest.read_text() == "previous"
+
+    def test_bad_json_lines_do_not_replace_previous_feed(self, results_file, tmp_path):
+        source = Path(results_file)
+        saved = json.loads(source.read_text())
+        base = saved["data"][0]
+        saved["data"] = [{**base, "answer": {"q0": value}} for value in ["valid first row", float("inf")]]
+        source.write_text(json.dumps(saved))
+        dest = tmp_path / "partner.jsonl"
+        dest.write_text('{"prior": true}\n')
+        args = ["results", "export", results_file, "--column", "answer.q0", "--output", str(dest)]
+        run = CliRunner().invoke(cli_module.app, args)
+        assert run.exit_code == 5, run.output
+        assert "row 2" in json.loads(run.stdout)["error"]["message"]
+        assert dest.read_text() == '{"prior": true}\n'
+        run = CliRunner().invoke(cli_module.app, args + ["--column", "agent.age", "--header", "agent.age", "answer.q0"])
+        assert run.exit_code == 2 and dest.read_text() == '{"prior": true}\n'
+        original = source.read_bytes()
+        run = CliRunner().invoke(cli_module.app, ["results", "export", str(source), "--output", str(source)])
+        assert run.exit_code == 2 and source.read_bytes() == original
+
+    @pytest.mark.parametrize("extension", ["csv", "json"])
+    def test_export_renames_selected_fields(self, results_file, tmp_path, extension):
+        dest = tmp_path / f"out.{extension}"
+        run = CliRunner().invoke(cli_module.app, ["results", "export", results_file, "-o", str(dest),
+                                 "--column", "answer.q0", "--header", "answer.q0", "reply"])
+        assert run.exit_code == 0, run.output
+        assert json.loads(run.stdout)["data"]["headers"] == ["reply"]
+        if extension == "csv":
+            assert dest.read_text().splitlines() == ["reply", "hello"]
+        else:
+            assert json.loads(dest.read_text()) == [{"reply": "hello"}]
+
     def test_columns(self, results_file):
         out = run_cli("results", "columns", "--file", results_file)
         cols = out["data"]["columns"]
@@ -5648,6 +7868,82 @@ class TestResults:
         data = out["data"]["data"]
         assert isinstance(data, list)
         assert len(data) > 0
+
+    @pytest.mark.parametrize("command, flags", [
+        ("columns", []), ("select", ["--column", "answer.q0"]),
+        ("head", ["--limit", "1", "--column", "answer.q0"]),
+        ("sample", ["--limit", "1", "--column", "answer.q0"]),
+        ("summary", []), ("review", ["--column", "answer.q0"]),
+        ("values", ["--column", "answer.q0"]), ("first", ["--column", "answer.q0"]),
+        ("cost", []), ("export", []),
+    ])
+    def test_results_input_spellings_agree(self, results_file, tmp_path, command, flags):
+        if command == "export":
+            flags = ["--output", str(tmp_path / "answers.csv")]
+        runner = CliRunner()
+        positional = runner.invoke(cli_module.app, ["results", command, results_file, *flags])
+        option = runner.invoke(cli_module.app, ["results", command, *flags, "--file", results_file])
+        assert positional.exit_code == option.exit_code == 0, (positional.output, option.output)
+        assert json.loads(positional.stdout) == json.loads(option.stdout)
+
+    @pytest.mark.parametrize("command", ["columns", "select"])
+    def test_results_preserve_stdin(self, results_file, command):
+        runner = CliRunner()
+        for args in (["-"], ["--file", "-"]):
+            response = runner.invoke(cli_module.app, ["results", command, *args], input=Path(results_file).read_text())
+            assert response.exit_code == 0, response.output
+            assert json.loads(response.stdout)["status"] == "ok"
+
+    def test_results_report_missing_and_duplicate_input(self, results_file):
+        runner = CliRunner()
+        for args in ([], [results_file, "--file", results_file], ["--file", results_file, "--file", results_file]):
+            response = runner.invoke(cli_module.app, ["results", "columns", *args])
+            assert response.exit_code == 2, response.output
+            problem = json.loads(response.stdout)["error"]
+            assert problem["code"] == "USAGE_ERROR"
+            assert "--file" in problem["message"] + problem["suggestion"]
+
+    @pytest.mark.parametrize("command", ["head", "sample"])
+    def test_results_limit_alias(self, results_file, command):
+        runner = CliRunner()
+        for flag in ("--rows", "--limit"):
+            response = runner.invoke(cli_module.app, ["results", command, results_file, flag, "0"])
+            assert response.exit_code == 0, response.output
+            assert json.loads(response.stdout)["data"]["data"] == []
+
+    def test_export_limit_applies_after_filter(self, tmp_path):
+        from edsl import Results
+
+        results = Results.example()
+        field = "how_feeling"
+        assert len(results) >= 3
+        target = "included"
+        for index, row in enumerate(results):
+            row.answer[field] = target if index in (1, 2) else "other"
+            row.answer["record_id"] = index
+        path = tmp_path / "records.json"
+        path.write_text(json.dumps(results.to_dict(), default=str))
+        dest = tmp_path / "selected.json"
+        args = [
+            "results", "export", str(path), "--column", "answer.record_id",
+            "--filter", f"answer.{field} == {target!r}", "--format", "json", "--output", str(dest),
+        ]
+        runner = CliRunner()
+        limited = runner.invoke(cli_module.app, [*args, "--limit", "1"])
+        assert limited.exit_code == 0, limited.output
+        assert json.loads(limited.stdout)["data"]["row_count"] == 1
+        assert json.loads(dest.read_text()) == [{"answer.record_id": 1}]
+        empty = runner.invoke(cli_module.app, [*args, "--limit", "0"])
+        assert empty.exit_code == 0 and json.loads(dest.read_text()) == []
+
+    def test_zero_limit_export_keeps_csv_header(self, results_file, tmp_path):
+        path = tmp_path / "headers.csv"
+        result = CliRunner().invoke(cli_module.app, [
+            "results", "export", results_file, "--column", "answer.q0", "--limit", "0", "--output", str(path),
+        ])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["row_count"] == 0
+        assert path.read_text().splitlines() == ["answer.q0"]
 
     def test_select_wildcard(self, results_file):
         out = run_cli("results", "select", "--file", results_file, "--column", "answer.*")
@@ -5686,7 +7982,7 @@ class TestResults:
 
     def test_results_head_summary_and_export(self, tmp_path, results_file):
         csv_path = tmp_path / "results.csv"
-        json_path = tmp_path / "results.json"
+        json_path = tmp_path / "selected-rows.json"
 
         head = CliRunner().invoke(
             cli_module.app,
@@ -5726,6 +8022,157 @@ class TestResults:
         assert "answer.q0" in json.loads(summary.output)["data"]["answer_columns"]
         assert csv_path.read_text(encoding="utf-8").startswith("answer.q0")
         assert json.loads(json_path.read_text(encoding="utf-8"))[0]["answer.q0"] == "hello"
+
+    def test_results_excel_export_preserves_literals_types_and_empty_groups(self, tmp_path, results_file, monkeypatch):
+        from pathlib import Path
+        load_workbook = pytest.importorskip("openpyxl").load_workbook
+
+        src = Path(results_file)
+        data = json.loads(src.read_text())
+        data["data"][0]["scenario"].update(code="00017", absent=None)
+        data["data"][0]["answer"].update(q0="=2+2", error_label="#N/A", count=0, items=["A", "B"])
+        src.write_text(json.dumps(data))
+        dest = tmp_path / "report.XLSX"
+        names = ["scenario.code", "answer.count", "scenario.absent", "answer.q0", "answer.error_label", "answer.items"]
+        args = ["results", "export", results_file, "--output", str(dest)]
+        for name in names:
+            args.extend(["--column", name])
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"] == {"path": str(dest), "format": "xlsx", "row_count": 1}
+        book = load_workbook(dest, read_only=True)
+        try:
+            header, row = list(book.active.rows)
+            assert [cell.value for cell in header] == names
+            assert [cell.value for cell in row] == ["00017", 0, None, "=2+2", "#N/A", '["A", "B"]']
+            assert [row[i].data_type for i in (0, 1, 3, 4)] == ["s", "n", "s", "s"]
+        finally:
+            book.close()
+        result = runner.invoke(cli_module.app, args + ["--filter", "agent.age < 0"])
+        assert result.exit_code == 0, result.output
+        book = load_workbook(dest, read_only=True)
+        try:
+            assert list(book.active.values) == [tuple(names)]
+        finally:
+            book.close()
+        previous = dest.read_bytes()
+        monkeypatch.setitem(sys.modules, "openpyxl", None)
+        result = runner.invoke(cli_module.app, args)
+        assert json.loads(result.stdout)["error"]["code"] == "MISSING_DEPENDENCY"
+        assert dest.read_bytes() == previous
+
+    def test_excel_export_retains_filtered_records_in_order(self, results_file, tmp_path):
+        from copy import deepcopy
+        from pathlib import Path
+        load_workbook = pytest.importorskip("openpyxl").load_workbook
+        source = Path(results_file)
+        saved = json.loads(source.read_text())
+        original, = saved["data"]
+        saved["data"] = []
+        for index, keep in enumerate((False, True, False, True)):
+            row = deepcopy(original)
+            row["answer"].update(q0=f"response {index}", keep=keep)
+            row["scenario"]["code"] = f"00{index}"
+            saved["data"].append(row)
+        source.write_text(json.dumps(saved))
+        target = tmp_path / "filtered.xlsx"
+        result = CliRunner().invoke(cli_module.app, [
+            "results", "export", str(source), "--output", str(target), "--filter", "answer.keep == True",
+            "--column", "scenario.code", "--column", "answer.q0",
+        ])
+        assert result.exit_code == 0, result.output
+        book = load_workbook(target, read_only=True)
+        try:
+            assert list(book.active.values) == [
+                ("scenario.code", "answer.q0"), ("001", "response 1"), ("003", "response 3"),
+            ]
+        finally:
+            book.close()
+
+    def test_excel_branch_tabs_follow_filtered_order_and_preserve_text(self, results_file, tmp_path):
+        from copy import deepcopy
+        from pathlib import Path
+        load_workbook = pytest.importorskip("openpyxl").load_workbook
+        source = Path(results_file)
+        saved = json.loads(source.read_text())
+        template, = saved["data"]
+        saved["data"] = []
+        for index, branch in enumerate(("West", "Omitted", "East", "West")):
+            row = deepcopy(template)
+            row["scenario"].update(branch=branch, code=f"00{index}")
+            row["answer"]["q0"] = "=2+2" if index == 3 else "#N/A"
+            saved["data"].append(row)
+        source.write_text(json.dumps(saved))
+        dest = tmp_path / "branches.xlsx"
+        args = ["results", "export", str(source), "--sheet-by", "scenario.branch",
+                "--column", "scenario.code", "--header", "scenario.code", "Slip",
+                "--column", "answer.q0", "-o", str(dest)]
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, args + ["--filter", "scenario.branch != 'Omitted'"])
+        assert result.exit_code == 0, result.output
+        report = json.loads(result.stdout)["data"]
+        assert report["sheet_rows"] == {"West": 2, "East": 1}
+        assert report["headers"] == ["Slip", "answer.q0"]
+        book = load_workbook(dest, read_only=True)
+        try:
+            assert book.sheetnames == ["West", "East"]
+            assert list(book["West"].values) == [("Slip", "answer.q0"), ("000", "#N/A"), ("003", "=2+2")]
+            assert list(book["East"].values) == [("Slip", "answer.q0"), ("002", "#N/A")]
+            assert all(cell.data_type == "s" for row in book["West"].rows for cell in row)
+        finally:
+            book.close()
+
+        empty = runner.invoke(cli_module.app, args + ["--filter", "agent.age < 0"])
+        assert empty.exit_code == 0, empty.output
+        assert json.loads(empty.stdout)["data"]["sheet_rows"] == {"Results": 0}
+        book = load_workbook(dest, read_only=True)
+        try:
+            assert book.sheetnames == ["Results"]
+            assert list(book.active.values) == [("Slip", "answer.q0")]
+        finally:
+            book.close()
+        previous = dest.read_bytes()
+        for extra in (["--sheet-name", "Both"], ["--format", "csv"], ["--sheet-by", "scenario.typo"]):
+            failed = runner.invoke(cli_module.app, args + extra)
+            assert failed.exit_code == 2, failed.output
+            assert dest.read_bytes() == previous
+        for invalid in ("west", "Bad/Name", None, ["West"]):
+            saved["data"][1]["scenario"]["branch"] = invalid
+            source.write_text(json.dumps(saved))
+            failed = runner.invoke(cli_module.app, args)
+            assert failed.exit_code == 2, failed.output
+            assert dest.read_bytes() == previous
+
+    def test_excel_handoff_labels_preserve_rows_and_reject_typos(self, tmp_path, results_file):
+        load_workbook = pytest.importorskip("openpyxl").load_workbook
+        dest = tmp_path / "manager.xlsx"
+        args = ["results", "export", results_file, "--column", "agent.age", "--column", "answer.q0", "-o", str(dest)]
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, args + ["--header", "answer.q0", "=Quoted heading", "--sheet-name", "Manager copy"])
+        assert result.exit_code == 0, result.output
+        book = load_workbook(dest, read_only=True)
+        try:
+            assert book.sheetnames == ["Manager copy"]
+            header, row = list(book.active.rows)
+            assert [cell.value for cell in header] == ["agent.age", "=Quoted heading"]
+            assert header[1].data_type == "s"
+            assert [cell.value for cell in row] == [30, "hello"]
+        finally:
+            book.close()
+        previous = dest.read_bytes()
+        for flags in (
+            ["--header", "answer.typo", "Response"],
+            ["--header", "agent.age", "Age", "--header", "agent.age", "Years"],
+            ["--header", "answer.q0", ""],
+            ["--sheet-name", "Report?"],
+            ["--sheet-name", "x" * 32],
+            ["--format", "csv", "--sheet-name", "Manager copy"],
+        ):
+            result = runner.invoke(cli_module.app, args + flags)
+            assert result.exit_code == 2, result.output
+            assert json.loads(result.stdout)["error"]["code"] == "USAGE_ERROR"
+            assert dest.read_bytes() == previous
 
     def test_results_sample_is_reproducible(self, results_file):
         first = CliRunner().invoke(
@@ -5774,6 +8221,19 @@ class TestResults:
         review = json.loads(result.output)["data"]
         assert review["selected_columns"] == ["answer.q0", "agent.age"]
 
+    @pytest.mark.parametrize("selector", ["q0", "answer.*"])
+    def test_results_review_resolves_selectors(self, results_file, selector):
+        response = CliRunner().invoke(cli_module.app, [
+            "results", "review", results_file, "--column", selector, "--column", "age", "--columns", "1",
+        ])
+        assert response.exit_code == 0, response.output
+        data = json.loads(response.stdout)["data"]
+        assert data["selected_columns"] == ["answer.q0"]
+        assert data["columns_truncated"] == 1
+        assert data["missingness"] == []
+        assert data["representative_rows"] == [{"answer.q0": "hello"}]
+        assert data["answer_distributions"][0]["column"] == "answer.q0"
+
     def test_results_review_returns_report_ready_summaries(self, tmp_path):
         from edsl import Agent, AgentList, QuestionLinearScale, Survey
 
@@ -5814,6 +8274,79 @@ class TestResults:
         assert json.loads(values.output)["data"]["values"] == ["hello"]
         assert json.loads(first.output)["data"]["value"] == "hello"
         assert json.loads(first.output)["data"]["found"] is True
+
+    @pytest.mark.parametrize("selector", ["q0", "answer.*", "answer.q0"])
+    def test_single_column_uses_resolved_name(self, results_file, selector):
+        runner = CliRunner()
+        for command in ("values", "first"):
+            result = runner.invoke(cli_module.app, ["results", command, results_file, "--column", selector])
+            assert result.exit_code == 0, result.output
+            data = json.loads(result.stdout)["data"]
+            assert data["column"] == selector
+            assert data["resolved_column"] == "answer.q0"
+            if command == "values":
+                assert data["values"] == ["hello"]
+            else:
+                assert data["value"] == data["row"]["answer.q0"] == "hello"
+
+    @pytest.mark.parametrize("command", ["first", "values"])
+    @pytest.mark.parametrize("selector", ["*", "q"])
+    def test_single_column_rejects_multiple_fields(self, results_file, command, selector):
+        from pathlib import Path
+        path = Path(results_file)
+        saved = json.loads(path.read_text())
+        saved["data"][0]["answer"]["q1"] = "second"
+        path.write_text(json.dumps(saved))
+        result = CliRunner().invoke(cli_module.app, ["results", command, results_file, "--column", selector])
+        assert result.exit_code == 2
+        err = json.loads(result.stdout)["error"]
+        assert err["code"] == "USAGE_ERROR"
+        assert "ep results select" in err["suggestion"]
+
+    @pytest.mark.parametrize("command", ["first", "values"])
+    def test_single_column_rejects_repeated_flags(self, results_file, command):
+        result = CliRunner().invoke(cli_module.app, [
+            "results", command, results_file, "--column", "agent.age", "--column", "answer.q0",
+        ])
+        assert result.exit_code == 2
+        err = json.loads(result.stdout)["error"]
+        assert err["code"] == "USAGE_ERROR"
+        assert "ep results select --file" in err["suggestion"]
+
+    @pytest.mark.parametrize("value", [None, 0, ["a", "b"]])
+    def test_first_distinguishes_empty_filter_from_matched_value(self, results_file, value):
+        path = Path(results_file)
+        contents = json.loads(path.read_text())
+        contents["data"][0]["answer"]["q0"] = value
+        path.write_text(json.dumps(contents))
+        runner = CliRunner()
+        args = ["results", "first", results_file, "--column", "q0"]
+        found = runner.invoke(cli_module.app, args)
+        assert found.exit_code == 0, found.output
+        data = json.loads(found.stdout)["data"]
+        assert data["found"] and data["value"] == value and data["row"] == {"answer.q0": value}
+        empty = runner.invoke(cli_module.app, [*args, "--filter", "agent.age == 99"])
+        assert empty.exit_code == 0, empty.output
+        data = json.loads(empty.stdout)["data"]
+        assert data["found"] is False and data["row"] is None and data["value"] is None
+
+    def test_empty_selection_preserves_columns(self, results_file, tmp_path):
+        runner = CliRunner()
+        flags = ["--column", "q0", "--filter", "agent.age == 99"]
+        values = runner.invoke(cli_module.app, ["results", "values", results_file, *flags])
+        assert values.exit_code == 0, values.output
+        data = json.loads(values.stdout)["data"]
+        assert data["count"] == 0 and data["values"] == []
+        select = ["results", "select", "--file", results_file]
+        table = runner.invoke(cli_module.app, [*select, *flags, "--csv"])
+        assert table.exit_code == 0, table.output
+        assert table.stdout.splitlines() == ["answer.q0"]
+        path = tmp_path / "empty.csv"
+        exported = runner.invoke(cli_module.app, ["results", "export", results_file, *flags, "-o", str(path)])
+        assert exported.exit_code == 0, exported.output
+        assert path.read_text().splitlines() == ["answer.q0"]
+        invalid = runner.invoke(cli_module.app, [*select, *flags, "--column", "answer.typo"])
+        assert invalid.exit_code != 0 and json.loads(invalid.stdout)["status"] == "error"
 
     def test_file_not_found(self):
         out = run_cli("results", "columns", "--file", "/nonexistent/file.json", expect_exit=3)
@@ -5895,7 +8428,7 @@ class TestRunValidation:
 
         result = CliRunner().invoke(
             cli_module.app,
-            ["run", str(jobs_path), "-o", str(results_path)],
+            ["run", str(jobs_path), "--local", "-o", str(results_path)],
         )
 
         assert result.exit_code == 0, result.output
@@ -6016,7 +8549,7 @@ class TestRunValidation:
 
         run = CliRunner().invoke(
             cli_module.app,
-            ["run", str(jobs_path), "--output", str(results_path)],
+            ["run", str(jobs_path), "--local", "--output", str(results_path)],
         )
         select = CliRunner().invoke(
             cli_module.app,
@@ -6078,7 +8611,7 @@ class TestRunValidation:
 
         result = CliRunner().invoke(
             cli_module.app,
-            ["run", str(jobs_path), "--n", "3", "--output", str(results_path)],
+            ["run", str(jobs_path), "--local", "--n", "3", "--output", str(results_path)],
         )
 
         assert result.exit_code == 0, result.output
@@ -6200,12 +8733,13 @@ class TestRunValidation:
         out = json.loads(result.output)
         assert out["error"]["code"] == "USAGE_ERROR"
 
-    def test_run_background_wait_fetches_and_saves_results(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("row_count", [0, 10])
+    def test_run_background_wait_fetches_and_saves_results(self, tmp_path, monkeypatch, row_count):
         from types import SimpleNamespace
         from edsl.jobs import Jobs
         from edsl.results import Results
         import edsl.coop
-        import edsl.cli_commands.run as run_command
+        import edsl.cli_commands.jobs as jobs_command
 
         output_path = tmp_path / "wait-results.ep"
         captured = {}
@@ -6228,7 +8762,7 @@ class TestRunValidation:
                 iteration=0,
                 answer={"name": "Ada"},
             )
-            return Results(survey=survey, data=[result])
+            return Results(survey=survey, data=[result] * row_count)
 
         def fake_run(self, **kwargs):
             captured.update(kwargs)
@@ -6271,7 +8805,7 @@ class TestRunValidation:
 
         monkeypatch.setattr(Jobs, "run", fake_run)
         monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
-        monkeypatch.setattr(run_command.time, "sleep", lambda _: None)
+        monkeypatch.setattr(jobs_command.time, "sleep", lambda _: None)
 
         result = CliRunner().invoke(
             cli_module.app,
@@ -6298,13 +8832,16 @@ class TestRunValidation:
         assert wait_data["saved"]["format"] == "ep"
         assert out["data"]["meta"]["saved"]["path"] == str(output_path)
         assert output_path.exists()
+        reopened = Results.git.load(output_path)
+        assert len(reopened) == row_count
+        assert out["data"]["meta"]["result_count"] == wait_data["result_count"] == len(reopened)
 
     def test_run_background_wait_timeout(self, monkeypatch):
         from types import SimpleNamespace
         from edsl.jobs import Jobs
         from edsl.results import Results
         import edsl.coop
-        import edsl.cli_commands.run as run_command
+        import edsl.cli_commands.jobs as jobs_command
 
         def fake_run(self, **kwargs):
             job_info = SimpleNamespace(
@@ -6327,8 +8864,8 @@ class TestRunValidation:
 
         monkeypatch.setattr(Jobs, "run", fake_run)
         monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
-        monkeypatch.setattr(run_command.time, "monotonic", fake_monotonic)
-        monkeypatch.setattr(run_command.time, "sleep", lambda _: None)
+        monkeypatch.setattr(jobs_command.time, "monotonic", fake_monotonic)
+        monkeypatch.setattr(jobs_command.time, "sleep", lambda _: None)
 
         result = CliRunner().invoke(
             cli_module.app,
@@ -6361,6 +8898,8 @@ class TestRunValidation:
         assert result.exit_code == cli_module.EXIT_USAGE
         out = json.loads(result.output)
         assert out["error"]["code"] == "USAGE_ERROR"
+        assert "Omit --wait" in out["error"]["suggestion"]
+        assert "--output" in out["error"]["suggestion"]
 
     def test_run_passes_iterations_and_local_flags(self, tmp_path, monkeypatch):
         from edsl import Agent
@@ -6433,6 +8972,194 @@ class TestSurveys:
 
         assert result.exit_code == 0, result.output
         assert "review" in result.output
+        assert "set-option-randomization" in result.output
+
+    def test_extend_option_randomization_keeps_existing_targets_and_pins(
+        self, tmp_path
+    ):
+        from edsl import QuestionMultipleChoice, Survey
+
+        path = tmp_path / "original.ep"
+        revised = tmp_path / "updated.ep"
+        questions = [
+            QuestionMultipleChoice(
+                question_name=name,
+                question_text="Pick one.",
+                question_options=["A", "B", "Other"],
+            )
+            for name in ["original", "new"]
+        ]
+        Survey(
+            questions,
+            questions_to_randomize=["original"],
+            options_to_pin={"original": ["B"]},
+        ).git.save(path)
+        original = path.read_bytes()
+        base = ["surveys", "set-option-randomization"]
+        flags = ["--add", "--question", "new", "--pin-options", '{"new":["Other"]}']
+        runner = CliRunner()
+        result = runner.invoke(
+            cli_module.app, base + [str(path), *flags, "-o", str(revised)]
+        )
+        assert result.exit_code == 0, result.output
+        again = runner.invoke(cli_module.app, base + [str(revised), *flags])
+        data = json.loads(again.output)["data"]
+        assert data["questions_to_randomize"] == ["original", "new"]
+        assert data["options_to_pin"] == {"original": ["B"], "new": ["Other"]}
+        more = runner.invoke(
+            cli_module.app,
+            base
+            + [
+                str(revised),
+                "--add",
+                "--question",
+                "original",
+                "--pin-options",
+                '{"original":["B","Other"]}',
+            ],
+        )
+        assert json.loads(more.output)["data"]["options_to_pin"]["original"] == [
+            "B",
+            "Other",
+        ]
+        assert (
+            runner.invoke(
+                cli_module.app, base + [str(revised), "--add", "--clear"]
+            ).exit_code
+            == 2
+        )
+        replace = runner.invoke(
+            cli_module.app, base + [str(revised), "--question", "new"]
+        )
+        response = json.loads(replace.output)
+        assert replace.exit_code == 0 and response["data"][
+            "questions_to_randomize"
+        ] == ["new"]
+        assert (
+            "original" in response["warnings"][0] and "--add" in response["warnings"][0]
+        )
+        assert path.read_bytes() == original
+
+    def test_surveys_set_option_randomization_for_dynamic_options(self, tmp_path):
+        from edsl.questions import QuestionMultipleChoice
+        from edsl.surveys import Survey
+
+        survey_path = tmp_path / "survey.ep"
+        question = QuestionMultipleChoice(
+            question_name="pick",
+            question_text="Pick one.",
+            question_options="{{ scenario.options }}",
+        )
+        Survey([question]).git.save(survey_path)
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            [
+                "surveys",
+                "set-option-randomization",
+                str(survey_path),
+                "--question",
+                "pick",
+                "--pin-options",
+                '{"pick":["Other"]}',
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["questions_to_randomize"] == ["pick"]
+        assert data["options_to_pin"] == {"pick": ["Other"]}
+        restored = Survey.git.load(survey_path)
+        assert restored.questions_to_randomize == ["pick"]
+        assert restored.options_to_pin == {"pick": ["Other"]}
+        validation = CliRunner().invoke(
+            cli_module.app, ["validate", "--file", str(survey_path)]
+        )
+        assert validation.exit_code == 0, validation.output
+
+        clear_result = CliRunner().invoke(
+            cli_module.app,
+            ["surveys", "set-option-randomization", str(survey_path), "--clear"],
+        )
+        assert clear_result.exit_code == 0, clear_result.output
+        cleared = Survey.git.load(survey_path)
+        assert cleared.questions_to_randomize == []
+        assert cleared.options_to_pin == {}
+
+    def test_surveys_set_option_randomization_rejects_unknown_pinned_target(
+        self, tmp_path
+    ):
+        from edsl.questions import QuestionMultipleChoice
+        from edsl.surveys import Survey
+
+        survey_path = tmp_path / "survey.ep"
+        Survey(
+            [
+                QuestionMultipleChoice(
+                    question_name="pick",
+                    question_text="Pick one.",
+                    question_options="{{ scenario.options }}",
+                )
+            ]
+        ).git.save(survey_path)
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            [
+                "surveys",
+                "set-option-randomization",
+                str(survey_path),
+                "--question",
+                "pick",
+                "--pin-options",
+                '{"other":["Other"]}',
+            ],
+        )
+
+        assert result.exit_code == cli_module.EXIT_VALIDATION, result.output
+        assert json.loads(result.output)["error"]["code"] == "INVALID_PINNED_OPTIONS"
+
+    def test_concurrent_in_place_appends_preserve_successful_edits(self, tmp_path):
+        from concurrent.futures import ThreadPoolExecutor
+        from edsl import Survey
+
+        path = tmp_path / "shared.ep"
+        def question(action, name):
+            args = ["surveys", action]
+            if action == "add-question":
+                args.append(str(path))
+            reply = run_cli(*args, "--output", str(path), "--question-type", "free_text",
+                            "--question-name", name, "--question-text", f"{name}?")
+            assert reply["status"] == "ok"
+
+        question("create", "opening")
+        additions = ["cost", "comfort", "timing"]
+        with ThreadPoolExecutor(max_workers=len(additions)) as pool:
+            list(pool.map(lambda name: question("add-question", name), additions))
+
+        names = Survey.git.load(path).question_names
+        assert names[0] == "opening"
+        assert sorted(names[1:]) == sorted(additions)
+
+    def test_adaptive_choices_help_example_round_trips(self, tmp_path, monkeypatch):
+        import shlex
+        from edsl import Survey
+
+        monkeypatch.chdir(tmp_path)
+        runner = CliRunner()
+        help_text = runner.invoke(cli_module.app, ["surveys", "add-question", "--help"]).output
+        commands = [line.strip() for line in help_text.splitlines()
+                    if line.strip().startswith("ep surveys") and "priorities.ep" in line]
+        assert len(commands) == 2
+        for command in commands:
+            result = runner.invoke(cli_module.app, shlex.split(command)[1:])
+            assert result.exit_code == 0, result.output
+            assert json.loads(result.output)["status"] == "ok"
+        survey = Survey.git.load("priorities.ep", sync_coop=False)
+        assert survey.get("priorities").min_selections == survey.get("priorities").max_selections == 2
+        for selected in (["Lighting", "Signage"], ["Signage", "Cleanliness"]):
+            actual = survey.get("favorite").render({"priorities": {"answer": selected}})
+            assert actual.question_options == selected
 
     def test_surveys_create_and_add_question_from_fields(self, tmp_path):
         from edsl.surveys import Survey
@@ -6805,15 +9532,12 @@ class TestSurveys:
                     "Chicago",
                     "--option",
                     "Denver",
-                    "--max-options-shown",
-                    "2",
                     "--top-k",
                     "2",
                 ],
                 "checks": {
                     "question_type": "dropdown",
                     "question_options": ["Boston", "Chicago", "Denver"],
-                    "max_options_shown": 2,
                     "top_k": 2,
                 },
             },
@@ -7397,6 +10121,7 @@ class TestDefault:
         assert "clone" in data["commands"]
         assert "push" in data["commands"]
         assert "pull" in data["commands"]
+        assert "log" in data["commands"]
         assert "metadata" in data["commands"]
         assert "update-metadata" in data["commands"]
         assert "share" in data["commands"]
@@ -7519,6 +10244,7 @@ class TestPush:
             visibility=None,
             expected_parrot_url=None,
             force=False,
+            git_repo=False,
         ):
             push_calls.append(
                 {
@@ -7526,6 +10252,7 @@ class TestPush:
                     "alias": alias,
                     "visibility": visibility,
                     "force": force,
+                    "git_repo": git_repo,
                 }
             )
             return {
@@ -7583,6 +10310,7 @@ class TestPush:
                 "alias": "created-alias",
                 "visibility": "public",
                 "force": False,
+                "git_repo": True,
             }
         ]
         html = Survey.git.open(package_path).html()
@@ -7611,7 +10339,10 @@ class TestPush:
             def __init__(self, url=None):
                 pass
 
-            def patch(self, url_or_uuid, description=None, alias=None, value=None, visibility=None):
+            def patch(
+                self, url_or_uuid, description=None, alias=None, value=None, visibility=None,
+                git_repo=False,
+            ):
                 patch_calls.append(
                     {
                         "url_or_uuid": url_or_uuid,
@@ -7619,6 +10350,7 @@ class TestPush:
                         "alias": alias,
                         "object_type": type(value).__name__,
                         "visibility": visibility,
+                        "git_repo": git_repo,
                     }
                 )
                 return {
@@ -7670,6 +10402,7 @@ class TestPush:
                 "alias": "new-alias",
                 "object_type": "Survey",
                 "visibility": "unlisted",
+                "git_repo": True,
             }
         ]
 
@@ -7776,7 +10509,7 @@ class TestPull:
         assert out["status"] == "ok"
         assert out["data"]["operation"] == "unchanged"
 
-    def test_pull_package_without_coop_info_errors(self, tmp_path):
+    def test_pull_package_without_any_remote_errors(self, tmp_path):
         from edsl.surveys import Survey
 
         package_path = tmp_path / "survey.ep"
@@ -7787,4 +10520,25 @@ class TestPull:
         assert result.exit_code == cli_module.EXIT_VALIDATION
         out = json.loads(result.output)
         assert out["status"] == "error"
-        assert out["error"]["code"] == "NO_COOP_INFO"
+        assert out["error"]["code"] == "NO_REMOTE"
+
+
+@pytest.mark.parametrize("interactive,use_context", [(False, False), (True, True), (False, True)])
+def test_coop_login_respects_instance_and_context_settings(monkeypatch, interactive, use_context):
+    from contextlib import nullcontext
+    from requests import Response
+    from edsl.coop.coop import Coop, noninteractive_requests
+    from edsl.coop.exceptions import CoopServerResponseError
+
+    def unexpected_login(*args, **kwargs):
+        pytest.fail("Noninteractive request attempted browser login")
+
+    monkeypatch.setattr(Coop, "_display_login_url", unexpected_login)
+    monkeypatch.setattr(Coop, "_poll_for_api_key", unexpected_login)
+    response = Response()
+    response.status_code = 401
+    response._content = b'{"detail":"The API key you provided is invalid"}'
+    client = Coop(interactive=interactive)
+    with noninteractive_requests() if use_context else nullcontext():
+        with pytest.raises(CoopServerResponseError, match="API key"):
+            client._resolve_server_response(response)

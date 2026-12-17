@@ -62,6 +62,7 @@ import json
 
 # Import for refactoring to Source classes
 
+from edsl.utilities.object_markdown import MarkdownPreviewMixin
 from ..dataset.dataset import SUPPORTED_TABLE_FORMATS
 
 try:
@@ -129,7 +130,7 @@ TableFormat: TypeAlias = Literal[
 data_class = list
 
 
-class ScenarioList(MutableSequence, Base, ScenarioListOperationsMixin):
+class ScenarioList(MarkdownPreviewMixin, MutableSequence, Base, ScenarioListOperationsMixin):
     """
     A collection of Scenario objects with advanced operations for manipulation and analysis.
 
@@ -144,7 +145,7 @@ class ScenarioList(MutableSequence, Base, ScenarioListOperationsMixin):
     """
 
     __documentation__ = (
-        "https://docs.expectedparrot.com/en/latest/scenarios#scenariolist"
+        "https://docs.expectedparrot.com/en/latest/scenarios#common-methods"
     )
 
     git = ScenarioListGitDescriptor()
@@ -170,7 +171,7 @@ class ScenarioList(MutableSequence, Base, ScenarioListOperationsMixin):
                 self.data.append(item)
         else:
             for item in data or []:
-                self.data.append(item)
+                self.data.append(self._scenario_row(item))
         self.codebook = codebook or {}
         self._transformer = ScenarioListTransformer(self)
         self._joiner = ScenarioListJoiner(self)
@@ -345,9 +346,17 @@ class ScenarioList(MutableSequence, Base, ScenarioListOperationsMixin):
             return self.__class__(list(self.data[index]), self.codebook.copy())
         return self.data[index]
 
+    @staticmethod
+    def _scenario_row(value):
+        """Accept ordinary record dictionaries alongside existing Scenario instances."""
+        return Scenario(value) if isinstance(value, dict) else value
+
     def __setitem__(self, index, value):
         """Set item at index."""
-        self.data[index] = value
+        if isinstance(index, slice):
+            self.data[index] = [self._scenario_row(row) for row in value]
+        else:
+            self.data[index] = self._scenario_row(value)
 
     def __delitem__(self, index):
         """Delete item at index."""
@@ -359,7 +368,7 @@ class ScenarioList(MutableSequence, Base, ScenarioListOperationsMixin):
 
     def insert(self, index, value):
         """Insert value at index."""
-        self.data.insert(index, value)
+        self.data.insert(index, self._scenario_row(value))
 
     def at(self, index: int) -> Scenario:
         """Get the scenario at the specified index position.
@@ -539,8 +548,9 @@ class ScenarioList(MutableSequence, Base, ScenarioListOperationsMixin):
         self,
         id_vars: Optional[List[str]] = None,
         value_vars: Optional[List[str]] = None,
+        *, var_name: str = "variable", value_name: str = "value",
     ) -> ScenarioList:
-        return self._transformer.unpivot(id_vars, value_vars)
+        return self._transformer.unpivot(id_vars, value_vars, var_name=var_name, value_name=value_name)
 
     @_delegate_doc(ScenarioListTransformer.apply)
     def apply(
@@ -774,8 +784,9 @@ class ScenarioList(MutableSequence, Base, ScenarioListOperationsMixin):
         id_vars: Optional[List[str]] = None,
         var_name: str = "variable",
         value_name: str = "value",
+        *, strict: bool = False,
     ) -> ScenarioList:
-        return self._transformer.pivot(id_vars, var_name, value_name)
+        return self._transformer.pivot(id_vars, var_name, value_name, strict=strict)
 
     @_delegate_doc(ScenarioListTransformer.group_by)
     def group_by(
@@ -1605,6 +1616,89 @@ class ScenarioList(MutableSequence, Base, ScenarioListOperationsMixin):
 
         return cls([Scenario(s) for s in scenario_dicts_list])
 
+    def save_hf(
+        self,
+        path: str | Path,
+        *,
+        config_name: str | None = None,
+        coerce: Literal["error", "string", "json"] = "error",
+        max_file_bytes: int = 50_000_000,
+    ) -> Path:
+        """Save a Hugging Face Parquet config locally. Requires edsl[hf].
+
+        Preserves existing configs and card prose. Mixed scalar types raise
+        HFSchemaError unless coerce is 'string' or 'json'. FileStore bytes
+        are embedded, with a per-attachment size limit.
+        """
+        from edsl.hf.io import save_hf
+
+        return save_hf(
+            self,
+            path,
+            config_name=config_name,
+            coerce=coerce,
+            max_file_bytes=max_file_bytes,
+        )
+
+    @classmethod
+    def load_hf(
+        cls, path: str | Path, *, config_name: str | None = None
+    ) -> ScenarioList:
+        """Rebuild this list from a local HF folder without executing stored code."""
+        from edsl.hf.io import load_hf
+
+        return load_hf(cls, path, config_name=config_name)
+
+    def to_hf(
+        self,
+        repo_id: str,
+        *,
+        config_name: str | None = None,
+        private: bool = True,
+        token: str | None = None,
+        commit_message: str | None = None,
+        coerce: Literal["error", "string", "json"] = "error",
+        max_file_bytes: int = 50_000_000,
+    ) -> str:
+        """Publish a Parquet config to the HF Hub and return its dataset URL.
+
+        Repositories are created private by default. Updating a config preserves
+        other configs and existing dataset-card prose. An existing repository's
+        visibility is unchanged.
+        """
+        from edsl.hf.io import to_hf
+
+        return to_hf(
+            self,
+            repo_id,
+            config_name=config_name,
+            private=private,
+            token=token,
+            commit_message=commit_message,
+            coerce=coerce,
+            max_file_bytes=max_file_bytes,
+        )
+
+    @classmethod
+    def from_hf(
+        cls,
+        repo_id: str,
+        *,
+        config_name: str | None = None,
+        revision: str | None = None,
+        token: str | None = None,
+    ) -> ScenarioList:
+        """Load a Hub config, optionally pinned to a revision.
+
+        For datasets without EDSL metadata, every train row becomes an item
+        and every column becomes a trait or scenario field.
+        """
+        from edsl.hf.io import from_hf
+
+        return from_hf(
+            cls, repo_id, config_name=config_name, revision=revision, token=token
+        )
+
     def to_jsonl(self, filename=None, blob_writer=None, offload_filestores=False):
         """Export the ScenarioList as JSONL.
 
@@ -1645,16 +1739,22 @@ class ScenarioList(MutableSequence, Base, ScenarioListOperationsMixin):
     def from_jsonl(cls, source, blob_reader=None):
         """Create a ScenarioList from a JSONL source (file path, string, or iterable).
 
+        Accepts one JSON object per line or the header and rows from ``to_jsonl``.
         If *source* is a file path and a sidecar ``.blobs/`` directory exists
         alongside it, blob references are automatically resolved from there.
         """
         from .serialization.scenario_list_serializer import ScenarioListSerializer, SidecarBlobStore
 
         # Auto-detect sidecar directory for file paths
-        if blob_reader is None and isinstance(source, (str, Path)):
+        if blob_reader is None and (isinstance(source, Path) or (isinstance(source, str) and "\n" not in source)):
             candidate = Path(str(source))
             sidecar_dir = Path(str(candidate) + ".blobs")
-            if sidecar_dir.is_dir():
+            try:
+                has_sidecar = sidecar_dir.is_dir()
+            except OSError:
+                # A single JSON record can be longer than a filesystem path.
+                has_sidecar = False
+            if has_sidecar:
                 blob_reader = SidecarBlobStore(sidecar_dir).read_blob
 
         return ScenarioListSerializer.from_jsonl(source, blob_reader=blob_reader)
@@ -1926,7 +2026,7 @@ class ScenarioList(MutableSequence, Base, ScenarioListOperationsMixin):
 
         Args:
             source_type_or_data: Either:
-                - A string specifying the source type ('csv', 'excel', 'pdf', etc.)
+                - A string specifying the source type ('csv', 'excel', 'parquet', etc.)
                   when using explicit mode with additional args
                 - The actual data source (file path, URL, dict, DataFrame, etc.)
                   when using auto-detect mode

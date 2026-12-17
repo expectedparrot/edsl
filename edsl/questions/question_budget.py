@@ -4,6 +4,7 @@ import re
 
 from pydantic import BaseModel, Field, model_validator, ValidationError
 
+from . import markdown_layout as md
 from .question_base import QuestionBase
 from .descriptors import IntegerDescriptor, QuestionOptionsDescriptor
 from .response_validator_abc import ResponseValidatorABC
@@ -470,7 +471,7 @@ class BudgetResponseValidator(ResponseValidatorABC):
 
 class QuestionBudget(QuestionBase):
     """
-    A question that prompts the agent to allocate a budget among options.
+    Allocate a fixed budget (such as points, money, or hours) among options.
 
     QuestionBudget is designed for scenarios where a fixed amount needs to be
     distributed across multiple categories or options. It's useful for allocation
@@ -665,6 +666,12 @@ class QuestionBudget(QuestionBase):
             "answer": values,
             "comment": random_string() if self.include_comment else None,
         }
+
+    def _markdown_answer(self, view):
+        instruction = f"Allocate a total of {md.text(self.budget_sum)} across these items."
+        if self.remainder_option is not None:
+            instruction += f" Any remainder goes to {md.text(self.remainder_option)}."
+        return f"{instruction}\n\n" + md.fill_in_table(("Item", "Amount"), self.question_options)
 
     @property
     def question_html_content(self) -> str:

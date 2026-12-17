@@ -1,2026 +1,707 @@
 ---
-title: Surveys
-description: "A Survey is a collection of [Questions](/en/latest/questions) administered to one or more AI [Agents](/en/latest/agents) and [Language Models](/en/latest/language_models). Questions run asynchronously by default, or according to rules like skip/stop logic, with optional memory of prior answers."
+title: "Surveys"
+description: "Assemble questions, control survey flow, and prepare surveys for AI or human respondents."
 ---
 
-Surveys collect data, generate content, or perform other tasks. Results are stored in a Results object for analysis, with responses cached locally or remotely for reuse. See the [Results](/en/latest/results) and [Remote Caching](/en/latest/remote_caching) sections for details.
+import SurveyLogicExample from '/snippets/examples/survey_logic.mdx';
 
-Surveys can also contain display-only, routable steps using [`SurveyMessage`](/en/latest/survey_messages), for example introductions, eligibility notices, section transitions, and completion pages.
+A `Survey` is your research instrument: it groups questions and defines their order, branching, and dependencies. It can collect a rating and explanation, apply several codes to a document, or guide a longer interview. The survey holds the questions and rules; completed answers belong to a [Results](/en/latest/results) object.
 
-## Key steps
+You can reuse the same survey with different scenarios, agent profiles, or models, or publish it for human participants. These choices determine who answers and what material they see without requiring you to rewrite the instrument.
 
-The key steps to creating and conducting a survey are:
+To transform a survey into structured population-level response estimates, see [Meta-surveys](/en/latest/meta_surveys). This converts supported question types, preserves simple skip conditions in the generated prompts, and optionally uses a fixed theme codebook for free-text items.
 
-<Steps>
-<Step>
-    Create Questions of various types (multiple choice, checkbox, free text, numerical, linear scale, etc.) and combine them in a Survey to administer them together.
-</Step>
-<Step>
-    *Optional:* Add rules to skip, stop or administer questions based on conditional logic, or pipe context of questions and answers into other questions.
-</Step>
-<Step>
-    *Optional:* Design personas for AI Agents to answer the questions.
-</Step>
-<Step>
-    Send the survey to language Models of your choice to generate the responses.
-</Step>
-</Steps>
+For [data labeling](/en/latest/guides/data_labeling), a survey might ask about each item's topic, sentiment, and urgency; the answers become its labels. An exploratory survey can also help you discover useful categories before you construct a structured labeling survey.
 
-Sending a survey to a language model generates a dataset of Results that includes the responses and other components of the survey. Results can be analyzed and visualized using [built-in methods](/en/latest/results) of the Results object.
+## Import a Qualtrics survey file
 
-## Key methods
+Use the CLI to save a draft and a companion conversion report:
 
-A survey is administered by calling the run() method on the Survey object, after adding any agents, scenarios and models with the by() method, and any rules or memory with the appropriate methods (see examples of each below):
-
-- add_skip_rule() - Skip a question based on a conditional expression (e.g., based on a response to another question).
-- add_stop_rule() - End the survey based on a conditional expression.
-- add_rule() - Administer a specified question next based on a conditional expression.
-- set_full_memory_mode() - Include a memory of all prior questions/answers at each new question in the survey.
-- set_lagged_memory() - Include a memory of a specified number of prior questions/answers at each new question in the survey.
-- add_targeted_memory() - Include a memory of a particular question/answer at another question in the survey.
-- add_memory_collection() - Include memories of a set of prior questions/answers at another question in the survey.
-
-Before running a survey, you can also estimate the cost of running it with the estimate_job_cost() method of a Job object (a survey combined with one or more models). The show_prompts(), show_rules() and show_flow() methods can be used to analyze the structure of a survey and the rules that have been applied to it:
-
-- show_prompts() - Display the user and system prompts for each question in a survey. This is a companion method to the prompts() method of a Job object, which returns a dataset containing the prompts together with information about each question, scenario, agent, model and estimated cost.
-- show_rules() - Display a table of the conditional rules that have been applied to a survey.
-- show_flow() - Display a graphic of the flow of a survey, showing the order of questions and any rules that have been applied, and any scenarios and/or agent information that has been added.
-
-When you run a survey you can choose to run it remotely at the Expected Parrot server or locally on your own machine. When you run a job remotely you automatically have access to a universal remote cache of stored responses. This allows you to reuse responses from prior jobs, which can save time and resources (cached responses are retrieved for free). Learn more in the [Remote Inference](/en/latest/remote_inference) and [Remote Caching](/en/latest/remote_caching) sections.
-
-You can also choose to run a remote survey in the background by passing the background=True parameter to the run() method. This allows you to continue working (or stop working) while your job completes. You can check progress at the progress bar page or by calling the fetch() method at any time.
-
-### Piping
-
-You can pipe individual components of questions into other questions, such as inserting the answer to a question in the question text of another question. This is done by using the \{\{ question_name.answer \}\} syntax in the text of a question, and is useful for creating dynamic surveys that reference prior answers.
-
-Note that this method is different from memory rules, which automatically inlude the full context of a specified question at a new question in the survey: *“Before the question you are now answering, you already answered the following question(s): Question: \<question_text\> Answer: \<answer\>”*. See examples below.
-
-## Constructing a survey
-
-In the examples below we construct a simple survey of questions, and then demonstrate how to run it with various rules and memory options, how to add AI agents and language models, and how to analyze the results.
-
-### Importing from Qualtrics
-
-You can import surveys from Qualtrics QSF (Qualtrics Survey Format) files using the `from_qsf()` method:
-
-```python
-from edsl import Survey
-
-# Import a Qualtrics survey
-survey = Survey.from_qsf("path/to/survey.qsf")
+```bash
+ep surveys import-qsf study.qsf --output draft.ep --report import-report.json
+ep surveys show draft.ep --markdown
 ```
 
-This method parses the QSF file and converts Qualtrics questions into their corresponding EDSL question types, preserving question text, options, and basic logic where possible.
+`SOURCE` can also be an HTTP(S) QSF URL; use `--encoding cp1252` for a
+non-UTF-8 export. Without `--report`, the report is saved as
+`draft.ep.qsf-report.json`. Choose new output filenames: existing files are
+not replaced. No model calls or Expected Parrot uploads are made.
 
-### Defining questions
+The JSON receipt reports `question_count`, `diagnostic_count`,
+`requires_review`, and the saved file paths. The report retains the normalized
+source (including choice IDs and recodes), the draft survey, question mappings,
+rank/checkbox mappings, assignments, skips, and all diagnostics. Review it before
+running or fielding the draft.
 
-Questions can be defined as various types, including multiple choice, checkbox, free text, linear scale, numerical and other types. The formats are defined in the [Questions](/en/latest/questions) module. Here we define some questions by importing question types and creating instances of them:
+Add `--strict` to require a conversion with no review findings. If any remain,
+the command saves the report, returns `QSF_REVIEW_REQUIRED` with exit code 5,
+and does not write the Survey file. An import with no supported questions also
+saves only its report and returns exit code 5.
 
-```python expandable
-from edsl import QuestionMultipleChoice, QuestionCheckBox, QuestionLinearScale, QuestionNumerical
-
-q1 = QuestionMultipleChoice(
-   question_name = "consume_local_news",
-   question_text = "How often do you consume local news?",
-   question_options = ["Daily", "Weekly", "Monthly", "Never"]
-)
-
-q2 = QuestionCheckBox(
-   question_name = "sources",
-   question_text = "What are your most common sources of local news? (Select all that apply)",
-   question_options = ["Television", "Newspaper", "Online news websites", "Social Media", "Radio", "Other"]
-)
-
-q3 = QuestionLinearScale(
-   question_name = "rate_coverage",
-   question_text = "On a scale of 1 to 10, how would you rate the quality of local news coverage in your area?",
-   question_options = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-   option_labels = {1: "Very poor", 10: "Excellent"}
-)
-
-q4 = QuestionNumerical(
-   question_name = "minutes_reading",
-   question_text = "On average, how many minutes do you spend consuming local news each day?",
-   min_value = 0, # optional
-   max_value = 1440 # optional
-)
-```
-
-### Adding questions to a survey
-
-Questions are passed to a Survey object as a list of question ids:
+Use `edsl.interop.qsf.import_qsf` to inspect a local QSF before running it. The report contains the draft survey, a mapping from each source occurrence to its EDSL question names, and diagnostics keyed by the source question, block or flow ID.
 
 ```python
-from edsl import Survey
+from edsl.interop.qsf import import_qsf
 
-survey = Survey(questions = [q1, q2, q3, q4])
+report = import_qsf("study.qsf")
+for finding in report.diagnostics:
+    print(finding.source_id, finding.category, finding.feature, finding.message)
+
+survey = report.as_survey(strict=True)
+survey.save("study.ep")
 ```
 
-Alternatively, questions can be added to a survey one at a time:
+`Survey.from_qsf(path, strict=True)` provides the same checked conversion. By default `Survey.from_qsf(path)` warns when the survey needs review. Unsupported questions may be omitted and draft flow may include several alternative paths. Review these findings before fielding.
+
+Full flow-block shuffles, including nested static blocks, map to native block
+orders. Advanced question layouts containing one whole-block random pool with
+one question per page map to question shuffling and exact-count sampling.
+The report records these mappings in `assignments`. Unconfigured balanced allocation, mixed
+layouts, multiple independent sampling pools, and unsafe routing remain review
+findings. See the [precise coverage and limitations](https://github.com/expectedparrot/edsl/blob/main/edsl/interop/qsf/README.md#randomization-support-at-import-time).
+Rehearse native order/sampling policies with local model execution and inspect
+`randomization.*` in Results; these mappings do not imply Humanize or full remote
+job-offload support.
+
+For balanced one-of-N direct blocks, opt into shared-state allocation with
+`ep surveys import-qsf study.qsf --output balanced.ep --allocation-scope study-1 --strict`
+or `Survey.from_qsf(source, allocation_scope="study-1", strict=True)`. Supply stable,
+nonempty text `respondent_id` agent traits. The machine reserves a least-assigned
+block at randomizer entry, breaks ties with a saved seed, and reuses each
+respondent's allocation on retry. Counts start at zero and measure assignments,
+not confirmed display or completion. The receipt reports state and identity
+requirements. Reuse the saved Survey and its backend to resume; a new import
+creates a fresh ledger. Translated branches, including nested gender × age
+branches, retain separate ledgers for their balanced randomizers. Only respondents
+who enter a branch are allocated there; the report records its `eligibility`.
+The QSF branch structure supplies the strata, with no additional trait list.
+Unmatched answers do not allocate, and overlapping branches remain overlapping.
+Unsupported predicates, balanced subsets, and randomizers with branch/randomizer
+alternatives still require review. Retry identity is per randomizer; changed
+blocking answers can enter a different ledger. See the importer's [counting and persistence contract](https://github.com/expectedparrot/edsl/blob/main/edsl/interop/qsf/README.md#balanced-one-of-n-blocks-through-shared-state).
+
+`native_gap` identifies a verified limitation of the native question type. `import_review` covers source features that need translation or verification. For exact-count rank items, `report.rankings[name].decode(cells)` converts a mapping of source choice IDs to rank strings into an ordered list of EDSL labels. `encode(answer)` maps the labels back to source IDs, including blank cells. The report holds this source mapping separately from the saved EDSL survey.
+
+
+## Assemble questions
+
+Construct questions before passing them to `Survey([...])`. Each question must have a unique name. See [Questions](/en/latest/questions) for choosing types; the survey controls how those questions work together.
+
+To choose what varies across interviews and see how to verify the draw in Results, use the [survey randomization guide](/en/latest/guides/survey_randomization). It includes worked designs for question banks, shuffled blocks, matrix rows, treatment schedules, and counterbalanced forms.
+
+## Randomize answer-option order
+
+Set `questions_to_randomize` on a survey to shuffle the answer options for selected questions independently for each interview. This also works when a question's entire option list is supplied by a scenario or a prior answer; EDSL resolves the list before drawing and reuses that interview's order for rendering, validation, and result metadata.
 
 ```python
-from edsl import Survey
+from edsl import Model, QuestionMultipleChoice, ScenarioList, Survey
 
-survey = Survey().add_question(q1).add_question(q2).add_question(q3).add_question(q4)
-```
-
-### Organizing questions into groups
-
-You can organize questions into logical groups using the `add_question_group()` method. This is useful for:
-- Analyzing responses by section
-- Organizing survey structure
-- Visualizing survey flow
-
-```python
-from edsl import Survey
-
-survey = Survey(questions = [q1, q2, q3, q4])
-
-# Create a group for the first two questions
-survey = survey.add_question_group(
-    start_question="consume_local_news",
-    end_question="sources", 
-    group_name="news_consumption"
+question = QuestionMultipleChoice(
+    question_name="pick",
+    question_text="Pick one.",
+    question_options="{{ scenario.options }}",
 )
+survey = Survey(
+    [question],
+    questions_to_randomize=["pick"],
+    options_to_pin={"pick": ["Other"]},
+)
+scenarios = ScenarioList.from_list(
+    "options",
+    [["A", "B", "Other"], ["X", "Y", "Other"]],
+)
+results = survey.by(scenarios).by(Model("gpt-4o-mini")).run(n=1)
 
-# Create another group for the remaining questions
-survey = survey.add_question_group(
-    start_question="rate_coverage",
-    end_question="minutes_reading",
-    group_name="news_quality"
+shown_options = results.select("question_options.pick").to_list()
+audit_orders = results.select("randomization.option_orders.pick").to_list()
+```
+
+Each scenario supplies its own full list; EDSL resolves that list first, then shuffles it independently for each interview. Here `Other` stays last because it is pinned in the source list's last position. `shown_options` and `audit_orders` contain the same realized order, while the answer value continues to refer to that option.
+
+```python
+from edsl import QuestionList, QuestionMultipleChoice, Survey
+
+pool = QuestionList(
+    question_name="pool",
+    question_text="List three possible recommendations.",
+)
+pick_from_pool = QuestionMultipleChoice(
+    question_name="recommendation",
+    question_text="Choose one recommendation.",
+    question_options={"from": "{{ pool.answer }}", "add": ["Other"]},
+)
+survey_from_answer = Survey(
+    [pool, pick_from_pool],
+    questions_to_randomize=["recommendation"],
+    options_to_pin={"recommendation": ["Other"]},
 )
 ```
 
-Groups are defined by contiguous ranges of questions and cannot overlap. Group names must be valid Python identifiers and cannot conflict with existing question names.
+The second pattern builds the choice list from a prior `QuestionList` answer and appends `Other` only if it is not already in the resolved list. The resulting whole list is randomized after it resolves; pinning keeps `Other` at the end.
 
-### Randomizing question options
+Results record the realized order in both `question_options.<name>` and `randomization.option_orders.<name>`, with the seed it was drawn from in `randomization.option_seeds.<name>`.
 
-If your survey includes multiple choice or checkbox questions, you can randomize the order of the options by passing a list of the question names to the questions_to_randomize parameter of the question constructor. For example, here we randomize the order of the options for q1 and q2:
+For CLI-authored surveys, configure and inspect the same policy with `ep`:
 
-```python
-from edsl import Survey
-
-survey = Survey(questions = [q1, q2, q3, q4],
-                questions_to_randomize=["consume_local_news", "sources"])
+```bash
+ep surveys set-option-randomization survey.ep \
+  --question pick \
+  --pin-options '{"pick":["Other"]}'
+ep surveys show survey.ep
+ep results select --file results.ep --column question_options.pick --column randomization.option_orders.pick --column randomization.option_seeds.pick --limit 5
 ```
 
-This will randomize the order of the options for both questions when they are administered.
+The pinned values are JSON, so numbers and other typed options can be written as JSON values. Inspect `question_options.<name>` in results to see the order used for each interview. Avoid randomizing ordered scales, numeric ranges, or yes/no choices. This setting randomizes answer options, not question order.
 
-## Running a survey
+<span id="applying-survey-rules" />
+<span id="survey-rules-logic" />
+<span id="id2" />
+<span id="key-methods" />
+<span id="question-memory" />
 
-Once constructed, a survey can be administered by calling the run() method. If question [Scenarios](/en/latest/scenarios), [Agents](/en/latest/agents) or [Language Models](/en/latest/language_models) have been specified, they are added to the survey with the by method when running it. (If no language model is specified, the survey will be run with the default model, which can be inspected by running Model().)
+## Logic, piping, and memory
 
-For example, here we run the survey with a simple agent persona and specify that GPT-4o should be used. Note that the agent and model can be added in either order, so long as each type of component is added at once (e.g., if using multiple agents or models, pass them as a list to the by() method):
+This example stops after the first question for respondents who have not used a feature. Otherwise, it pipes their description into a follow-up and supplies the earlier answer as memory. Constructing the survey makes no model calls.
 
-```python
-from edsl import Agent, Model
+<SurveyLogicExample />
 
-agent = Agent(traits = {"persona": "You are a teenager who hates reading."})
+A stop rule is evaluated after its question. A skip rule can bypass an individual question before it is asked. Write expressions using named answers, and test each possible route. Piping inserts an answer in question text; memory includes a previous question and answer in the context supplied to the model.
 
-model = Model("gpt-4o")
+See [Survey logic and piping](/en/latest/guides/survey_logic) for testing routes and [Survey messages](/en/latest/survey_messages) for instructions shown between questions.
 
-results = survey.by(agent).by(model).run()
+## Assign treatment conditions
+
+A Jobs object can attach an explicit schedule that maps each assignment unit to one of its scenario rows. The schedule is saved with the Jobs package and reused across retries and resumed execution. Its assignment unit controls whether conditions are shared across models and iterations:
+
+- `agent`: one condition per respondent, shared across models and iterations.
+- `agent_model`: one condition per respondent and model, shared across iterations.
+- `agent_iteration`: one condition per respondent and iteration, shared across models.
+- `agent_model_iteration`: one condition for each respondent, model, and iteration.
+
+Use `unit_id_field` to key the schedule by a unique agent trait such as `respondent_id`; otherwise keys use the saved agent positions (`agent:0`, `agent:1`, ...). Condition values point to scenario indices in the saved Jobs object. An `exact` balance promise is checked against the full schedule and rejected unless each condition has the same count.
+
+```json
+{
+  "version": 1,
+  "conditions": {"control": 0, "treatment": 1},
+  "schedule": {"agent:r1": "control", "agent:r2": "treatment"},
+  "unit": "agent",
+  "unit_id_field": "respondent_id",
+  "exposure_questions": ["outcome"],
+  "balance": "exact",
+  "planned_iterations": 1
+}
 ```
 
-## Job status information
+The `exposure_questions` list identifies survey questions whose presentation indicates that the assigned condition was encountered. Results record the assigned condition and its stable assignment ID separately from whether those questions were presented. Without exposure questions, exposure remains unknown. This first version supports explicit schedules on the default Cartesian Jobs plan; probability-based allocation, stratification, and Humanize schedules are unsupported and fail validation.
 
-When you run a survey, you will see a table of information about the job status. When the job completes, you can access the Results object that is generated in your workspace and at your account (if the survey is run remotely). You can specify the visibility and description of the results when running a survey remotely by passing the remote_inference_results_visibility and remote_inference_description parameters to the run() method, and modify them at your account at any time.
+Configure a saved Jobs package with `ep jobs set-treatment-assignment`, validate it, and inspect realized assignments in Results:
 
-For example, results of the above survey can be viewed at the following page which has been made public: [https://www.expectedparrot.com/content/4cfcf0c6-6aff-4447-90cb-cd9e01111a28](https://www.expectedparrot.com/content/4cfcf0c6-6aff-4447-90cb-cd9e01111a28).
-
-### Progress Report
-
-While a job is running you can view updates in a Progress Report with details on questions completed, models used and any exceptions generated. If remote inference is activated, a link to a Progress Report will appear automatically in the job status table. If you are running a survey locally, you can pass run(progress_bar=True) to view a report locally.
-
-### Exceptions Report
-
-If any exceptions are generated you can view details about them in an Exceptions Report, which includes information about the questions, agents, scenarios and models that generated exceptions together with error messages and tracebacks. If remote inference is activated, a link to an Exceptions Report will appear automatically in the job status table. If you are running a survey locally, the report details will appear in your console.
-
-### Running jobs in the background
-
-If you are running a survey remotely, you can choose to run it in the background by passing the background=True parameter to the run() method:
-
-```python
-results = survey.by(agent).by(model).run(background=True)
+```bash
+ep jobs set-treatment-assignment jobs.ep --policy treatment-policy.json
+ep validate --file jobs.ep
+ep run jobs.ep --local --output results.ep
+ep results select --file results.ep \
+  --column randomization.treatment_assignment.condition \
+  --column randomization.treatment_assignment.assignment_id \
+  --column randomization.treatment_exposure.exposed
 ```
 
-This allows you to continue working (or stop working) while your job completes. You can check progress at any time at the progress bar page or by calling the fetch() method, which checks for the results every 1.0 seconds by default or a specified interval:
+If an assignment unit includes iterations, `planned_iterations` must match the requested run count. Use `--clear` to remove the schedule. See the [CLI Guide](/en/latest/cli#create-and-validate-study-objects) for policy and key examples.
+
+## Randomize a linear scale's direction
+
+`QuestionLinearScale` displays options in their declared order, which may run
+low to high or high to low. For a model run or a [human survey](#in-a-human-survey),
+you can randomize whether each selected scale appears in that order or in
+reverse. The numeric values and their labels stay together: if `1` means
+"Very dissatisfied", it still means that when the display starts at `5`. This
+changes presentation order; it does not reverse-score responses.
+
+Choose the linear-scale questions when you build the survey:
 
 ```python
-results = survey.by(agent).by(model).run(background=True)
+from edsl import Model, ModelList, QuestionLinearScale, Survey
 
-# check progress every 5 seconds
-results.fetch(polling_interval = 5.0)
+satisfaction = QuestionLinearScale(
+    question_name="satisfaction",
+    question_text="How satisfied are you with the service?",
+    question_options=[1, 2, 3, 4, 5],
+    option_labels={1: "Very dissatisfied", 5: "Very satisfied"},
+)
+survey = Survey([satisfaction]).randomize_scale_direction("satisfaction")
 ```
 
-### Optional parameters
+The policy accepts one or more question names. Every named question must be a
+`QuestionLinearScale` with at least two options. A scale cannot use ordinary
+option shuffling at the same time. The method returns the survey, so it can be
+chained while constructing the instrument.
 
-There are optional parameters that can be passed to the run() method, including:
+### How assignments work
 
-- fresh=False - A boolean value to indicate whether to run the survey with fresh responses (default is False). Example: run(fresh=True) will generate fresh responses for each question.
-- n - The number of responses to generate for each question (default is 1). Example: run(n=5) will administer the same exact question (and scenario, if any) to an agent and model 5 times.
-- cache - A Cache object to use for caching responses (default is None). Example: run(cache=my_cache) will use the specified cache to store responses.
-- disable_remote_inference - A boolean value to indicate whether to run the survey locally while remote inference is activated (default is False). Example: run(disable_remote_inference=True).
-- remote_cache_description - A string value to describe the entries in the remote cache when the survey is run remotely. This description will be displayed on the Expected Parrot server and can be used to provide context for the survey. Example: run(remote_cache_description=”This is a survey about local news consumption.”).
-- remote_inference_description - A string value to describe the survey when it is run remotely. This description will be displayed on the Expected Parrot server and can be used to provide context for the survey. Example: run(remote_inference_description=”This is a survey about local news consumption.”).
-- remote_inference_results_visibility - A string value to indicate the visibility of the results on the Expected Parrot server, when a survey is being run remotely. Possible values are “public”, “unlisted” or “private” (default is “unlisted”). Visibility can also be modified on the platform. Example: run(remote_inference_results_visibility=”public”).
-- progress_bar=True - This parameter can be used to view a Progress Report locally. A link to a Progress Report will automatically be provided when you run a survey remotely.
-- background=True - This parameter can be used to run a survey in the background, allowing you to continue working (or stop working) while your job completes.
-- polling_interval - This parameter can be used to specify the interval (in seconds) at which to check for results when running a survey in the background. The default is 1.0 seconds. Example: run(polling_interval=5.0) will check for results every 5 seconds.
-- verbose=True - A boolean value to indicate whether to enable verbose logging (including a table of information about the job that is running) (default is True). Example: run(verbose=False) will disable verbose logging.
+EDSL draws forward or reverse independently for each scale and each
+agent/scenario/iteration assignment. The same draw is reused for every model
+variant in that assignment. This lets you compare models under the same scale
+presentation while getting a fresh assignment for another iteration. V1 uses
+independent 50/50 draws, so small samples may be uneven; it does not promise
+exact balance.
 
-## Survey rules & logic
-
-Rules can be applied to a survey with the add_skip_rule(), add_stop_rule() and add_rule() methods, which take a logical expression and the relevant questions.
-
-### Skip rules
-
-The add_skip_rule() method skips a question if a condition is met. The (2) required parameters are the question to skip and the condition to evaluate.
-
-Here we use add_skip_rule() to skip q2 if the response to “consume_local_news” is “Never”. Note that we can refer to the question to be skipped using either the id (“q2”) or question_name (“consume_local_news”):
+For example, this runs two models over two iterations. Within each iteration,
+both models see the same direction:
 
 ```python
-from edsl import Survey
+models = ModelList([Model("gpt-4o-mini"), Model("gpt-4o")])
+results = survey.by(models).run(n=2, offload_execution=False)
 
-survey = Survey(questions = [q1, q2, q3, q4])
-survey = survey.add_skip_rule(q2, "consume_local_news == 'Never'")
+audit = results.select(
+    "model.model",
+    "answer.satisfaction",
+    "randomization.scale_directions",
+    "randomization.scale_direction_seeds",
+    "randomization.scale_direction_assignment_id",
+    "randomization.option_orders",
+).to_list()
 ```
 
-This is equivalent:
+`offload_execution=False` is a Python `Jobs.run()` option that keeps job
+execution in the local runner; it is not a shell command. The model names above
+make live provider calls when their credentials are configured. The regression
+tests for this feature use local test models and do not make live provider calls.
+
+Each result row is one model interview. `scale_directions` records `forward`
+or `reverse` for each configured question. `option_orders` records the actual
+values shown, for example `[1, 2, 3, 4, 5]` or `[5, 4, 3, 2, 1]`.
+`scale_direction_assignment_id` is shared by model variants in the same
+agent/scenario/iteration assignment. `scale_direction_seeds` records the draw
+seeds for audit. The ordinary interview `randomization.assignment_id` remains
+unique to each model interview.
+
+### In a human survey
+
+Publish the survey with the policy as usual (see [Humanize](/en/latest/humanize)).
+Each response gets its own draw: a respondent who leaves and comes back sees
+the same directions, and a respondent who takes the survey again gets a new
+draw. A preview draws again each time it opens, so you can check both
+directions. Scales answered by a model inside the survey follow the policy too.
+
+Responses you retrieve record the draw in the same columns as a model run:
 
 ```python
-from edsl import Survey
-
-survey = Survey(questions = [q1, q2, q3, q4])
-survey = survey.add_skip_rule("sources", "consume_local_news == 'Never'")
+results = coop.get_human_survey_responses("your-human-survey-uuid")
+results.select(
+    "agent.response_uuid",
+    "answer.satisfaction",
+    "randomization.scale_directions",
+    "randomization.scale_direction_seeds",
+    "randomization.scale_direction_assignment_id",
+    "question_options.satisfaction_question_options",
+)
 ```
 
-We can run the survey and verify that the rule was applied:
+Each result row is one response. `scale_direction_assignment_id` is the
+response's ID, because nothing else shares its draw.
+`question_options.satisfaction_question_options` shows the values in the order
+the respondent saw them.
+
+### Save or edit the policy with the CLI
+
+The survey policy is serialized with JSON and `.ep` surveys. Set it on a saved
+survey package, validate the package, and inspect the saved policy:
+
+```bash
+ep surveys set-scale-direction-randomization survey.ep \
+  --question satisfaction \
+  --question trust
+ep validate --file survey.ep
+ep surveys show survey.ep
+```
+
+Remove the policy with `--clear`:
+
+```bash
+ep surveys set-scale-direction-randomization survey.ep --clear
+```
+
+Model runs apply this policy through the local runner. Full remote job offload
+does not support it, and a job whose survey has the policy is rejected before
+offload starts. The local runner can still use an API proxy for model calls.
+
+## Show a random subset of answer choices
+
+Use `option_sample_size` on a multiple-choice question to draw from its answer
+choices when the model reaches it. For example, to show three movies from a list
+supplied by the scenario:
 
 ```python
-results = survey.by(agent).by(model).run() # using the agent and model from the previous example
-results.select("consume_local_news", "sources", "rate_coverage", "minutes_reading")
+from edsl import QuestionMultipleChoice
+
+pick = QuestionMultipleChoice(
+    question_name="pick",
+    question_text="Which movie would you watch?",
+    question_options="{{ scenario.movies }}",
+    option_sample_size=3,
+    use_code=True,
+)
 ```
 
-This will print the answers, showing “None” for a skipped question (your own results for answers may vary):
+The local runner samples uniformly without replacement after resolving the
+list. A static list or a prior list answer also works. The pool must contain at
+least the requested number of distinct choices. Sampling and pinning choices
+cannot be combined. Each interview stores a seed so repeated renders reproduce
+the same choices in the same order. Code zero selects the first displayed
+choice. Results record the list under `question_options.pick` and
+`randomization.option_orders`. A skipped question has no displayed order.
 
-| answer.consume_local_news | answer.sources | answer.rate_coverage | answer.minutes_reading |
-| :--- | :--- | :--- | :--- |
-| Never | None | 4 | 0 |
+A human survey draws each respondent's sample when they start and shows only
+those choices, in the drawn order, on every visit. The answer must be one of
+them. If a list filled in from an earlier answer has fewer choices than the
+sample size, the respondent sees every choice in it.
 
-### Stop rules
+To set the same policy from the CLI, pass `--param option_sample_size=3` to
+`ep surveys create` or `ep surveys add-question`. Sampling currently requires
+local model execution. To rehearse either option sampling or a routed question-order
+block, use the local runner with a test model.
 
-The add_stop_rule() method stops the survey if a condition is met. The (2) required parameters are the question to stop at and the condition to evaluate.
+## Sample questions per respondent
+Use `sample_questions()` when every respondent should receive the same fixed questions plus an exact-size sample from an eligible pool. Sampling is uniform and without replacement. Required questions are included in the sample count; questions outside the eligible pool remain fixed.
+```python
+survey = Survey([consent, q1, q2, q3, q4, debrief])
+survey.sample_questions(
+    eligible_questions=["q1", "q2", "q3", "q4"],
+    sample_size=2,
+    required_questions=["q1"],
+)
+```
 
-Here we use add_stop_rule() to end the survey at q1 if the response is “Never” (note that we recreate the survey to demonstrate the stop rule alone):
+The sample size must be at least one and no larger than the eligible pool; required questions must fit within it. Sampling keeps declared question order among selected questions. A sampled question cannot depend on another eligible question unless that prerequisite is required. Display groups that overlap the eligible pool are rejected. Skip, stop, and jump rules work with sampling: a rule on a question that wasn't sampled never fires, a jump to it lands on the next question asked, and a condition that reads it sees no answer (`None`). So `{{ q.answer }} != 'Yes'` is true for an unsampled `q`, and `{{ q.answer }} == 'No'` is false. By default, each agent/scenario/iteration gets one sample shared across its model variants. The realized sample and seed are stored with each assignment, reused on retry/resume, and recorded in `randomization.sampled_questions` and `randomization.unselected_questions`. The latter identifies planned omissions separately from unanswered questions. In Humanize, each response draws its own sample when it starts and keeps it if the respondent leaves and comes back; questions left out are recorded as not presented. Eligible questions can't belong to a question group, and a Humanize survey that pages by group needs every question in one, so a survey can't do both: publishing or previewing it with `presentation: "group"` is refused. Page by question to sample questions.
+Use `ep surveys set-question-sampling` to configure the policy in a saved package and `ep surveys show` to inspect it. The [CLI Guide](/en/latest/cli#create-and-validate-study-objects) has an example.
+## Randomize question order within blocks
+Use `randomize_question_order()` to mark a contiguous set of independent questions as a named block. The questions change order inside the block. Surrounding questions keep their positions. `questions_to_randomize` remains the separate setting for answer-option order.
+```python
+survey = Survey([consent, trust, fairness, satisfaction, age])
+survey.randomize_question_order(
+    "attitudes", ["trust", "fairness", "satisfaction"]
+)
+```
+
+A consent rule can end the interview before the block. A forward jump can enter
+the first slot or bypass the whole block. To choose a follow-up using all the
+answers, declare a block exit rule. In this shopping study, the shopper sees
+both filters once, in either order. When both answers are `"yes"`, the shopper
+jumps past the general menu to the filtered menu.
 
 ```python
-survey = Survey(questions = [q1, q2, q3, q4])
-survey = survey.add_stop_rule(q1, "consume_local_news == 'Never'")
+survey = Survey([consent, natural, rating, general_menu, filtered_menu, done])
+survey.randomize_question_order("filters", ["natural", "rating"])
+survey.add_block_exit_rule(
+    "filters",
+    "{{ natural.answer }} == 'yes' and {{ rating.answer }} == 'yes'",
+    "filtered_menu",
+)
+survey.add_rule("general_menu", "True", "done")
 ```
 
-This time we see that the survey ended when the response to “consume_local_news” was “Never”:
+A stop rule on a question in the block comes first: if it matches, the survey
+ends, whichever rule was added first. Otherwise the most recently added matching
+exit rule wins. If none matches, the survey follows its ordinary next question. Saved
+surveys represent the exit as an after-rule on the last *declared* block member;
+the runner applies it after the last *presented* member.
+
+V1 preserves the named memory plan and rejects internal piping or memory dependencies and instructions between block members. Skip, stop, and jump rules follow the rules described in [Rules in randomized surveys](#rules-in-randomized-surveys). Blocks must be disjoint, contain at least two questions, and follow declared survey order. Within a submitted job, a respondent/scenario/iteration assignment gets the same order across models. The realized permutation and per-block seeds are saved with the interview, so retries and resumes reuse it. Results record `randomization.planned_question_order`; model task execution is serialized for surveys using this feature. In Humanize, each response draws its own order when it starts and keeps it if the respondent leaves and comes back. A Humanize survey that pages by question group needs every question in a group, so each block must be its own group; it is then shown on one page in the drawn order.
+Use `ep surveys add-question-order-block` to configure a block in a saved survey and `ep surveys show` to inspect it. See the [CLI Guide](/en/latest/cli#create-and-validate-study-objects) for the commands.
+
+## Randomize whole blocks in one survey
+
+Use `randomize_block_order()` when everyone should answer every section and the order of the sections should vary. For example, a survey can open with consent, present three concepts in any of six orders, and close with a debrief. A concept's rating and follow-up travel together.
 
 ```python
-results = survey.by(agent).run()
-results.select("consume_local_news", "sources", "rate_coverage", "minutes_reading")
+from edsl import Model, QuestionFreeText, Survey
+
+blocks = {
+    "A": ["rating_a", "why_a"],
+    "B": ["rating_b", "why_b"],
+    "C": ["rating_c", "why_c"],
+}
+names = ["consent", *blocks["A"], *blocks["B"], *blocks["C"], "debrief"]
+survey = Survey([QuestionFreeText(question_name=q, question_text=q) for q in names])
+survey.randomize_block_order("concepts", blocks)
+results = survey.by(Model("test", canned_response="ok")).run(
+    n=6, disable_remote_inference=True, disable_remote_cache=True,
+)
+print(results.select("randomization.planned_block_order", "answer.rating_a"))
 ```
 
-Output:
+Each agent, scenario, and iteration gets one uniform draw. Model variants share that draw within a job. Small samples can repeat an order or miss one entirely. To draw only from particular sequences, pass `allowed_orders=[["A","B","C"], ["B","C","A"], ["C","B","A"]]`. Every sequence must contain every block exactly once.
 
-| answer.consume_local_news | answer.sources | answer.rate_coverage | answer.minutes_reading |
-| :--- | :--- | :--- | :--- |
-| Never | None | None | None |
+The first argument names the order. The interview stores its assigned order at submission. Results record `randomization.planned_block_order` as a mapping from order name to blocks in the order shown, such as `{"concepts": ["C", "A", "B"]}`, and `randomization.planned_question_order`. A rating for A is always in `answer.rating_a`, even when A comes last.
 
-### Other rules
+To configure a saved survey and inspect a local run:
 
-The generalizable add_rule() method is used to specify the next question to administer based on a condition. The (3) required parameters are the question to evaluate, the condition to evaluate, and the question to administer next.
+```bash
+ep surveys set-block-order survey.ep --name concepts --blocks '{"A":["rating_a","why_a"],"B":["rating_b","why_b"],"C":["rating_c","why_c"]}'
+ep models create --model test --canned-response ok --output test-model.ep
+ep run --survey survey.ep --model_list test-model.ep --local --n 6 --output pilot.ep
+ep results select --file pilot.ep --column randomization.planned_block_order --column answer.rating_a
+```
 
-Here we use add_rule() to specify that if the response to “color” is “Blue” then q4 should be administered next:
+Run `ep surveys set-block-order survey.ep --clear` to restore the authored block positions, or add `--name concepts` to clear only that order.
+
+List the blocks and their questions in the authored survey order. They must form one continuous region, with instructions outside it. A fixed-order block can pipe a prior answer into a follow-up. Cross-block dependencies must hold in every permitted sequence. For example, if a shared-state write after A must finish before B starts, EDSL rejects any sequence that puts B first. To shuffle independent questions inside a block too, use `survey.randomize_question_order("A", blocks["A"])`. Skip, stop, and jump rules are checked as described in [Rules in randomized surveys](#rules-in-randomized-surveys). This release supports local EDSL model jobs. Humanize and full remote job offload reject the policy.
+
+### Several block orders
+
+A survey can have more than one block order. Each call to `randomize_block_order()` adds one, and calling again with a name already used replaces that order. An order's blocks must sit inside a single block of another order, or apart from it entirely. For example, shuffle three sections, and inside section A shuffle three pages after a fixed introduction:
 
 ```python
-survey = Survey(questions = [q1, q2, q3, q4])
-survey = survey.add_rule(q1, "consume_local_news == 'Never'", q4)
-```
-
-We can run the survey and verify that the rule was applied:
-
-```python
-results = survey.by(agent).run()
-results.select("consume_local_news", "sources", "rate_coverage", "minutes_reading")
-```
-
-We can see that both q2 and q3 were skipped but q4 was administered (and the response makes sense for the agent):
-
-| answer.consume_local_news | answer.sources | answer.rate_coverage | answer.minutes_reading |
-| :--- | :--- | :--- | :--- |
-| Never | None | None | 0 |
-
-### Show flow
-
-We can call the show_flow() method to display a graphic of the flow of the survey, and verify how any rules were applied. For example, here we show the flow of the survey above with the skip rule applied:
-
-```python
-survey = Survey(questions = [q1, q2, q3, q4])
-
-survey = survey.add_skip_rule(q2, "consume_local_news == 'Never'")
-
-survey.show_flow()
-```
-
-Output:
-
-<Frame>
-![Survey Flow Diagram with Skip Rule](/images/en/latest/show_flow.png)
-</Frame>
-
-If we add agent or scenario details to the survey questions, the flow diagram will also show this information. Here we modify the survey questions from above to include an agent trait:
-
-```python expandable
-from edsl import QuestionMultipleChoice, QuestionCheckBox, QuestionLinearScale, QuestionNumerical, Survey, Agent
-
-agent = Agent(traits = {
-   "nickname": "Robin",
-   "persona": "You are a teenager who hates reading."
+survey.randomize_block_order("sections", {
+    "A": ["a_intro", "red1", "red2", "green1", "blue1"],
+    "B": ["b1"],
+    "C": ["c1", "c2"],
 })
-
-# Adding the nickname to the question texts
-q1 = QuestionMultipleChoice(
-   question_name = "consume_local_news",
-   question_text = "Hey {{ agent.nickname }}, how often do you consume local news?",
-   question_options = ["Daily", "Weekly", "Monthly", "Never"]
-)
-
-q2 = QuestionCheckBox(
-   question_name = "sources",
-   question_text = "{{ agent.nickname }}, what are your most common sources of local news? (Select all that apply)",
-   question_options = ["Television", "Newspaper", "Online news websites", "Social Media", "Radio", "Other"]
-)
-
-q3 = QuestionLinearScale(
-   question_name = "rate_coverage",
-   question_text = "{{ agent.nickname }}, on a scale of 1 to 10, how would you rate the quality of local news coverage in your area?",
-   question_options = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-   option_labels = {1: "Very poor", 10: "Excellent"}
-)
-
-q4 = QuestionNumerical(
-   question_name = "minutes_reading",
-   question_text = "{{ agent.nickname }}, on average, how many minutes do you spend consuming local news each day?",
-   min_value = 0, # optional
-   max_value = 1440 # optional
-)
-
-survey = Survey(questions = [q1, q2, q3, q4]).add_stop_rule(q1, "consume_local_news == 'Never'")
-
-job = survey.by(agent)
-
-job.show_flow()
+survey.randomize_block_order("pages", {
+    "red": ["red1", "red2"],
+    "green": ["green1"],
+    "blue": ["blue1"],
+})
 ```
 
-Output:
+Each order is drawn independently, and `randomization.planned_block_order` records both: `{"sections": ["C", "A", "B"], "pages": ["green", "blue", "red"]}`. Block names must be unique across orders. A block that holds another order can't also shuffle its own questions, but a block inside it can, for example `survey.randomize_question_order("red", ["red1", "red2"])`. Use `clear_block_order("pages")` to remove one order, or `clear_block_order()` to remove all of them.
 
-<Frame>
-![Survey Flow Diagram with Agent Information](/images/en/latest/show_flow_agent.png)
-</Frame>
+## Rules in randomized surveys
 
-### Conditional expressions
+Skip, stop, and jump rules work alongside question order, whole-block order, and sampling, as long as each rule means the same thing in every order a respondent can get. EDSL checks this when you randomize and when you add a rule to a randomized survey, and refuses a rule that doesn't.
 
-The rule expressions themselves (“consume_local_news == ‘Never’”) are written in Python. An expression is evaluated to True or False, with the answer substituted into the expression. The placeholder for this answer is the name of the question itself. In the examples, the answer to q1 is substituted into the expression “consume_local_news == ‘Never’”, as the name of q1 is “consume_local_news”.
-
-## Piping
-
-Piping is a method of explicitly referencing components of a question in a later question. For example, here we use the answer to q0 in the prompt for q1:
-
-```python expandable
-from edsl import QuestionFreeText, QuestionList, Survey, Agent
-
-q0 = QuestionFreeText(
-   question_name = "color",
-   question_text = "What is your favorite color?",
-)
-
-q1 = QuestionList(
-   question_name = "examples",
-   question_text = "Name some things that are {{ color.answer }}.",
-)
-
-survey = Survey([q0, q1])
-
-agent = Agent(traits = {"persona": "You are a botanist."})
-
-results = survey.by(agent).run()
-
-results.select("color", "examples")
-```
-
-In this example, q0 will be administered before q1 and the response to q0 is piped into q1. Output:
-
-| answer.color | answer.examples |
-| :--- | :--- |
-| As a botanist, I find myself drawn to the vibrant greens of nature. Green is a color that symbolizes growth, life, and the beauty of plants, which are central to my work and passion. | [‘Leaves’, ‘Grass’, ‘Ferns’, ‘Moss’, ‘Green algae’] |
-
-If an answer is a list, we can use the list as the question_options in another question, or index items individually. Here we demonstrate examples of both:
-
-```python expandable
-from edsl import QuestionList, QuestionFreeText, QuestionMultipleChoice, Survey, Agent
-
-q_colors = QuestionList(
-   question_name = "colors",
-   question_text = "What are your 3 favorite colors?",
-   max_list_items = 3
-)
-
-q_examples = QuestionFreeText(
-   question_name = "examples",
-   question_text = "Name some things that are {{ colors.answer }}",
-)
-
-q_favorite = QuestionMultipleChoice(
-   question_name = "favorite",
-   question_text = "Which is your #1 favorite color?",
-   question_options = [
-      "{{ colors.answer[0] }}",
-      "{{ colors.answer[1] }}",
-      "{{ colors.answer[2] }}",
-   ]
-)
-
-survey = Survey([q_colors, q_examples, q_favorite])
-
-agent = Agent(traits = {"persona": "You are a botanist."})
-
-results = survey.by(agent).run()
-
-results.select("colors", "examples", "favorite")
-```
-
-Output:
-
-| answer.colors | answer.examples | answer.favorite |
-| :--- | :--- | :--- |
-| ['Green', 'Brown', 'Yellow'] | Certainly! Here are some things that can be green, brown, or yellow: <br/> **Green:** 1. Leaves - Many plants have green leaves due to chlorophyll, which is essential for photosynthesis. 2. Grass - Typically green, especially when healthy and well-watered. 3. Green Apples - Varieties like Granny Smith are known for their green color. <br/> **Brown:** 1. Tree Bark - The outer layer of trees is often brown, providing protection. 2. Soil - Many types of soil appear brown, indicating organic matter. 3. Acorns - These seeds from oak trees are generally brown when mature. <br/> **Yellow:** 1. Sunflowers - Known for their bright yellow petals. 2. Bananas - Yellow when ripe and ready to eat. 3. Daffodils - These flowers are often a vibrant yellow, heralding spring. | Green |
-
-### Piping with additional options
-
-In addition to piping answer lists directly as `question_options`, you can use a dict format to pipe options while adding additional static options.
-This is useful when you want to include piped options plus additional choices like "None of the above" or "Other".
-
-The dict format uses two keys:
-
-* `"from"` - A template string referencing the piped options (e.g., `"{{ q1.answer }}"`).
-* `"add"` - A list of additional static options to append
-
-For example:
-
-```python expandable
-from edsl import QuestionList, QuestionMultipleChoice, Survey, Agent
-
-q1 = QuestionList(
-   question_name = "colors",
-   question_text = "What are your 3 favorite colors?",
-   max_list_items = 3
-)
-
-# Use dict format to pipe options from q1 AND add additional options
-q2 = QuestionMultipleChoice(
-   question_name = "top_choice",
-   question_text = "Which is your #1 favorite color?",
-   question_options = {
-      "from": "{{ colors.answer }}",
-      "add": ["None of the above", "Other"]
-   }
-)
-
-survey = Survey([q1, q2])
-
-agent = Agent(traits = {"persona": "You are a botanist."})
-
-results = survey.by(agent).run()
-
-results.select("colors", "top_choice")
-```
-
-In this example, q2 will have the three colors from q1's answer, plus "None of the above" and "Other" as additional options.
-
-Output:
-
-| answer.colors | answer.top_choice |
-| :--- | :--- |
-| ['Green', 'Brown', 'Yellow'] | Green |
-
-The dict format also works when piping from scenario data:
+- **Skip rules** are accepted when every question the condition reads is asked first in every permitted order. Reading a question before the shuffled region is always fine. Reading a question in another moving block is refused unless `allowed_orders` always puts that block first.
+- **Stop rules** are accepted anywhere. The interview ends at that point in the respondent's own order.
+- **Jump rules** are accepted when they pass over the same questions in every order: within the fixed start or end, within a block that moves but isn't shuffled inside, or from before the shuffled region to after it.
 
 ```python
-from edsl import Scenario, QuestionMultipleChoice
+survey = Survey([QuestionFreeText(question_name=q, question_text=q) for q in
+                 ["intro", "uses_product", "a1", "a_why", "b1", "debrief"]])
+survey.add_skip_rule("a_why", "{{ uses_product.answer }} != 'Yes'")    # accepted
+survey.randomize_block_order("sections", {"A": ["a1", "a_why"], "B": ["b1"]})
+survey.add_skip_rule("b1", "{{ a1.answer }} == 'No'")
+# SurveyError: 'b1' is skipped based on 'a1', but a permitted order can ask 'b1' first.
+```
 
-scenario = Scenario({"available_colors": ["Red", "Blue", "Green"]})
+A skipped question waits only for the questions its condition reads, so skip rules don't limit which orders are possible.
 
-q = QuestionMultipleChoice(
-   question_name = "favorite_color",
-   question_text = "What's your favorite color?",
-   question_options = {
-      "from": "{{ scenario.available_colors }}",
-      "add": ["Other", "Prefer not to say"]
-   }
+To check routes through a randomized survey, `ep surveys check-paths --cases` accepts `block_order`, `question_order`, or `sampled_questions` on each case. Give `block_order` as a mapping, such as `{"sections": ["B", "A"]}`; a plain list is accepted when the survey has one block order. A case without them must hold in every permitted order, up to 24. Past that, name the order the case is about.
+
+## Prepare a run
+
+Combine a survey with scenarios, agents, and models using `by()` to construct a [Jobs](/en/latest/jobs) object. For example, `survey.by(messages).by(model)` prepares one interview per message scenario; calling `.run()` collects the answers. Use `survey.run()` when you want to ask it once with the default model and no custom profiles or scenarios. See [Model access](/en/latest/api_keys) for connecting a model.
+
+For human participants, use [Human studies](/en/latest/guides/human_studies). A web survey requires an Expected Parrot account.
+
+## Create a visual review survey
+
+Use `create_review_survey()` when reviewers need to inspect how every question
+looks before an instrument is fielded. It renders each source question as an HTML
+card, captures the card as an image, and creates a second survey containing:
+
+- an optional reviewer-name question;
+- an approval question for every source question; and
+- a conditional text question when the reviewer reports an issue.
+
+The method returns a review `Survey` and one `Scenario` containing all screenshots.
+Keep them together when previewing, running, or publishing the review:
+
+```python
+from edsl import ScenarioList, Survey
+
+source = Survey.example()
+review, screenshot_scenario = source.create_review_survey(
+    output_dir="review-screenshots",
 )
 
-results = q.by(scenario).run()
-```
-
-### Agent traits
-
-This can also be done with agent traits. For example:
-
-```python
-from edsl import Agent, QuestionFreeText
-
-a = Agent(traits = {'first_name': 'John'})
-
-q = QuestionFreeText(
-   question_text = 'What is your last name, {{ agent.first_name }}?',
-   question_name = "last_name"
+info = review.by(ScenarioList([screenshot_scenario])).humanize(
+    human_survey_name="Questionnaire review",
+    scenario_list_method="single_scenario",
 )
-
-job = q.by(a)
-
-job.prompts().select('user_prompt')
+print(info["respondent_url"])
 ```
 
-This code will output the text of the prompt for the question:
+`single_scenario` is important: the review instrument uses one scenario containing
+every image, rather than one respondent assignment per source question. The image
+is included in both the approval and feedback questions so the reviewer retains
+visual context after selecting the issue option.
 
-```python
-What is your last name, John?
+Automatic screenshots require Playwright and Chromium:
+
+```bash
+pip install playwright
+playwright install chromium
 ```
 
-We can also show both system and user prompts together with information about the question, agent and model by calling the show_prompts() method:
+In a build system that captures screenshots separately, pass the paths in source
+question order. This path does not require Playwright:
 
 ```python
-job.show_prompts()
-```
-
-Output:
-
-| user_prompt | system_prompt | interview_index | question_name | scenario_index | agent_index | model | estimated_cost |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| What is your last name, John? | You are answering questions as if you were a human. Do not break character. You are an agent with the following persona: \{‘first_name’: ‘John’\} | 0 | last_name | 0 | 0 | gpt-4o | 0.0005375 |
-
-## Question memory
-
-When an agent is taking a survey, they can be prompted to “remember” answers to previous questions. This can be done in several ways:
-
-### Full memory
-
-The method set_full_memory_mode() gives the agent all of the prior questions and answers at each new question in the survey, i.e., the first question and answer are included in the memory when answering the second question, both the first and second questions and answers are included in the memory when answering the third question, and so on. The method is called on the survey object:
-
-```python
-survey = Survey(questions = [q1, q2, q3, q4])
-survey = survey.set_full_memory_mode()
-```
-
-In the results, we can inspect the _user_prompt for each question to see that the agent was prompted to remember all of the prior questions:
-
-```python
-results = survey.by(agent).run()
-(
-   results
-   .select("consume_local_news_user_prompt", "sources_user_prompt", "rate_coverage_user_prompt", "minutes_reading_user_prompt")
+review, screenshot_scenario = source.create_review_survey(
+    screenshot_paths=["q0.png", "q1.png", "q2.png"],
 )
 ```
 
-This will print the prompt that was used for each question, and we can see that each successive prompt references all prior questions and answers that were given:
+### Customize the review instrument
 
-| prompt.consume_local_news_user_prompt | prompt.sources_user_prompt | prompt.rate_coverage_user_prompt | prompt.minutes_reading_user_prompt |
-| :--- | :--- | :--- | :--- |
-| How often do you consume local news? <br/> Daily Weekly Monthly Never <br/> Only 1 option may be selected. <br/> Respond only with a string corresponding to one of the options. <br/> After the answer, you can put a comment explaining why you chose that option on the next line. | What are your most common sources of local news? <br/> 0: Television <br/> 1: Newspaper <br/> 2: Online news websites <br/> 3: Social Media <br/> 4: Radio <br/> 5: Other <br/> Please respond only with a comma-separated list of the code of the options that apply, with square brackets. E.g., [0, 1, 3] <br/> After the answer, you can put a comment explaining your choice on the next line. | On a scale of 1 to 10, how would you rate the quality of local news coverage in your area? <br/> 1 : Very poor <br/> 10 : Excellent <br/> Only 1 option may be selected. <br/> Respond only with the code corresponding to one of the options. E.g., “1” or “10” by itself. <br/> After the answer, you can put a comment explaining why you chose that option on the next line. | On average, how many minutes do you spend consuming local news each day? <br/> Minimum answer value: 0 <br/> Maximum answer value: 1440 <br/> This question requires a numerical response in the form of an integer or decimal (e.g., -12, 0, 1, 2, 3.45, …). <br/> Respond with just your number on a single line. <br/> If your response is equivalent to zero, report ‘0’. <br/> After the answer, put a comment explaining your choice on the next line. |
-
-Note that this is slow and token-intensive, as the questions must be answered serially and requires the agent to remember all of the answers to the questions in the survey. In contrast, if the agent does not need to remember all of the answers to the questions in the survey, execution can proceed in parallel.
-
-### Lagged memory
-
-The method set_lagged_memory() gives the agent a specified number of prior questions and answers at each new question in the survey; we pass it the number of prior questions and answers to remember. Here we use it to give the agent just 1 prior question/answer at each question:
+The first value in `approval_options` means approval and causes the associated
+feedback question to be skipped. The second value means an issue was found.
+Custom text templates may use `{question_name}`, `{question_number}`, and
+`{screenshot}`. Always include `{screenshot}` when the image should be visible.
 
 ```python
-survey = Survey(questions = [q1, q2, q3, q4])
-survey = survey.set_lagged_memory(1)
-```
-
-We can inspect each _user_prompt again and see that the agent is only prompted to remember the last prior question/answer:
-
-```python
-results = survey.by(agent).run()
-
-(
-   results
-   .select("consume_local_news_user_prompt", "sources_user_prompt", "rate_coverage_user_prompt", "minutes_reading_user_prompt")
+review, screenshot_scenario = source.create_review_survey(
+    screenshot_paths=["q0.png", "q1.png", "q2.png"],
+    reviewer_question_text=None,
+    approval_options=("Approve", "Needs revision"),
+    review_question_text=(
+        "Review question {question_number} ({question_name}).\n\n{screenshot}"
+    ),
+    feedback_question_text=(
+        "What should change, and why?\n\n{screenshot}"
+    ),
+    question_name_prefix="wording_review",
+    screenshot_key_prefix="question_card",
 )
 ```
 
-This will print the prompts for each question:
+Use prefixes when combining generated review questions with another survey or
+when the default names would collide. The generated survey remains an ordinary
+`Survey`: you can edit questions, add instructions, change routing, apply a
+Humanize schema, or run it with agents before asking people to review it.
+Set `reviewer_question_name` when identity should be collected under a field name
+other than `reviewer_name`.
 
-| prompt.consume_local_news_user_prompt | prompt.sources_user_prompt | prompt.rate_coverage_user_prompt | prompt.minutes_reading_user_prompt |
-| :--- | :--- | :--- | :--- |
-| How often do you consume local news? <br/> Daily Weekly Monthly Never <br/> Only 1 option may be selected. <br/> Respond only with a string corresponding to one of the options. <br/> After the answer, you can put a comment explaining why you chose that option on the next line. | What are your most common sources of local news? <br/> 0: Television <br/> 1: Newspaper <br/> 2: Online news websites <br/> 3: Social Media <br/> 4: Radio <br/> 5: Other <br/> Please respond only with a comma-separated list of the code of the options that apply, with square brackets (e.g., [0, 1, 3]). <br/> After the answer, you can put a comment explaining your choice on the next line. | On a scale of 1 to 10, how would you rate the quality of local news coverage in your area? <br/> 1 : Very poor <br/> 10 : Excellent <br/> Only 1 option may be selected. <br/> Respond only with the code corresponding to one of the options (e.g., “1” or “10”). <br/> After the answer, you can put a comment explaining why you chose that option on the next line. | On average, how many minutes do you spend consuming local news each day? <br/> Minimum answer value: 0 <br/> Maximum answer value: 1440 <br/> This question requires a numerical response in the form of an integer or decimal (e.g., -12, 0, 1, 2, 3.45, …). <br/> Respond with just your number on a single line. <br/> If your response is equivalent to zero, report ‘0’. <br/> After the answer, put a comment explaining your choice on the next line. |
+## Edit and inspect a survey
 
-### Targeted memory
-
-The method add_targeted_memory() gives the agent a targeted prior question and answer when answering another specified question. We pass it the question to answer and the prior question/answer to remember when answering it. Here we use it to give the agent the question/answer to q1 when prompting it to answer q4:
+Access a question by name with `survey.get("feedback")` or `survey["feedback"]`. Use `survey.question_names` to inspect the order. To revise wording while keeping the original survey:
 
 ```python
-survey = Survey(questions = [q1, q2, q3, q4])
-survey = survey.add_targeted_memory(q4, q1)
+from edsl import QuestionFreeText, Survey
 
-results = survey.by(agent).run()
-
-(
-   results
-   .select("consume_local_news_user_prompt", "sources_user_prompt", "rate_coverage_user_prompt", "minutes_reading_user_prompt")
+survey = Survey([
+    QuestionFreeText(question_name="feedback", question_text="What should improve?"),
+])
+revised = survey.with_edited_question(
+    "feedback", {"question_text": "What one change would help you most?"}
 )
+renamed = revised.with_renamed_question("feedback", "priority")
+renamed.codebook()
 ```
 
-Output:
+`with_renamed_question()` also updates references to the question. `survey.rename({"old_name": "new_name", ...})` renames multiple questions. `codebook()` returns a dictionary of names and question text.
 
-| prompt.consume_local_news_user_prompt | prompt.sources_user_prompt | prompt.rate_coverage_user_prompt | prompt.minutes_reading_user_prompt |
-| :--- | :--- | :--- | :--- |
-| How often do you consume local news? <br/> Daily Weekly Monthly Never <br/> Only 1 option may be selected. <br/> Respond only with a string corresponding to one of the options. <br/> After the answer, you can put a comment explaining why you chose that option on the next line. | What are your most common sources of local news? <br/> 0: Television <br/> 1: Newspaper <br/> 2: Online news websites <br/> 3: Social Media <br/> 4: Radio <br/> 5: Other <br/> Please respond only with a comma-separated list of the code of the options that apply, with square brackets (e.g., [0, 1, 3]). <br/> After the answer, you can put a comment explaining your choice on the next line. | On a scale of 1 to 10, how would you rate the quality of local news coverage in your area? <br/> 1 : Very poor <br/> 10 : Excellent <br/> Only 1 option may be selected. <br/> Respond only with the code corresponding to one of the options (e.g., “1” or “10”). <br/> After the answer, you can put a comment explaining why you chose that option on the next line. | On average, how many minutes do you spend consuming local news each day? <br/> Minimum answer value: 0 <br/> Maximum answer value: 1440 <br/> This question requires a numerical response in the form of an integer or decimal (e.g., -12, 0, 1, 2, 3.45, …). <br/> Respond with just your number on a single line. <br/> If your response is equivalent to zero, report ‘0’. <br/> After the answer, put a comment explaining your choice on the next line. |
+| Task | Method and behavior |
+| --- | --- |
+| Move or remove a question | `survey.move_question("feedback", new_index=0)` and `survey.delete_question("feedback")` modify the survey. If a surviving routing rule reads the answer being removed, deletion reports the affected rules before changing the survey. Deletion preserves the group membership of every remaining question and removes a group when its last question is deleted. An item removed from a randomized survey also leaves its sampling pool and shuffle settings. The configured draw size is preserved. If too few eligible questions would remain, revise the pool or draw size first. |
+| Build a smaller questionnaire | `survey.subset("q1", "q2")` keeps those questions; `survey.drop("q3")` removes named questions. Both return a new Survey. Reapply and check routing, instructions, and memory for the new instrument. |
+| Inspect question definitions as rows | `survey.to_dataset()` or `survey.to_scenario_list()`; `survey.select("question_name", "question_text")` selects columns of a table, not a smaller Survey. |
+| Inspect routing | `survey.show_rules()` displays rules; `survey.show_flow()` renders the design as Mermaid text; the optional `pydot` renderer requires Graphviz. |
+| Export for review | `survey.to_markdown()` returns the question table. Use `survey.to_markdown(style="questionnaire")` for numbered questions, matrix grids, and routing. Pass `with_question_names=True` or `with_question_types=True` to include metadata in the headings, and `expand_options=True` to show every dropdown choice. `survey.to_docx("survey.docx")` and `survey.to_html(filename="survey.html")` return FileStore objects and write the files. |
+| Prepare execution without added components | `survey.to_jobs()` returns Jobs. `survey.run(...)` and `await survey.run_async(...)` execute the survey with run options. |
 
-### Memory collection
+For grouped human survey pages, use `survey.add_question_group(start_question, end_question, group_name)`; `get_question_group(question)` reports a question's group. See [Question groups](/en/latest/humanize_groups) for grouping constraints.
 
-The add_memory_collection() method is used to add sets of prior questions and answers to a given question. We pass it the question to be answered and the list of questions/answers to be remembered when answering it. For example, we can add the questions/answers for both q1 and q2 when prompting the agent to answer q4:
+### Visualize groups, randomization, and allocation
+
+For a worked tour with diagrams, see [Randomization, illustrated](/en/latest/guides/randomization_visual_tutorial).
+
+`show_flow()` includes page groups, question-order blocks, nested block-order policies,
+question sampling (including required members), and answer-option randomization.
+Compatible groups are nested; overlapping groups use membership links rather than
+duplicating questions. Pages and reorderable blocks have distinct labels.
 
 ```python
-survey = Survey(questions = [q1, q2, q3, q4])
-survey = survey.add_memory_collection(q4, [q1, q2])
+# Save Mermaid source without installing Graphviz or opening a window.
+survey.show_flow("survey-flow.mmd", renderer="mermaid")
 
-results = survey.by(agent).run()
-
-(
-   results
-   .select("consume_local_news_user_prompt", "sources_user_prompt", "rate_coverage_user_prompt", "minutes_reading_user_prompt")
-)
+# Save a PNG with optional pydot and Graphviz installed.
+survey.show_flow("survey-flow.png", renderer="pydot")
 ```
 
-Output:
+The diagram shows **authored order**, not one respondent's realized order. Policy
+links describe which blocks move together and which questions can be sampled.
+Skip gates precede the affected question's state operations. Block-exit rules attach
+to the block because they fire after its last *presented* member, which can differ
+from its last authored member.
 
-| prompt.consume_local_news_user_prompt | prompt.sources_user_prompt | prompt.rate_coverage_user_prompt | prompt.minutes_reading_user_prompt |
-| :--- | :--- | :--- | :--- |
-| How often do you consume local news? <br/> Daily Weekly Monthly Never <br/> Only 1 option may be selected. <br/> Respond only with a string corresponding to one of the options. <br/> After the answer, you can put a comment explaining why you chose that option on the next line. | What are your most common sources of local news? <br/> 0: Television <br/> 1: Newspaper <br/> 2: Online news websites <br/> 3: Social Media <br/> 4: Radio <br/> 5: Other <br/> Please respond only with a comma-separated list of the code of the options that apply, with square brackets (e.g., [0, 1, 3]). <br/> After the answer, you can put a comment explaining your choice on the next line. | On a scale of 1 to 10, how would you rate the quality of local news coverage in your area? <br/> 1 : Very poor <br/> 10 : Excellent <br/> Only 1 option may be selected. <br/> Respond only with the code corresponding to one of the options (e.g., “1” or “10”). <br/> After the answer, you can put a comment explaining why you chose that option on the next line. | On average, how many minutes do you spend consuming local news each day? <br/> Minimum answer value: 0 <br/> Maximum answer value: 1440 <br/> This question requires a numerical response in the form of an integer or decimal (e.g., -12, 0, 1, 2, 3.45, …). <br/> Respond with just your number on a single line. <br/> If your response is equivalent to zero, report ‘0’. <br/> After the answer, put a comment explaining your choice on the next line. |
+For surveys with shared state—including QSF balanced allocation—the diagram shows
+before-question writes, reads, and after-answer writes in their execution sequence.
+Machine summaries include the state identity, scope, fields, commands, and view.
+Dashed links distinguish state/data dependencies from navigation. Separate allocation
+machines remain separate, so branch-specific balancing is visible alongside the
+answer-based eligibility rules.
 
-## Costs
+Rendering does not draw a randomized path, execute a command, or access live ledger
+values. To inspect a machine's transition definitions in detail, use
+[`machine.show_diagram()`](/en/latest/shared-state/machines#visualizing-a-machine).
 
-Before running a survey, you can estimate the cost of running the survey in USD and the number of credits needed to run it remotely at the Expected Parrot server. After running a survey, you can see details on the actual cost of each response in the results. The costs are calculated based on the estimated and actual number of tokens used in the survey and the model(s) used to generate the prompts.
+### Apply a reminder to selected simulated questions
 
-### Estimated costs
+To show the same budget cue at two price ratings and keep an intervening taste rating blind, save the approved sentence in `budget.txt` and run:
 
-Before running a survey, you can estimate the cost in USD of running the survey by calling the estimate_job_cost() method on a Job object (a survey combined with one or more models). This method returns a dictionary with the estimated costs and tokens for each model used with the survey. You can also estimate credits needed to run a survey remotely at the Expected Parrot server by passing the job to the remote_inference_cost() method of a `Coop` client object.
+```sh
+ep surveys add-instruction menu.ep --name budget --text budget.txt --for-question price_first --for-question price_revised --output pilot.ep
+```
 
-Example:
+The command creates one named survey instruction and activates it at the selected questions in the current survey order. The JSON field `instruction_questions` lists where the instruction applies. Question wording and memory settings are preserved. For simulated prompts, a later `ChangeInstruction(drop=["budget"])` disables the cue even after an earlier `keep` restored it. Older EDSL versions could keep a restored cue active after a later drop. Use the updated EDSL version to run the saved design. Check the prompts again if you reorder the questionnaire.
+
+You can revise an existing instruction by the name shown in `ep surveys show`.
+For example, a driver study used a monthly reminder for fuel and repairs. The
+new weekly reminder applies to mileage and fuel, with a route question in between.
+
+```bash
+ep surveys update-instruction fleet.ep reporting_period \
+  --text "Use the last seven days, including today." \
+  --for-question miles --for-question fuel --output weekly.ep
+```
+
+The receipt lists `miles` and `fuel` in `instruction_questions`. The named
+questions are the complete new scope. For a wording-only edit, omit the
+`--for-question` flags to retain the existing placements. `--text` also
+accepts a text file and `--preamble` changes the instruction's introductory
+line. Reopen the survey with `ep surveys check-prompts` to verify what the
+model receives at a target question and at a question in between.
+
+## Prepare a translation worksheet
+
+To give a translator a blank worksheet from a saved survey, run the following command.
+
+```bash
+ep surveys export-wording survey.ep --output wording.csv --source-heading English --translation-heading Spanish
+```
+
+Each row carries the saved question or instruction ID, an optional scale-point code, the original wording and an empty translation cell. The worksheet follows the authored question and instruction order and includes stems, text choices, matrix rows and scale anchors. It preserves line breaks and template expressions such as `{{ city }}`. The command reports dynamic choice templates that need review with actual study data. Messages configured separately on a human survey deployment live in the deployment settings.
+
+## Import, save, and reuse
+
+Use the [Importing data](/en/latest/guides/importing_data) guide to load data for questions and respondent profiles. Review imported questionnaire text, answer types, and branching before fielding it. See the [Builder guide](/en/latest/survey_builder) for visual questionnaire import; use the installed CLI's `ep surveys --help` for available survey operations.
+
+Save a survey as an `.ep` package and reopen it in another session. See [Saving and sharing objects](/en/latest/guides/saving_objects) and [Survey package format](/en/latest/survey_ep_format) for the basic workflow and format details.
+
+<span id="survey-class" />
+
+## Common methods
+
+| Call | Arguments and result |
+| --- | --- |
+| `Survey([question, ...])` | Create a survey with questions in the supplied order. |
+| `survey.add_question(question, index=None)` | Insert a question at the given index, or append it when the index is omitted; return the survey. |
+| `survey.add_skip_rule(question, expression)` | Skip the named question when the expression is true before it is asked. |
+| `survey.add_stop_rule(question, expression)` | End the survey when the expression is true after the named question. |
+| `survey.add_targeted_memory(focal_question, prior_question)` | Include a prior question and answer in the focal question's model context. |
+| `survey.by(agents).by(scenarios).by(model)` | Return a Jobs object configured with those study components. |
+| `survey.save("survey.ep")` / `Survey.load("survey.ep")` | Save and restore the survey definition locally. |
+
+Rule and memory methods accept question names or question objects. They return the survey so you can chain calls. For example, this constructs a two-question survey with a stop rule:
 
 ```python
-from edsl import QuestionFreeText, Survey, Agent, Model
+from edsl import QuestionYesNo, QuestionFreeText, Survey
 
-q0 = QuestionFreeText(
-    question_name = "favorite_flower",
-    question_text = "What is the name of your favorite flower?"
-)
-q1 = QuestionFreeText(
-    question_name = "flower_color",
-    question_text = "What color is {{ favorite_flower.answer }}?"
-)
-
-survey = Survey(questions = [q0, q1])
-
-a = Agent(traits = {"persona":"You are a botanist on Cape Cod."})
-
-m = Model("gpt-4o")
-
-job = survey.by(a).by(m)
-
-estimated_job_cost = job.estimate_job_cost()
-estimated_job_cost
+used = QuestionYesNo(question_name="used", question_text="Have you used this service?")
+feedback = QuestionFreeText(question_name="feedback", question_text="What should improve?")
+survey = Survey([used, feedback]).add_stop_rule("used", "{{ used.answer }} == 'No'")
 ```
 
-Output:
-
-```json
-{'estimated_total_cost_usd': 0.0008625000000000001,
-'estimated_total_input_tokens': 85,
-'estimated_total_output_tokens': 65,
-'model_costs': [{'inference_service': 'openai',
-   'model': 'gpt-4o',
-   'estimated_cost_usd': 0.0008625000000000001,
-   'estimated_input_tokens': 85,
-   'estimated_output_tokens': 65}]}
-```
-
-To get the estimated cost in credits to run the job remotely:
-
-```python
-from edsl import Coop
-
-coop = Coop()
-
-estimated_remote_inference_cost = coop.remote_inference_cost(job) # using the job object from above
-estimated_remote_inference_cost
-```
-
-Output:
-
-```json
-{'credits': 0.09, 'usd': 0.0008650000000000001}
-```
-
-Details of the calculations for these methods can be found in the credits section.
-
-### Actual costs
-
-The actual costs of running a survey are stored in the survey results. Details about the cost of each response can be accessed in the raw_model_response fields of the results dataset. For each question that was run, the following columns will appear in results:
-
-- **raw_model_response.\<question_name>_cost**: The cost in USD for the API call to a language model service provider.
-- **raw_model_response.\<question_name>_one_usd_buys**: The number of tokens that can be purchased with 1 USD (for reference).
-- **raw_model_response.\<question_name>_raw_model_response**: A dictionary containing the raw response for the question, which includes the input text and tokens, output text and tokens, and other information about the API call. This dictionary is specific to the language model service provider and may contain additional information about the response.
-
-The cost in credits of a response is calculated as follows:
-
-- The number of input tokens is multiplied by the input token rate set by the language model service provider.
-- The number of output tokens is multiplied by the output token rate set by the language model service provider.
-- The total cost in USD is converted to credits (1 USD = 100 credits).
-- The total cost in credits is rounded up to the nearest 1/100th of a credit.
-
-To learn more about these methods and calculations, please see the credits section.
-
-## Survey class
-
-> ### *class* edsl.surveys.Survey(*questions: List['QuestionType'] | None = None*, *memory_plan: 'MemoryPlan' | None = None*, *rule_collection: 'RuleCollection' | None = None*, *question_groups: 'QuestionGroupType' | None = None*, *name: str | None = None*, *questions_to_randomize: List[str] | None = None*)[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Bases: [`Base`](/en/latest/base#base-class "edsl.base.base_class.Base")
-
-A collection of questions with logic for navigating between them.
-
-Survey is the main class for creating, modifying, and running surveys. It supports:
-
-- Skip logic: conditional navigation between questions based on previous answers
-- Memory: controlling which previous answers are visible to agents
-- Question grouping: organizing questions into logical sections
-- Randomization: randomly ordering certain questions to reduce bias
-- Instructions: adding non-question elements to guide respondents
-
-A Survey instance can be used to: 1. Define a set of questions and their order 2. Add rules for navigating between questions 3. Run the survey with agents or humans 4. Export the survey in various formats
-
-The survey maintains the order of questions, any skip logic rules, and handles serialization for storage or transmission.
-
-> #### __init__(*questions: List['QuestionType'] | None = None*, *memory_plan: 'MemoryPlan' | None = None*, *rule_collection: 'RuleCollection' | None = None*, *question_groups: 'QuestionGroupType' | None = None*, *name: str | None = None*, *questions_to_randomize: List[str] | None = None*)[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Initialize a new Survey instance.
-
-This constructor sets up a new survey with the provided questions and optional configuration for memory, rules, grouping, and randomization.
-
-> **Args:**
-
-**questions: A list of question objects to include in the survey.**
-
-Can include QuestionBase objects, Instructions, and ChangeInstructions.
-
-**memory_plan: Defines which previous questions and answers are available**
-
-when answering each question. If None, a default plan is created.
-
-**rule_collection: Contains rules for determining which question comes next**
-
-based on previous answers. If None, default sequential rules are created.
-
-question_groups: A dictionary mapping group names to (start_idx, end_idx)
-
-tuples that define groups of questions.
-
-name: DEPRECATED. The name of the survey. questions_to_randomize: A list of question names to randomize when the
-
-survey is drawn. This affects the order of options in these questions.
-
-Examples:
-
-Create a basic survey with three questions:
-
-```python
->>> from edsl import QuestionFreeText
->>> q1 = QuestionFreeText(question_text="What is your name?", question_name="name")
->>> q2 = QuestionFreeText(question_text="What is your favorite color?", question_name="color")
->>> q3 = QuestionFreeText(question_text="Is a hot dog a sandwich?", question_name="food")
->>> s = Survey([q1, q2, q3])
-```
-
-Create a survey with question groups:
-
-```python
->>> s = Survey([q1, q2, q3], question_groups={"demographics": (0, 1), "food_questions": (2, 2)})
-```
-
-> #### add_instruction(*instruction: Instruction | ChangeInstruction*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.survey.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Add an instruction to the survey.
-
-**Parameters:** **instruction** – The instruction to add to the survey.
-
-```python
->>> from edsl import Instruction
->>> i = Instruction(text="Pay attention to the following questions.", name="intro")
->>> s = Survey().add_instruction(i)
->>> s._instruction_names_to_instructions
-{'intro': Instruction(name="intro", text="Pay attention to the following questions.")}
->>> s._pseudo_indices
-{'intro': -0.5}
-```
-
-> #### add_memory_collection(*focal_question: [QuestionBase](/en/latest/questions#questionbase-class "edsl.questions.QuestionBase") | str*, *prior_questions: List[[QuestionBase](/en/latest/questions#questionbase-class "edsl.questions.QuestionBase") | str]*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Configure the survey so a specific question has access to multiple prior questions.
-
-This method allows you to define memory relationships between specific questions. When an agent answers the focal_question, it will have access to all the questions and answers specified in prior_questions.
-
-> **Args:**
-
-**focal_question: The question for which to add memory, specified either as a**
-
-QuestionBase object or its question_name string.
-
-**prior_questions: A list of prior questions to remember, each specified either**
-
-as a QuestionBase object or its question_name string.
-
-> **Returns:**
-
-Survey: The modified survey instance (allows for method chaining).
-
-> **Examples:**
-
-When answering q2, remember the answers to both q0 and q1:
-
-```python
->>> s = Survey.example().add_memory_collection("q2", ["q0", "q1"])
->>> s.memory_plan
-{'q2': Memory(prior_questions=['q0', 'q1'])}
-```
-
-> #### add_question(*question: [QuestionBase](/en/latest/questions#questionbase-class "edsl.questions.QuestionBase")*, *index: int | None = None*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Add a question to survey.
-
-**Parameters:**
-
-- **question** – The question to add to the survey.
-- **question_name** – The name of the question. If not provided, the question name is used.
-
-The question is appended at the end of the self.questions list A default rule is created that the next index is the next question.
-
-```python
->>> from edsl import QuestionMultipleChoice
->>> q = QuestionMultipleChoice(question_text = "Do you like school?", question_options=["yes", "no"], question_name="q0")
->>> s = Survey().add_question(q)
-
-# Adding a question with a duplicate name would raise SurveyCreationError
-```
-
-> #### add_question_group(*start_question: [QuestionBase](/en/latest/questions#questionbase-class "edsl.questions.QuestionBase") | str*, *end_question: [QuestionBase](/en/latest/questions#questionbase-class "edsl.questions.QuestionBase") | str*, *group_name: str*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Create a logical group of questions within the survey.
-
-Question groups allow you to organize questions into meaningful sections, which can be useful for: - Analysis (analyzing responses by section) - Navigation (jumping between sections) - Presentation (displaying sections with headers)
-
-Groups are defined by a contiguous range of questions from start_question to end_question, inclusive. Groups cannot overlap with other groups.
-
-> **Args:**
-
-**start_question: The first question in the group, specified either as a**
-
-QuestionBase object or its question_name string.
-
-**end_question: The last question in the group, specified either as a**
-
-QuestionBase object or its question_name string.
-
-**group_name: A name for the group. Must be a valid Python identifier**
-
-and must not conflict with existing group or question names.
-
-> **Returns:**
-
-Survey: The modified survey instance (allows for method chaining).
-
-> **Raises:**
-
-SurveyCreationError: If the group name is invalid, already exists,
-
-conflicts with a question name, if start comes after end, or if the group overlaps with an existing group.
-
-> **Examples:**
-
-Create a group of questions for demographics:
-
-```python
->>> s = Survey.example().add_question_group("q0", "q1", "group1")
->>> s.question_groups
-{'group1': (0, 1)}
-```
-
-Group names must be valid Python identifiers:
-
-```python
->>> from edsl.surveys.exceptions import SurveyCreationError
->>> # Example showing invalid group name error
->>> try:
-...     Survey.example().add_question_group("q0", "q2", "1group1")
-... except SurveyCreationError:
-...     print("Error: Invalid group name (as expected)")
-Error: Invalid group name (as expected)
-```
-
-Group names can’t conflict with question names:
-
-```python
->>> # Example showing name conflict error
->>> try:
-...     Survey.example().add_question_group("q0", "q1", "q0")
-... except SurveyCreationError:
-...     print("Error: Group name conflicts with question name (as expected)")
-Error: Group name conflicts with question name (as expected)
-```
-
-Start question must come before end question:
-
-```python
->>> # Example showing index order error
->>> try:
-...     Survey.example().add_question_group("q1", "q0", "group1")
-... except SurveyCreationError:
-...     print("Error: Start index greater than end index (as expected)")
-Error: Start index greater than end index (as expected)
-```
-
-> #### add_rule(*question: 'QuestionBase' | str*, *expression: str*, *next_question: 'QuestionBase' | str | int | EndOfSurveyParent*, *before_rule: bool = False*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Add a conditional rule for navigating between questions in the survey.
-
-Rules determine the flow of questions based on conditional expressions. When a rule’s expression evaluates to True, the survey will navigate to the specified next question, potentially skipping questions or jumping to an earlier question.
-
-By default, rules are evaluated *after* a question is answered. When before_rule=True, the rule is evaluated before the question is presented (which is useful for skip logic).
-
-> **Args:**
-
-**question: The question this rule applies to, either as a QuestionBase object**
-
-or its question_name string.
-
-**expression: A string expression that will be evaluated to determine if the**
-
-rule should trigger. Can reference previous questions’ answers using the template syntax, e.g., “\{\{ q0.answer }} == ‘yes’”.
-
-**next_question: The destination question to jump to if the expression is True.**
-
-Can be specified as a QuestionBase object, a question_name string, an index, or the EndOfSurvey class to end the survey.
-
-**before_rule: If True, the rule is evaluated before the question is presented.**
-
-If False (default), the rule is evaluated after the question is answered.
-
-> **Returns:**
-
-Survey: The modified survey instance (allows for method chaining).
-
-> **Examples:**
-
-Add a rule that navigates to q2 if the answer to q0 is ‘yes’:
-
-```python
->>> s = Survey.example().add_rule("q0", "{{ q0.answer }} == 'yes'", "q2")
->>> s.next_question("q0", {"q0.answer": "yes"}).question_name
-'q2'
-```
-
-Add a rule to end the survey conditionally:
-
-```python
->>> from edsl.surveys.base import EndOfSurvey
->>> s = Survey.example().add_rule("q0", "{{ q0.answer }} == 'end'", EndOfSurvey)
-```
-
-> #### add_skip_rule(*question: 'QuestionBase' | str*, *expression: str*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Add a rule to skip a question based on a conditional expression.
-
-Skip rules are evaluated *before* the question is presented. If the expression evaluates to True, the question is skipped and the flow proceeds to the next question in sequence. This is different from jump rules which are evaluated *after* a question is answered.
-
-> **Args:**
-
-**question: The question to add the skip rule to, either as a QuestionBase object**
-
-or its question_name string.
-
-**expression: A string expression that will be evaluated to determine if the**
-
-question should be skipped. Can reference previous questions’ answers using the template syntax, e.g., “\{\{ q0.answer }} == ‘yes’”.
-
-> **Returns:**
-
-Survey: The modified survey instance (allows for method chaining).
-
-> **Examples:**
-
-Skip q0 unconditionally (always skip):
-
-```python
->>> from edsl import QuestionFreeText
->>> q0 = QuestionFreeText.example()
->>> q0.question_name = "q0"
->>> q1 = QuestionFreeText.example()
->>> q1.question_name = "q1"
->>> s = Survey([q0, q1]).add_skip_rule("q0", "True")
->>> s.next_question("q0", {}).question_name
-'q1'
-```
-
-Skip a question conditionally:
-
-```python
->>> q2 = QuestionFreeText.example()
->>> q2.question_name = "q2"
->>> s = Survey([q0, q1, q2])
->>> s = s.add_skip_rule("q1", "{{ q0.answer }} == 'skip next'")
-```
-
-> #### add_stop_rule(*question: [QuestionBase](/en/latest/questions#questionbase-class "edsl.questions.QuestionBase") | str*, *expression: str*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Add a rule that stops the survey. The rule is evaluated *after* the question is answered. If the rule is true, the survey ends.
-
-**Parameters:**
-
-- **question** – The question to add the stop rule to.
-- **expression** – The expression to evaluate.
-
-If this rule is true, the survey ends.
-
-Here, answering “yes” to q0 ends the survey:
-
-```python
->>> s = Survey.example().add_stop_rule("q0", "{{ q0.answer }} == 'yes'")
->>> s.next_question("q0", {"q0.answer": "yes"})
-EndOfSurvey
-```
-
-By comparison, answering “no” to q0 does not end the survey:
-
-```python
->>> s.next_question("q0", {"q0.answer": "no"}).question_name
-'q1'
-
-# Using invalid operators like ‘<>’ would raise SurveyCreationError
-```
-
-> #### add_targeted_memory(*focal_question: [QuestionBase](/en/latest/questions#questionbase-class "edsl.questions.QuestionBase") | str*, *prior_question: [QuestionBase](/en/latest/questions#questionbase-class "edsl.questions.QuestionBase") | str*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Configure the survey so a specific question has access to a prior question’s answer.
-
-This method allows you to define memory relationships between specific questions. When an agent answers the focal_question, it will have access to the prior_question and its answer, regardless of other memory settings.
-
-> **Args:**
-
-focal_question: The question for which to add memory, specified either as a
-
-QuestionBase object or its question_name string.
-
-prior_question: The prior question to remember, specified either as a
-
-QuestionBase object or its question_name string.
-
-> **Returns:**
-
-Survey: The modified survey instance (allows for method chaining).
-
-> **Examples:**
-
-When answering q2, remember the answer to q0:
-
-```python
->>> s = Survey.example().add_targeted_memory("q2", "q0")
->>> s.memory_plan
-{'q2': Memory(prior_questions=['q0'])}
-```
-
-> #### *classmethod* auto_survey(*overall_question: str*, *population: str*, *num_questions: int*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.survey.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Create a survey with a single question that asks the user how they are doing.
-
-> #### by(**args: 'Agent' | 'Scenario' | 'LanguageModel' | 'AgentList' | 'ScenarioList' | 'ModelList'*) → [Jobs](/en/latest/jobs#jobs-class "edsl.jobs.Jobs")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Add components to the survey and return a runnable Jobs object.
-
-This method is the primary way to prepare a survey for execution. It adds the necessary components (agents, scenarios, language models) to create a Jobs object that can be run to generate responses to the survey.
-
-The method can be chained to add multiple components in sequence.
-
-> **Args:**
-
-[*](/en/latest/#id3)**args: One or more components to add to the survey. Can include:**
-
-- Agent: The persona that will answer the survey questions
-- Scenario: The context for the survey, with variables to substitute
-- LanguageModel: The model that will generate the agent’s responses
-
-> **Returns:**
-
-Jobs: A Jobs object that can be run to execute the survey.
-
-> **Examples:**
-
-Create a runnable Jobs object with an agent and scenario:
-
-```python
->>> s = Survey.example()
->>> from edsl.agents import Agent
->>> from edsl import Scenario
->>> s.by(Agent.example()).by(Scenario.example())
-Jobs(...)
-```
-
-Chain all components in a single call:
-
-```python
->>> from edsl.language_models import LanguageModel
->>> s.by(Agent.example(), Scenario.example(), LanguageModel.example())
-Jobs(...)
-```
-
-> #### clear_non_default_rules() → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.survey.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Remove all non-default rules from the survey.
-
-```python
->>> Survey.example().show_rules()
-Dataset([{'current_q': [0, 0, 1, 2]}, {'expression': ['True', "{{ q0.answer }}== 'yes'", 'True', 'True']}, {'next_q': [1, 2, 2, 3]}, {'priority': [-1, 0, -1, -1]}, {'before_rule': [False, False, False, False]}])
->>> Survey.example().clear_non_default_rules().show_rules()
-Dataset([{'current_q': [0, 1, 2]}, {'expression': ['True', 'True', 'True']}, {'next_q': [1, 2, 3]}, {'priority': [-1, -1, -1]}, {'before_rule': [False, False, False]}])
-```
-
-> #### clipboard_data()[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return the clipboard data for the survey.
-
-> #### code(*filename: str = ''*, *survey_var_name: str = 'survey'*) → list[str][[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Create the Python code representation of a survey.
-
-> #### codebook() → Dict[str, str][[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Create a codebook for the survey, mapping question names to question text.
-
-```python
->>> s = Survey.example()
->>> s.codebook()
-{'q0': 'Do you like school?', 'q1': 'Why not?', 'q2': 'Why?'}
-```
-
-> #### copy() → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.survey.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Create a deep copy of the survey using serialization.
-
-This method creates a completely independent copy of the survey by serializing and then deserializing it. This ensures all components are properly copied and maintains consistency with the survey’s serialization format.
-
-> **Returns:**
-
-Survey: A new Survey instance that is a deep copy of the original.
-
-> **Examples:**
-
-```python
->>> s = Survey.example()
->>> s2 = s.copy()
->>> s == s2
-True
->>> s is s2
-False
->>> s.questions[0] is s2.questions[0]
-False
-```
-
-> #### css()[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return the default CSS style for the survey.
-
-> #### dag(*textify: bool = False*) → DAG[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return a Directed Acyclic Graph (DAG) representation of the survey flow.
-
-This method constructs a DAG that represents the possible paths through the survey, taking into account both skip logic and memory relationships. The DAG is useful for visualizing and analyzing the structure of the survey.
-
-> **Args:**
-
-**textify: If True, the DAG will use question names as nodes instead of indices.**
-
-This makes the DAG more human-readable but less compact.
-
-> **Returns:**
-
-DAG: A dictionary where keys are question indices (or names if textify=True)
-
-and values are sets of prerequisite questions. For example, \{2: \{0, 1}} means question 2 depends on questions 0 and 1.
-
-> **Examples:**
-
-```python
->>> s = Survey.example()
->>> d = s.dag()
->>> d
-{1: {0}, 2: {0}}
-```
-
-With textify=True:
-
-```python
->>> dag = s.dag(textify=True)
->>> sorted([(k, sorted(list(v))) for k, v in dag.items()])
-[('q1', ['q0']), ('q2', ['q0'])]
-```
-
-> #### delete_question(*identifier: str | int*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.survey.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Delete a question from the survey.
-
-> **Parameters:**
-
-**identifier** – The name or index of the question to delete.
-
-Returns:
-
-The updated Survey object.
-
-```python
->>> from edsl import QuestionMultipleChoice, Survey
->>> q1 = QuestionMultipleChoice(question_text="Q1", question_options=["A", "B"], question_name="q1")
->>> q2 = QuestionMultipleChoice(question_text="Q2", question_options=["C", "D"], question_name="q2")
->>> s = Survey().add_question(q1).add_question(q2)
->>> _ = s.delete_question("q1")
->>> len(s.questions)
-1
->>> _ = s.delete_question(0)
->>> len(s.questions)
-0
-```
-
-> #### docx(*filename: str | None = None*) → [FileStore](/en/latest/filestore#edsl.scenarios.FileStore "edsl.scenarios.FileStore")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-DEPRECATED: Use [`to_docx()`](/en/latest/#edsl.surveys.Survey.to_docx "edsl.surveys.Survey.to_docx") instead.
-
-> #### draw() → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.survey.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return a new survey with a randomly selected permutation of the options.
-
-> #### drop(**question_names*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.survey.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Create a new Survey with specified questions removed by name.
-
-This method creates a new Survey instance that contains all questions except those specified in the question_names parameter. It’s the inverse of the select() method.
-
-> **Args:**
-
-[*](/en/latest/#id5)question_names: Variable number of question names to remove from the survey.
-
-> **Returns:**
-
-Survey: A new Survey instance with the specified questions removed.
-
-> **Raises:**
-
-ValueError: If no question names are provided. KeyError: If any specified question name is not found in the survey.
-
-> **Examples:**
-
-```python
->>> s = Survey.example()
->>> s.question_names
-['q0', 'q1', 'q2']
->>> s_dropped = s.drop('q1')
->>> s_dropped.question_names
-['q0', 'q2']
->>> s_dropped2 = s.drop('q0', 'q2')
->>> s_dropped2.question_names
-['q1']
-```
-
-> #### duplicate()[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Duplicate the survey.
-
-```python
->>> s = Survey.example()
->>> s2 = s.duplicate()
->>> s == s2
-True
->>> s is s2
-False
-```
-
-> #### edit()[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-> #### *classmethod* example(*params: bool = False*, *randomize: bool = False*, *include_instructions: bool = False*, *custom_instructions: str | None = None*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.survey.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Create an example survey for testing and demonstration purposes.
-
-This method creates a simple branching survey about school preferences. The default survey contains three questions with conditional logic: - If the user answers “yes” to liking school, they are asked why they like it - If the user answers “no”, they are asked why they don’t like it
-
-> **Args:**
-
-params: If True, adds a fourth question that demonstrates parameter substitution
-
-by referencing the question text and answer from the first question.
-
-randomize: If True, adds a random UUID to the first question text to ensure
-
-uniqueness across multiple instances.
-
-include_instructions: If True, adds an instruction to the beginning of the survey. custom_instructions: Custom instruction text to use if include_instructions is True.
-
-> Defaults to “Please pay attention!” if not provided.
-
-> **Returns:**
-
-Survey: A configured example survey instance.
-
-> **Examples:**
-
-Create a basic example survey:
-
-```python
->>> s = Survey.example()
->>> [q.question_text for q in s.questions]
-['Do you like school?', 'Why not?', 'Why?']
-```
-
-Create an example with parameter substitution:
-
-```python
->>> s = Survey.example(params=True)
->>> s.questions[3].question_text
-"To the question '{{ q0.question_text}}', you said '{{ q0.answer }}'. Do you still feel this way?"
-```
-
-> #### *classmethod* from_dict(*data: dict*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.survey.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Reconstruct a Survey object from its dictionary representation.
-
-This class method is the counterpart to to_dict() and allows you to recreate a Survey object from a serialized dictionary. This is useful for loading saved surveys, receiving surveys from other systems, or cloning surveys.
-
-The method handles deserialization of all survey components, including questions, instructions, memory plan, rules, and question groups.
-
-> **Args:**
-
-data: A dictionary containing the serialized survey data, typically
-
-created by the to_dict() method.
-
-> **Returns:**
-
-Survey: A fully reconstructed Survey object with all the original
-
-questions, rules, and configuration.
-
-> **Examples:**
-
-Create a survey, serialize it, and deserialize it back:
-
-```python
->>> d = Survey.example().to_dict()
->>> s = Survey.from_dict(d)
->>> s == Survey.example()
-True
-```
-
-Works with instructions as well:
-
-```python
->>> s = Survey.example(include_instructions=True)
->>> d = s.to_dict()
->>> news = Survey.from_dict(d)
->>> news == s
-True
-```
-
-> #### gen_path_through_survey() → Generator[[QuestionBase](/en/latest/questions#questionbase-class "edsl.questions.QuestionBase"), dict, None][[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Generate a coroutine that navigates through the survey based on answers.
-
-This method creates a Python generator that implements the survey flow logic. It yields questions and receives answers, handling the branching logic based on the rules defined in the survey. This generator is the core mechanism used by the Interview process to administer surveys.
-
-The generator follows these steps: 1. Yields the first question (or skips it if skip rules apply) 2. Receives an answer dictionary from the caller via .send() 3. Updates the accumulated answers 4. Determines the next question based on the survey rules 5. Yields the next question 6. Repeats steps 2-5 until the end of survey is reached
-
-> **Returns:**
-
-**Generator[QuestionBase, dict, None]: A generator that yields questions and**
-
-receives answer dictionaries. The generator terminates when it reaches the end of the survey.
-
-> **Examples:**
-
-For the example survey with conditional branching:
-
-```python
->>> s = Survey.example()
->>> s.show_rules()
-Dataset([{'current_q': [0, 0, 1, 2]}, {'expression': ['True', "{{ q0.answer }}== 'yes'", 'True', 'True']}, {'next_q': [1, 2, 2, 3]}, {'priority': [-1, 0, -1, -1]}, {'before_rule': [False, False, False, False]}])
-```
-
-Path when answering “yes” to first question:
-
-```python
->>> i = s.gen_path_through_survey()
->>> next(i)  # Get first question
-Question('multiple_choice', question_name = """q0""", question_text = """Do you like school?""", question_options = ['yes', 'no'])
->>> i.send({"q0.answer": "yes"})  # Answer "yes" and get next question
-Question('multiple_choice', question_name = """q2""", question_text = """Why?""", question_options = ['**lack*** of killer bees in cafeteria', 'other'])
-```
-
-Path when answering “no” to first question:
-
-```python
->>> i2 = s.gen_path_through_survey()
->>> next(i2)  # Get first question
-Question('multiple_choice', question_name = """q0""", question_text = """Do you like school?""", question_options = ['yes', 'no'])
->>> i2.send({"q0.answer": "no"})  # Answer "no" and get next question
-Question('multiple_choice', question_name = """q1""", question_text = """Why not?""", question_options = ['killer bees in cafeteria', 'other'])
-```
-
-> #### generate_description() → str[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Generate a description of the survey.
-
-> #### *classmethod* generate_from_questions(*question_texts: List[str]*, *question_types: List[str] | None = None*, *question_names: List[str] | None = None*, *model: 'LanguageModel' | None = None*, *scenario_keys: List[str] | None = None*, *verbose: bool = True*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Generate a survey from a list of question texts.
-
-This method takes a list of question texts and optionally infers question types and generates question names using an LLM.
-
-> **Args:**
-
-question_texts: List of question text strings question_types: Optional list of question types corresponding to each text.
-
-If None, types will be inferred by the model.
-
-question_names: Optional list of question names. If None, names will be generated. model: Language model to use for inference. If None, uses default model. scenario_keys: Optional list of scenario keys to include in question texts.
-
-Each key will be added as \{\{ scenario.\<key> \}\} in the questions.
-
-verbose: Whether to show the underlying survey generation process (default: True)
-
-> **Returns:**
-
-Survey: A new Survey instance with the questions
-
-> **Examples:**
-
-```python
->>> texts = ["How satisfied are you?", "What is your age?"]
->>> survey = Survey.generate_survey_from_questions(texts)
->>>
->>> types = ["LinearScale", "Numerical"]
->>> names = ["satisfaction", "age"]
->>> survey = Survey.generate_survey_from_questions(texts, types, names)
->>>
->>> survey = Survey.generate_survey_from_questions(texts, scenario_keys=["product_name"])
->>> survey = Survey.generate_survey_from_questions(texts, verbose=False)
-```
-
-> #### *classmethod* generate_from_topic(*topic: str*, *n_questions: int = 5*, *model: 'LanguageModel' | None = None*, *scenario_keys: List[str] | None = None*, *verbose: bool = True*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Generate a survey from a topic using an LLM.
-
-This method uses a language model to generate a well-balanced survey for the given topic with the specified number of questions.
-
-> **Args:**
-
-topic: The topic to generate questions about n_questions: Number of questions to generate (default: 5) model: Language model to use for generation. If None, uses default model. scenario_keys: Optional list of scenario keys to include in question texts.
-
-Each key will be added as \{\{ scenario.\<key> }} in the questions.
-
-verbose: Whether to show the underlying survey generation process (default: True)
-
-> **Returns:**
-
-Survey: A new Survey instance with generated questions
-
-> **Examples:**
-
-```python
->>> survey = Survey.generate_survey_from_topic("workplace satisfaction", n_questions=3)
->>> survey = Survey.generate_survey_from_topic("AI ethics", n_questions=7, model=my_model)
->>> survey = Survey.generate_survey_from_topic("product feedback", scenario_keys=["product_name", "version"])
->>> survey = Survey.generate_survey_from_topic("feedback", verbose=False)
-```
-
-> #### get(*question_name: str*) → [QuestionBase](/en/latest/questions#questionbase-class "edsl.questions.QuestionBase")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return the question object given the question name.
-
-> #### get_job(*model=None*, *agent=None*, ***kwargs*)[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-> #### gold_standard(*q_and_a_dict: dict[str, str]*) → [Result](/en/latest/results#edsl.results.Result "edsl.results.Result")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Run the survey with a gold standard agent and return the result object.
-
-> **Args:**
-
-q_and_a_dict: A dictionary of question names and answers.
-
-> #### html(*scenario: dict | None = None*, *filename: str | None = None*, *return_link=False*, *css: str | None = None*, *cta: str = 'Open HTML file'*, *include_question_name=False*) → [FileStore](/en/latest/filestore#edsl.scenarios.FileStore "edsl.scenarios.FileStore")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-DEPRECATED: Use [`to_html()`](/en/latest/#edsl.surveys.Survey.to_html "edsl.surveys.Survey.to_html") instead.
-
-> #### humanize(*project_name: str = 'Project'*, *survey_description: str | None = None*, *survey_alias: str | None = None*, *survey_visibility: 'VisibilityType' | None = 'unlisted'*) → dict[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Send the survey to Expected Parrot.
-
-Then, create a project on Expected Parrot so you can share the survey with human respondents.
-
-> #### inspect()[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Create an interactive inspector widget for this survey.
-
-This method creates a SurveyInspectorWidget that provides an interactive interface for exploring the survey structure, questions, and flow logic.
-
-> **Returns:**
-
-SurveyInspectorWidget instance: Interactive widget for inspecting this survey
-
-> **Raises:**
-
-ImportError: If the widgets module cannot be imported
-
-> #### latex(*filename: str | None = None*, *include_question_name: bool = False*, *standalone: bool = True*) → [FileStore](/en/latest/filestore#edsl.scenarios.FileStore "edsl.scenarios.FileStore")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Generate a LaTeX (.tex) representation of the survey.
-
-> **Parameters:**
-
-**filename:Optional[str]**
-
-The filename to write to. If not provided, a temporary file is created in the current working directory with a `.tex` suffix.
-
-**include_question_name:bool**
-
-If True, includes the internal `question_name` of each question. Default False.
-
-**standalone:bool**
-
-If True, the LaTeX file is standalone. Default True.
-
-> #### move_question(*identifier: str | int*, *new_index: int*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.survey.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-```python
->>> from edsl import QuestionMultipleChoice, Survey
->>> s = Survey.example()
->>> s.question_names
-['q0', 'q1', 'q2']
->>> s.move_question("q0", 2).question_names
-['q1', 'q2', 'q0']
-```
-
-> #### next_question(*current_question: str | 'QuestionBase' | None = None*, *answers: Dict[str, Any] | None = None*) → 'QuestionBase' | EndOfSurveyParent[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return the next question in a survey.
-
-> **Parameters:**
-
-- **current_question** – The current question in the survey.
-- **answers** – The answers for the survey so far
-
-- If called with no arguments, it returns the first question in the survey.
-- If no answers are provided for a question with a rule, the next question is returned. If answers are provided, the next question is determined by the rules and the answers.
-- If the next question is the last question in the survey, an EndOfSurvey object is returned.
-
-```python
->>> s = Survey.example()
->>> s.next_question("q0", {"q0.answer": "yes"}).question_name
-'q2'
->>> s.next_question("q0", {"q0.answer": "no"}).question_name
-'q1'
-```
-
-> #### next_question_with_instructions(*current_item: str | 'QuestionBase' | 'Instruction' | None = None*, *answers: Dict[str, Any] | None = None*) → 'QuestionBase' | 'Instruction' | EndOfSurveyParent[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return the next question or instruction in a survey, including instructions in sequence.
-
-This method extends the functionality of next_question to also handle Instructions that are interspersed between questions. It follows the proper sequence based on pseudo indices and respects survey rules for question flow.
-
-> **Parameters:**
-
-- **current_item** – The current question or instruction in the survey.
-- **answers** – The answers for the survey so far
-
-- If called with no arguments, it returns the first item (question or instruction) in the survey.
-- For instructions, it returns the next item in sequence since instructions don’t have answers.
-- For questions, it uses the rule logic to determine the next question, then returns any instructions that come before that target question, or the target question itself.
-- If the next item would be past the end of the survey, an EndOfSurvey object is returned.
-
-> **Returns:**
-
-Union[“QuestionBase”, “Instruction”, EndOfSurveyParent]: The next question, instruction, or EndOfSurvey.
-
-> **Examples:**
-
-With a survey that has instructions:
-
-```python
->>> from edsl import Instruction
->>> s = Survey.example(include_instructions=True)
->>> # Get the first item (should be the instruction)
->>> first_item = s.next_question_with_instructions()
->>> hasattr(first_item, 'text')  # Instructions have text attribute
-True
-```
-```python
->>> # After an instruction, get the next item
->>> next_item = s.next_question_with_instructions(first_item)
->>> hasattr(next_item, 'question_name')  # Questions have question_name attribute
-True
-```
-
-> #### *property* parameters*: set*[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return a set of parameters in the survey.
-
-```python
->>> s = Survey.example()
->>> s.parameters
-set()
-```
-
-> #### *property* parameters_by_question*: dict[str, set]*[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return a dictionary of parameters by question in the survey.
-
-```python
->>> from edsl import QuestionFreeText
->>> q = QuestionFreeText(question_name = “example”, question_text = “What is the capital of {{ country}}?”)
->>> s = Survey([q])
->>> s.parameters_by_question {‘example’: {‘country’}}
-```
-
-> #### *property* question_name_to_index*: dict[str, int]*[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return a dictionary mapping question names to question indices.
-
-Example:
-
-```python
->>> s = Survey.example()
->>> s.question_name_to_index
-{'q0': 0, 'q1': 1, 'q2': 2}
-```
-
-> #### *property* question_names*: list[str]*[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return a list of question names in the survey.
-
-Example:
-
-```python
->>> s = Survey.example()
->>> s.question_names
-['q0', 'q1', 'q2']
-```
-
-> #### question_names_to_questions() → dict[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return a dictionary mapping question names to question attributes.
-
-> #### question_names_valid() → bool[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Check if the question names are valid.
-
-> #### question_to_attributes() → dict[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return a dictionary of question attributes.
-
-```python
->>> s = Survey.example()
->>> s.question_to_attributes()
-{'q0': {'question_text': 'Do you like school?', 'question_type': 'multiple_choice', 'question_options': ['yes', 'no']}, 'q1': {'question_text': 'Why not?', 'question_type': 'multiple_choice', 'question_options': ['killer bees in cafeteria', 'other']}, 'q2': {'question_text': 'Why?', 'question_type': 'multiple_choice', 'question_options': ['**lack*** of killer bees in cafeteria', 'other']}}
-```
-
-> #### questions[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-A descriptor that manages the list of questions in the survey.
-
-This descriptor handles the setting and getting of questions, ensuring proper validation and maintaining internal data structures. It manages both direct question objects and their names.
-
-The underlying questions are stored in the protected _questions attribute, while this property provides the public interface for accessing them.
-
-**Notes:**
-
-- The presumed order of the survey is the order in which questions are added
-- Questions must have unique names within a survey
-- Each question can have rules associated with it that determine the next question
-
-> #### *classmethod* random_survey()[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-> #### recombined_questions_and_instructions() → List['QuestionBase' | 'Instruction'][[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return a list of questions and instructions (public wrapper).
-
-This is a thin wrapper around the internal _recombined_questions_and_instructions method, provided for compatibility with modules that expect a public accessor.
-
-> #### run(**args*, ***kwargs*) → [Results](/en/latest/results#result-class "edsl.results.Results")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Convert the survey to a Job and execute it with the provided parameters.
-
-This method creates a Jobs object from the survey and runs it immediately with the provided arguments. It’s a convenient way to run a survey without explicitly creating a Jobs object first.
-
-> **Args:**
-
-[*](/en/latest/#id7)args: Positional arguments passed to the Jobs.run() method. [**](/en/latest/#id9)kwargs: Keyword arguments passed to the Jobs.run() method, which can include:
-
-- cache: The cache to use for storing results
-- verbose: Whether to show detailed progress
-- disable_remote_cache: Whether to disable remote caching
-- disable_remote_inference: Whether to disable remote inference
-
-> **Returns:**
-
-Results: The results of running the survey.
-
-> **Examples:**
-
-Run a survey with a test language model:
-
-```python
->>> from edsl import QuestionFreeText
->>> s = Survey([QuestionFreeText.example()])
->>> from edsl.language_models import LanguageModel
->>> m = LanguageModel.example(test_model=True, canned_response="Great!")
->>> results = s.by(m).run(cache=False, disable_remote_cache=True, disable_remote_inference=True)
->>> results.select('answer.*')
-Dataset([{'answer.how_are_you': ['Great!']}])
-````
-
-> #### *async* run_async(*model: 'LanguageModel' | None = None*, *agent: 'Agent' | None = None*, *cache: 'Cache' | None = None*, ***kwargs*) → [Results](/en/latest/results#result-class "edsl.results.Results")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Execute the survey asynchronously and return results.
-
-This method provides an asynchronous way to run surveys, which is useful for concurrent execution or integration with other async code. It creates a Jobs object and runs it asynchronously.
-
-> **Args:**
-
-model: The language model to use. If None, a default model is used. agent: The agent to use. If None, a default agent is used. cache: The cache to use for storing results. If provided, reuses cached results. [**](/en/latest/#id11)kwargs: Key-value pairs to use as scenario parameters. May include:
-
-- disable_remote_inference: If True, don’t use remote inference even if available.
-- disable_remote_cache: If True, don’t use remote cache even if available.
-
-> **Returns:**
-
-Results: The results of running the survey.
-
-> **Examples:**
-
-Run a survey asynchronously with morning parameter:
-
-```python
->>> import asyncio
->>> from edsl.questions import QuestionFunctional
->>> def f(scenario, agent_traits): return "yes" if scenario["period"] == "morning" else "no"
->>> q = QuestionFunctional(question_name="q0", func=f)
->>> from edsl import Model
->>> s = Survey([q])
->>> async def test_run_async():
-...     result = await s.run_async(period="morning", disable_remote_inference = True)
-...     print(result.select("answer.q0").first())
->>> asyncio.run(test_run_async())
-yes
-
-Run with evening parameter:
-
->>> async def test_run_async2():
-...     result = await s.run_async(period="evening", disable_remote_inference = True)
-...     print(result.select("answer.q0").first())
->>> asyncio.run(test_run_async2())
-no
-```
-
-> #### *property* scenario_attributes*: list[str]*[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return a list of attributes that admissible Scenarios should have.
-
-Here we have a survey with a question that uses a jinja2 style \{\{ }} template:
-
-```python
->>> from edsl import QuestionFreeText
->>> s = Survey().add_question(QuestionFreeText(question_text="{{ greeting }}. What is your name?", question_name="name"))
->>> s.scenario_attributes
-['greeting']
-```
-
-```python
->>> s = Survey().add_question(QuestionFreeText(question_text="{{ greeting }}. What is your {{ attribute }}?", question_name="name"))
->>> s.scenario_attributes
-['greeting', 'attribute']
-```
-
-> #### select(**question_names: List[str]*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.survey.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Create a new Survey with questions selected by name.
-
-> #### set_full_memory_mode() → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.survey.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Configure the survey so agents remember all previous questions and answers.
-
-In full memory mode, when an agent answers any question, it will have access to all previously asked questions and the agent’s answers to them. This is useful for surveys where later questions build on or reference earlier responses.
-
-> **Returns:**
-
-Survey: The modified survey instance (allows for method chaining).
-
-> **Examples:**
-
-```python
->>> s = Survey.example().set_full_memory_mode()
-```
-
-> #### set_lagged_memory(*lags: int*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.survey.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-
-Configure the survey so agents remember a limited window of previous questions.
-
-In lagged memory mode, when an agent answers a question, it will only have access to the most recent ‘lags’ number of questions and answers. This is useful for limiting context when only recent questions are relevant.
-
-> **Args:**
-
-lags: The number of previous questions to remember. For example, if lags=2,
-
-only the two most recent questions and answers will be remembered.
-
-> **Returns:**
-
-Survey: The modified survey instance (allows for method chaining).
-
-> **Examples:**
-
-Remember only the two most recent questions:
-
-```python
->>> s = Survey.example().set_lagged_memory(2)
-```
-
-> #### show()[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Display the survey in a rich format.
-
-> #### show_flow(*filename: str | None = None*) → None[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Show the flow of the survey.
-
-> #### show_prompts(*all: bool = False*) → None[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Display the prompts that will be used when running the survey.
-
-This method converts the survey to a Jobs object and shows the prompts that would be sent to a language model. This is useful for debugging and understanding how the survey will be presented.
-
-**Args:**
-
-all: If True, show all prompt fields; if False (default), show only user_prompt and system_prompt.
-
-> #### show_rules() → None[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Print out the rules in the survey.
-
-```python
->>> s = Survey.example()
->>> s.show_rules()
-Dataset([{'current_q': [0, 0, 1, 2]}, {'expression': ['True', "{{ q0.answer }}== 'yes'", 'True', 'True']}, {'next_q': [1, 2, 2, 3]}, {'priority': [-1, 0, -1, -1]}, {'before_rule': [False, False, False, False]}])
-```
-
-> #### simulate() → dict[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Simulate the survey and return the answers.
-
-> #### table(**fields*, *tablefmt='rich'*) → Table[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-> #### to_dict(*add_edsl_version: bool = True*) → dict[str, Any][[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Serialize the Survey object to a dictionary for storage or transmission.
-
-This method converts the entire survey structure, including questions, rules, memory plan, and question groups, into a dictionary that can be serialized to JSON. This is essential for saving surveys, sharing them, or transferring them between systems.
-
-The serialized dictionary contains the complete state of the survey, allowing it to be fully reconstructed using the from_dict() method.
-
-> **Args:**
-
-**add_edsl_version: If True (default), includes the EDSL version and class name**
-
-in the dictionary, which can be useful for backward compatibility when deserializing.
-
-> **Returns:**
-
-**dict[str, Any]: A dictionary representation of the survey with the following keys:**
-
-- ‘questions’: List of serialized questions and instructions
-- ‘memory_plan’: Serialized memory plan
-- ‘rule_collection’: Serialized rule collection
-- ‘question_groups’: Dictionary of question groups
-- ‘questions_to_randomize’: List of questions to randomize (if any)
-- ‘edsl_version’: EDSL version (if add_edsl_version=True)
-- ‘edsl_class_name’: Class name (if add_edsl_version=True)
-
-Examples:
-
-```python
->>> s = Survey.example()
->>> s.to_dict(add_edsl_version=False).keys()
-dict_keys(['questions', 'memory_plan', 'rule_collection', 'question_groups'])
-```
-
-With version information:
-
-```python
->>> d = s.to_dict(add_edsl_version=True)
->>> 'edsl_version' in d and 'edsl_class_name' in d
-True
-```
-
-> #### to_docx(*filename: str | None = None*) → [FileStore](/en/latest/filestore#edsl.scenarios.FileStore "edsl.scenarios.FileStore")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Generate a docx document for the survey.
-
-This is the preferred alias for the deprecated `docx` method.
-
-> #### to_html(*scenario: dict | None = None*, *filename: str | None = None*, *return_link: bool = False*, *css: str | None = None*, *cta: str = 'Open HTML file'*, *include_question_name: bool = False*) → [FileStore](/en/latest/filestore#edsl.scenarios.FileStore "edsl.scenarios.FileStore")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Generate HTML representation of the survey.
-
-This is the preferred alias for the deprecated `html` method.
-
-> #### to_jobs() → [Jobs](/en/latest/jobs#jobs-class "edsl.jobs.Jobs")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Convert the survey to a Jobs object without adding components.
-
-This method creates a Jobs object from the survey without adding any agents, scenarios, or language models. You’ll need to add these components later using the by() method before running the job.
-
-> **Returns:**
-
-Jobs: A Jobs object based on this survey.
-
-> **Examples:**
-
-```python
->>> s = Survey.example()
->>> jobs = s.to_jobs()
->>> jobs
-Jobs(...)
-```
-
-> #### to_long_format(*scenario_list: [ScenarioList](/en/latest/scenarios#scenariolist-class "edsl.scenarios.ScenarioList")*) → Tuple[List[[QuestionBase](/en/latest/questions#questionbase-class "edsl.questions.QuestionBase")], [ScenarioList](/en/latest/scenarios#scenariolist-class "edsl.scenarios.ScenarioList")][[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return a new survey with the questions in long format and the associated scenario list.
-
-> #### to_scenario_list(*questions_only: bool = True*, *rename=False*) → [ScenarioList](/en/latest/scenarios#scenariolist-class "edsl.scenarios.ScenarioList")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Convert the survey to a scenario list.
-
-> #### tree(*node_list: List[str] | None = None*)[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-> #### using(*obj: 'Cache' | 'KeyLookup' | 'BucketCollection'*) → [Jobs](/en/latest/jobs#jobs-class "edsl.jobs.Jobs")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Turn the survey into a Job and appends the arguments to the Job.
-
-> #### with_edited_question(*question_name: str*, *field_name_new_values: dict*, *pop_fields: List[str] | None = None*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.survey.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return a new Survey with the specified question edited.
-
-This method creates a new Survey instance with the specified question edited. The new survey inherits relevant attributes from the parent survey but gets fresh rule collections and memory plans appropriate for the subset of questions.
-
-> #### with_renamed_question(*old_name: str*, *new_name: str*) → [Survey](/en/latest/#edsl.surveys.Survey "edsl.surveys.survey.Survey")[[source]](https://github.com/expectedparrot/edsl/blob/main/edsl/surveys.py)
-
-Return a new survey with a question renamed and all references updated.
-
-This method creates a new survey with the specified question renamed. It also updates all references to the old question name in: - Rules and expressions (both old format ‘q1’ and new format ‘\{\{ q1.answer \}\}’) - Memory plans (focal questions and prior questions) - Question text piping (e.g., \{\{ old_name.answer \}\}) - Question options that use piping - Instructions that reference the question - Question groups (keys only, not ranges since those use indices)
-
-> **Args:**
-
-old_name: The current name of the question to rename new_name: The new name for the question
-
-> **Returns:**
-
-Survey: A new survey with the question renamed and all references updated
-
-> **Raises:**
-
-SurveyError: If old_name doesn’t exist, new_name already exists, or new_name is invalid
-
-> **Examples:**
-
-```python
->>> s = Survey.example()
->>> s_renamed = s.with_renamed_question("q0", "school_preference")
->>> s_renamed.get("school_preference").question_name
-'school_preference'
-```
-```python
->>> # Rules are also updated
->>> s_renamed.show_rules()
-```
+For model runs, call `run()` on the configured job; see [Jobs](/en/latest/jobs#execution-options) for execution options. For a participant link, follow [Human surveys](/en/latest/humanize).

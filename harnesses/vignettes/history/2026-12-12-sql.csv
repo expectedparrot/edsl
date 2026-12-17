@@ -1,0 +1,23 @@
+round,case,possible,before,after,delta,calls_before,calls_after,errors_before,errors_after,missed_before,missed_after,sql_calls_before,sql_errors_before,preview_errors_before,missing_columns_before,sql_calls_after,sql_errors_after,preview_errors_after,missing_columns_after
+1,branch-nps,10,10,10,0,9,10,1,0,,,5,1,1,0,3,0,0,0
+1,branch-services-tally,10,10,10,0,9,8,0,0,,,1,0,0,0,2,0,0,0
+1,clinic-followup,10,10,10,0,11,13,2,0,,,5,2,0,1,2,0,0,0
+1,clinic-household-flow,10,7,2,-5,6,6,0,0,interpretation percent yes,answered consented finished interpretation percent seen,0,0,0,0,0,0,0,0
+1,clinic-wait-reversal,10,10,10,0,8,8,1,0,,,5,1,1,0,4,0,0,0
+1,crate-return-reminders,10,10,9,-1,19,15,1,0,,handoff,4,1,1,0,4,0,0,0
+1,crossing-display-audit,10,6,10,4,10,6,1,0,exposure,,4,1,1,0,2,0,0,0
+1,kiosk-comment-rates,10,10,2,-8,11,5,1,0,,answers presentation rates,4,1,0,0,3,0,0,0
+1,pickup-repeat-agreement,10,10,10,0,21,13,2,0,,,7,1,0,0,2,0,0,0
+1,returns-completeness,10,10,10,0,12,19,1,0,,,2,1,0,1,4,0,0,0
+1,returns-workbook-volume,10,10,10,0,17,12,1,0,,,5,0,0,0,4,0,0,0
+2,branch-nps,10,10,10,0,13,8,1,0,,,5,1,0,1,2,0,0,0
+2,branch-services-tally,10,10,10,0,10,9,1,0,,,5,1,0,1,2,0,0,0
+2,clinic-followup,10,10,10,0,11,7,0,0,,,4,0,0,0,3,0,0,0
+2,clinic-household-flow,10,10,10,0,12,5,2,0,,,3,2,0,1,2,0,0,0
+2,clinic-wait-reversal,10,7,3,-4,6,9,0,0,overall,cells overall,1,0,0,0,2,0,0,0
+2,crate-return-reminders,10,10,10,0,9,20,0,0,,,0,0,0,0,5,0,0,0
+2,crossing-display-audit,10,10,10,0,12,7,0,0,,,1,0,0,0,2,0,0,0
+2,kiosk-comment-rates,10,2,10,8,13,6,3,0,answers presentation rates,,6,3,0,2,3,0,0,0
+2,pickup-repeat-agreement,10,10,10,0,13,8,2,0,,,8,2,0,2,3,0,0,0
+2,returns-completeness,10,10,10,0,13,10,1,1,,,3,1,0,1,2,1,0,1
+2,returns-workbook-volume,10,2,10,8,9,11,1,0,days notes records,,3,1,1,0,4,0,0,0

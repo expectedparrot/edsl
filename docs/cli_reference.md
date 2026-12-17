@@ -2,6 +2,40 @@
 
 The `edsl` command is designed for agent and script use: stdout is a single JSON document, commands do not prompt, and errors use a consistent envelope.
 
+## Capture a Research Agent session
+
+List sessions, choose an idle session, and capture its visible conversation and
+workspace files into a portable, Git-backed `ResearchAgentSession`.
+
+```bash
+ep research-agent sessions --filter all --page 1 --page-size 20
+ep research-agent capture SESSION_UUID -o pretesting.ep --description "Survey pretesting decisions"
+ep inspect pretesting.ep
+ep open pretesting.ep
+```
+
+The local reader shows the ordered turns, offers the original Markdown transcript
+as a download, and lets you download each captured file. It works offline.
+In Python, `ResearchAgentSession.load("pretesting.ep")` exposes `.messages`,
+`.transcript` and `.files` (a `FileTree`). Capture into the same package after a
+later turn to add a revision. Use `ep open pretesting.ep --ref HEAD~1` to read
+the previous snapshot.
+
+On Expected Parrot, you can publish the snapshot privately, share it with a
+teammate, and find it in the object catalog once your server supports session objects.
+
+```bash
+ep push pretesting.ep --alias pretesting --visibility private
+ep share pretesting.ep --user teammate@example.org
+ep objects search --type research_agent_session --query pretesting --page 1 --page_size 20
+ep unshare pretesting.ep --user teammate@example.org
+```
+
+The default catalog description contains the session title and capture description.
+Sharing grants access to the published object, its transcript and files. The live
+session retains its own access settings. Unsharing revokes hosted access. A
+teammate who cloned or downloaded a copy can still read that copy.
+
 ## Envelope
 
 Success:
@@ -33,6 +67,10 @@ Error:
 edsl run
 edsl validate
 edsl models
+edsl docs
+edsl skills
+edsl collections
+edsl playbooks
 edsl search
 edsl clone
 edsl push
@@ -55,9 +93,120 @@ edsl schema
 edsl info
 ```
 
-There is no user-facing `edsl coop` command. Expected Parrot-backed operations are exposed directly through task-oriented commands such as `search`, `push`, `pull`, `jobs`, `humanize`, and `metadata`.
+There is no user-facing `edsl coop` command. Expected Parrot-backed operations are exposed directly through task-oriented commands such as `search`, `push`, `pull`, `jobs`, `humanize`, `research-agent`, and `metadata`.
 
 `edsl info` includes configuration diagnostics but redacts credential values such as API keys.
+
+## Bundled Skills
+
+EDSL ships version-matched implementation guidance that can be listed, searched,
+displayed with its linked references, or copied to a harness directory:
+
+```bash
+ep skills list
+ep skills list --routing --human
+ep skills search survey
+ep skills search loop_over --snippets --human
+ep skills show edsl-surveys
+ep skills show edsl-human-survey --reference references/humanize-schema.md
+ep skills show <skill-name> --script scripts/<script-file>
+ep skills show edsl-surveys --html
+ep skills install --target ./skills
+ep skills install --target ./.agents/skills --skill edsl-harness
+ep skills install --target ./skills --skill edsl-harness --skill edsl-surveys
+```
+
+`ep skills show --html` uses Pandoc to render the skill and its linked local
+references into one temporary page, then opens that page in the default browser.
+`ep skills list --routing` returns each skill's name, description, tags, linked
+reference paths, bundled script paths, and exact commands to fetch them. Skill
+search also searches bundled script text. Repeat `--skill <name>` to install
+selected skills; without it, `ep skills install` copies every bundled skill.
+Use `ep skills show <name> --script <path>` to retrieve script source through
+the CLI. Installation copies complete selected bundles; it does not run scripts.
+
+## Playbooks
+
+Playbooks are reusable EDSL `Prompt` objects stored on Expected Parrot. The
+CLI caches catalog metadata locally for five minutes; `--refresh` forces a
+fresh catalog fetch. Prompt bodies are fetched only when selected. A routing
+view returns compact metadata and a ready-to-run fetch command:
+
+```bash
+ep playbooks list
+ep playbooks list --routing
+ep playbooks list --namespace ep --routing --refresh
+ep playbooks search "customer interview" --namespace ep --page-size 5
+ep playbooks search "interview-guide" --namespace johnjhorton
+ep playbooks show alice/interview-guide
+ep playbooks show alice/interview-guide --output - > interview-guide.md
+ep playbooks show alice/interview-guide --output interview-guide.json
+ep playbooks push interview-guide.md --alias interview-guide --description "Interview guide"
+ep playbooks update alice/interview-guide interview-guide.md
+```
+
+`--namespace mine` searches playbooks owned by or shared with the current
+account. `--namespace ep` searches the public EP catalog. A username such as
+`--namespace johnjhorton` searches that owner's accessible playbooks.
+
+Search checks aliases, owner names, and descriptions locally and marks the
+matched field. JSON snapshots include the versioned Prompt and Coop metadata;
+they can be reviewed locally, then passed to `push` to create or `update` to
+replace an existing playbook's content. `push` creates by default; `--force`
+explicitly overwrites an existing playbook with the same alias. `show --output
+-` emits only raw prompt text for piping. Without `--output`, `show` returns
+prompt text and metadata in the JSON envelope.
+
+## Collections
+
+Collections are local `.ep` packages containing ordered, typed UUID references
+to objects stored on Expected Parrot. They do not embed member content or
+change member permissions. Use `ep collections --help` and the subcommand help
+for the installed options.
+
+```bash
+ep collections create --name "Study materials" --purpose "Survey and prompt references." --output study-materials.ep
+ep collections add study-materials.ep "$SURVEY_UUID" --type survey
+ep collections add study-materials.ep "$PROMPT_UUID" --type prompt
+ep collections show study-materials.ep
+ep collections metadata study-materials.ep
+ep collections remove study-materials.ep "$PROMPT_UUID" --type prompt
+ep push study-materials.ep --alias study-materials --description "Survey and prompt references for the study." --visibility private
+ep clone "$COLLECTION_UUID" --path study-materials-copy.ep
+ep pull study-materials-copy.ep
+```
+
+Use the UUIDs returned by `ep push` or shown by `ep metadata`; each reference
+also needs the correct `--type`. Set `SURVEY_UUID` and `PROMPT_UUID` to those
+UUIDs. `metadata` looks up current metadata for every member without fetching
+object contents and requires access to each member.
+`from-search` builds a collection from one result page, so check its pagination
+metadata and warnings. Set `COLLECTION_UUID` to the UUID returned by `ep push`
+before running the clone example. Collection visibility does not change member
+visibility.
+See [Collections](/en/latest/collections) for a complete guide and a search
+example.
+
+## Documentation Search
+
+`ep docs` reads the currently published EDSL documentation from Mintlify. Public
+search and Markdown retrieval do not require Mintlify credentials. The default
+output is a JSON envelope; use `--human` to print Markdown or readable search
+results directly to the terminal. Search returns a compact list of pages with
+short excerpts; use `ep docs page` when you need the full content.
+
+```bash
+ep docs search "scenario list"
+ep docs search "scenario list" --limit 3 --human
+ep docs search "scenario list" --human
+ep docs index --human
+ep docs page scenarios --human
+```
+
+Use `ep docs index` to find page paths. For `ep docs page`, omit the `en/latest/`
+prefix from the index path; the `.md` suffix is optional. Documentation is
+fetched from the published site, so its content may be newer than the installed
+EDSL version.
 
 ## Local OpenAI-compatible Models
 
@@ -109,6 +258,28 @@ edsl push prompt.json --alias research-brief --visibility private
 edsl inspect prompt.json
 ```
 
+## Rehearse a saved job
+
+A researcher assigns 16 employees to two versions of a survey. One version shows four activities, the other five. Each employee should report only a count. Check the saved schedule and look up an interview index for each arm.
+
+```bash
+ep jobs variants study.ep --group-by scenario.arm --unique-by agent.name --expect-interviews 16
+```
+
+Without `--group-by`, the command lists the assignment fields available throughout the schedule. Each group reports its assignment values, size and first interview index. Check the arm sizes against the design. Use `scenario.employee_id` when the respondent ID lives on the scenario. Repeat `--unique-by` for a composite key such as panelist and case. These checks cover the observed IDs. Confirm membership against the intended roster separately when required. Group on all fields that define the versions of interest.
+
+For example, if the short arm starts at interview 3 and the long arm at interview 0, check both prompts and both boundaries.
+
+```bash
+ep jobs preview-prompt study.ep count --interview-index 3 --expect-comments false --forbid-text "explain"
+ep jobs preview-prompt study.ep count --interview-index 0 --expect-comments false --forbid-text "explain"
+ep jobs test-case study.ep --interview-index 3 --responses '{"count":4}' --expect '{"count":4}'
+ep jobs test-case study.ep --interview-index 3 --responses '{"count":5}' --expect-rejection count
+ep jobs test-case study.ep --interview-index 0 --responses '{"count":5}' --expect '{"count":5}'
+```
+
+Use the expected answer type for your question. String labels on a multiple-choice count return a string. When only whole totals are valid, also try `--responses '{"count":2.5}' --expect-rejection count`. Answer repair can accept a reply by converting it to an allowed value. The rejection check requires an answer-validation failure on the named question. An accepted answer, skipped question, or unrelated interview error fails the check. The comment flag checks the question setting. Read the rendered prompts for custom wording and inspect retained raw responses when disclosure matters. These commands exercise local EDSL model interviews.
+
 ## Remote Jobs
 
 ```bash
@@ -144,6 +315,7 @@ edsl humanize create --jobs jobs.ep --scenario_method randomize
 edsl humanize list --page 1 --page_size 20
 edsl humanize status <human_survey_uuid>
 edsl humanize responses <human_survey_uuid> --output responses.ep
+edsl humanize responses <human_survey_uuid> --include-partial --output responses.ep
 edsl humanize qr <human_survey_uuid> --output qr.png
 edsl humanize preview --survey survey.ep --schema humanize.json
 edsl humanize schema validate --survey survey.ep --schema humanize.json
@@ -159,6 +331,7 @@ edsl humanize schema set <human_survey_uuid> --clear-logo
 edsl humanize schema set <human_survey_uuid> --javascript rating:question.ready=rating.js
 edsl humanize schema set <human_survey_uuid> --clear-javascript rating
 edsl humanize custom-js-access
+edsl humanize email-access
 edsl humanize respondents <human_survey_uuid> --page 1 --page_size 50
 edsl humanize events <human_survey_uuid> --limit 50
 edsl humanize events <human_survey_uuid> --all --output events.jsonl
@@ -179,6 +352,13 @@ edsl humanize schedules create-one-time <human_survey_uuid> --name "Invite" --ru
 edsl humanize schedules create-cron <human_survey_uuid> --name "Weekly" --cron_expression "0 9 * * MON" --timezone America/New_York --max_jobs 4
 edsl humanize callbacks create <human_survey_uuid> --name "Transcript" --type human_survey_respondent.completed
 edsl humanize callbacks list <human_survey_uuid>
+edsl humanize prolific list <human_survey_uuid>
+edsl humanize prolific get <human_survey_uuid> <study_id>
+edsl humanize prolific update <human_survey_uuid> <study_id> --config study-patch.json
+edsl humanize prolific pause <human_survey_uuid> <study_id>
+edsl humanize prolific resume <human_survey_uuid> <study_id>
+edsl humanize prolific stop <human_survey_uuid> <study_id> --yes
+edsl humanize prolific delete <human_survey_uuid> <draft_study_id> --yes
 ```
 
 `edsl humanize create` accepts either `--survey` or `--jobs`. Use `--survey survey.ep` when starting from a survey package. Use `--jobs jobs.ep` when the package already includes agents or scenarios; jobs used for humanize must not include models. Jobs with scenarios require `--scenario_method`.
@@ -189,15 +369,68 @@ edsl humanize callbacks list <human_survey_uuid>
 
 `edsl humanize schema create` and `edsl humanize schema set` take `--javascript QUESTION:HOOK=FILE` to attach a JavaScript file to a question's hook, for example `--javascript rating:question.ready=rating.js`; `question.ready` is the only hook today. `edsl humanize schema set` also takes `--clear-javascript QUESTION` to remove a question's JavaScript. Custom JavaScript is available on approved accounts only; check with `edsl humanize custom-js-access`. `edsl humanize events` returns the events a survey's scripts logged, oldest first, one batch at a time (`--limit`, at most 200); `--all` fetches every batch and requires `--output` (`.json` or `.jsonl`), so a whole log is written to a file rather than printed. Every result carries `next_cursor`: pass it as `--after` to get only newer events. Fetching only new events can occasionally miss one that was still being saved, so use it to check a survey while it collects, and download the full log for analysis once fielding has ended, at least an hour after the last response. `--count` returns how many events the survey has without fetching any.
 
+Survey email is available on approved accounts only; check with `edsl humanize email-access`.
+
 Delivery, schedule, and callback commands accept optional `--routes` JSON files where supported. A route file may be a single route object or a list of route objects. Simple routes can also be created with helper flags such as `--owner-email-template owner_response_received` or `--respondent-email-template respondent_invitation`.
+
+`edsl humanize prolific update --config` takes a JSON object containing only the fields to change. `stop` permanently ends a study and requires `--yes`; `delete` is limited to unpublished draft studies and also requires `--yes`.
+
+## Research Agent sessions
+
+`research-agent` commands use the configured Expected Parrot API key and operate on sessions the authenticated account can read. They require API-key authentication for the corresponding Coopr session routes.
+
+```bash
+edsl research-agent sessions --filter all --page 1 --page-size 50
+edsl research-agent sessions --filter all --page 2 --page-size 50
+edsl research-agent session <session-uuid>
+edsl research-agent session <session-uuid> --section metadata
+edsl research-agent session <session-uuid> --section shares
+edsl research-agent session <session-uuid> --section files
+edsl research-agent files <session-uuid>
+edsl research-agent download <session-uuid> --file reports/summary.md --output summary.md
+edsl research-agent download <session-uuid> --zip --output session.zip
+edsl research-agent pull <session-uuid> --output ./session-copy
+```
+
+Session listing returns one page at a time (50 by default, up to 200). Its response includes has_next and next_page so callers can request another page. Use files to list a session's files, download to save one file or a ZIP, and pull to extract the complete session (including chat_history.md) into a new local directory. Pull destinations must not already exist; extracted files and directories are private to your user.
+
+## Offline fieldwork
+
+Deploy the survey once with Humanize. Use the deployment UUID from the create receipt for both subsequent commands. Share `data.fieldworker_url` with interviewers. Completed interviews appear in the survey’s Responses tab after sync.
+
+```bash
+ep humanize create --survey survey.ep --name "Field interviews"
+ep humanize field-link HUMAN_SURVEY_UUID
+ep humanize responses HUMAN_SURVEY_UUID --output responses.ep
+```
+
+For file-based collection, export a compatible Survey as a single HTML file. Import the HTML with fieldworker archives to collect completed interviews into local Results.
+
+```bash
+ep surveys export-offline survey.ep -o survey.html
+ep surveys import-offline survey.html fieldworker-1.json fieldworker-2.json -o results.ep
+ep surveys offline-archive-schema
+```
+
+The fieldworker workflow, supported routing, and archive contract are described in [Offline surveys](en/latest/offline_surveys.mdx).
 
 ## Results
 
+Use `ep results check-survey pilot.ep web.ep --against approved.ep` to compare archived instruments in one call. The reference can be a Survey, Jobs, or Results file. If any definitions differ, the command returns exit 5 and identifies every comparison by its source path in `error.details`, including files that match. Check the scenario or recorded prompt separately when a question uses templated wording.
+
 ```bash
-edsl results columns --file results.ep
-edsl results select --file results.ep --column "answer.*"
+ep results columns results.ep
+ep results select results.ep --column "answer.*"
 edsl results select --file results.json --column answer.q0 --limit 5
 ```
+
+To investigate a missing answer, run `ep results outcomes results.ep --question q0 --column scenario.visit`. Omit `--question` to see each question alongside its interview row. Repeat `--column` to include other answers or identifiers. The JSON reports the recorded answer, validation flag, task status, failure stage and code, and known provider-call count. Use `--limit` and `--offset` for additional records. Counts cover the full selection.
+
+Blocked outcomes include failures recorded elsewhere in the same interview. When several tasks failed, this list alone cannot identify the blocking dependency. A null provider-call count means the count is unknown. A skipped task has a saved skip status or a recognized historical EDSL skip marker without conflicting response evidence. A blank with insufficient evidence is unknown. A false validation flag alone is reported as unvalidated because older Results can also record that flag on skipped questions.
+
+Use `ep results exposure pilot.ep --question shade --question lights --column scenario.session` to check which question appeared first in each interview. The report compares recorded presentation start times. It groups simultaneous starts, lists explicit skips and unknown flags separately, and leaves the first question unknown if any selected question lacks presentation evidence or the earliest start is tied. Model answer completion and planned order appear in separately labeled fields when recorded. This command works on previously saved Results by reading their underlying events.
+
+Pass the Results file positionally or with `--file` to `columns`, `select`, `head`, `sample`, `summary`, `review`, `values`, `first`, `cost`, and `export`. For a row preview, `ep results head results.ep --limit 2` returns the first two rows. Both `head` and `sample` accept `--rows` and `--limit`. To save the first two matching rows, use `ep results export results.ep --limit 2 --output preview.csv`. A limit of zero writes just the CSV header or an empty JSON array.
 
 `edsl results columns` and `edsl results select` accept `.ep`, `.json`, and `.json.gz` Results files.
 
@@ -208,6 +441,28 @@ EDSL_RUN_LIVE_CLI_TESTS=1 EDSL_LIVE_HUMAN_SURVEY_UUID=<uuid> pytest -q tests/tes
 ```
 
 Live tests are read-only by default and use an existing human survey. The API does not currently support deleting human surveys through the client, so cleanup is not exposed as a CLI command.
+
+## Rate the items a respondent selected
+
+Given a checkbox named `used`, add a matrix with a row for every selection.
+
+```bash
+ep surveys add-question library.ep --question-type matrix --question-name ratings --question-text 'How was each service?' --param 'question_items={{ used.answer }}' --option Poor --option Fair --option Good --option Excellent
+```
+
+Use repeated `--question-item` for fixed row labels. If a saved matrix wraps the
+checkbox answer in a one-element list, `ep validate --file library.ep` returns
+a `NESTED_MATRIX_ROWS` warning. Pass the JSON object from the warning's `patch`
+field to `ep surveys update-question library.ep ratings --patch`.
+
+Rehearse two different ratings in a local test interview. The test checks the
+decoded answers and requires no provider calls.
+
+```bash
+ep jobs build --survey library.ep --output test-job.ep
+replies='{"used":["Printing","Story time"],"ratings":{"Printing":"Poor","Story time":"Excellent"}}'
+ep jobs test-case test-job.ep --responses "$replies" --expect "$replies"
+```
 
 ## Pagination
 

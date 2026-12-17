@@ -1,0 +1,98 @@
+---
+title: "EDSL skills for coding agents"
+description: "Use EDSL's version-matched skills and package guidance with coding-agent harnesses."
+---
+
+EDSL includes skill bundles with implementation guidance that matches the
+installed EDSL package. A coding agent can discover relevant guidance at task
+time through `ep skills`, instead of keeping a separate copy of every EDSL
+skill in its prompt.
+
+## Discover and load EDSL guidance
+
+Use the `ep` executable from the environment where EDSL is installed. The CLI
+returns JSON; inspect `status`, `data`, and `warnings`.
+
+```bash
+ep skills list --routing
+ep skills search "survey skip logic" --snippets
+ep skills show edsl-surveys
+```
+
+Search for the current task and load the matching skill and any linked
+references. `ep skills show` returns the skill text and references for the
+agent to read; EDSL does not execute skill instructions or scripts.
+
+## Install the routing skill
+
+The `edsl-harness` skill tells a harness when and how to search the installed
+EDSL catalog, suggests a starting layout for new EDSL projects, and routes
+method-specific requests to the Expected Parrot package directory. Install
+only this router into a harness's skill directory:
+
+```bash
+ep skills install --target .agents/skills --skill edsl-harness
+```
+
+Use repeatable `--skill` flags to install other selected skills when you want
+them natively available to the harness:
+
+```bash
+ep skills install --target .agents/skills \
+  --skill edsl-harness \
+  --skill edsl-surveys
+```
+
+Without `--skill`, the command preserves its original behavior and installs
+all bundled skills. For supported harness locations and setup notes, see the
+[harness setup guide](https://github.com/expectedparrot/edsl/blob/main/harnesses/README.md).
+
+## Search across EDSL resources
+
+```bash
+ep search "track whether AI assistants recommend our museum"
+ep search "questionnaire pretesting" --kind playbook --limit 3
+ep search "survey routing" --kind skill
+```
+
+Positional search returns a ranked `data.results` list. Each hit includes its
+`kind`, `name`, `description`, `source`, and a runnable `next_command`.
+For the museum study you might read the AI visibility playbook to design the
+study and the Aivis package guide to run it. Local skills and packages work
+offline. Authentication enables hosted playbooks and object search. Check
+`warnings` for skipped or inaccessible sources.
+
+The initial playbook source is `johnjhorton/research-agent`. Show your
+current sources and settings path with `ep search-sources`. To replace the
+complete list, repeat either flag with an owner/alias or UUID.
+
+```bash
+ep search-sources --collection johnjhorton/research-agent --collection my-team/methods --playbook my-team/review
+ep search "pretest" --collection my-team/pilot-methods
+ep search-sources --clear
+ep search-sources --reset
+```
+
+Flags on a search replace the source list for that invocation. Clearing saves
+an empty playbook list, and resetting restores the built-in default. Playbook
+metadata is cached for five minutes per account and server. Use `--refresh`
+to pick up edits immediately. Reading a result retrieves its current text.
+
+Object discovery searches your own and shared objects. Add `--community` to
+also search public community objects. An explicit owner/alias also looks up that accessible object directly.
+Prompt discovery is scoped to your playbook sources. Existing
+`ep search --query TEXT` and `ep objects search` retain their object-only
+filters, pagination, and `data.objects` response.
+
+## Find method-specific packages
+
+`ep skills search "forecasting scoring probabilities"` returns Vorhersage in
+`data.packages`. Search the local catalog with a package name, a method, or a
+few words describing the task. When there is no full match, the CLI can suggest
+packages that share several query terms, giving more weight to distinctive words.
+
+For work beyond EDSL's core capabilities, consult the [Expected Parrot package
+directory](https://github.com/expectedparrot/directory). Choose a package that
+matches the task, then read that repository's own README and agent guidance
+before installing it. The directory is a catalog, not an installer. Follow
+the selected package's installation, CLI, and file-layout instructions.

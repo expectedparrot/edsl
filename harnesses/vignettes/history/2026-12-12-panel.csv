@@ -1,0 +1,13 @@
+case,baseline,first_revision,display_guidance,errors_baseline,errors_first,errors_display
+clinic-household-flow,3,10,9,0,0,6
+crossing-display-audit,10,6,4,0,0,1
+kiosk-comment-rates,10,2,10,0,1,1
+library-priorities,5,10,10,1,1,0
+market-stall-uptake,10,2,10,0,0,0
+pickup-model-agreement,8,10,10,0,1,2
+pickup-nonresponse,10,8,10,0,0,0
+repair-clinic-offers,10,10,10,0,0,0
+repair-coding-queue,10,9,10,1,0,1
+route-map-opens,7,7,10,0,2,0
+service-desk-written-remarks,2,10,10,0,0,1
+shuttle-shortlist,3,10,10,0,0,0

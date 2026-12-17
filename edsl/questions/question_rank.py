@@ -5,6 +5,7 @@ import re
 
 from pydantic import BaseModel, Field, model_validator, ValidationError, ConfigDict
 
+from . import markdown_layout as md
 from .question_base import QuestionBase
 from .descriptors import (
     QuestionOptionsDescriptor,
@@ -108,6 +109,7 @@ def create_response_model(
                                 "msg": f"Expected exactly {num_selections} selections, got {len(answer)}",
                                 "input": answer,
                                 "ctx": {
+                                    "error": f"Expected {num_selections} selections, got {len(answer)}",
                                     "expected": num_selections,
                                     "actual": len(answer),
                                 },
@@ -122,7 +124,7 @@ def create_response_model(
                     )
 
             # Check for duplicates
-            if len(answer) != len(set(answer)):
+            if any(item in answer[:index] for index, item in enumerate(answer)):
                 validation_error = ValidationError.from_exception_data(
                     title="RankResponse",
                     line_errors=[
@@ -157,7 +159,7 @@ def create_response_model(
                                     "loc": ("answer", idx),
                                     "msg": f"Value {item} is not a valid choice",
                                     "input": item,
-                                    "ctx": {"allowed_values": choice_tuple},
+                                    "ctx": {"error": f"Invalid choice: {item!r}", "allowed_values": choice_tuple},
                                 }
                             ],
                         )
@@ -444,6 +446,7 @@ class QuestionRank(QuestionBase):
         permissive: bool = False,
         use_code: bool = True,
         include_comment: bool = True,
+        choice_fields: Optional[dict] = None,
     ):
         """
         Initialize a rank question.
@@ -457,6 +460,7 @@ class QuestionRank(QuestionBase):
             answering_instructions: Custom instructions template (optional)
             permissive: Whether to relax validation constraints
             use_code: Whether to use numeric indices (0,1,2) instead of option text
+            choice_fields: Optional rules keyed by option label for text or numeric inputs
             include_comment: Whether to include a comment field
         """
         self.question_name = question_name
@@ -474,6 +478,22 @@ class QuestionRank(QuestionBase):
         self.permissive = permissive
         self.use_code = use_code
         self.include_comment = include_comment
+        if choice_fields:
+            from .rank_choice_fields import normalize_fields
+            self._choice_fields = normalize_fields(question_options, choice_fields)
+
+    @property
+    def choice_fields(self):
+        """Per-option value rules for an answer containing ranking and choice_values."""
+        return getattr(self, "_choice_fields", {})
+
+    @property
+    def data(self):
+        data = super().data
+        if self.choice_fields:
+            # Rank defaults to codes. The base serializer omits an explicit False.
+            data["use_code"] = self.use_code
+        return data
 
     def create_response_model(self):
         """
@@ -487,6 +507,17 @@ class QuestionRank(QuestionBase):
             if not self.use_code
             else range(len(self.question_options))
         )
+        if self.choice_fields:
+            from .rank_choice_fields import rank_with_values_response
+
+            return rank_with_values_response(
+                create_response_model(
+                    choices, None if self.permissive else self.num_selections
+                ),
+                self.question_options,
+                self.choice_fields,
+                self.use_code,
+            )
         return create_response_model(
             choices=choices,
             num_selections=self.num_selections,
@@ -512,6 +543,11 @@ class QuestionRank(QuestionBase):
         translated_options = [
             Template(str(option)).render(scenario) for option in self.question_options
         ]
+        if self.choice_fields:
+            ranking = answer_codes["ranking"]
+            if self.use_code:
+                ranking = [translated_options[i] for i in ranking]
+            return {"ranking": ranking, "choice_values": answer_codes["choice_values"]}
         translated_codes = []
         for answer_code in answer_codes:
             if self.use_code:
@@ -553,11 +589,36 @@ class QuestionRank(QuestionBase):
                 range(len(self.question_options)), self.num_selections
             )
 
+        if self.choice_fields:
+            from .rank_choice_fields import RankChoiceField
+
+            labels = (
+                selected
+                if human_readable
+                else [self.question_options[i] for i in selected]
+            )
+            values = {
+                label: RankChoiceField.model_validate(
+                    self.choice_fields[label]
+                ).example_value()
+                for label in labels
+                if self.choice_fields.get(label, {}).get("required")
+            }
+            ranking = labels if human_readable or not self.use_code else selected
+            selected = {"ranking": ranking, "choice_values": values}
         answer = {
             "answer": selected,
             "comment": random_string(),
         }
         return answer
+
+    def _markdown_answer(self, view):
+        count = self.num_selections
+        choices = f"**Choices** — {md.option_list(self.question_options)}"
+        if count is None:
+            return f"Rank all options in order of preference.\n\n{choices}"
+        slots = md.lines(f"{md.ordinal(i)} choice ______" for i in range(1, count + 1))
+        return f"Rank {count} in order of preference.\n\n{choices}\n\n{slots}"
 
     @property
     def question_html_content(self) -> str:

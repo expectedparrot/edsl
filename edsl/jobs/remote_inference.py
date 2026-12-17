@@ -7,8 +7,6 @@ from datetime import datetime
 from .jobs_status_enums import JobsStatus
 from .jobs_remote_inference_logger import JobLogger, JobRunExceptionCounter, ModelCost
 from .exceptions import RemoteInferenceError
-from ..prompts import Prompt
-from ..runner.models import _decode_answer_value
 
 Seconds = NewType("Seconds", float)
 JobUUID = NewType("JobUUID", str)
@@ -25,7 +23,6 @@ class RemoteJobConstants:
 
     REMOTE_JOB_POLL_INTERVAL = 1
     REMOTE_JOB_VERBOSE = False
-    DISCORD_URL = "https://discord.com/invite/mxAYkjfy9m"
 
 
 @dataclass
@@ -319,7 +316,7 @@ class JobsRemoteInferenceHandler:
         if hasattr(job_info.logger, "job_completed"):
             job_info.logger.job_completed(JobsStatus.FAILED)
         job_info.logger.update(
-            f"Need support? [Visit Discord]({RemoteJobConstants.DISCORD_URL})",
+            "Need support? Email [info@expectedparrot.com](mailto:info@expectedparrot.com).",
             status=JobsStatus.FAILED,
         )
 
@@ -372,7 +369,7 @@ class JobsRemoteInferenceHandler:
             status=JobsStatus.PARTIALLY_FAILED,
         )
         job_info.logger.update(
-            f"Need support? [Visit Discord]({RemoteJobConstants.DISCORD_URL})",
+            "Need support? Email [info@expectedparrot.com](mailto:info@expectedparrot.com).",
             status=JobsStatus.PARTIALLY_FAILED,
         )
 
@@ -530,17 +527,17 @@ class JobsRemoteInferenceHandler:
                 expenses_by_model[model_key]["input_cost_usd"] += expense_usage[
                     "cost_usd"
                 ]
-                expenses_by_model[model_key][
-                    "input_cost_usd_with_cache"
-                ] += expense_usage["cost_usd_with_cache"]
+                expenses_by_model[model_key]["input_cost_usd_with_cache"] += (
+                    expense_usage["cost_usd_with_cache"]
+                )
             elif token_type == "output":
                 expenses_by_model[model_key]["output_tokens"] += expense_usage["tokens"]
                 expenses_by_model[model_key]["output_cost_usd"] += expense_usage[
                     "cost_usd"
                 ]
-                expenses_by_model[model_key][
-                    "output_cost_usd_with_cache"
-                ] += expense_usage["cost_usd_with_cache"]
+                expenses_by_model[model_key]["output_cost_usd_with_cache"] += (
+                    expense_usage["cost_usd_with_cache"]
+                )
 
         from ..coop.utils import CostConverter
 
@@ -567,9 +564,9 @@ class JobsRemoteInferenceHandler:
             model_cost_dict["input_cost_credits_with_cache"] = converter.usd_to_credits(
                 input_cost_with_cache
             )
-            model_cost_dict[
-                "output_cost_credits_with_cache"
-            ] = converter.usd_to_credits(output_cost_with_cache)
+            model_cost_dict["output_cost_credits_with_cache"] = (
+                converter.usd_to_credits(output_cost_with_cache)
+            )
         return list(expenses_by_model.values())
 
     def _normalize_results_url(self, results_url: Optional[str]) -> Optional[str]:
@@ -681,6 +678,7 @@ class JobsRemoteInferenceHandler:
 
         results.job_uuid = job_info.job_uuid
         results.results_uuid = results_uuid
+        results.reconcile_job_cost(remote_job_data)
         return results
 
     def _fetch_results_streamed(
@@ -698,152 +696,17 @@ class JobsRemoteInferenceHandler:
         and builds Result objects locally.
         """
         from ..coop import Coop
-        from ..results import Results, Result
-        from ..agents import Agent
-        from ..scenarios import Scenario
-        from ..language_models import LanguageModel
+        from .runner_results import fetch_runner_results
 
-        coop = Coop(api_key=self.api_key)
-
-        # Step 1: Get the manifest
-        manifest = coop.remote_inference_results_manifest(job_info.job_uuid)
-        total_interviews = manifest.get("total_interviews", 0)
-        page_count = manifest.get("page_count", 0)
-        page_size = manifest.get("page_size", 100)
-
-        job_info.logger.update(
-            f"Fetching results: 0/{total_interviews} interviews",
-            status=JobsStatus.COMPLETED
-            if job_status == "completed"
-            else JobsStatus.PARTIALLY_FAILED,
-        )
-
-        # Step 2: Fetch pages and build Result objects locally
-        result_list = []
-        fetched = 0
-
-        for page_num in range(page_count):
-            page_data = coop.remote_inference_results_page(
-                job_info.job_uuid, page=page_num, page_size=page_size
-            )
-
-            for interview in page_data.get("interviews", []):
-                # Deserialize EDSL objects from raw dicts
-                agent_data = interview.get("agent") or {}
-                scenario_data = interview.get("scenario") or {}
-                model_data = interview.get("model") or {}
-                iteration = interview.get("iteration", 0)
-                answers_raw = interview.get("answers", [])
-
-                agent = Agent.from_dict(agent_data) if agent_data else Agent()
-                scenario = (
-                    Scenario.from_dict(scenario_data) if scenario_data else Scenario()
-                )
-                model = LanguageModel.from_dict(model_data) if model_data else None
-
-                # Build answer dicts matching EDSL Result structure
-                answer_dict = {}
-                prompt_dict = {}
-                raw_model_response_dict = {}
-                generated_tokens_dict = {}
-                comments_dict = {}
-                reasoning_summaries_dict = {}
-                cache_used_dict = {}
-                cache_keys = {}
-                validated_dict = {}
-
-                for a in answers_raw:
-                    qname = a["question_name"]
-                    # Answers cross the wire as JSON, so EDSL-object answers
-                    # (image_generation returns a FileStore) arrive as dicts and
-                    # have to be rebuilt into live objects.
-                    answer_dict[qname] = _decode_answer_value(a.get("answer"))
-                    prompt_dict[f"{qname}_user_prompt"] = Prompt(
-                        text=a.get("user_prompt") or ""
-                    )
-                    prompt_dict[f"{qname}_system_prompt"] = Prompt(
-                        text=a.get("system_prompt") or ""
-                    )
-                    raw_model_response_dict[f"{qname}_raw_model_response"] = a.get(
-                        "raw_model_response"
-                    )
-                    raw_model_response_dict[f"{qname}_input_tokens"] = a.get(
-                        "input_tokens"
-                    )
-                    raw_model_response_dict[f"{qname}_output_tokens"] = a.get(
-                        "output_tokens"
-                    )
-                    raw_model_response_dict[f"{qname}_thinking_tokens"] = a.get(
-                        "thinking_tokens"
-                    )
-                    raw_model_response_dict[
-                        f"{qname}_input_price_per_million_tokens"
-                    ] = a.get("input_price_per_million_tokens")
-                    raw_model_response_dict[
-                        f"{qname}_output_price_per_million_tokens"
-                    ] = a.get("output_price_per_million_tokens")
-
-                    # Calculate cost (thinking tokens charged at output rate)
-                    total_cost = None
-                    input_tokens = a.get("input_tokens")
-                    output_tokens = a.get("output_tokens")
-                    thinking_tokens = a.get("thinking_tokens") or 0
-                    if input_tokens is not None and output_tokens is not None:
-                        input_price = a.get("input_price_per_million_tokens") or 0
-                        output_price = a.get("output_price_per_million_tokens") or 0
-                        total_cost = (input_price / 1_000_000 * input_tokens) + (
-                            output_price / 1_000_000 * (output_tokens + thinking_tokens)
-                        )
-                    raw_model_response_dict[f"{qname}_cost"] = total_cost
-                    one_usd_buys = (
-                        "NA"
-                        if total_cost is None or total_cost == 0
-                        else 1.0 / total_cost
-                    )
-                    raw_model_response_dict[f"{qname}_one_usd_buys"] = one_usd_buys
-
-                    generated_tokens_dict[f"{qname}_generated_tokens"] = a.get(
-                        "generated_tokens"
-                    )
-                    comments_dict[f"{qname}_comment"] = a.get("comment")
-                    reasoning_summaries_dict[f"{qname}_reasoning_summary"] = a.get(
-                        "reasoning_summary"
-                    )
-                    cache_used_dict[qname] = a.get("cached", False)
-                    cache_keys[qname] = a.get("cache_key")
-                    validated_dict[f"{qname}_validated"] = a.get("validated")
-
-                result = Result(
-                    agent=agent,
-                    scenario=scenario,
-                    model=model,
-                    iteration=iteration,
-                    answer=answer_dict,
-                    prompt=prompt_dict,
-                    raw_model_response=raw_model_response_dict,
-                    survey=self.jobs.survey if self.jobs else None,
-                    generated_tokens=generated_tokens_dict,
-                    comments_dict=comments_dict,
-                    reasoning_summaries_dict=reasoning_summaries_dict,
-                    cache_used_dict=cache_used_dict,
-                    cache_keys=cache_keys,
-                    validated_dict=validated_dict,
-                )
-                result_list.append(result)
-                fetched += 1
-
-            # Update progress
+        def report_progress(fetched, total):
             job_info.logger.update(
-                f"Fetching results: {fetched}/{total_interviews} interviews",
-                status=JobsStatus.COMPLETED
-                if job_status == "completed"
-                else JobsStatus.PARTIALLY_FAILED,
+                f"Fetching results: {fetched}/{total} interviews",
+                status=JobsStatus.COMPLETED if job_status == "completed" else JobsStatus.PARTIALLY_FAILED,
             )
 
-        # Step 3: Build the Results object
-        results = Results(
-            survey=self.jobs.survey if self.jobs else None,
-            data=result_list,
+        results = fetch_runner_results(
+            Coop(api_key=self.api_key), job_info.job_uuid,
+            self.jobs.survey if self.jobs else None, progress=report_progress,
         )
 
         # Runner streaming can finish before Coop assigns results_uuid; poll briefly.
@@ -857,9 +720,9 @@ class JobsRemoteInferenceHandler:
 
         # Log completion
         if job_status == "completed":
-            job_info.logger.add_info("completed_interviews", len(result_list))
+            job_info.logger.add_info("completed_interviews", len(results))
             job_info.logger.add_info("failed_interviews", 0)
-            completion_msg = f"Job completed. {len(result_list)} interviews fetched."
+            completion_msg = f"Job completed. {len(results)} interviews fetched."
             if results_url:
                 completion_msg += f" [View Results]({results_url})"
             job_info.logger.update(
@@ -870,7 +733,7 @@ class JobsRemoteInferenceHandler:
                 job_info.logger.job_completed(JobsStatus.COMPLETED)
         elif job_status == "partial_failed":
             partial_msg = (
-                f"Job partially failed. {len(result_list)} interviews fetched."
+                f"Job partially failed. {len(results)} interviews fetched."
             )
             if results_url:
                 partial_msg += f" [View partial results]({results_url})"
@@ -911,6 +774,7 @@ class JobsRemoteInferenceHandler:
         results_uuid = getattr(job_info.logger.jobs_info, "results_uuid", None)
         if results_uuid:
             results.results_uuid = results_uuid
+        results.reconcile_job_cost(remote_job_data)
         return results
 
     def _attempt_fetch_job(

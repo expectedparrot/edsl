@@ -1,5 +1,7 @@
 import aiohttp
 import base64
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import os
 import requests
@@ -10,7 +12,9 @@ from typing import (
     Any,
     Dict,
     Iterator,
+    Mapping,
     Optional,
+    Sequence,
     Union,
     Literal,
     List,
@@ -27,6 +31,7 @@ from ..caching import CacheEntry
 from ..logger import get_logger
 
 if TYPE_CHECKING:
+    from ..file_trees import FileTree
     from ..agents import AgentList
     from ..dataset import Dataset
     from ..jobs import Jobs
@@ -35,6 +40,7 @@ if TYPE_CHECKING:
     from ..surveys import Survey
     from ..results import Results
     from ..tasks import TaskHistory
+    from .coop_humanize_notifications import AnswerCondition
     from .coop_human_survey_assets import HumanSurveyAsset
 
 from .exceptions import (
@@ -61,6 +67,19 @@ from .ep_key_handling import ExpectedParrotKeyHandler
 from .coop_humanize_notifications import DeliveryMap
 
 # from ..inference_services.data_structures import ServiceToModelsMapping
+
+
+_interactive_prompts = ContextVar("coop_interactive_prompts", default=True)
+
+
+@contextmanager
+def noninteractive_requests():
+    """Perform Coop requests without starting browser login or asking about upgrades."""
+    token = _interactive_prompts.set(False)
+    try:
+        yield
+    finally:
+        _interactive_prompts.reset(token)
 
 
 class JobRunExpense(TypedDict):
@@ -141,6 +160,13 @@ class RemoteInferenceCreationInfo(TypedDict):
     version: str
 
 
+def _git_remote(response) -> dict:
+    """``{"git_remote_url": ...}`` when Coop returned one for an ``.ep`` package's
+    push (``git_repo=True``), else {}."""
+    url = response.get("git_remote_url") if isinstance(response, dict) else None
+    return {"git_remote_url": url} if url else {}
+
+
 class Coop(CoopFunctionsMixin):
     """
     Client for the Expected Parrot API that provides cloud-based functionality for EDSL.
@@ -178,7 +204,7 @@ class Coop(CoopFunctionsMixin):
     _class_api_key: Optional[str] = None
 
     def __init__(
-        self, api_key: Optional[str] = None, url: Optional[str] = None
+        self, api_key: Optional[str] = None, url: Optional[str] = None, *, interactive: bool = True
     ) -> None:
         """
         Initialize the Expected Parrot API client.
@@ -195,6 +221,7 @@ class Coop(CoopFunctionsMixin):
                 environment, or stored location.
             url (str, optional): Base URL for the Expected Parrot service.
                 If not provided, uses the default from configuration.
+            interactive (bool): Allow browser login on an invalid API key. Disable for automation.
 
         Notes:
             - The API key is stored in the EXPECTED_PARROT_API_KEY environment variable
@@ -209,6 +236,7 @@ class Coop(CoopFunctionsMixin):
             >>> Coop._class_api_key = "my-key"  # Set class-level default
             >>> coop = Coop()  # Will use "my-key"
         """
+        self.interactive = interactive
         self.ep_key_handler = ExpectedParrotKeyHandler()
         # Priority: instance parameter > class-level setting > environment/stored
         self.api_key = (
@@ -492,7 +520,7 @@ class Coop(CoopFunctionsMixin):
         # Get EDSL version from header
         server_edsl_version = response.headers.get("X-EDSL-Version")
 
-        if server_edsl_version:
+        if server_edsl_version and _interactive_prompts.get():
             if self._user_version_is_outdated(
                 user_version_str=self._edsl_version,
                 server_version_str=server_edsl_version,
@@ -537,9 +565,9 @@ class Coop(CoopFunctionsMixin):
                 self._logger.error(
                     f"Failed to decode server error response: {decode_error}"
                 )
-                raise CoopServerResponseError(decode_error)
+                raise CoopServerResponseError(decode_error, status_code=response.status_code)
             # print(response.text)
-            if "The API key you provided is invalid" in message and check_api_key:
+            if "The API key you provided is invalid" in message and check_api_key and self.interactive and _interactive_prompts.get():
                 import secrets
 
                 self._logger.info("Invalid API key detected, starting login flow")
@@ -571,7 +599,7 @@ class Coop(CoopFunctionsMixin):
                 message = "Please provide an Expected Parrot API key."
 
             self._logger.error(f"Server response error: {message}")
-            raise CoopServerResponseError(message)
+            raise CoopServerResponseError(message, status_code=response.status_code)
 
     def _resolve_gcs_response(self, response: requests.Response) -> None:
         """
@@ -1354,7 +1382,11 @@ class Coop(CoopFunctionsMixin):
                 f"Expected {expected_object_type=} but got {object_type=}"
             )
         edsl_class = ObjectRegistry.get_edsl_class_by_object_type(object_type)
-        object = edsl_class.from_dict(json.loads(json_string))
+        content = json.loads(json_string)
+        if object_type == "file_tree" and content.get("file_tree_format") == 2:
+            from edsl.file_trees.asset_transport import receive
+            return receive(content, self, obj_uuid or response.json()["uuid"])
+        object = edsl_class.from_dict(content)
         if object_type == "results":
             object.initialize_cache_from_results()
         return object
@@ -1610,6 +1642,7 @@ class Coop(CoopFunctionsMixin):
         alias: Optional[str] = None,
         value: Optional[EDSLObject] = None,
         visibility: Optional[VisibilityType] = None,
+        git_repo: bool = False,
     ) -> dict:
         """
         Change the attributes of an uploaded object
@@ -1620,7 +1653,33 @@ class Coop(CoopFunctionsMixin):
         :param alias: Optional new alias
         :param value: Optional new object value
         :param visibility: Optional new visibility setting
+        :param git_repo: True for an ``.ep`` package: Coop then returns its git
+            repo's ``git_remote_url``, creating the repo the first time
         """
+        from edsl.file_trees import FileTree
+        from edsl.research_agent_sessions import ResearchAgentSession
+
+        if isinstance(value, ResearchAgentSession) and description is None:
+            description = value.search_description
+
+        return self._patch_with_content(
+            url_or_uuid=url_or_uuid,
+            description=description,
+            alias=alias,
+            value=value if value is None or isinstance(value, FileTree) else value.to_dict(),
+            visibility=visibility,
+            git_repo=git_repo,
+        )
+
+    def _patch_with_content(
+        self,
+        url_or_uuid: Union[str, UUID],
+        description: Optional[str],
+        alias: Optional[str],
+        value: Optional[Union[dict, "FileTree"]],
+        visibility: Optional[VisibilityType],
+        git_repo: bool,
+    ) -> dict:
         # Validate alias before attempting to patch
         self._validate_alias(alias)
 
@@ -1666,8 +1725,10 @@ class Coop(CoopFunctionsMixin):
             if is_new_format:
                 # Handle new format objects: update metadata first, then upload content
                 return self._patch_new_format_object(
-                    obj_uuid, description, alias, value, visibility
+                    obj_uuid, description, alias, value, visibility, git_repo
                 )
+
+        from edsl.file_trees import FileTree
 
         # Handle traditional format objects or metadata-only updates
         if obj_uuid:
@@ -1686,7 +1747,7 @@ class Coop(CoopFunctionsMixin):
                 "alias": alias,
                 "json_string": (
                     json.dumps(
-                        value.to_dict(),
+                        value.to_dict() if isinstance(value, FileTree) else value,
                         default=self._json_handle_none,
                         allow_nan=False,
                     )
@@ -1694,6 +1755,7 @@ class Coop(CoopFunctionsMixin):
                     else None
                 ),
                 "visibility": visibility,
+                **({"git_repo": True} if git_repo else {}),
             },
         )
         self._resolve_server_response(response)
@@ -1704,8 +1766,9 @@ class Coop(CoopFunctionsMixin):
         obj_uuid: UUID,
         description: Optional[str],
         alias: Optional[str],
-        value: EDSLObject,
+        value: Union[dict, "FileTree"],
         visibility: Optional[VisibilityType],
+        git_repo: bool = False,
     ) -> dict:
         """
         Handle patching of objects stored in the new format (GCS).
@@ -1739,8 +1802,15 @@ class Coop(CoopFunctionsMixin):
         if not signed_url:
             raise CoopServerResponseError("Failed to get signed upload URL")
 
+        from edsl.file_trees import FileTree
+
+        if isinstance(value, FileTree):
+            from edsl.file_trees.asset_transport import publish
+            content = publish(value, self, obj_uuid)
+        else:
+            content = value
         json_content = json.dumps(
-            value.to_dict(),
+            content,
             default=self._json_handle_none,
             allow_nan=False,
         )
@@ -1749,7 +1819,7 @@ class Coop(CoopFunctionsMixin):
         gcs_response = requests.put(
             signed_url,
             data=json_content,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **(upload_data.get("headers") or {})},
         )
 
         if gcs_response.status_code != 200:
@@ -1761,7 +1831,7 @@ class Coop(CoopFunctionsMixin):
         confirm_response = self._send_server_request(
             uri="api/v0/object/confirm-upload",
             method="POST",
-            payload={"object_uuid": str(obj_uuid)},
+            payload={"object_uuid": str(obj_uuid), **({"git_repo": True} if git_repo else {})},
         )
         self._resolve_server_response(confirm_response)
         confirm_data = confirm_response.json()
@@ -1771,6 +1841,7 @@ class Coop(CoopFunctionsMixin):
             "message": "Object updated successfully (new format - uploaded to GCS and processing triggered)",
             "object_uuid": str(obj_uuid),
             "processing_started": confirm_data.get("processing_started", False),
+            **_git_remote(confirm_data),
         }
 
     def _resolve_to_uuid(self, url_or_uuid: Union[str, UUID]) -> str:
@@ -1810,7 +1881,9 @@ class Coop(CoopFunctionsMixin):
 
         Returns:
             dict: A dict with:
-                - human_surveys: list of dicts with uuid, name, visibility, created_ts, n_responses
+                - human_surveys: list of dicts with uuid, name, visibility, created_ts,
+                  is_active (False while response collection is paused), n_complete
+                  (finished responses) and n_in_progress (responses still being taken)
                 - current_page, page_size, total_pages, total_count
 
         Raises:
@@ -2931,10 +3004,13 @@ class Coop(CoopFunctionsMixin):
             raise CoopValueError(
                 "You must specify both a scenario list and a scenario list method to use scenarios with your survey."
             )
-        elif scenario_list is not None and scenario_list_method is None:
+        if scenario_list is not None and scenario_list_method is None:
             raise CoopValueError(
                 "You must specify both a scenario list and a scenario list method to use scenarios with your survey."
             )
+        from .coop_humanize_schema import refuse_rank_choice_fields
+
+        refuse_rank_choice_fields(survey)
         if humanize_schema is not None:
             self.validate_human_survey_humanize_schema(survey, humanize_schema)
             survey_entry = humanize_schema.get("survey") or {}
@@ -3015,7 +3091,9 @@ class Coop(CoopFunctionsMixin):
             "admin_url": f"{self.url}/home/human-surveys/{response_json.get('uuid')}",
             "respondent_url": respondent_url,
             "preview_url": self._get_preview_url(respondent_url),
-            "n_responses": response_json.get("n_responses"),
+            "is_active": response_json.get("is_active"),
+            "n_complete": response_json.get("n_complete"),
+            "n_in_progress": response_json.get("n_in_progress"),
             "survey_uuid": response_json.get("survey_uuid"),
             "agent_list_uuid": response_json.get("agent_list_uuid"),
             "scenario_list_uuid": response_json.get("scenario_list_uuid"),
@@ -3044,10 +3122,76 @@ class Coop(CoopFunctionsMixin):
             "admin_url": f"{self.url}/home/human-surveys/{response_json.get('uuid')}",
             "respondent_url": respondent_url,
             "preview_url": self._get_preview_url(respondent_url),
-            "n_responses": response_json.get("n_responses"),
+            "is_active": response_json.get("is_active"),
+            "n_complete": response_json.get("n_complete"),
+            "n_in_progress": response_json.get("n_in_progress"),
             "survey_uuid": response_json.get("survey_uuid"),
             "agent_list_uuid": response_json.get("agent_list_uuid"),
             "scenario_list_uuid": response_json.get("scenario_list_uuid"),
+        }
+
+    def create_human_survey_field_link(self, human_survey_uuid: Union[str, UUID]) -> dict:
+        """Get the offline fieldworker link for the deployed questionnaire version."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/field-link", method="POST"
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def pause_human_survey(self, human_survey_uuid: Union[str, UUID]) -> dict:
+        """
+        Pause response collection for a human survey.
+
+        New respondents who open the link are told the survey is closed. Anyone
+        partway through can still finish. Pausing a survey that is already paused
+        does nothing. Undo with ``resume_human_survey()``.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+
+        Returns:
+            dict: ``uuid``, ``is_active`` (False), ``n_complete`` and
+            ``n_in_progress`` (responses that can still be finished).
+
+        Raises:
+            CoopServerResponseError: If the survey doesn't exist or you don't own it.
+        """
+        return self._set_human_survey_active(human_survey_uuid, False)
+
+    def resume_human_survey(self, human_survey_uuid: Union[str, UUID]) -> dict:
+        """
+        Resume response collection for a paused human survey.
+
+        The link accepts new respondents again. Resuming a survey that isn't paused
+        does nothing.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+
+        Returns:
+            dict: ``uuid``, ``is_active`` (True), ``n_complete`` and
+            ``n_in_progress``.
+
+        Raises:
+            CoopServerResponseError: If the survey doesn't exist or you don't own it.
+        """
+        return self._set_human_survey_active(human_survey_uuid, True)
+
+    def _set_human_survey_active(
+        self, human_survey_uuid: Union[str, UUID], is_active: bool
+    ) -> dict:
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/active",
+            method="PATCH",
+            payload={"is_active": is_active},
+        )
+        self._resolve_server_response(response)
+        data = response.json()
+        return {
+            "uuid": data.get("uuid"),
+            "is_active": data.get("is_active"),
+            "n_complete": data.get("n_complete"),
+            "n_in_progress": data.get("n_in_progress"),
         }
 
     def get_human_survey_qr_code(
@@ -3535,22 +3679,36 @@ class Coop(CoopFunctionsMixin):
         callback_type: str,
         routes: Optional[List] = None,
         max_fires: Optional[int] = None,
+        answer_condition: Optional[Union[dict, "AnswerCondition"]] = None,
     ) -> dict:
         """
         Create an event-triggered callback for a human survey.
 
-        Only ``"human_survey_respondent.completed"`` is supported.
-        The survey must have an agent list with an email delivery channel configured.
+        human_survey.answer_matched requires an answer_condition, and
+        human_survey.response_submitted accepts one (checked against the final
+        answers). With a condition, the default route emails the survey owner,
+        including for anonymous responses.
 
         Returns:
             dict: ``{"callback_uuid", "name", "callback_type", "event_config",
             "is_active", "fired_count", "max_fires", "routes": [...]}``
         """
-        from .coop_humanize_notifications import serialize_routes
+        from .coop_humanize_notifications import AnswerCondition, serialize_routes
 
         payload: Dict[str, Any] = {"name": name, "callback_type": callback_type}
+        if callback_type == "human_survey.answer_matched" and answer_condition is None:
+            raise ValueError("human_survey.answer_matched requires an answer_condition.")
+        if answer_condition is not None and callback_type not in (
+            "human_survey.answer_matched", "human_survey.response_submitted"
+        ):
+            raise ValueError(
+                "answer_condition is only supported for human_survey.answer_matched "
+                "and human_survey.response_submitted."
+            )
+        if answer_condition is not None:
+            payload["answer_condition"] = AnswerCondition.model_validate(answer_condition).model_dump()
         if routes is not None:
-            payload["routes"] = serialize_routes(routes)
+            payload["routes"] = serialize_routes(routes, callback=True)
         if max_fires is not None:
             payload["max_fires"] = max_fires
         response = self._send_server_request(
@@ -3858,23 +4016,27 @@ class Coop(CoopFunctionsMixin):
         *,
         after: Optional[str] = None,
         limit: int = 200,
+        include_previews: bool = False,
     ) -> dict:
         """
         Get one batch of the events a human survey's custom JavaScript logged.
 
-        Events are oldest first. Events from previews are included, each marked
-        with ``is_preview``, so leave those out of an analysis.
+        Events are oldest first. Events from preview links are left out unless
+        ``include_previews`` is true; each event says whether it came from one
+        (``is_preview``).
 
         To continue, pass the returned ``next_cursor`` as ``after`` while
-        ``has_more`` is true. ``next_cursor`` is returned even when nothing is
-        left, so you can keep it and come back later for only the events that
-        arrived since.
+        ``has_more`` is true, with the same ``include_previews``. ``next_cursor``
+        is returned even when nothing is left, so you can keep it and come back
+        later for only the events that arrived since.
 
         Parameters:
             human_survey_uuid: UUID of the human survey.
             after: Return only events after this one, given by its ``id``. Omit
                 to start from the first event.
             limit: Events to return, at most 200.
+            include_previews: Also return events from preview links, for checking
+                a script while you build it.
 
         Returns:
             dict: ``{"events": [...], "next_cursor", "has_more"}``
@@ -3885,7 +4047,10 @@ class Coop(CoopFunctionsMixin):
             ...     "your-human-survey-uuid", after=batch["next_cursor"]
             ... )
         """
-        params: Dict[str, Any] = {"limit": limit}
+        params: Dict[str, Any] = {
+            "limit": limit,
+            "include_previews": str(include_previews).lower(),
+        }
         if after is not None:
             params["after"] = str(after)
         response = self._send_server_request(
@@ -3907,13 +4072,17 @@ class Coop(CoopFunctionsMixin):
         *,
         after: Optional[str] = None,
         limit: int = 200,
+        include_previews: bool = False,
     ) -> Iterator[dict]:
         """Yield batches from ``get_human_survey_events``, following the cursor to
         the end. Holds one batch at a time, so a caller writing each one out never
         has the whole log in memory."""
         while True:
             batch = self.get_human_survey_events(
-                human_survey_uuid, after=after, limit=limit
+                human_survey_uuid,
+                after=after,
+                limit=limit,
+                include_previews=include_previews,
             )
             yield batch
             if not batch["has_more"]:
@@ -3925,16 +4094,20 @@ class Coop(CoopFunctionsMixin):
         human_survey_uuid: Union[str, UUID],
         *,
         after: Optional[str] = None,
+        include_previews: bool = False,
     ) -> List[dict]:
         """
         Get every event a human survey's custom JavaScript logged, oldest first.
 
         Events that arrive while this runs are included, and none comes back twice.
+        Events from preview links are left out unless ``include_previews`` is true.
 
         Parameters:
             human_survey_uuid: UUID of the human survey.
             after: Return only events after this one, given by its ``id``. Pass
                 the last event you already have to fetch just the new ones.
+            include_previews: Also return events from preview links, each marked
+                ``is_preview``.
 
         Returns:
             list[dict]: One dict per event.
@@ -3945,15 +4118,20 @@ class Coop(CoopFunctionsMixin):
         return [
             event
             for batch in self._iter_human_survey_event_batches(
-                human_survey_uuid, after=after
+                human_survey_uuid, after=after, include_previews=include_previews
             )
             for event in batch["events"]
         ]
 
-    def count_human_survey_events(self, human_survey_uuid: Union[str, UUID]) -> int:
+    def count_human_survey_events(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        include_previews: bool = False,
+    ) -> int:
         """
-        How many events a human survey's custom JavaScript has logged, previews
-        included.
+        How many events a human survey's custom JavaScript has logged. Events from
+        preview links are counted only if ``include_previews`` is true.
 
         The count is as of this call. On a survey still collecting, fetching the
         events afterwards can return more.
@@ -3965,9 +4143,1293 @@ class Coop(CoopFunctionsMixin):
         response = self._send_server_request(
             uri=f"api/v0/human-surveys/{human_survey_uuid}/events/count",
             method="GET",
+            params={"include_previews": str(include_previews).lower()},
         )
         self._resolve_server_response(response)
         return int(response.json().get("total", 0))
+
+    def get_human_survey_interactions(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 100,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> dict:
+        """
+        Get one batch of a human survey's interaction trace: what each respondent
+        did on a survey with the AI assistant on.
+
+        One row per recorded interaction: pages shown and submitted, answers
+        edited, messages sent to the assistant and how their replies ended,
+        whether the form took the assistant's edits, and events that could not be
+        recorded, with why. Each row's ``type`` says which, and decides its other fields. Rows
+        come in the order they were received, not the order they happened: sort a
+        response's rows by ``session_started_at``, then ``seq``, for that. Rows from preview
+        links are left out unless ``include_previews`` is
+        true; each row says whether it came from one (``is_preview``).
+
+        To continue, pass the returned ``next_cursor`` as ``after`` while
+        ``has_more`` is true, with the same filters. ``next_cursor`` is returned
+        even when nothing is left, so you can keep it and come back later for only
+        the rows that arrived since.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only rows after this one, given by its ``id``. Omit to
+                start from the first.
+            limit: Rows to return, at most 100.
+            response_uuid: Return only this response's rows.
+            include_previews: Also return rows from preview links.
+
+        Returns:
+            dict: ``{"interactions": [...], "next_cursor", "has_more"}``
+
+        Example:
+            >>> batch = coop.get_human_survey_interactions("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        params: Dict[str, Any] = {
+            "limit": limit,
+            "include_previews": str(include_previews).lower(),
+        }
+        if after is not None:
+            params["after"] = str(after)
+        if response_uuid is not None:
+            params["response_uuid"] = str(response_uuid)
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/interactions",
+            method="GET",
+            params=params,
+        )
+        self._resolve_server_response(response)
+        data = response.json()
+        return {
+            "interactions": data.get("interactions", []),
+            "next_cursor": data.get("next_cursor"),
+            "has_more": bool(data.get("has_more")),
+        }
+
+    def _iter_human_survey_interaction_batches(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 100,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> Iterator[dict]:
+        """Yield batches from ``get_human_survey_interactions``, following the cursor
+        to the end. Holds one batch at a time, so a caller writing each one out never
+        has the whole trace in memory."""
+        while True:
+            batch = self.get_human_survey_interactions(
+                human_survey_uuid,
+                after=after,
+                limit=limit,
+                response_uuid=response_uuid,
+                include_previews=include_previews,
+            )
+            yield batch
+            if not batch["has_more"]:
+                return
+            after = batch["next_cursor"]
+
+    def get_all_human_survey_interactions(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> List[dict]:
+        """
+        Get a human survey's whole interaction trace, in the order the rows were
+        received. Sort a response's rows by ``session_started_at``, then ``seq``, for the order
+        they happened.
+
+        Rows that arrive while this runs are included, and none comes back twice.
+        Rows from preview links are left out unless ``include_previews`` is true.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only rows after this one, given by its ``id``. Pass the
+                last row you already have to fetch just the new ones.
+            response_uuid: Return only this response's rows.
+            include_previews: Also return rows from preview links, each marked
+                ``is_preview``.
+
+        Returns:
+            list[dict]: One dict per interaction.
+
+        Example:
+            >>> rows = coop.get_all_human_survey_interactions("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        return [
+            row
+            for batch in self._iter_human_survey_interaction_batches(
+                human_survey_uuid,
+                after=after,
+                response_uuid=response_uuid,
+                include_previews=include_previews,
+            )
+            for row in batch["interactions"]
+        ]
+
+    def count_human_survey_interactions(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> int:
+        """
+        How many interactions a human survey has recorded. Rows from preview links
+        are counted only if ``include_previews`` is true.
+
+        The count is as of this call. On a survey still collecting, fetching the
+        rows afterwards can return more.
+
+        Example:
+            >>> coop.count_human_survey_interactions("your-human-survey-uuid")  # doctest: +SKIP
+            1830
+        """
+        params: Dict[str, Any] = {"include_previews": str(include_previews).lower()}
+        if response_uuid is not None:
+            params["response_uuid"] = str(response_uuid)
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/interactions/count",
+            method="GET",
+            params=params,
+        )
+        self._resolve_server_response(response)
+        return int(response.json().get("total", 0))
+
+    def get_human_survey_assistant_summary(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        include_previews: bool = False,
+    ) -> dict:
+        """
+        Get a human survey's AI assistant data in numbers: enough for a first look,
+        and to decide what else to fetch.
+
+        - ``respondents``: ``responses``, those ``offered`` the assistant, and those
+          who ``chatted``.
+        - ``turns``: ``listed`` (as the turns download lists them), ``pending``
+          (still replying, or ended in the last few seconds), by ``status``, replies
+          the respondent saw ``ended`` as ``stopped``, ``dropped`` or ``refused``,
+          and ``respondents_with_failed``.
+        - ``edits``: the assistant's edits ``sent`` to the form, by ``outcome``, and
+          ``rejected``.
+        - ``trace``: the interaction trace's ``rows``, ``sessions`` and
+          ``truncated_sessions``.
+        - ``settings_versions``: how many versions of the assistant's settings
+          pages were served with, question overrides aside. More than one means the
+          settings changed during fielding.
+        - ``credits``: what the turns cost, for the survey's owner only.
+
+        Also ``as_of`` and ``last_activity_at``. Previews are left out unless
+        ``include_previews`` is true.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            include_previews: Also count preview links.
+
+        Returns:
+            dict: The summary.
+
+        Example:
+            >>> summary = coop.get_human_survey_assistant_summary("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/assistant/summary",
+            method="GET",
+            params={"include_previews": str(include_previews).lower()},
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def get_human_survey_assistant_threads(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 100,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> dict:
+        """
+        Get one batch of a human survey's AI assistant threads, in the order they
+        began.
+
+        One row per response the assistant was offered to, whether or not the
+        respondent chatted: the response's status (``response_status``), when the
+        assistant was first offered (``offered_at``), the response's last activity,
+        how many turns are listed for it (``turns``; 0 if they never chatted), its
+        trace state, and, for the survey's owner, ``credits``. Rows from preview
+        links are left out unless ``include_previews`` is true.
+
+        To continue, pass the returned ``next_cursor`` as ``after`` while
+        ``has_more`` is true, with the same filters.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only threads after this one, given by its ``thread``. Omit
+                to start from the first.
+            limit: Rows to return, at most 100.
+            response_uuid: Return only this response's thread.
+            include_previews: Also return threads from preview links.
+
+        Returns:
+            dict: ``{"threads": [...], "next_cursor", "has_more"}``
+
+        Example:
+            >>> batch = coop.get_human_survey_assistant_threads("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        params: Dict[str, Any] = {
+            "limit": limit,
+            "include_previews": str(include_previews).lower(),
+        }
+        if after is not None:
+            params["after"] = str(after)
+        if response_uuid is not None:
+            params["response_uuid"] = str(response_uuid)
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/assistant/threads",
+            method="GET",
+            params=params,
+        )
+        self._resolve_server_response(response)
+        data = response.json()
+        return {
+            "threads": data.get("threads", []),
+            "next_cursor": data.get("next_cursor"),
+            "has_more": bool(data.get("has_more")),
+        }
+
+    def _iter_human_survey_assistant_thread_batches(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 100,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> Iterator[dict]:
+        """Yield batches from ``get_human_survey_assistant_threads``, following the
+        cursor to the end."""
+        while True:
+            batch = self.get_human_survey_assistant_threads(
+                human_survey_uuid,
+                after=after,
+                limit=limit,
+                response_uuid=response_uuid,
+                include_previews=include_previews,
+            )
+            yield batch
+            if not batch["has_more"]:
+                return
+            after = batch["next_cursor"]
+
+    def get_all_human_survey_assistant_threads(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> List[dict]:
+        """
+        Get every AI assistant thread of a human survey, in the order they began:
+        one per response the assistant was offered to, whether or not the
+        respondent chatted. Threads from preview links are left out unless
+        ``include_previews`` is true.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only threads after this one, given by its ``thread``.
+            response_uuid: Return only this response's thread.
+            include_previews: Also return threads from preview links, each marked
+                ``is_preview``.
+
+        Returns:
+            list[dict]: One dict per thread.
+
+        Example:
+            >>> threads = coop.get_all_human_survey_assistant_threads("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        return [
+            row
+            for batch in self._iter_human_survey_assistant_thread_batches(
+                human_survey_uuid,
+                after=after,
+                response_uuid=response_uuid,
+                include_previews=include_previews,
+            )
+            for row in batch["threads"]
+        ]
+
+    def get_human_survey_assistant_pages(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 100,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> dict:
+        """
+        Get one batch of the pages a human survey served with the AI assistant on,
+        in the order they were served.
+
+        One row per page: its questions, status, when it was served and closed,
+        the ``config`` its turns ran on, whether the chat was shown
+        (``chat_shown``, and ``hidden_by`` when it wasn't), and which questions the
+        assistant could fill (``fillable_questions``, and ``not_fillable`` with why
+        not the rest). A page is named by ``response_uuid`` and ``page_id``
+        together. Rows from preview links are left out unless
+        ``include_previews`` is true.
+
+        To continue, pass the returned ``next_cursor`` as ``after`` while
+        ``has_more`` is true, with the same filters.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only pages after this one, given as the last page's
+                ``next_cursor``. Omit to start from the first.
+            limit: Rows to return, at most 100.
+            response_uuid: Return only this response's pages.
+            include_previews: Also include preview links.
+
+        Returns:
+            dict: ``{"pages": [...], "next_cursor", "has_more"}``
+
+        Example:
+            >>> batch = coop.get_human_survey_assistant_pages("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        params: Dict[str, Any] = {
+            "limit": limit,
+            "include_previews": str(include_previews).lower(),
+        }
+        if after is not None:
+            params["after"] = str(after)
+        if response_uuid is not None:
+            params["response_uuid"] = str(response_uuid)
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/assistant/pages",
+            method="GET",
+            params=params,
+        )
+        self._resolve_server_response(response)
+        data = response.json()
+        return {
+            "pages": data.get("pages", []),
+            "next_cursor": data.get("next_cursor"),
+            "has_more": bool(data.get("has_more")),
+        }
+
+    def _iter_human_survey_assistant_page_batches(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 100,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> Iterator[dict]:
+        """Yield batches from ``get_human_survey_assistant_pages``, following the
+        cursor to the end."""
+        while True:
+            batch = self.get_human_survey_assistant_pages(
+                human_survey_uuid,
+                after=after,
+                limit=limit,
+                response_uuid=response_uuid,
+                include_previews=include_previews,
+            )
+            yield batch
+            if not batch["has_more"]:
+                return
+            after = batch["next_cursor"]
+
+    def get_all_human_survey_assistant_pages(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> List[dict]:
+        """
+        Get every page a human survey served with the AI assistant on, in
+        the order they were served. Pages from preview links are left out unless
+        ``include_previews`` is true.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only pages after this one, given as the last page's
+                ``next_cursor``.
+            response_uuid: Return only this response's pages.
+            include_previews: Also include preview links; pages are marked
+                ``is_preview``.
+
+        Returns:
+            list[dict]: One dict per page.
+
+        Example:
+            >>> pages = coop.get_all_human_survey_assistant_pages("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        return [
+            row
+            for batch in self._iter_human_survey_assistant_page_batches(
+                human_survey_uuid,
+                after=after,
+                response_uuid=response_uuid,
+                include_previews=include_previews,
+            )
+            for row in batch["pages"]
+        ]
+
+    def get_human_survey_assistant_configs(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 20,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> dict:
+        """
+        Get one batch of the AI assistant configs a human survey's pages were
+        served with, in the order each was first served.
+
+        One row per config: the survey's assistant settings with one page's
+        question overrides, defaults filled in, as served (``settings``), when it
+        was first served, and how many pages ran on it. Pages with the same
+        settings and overrides share a config, so a survey with question
+        overrides has several even when nothing changed during fielding. Only
+        configs with a page within the filters are listed.
+
+        To continue, pass the returned ``next_cursor`` as ``after`` while
+        ``has_more`` is true, with the same filters.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only configs after this one, given by its ``config``. Omit to start from the first.
+            limit: Rows to return, at most 20.
+            response_uuid: Return only the configs this response's pages ran on.
+            include_previews: Also include preview links.
+
+        Returns:
+            dict: ``{"configs": [...], "next_cursor", "has_more"}``
+
+        Example:
+            >>> batch = coop.get_human_survey_assistant_configs("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        params: Dict[str, Any] = {
+            "limit": limit,
+            "include_previews": str(include_previews).lower(),
+        }
+        if after is not None:
+            params["after"] = str(after)
+        if response_uuid is not None:
+            params["response_uuid"] = str(response_uuid)
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/assistant/configs",
+            method="GET",
+            params=params,
+        )
+        self._resolve_server_response(response)
+        data = response.json()
+        return {
+            "configs": data.get("configs", []),
+            "next_cursor": data.get("next_cursor"),
+            "has_more": bool(data.get("has_more")),
+        }
+
+    def _iter_human_survey_assistant_config_batches(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 20,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> Iterator[dict]:
+        """Yield batches from ``get_human_survey_assistant_configs``, following the
+        cursor to the end."""
+        while True:
+            batch = self.get_human_survey_assistant_configs(
+                human_survey_uuid,
+                after=after,
+                limit=limit,
+                response_uuid=response_uuid,
+                include_previews=include_previews,
+            )
+            yield batch
+            if not batch["has_more"]:
+                return
+            after = batch["next_cursor"]
+
+    def get_all_human_survey_assistant_configs(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> List[dict]:
+        """
+        Get every AI assistant config a human survey's pages were served
+        with, in the order each was first served.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only configs after this one, given by its ``config``.
+            response_uuid: Return only the configs this response's pages ran on.
+            include_previews: Also include preview links; pages are marked
+                ``is_preview``.
+
+        Returns:
+            list[dict]: One dict per config.
+
+        Example:
+            >>> configs = coop.get_all_human_survey_assistant_configs("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        return [
+            row
+            for batch in self._iter_human_survey_assistant_config_batches(
+                human_survey_uuid,
+                after=after,
+                response_uuid=response_uuid,
+                include_previews=include_previews,
+            )
+            for row in batch["configs"]
+        ]
+
+    def get_human_survey_assistant_turns(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 100,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> dict:
+        """
+        Get one batch of a human survey's AI assistant turns, in the order they
+        ended.
+
+        One row per respondent message the assistant answered: how it ended
+        (``status``, and ``ended`` as the respondent saw it), when it was sent,
+        started replying and ended, its model, calls and tokens, how many edits it
+        sent and how many were rejected, the error of a failed turn, and, for the
+        survey's owner, ``credits``. No message text. A turn appears a few seconds
+        after it ends. Rows from preview links are left out unless
+        ``include_previews`` is true.
+
+        To continue, pass the returned ``next_cursor`` as ``after`` while
+        ``has_more`` is true, with the same filters.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only turns after this one, given by its ``turn``. Omit to
+                start from the first.
+            limit: Rows to return, at most 100.
+            response_uuid: Return only this response's turns.
+            include_previews: Also return turns from preview links.
+
+        Returns:
+            dict: ``{"turns": [...], "next_cursor", "has_more"}``
+
+        Example:
+            >>> batch = coop.get_human_survey_assistant_turns("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        params: Dict[str, Any] = {
+            "limit": limit,
+            "include_previews": str(include_previews).lower(),
+        }
+        if after is not None:
+            params["after"] = str(after)
+        if response_uuid is not None:
+            params["response_uuid"] = str(response_uuid)
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/assistant/turns",
+            method="GET",
+            params=params,
+        )
+        self._resolve_server_response(response)
+        data = response.json()
+        return {
+            "turns": data.get("turns", []),
+            "next_cursor": data.get("next_cursor"),
+            "has_more": bool(data.get("has_more")),
+        }
+
+    def _iter_human_survey_assistant_turn_batches(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 100,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> Iterator[dict]:
+        """Yield batches from ``get_human_survey_assistant_turns``, following the
+        cursor to the end."""
+        while True:
+            batch = self.get_human_survey_assistant_turns(
+                human_survey_uuid,
+                after=after,
+                limit=limit,
+                response_uuid=response_uuid,
+                include_previews=include_previews,
+            )
+            yield batch
+            if not batch["has_more"]:
+                return
+            after = batch["next_cursor"]
+
+    def get_all_human_survey_assistant_turns(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> List[dict]:
+        """
+        Get every ended AI assistant turn of a human survey, in the order they
+        ended. Turns from preview links are left out unless ``include_previews`` is
+        true.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only turns after this one, given by its ``turn``. Pass the
+                last turn you already have to fetch just the new ones.
+            response_uuid: Return only this response's turns.
+            include_previews: Also return turns from preview links, each marked
+                ``is_preview``.
+
+        Returns:
+            list[dict]: One dict per turn.
+
+        Example:
+            >>> turns = coop.get_all_human_survey_assistant_turns("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        return [
+            row
+            for batch in self._iter_human_survey_assistant_turn_batches(
+                human_survey_uuid,
+                after=after,
+                response_uuid=response_uuid,
+                include_previews=include_previews,
+            )
+            for row in batch["turns"]
+        ]
+
+    def get_human_survey_assistant_edits(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 100,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        turn: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> dict:
+        """
+        Get one batch of the answers a human survey's AI assistant asked to fill
+        in, in the order their turns ended.
+
+        One row per edit, including those that were rejected: the question and
+        value, whether it was sent to the form (``server_outcome``) or rejected and
+        why (``rejection``), and, for a sent edit, its latest ``outcome`` in the
+        form: ``applied``, ``skipped`` (with ``reason``), ``undone``, or ``sent``
+        while the respondent's browser hasn't reported one. An outcome can still
+        change until the page is submitted. Edits appear a few seconds after their
+        turn ends. Rows from preview links are left out unless ``include_previews``
+        is true.
+
+        To continue, pass the returned ``next_cursor`` as ``after`` while
+        ``has_more`` is true, with the same filters.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only edits after this one, given by its ``edit``. Omit to
+                start from the first.
+            limit: Rows to return, at most 100.
+            response_uuid: Return only this response's edits.
+            turn: Return only this turn's edits.
+            include_previews: Also return edits from preview links.
+
+        Returns:
+            dict: ``{"edits": [...], "next_cursor", "has_more"}``
+
+        Example:
+            >>> batch = coop.get_human_survey_assistant_edits("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        params: Dict[str, Any] = {
+            "limit": limit,
+            "include_previews": str(include_previews).lower(),
+        }
+        if after is not None:
+            params["after"] = str(after)
+        if response_uuid is not None:
+            params["response_uuid"] = str(response_uuid)
+        if turn is not None:
+            params["turn"] = str(turn)
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/assistant/edits",
+            method="GET",
+            params=params,
+        )
+        self._resolve_server_response(response)
+        data = response.json()
+        return {
+            "edits": data.get("edits", []),
+            "next_cursor": data.get("next_cursor"),
+            "has_more": bool(data.get("has_more")),
+        }
+
+    def _iter_human_survey_assistant_edit_batches(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 100,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        turn: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> Iterator[dict]:
+        """Yield batches from ``get_human_survey_assistant_edits``, following the
+        cursor to the end."""
+        while True:
+            batch = self.get_human_survey_assistant_edits(
+                human_survey_uuid,
+                after=after,
+                limit=limit,
+                response_uuid=response_uuid,
+                turn=turn,
+                include_previews=include_previews,
+            )
+            yield batch
+            if not batch["has_more"]:
+                return
+            after = batch["next_cursor"]
+
+    def get_all_human_survey_assistant_edits(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        turn: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> List[dict]:
+        """
+        Get every answer a human survey's AI assistant asked to fill in, rejected
+        ones included, in the order their turns ended. Edits from preview links
+        are left out unless ``include_previews`` is true.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only edits after this one, given by its ``edit``. Pass the
+                last edit you already have to fetch just the new ones.
+            response_uuid: Return only this response's edits.
+            turn: Return only this turn's edits.
+            include_previews: Also return edits from preview links, each marked
+                ``is_preview``.
+
+        Returns:
+            list[dict]: One dict per edit.
+
+        Example:
+            >>> edits = coop.get_all_human_survey_assistant_edits("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        return [
+            row
+            for batch in self._iter_human_survey_assistant_edit_batches(
+                human_survey_uuid,
+                after=after,
+                response_uuid=response_uuid,
+                turn=turn,
+                include_previews=include_previews,
+            )
+            for row in batch["edits"]
+        ]
+
+    def get_human_survey_assistant_messages(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 100,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        turn: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> dict:
+        """
+        Get one batch of a human survey's AI assistant conversations: what the chat
+        showed, one row per thing in it.
+
+        Each turn's rows come together, in the order the chat showed them (``seq``):
+        the respondent's message (``respondent_message``), the reply's text
+        (``assistant_text``) and a receipt for each answer it filled
+        (``edit_receipt``), in the order they came, then what the respondent was told
+        if the reply failed (``notice``). Each row's ``kind`` says which, and decides
+        its other fields. A turn appears a few seconds after it ends; one response's
+        turns come in the order they were sent. Rows from preview links are left out
+        unless ``include_previews`` is true.
+
+        To continue, pass the returned ``next_cursor`` as ``after`` while
+        ``has_more`` is true, with the same filters.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only turns after this one, given by its ``turn``. Omit to
+                start from the first.
+            limit: Turns to return, at most 100. A turn is never split across
+                batches.
+            response_uuid: Return only this response's conversation.
+            turn: Return only this turn's rows.
+            include_previews: Also return rows from preview links.
+
+        Returns:
+            dict: ``{"messages": [...], "next_cursor", "has_more"}``
+
+        Example:
+            >>> batch = coop.get_human_survey_assistant_messages("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        params: Dict[str, Any] = {
+            "limit": limit,
+            "include_previews": str(include_previews).lower(),
+        }
+        if after is not None:
+            params["after"] = str(after)
+        if response_uuid is not None:
+            params["response_uuid"] = str(response_uuid)
+        if turn is not None:
+            params["turn"] = str(turn)
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/assistant/messages",
+            method="GET",
+            params=params,
+        )
+        self._resolve_server_response(response)
+        data = response.json()
+        return {
+            "messages": data.get("messages", []),
+            "next_cursor": data.get("next_cursor"),
+            "has_more": bool(data.get("has_more")),
+        }
+
+    def _iter_human_survey_assistant_message_batches(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 100,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        turn: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> Iterator[dict]:
+        """Yield batches from ``get_human_survey_assistant_messages``, following the
+        cursor to the end."""
+        while True:
+            batch = self.get_human_survey_assistant_messages(
+                human_survey_uuid,
+                after=after,
+                limit=limit,
+                response_uuid=response_uuid,
+                turn=turn,
+                include_previews=include_previews,
+            )
+            yield batch
+            if not batch["has_more"]:
+                return
+            after = batch["next_cursor"]
+
+    def get_all_human_survey_assistant_messages(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        turn: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> List[dict]:
+        """
+        Get every AI assistant conversation of a human survey, one row per thing the
+        chat showed. Each turn's rows come together, in order; one response's turns
+        come in the order they were sent. Rows from preview links are left out unless
+        ``include_previews`` is true.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only turns after this one, given by its ``turn``. Pass the
+                last row's ``turn`` to fetch just the new ones.
+            response_uuid: Return only this response's conversation.
+            turn: Return only this turn's rows.
+            include_previews: Also return rows from preview links, each marked
+                ``is_preview``.
+
+        Returns:
+            list[dict]: One dict per row.
+
+        Example:
+            >>> rows = coop.get_all_human_survey_assistant_messages("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        return [
+            row
+            for batch in self._iter_human_survey_assistant_message_batches(
+                human_survey_uuid,
+                after=after,
+                response_uuid=response_uuid,
+                turn=turn,
+                include_previews=include_previews,
+            )
+            for row in batch["messages"]
+        ]
+
+    def get_all_human_survey_assistant_conversations(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        include_previews: bool = False,
+    ) -> List[dict]:
+        """
+        Get each respondent's survey with the AI assistant as the owner's page
+        shows it: the chat, the assistant's edits and everything the respondent did,
+        in one order, one row per thing that happened.
+
+        Every row has ``response_uuid``, ``is_preview``, ``position`` (its place in
+        the response's rows, from 0), ``kind``, ``at``, ``page_id``, ``turn``,
+        ``session`` and ``seq`` (the trace row it came from) and ``placed``. Each
+        ``kind`` adds its own fields:
+
+        - ``page_shown``, ``page_submitted``: ``page_key``.
+        - ``answer``: the respondent's own edit, each save of it: ``question``,
+          ``value``, ``draft_type``, ``draft_version``, ``saved`` (what closed it),
+          ``changes``, ``draft_write``, ``value_omitted``, ``chars``.
+        - ``message``: ``text``. ``message_refused``: ``refused``.
+        - ``assistant_edit``: an answer the assistant filled: ``edit``,
+          ``question``, ``value``, ``draft_type``, ``draft_version``, ``outcome``
+          (``applied``, ``skipped``, or ``sent`` when the browser never reported),
+          ``reason``, ``draft_write``. ``edit_undone``: ``edit``, ``question``,
+          ``value``.
+        - ``edit_rejected``: one the server refused: ``edit``, ``question``,
+          ``value``, ``draft_type``, ``draft_version``, ``rejection``.
+        - ``reply``: ``text``, ``status`` (``complete``, ``interrupted``,
+          ``failed``), ``ended`` (how the respondent saw it end), ``error_kind``,
+          ``notice`` (what a failed reply told them).
+        - ``not_recorded``: an event that couldn't be recorded: ``question``,
+          ``rejected_type``, ``reason``, ``chars``.
+
+        The interaction trace gives the order, by when each session began, then
+        ``seq``. What it lacks is placed by its turn: ``placed`` is ``trace``, or
+        ``after_message``, ``before_reply`` or ``end``. ``at`` is the respondent's
+        clock on rows from the trace and Expected Parrot's on the rest. While a
+        response is live, placed rows can move once the trace arrives.
+
+        Responses come in the order their first session began. Rows from preview
+        links are left out unless ``include_previews`` is true.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            response_uuid: Return only this response's rows.
+            include_previews: Also return rows from preview links, each marked
+                ``is_preview``.
+
+        Returns:
+            list[dict]: One dict per row.
+
+        Example:
+            >>> rows = coop.get_all_human_survey_assistant_conversations("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        from .human_survey_conversations import AssistantConversations
+
+        filters = {"response_uuid": response_uuid, "include_previews": include_previews}
+        # The trace first, so every turn it names is listed in the others, or soon
+        # will be.
+        interactions = self.get_all_human_survey_interactions(
+            human_survey_uuid, **filters
+        )
+        messages = self.get_all_human_survey_assistant_messages(
+            human_survey_uuid, **filters
+        )
+        edits = self.get_all_human_survey_assistant_edits(human_survey_uuid, **filters)
+        return AssistantConversations.build(interactions, messages, edits)
+
+    def get_human_survey_assistant_url(
+        self, human_survey_uuid: Union[str, UUID]
+    ) -> str:
+        """
+        Get the page where a human survey's AI assistant conversations can be read
+        in the browser: one per respondent offered the assistant, each with the
+        answers it filled and how each ended, and a download as JSON.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+
+        Returns:
+            str: The page's URL.
+
+        Example:
+            >>> url = coop.get_human_survey_assistant_url("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        return f"{self.url}/home/human-surveys/{human_survey_uuid}/events/assistant"
+
+    def get_human_survey_background_runs_summary(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        question_name: Optional[str] = None,
+        include_previews: bool = False,
+    ) -> dict:
+        """
+        Get where a human survey's background questions (thinking and image
+        generation questions) stand: the place to start when one isn't working.
+
+        - ``runs``: how many times background questions were run, retries included.
+        - ``by_status``: runs by status: ``queued``, ``running``, ``succeeded``,
+          ``failed``, ``timed_out`` or ``abandoned``.
+        - ``failures``: the runs that ended without an answer, by error kind.
+        - ``retries``: how many runs were automatic second tries.
+        - ``last_failure_at``: when the latest failure ended.
+        - ``questions``: the same for each question, with its ``question_name``
+          and ``run_type`` (``thinking`` or ``image_generation``).
+
+        Runs from preview links are left out unless ``include_previews`` is true.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            response_uuid: Count only this response's runs.
+            question_name: Count only this question's runs.
+            include_previews: Also count runs from preview links.
+
+        Returns:
+            dict: The summary.
+
+        Example:
+            >>> summary = coop.get_human_survey_background_runs_summary("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        params: Dict[str, Any] = {"include_previews": str(include_previews).lower()}
+        if response_uuid is not None:
+            params["response_uuid"] = str(response_uuid)
+        if question_name is not None:
+            params["question_name"] = question_name
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/background-runs/summary",
+            method="GET",
+            params=params,
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def get_human_survey_background_runs(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 100,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        question_name: Optional[str] = None,
+        status: Optional[List[str]] = None,
+        failed_only: bool = False,
+        include_previews: bool = False,
+    ) -> dict:
+        """
+        Get one batch of a human survey's background-question runs, oldest first.
+
+        One row per run of a thinking or image generation question, retries
+        included: the question, the ``attempt`` (2 is the automatic retry), the
+        ``status``, the model, when it was queued, started and finished, and the
+        ``error`` of a run that failed: its ``kind``, the ``stage`` it failed at, a
+        ``message``, and whether it was ``retryable``. For the survey's owner,
+        ``credits``. What the model was sent and returned is on
+        ``get_human_survey_background_run``.
+
+        To continue, pass the returned ``next_cursor`` as ``after`` while
+        ``has_more`` is true, with the same filters.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only runs after this one, given by its ``uuid``. Omit to
+                start from the first.
+            limit: Rows to return, at most 200.
+            response_uuid: Return only this response's runs.
+            question_name: Return only this question's runs.
+            status: Return only runs with these statuses: ``queued``, ``running``,
+                ``succeeded``, ``failed``, ``timed_out``, ``abandoned``.
+            failed_only: Return only runs that ended without an answer. Pass this
+                or ``status``, not both.
+            include_previews: Also return runs from preview links.
+
+        Returns:
+            dict: ``{"runs": [...], "next_cursor", "has_more"}``
+
+        Example:
+            >>> batch = coop.get_human_survey_background_runs("your-human-survey-uuid", failed_only=True)  # doctest: +SKIP
+        """
+        params: Dict[str, Any] = {
+            "limit": limit,
+            "failed_only": str(failed_only).lower(),
+            "include_previews": str(include_previews).lower(),
+        }
+        if after is not None:
+            params["after"] = str(after)
+        if response_uuid is not None:
+            params["response_uuid"] = str(response_uuid)
+        if question_name is not None:
+            params["question_name"] = question_name
+        if status:
+            params["status"] = list(status)
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/background-runs",
+            method="GET",
+            params=params,
+        )
+        self._resolve_server_response(response)
+        data = response.json()
+        return {
+            "runs": data.get("runs", []),
+            "next_cursor": data.get("next_cursor"),
+            "has_more": bool(data.get("has_more")),
+        }
+
+    def _iter_human_survey_background_run_batches(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 200,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        question_name: Optional[str] = None,
+        status: Optional[List[str]] = None,
+        failed_only: bool = False,
+        include_previews: bool = False,
+    ) -> Iterator[dict]:
+        """Yield batches from ``get_human_survey_background_runs``, following the
+        cursor to the end."""
+        while True:
+            batch = self.get_human_survey_background_runs(
+                human_survey_uuid,
+                after=after,
+                limit=limit,
+                response_uuid=response_uuid,
+                question_name=question_name,
+                status=status,
+                failed_only=failed_only,
+                include_previews=include_previews,
+            )
+            yield batch
+            if not batch["has_more"]:
+                return
+            after = batch["next_cursor"]
+
+    def get_all_human_survey_background_runs(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        question_name: Optional[str] = None,
+        status: Optional[List[str]] = None,
+        failed_only: bool = False,
+        include_previews: bool = False,
+    ) -> List[dict]:
+        """
+        Get every background-question run of a human survey, oldest first, with
+        the filters of ``get_human_survey_background_runs``.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only runs after this one, given by its ``uuid``. Pass the
+                last run you already have to fetch just the new ones.
+            response_uuid: Return only this response's runs.
+            question_name: Return only this question's runs.
+            status: Return only runs with these statuses.
+            failed_only: Return only runs that ended without an answer.
+            include_previews: Also return runs from preview links, each marked
+                ``is_preview`` under ``response``.
+
+        Returns:
+            list[dict]: One dict per run.
+
+        Example:
+            >>> failed = coop.get_all_human_survey_background_runs("your-human-survey-uuid", failed_only=True)  # doctest: +SKIP
+        """
+        return [
+            row
+            for batch in self._iter_human_survey_background_run_batches(
+                human_survey_uuid,
+                after=after,
+                response_uuid=response_uuid,
+                question_name=question_name,
+                status=status,
+                failed_only=failed_only,
+                include_previews=include_previews,
+            )
+            for row in batch["runs"]
+        ]
+
+    def get_human_survey_background_run(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        run_uuid: Union[str, UUID],
+    ) -> dict:
+        """
+        Get one background-question run in full: what the model was sent and what
+        it returned.
+
+        Besides the fields of ``get_human_survey_background_runs``: the prompts as
+        sent, after piping (``system_prompt``, ``user_prompt``), the ``files``
+        attached (name and type), the model's ``service`` and
+        ``model_parameters``, the reply (``raw_output``, ``generated_tokens``,
+        ``reasoning_summary``), the ``answer`` and ``comment`` recorded, and token
+        ``usage``. An image generation run's ``raw_output`` is a reference to the
+        stored image, not the image.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            run_uuid: The run's ``uuid``.
+
+        Returns:
+            dict: The run.
+
+        Example:
+            >>> run = coop.get_human_survey_background_run("your-human-survey-uuid", "run-uuid")  # doctest: +SKIP
+        """
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/background-runs/{run_uuid}",
+            method="GET",
+        )
+        self._resolve_server_response(response)
+        return response.json().get("run", {})
+
+    def get_human_survey_background_runs_url(
+        self, human_survey_uuid: Union[str, UUID]
+    ) -> str:
+        """
+        Get the page where a human survey's background-question runs can be read
+        in the browser: every run, failures filterable, and each run's prompts and
+        reply.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+
+        Returns:
+            str: The page's URL.
+
+        Example:
+            >>> url = coop.get_human_survey_background_runs_url("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        return f"{self.url}/home/human-surveys/{human_survey_uuid}/events/background"
 
     def get_human_survey_respondent_links(
         self,
@@ -4427,6 +5889,9 @@ class Coop(CoopFunctionsMixin):
 
         if not isinstance(survey, Survey):
             raise CoopObjectTypeError("This is not a survey.")
+        from .coop_humanize_schema import refuse_rank_choice_fields
+
+        refuse_rank_choice_fields(survey)
         if humanize_schema is not None:
             self.validate_human_survey_humanize_schema(survey, humanize_schema)
         survey_dict = survey.to_dict()
@@ -4479,6 +5944,28 @@ class Coop(CoopFunctionsMixin):
         )
         self._resolve_server_response(response)
         return bool(response.json().get("custom_js_allowed"))
+
+    def get_humanize_email_access(self) -> bool:
+        """
+        Whether your account may send email from human surveys.
+
+        Survey email is available on approved accounts only. This covers
+        invitations, reminders, transcripts, and owner alerts. Access follows
+        the survey's owner, so this answers for the human surveys you create.
+
+        Returns:
+            bool: True if human surveys you own may send email.
+
+        Example:
+            >>> coop.get_humanize_email_access()  # doctest: +SKIP
+            False
+        """
+        response = self._send_server_request(
+            uri="api/v0/human-surveys/email-access",
+            method="GET",
+        )
+        self._resolve_server_response(response)
+        return bool(response.json().get("email_allowed"))
 
     def patch_human_survey_css(
         self,
@@ -4673,110 +6160,26 @@ class Coop(CoopFunctionsMixin):
 
     def _turn_human_responses_into_results(
         self,
-        human_responses: List[dict],
+        human_responses: Sequence[Mapping[str, Any]],
         survey_uuid: str,
-        agent_list_uuid: Optional[str] = None,
     ) -> Union["Results", "ScenarioList"]:
         """
         Turn a list of human responses into a Results object.
 
+        human_responses are rows as the server sends them (see HumanResponseRow), with
+        the respondent's agent-list traits already in each row's agent traits. Each is
+        built from what was recorded, without running the survey (see
+        Results.from_human_responses).
+
         If generating the Results object fails, a ScenarioList will be returned instead.
         """
-        from ..agents import Agent, AgentList
-        from ..caching import Cache
-        from ..language_models import Model
-        from ..runner.models import _decode_answer_value
+        from ..results import Results
         from ..scenarios import Scenario, ScenarioList
         from ..surveys import Survey
 
         try:
             survey = Survey.pull(survey_uuid)
-            agent_list = AgentList.pull(agent_list_uuid) if agent_list_uuid else None
-
-            model = Model("test")
-
-            results = None
-
-            for response in human_responses:
-                response_uuid: Optional[str] = response.get("response_uuid")
-                if response_uuid is None:
-                    raise RuntimeError(
-                        "One of your responses is missing a unique identifier."
-                    )
-
-                response_dict: Dict[str, Any] = json.loads(
-                    response.get("response_json_string")
-                )
-                agent_traits_json_string: Optional[str] = response.get(
-                    "agent_traits_json_string"
-                )
-                scenario_json_string: Optional[str] = response.get(
-                    "scenario_json_string"
-                )
-                agent_traits_raw: Dict[str, Any]
-                if agent_traits_json_string is not None:
-                    agent_traits_raw = json.loads(agent_traits_json_string)
-                else:
-                    agent_traits_raw = {}
-
-                agent_traits = agent_traits_raw
-                if "respondent_uuid" in agent_traits_raw and agent_list is not None:
-                    # Look for agent in list (by index)
-                    agent_index: Optional[int] = agent_traits_raw.get("agent_index")
-                    source_agent: Optional["Agent"] = (
-                        agent_list[agent_index]
-                        if agent_index is not None and agent_index < len(agent_list)
-                        else None
-                    )
-                    # Update traits with traits from the agent in the list
-                    if source_agent is not None:
-                        agent_traits = {**agent_traits_raw, **source_agent.traits}
-
-                a = Agent(name=response_uuid, instruction="", traits=agent_traits)
-
-                def create_answer_function(response_data, question_names):
-                    def f(self, question, scenario):
-                        return _decode_answer_value(
-                            response_data.get(question.question_name)
-                        )
-
-                    # Every question in a humanized survey is answered from the
-                    # recorded response, never recomputed. Question types that can
-                    # answer themselves (image generation, compute, diagram, random)
-                    # would otherwise re-execute here and discard what the
-                    # respondent's session actually produced. Names absent from the
-                    # response - e.g. an image whose generation failed at survey
-                    # time - resolve to None rather than triggering a fresh run.
-                    f.stored_answer_question_names = set(question_names) | set(
-                        response_data
-                    )
-                    return f
-
-                scenario = None
-                if scenario_json_string is not None:
-                    scenario = Scenario.from_dict(json.loads(scenario_json_string))
-
-                a.add_direct_question_answering_method(
-                    create_answer_function(response_dict, survey.question_names)
-                )
-
-                job = survey.by(a).by(model)
-
-                if scenario is not None:
-                    job = job.by(scenario)
-
-                question_results = job.run(
-                    cache=Cache(),
-                    disable_remote_cache=True,
-                    disable_remote_inference=True,
-                    print_exceptions=False,
-                )
-
-                if results is None:
-                    results = question_results
-                else:
-                    results = results + question_results
-            return results
+            return Results.from_human_responses(survey, human_responses)
         except Exception:
             human_response_scenarios = []
             for response in human_responses:
@@ -4798,6 +6201,7 @@ class Coop(CoopFunctionsMixin):
         *,
         started_after: Optional[Union[str, datetime]] = None,
         started_before: Optional[Union[str, datetime]] = None,
+        include_partial: bool = False,
     ) -> Union["Results", "ScenarioList"]:
         """
         Return a Results object with the responses for a human survey.
@@ -4807,12 +6211,22 @@ class Coop(CoopFunctionsMixin):
         response is "started" when the respondent opened the survey, not when they
         submitted it. Both bounds are inclusive.
 
+        Pass ``include_partial=True`` to also get responses that are still being
+        taken. Each holds the answers submitted so far; a question the respondent
+        hasn't answered yet reads as None. Every result's ``agent.response_status`` is
+        ``"complete"`` or ``"in_progress"``, and ``agent.last_activity_at`` is when the
+        respondent last moved the response forward. A response that is in progress
+        now may be complete, with more answers, the next time you fetch, so combine
+        downloads by ``agent.response_uuid``.
+
         Parameters:
             human_survey_uuid (str): The UUID of the human survey.
             started_after: Only include responses started at or after this time.
                 A timezone-aware datetime, or an ISO 8601 string.
             started_before: Only include responses started at or before this time.
                 A timezone-aware datetime, or an ISO 8601 string.
+            include_partial: Also include responses still in progress
+                (default: False).
 
         If generating the Results object fails, a ScenarioList will be returned instead.
 
@@ -4822,8 +6236,11 @@ class Coop(CoopFunctionsMixin):
             ...     survey_uuid,
             ...     started_after=datetime(2026, 9, 1, tzinfo=timezone.utc),
             ... )
+            >>> coop.get_human_survey_responses(survey_uuid, include_partial=True)
         """
         params: Dict[str, Any] = {}
+        if include_partial:
+            params["include_partial"] = True
         if started_after is not None:
             if isinstance(started_after, datetime):
                 self._human_survey_datetime_must_be_tz_aware(
@@ -4848,11 +6265,8 @@ class Coop(CoopFunctionsMixin):
         response_json = response.json()
         responses = response_json.get("responses", [])
         survey_uuid = response_json.get("survey_uuid")
-        agent_list_uuid = response_json.get("agent_list_uuid")
 
-        return self._turn_human_responses_into_results(
-            responses, survey_uuid, agent_list_uuid
-        )
+        return self._turn_human_responses_into_results(responses, survey_uuid)
 
     def test_scenario_sampling(self, human_survey_uuid: str) -> List[int]:
         """
@@ -5004,6 +6418,40 @@ class Coop(CoopFunctionsMixin):
             ),
         }
 
+    def get_prolific_study_settings(self) -> dict:
+        """
+        Get the settings a new Prolific study of yours would run under.
+
+        A study runs on your own Prolific key if you have one enabled, and otherwise on
+        Expected Parrot's Prolific account. Studies on Expected Parrot's account are
+        paid for in credits and limited to a number of participants each; on your own
+        key, Prolific bills you directly and there is no participant limit.
+
+        Returns:
+            dict: A dict with:
+                - key_source: "ep" for Expected Parrot's account, "user_key" for your own key.
+                - charged_in_credits: True if recruitment is paid for in credits.
+                - participant_limit: The most participants a study on Expected Parrot's
+                  account may recruit.
+                - participant_limit_applies: True if participant_limit applies to your
+                  new studies.
+
+        Raises:
+            CoopServerResponseError: If the server returns an error.
+        """
+        response = self._send_server_request(
+            uri="api/v0/prolific-studies/settings",
+            method="GET",
+        )
+        self._resolve_server_response(response)
+        data = response.json()
+        return {
+            "key_source": data["key_source"],
+            "charged_in_credits": data["charged_in_credits"],
+            "participant_limit": data["participant_limit"],
+            "participant_limit_applies": data["participant_limit_applies"],
+        }
+
     @staticmethod
     def _validate_prolific_study_cost(
         estimated_completion_time_minutes: int, participant_payment_cents: int
@@ -5040,6 +6488,7 @@ class Coop(CoopFunctionsMixin):
             List[Literal["audio", "camera", "download", "microphone"]]
         ] = None,
         filters: Optional[List[Dict]] = None,
+        approval_mode: Optional[Literal["automatic", "manual"]] = None,
     ) -> dict:
         """
         Create a Prolific study for a human survey. Returns a dict with the study details.
@@ -5048,6 +6497,13 @@ class Coop(CoopFunctionsMixin):
         filters using Coop.list_prolific_filters().
         Then, you can use the create_study_filter method of the returned
         CoopProlificFilters object to create a valid filter dict.
+
+        approval_mode sets how submissions are approved:
+        - "automatic" (the default): a submission is approved and the participant
+          is paid as soon as they enter the completion code.
+        - "manual": participants are paid when you approve their submissions, or
+          when Prolific automatically approves them 21 days after completion.
+        It can be changed with update_prolific_study until the study is published.
         """
         is_underpayment, cost_usd_per_hour = self._validate_prolific_study_cost(
             estimated_completion_time_minutes, participant_payment_cents
@@ -5057,25 +6513,29 @@ class Coop(CoopFunctionsMixin):
                 f"The current participant payment of ${cost_usd_per_hour:.2f} USD per hour is below the minimum payment for using Prolific ($8.00 USD per hour)."
             )
 
+        payload = {
+            "name": name,
+            "description": description,
+            "total_available_places": num_participants,
+            "estimated_completion_time": estimated_completion_time_minutes,
+            "reward": participant_payment_cents,
+            "device_compatibility": (
+                ["desktop", "tablet", "mobile"]
+                if device_compatibility is None
+                else device_compatibility
+            ),
+            "peripheral_requirements": (
+                [] if peripheral_requirements is None else peripheral_requirements
+            ),
+            "filters": [] if filters is None else filters,
+        }
+        if approval_mode is not None:
+            payload["approval_mode"] = approval_mode
+
         response = self._send_server_request(
             uri=f"api/v0/human-surveys/{human_survey_uuid}/prolific-studies",
             method="POST",
-            payload={
-                "name": name,
-                "description": description,
-                "total_available_places": num_participants,
-                "estimated_completion_time": estimated_completion_time_minutes,
-                "reward": participant_payment_cents,
-                "device_compatibility": (
-                    ["desktop", "tablet", "mobile"]
-                    if device_compatibility is None
-                    else device_compatibility
-                ),
-                "peripheral_requirements": (
-                    [] if peripheral_requirements is None else peripheral_requirements
-                ),
-                "filters": [] if filters is None else filters,
-            },
+            payload=payload,
         )
         self._resolve_server_response(response)
         response_json = response.json()
@@ -5096,6 +6556,8 @@ class Coop(CoopFunctionsMixin):
             "device_compatibility": response_json.get("device_compatibility"),
             "peripheral_requirements": response_json.get("peripheral_requirements"),
             "filters": response_json.get("filters"),
+            # "automatic" or "manual"
+            "approval_mode": response_json.get("approval_mode"),
         }
 
     def update_prolific_study(
@@ -5114,9 +6576,14 @@ class Coop(CoopFunctionsMixin):
             List[Literal["audio", "camera", "download", "microphone"]]
         ] = None,
         filters: Optional[List[Dict]] = None,
+        approval_mode: Optional[Literal["automatic", "manual"]] = None,
     ) -> dict:
         """
         Update a Prolific study. Returns a dict with the study details.
+
+        approval_mode ("automatic" or "manual", see create_prolific_study) can only
+        be changed while the study is an unpublished draft. Leave it out to keep the
+        study's current approval mode.
         """
         study = self.get_prolific_study(human_survey_uuid, study_id)
 
@@ -5153,6 +6620,8 @@ class Coop(CoopFunctionsMixin):
             payload["peripheral_requirements"] = peripheral_requirements
         if filters is not None:
             payload["filters"] = filters
+        if approval_mode is not None:
+            payload["approval_mode"] = approval_mode
 
         response = self._send_server_request(
             uri=f"api/v0/human-surveys/{human_survey_uuid}/prolific-studies/{study_id}",
@@ -5178,26 +6647,39 @@ class Coop(CoopFunctionsMixin):
             "device_compatibility": response_json.get("device_compatibility"),
             "peripheral_requirements": response_json.get("peripheral_requirements"),
             "filters": response_json.get("filters"),
+            # "automatic" or "manual"
+            "approval_mode": response_json.get("approval_mode"),
         }
 
     def preflight_prolific_study(
-        self, human_survey_uuid: str, study_id: str, *,
+        self,
+        human_survey_uuid: str,
+        study_id: str,
+        *,
         required_questions: Optional[List[str]] = None,
-        expected_survey=None, required_credits: Optional[float] = None,
+        expected_survey=None,
+        required_credits: Optional[float] = None,
     ) -> dict:
         """Check the current draft, deployed survey and balance without publishing.
 
         Supply required question names (including any planned participant ID)
         and the expected Survey to detect missing questions or deployment drift.
         required_credits includes any AI/interview reserve; when omitted only
-        recruitment is costed. This check neither reserves funds nor proves
-        live routing, identity capture, eligibility, or user authorization.
+        recruitment is costed. On your own Prolific key, Prolific bills
+        recruitment directly, so it isn't costed in credits. This check neither
+        reserves funds nor proves live routing, identity capture, eligibility, or
+        user authorization.
         """
         from .coop_prolific_preflight import preflight
 
-        return preflight(self, human_survey_uuid, study_id,
-                         required_questions=required_questions,
-                         expected_survey=expected_survey, required_credits=required_credits)
+        return preflight(
+            self,
+            human_survey_uuid,
+            study_id,
+            required_questions=required_questions,
+            expected_survey=expected_survey,
+            required_credits=required_credits,
+        )
 
     def publish_prolific_study(
         self,
@@ -5217,11 +6699,16 @@ class Coop(CoopFunctionsMixin):
         A successful preflight is not spending authorization or a funds reservation.
         """
         check = self.preflight_prolific_study(
-            human_survey_uuid, study_id, required_questions=required_questions,
-            expected_survey=expected_survey, required_credits=required_credits,
+            human_survey_uuid,
+            study_id,
+            required_questions=required_questions,
+            expected_survey=expected_survey,
+            required_credits=required_credits,
         )
         if not check["ready"]:
-            raise CoopValueError("Prolific preflight failed: " + "; ".join(check["blockers"]))
+            raise CoopValueError(
+                "Prolific preflight failed: " + "; ".join(check["blockers"])
+            )
         response = self._send_server_request(
             uri=f"api/v0/human-surveys/{human_survey_uuid}/prolific-studies/{study_id}/status",
             method="POST",
@@ -5343,7 +6830,9 @@ class Coop(CoopFunctionsMixin):
 
     def get_prolific_study(self, human_survey_uuid: str, study_id: str) -> dict:
         """
-        Get a Prolific study. Returns a dict with the study details.
+        Get a Prolific study. Returns a dict with the study details, including
+        key_source: whether the study runs on Expected Parrot's Prolific account
+        ("ep") or your own key ("user_key").
         """
         response = self._send_server_request(
             uri=f"api/v0/human-surveys/{human_survey_uuid}/prolific-studies/{study_id}",
@@ -5368,6 +6857,10 @@ class Coop(CoopFunctionsMixin):
             "device_compatibility": response_json.get("device_compatibility"),
             "peripheral_requirements": response_json.get("peripheral_requirements"),
             "filters": response_json.get("filters"),
+            # "ep" (Expected Parrot's account) or "user_key" (your own key).
+            "key_source": response_json.get("key_source"),
+            # "automatic" or "manual"
+            "approval_mode": response_json.get("approval_mode"),
         }
 
     def get_prolific_study_responses(
@@ -5377,6 +6870,11 @@ class Coop(CoopFunctionsMixin):
     ) -> Union["Results", "ScenarioList"]:
         """
         Return a Results object with the human responses for a human survey.
+
+        Each result's agent traits include Prolific's submission fields, such as
+        ``prolific_submission_id`` and ``prolific_submission_status``. Participants'
+        demographics are a separate download: see
+        ``get_prolific_study_demographics``.
 
         If generating the Results object fails, a ScenarioList will be returned instead.
         """
@@ -5388,11 +6886,52 @@ class Coop(CoopFunctionsMixin):
         response_json = response.json()
         human_responses = response_json.get("human_responses", [])
         survey_uuid = response_json.get("survey_uuid")
-        agent_list_uuid = response_json.get("agent_list_uuid")
 
-        return self._turn_human_responses_into_results(
-            human_responses, survey_uuid, agent_list_uuid
+        return self._turn_human_responses_into_results(human_responses, survey_uuid)
+
+    def get_prolific_study_demographics(
+        self,
+        human_survey_uuid: str,
+        study_id: str,
+        save_path: Optional[str] = None,
+    ) -> str:
+        """
+        Return the demographics of a Prolific study's participants, as Prolific's CSV.
+
+        There is one row per submission. Join it to the study's responses on the
+        "Submission id" column, which matches the ``prolific_submission_id`` trait
+        on each result from ``get_prolific_study_responses``. The columns are
+        Prolific's own, such as "Age", "Sex", "Ethnicity simplified",
+        "Nationality" and "Employment status".
+
+        Only the survey's owner can download a study's demographics.
+
+        Parameters:
+            human_survey_uuid (str): The UUID of the human survey.
+            study_id (str): The ID of the Prolific study.
+            save_path (str, optional): If provided, also saves the CSV to this file
+                path.
+
+        Returns:
+            str: The CSV text.
+
+        Example:
+            >>> csv_text = coop.get_prolific_study_demographics(survey_uuid, study_id)
+            >>> coop.get_prolific_study_demographics(
+            ...     survey_uuid, study_id, save_path="demographics.csv"
+            ... )
+        """
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/prolific-studies/{study_id}/demographics",
+            method="GET",
         )
+        self._resolve_server_response(response)
+        csv_text = response.text
+        if save_path is not None:
+            # newline="" keeps the CSV's own line endings as they are
+            with open(save_path, "w", encoding="utf-8", newline="") as f:
+                f.write(csv_text)
+        return csv_text
 
     def delete_prolific_study(
         self,
@@ -5795,6 +7334,10 @@ class Coop(CoopFunctionsMixin):
             return self.get(url_or_uuid, expected_object_type)
 
         object_dict = response.json()
+        resolved_type = expected_object_type or server_object_type or object_dict.get("edsl_class_name")
+        if resolved_type in ("file_tree", "FileTree") and object_dict.get("file_tree_format") == 2:
+            from edsl.file_trees.asset_transport import receive
+            return receive(object_dict, self, obj_uuid)
         if expected_object_type is not None:
             edsl_class = ObjectRegistry.get_edsl_class_by_object_type(
                 expected_object_type
@@ -5908,7 +7451,7 @@ class Coop(CoopFunctionsMixin):
         def _collect_filestores(d: dict, path: str = ""):
             if self._scenario_is_file_store(d):
                 b64 = d.get("base64_string", "")
-                if b64 and b64 != "offloaded" and isinstance(b64, str):
+                if isinstance(b64, str) and b64 != "offloaded" and (b64 or not path):
                     pending_uploads.append((d, path))
             else:
                 for key, value in d.items():
@@ -6000,6 +7543,10 @@ class Coop(CoopFunctionsMixin):
         for idx, (d, path) in enumerate(pending_uploads):
             upload_result = results_map.get(idx)
             if upload_result is None:
+                if not path:
+                    raise CoopServerResponseError(
+                        "FileStore upload failed before the object could be published."
+                    )
                 continue
 
             file_uuid = upload_result["file_uuid"]
@@ -6184,6 +7731,7 @@ class Coop(CoopFunctionsMixin):
         alias: Optional[str] = None,
         visibility: Optional[VisibilityType] = "private",
         force: bool = False,
+        git_repo: bool = False,
     ) -> "Scenario":
         """
         Upload an EDSL object to Coop via a signed GCS URL (PUT), then confirm the upload.
@@ -6208,13 +7756,13 @@ class Coop(CoopFunctionsMixin):
         self._validate_alias(alias)
 
         object_type = ObjectRegistry.get_object_type_by_edsl_class(object)
-        object_dict = object.to_dict()
-        object_hash = object.get_hash() if hasattr(object, "get_hash") else None
-
-        # Process FileStore objects: upload to GCS and offload
-        object_dict = self._process_filestores_for_push(
-            object_dict, original_object=object
-        )
+        if object_type == "research_agent_session" and description is None:
+            description = object.search_description
+        object_dict = object_hash = None
+        if object_type != "file_tree":
+            object_dict = object.to_dict()
+            object_hash = object.get_hash() if hasattr(object, "get_hash") else None
+            object_dict = self._process_filestores_for_push(object_dict, original_object=object)
 
         # Send the request to the API endpoint
         response = self._send_server_request(
@@ -6248,14 +7796,15 @@ class Coop(CoopFunctionsMixin):
                 profile = self.get_profile()
                 username = profile["username"]
 
-                # Construct the alias URL and use patch instead
                 alias_url = f"{self.url}/content/{username}/{alias}"
-                patch_result = self.patch(
+                # Reuse the same payload as a new push, including uploaded file references.
+                patch_result = self._patch_with_content(
                     url_or_uuid=alias_url,
                     description=description,
                     alias=alias,
-                    value=object,
+                    value=object if object_type == "file_tree" else object_dict,
                     visibility=visibility,
+                    git_repo=git_repo,
                 )
 
                 # Get complete metadata after the patch
@@ -6272,10 +7821,21 @@ class Coop(CoopFunctionsMixin):
                         "description": metadata.get("description"),
                         "version": self._edsl_version,
                         "visibility": metadata.get("visibility"),
+                        **_git_remote(patch_result),
                     }
                 )
 
             raise CoopResponseError(f"Request to {url} failed: {error_message}")
+
+        if object_type == "file_tree":
+            from edsl.file_trees.asset_transport import publish
+            if git_repo and object.git.path:
+                # Persist the allocated UUID before transferring assets. Retrying
+                # an interrupted first push updates the same pending object.
+                object.git._record_pending_publication(
+                    response_json["object_uuid"], self.url
+                )
+            object_dict = publish(object, self, response_json["object_uuid"])
 
         try:
             json_data = json.dumps(
@@ -6328,7 +7888,7 @@ class Coop(CoopFunctionsMixin):
         response = requests.put(
             signed_url,
             data=json_data.encode(),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **(response_json.get("headers") or {})},
         )
         self._resolve_gcs_response(response)
 
@@ -6346,7 +7906,7 @@ class Coop(CoopFunctionsMixin):
         confirm_response = self._send_server_request(
             uri="api/v0/object/confirm-upload",
             method="POST",
-            payload={"object_uuid": object_uuid},
+            payload={"object_uuid": object_uuid, **({"git_repo": True} if git_repo else {})},
         )
         self._resolve_server_response(confirm_response)
 
@@ -6360,6 +7920,7 @@ class Coop(CoopFunctionsMixin):
                 "description": response_json.get("description"),
                 "version": self._edsl_version,
                 "visibility": response_json.get("visibility"),
+                **_git_remote(confirm_response.json()),
             }
         )
 
@@ -6700,6 +8261,31 @@ class Coop(CoopFunctionsMixin):
         self._resolve_server_response(response)
         return response.json()
 
+    def research_agent_get(
+        self,
+        endpoint: str,
+        params: Optional[dict[str, Any]] = None,
+        *,
+        stream: bool = False,
+    ) -> requests.Response:
+        """GET a read-only Research Agent API resource using this Coop account.
+
+        endpoint is relative to /api/macaw (for example,
+        sessions or sessions/<uuid>/metadata).
+        """
+        if not self.has_api_key:
+            raise ValueError("An Expected Parrot API key is required.")
+        api_origin = self.api_url
+        if "localhost:1234" in self.url:
+            # Local Macaw routes are served through the nginx ingress, while
+            # ordinary EDSL API calls go directly to the backend on :8000.
+            api_origin = "http://localhost:1234"
+        url = f"{api_origin}/api/macaw/{endpoint.lstrip('/')}"
+        timeout = (10, 120) if stream else 60
+        return requests.get(
+            url, params=params, headers=self.headers, timeout=timeout, stream=stream
+        )
+
     def get_balance(self) -> dict:
         """
         Get the current credit balance for the authenticated user.
@@ -6721,6 +8307,71 @@ class Coop(CoopFunctionsMixin):
         """
         response = self._send_server_request(
             uri="api/v0/users/get-balance", method="GET"
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def get_low_balance_alert(self) -> dict:
+        """
+        Get the low-balance email setting for the authenticated user.
+
+        Expected Parrot emails the account owner when their balance drops below
+        the threshold.
+
+        Returns:
+            dict: The setting, including:
+                - enabled: Whether the email is on
+                - threshold_usd: The threshold in US dollars
+                - threshold_credits: The threshold in credits
+                - credits_per_usd: The current number of credits per US dollar
+
+        Raises:
+            CoopServerResponseError: If there's an error communicating with the server
+
+        Example:
+            >>> alert = coop.get_low_balance_alert()
+            >>> print(f"Alert below ${alert['threshold_usd']}: {alert['enabled']}")
+        """
+        response = self._send_server_request(
+            uri="api/v0/users/low-balance-alert", method="GET"
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def update_low_balance_alert(
+        self,
+        enabled: Optional[bool] = None,
+        threshold_usd: Optional[float] = None,
+    ) -> dict:
+        """
+        Turn the low-balance email on or off, or change its threshold.
+
+        Args:
+            enabled (bool, optional): True to turn the email on, False to turn it off
+            threshold_usd (float, optional): The threshold in US dollars, from 1 to
+                10,000 with at most two decimal places
+
+        Returns:
+            dict: The updated setting, in the same form as get_low_balance_alert()
+
+        Raises:
+            ValueError: If neither enabled nor threshold_usd is given
+            CoopServerResponseError: If there's an error communicating with the server
+                or the threshold is out of range
+
+        Example:
+            >>> coop.update_low_balance_alert(threshold_usd=25)
+            >>> coop.update_low_balance_alert(enabled=False)
+        """
+        if enabled is None and threshold_usd is None:
+            raise ValueError("Provide enabled, threshold_usd, or both.")
+        payload = {}
+        if enabled is not None:
+            payload["enabled"] = enabled
+        if threshold_usd is not None:
+            payload["threshold_usd"] = threshold_usd
+        response = self._send_server_request(
+            uri="api/v0/users/low-balance-alert", method="PATCH", payload=payload
         )
         self._resolve_server_response(response)
         return response.json()

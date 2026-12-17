@@ -154,18 +154,40 @@ def _init_package(path: Path) -> None:
     (path / "metadata").mkdir(exist_ok=True)
 
 
-def _read_survey_dict_at_ref(path: Path, ref: str) -> dict:
+def _read_questions_at_ref(path: Path, ref: str) -> list[dict]:
     manifest = _load_manifest_at_ref(path, ref)
+    return [
+        gitpkg.read_json_at_ref(path, f"questions/{question_id}.json", ref, error_cls=SurveyGitError)
+        for question_id in manifest.get("question_order", [])
+    ]
+
+
+def _export_revision(path: Path, ref: str, worktree: Path, archive: Path) -> None:
+    """Copy committed survey records to an independent, single-commit package."""
+    manifest = _load_manifest_at_ref(path, ref)
+    for key in ("remotes", "remote", "primary_remote", "object_uuid", "remote_url"):
+        manifest.pop(key, None)
+    _init_package(worktree)
+    gitpkg.write_manifest_dict(worktree, manifest)
+    files = gitpkg.git(path, "ls-tree", "-r", "-z", "--name-only", ref,
+                       "--", "questions", "metadata", capture=True)
+    for name in filter(None, files.split("\0")):
+        folder, _, filename = name.partition("/")
+        if folder not in {"questions", "metadata"} or not filename.endswith(".json"):
+            continue
+        if Path(filename).name != filename or "\\" in filename:
+            raise ValueError(f"Unsupported survey record path {name!r}")
+        record = gitpkg.read_json_at_ref(path, name, ref, error_cls=SurveyGitError)
+        (worktree / folder / filename).write_text(
+            json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+    gitpkg.commit_paths(worktree, ".", message=f"Recovered from {ref}")
+    gitpkg.pack_package_archive(worktree, archive, package_suffix=PACKAGE_SUFFIX)
+
+
+def _read_survey_dict_at_ref(path: Path, ref: str) -> dict:
     survey_dict = {
-        "questions": [
-            gitpkg.read_json_at_ref(
-                path,
-                f"questions/{question_id}.json",
-                ref,
-                error_cls=SurveyGitError,
-            )
-            for question_id in manifest.get("question_order", [])
-        ],
+        "questions": _read_questions_at_ref(path, ref),
         "memory_plan": _read_optional_json_at_ref(
             path, "metadata/memory_plan.json", ref, default={}
         ),
@@ -177,9 +199,13 @@ def _read_survey_dict_at_ref(path: Path, ref: str) -> dict:
         ),
     }
     optional_fields = {
+        "state_steps": "metadata/state_steps.json",
         "name": "metadata/name.json",
         "questions_to_randomize": "metadata/questions_to_randomize.json",
         "options_to_pin": "metadata/options_to_pin.json",
+        "scale_direction_randomization": "metadata/scale_direction_randomization.json",
+        "question_sampling": "metadata/question_sampling.json",
+        "question_order": "metadata/question_order.json",
     }
     for key, file_path in optional_fields.items():
         value = _read_optional_json_at_ref(path, file_path, ref, default=None)
@@ -321,13 +347,7 @@ def _write_manifest(
     }
     if survey_dict.get("name") is not None:
         manifest["name"] = survey_dict["name"]
-    existing_remotes = gitpkg.manifest_remotes(existing_manifest)
-    if existing_remotes:
-        manifest["remotes"] = existing_remotes
-    if "primary_remote" in existing_manifest:
-        manifest["primary_remote"] = existing_manifest["primary_remote"]
-    elif "remote" in existing_manifest and existing_manifest["remote"].get("name"):
-        manifest["primary_remote"] = existing_manifest["remote"]["name"]
+    gitpkg.carry_package_metadata(existing_manifest, manifest)
     try:
         from edsl import __version__
 
@@ -361,9 +381,15 @@ def _write_metadata(path: Path, survey_dict: dict) -> None:
         "question_groups": survey_dict["question_groups"],
     }
     optional = {
+        "state_steps": survey_dict.get("state_steps"),
         "name": survey_dict.get("name"),
         "questions_to_randomize": survey_dict.get("questions_to_randomize"),
         "options_to_pin": survey_dict.get("options_to_pin"),
+        "scale_direction_randomization": survey_dict.get(
+            "scale_direction_randomization"
+        ),
+        "question_sampling": survey_dict.get("question_sampling"),
+        "question_order": survey_dict.get("question_order"),
     }
     for name, value in required.items():
         (metadata_dir / f"{name}.json").write_text(
@@ -444,6 +470,13 @@ def _validate_package(path: Path) -> list[str]:
             json.loads(metadata_path.read_text())
         except json.JSONDecodeError as exc:
             errors.append(f"invalid metadata file metadata/{name}.json: {exc.msg}")
+    for field in ("question_sampling", "question_order"):
+        metadata_path = metadata_dir / f"{field}.json"
+        if metadata_path.exists():
+            try:
+                json.loads(metadata_path.read_text())
+            except json.JSONDecodeError as exc:
+                errors.append(f"invalid metadata file metadata/{field}.json: {exc.msg}")
     n_questions = manifest.get("n_questions")
     if n_questions is not None and n_questions != len(question_order):
         errors.append("manifest n_questions does not match question_order")

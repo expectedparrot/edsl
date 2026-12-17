@@ -2,27 +2,23 @@
 
 from __future__ import annotations
 
-import atexit
 import json
 import os
+import re
 import shutil
 import subprocess
-import sys
 import tempfile
-import time
 import warnings
 import zipfile
 from pathlib import Path
 from typing import Optional, Type
-from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from uuid import UUID
 
 from edsl.base.base_exception import BaseException as EDSLBaseException
 
 
-TEMPORARY_PROTOTYPE_REMOTE_NAME = "origin"
-_TEMPORARY_GIT_SERVER_PROCESS: Optional[subprocess.Popen] = None
+REMOTE_NAME = "origin"
 ARCHIVE_PACKAGE_SUFFIX = ".ep"
 
 
@@ -298,36 +294,15 @@ class GitPackage:
 
     def remote_add(self, name: str, url: str) -> dict:
         git(self.path, "remote", "add", name, url, error_cls=self.error_cls)
-        record_remote_metadata(
-            self.path,
-            remote_name=name,
-            remote_url=url,
-            server_uuid=server_uuid_from_remote_url(url),
-            server_url=server_url_from_remote_url(url),
-            object_type=self.object_type,
-            display_name=None,
-            error_cls=self.error_cls,
-        )
         return {"status": "ok", "name": name, "url": url}
 
     def remote_remove(self, name: str) -> dict:
         url = remote_url(self.path, name, error_cls=self.error_cls)
         git(self.path, "remote", "remove", name, error_cls=self.error_cls)
-        remove_remote_metadata(self.path, name, error_cls=self.error_cls)
         return {"status": "ok", "name": name, "url": url}
 
     def remote_set_url(self, name: str, url: str) -> dict:
         git(self.path, "remote", "set-url", name, url, error_cls=self.error_cls)
-        record_remote_metadata(
-            self.path,
-            remote_name=name,
-            remote_url=url,
-            server_uuid=server_uuid_from_remote_url(url),
-            server_url=server_url_from_remote_url(url),
-            object_type=self.object_type,
-            display_name=remote_display_name(self.path, name),
-            error_cls=self.error_cls,
-        )
         return {"status": "ok", "name": name, "url": url}
 
     def fetch(
@@ -377,16 +352,16 @@ class GitPackage:
             or single_remote(self.path, error_cls=self.error_cls)
         )
         if remote is None:
-            remote = ensure_temporary_prototype_remote(
-                self.path,
-                object_type=self.object_type,
-                display_name=self.display_name,
-                token=token,
+            if record_object_remote(self.path, error_cls=self.error_cls) is None:
+                raise ValueError(
+                    "No git remote configured, and Coop gave this package no git repo; "
+                    "push it with 'ep push' (or obj.git.coop_push()) first."
+                )
+            commit_paths(
+                self.path, "manifest.json", message="Record EDSL object remote",
                 error_cls=self.error_cls,
             )
-        ensure_remote_metadata(
-            self.path, remote, object_type=self.object_type, error_cls=self.error_cls
-        )
+            remote = REMOTE_NAME
 
         url = remote_url(self.path, remote, error_cls=self.error_cls)
         auth_env = http_auth_git_env(url, token)
@@ -525,14 +500,23 @@ def unpack_package_archive(
         raise FileNotFoundError(f"No EDSL package archive at {archive_path}")
     worktree = new_package_worktree(archive_path)
     try:
-        with zipfile.ZipFile(archive_path) as archive:
-            for member in archive.infolist():
-                _validate_archive_member(member.filename)
-            archive.extractall(worktree)
-    except zipfile.BadZipFile as exc:
-        raise ValueError(f"{archive_path} is not a valid EDSL package archive") from exc
-    ensure_package_repo(worktree)
-    return worktree
+        try:
+            with zipfile.ZipFile(archive_path) as archive:
+                for member in archive.infolist():
+                    _validate_archive_member(member.filename)
+                archive.extractall(worktree)
+        except zipfile.BadZipFile as exc:
+            raise ValueError(f"{archive_path} is not a valid EDSL package archive") from exc
+        # Neutralize attacker-controlled git config/hooks BEFORE any git command
+        # runs against the worktree (a .ep is a zip of a git repo and can carry
+        # code that git would execute on the next edit/save). See
+        # _sanitize_package_git.
+        _sanitize_package_git(worktree)
+        ensure_package_repo(worktree, display_path=archive_path)
+        return worktree
+    except BaseException:
+        shutil.rmtree(worktree, ignore_errors=True)
+        raise
 
 
 def pack_package_archive(
@@ -588,11 +572,253 @@ def _validate_archive_member(name: str) -> None:
         raise ValueError(f"Unsafe path in EDSL package archive: {name!r}")
 
 
-def ensure_package_repo(path: Path) -> None:
+# The ONLY git extensions kept when rewriting a package's config, each with a
+# fixed set of allowed values. These describe how to READ the existing history
+# (object hash and ref storage); none of them can cause command execution.
+# Everything else is dropped — in particular ``worktreeconfig``, which would
+# re-enable a per-worktree ``.git/config.worktree`` (a second place for
+# command-valued keys) that this rewrite does not control.
+_ALLOWED_EXTENSIONS: dict[str, frozenset[str]] = {
+    "objectformat": frozenset({"sha1", "sha256"}),
+    "compatobjectformat": frozenset({"sha1", "sha256"}),
+    "refstorage": frozenset({"files", "reftable"}),
+}
+
+# Names (remote/branch) and ref-ish values kept verbatim must be data only —
+# strict charsets prevent config injection (newlines, quotes) and any shell-ish
+# content.
+_SAFE_CONFIG_NAME = re.compile(r"^[A-Za-z0-9_./-]+$")
+_SAFE_REFSPEC = re.compile(r"^[A-Za-z0-9_./*:+-]+$")
+
+
+def _config_value(raw: str) -> str:
+    """Normalize a git config value the way git itself reads it.
+
+    Git accepts quoted values (``objectformat = "sha256"``) and trailing inline
+    comments (``objectformat = sha256 # note``). Without handling these, a
+    legitimately quoted object-format would fail the structural allow-list and
+    the repository would be rewritten without it — later git commands would
+    then read its SHA-256 history as SHA-1 and fail.
+    """
+    v = raw.strip()
+    if v.startswith('"'):
+        out = []
+        i = 1
+        escaped = False
+        while i < len(v):
+            c = v[i]
+            if escaped:
+                out.append(c)
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == '"':
+                break
+            else:
+                out.append(c)
+            i += 1
+        return "".join(out)
+    # unquoted: a bare '#' or ';' starts an inline comment
+    for comment in ("#", ";"):
+        idx = v.find(comment)
+        if idx != -1:
+            v = v[:idx]
+    return v.strip()
+
+
+def _is_safe_remote_url(url: str) -> bool:
+    """A remote URL safe to keep: a plain transport, never a command.
+
+    Blocks the ``helper::...`` transport forms (``ext::``, ``fd::``) that run an
+    arbitrary command, and anything with a newline (config injection). Allows
+    only ordinary https/http/ssh/git/file URLs, scp-style ``user@host:path`` and
+    absolute local paths. (``uploadpack``/``receivepack``/proxy keys, which can
+    also run commands, are never copied — only ``url`` and ``fetch`` are.)
+    """
+    if not url or "\n" in url or "\r" in url:
+        return False
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*::", url):  # ext::, fd::, <helper>::
+        return False
+    # Argument injection: a leading '-' anywhere git would read as a host/user
+    # could be taken as a command-line option. Reject it.
+    if re.search(r"(^|//|@)-", url):
+        return False
+    return bool(
+        re.match(r"^(https?|ssh|git|file)://", url, re.IGNORECASE)
+        or re.match(r"^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:", url)  # scp-style
+        or url.startswith("/")  # absolute local path
+    )
+
+
+def _read_safe_config_structure(text: str) -> dict:
+    """Extract only the non-executable, structural parts of a git config.
+
+    Returns ``{"rfv", "extensions", "remotes", "branches"}``. Never executes
+    anything and never follows ``[include]`` — a plain line scan that keeps:
+      - ``core.repositoryformatversion`` (a digit),
+      - allow-listed ``[extensions]`` (``_ALLOWED_EXTENSIONS``),
+      - ``[remote]`` ``url`` (safe transport only) and ``fetch`` refspecs, and
+      - ``[branch]`` ``remote``/``merge`` tracking info,
+    so a cloned package can still ``pull``. Everything else — filters,
+    fsmonitor, hooksPath, aliases, includes, credential helpers, worktreeconfig,
+    remote ``uploadpack``/``receivepack``/proxy, ``ext::`` URLs — is dropped.
+    """
+    rfv = "0"
+    extensions: list[tuple[str, str]] = []
+    remotes: dict[str, dict] = {}
+    branches: dict[str, dict] = {}
+    section = None
+    sub = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line[0] in "#;":
+            continue
+        if line.startswith("["):
+            head = line[1:].split("]", 1)[0].strip()
+            parts = head.split(None, 1)
+            section = parts[0].lower()
+            sub = parts[1].strip().strip('"') if len(parts) > 1 else None
+            continue
+        key, sep, val = line.partition("=")
+        if not sep:
+            continue
+        key = key.strip().lower()
+        val = _config_value(val)
+        if section == "core" and key == "repositoryformatversion" and val.isdigit():
+            rfv = val
+        elif section == "extensions" and val.lower() in _ALLOWED_EXTENSIONS.get(
+            key, frozenset()
+        ):
+            extensions.append((key, val.lower()))
+        elif section == "remote" and sub and _SAFE_CONFIG_NAME.match(sub):
+            r = remotes.setdefault(sub, {"url": None, "fetch": []})
+            if key == "url" and _is_safe_remote_url(val):
+                r["url"] = val
+            elif key == "fetch" and _SAFE_REFSPEC.match(val):
+                r["fetch"].append(val)
+        elif section == "branch" and sub and _SAFE_CONFIG_NAME.match(sub):
+            b = branches.setdefault(sub, {})
+            if key == "remote" and _SAFE_CONFIG_NAME.match(val):
+                b["remote"] = val
+            elif key == "merge" and _SAFE_REFSPEC.match(val):
+                b["merge"] = val
+    return {
+        "rfv": rfv,
+        "extensions": extensions,
+        "remotes": remotes,
+        "branches": branches,
+    }
+
+
+def _build_safe_config(structure: dict) -> str:
+    """Render the minimal, command-free config from ``_read_safe_config_structure``."""
+    out = [f"[core]\n\trepositoryformatversion = {structure['rfv']}\n\tbare = false\n"]
+    if structure["extensions"]:
+        out.append(
+            "[extensions]\n"
+            + "".join(f"\t{k} = {v}\n" for k, v in structure["extensions"])
+        )
+    for name, remote in structure["remotes"].items():
+        if not remote["url"]:
+            continue
+        block = f'[remote "{name}"]\n\turl = {remote["url"]}\n'
+        block += "".join(f"\tfetch = {spec}\n" for spec in remote["fetch"])
+        out.append(block)
+    for name, branch in structure["branches"].items():
+        lines = "".join(
+            f"\t{k} = {branch[k]}\n" for k in ("remote", "merge") if k in branch
+        )
+        if lines:
+            out.append(f'[branch "{name}"]\n{lines}')
+    return "".join(out)
+
+
+def _sanitize_package_git(worktree: Path) -> None:
+    """Strip attacker-controlled git execution vectors from an unpacked package.
+
+    A ``.ep`` is a ZIP of a git repository, so it can carry a ``.git/config``
+    and ``.git/hooks`` that git would EXECUTE during an ordinary
+    ``status``/``add``/``commit`` the next time the object is edited and saved
+    (``core.fsmonitor``, clean/smudge filters, hooks, aliases, ``[include]``
+    directives, ``ext::`` remote URLs, ...). Git deliberately never transfers
+    config or hooks across a clone/fetch for exactly this reason, but a ZIP
+    copies them verbatim, so we neutralize them here, before any git command
+    runs against the worktree. The committed history (objects/refs) is
+    untouched, so the object still loads, edits, saves and pushes normally.
+    """
+    git_dir = worktree / ".git"
+    if not git_dir.is_dir():
+        return
+    # Redirection metadata: these make git read its config/hooks/objects from
+    # ANOTHER location, which would sidestep the config rewrite and hook removal
+    # below. Delete them so git uses only this .git directory, as sanitized.
+    #   commondir            -> redirects the "common" git dir (config + hooks)
+    #   config.worktree      -> per-worktree config (command-valued keys)
+    #   worktrees/           -> linked-worktree metadata (its own config/hooks)
+    #   objects/info/alternates -> alternate object stores
+    redirects = [
+        git_dir / "commondir",
+        git_dir / "config.worktree",
+        git_dir / "objects" / "info" / "alternates",
+    ]
+    for target in redirects:
+        if target.is_file() or target.is_symlink():
+            try:
+                target.unlink()
+            except OSError:
+                pass
+    worktrees = git_dir / "worktrees"
+    if worktrees.is_dir():
+        shutil.rmtree(worktrees, ignore_errors=True)
+    # Submodule gitdirs: each `.git/modules/<name>` is a full repo with its own
+    # config + hooks that git would run when it recurses into a submodule
+    # during status/checkout. edsl objects never use submodules, so drop them.
+    modules = git_dir / "modules"
+    if modules.is_dir():
+        shutil.rmtree(modules, ignore_errors=True)
+    # Hooks: scripts git runs on commit / checkout / etc.
+    hooks = git_dir / "hooks"
+    if hooks.is_dir():
+        shutil.rmtree(hooks, ignore_errors=True)
+    # Any NESTED repository inside the worktree (a committed sub-repo, or a
+    # submodule checkout) carries its own .git with its own config/hooks. Remove
+    # every .git below the top level so only this sanitized one remains.
+    for nested in worktree.rglob(".git"):
+        if nested == git_dir:
+            continue
+        try:
+            if nested.is_dir() and not nested.is_symlink():
+                shutil.rmtree(nested, ignore_errors=True)
+            else:
+                nested.unlink()
+        except OSError:
+            pass
+    # info/attributes: can bind clean/smudge/diff filters to paths. (Filter
+    # *definitions* live in config, replaced below, so any tracked
+    # ``.gitattributes`` filter reference is left inert.)
+    info_attributes = git_dir / "info" / "attributes"
+    if info_attributes.is_file():
+        try:
+            info_attributes.unlink()
+        except OSError:
+            pass
+    # config: the home of every command-valued setting. Replace it wholesale
+    # with a minimal config, keeping only the object-format structural keys.
+    config = git_dir / "config"
+    structure = {"rfv": "0", "extensions": [], "remotes": {}, "branches": {}}
+    try:
+        if config.is_file():
+            structure = _read_safe_config_structure(config.read_text(errors="replace"))
+    except OSError:
+        pass
+    config.write_text(_build_safe_config(structure))
+
+
+def ensure_package_repo(path: Path, *, display_path: Optional[Path] = None) -> None:
     if not path.is_dir():
         raise FileNotFoundError(f"No EDSL git package at {path}")
     if not (path / ".git").is_dir():
-        raise ValueError(f"{path} is not a Git-backed EDSL package")
+        raise ValueError(f"{display_path or path} is not a Git-backed EDSL package")
 
 
 def init_package(path: Path, *, error_cls: Type[Exception] = GitPackageError) -> None:
@@ -621,9 +847,37 @@ def run_git(
     env: Optional[dict[str, str]] = None,
 ) -> subprocess.CompletedProcess:
     auth_config_path = env.get("EDSL_GIT_AUTH_CONFIG") if env else None
+    # Defense in depth on every git invocation, so even a config/hook that
+    # slipped past _sanitize_package_git cannot run a command. edsl uses none of
+    # these itself, so they are no-ops for legitimate repos:
+    #   core.fsmonitor=        disable the fsmonitor hook command
+    #   core.hooksPath=/dev/null  run no hooks from anywhere
+    #   protocol.ext.allow=never  block the ext:: transport (arbitrary-command
+    #                             remote URLs); https/file/ssh remotes still work
+    # These flags harden only the EXECUTED command; the original ``command`` is
+    # what callers see (error messages, _display_git_command), so the noise does
+    # not leak into exceptions.
+    exec_command = command
+    if command and command[0] == "git":
+        exec_command = [
+            command[0],
+            "-c",
+            "core.fsmonitor=",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "protocol.ext.allow=never",
+            # never recurse into submodules (their gitdirs carry config/hooks);
+            # edsl objects never use them.
+            "-c",
+            "submodule.recurse=false",
+            "-c",
+            "diff.ignoreSubmodules=all",
+            *command[1:],
+        ]
     try:
         return subprocess.run(
-            command,
+            exec_command,
             check=True,
             text=True,
             capture_output=True,
@@ -655,10 +909,40 @@ def remote_url(
     ).strip()
 
 
+def git_url_host(url: str) -> str:
+    """``scheme://host[:port]`` of a git URL or bare host name, without credentials."""
+    parsed = urlparse(url if "://" in url else f"https://{url}")
+    return f"{parsed.scheme}://{parsed.netloc.rsplit('@', 1)[-1]}"
+
+
+def coop_git_host() -> Optional[str]:
+    """``scheme://host[:port]`` of Expected Parrot's git host, as Coop reports it;
+    None when Coop can't be asked or reports none."""
+    import contextlib
+    import sys
+
+    from edsl.coop import Coop
+
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            coop_client = Coop()
+            response = coop_client._send_server_request(uri="api/v0/git-repos", method="GET")
+            coop_client._resolve_server_response(response)
+        return git_url_host(response.json()["server_url"])
+    except Exception:
+        return None
+
+
 def http_auth_git_env(url: str, token: Optional[str] = None) -> dict[str, str]:
-    if not url.startswith(("http://", "https://")):
+    """Send a key as a Bearer header, unless the URL has its own ``user:key@``
+    credentials, which git then uses instead. Without an explicit ``token``, the
+    Expected Parrot key goes only to Coop's git host; any other host gets none."""
+    if not url.startswith(("http://", "https://")) or url != without_credentials(url):
         return {}
-    token = token or expected_parrot_api_key()
+    if not token:
+        if git_url_host(url) != coop_git_host():
+            return {}
+        token = expected_parrot_api_key()
     if token is None:
         raise ValueError(
             "HTTP git remote requires EXPECTED_PARROT_API_KEY for bearer auth."
@@ -703,6 +987,15 @@ def write_manifest_dict(path: Path, manifest: dict) -> None:
     )
 
 
+def has_commits(path: Path) -> bool:
+    result = subprocess.run(
+        ["git", "-C", str(path), "rev-parse", "--verify", "--quiet", "HEAD"],
+        text=True,
+        capture_output=True,
+    )
+    return result.returncode == 0
+
+
 def has_staged_changes(path: Path) -> bool:
     result = subprocess.run(
         ["git", "-C", str(path), "diff", "--cached", "--quiet"],
@@ -710,6 +1003,51 @@ def has_staged_changes(path: Path) -> bool:
         capture_output=True,
     )
     return result.returncode == 1
+
+
+def archived_content_changes(worktree: Path, commit: str) -> list[str]:
+    """Compare the extracted files with the saved tree, using a fresh index.
+
+    The archive's Git configuration and index describe its author's checkout.
+    A review needs the committed files regardless of local filters or index flags.
+    """
+    with tempfile.TemporaryDirectory(prefix="edsl-package-check-") as scratch:
+        repo = Path(scratch)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(
+            GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1"
+        )
+
+        def query(*args):
+            return subprocess.run(
+                ["git", *args], cwd=repo, env=env, check=True, capture_output=True
+            ).stdout
+
+        format_args = ["--object-format=sha256"] if len(commit) == 64 else []
+        query("init", "--bare", "--template=", *format_args)
+        env.update(
+            GIT_DIR=str(repo),
+            GIT_WORK_TREE=str(worktree.resolve()),
+            GIT_OBJECT_DIRECTORY=str((worktree / ".git" / "objects").resolve()),
+        )
+        query("read-tree", commit)
+        changes = os.fsdecode(
+            query(
+                "-c",
+                "core.filemode=false",
+                "-c",
+                "core.autocrlf=true",
+                "diff",
+                "--name-only",
+                "-z",
+                "--ignore-submodules=all",
+                "--no-ext-diff",
+                "--no-textconv",
+                commit,
+                "--",
+            )
+        )
+        return changes.rstrip("\0").split("\0") if changes else []
 
 
 def status_lines(
@@ -835,12 +1173,6 @@ def warn_if_nested_in_outer_repo(
     )
 
 
-def temporary_git_server_url() -> str:
-    from edsl.config import CONFIG
-
-    return CONFIG.get("EDSL_GIT_SERVER_URL").rstrip("/")
-
-
 def expected_parrot_api_key() -> Optional[str]:
     from edsl.config import CONFIG
 
@@ -850,331 +1182,176 @@ def expected_parrot_api_key() -> Optional[str]:
     return token
 
 
-def server_objects(
-    *,
-    token: Optional[str],
-    server_url: Optional[str],
-    object_type: str,
-    error_cls: Type[Exception] = GitPackageError,
-) -> dict:
-    token = token or expected_parrot_api_key()
-    if token is None:
-        raise ValueError(
-            "Listing git objects requires EXPECTED_PARROT_API_KEY for bearer auth."
-        )
-    server_url = (server_url or temporary_git_server_url()).rstrip("/")
-    url = f"{server_url}/api/v0/git-repos?object_type={object_type}"
-    if can_autostart_temporary_git_server(url):
-        ensure_temporary_git_server_for_remote(url)
-    request = Request(url, method="GET", headers={"Authorization": f"Bearer {token}"})
+OBJECT_REPO_PATTERN = re.compile(r"/obj-([0-9a-f-]{36})(?:\.git)?/?$", re.IGNORECASE)
+
+
+def carry_package_metadata(existing_manifest: dict, manifest: dict) -> None:
+    """Keep what a rebuilt manifest must not lose: the package's remotes, and
+    its ``object_uuid`` and ``remote_url`` (see ``record_object_uuid``)."""
+    existing_remotes = manifest_remotes(existing_manifest)
+    if existing_remotes:
+        manifest["remotes"] = existing_remotes
+    if "primary_remote" in existing_manifest:
+        manifest["primary_remote"] = existing_manifest["primary_remote"]
+    elif isinstance(existing_manifest.get("remote"), dict) and existing_manifest["remote"].get("name"):
+        manifest["primary_remote"] = existing_manifest["remote"]["name"]
+    for key in ("object_uuid", "remote_url"):
+        if existing_manifest.get(key):
+            manifest[key] = existing_manifest[key]
+
+
+def record_object_uuid(path: Path) -> Optional[str]:
+    """Copy the package's Coop object uuid into its manifest as ``object_uuid``,
+    and return it; None for a package never pushed to Coop.
+
+    Coop picks the uuid on the first push, and ``coop_info.json`` keeps it. The
+    same uuid names the package's ``obj-<uuid>`` git repo. Writes the manifest
+    without committing it.
+    """
+    manifest = read_manifest_file(path)
     try:
-        with urlopen(request, timeout=30) as response:
-            body = json.loads(response.read().decode())
-    except HTTPError as exc:
-        detail = exc.read().decode(errors="replace")
-        raise error_cls(
-            ["GET", url], stderr=f"Git object server rejected object listing: {detail}"
-        ) from exc
-    except URLError as exc:
-        raise error_cls(
-            ["GET", url],
-            stderr=f"Could not reach configured git object server. EDSL_GIT_SERVER_URL={server_url}. {exc}",
-        ) from exc
-    objects = body.get("objects", body.get("repos", []))
-    return {
-        "status": body.get("status", "ok"),
-        "server_url": body.get("server_url", server_url),
-        "object_type": object_type,
-        "objects": objects,
-    }
+        object_uuid = str(UUID(str(_coop_info(path)["uuid"])))
+    except (KeyError, ValueError):
+        return manifest.get("object_uuid")
+    if manifest.get("object_uuid") != object_uuid:
+        manifest["object_uuid"] = object_uuid
+        write_manifest_dict(path, manifest)
+    return object_uuid
 
 
-def ensure_temporary_prototype_remote(
-    path: Path,
+def _coop_info(path: Path) -> dict:
+    info_path = path / "coop_info.json"
+    try:
+        return json.loads(info_path.read_text()) if info_path.exists() else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def _origin_url(path: Path) -> Optional[str]:
+    result = subprocess.run(
+        ["git", "-C", str(path), "config", "--get", f"remote.{REMOTE_NAME}.url"],
+        text=True,
+        capture_output=True,
+    )
+    return result.stdout.strip() or None
+
+
+def uuid_from_remote_url(url: Optional[str]) -> Optional[str]:
+    """The uuid in an ``.../obj-<uuid>.git`` repo URL, or None for any other URL."""
+    match = OBJECT_REPO_PATTERN.search(urlparse(url).path) if url else None
+    return match.group(1).lower() if match else None
+
+
+def without_credentials(url: str) -> str:
+    """The URL without a ``user:key@`` part, so a key never lands in a package."""
+    parsed = urlparse(url)
+    if "@" not in parsed.netloc:
+        return url
+    return parsed._replace(netloc=parsed.netloc.rsplit("@", 1)[1]).geturl()
+
+
+def record_object_remote(
+    path: Path, *, error_cls: Type[Exception] = GitPackageError
+) -> Optional[str]:
+    """Point ``origin`` and the manifest's ``remote_url`` at the package's
+    ``obj-<uuid>`` repo, and return that URL; None when Coop gave none.
+
+    Coop returns the repo's URL as ``git_remote_url`` when an ``.ep`` package is
+    pushed (``git_repo=True``), creating the repo the first time, and
+    ``coop_info.json`` keeps it. So a package goes to Coop first. Writes the
+    manifest without committing it. An ``origin`` that is some other repo is
+    left alone and refused.
+    """
+    object_uuid = record_object_uuid(path)
+    if object_uuid is None:
+        raise error_cls(
+            ["git", "push", REMOTE_NAME],
+            stderr=(
+                "This package has no Expected Parrot object yet; push it with "
+                "'ep push' (or obj.git.coop_push()) to create it and its git repo."
+            ),
+        )
+    manifest = read_manifest_file(path)
+    origin = _origin_url(path)
+    if origin is not None and uuid_from_remote_url(origin) is None:
+        raise error_cls(
+            ["git", "remote", "get-url", REMOTE_NAME],
+            stderr=(
+                f"{REMOTE_NAME} is {without_credentials(origin)}, not an Expected Parrot "
+                f"repo; rename or remove that remote to push to Expected Parrot."
+            ),
+        )
+    url = _coop_info(path).get("git_remote_url")
+    if not url:
+        return None
+    if origin is None:
+        git(path, "remote", "add", REMOTE_NAME, url, error_cls=error_cls)
+    elif origin != url:
+        git(path, "remote", "set-url", REMOTE_NAME, url, error_cls=error_cls)
+    if manifest.get("remote_url") != url:
+        manifest["remote_url"] = url
+        write_manifest_dict(path, manifest)
+    return url
+
+
+def clone_package(
+    url: str,
+    destination: Path,
     *,
-    object_type: str,
-    display_name: Optional[str],
+    package_suffix: str,
     token: Optional[str] = None,
     error_cls: Type[Exception] = GitPackageError,
-) -> str:
-    token = token or expected_parrot_api_key()
-    if token is None:
-        raise ValueError(
-            "No git remote configured and EXPECTED_PARROT_API_KEY is not set. Set EXPECTED_PARROT_API_KEY or add a remote explicitly."
-        )
-    url = f"{temporary_git_server_url()}/api/v0/git-repos"
-    payload = json.dumps(
-        {"object_type": object_type, "display_name": display_name}
-    ).encode()
-    request = Request(
-        url,
-        data=payload,
-        method="POST",
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-        },
-    )
-    body = create_temporary_prototype_repo(request, url, error_cls=error_cls)
-    url = body["remote_url"]
-    git(
-        path, "remote", "add", TEMPORARY_PROTOTYPE_REMOTE_NAME, url, error_cls=error_cls
-    )
-    record_remote_metadata(
-        path,
-        remote_name=TEMPORARY_PROTOTYPE_REMOTE_NAME,
-        remote_url=url,
-        server_uuid=body.get("uuid"),
-        server_url=temporary_git_server_url(),
-        object_type=object_type,
-        display_name=body.get("display_name"),
+) -> Optional[Path]:
+    """``git clone`` a repo into a package at ``destination``, adding no commit,
+    and return its worktree; None, writing nothing, when the repo has no
+    commits. A ``user:key@`` in the URL is used for the clone only; ``origin``
+    keeps the URL without it."""
+    worktree_path = new_package_worktree(destination)
+    run_git(
+        ["git", "clone", "-o", REMOTE_NAME, url, str(worktree_path)],
         error_cls=error_cls,
+        env=http_auth_git_env(url, token),
     )
-    return TEMPORARY_PROTOTYPE_REMOTE_NAME
-
-
-def create_temporary_prototype_repo(
-    request: Request, url: str, *, error_cls: Type[Exception] = GitPackageError
-) -> dict:
-    try:
-        with urlopen(request, timeout=30) as response:
-            return json.loads(response.read().decode())
-    except HTTPError as exc:
-        detail = exc.read().decode(errors="replace")
-        raise error_cls(
-            ["POST", url],
-            stderr=f"Temporary git server rejected repo creation: {detail}",
-        ) from exc
-    except URLError as exc:
-        if can_autostart_temporary_git_server(url):
-            autostart_temporary_git_server()
-            try:
-                with urlopen(request, timeout=30) as response:
-                    return json.loads(response.read().decode())
-            except HTTPError as retry_exc:
-                detail = retry_exc.read().decode(errors="replace")
-                raise error_cls(
-                    ["POST", url],
-                    stderr=f"Temporary git server rejected repo creation: {detail}",
-                ) from retry_exc
-            except URLError as retry_exc:
-                exc = retry_exc
-        raise error_cls(
-            ["POST", url],
-            stderr=f"Could not reach temporary local git server. EDSL_GIT_SERVER_URL={temporary_git_server_url()}. {exc}",
-        ) from exc
-
-
-def can_autostart_temporary_git_server(url: str) -> bool:
-    parsed = urlparse(url)
-    return parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}
-
-
-def ensure_temporary_git_server_for_remote(url: str) -> None:
-    if not can_autostart_temporary_git_server(url):
-        return
-    parsed = urlparse(url)
-    probe_url = f"{parsed.scheme}://{parsed.netloc}/openapi.json"
-    try:
-        with urlopen(probe_url, timeout=0.2) as response:
-            if response.status < 500:
-                return
-    except Exception:
-        pass
-    autostart_temporary_git_server()
-
-
-def autostart_temporary_git_server() -> None:
-    global _TEMPORARY_GIT_SERVER_PROCESS
-    if _TEMPORARY_GIT_SERVER_PROCESS is not None:
-        if _TEMPORARY_GIT_SERVER_PROCESS.poll() is None:
-            wait_for_temporary_git_server()
-            return
-        _TEMPORARY_GIT_SERVER_PROCESS = None
-    server_dir = temporary_git_server_directory()
-    if server_dir is None:
-        return
-    parsed = urlparse(temporary_git_server_url())
-    host = parsed.hostname or "127.0.0.1"
-    if host == "localhost":
-        host = "127.0.0.1"
-    port = str(parsed.port or 8000)
-    _TEMPORARY_GIT_SERVER_PROCESS = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "uvicorn",
-            "local_app:app",
-            "--host",
-            host,
-            "--port",
-            port,
-            "--log-level",
-            "warning",
-        ],
-        cwd=server_dir,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    wait_for_temporary_git_server()
-
-
-def temporary_git_server_directory() -> Optional[Path]:
-    from edsl.config import CONFIG
-
-    try:
-        configured = CONFIG.get("EDSL_GIT_SERVER_DIR")
-    except Exception:
-        configured = None
-    if configured and configured != "None":
-        candidate = Path(configured).expanduser() / "local_app.py"
-        if candidate.exists():
-            return candidate.parent
-
-    for parent in Path(__file__).resolve().parents:
-        candidate = parent / "git_server" / "local_app.py"
-        if candidate.exists():
-            return candidate.parent
-        candidate = parent / "edsl-git-server" / "local_app.py"
-        if candidate.exists():
-            return candidate.parent
-    return None
-
-
-def wait_for_temporary_git_server() -> None:
-    deadline = time.time() + 10
-    url = f"{temporary_git_server_url()}/openapi.json"
-    while time.time() < deadline:
-        try:
-            with urlopen(url, timeout=0.2) as response:
-                if response.status < 500:
-                    return
-        except Exception:
-            time.sleep(0.1)
-
-
-@atexit.register
-def stop_temporary_git_server() -> None:
-    if _TEMPORARY_GIT_SERVER_PROCESS is None:
-        return
-    if _TEMPORARY_GIT_SERVER_PROCESS.poll() is not None:
-        return
-    _TEMPORARY_GIT_SERVER_PROCESS.terminate()
-
-
-def ensure_remote_metadata(
-    path: Path,
-    remote_name: str,
-    *,
-    object_type: str,
-    error_cls: Type[Exception] = GitPackageError,
-) -> None:
-    manifest = read_manifest_file(path)
-    remotes = manifest_remotes(manifest)
-    url = remote_url(path, remote_name, error_cls=error_cls)
-    existing = remotes.get(remote_name)
-    if (
-        existing
-        and existing.get("remote_url") == url
-        and "remotes" in manifest
-        and "remote" not in manifest
-    ):
-        return
-    record_remote_metadata(
-        path,
-        remote_name=remote_name,
-        remote_url=url,
-        server_uuid=server_uuid_from_remote_url(url),
-        server_url=server_url_from_remote_url(url),
-        object_type=object_type,
-        display_name=existing.get("display_name") if existing else None,
-        error_cls=error_cls,
-    )
-
-
-def record_remote_metadata(
-    path: Path,
-    *,
-    remote_name: str,
-    remote_url: str,
-    server_uuid: Optional[str],
-    server_url: str,
-    object_type: str,
-    display_name: Optional[str],
-    error_cls: Type[Exception] = GitPackageError,
-) -> None:
-    if not server_uuid:
-        metadata = {"kind": "git", "remote_url": remote_url}
-    else:
-        metadata = {
-            "kind": "edsl_git_server",
-            "server_uuid": server_uuid,
-            "server_url": server_url,
-            "remote_url": remote_url,
-            "object_type": object_type,
-            "display_name": display_name,
-        }
-    manifest = read_manifest_file(path)
-    legacy_primary = manifest.get("remote", {}).get("name")
-    remotes = manifest_remotes(manifest)
-    remotes[remote_name] = metadata
-    manifest["remotes"] = remotes
-    if legacy_primary and "primary_remote" not in manifest:
-        manifest["primary_remote"] = legacy_primary
-    manifest.setdefault("primary_remote", remote_name)
-    manifest.pop("remote", None)
-    write_manifest_dict(path, manifest)
-    git(path, "add", "manifest.json", error_cls=error_cls)
-    if has_staged_changes(path):
-        git(
-            path,
-            "-c",
-            "user.name=EDSL",
-            "-c",
-            "user.email=edsl@example.invalid",
-            "commit",
-            "-m",
-            "Record EDSL remote",
-            error_cls=error_cls,
-        )
-
-
-def remove_remote_metadata(
-    path: Path, remote_name: str, *, error_cls: Type[Exception] = GitPackageError
-) -> None:
-    manifest = read_manifest_file(path)
-    remotes = manifest_remotes(manifest)
-    if remote_name not in remotes and manifest.get("primary_remote") != remote_name:
-        return
-    remotes.pop(remote_name, None)
-    manifest["remotes"] = remotes
-    if manifest.get("primary_remote") == remote_name:
-        manifest["primary_remote"] = next(iter(remotes), None)
-        if manifest["primary_remote"] is None:
-            manifest.pop("primary_remote")
-    manifest.pop("remote", None)
-    write_manifest_dict(path, manifest)
-    git(path, "add", "manifest.json", error_cls=error_cls)
-    if has_staged_changes(path):
-        git(
-            path,
-            "-c",
-            "user.name=EDSL",
-            "-c",
-            "user.email=edsl@example.invalid",
-            "commit",
-            "-m",
-            "Remove EDSL remote",
-            error_cls=error_cls,
-        )
-
-
-def remote_display_name(path: Path, remote_name: str) -> Optional[str]:
-    metadata = manifest_remotes(read_manifest_file(path)).get(remote_name)
-    if not metadata:
+    if not has_commits(worktree_path):
+        shutil.rmtree(worktree_path, ignore_errors=True)
         return None
-    value = metadata.get("display_name")
-    return value if isinstance(value, str) else None
+    if without_credentials(url) != url:
+        git(
+            worktree_path,
+            "remote",
+            "set-url",
+            REMOTE_NAME,
+            without_credentials(url),
+            error_cls=error_cls,
+        )
+    if read_manifest_file(worktree_path).get("object_type") == "FileTree":
+        from edsl.file_trees.asset_transport import hydrate_clone
+        try:
+            hydrate_clone(worktree_path, url)
+        except BaseException:
+            shutil.rmtree(worktree_path, ignore_errors=True)
+            raise
+    pack_package_archive(worktree_path, destination, package_suffix=package_suffix)
+    return worktree_path
+
+
+def commit_paths(
+    path: Path, *paths: str, message: str, error_cls: Type[Exception] = GitPackageError
+) -> None:
+    """Commit ``paths`` as EDSL if any of them changed."""
+    git(path, "add", "-A", "--", *paths, error_cls=error_cls)
+    if has_staged_changes(path):
+        git(
+            path,
+            "-c",
+            "user.name=EDSL",
+            "-c",
+            "user.email=edsl@example.invalid",
+            "commit",
+            "-m",
+            message,
+            error_cls=error_cls,
+        )
 
 
 def manifest_remotes(manifest: dict) -> dict:
@@ -1191,24 +1368,6 @@ def manifest_remotes(manifest: dict) -> dict:
             )
         return {name: metadata}
     return {}
-
-
-def server_uuid_from_remote_url(url: str) -> Optional[str]:
-    parsed = urlparse(url)
-    marker = "/api/v0/git/"
-    if marker not in parsed.path:
-        return None
-    tail = parsed.path.split(marker, 1)[1]
-    if not tail.endswith(".git"):
-        return None
-    return tail[: -len(".git")]
-
-
-def server_url_from_remote_url(url: str) -> str:
-    parsed = urlparse(url)
-    if not parsed.scheme or not parsed.netloc:
-        return ""
-    return f"{parsed.scheme}://{parsed.netloc}"
 
 
 def update_local_bare_remote_head(

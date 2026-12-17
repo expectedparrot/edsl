@@ -23,6 +23,7 @@ from typing import (
     TYPE_CHECKING,
 )
 
+from edsl.utilities.object_markdown import MarkdownPreviewMixin
 from ..base import Base
 from ..utilities import remove_edsl_version
 from ..logger import get_logger
@@ -84,8 +85,53 @@ if TYPE_CHECKING:
 
 VisibilityType = Literal["private", "public", "unlisted"]
 
+# Post-run result transforms allowed to REPLAY from a deserialized Jobs
+# (_post_run_methods). Mirrors the recording allowlist plus the builtin->dunder
+# conversions. Methods that touch the filesystem/network are blocked on replay
+# even if present here, so a stored job cannot write files or exfiltrate.
+_POST_RUN_ALLOWED_METHODS = frozenset(
+    {
+        "to_pandas",
+        "to_dict",
+        "to_csv",
+        "to_json",
+        "to_list",
+        "select",
+        "filter",
+        "sort_values",
+        "head",
+        "tail",
+        "groupby",
+        "pivot",
+        "melt",
+        "drop",
+        "rename",
+        "to_scenario_list",
+        "to_agent_list",
+        "to_survey",
+        "concatenate",
+        "collapse",
+        "expand",
+        "first",
+        "last",
+        "len",
+        "str",
+        "repr",
+        "bool",
+        "int",
+        "float",
+        "hash",
+        "iter",
+        "next",
+        "reversed",
+    }
+)
+_POST_RUN_DISALLOWED_METHODS = frozenset(
+    {"to_csv", "to_json", "to_excel", "to_docx", "to_sqlite", "to_pdf", "save", "push"}
+)
 
-class Jobs(Base):
+
+class Jobs(MarkdownPreviewMixin, Base):
     """A collection of agents, scenarios, models, and a survey that orchestrates interviews.
 
     The Jobs class is the central component for running large-scale experiments or simulations
@@ -173,6 +219,7 @@ class Jobs(Base):
         self._where_clauses = []
         self._include_expression = None
         self._assignment_plan = None
+        self._treatment_assignment = None
 
         self._post_run_methods = []
         self._depends_on = None
@@ -318,6 +365,7 @@ class Jobs(Base):
             self.run_config.environment.bucket_collection = (
                 self.create_bucket_collection()
             )
+        self._invalidate_filtered_assignment_plan()
 
     @property
     def agents(self):
@@ -342,6 +390,7 @@ class Jobs(Base):
                 self._agents = value
         else:
             self._agents = AgentList([])
+        self._invalidate_filtered_assignment_plan()
 
     def where(self, expression: str) -> Jobs:
         """Filter the agents, scenarios, and models based on a condition.
@@ -424,6 +473,7 @@ class Jobs(Base):
                 self._scenarios = value
         else:
             self._scenarios = ScenarioList([])
+        self._invalidate_filtered_assignment_plan()
 
         # Validate that scenario fields are used in the survey
         if hasattr(self, "survey") and self.survey is not None:
@@ -433,6 +483,12 @@ class Jobs(Base):
 
             checker = CheckSurveyScenarioCompatibility(self.survey, self._scenarios)
             checker.check()
+
+    def _invalidate_filtered_assignment_plan(self) -> None:
+        # Explicit and zipped rows refer to source positions, so same-length
+        # replacements preserve them. Only expression-derived plans are caches.
+        if self.__dict__.get("_include_expression") is not None:
+            self._assignment_plan = None
 
     def _validate_assignment_component(self, axis, value) -> None:
         plan = self.__dict__.get("_assignment_plan")
@@ -464,6 +520,29 @@ class Jobs(Base):
             self._assignment_plan = plan
         if "include_expression" in data:
             self._include_expression = data["include_expression"]
+
+    @property
+    def treatment_assignment(self):
+        """Return the optional precomputed treatment-assignment policy."""
+        return self._treatment_assignment
+
+    def set_treatment_assignment(self, policy) -> "Jobs":
+        """Attach and validate a precomputed treatment schedule to this Jobs object."""
+        from .treatment_assignment import TreatmentAssignment
+
+        if policy is None:
+            self._treatment_assignment = None
+            return self
+        if isinstance(policy, dict):
+            policy = TreatmentAssignment.from_dict(policy)
+        if not isinstance(policy, TreatmentAssignment):
+            raise JobsValueError(
+                "policy must be a TreatmentAssignment or its serialized dictionary."
+            )
+        self.replace_missing_objects()
+        policy.validate_for_job(self, policy.planned_iterations)
+        self._treatment_assignment = policy
+        return self
 
     def by(
         self,
@@ -706,6 +785,40 @@ class Jobs(Base):
         self._include_expression = None
         return self
 
+    def cross_models_with_assigned_pairs(self, models):
+        """Assign each new model once to each distinct saved agent/scenario pair.
+
+        The order of first occurrence of pairs and the new panel's order are
+        preserved. Model-specific allocation and repeated rows are replaced.
+        """
+        from ..language_models import ModelList
+        from .assignment_plan import AssignmentPlan
+        from .exceptions import JobsValueError
+
+        if (
+            self._assignment_plan is None
+            or self._assignment_plan.mode not in ("explicit", "zip")
+            or self._include_expression is not None
+            or self.treatment_assignment is not None
+            or getattr(self, "_interviews", None)
+        ):
+            raise JobsValueError(
+                "Crossing models with assigned pairs requires explicit or zipped assignments."
+            )
+        panel = ModelList(models)
+        if not panel:
+            raise JobsValueError(
+                "Supply at least one model to cross with the assigned pairs."
+            )
+        pairs = dict.fromkeys((a, s) for a, s, _ in self.assignment_plan.iter_indices())
+        rows = ((a, s, m) for a, s in pairs for m in range(len(panel)))
+        plan = AssignmentPlan.from_explicit(rows, self.agents, self.scenarios, panel)
+        # Install the validated plan and panel together. The ordinary models
+        # setter intentionally rejects resizing a panel beneath existing rows.
+        self._models, self._assignment_plan = panel, plan
+        self.run_config.environment.bucket_collection = self.create_bucket_collection()
+        return self
+
     def zip_assign(
         self,
         over=("agents", "scenarios"),
@@ -742,6 +855,32 @@ class Jobs(Base):
         for index, scenario in enumerate(self.scenarios):
             scenario._index = index
             scenario._position_index = index
+
+    def assignment_summary(self) -> dict:
+        """Describe interview counts without drawing surveys or evaluating filters."""
+        if self.treatment_assignment is not None:
+            mode = "treatment_schedule"
+            count = max(1, len(self.agents)) * max(1, len(self.models))
+        elif getattr(self, "_interviews", None):
+            mode, count = "stored_interviews", len(self._interviews)
+        elif self._include_expression is not None:
+            return {
+                "assignment_mode": "filtered",
+                "interviews_per_iteration": None,
+                "interview_filter": self._include_expression,
+            }
+        elif self._assignment_plan is not None:
+            mode, count = self._assignment_plan.mode, len(self._assignment_plan)
+        else:
+            mode, count = "cross", len(self)
+        summary = {"assignment_mode": mode, "interviews_per_iteration": count}
+        if mode == "zip":
+            comparisons = self._assignment_plan.paired_identifier_counts(
+                self.agents, self.scenarios
+            )
+            if comparisons:
+                summary["paired_identifier_counts"] = comparisons
+        return summary
 
     @property
     def assignment_plan(self):
@@ -795,6 +934,18 @@ class Jobs(Base):
             yield from InterviewsConstructor(
                 self, cache=self.run_config.environment.cache
             ).create_interviews()
+
+    def stress_test(self, **kwargs):
+        """Check seeded, interleaved interviews using supplied participants and answers."""
+        from edsl.sharedstate.stress import stress_test
+
+        return stress_test(self, **kwargs)
+
+    def explore(self, **kwargs):
+        """Launch a local shared-state explorer. Return a server with .url and .close()."""
+        from edsl.sharedstate.explorer_server import explore
+
+        return explore(self, **kwargs)
 
     def show_flow(self, filename: Optional[str] = None) -> None:
         """Visualize either the *Job* dependency/post-processing flow **or** the underlying survey flow.
@@ -866,7 +1017,7 @@ class Jobs(Base):
                 ),
             }
         )
-        info = jobs_scenario.push()
+        info = jobs_scenario.push(git_repo=kwargs.get("git_repo", False))
         return info
 
         # @classmethod
@@ -1064,7 +1215,7 @@ class Jobs(Base):
                 "<tr>"
                 f"<td>{index}</td>"
                 f"<td><code>{html_module.escape(str(question_name))}</code></td>"
-                f"<td><span class=\"pill\">{html_module.escape(str(question_type))}</span></td>"
+                f'<td><span class="pill">{html_module.escape(str(question_type))}</span></td>'
                 f"<td>{html_module.escape(str(question_text))}</td>"
                 f"<td>{self._jobs_pre_html(self._jobs_question_details(question))}</td>"
                 "</tr>"
@@ -1074,9 +1225,7 @@ class Jobs(Base):
         return (
             "<table><thead><tr>"
             "<th>#</th><th>Name</th><th>Type</th><th>Text</th><th>Details</th>"
-            "</tr></thead><tbody>"
-            + "".join(rows)
-            + "</tbody></table>"
+            "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
         )
 
     @staticmethod
@@ -1292,6 +1441,19 @@ class Jobs(Base):
     ) -> Tuple[Optional["Results"], Optional[str]]:
         from .remote_inference import RemoteJobInfo
 
+        if any(
+            model.parameters.get("tools") or getattr(model, "tools", None)
+            for model in self._models_with_question_models()
+        ):
+            from .exceptions import JobsRunError
+
+            raise JobsRunError(
+                "Models configured with provider tools must run directly through "
+                "the provider API for now. Set offload_execution=False and "
+                "disable_remote_inference=True; "
+                "remote worker support is not available yet."
+            )
+
         background = config.parameters.background
 
         jh = self._create_remote_inference_handler()
@@ -1341,6 +1503,15 @@ class Jobs(Base):
                 "disable_remote_inference=True or offload_execution=False."
             )
 
+    def _models_with_question_models(self):
+        """Return all job models, including models attached to questions."""
+        models = list(self.models)
+        for question in getattr(self.survey, "questions", []):
+            question_model = getattr(question, "_model", None)
+            if question_model is not None:
+                models.append(question_model)
+        return models
+
     @staticmethod
     def _remote_results_are_invalid(results: "Results") -> bool:
         """Detect remote result payloads that look structurally complete but empty.
@@ -1356,7 +1527,9 @@ class Jobs(Base):
 
         task_history = getattr(results, "task_history", None)
         task_history_dict = (
-            task_history.to_dict() if task_history and hasattr(task_history, "to_dict") else {}
+            task_history.to_dict()
+            if task_history and hasattr(task_history, "to_dict")
+            else {}
         )
         interviews = task_history_dict.get("interviews") or []
         if interviews:
@@ -1366,7 +1539,9 @@ class Jobs(Base):
         saw_any_raw_payload = False
         for row in results:
             answer_dict = getattr(row, "answer", None)
-            if isinstance(answer_dict, dict) and any(value is not None for value in answer_dict.values()):
+            if isinstance(answer_dict, dict) and any(
+                value is not None for value in answer_dict.values()
+            ):
                 saw_any_non_null_answer = True
                 break
 
@@ -1374,7 +1549,9 @@ class Jobs(Base):
                 raw_payload = row["raw_model_response"]
             except Exception:
                 raw_payload = None
-            if isinstance(raw_payload, dict) and any(value not in (None, {}, "") for value in raw_payload.values()):
+            if isinstance(raw_payload, dict) and any(
+                value not in (None, {}, "") for value in raw_payload.values()
+            ):
                 saw_any_raw_payload = True
                 break
 
@@ -1382,6 +1559,9 @@ class Jobs(Base):
 
     def _prepare_to_run(self) -> None:
         """Prepare the job to run and ensure keys are in place for a remote job."""
+        from ..language_models.output_token_policy import token_limit_warnings
+
+        token_limit_warnings(self.models, emit=True)
         # Check for collisions between agent trait keys and question names
         from .exceptions import JobsValueError
 
@@ -1673,6 +1853,18 @@ class Jobs(Base):
         # Handle mutual exclusivity between use_api_proxy and offload_execution
         # If user explicitly sets use_api_proxy=True, it takes priority and disables offload_execution
         if self.run_config.parameters.use_api_proxy:
+            if any(
+                model.parameters.get("tools") or getattr(model, "tools", None)
+                for model in self._models_with_question_models()
+            ):
+                from .exceptions import JobsRunError
+
+                raise JobsRunError(
+                    "Models configured with provider tools cannot use the API proxy "
+                    "yet. Set use_api_proxy=False, offload_execution=False, and "
+                    "disable_remote_inference=True to run directly through the "
+                    "provider API."
+                )
             # User explicitly wants API proxy mode - disable offload_execution no matter what
             self.run_config.parameters.offload_execution = False
             self._logger.info(
@@ -1682,6 +1874,38 @@ class Jobs(Base):
             # offload_execution is True (from defaults or deprecated params) - ensure use_api_proxy is False
             self.run_config.parameters.use_api_proxy = False
             self._logger.info("offload_execution=True - using full remote execution")
+
+        if (
+            self.run_config.parameters.offload_execution
+            and not self.run_config.parameters.disable_remote_inference
+        ):
+            from .exceptions import JobsRunError
+
+            local_policy = None
+            if getattr(self.survey, "scale_direction_randomization", None) is not None:
+                local_policy = "Scale-direction randomization"
+            elif any(
+                getattr(q, "option_sample_size", None) for q in self.survey.questions
+            ):
+                local_policy = "Option sampling"
+            if local_policy:
+                raise JobsRunError(
+                    f"{local_policy} is not supported by full remote job "
+                    "offload yet. Run locally with disable_remote_inference=True or "
+                    "offload_execution=False."
+                )
+
+        if (
+            "block_order" in self.survey.question_order
+            and self.run_config.parameters.offload_execution
+            and not self.run_config.parameters.disable_remote_inference
+        ):
+            from .exceptions import JobsRunError
+
+            raise JobsRunError(
+                "Whole-block randomization requires local job execution. "
+                "Use ep run --local or set offload_execution=False."
+            )
 
         # Use new parameter (use_api_proxy) to determine if we should enable proxy mode
         if self.run_config.parameters.use_api_proxy:
@@ -1902,6 +2126,20 @@ class Jobs(Base):
                 # Handle new format (method name, args, kwargs)
                 method_name, args, kwargs = method_info
 
+            # Security: enforce the allowlist at REPLAY, not only when .then()
+            # records a method. A Jobs rebuilt from stored JSON (from_dict)
+            # carries attacker-controlled _post_run_methods; unchecked
+            # getattr(...)(*args) would invoke any method (e.g. ggplot2 -> R,
+            # to_sqlite, FileStore.write) with attacker arguments.
+            if (
+                not isinstance(method_name, str)
+                or method_name not in _POST_RUN_ALLOWED_METHODS
+                or method_name in _POST_RUN_DISALLOWED_METHODS
+            ):
+                raise JobsImplementationError(
+                    f"Post-run method '{method_name}' is not an allowed operation."
+                )
+
             # Convert built-in function names to their dunder method equivalents
             if method_name in builtin_to_dunder:
                 method_name = builtin_to_dunder[method_name]
@@ -1920,24 +2158,6 @@ class Jobs(Base):
 
         return converted_object
 
-    def pseudo_run(self) -> Optional["Results"]:
-        """Used to create a results object with the survey, agents and scenarios but with no answers.
-
-        This is a method used by Macros.
-        """
-        from ..results import Result, Results
-
-        results = []
-        for agent in self.agents or []:
-            for scenario in self.scenarios or [None]:
-                for model in self.models or [None]:
-                    r = Result.example()
-                    r.agent = agent
-                    r.scenario = scenario
-                    r.model = model
-                    results.append(r)
-        return Results(survey=self.survey, data=results)
-
     @staticmethod
     def _cleanup_async_clients() -> None:
         """Close cached async HTTP clients to prevent 'Unclosed client session' warnings."""
@@ -1953,7 +2173,9 @@ class Jobs(Base):
                     found.extend(descendants(child))
                 return found
 
-            service_classes = list(dict.fromkeys(descendants(OpenAIService) + descendants(OpenAIServiceV2)))
+            service_classes = list(
+                dict.fromkeys(descendants(OpenAIService) + descendants(OpenAIServiceV2))
+            )
             for svc_cls in service_classes:
                 for client in list(svc_cls._async_client_instances.values()):
                     try:
@@ -1974,15 +2196,23 @@ class Jobs(Base):
         """Execute job locally using the Runner engine."""
         from ..runner.runner import Runner
 
+        schedule = self.run_config.parameters.interview_schedule
+        from .interview_schedule import validate_interview_schedule
+
+        validate_interview_schedule(self, schedule, self.run_config.parameters.n)
         runner = Runner(
-            max_workers=self.run_config.parameters.max_concurrency or 400
+            max_workers=self.run_config.parameters.max_concurrency or 400,
+            interview_schedule=schedule,
         )
         handle = runner.submit(
             self,
-            n=self.run_config.parameters.n,
+            n=(
+                schedule.count
+                if getattr(schedule, "kind", None) == "rounds"
+                else self.run_config.parameters.n
+            ),
             cache=self.run_config.environment.cache,
             stop_on_exception=self.run_config.parameters.stop_on_exception,
-            stream_to_cas=True,
         )
         return handle.results(
             show_progress=self.run_config.parameters.progress_bar,
@@ -2204,6 +2434,8 @@ class Jobs(Base):
             - Interviews are shuffled before splitting to ensure even distribution across batches
             - The final results maintain the original interview ordering regardless of batch execution order
             - Each batch runs as a completely separate job, allowing for different execution environments
+            - Shared-state or ordered jobs must use run(), or num_batches=1,
+              because splitting them would change state scope and execution order
 
         Example:
             >>> from edsl.jobs import Jobs
@@ -2221,6 +2453,25 @@ class Jobs(Base):
 
         if num_batches <= 0:
             raise ValueError("num_batches must be greater than 0")
+
+        schedule = kwargs.get(
+            "interview_schedule", self.run_config.parameters.interview_schedule
+        )
+        has_state = bool(
+            self.survey._state_reads
+            or self.survey._state_writes
+            or self.survey._state_before_writes
+        )
+        if has_state or schedule != "concurrent":
+            if num_batches == 1:
+                return self.run(**kwargs)
+            from .exceptions import JobsValueError
+
+            raise JobsValueError(
+                "run_batch() cannot split shared-state or ordered jobs into "
+                "independent batches. Use run() or num_batches=1 to preserve "
+                "shared state and the interview schedule."
+            )
 
         # Manually create config from kwargs like @with_config would do
         parameter_fields = {
@@ -2296,7 +2547,7 @@ class Jobs(Base):
                 continue
 
             self._logger.info(
-                f"Running batch {i+1}/{num_batches} with {len(batch)} interviews"
+                f"Running batch {i + 1}/{num_batches} with {len(batch)} interviews"
             )
 
             # Extract just the interviews (without original indices) for this batch
@@ -2316,15 +2567,15 @@ class Jobs(Base):
                         result.order = original_index
                     else:
                         self._logger.warning(
-                            f"Batch {i+1}: more results ({len(batch_result.data)}) than expected ({len(batch)})"
+                            f"Batch {i + 1}: more results ({len(batch_result.data)}) than expected ({len(batch)})"
                         )
 
                 batch_results.append(batch_result)
                 self._logger.info(
-                    f"Batch {i+1} completed with {len(batch_result)} results"
+                    f"Batch {i + 1} completed with {len(batch_result)} results"
                 )
             else:
-                self._logger.warning(f"Batch {i+1} returned None results")
+                self._logger.warning(f"Batch {i + 1} returned None results")
 
         if not batch_results:
             self._logger.warning("No batch results to merge")
@@ -2783,6 +3034,16 @@ class Jobs(Base):
             ],
         }
 
+        schedule = self.run_config.parameters.interview_schedule
+        if schedule != "concurrent":
+            from .interview_schedule import InterviewSchedule
+
+            d["interview_schedule"] = (
+                schedule.to_dict()
+                if isinstance(schedule, InterviewSchedule)
+                else schedule
+            )
+
         # Add _post_run_methods if not empty
         if self._post_run_methods:
             d["_post_run_methods"] = self._post_run_methods
@@ -2794,6 +3055,9 @@ class Jobs(Base):
             )
 
         d.update(assignment_metadata)
+
+        if self._treatment_assignment is not None:
+            d["treatment_assignment"] = self._treatment_assignment.to_dict()
 
         if add_edsl_version:
             from .. import __version__
@@ -2830,6 +3094,14 @@ class Jobs(Base):
             scenarios=[Scenario.from_dict(scenario) for scenario in data["scenarios"]],
         )
 
+        if "interview_schedule" in data:
+            from .interview_schedule import InterviewSchedule
+
+            schedule = data["interview_schedule"]
+            if isinstance(schedule, dict):
+                schedule = InterviewSchedule.from_dict(schedule)
+            job.run_config.parameters.interview_schedule = schedule
+
         # Restore _post_run_methods if present
         if "_post_run_methods" in data:
             job._post_run_methods = data["_post_run_methods"]
@@ -2839,6 +3111,9 @@ class Jobs(Base):
             job._depends_on = cls.from_dict(data["_depends_on"])
 
         job._restore_assignment_metadata(data)
+
+        if "treatment_assignment" in data:
+            job.set_treatment_assignment(data["treatment_assignment"])
 
         return job
 
@@ -2969,6 +3244,12 @@ class Jobs(Base):
         from edsl.coop.exceptions import CoopValueError
         from ..scenarios import Scenario
         from ..surveys import Survey
+
+        if self._treatment_assignment is not None:
+            raise CoopValueError(
+                "Humanize does not support treatment assignment schedules. "
+                "Clear the schedule before publishing this job."
+            )
 
         if len(self.models) > 0:
             raise CoopValueError("We don't support humanize with models yet.")

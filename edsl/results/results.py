@@ -40,8 +40,9 @@ import json
 import warnings
 from functools import wraps
 from typing import Optional, Any, Union, List, TYPE_CHECKING
-from collections.abc import MutableSequence
+from collections.abc import Iterable, Mapping, MutableSequence
 
+from edsl.utilities.object_markdown import MarkdownPreviewMixin
 from ..base import Base
 
 if TYPE_CHECKING:
@@ -64,6 +65,7 @@ from .result import Result
 from .results_filter import ResultsFilter
 from .results_git import ResultsGitDescriptor
 from .results_serializer import ResultsSerializer
+from .human_responses import HumanResponseRow, HumanResponsesBuilder
 from .utilities import ensure_ready
 from .job_cost_calculator import JobCostCalculator
 from .results_sampler import ResultsSampler
@@ -82,7 +84,7 @@ from .exceptions import (
 )
 
 
-class Results(MutableSequence, ResultsOperationsMixin, Base):
+class Results(MarkdownPreviewMixin, MutableSequence, ResultsOperationsMixin, Base):
     """A collection of Result objects with powerful data analysis capabilities.
 
     The Results class is the primary container for working with data from EDSL surveys.
@@ -159,6 +161,8 @@ class Results(MutableSequence, ResultsOperationsMixin, Base):
         "resolution_draw",
         "resolution_seed",
         "resolution_method",
+        "metadata",
+        "randomization",
     ]
 
     def __init__(
@@ -171,6 +175,7 @@ class Results(MutableSequence, ResultsOperationsMixin, Base):
         job_uuid: Optional[str] = None,
         total_results: Optional[int] = None,
         task_history: Optional["TaskHistory"] = None,
+        shared_state: Optional[dict[str, Any]] = None,
         sort_by_iteration: bool = False,
     ):
         """Instantiate a Results object with a survey and a list of Result objects.
@@ -223,6 +228,7 @@ class Results(MutableSequence, ResultsOperationsMixin, Base):
         self.cache = cache or Cache()
 
         self.task_history = task_history or TaskHistory(interviews=[])
+        self.shared_state = shared_state
 
         # Initialize cache manager for expensive operations
         self._cache_manager = DataTypeCacheManager(self)
@@ -259,6 +265,24 @@ class Results(MutableSequence, ResultsOperationsMixin, Base):
     @wraps(TranscriptsGenerator.transcripts)
     def transcripts(self, show_comments: bool = True) -> "Transcripts":
         return self._transcripts_generator.transcripts(show_comments=show_comments)
+
+    def completion_summary(self) -> dict:
+        """Count answered, validated, truncated, failed, and empty rows separately."""
+        from .completion_summary import completion_summary
+
+        return completion_summary(self)
+
+    def answer_health(self) -> "ScenarioList":
+        """Report presence, failures, and provider termination for each question.
+
+        Returns one Scenario per result/question, identified by ``result_index``
+        and ``question_name``. ``answered`` means a nonempty answer was recorded;
+        it does not establish semantic correctness. Missing provider evidence is
+        reported as unknown/None, including for older saved Results.
+        """
+        from .answer_health import answer_health
+
+        return answer_health(self)
 
     @classmethod
     def from_job_info(cls, job_info: dict) -> "Results":
@@ -347,6 +371,16 @@ class Results(MutableSequence, ResultsOperationsMixin, Base):
         otherwise falls back to 'iteration' attribute.
         """
         return self._container.extend_sorted(other)
+
+    def reconcile_job_cost(self, remote_status: dict, *, notify: bool = True) -> dict:
+        """Compare these Results with supplied finalized remote job accounting.
+
+        Returns matched, mismatch, or not_comparable without fetching data or
+        retrying inference. Partial/filtered Results require matching scope.
+        """
+        from .cost_reconciliation import reconcile_cost
+
+        return reconcile_cost(self, remote_status, notify=notify)
 
     def compute_job_cost(self, include_cached_responses_in_cost: bool = False) -> float:
         """Compute the cost of a completed job in USD.
@@ -624,12 +658,16 @@ class Results(MutableSequence, ResultsOperationsMixin, Base):
         return self._properties.has_unfixed_exceptions
 
     def __hash__(self) -> int:
+        from .hash_normalizer import normalize_for_hash
+
         return dict_hash(
-            self.to_dict(
-                sort=True,
-                add_edsl_version=False,
-                include_cache=False,
-                include_cache_info=False,
+            normalize_for_hash(
+                self.to_dict(
+                    sort=True,
+                    add_edsl_version=False,
+                    include_cache=False,
+                    include_cache_info=False,
+                )
             )
         )
 
@@ -664,10 +702,26 @@ class Results(MutableSequence, ResultsOperationsMixin, Base):
     def from_dict(cls, data: dict[str, Any]) -> Results:
         return ResultsSerializer.from_dict(data)
 
+    @classmethod
+    @wraps(HumanResponsesBuilder.build)
+    def from_human_responses(
+        cls,
+        survey: "Survey",
+        responses: Iterable[Union["HumanResponseRow", Mapping[str, object]]],
+        decode_files: bool = True,
+    ) -> Results:
+        return HumanResponsesBuilder.build(survey, responses, decode_files)
+
     @property
     @wraps(ResultsProperties.columns.fget)
     def columns(self) -> list[str]:
         return self._properties.columns
+
+    def explore(self, **kwargs):
+        """Launch a local shared-state explorer. Return a server with .url and .close()."""
+        from edsl.sharedstate.explorer_server import explore
+
+        return explore(self, **kwargs)
 
     def show_columns(self):
         """Display columns in a tree format using a mermaid diagram.
@@ -1010,6 +1064,7 @@ class Results(MutableSequence, ResultsOperationsMixin, Base):
             - Column names are automatically disambiguated if needed
             - When column names are ambiguous, specify the full path with data type
             - You can use wildcard patterns with "*" to select multiple related fields
+            - "persona.age" and "persona.*" select stored agent fields using persona-prefixed Dataset labels
             - Selecting with no arguments returns all data
             - Results are restructured in a columnar format in the Dataset
 

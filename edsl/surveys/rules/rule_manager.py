@@ -92,6 +92,8 @@ class RuleManager:
         expression: str,
         next_question: Union["QuestionBase", str, int],
         before_rule: bool = False,
+        *,
+        block_exit: bool = False,
     ) -> "Survey":
         """
         Add a rule to a Question of the Survey with the appropriate priority.
@@ -115,7 +117,8 @@ class RuleManager:
 
         new_priority = self._get_new_rule_priority(question_index, before_rule)  # fix
 
-        self.survey.rule_collection.add_rule(
+        rules = self.survey.rule_collection
+        rules.add_rule(
             Rule(
                 current_q=question_index,
                 expression=expression,
@@ -123,8 +126,20 @@ class RuleManager:
                 question_name_to_index=self.survey.question_name_to_index,
                 priority=new_priority,
                 before_rule=before_rule,
+                block_exit=block_exit,
             )
         )
+
+        # A randomized survey accepts only rules that mean the same in every order.
+        plan = getattr(self.survey, "_question_order", None)
+        if plan and plan["blocks"]:
+            try:
+                self.survey._validate_question_order(plan)
+            except Exception:
+                del rules[-1]
+                if hasattr(rules, "_rules_cache"):
+                    rules._rules_cache.clear()
+                raise
 
         return self.survey
 

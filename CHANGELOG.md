@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.0.10] - 2026-12-17
+### Added
+- **New question types**: `QuestionEmail` (#2704), `QuestionEdit` (#2706), `QuestionCheckboxMatrix` (#2759), date, datetime and numerical-range questions (#2760), `QuestionSideBySide` (#3119), and `QuestionDrawing` for sketches (#3121).
+- **AI-content and deliberation questions**: Pangram `QuestionDetectAI` with piping (#2712) and `QuestionGroupDiscussion` for staged multi-agent deliberation with decision rules (#2685).
+- **OpenAI-compatible endpoints**: `HostedModel` for any OpenAI-compatible gateway, such as MIT Parley, locally and in remote jobs with a key saved on Coop. (#2630, #2762)
+- **Model providers**: Google Vertex AI (#2679), Persimmon models (#2746), provider-hosted tools on `Model` (#2750), reasoning defaults by provider (#2700), and GPT-Live voice options (#2722).
+- **Humanize surveys**: account-required surveys (#2699), pause and resume (#2743), partial-response retrieval (#2707), back navigation (#2577), voice selection and recordings (#2703, #2688), and a respondent AI assistant (#2692).
+- **Humanize schemas and randomization**: schemas for Dropdown, Demand, Dict, URL, Email, Edit, Date, DateTime, NumericalRange and checkbox matrix questions (#2699, #2708, #2764, #2768), plus randomization with replayable question plans (#2853, #2848).
+- **Humanize fieldwork**: callbacks for matching answers (#2917), event counts and joins (#2889), roster and invitation checks (#2820, #2892), and an email access check (#3118).
+- **Survey import and export**: Qualtrics import (#2846), DOCX round-trips (#2714), offline interview export (#2847), translator exports (#2817), and Excel and JSON Lines exports of Results (#2778).
+- **Survey design**: randomize whole question blocks (#2852), record randomization in Results (#2738), checked question-stem interpolation (#2754), and questionnaire review with bulk edits (#2924).
+- **Results analysis with SQL**: analyze saved Results, agent lists and scenario lists with SQL and SQLite exports (#2787, #2871, #2877, #2890).
+- **Results reporting**: grouped percentages and choice rates (#2780, #2863), explanations for blank answers (#2793), per-question answer health (#2859), and cost attribution by question (#2872).
+- **Qualitative exports**: one row per written response and verbatim interview turns (#2880, #2894), and reproducible per-group interview samples (#2882).
+- **Study and panel tooling**: quota audits and pilot panels (#2782), ScenarioList joins and reshaping (#2779, #2874), full-factorial designs with `ep scenarios cross` (#2884), and matched agent variants (#2899).
+- **`ep` CLI**: Research Agent session commands and session objects (#2689, #2903), `ep edit` (#2766, #2769), survey diffs (#2795, #2876), Markdown previews (#2767), `ep run --models` (#2879), and `ep ask` (#2908).
+- **Packages and git**: git-backed Collections (#2696), FileTree snapshots (#2854), raw files with `ep push` (#2732), remote git through Cloudflare (#2719), and historical `.ep` revisions (#2840).
+- **Research workflows**: serializable shared state and durable workflows (#2656), batched judgment evaluations (#2653), and a visual survey review generator (#2694).
+- **Hugging Face interchange** for AgentList and ScenarioList. (#2676)
+- **Bundled EDSL skills**: Prolific lifecycle, comparing simulated with human results, and Collections (#2717, #2755, #2751), plus harness setup guidance (#2765).
+- **Prolific and Coop**: Prolific demographics endpoint (#2753), Prolific study updates (#2678), low-balance alerts (#2697), and humanize background question runs (#2711).
+
+### Improved
+- **Security**: side-effect-free FileStore deserialization (#3006) and hardened replay of object specs and post-run methods (#3019).
+- **Answer reliability**: validate raw replies against the displayed choices (#2870), recover email addresses from replies (#2715), and preserve diagnostics for failed responses (#2648).
+- **Results fidelity**: preserved respondent alignment and IDs (#2800, #2803, #2804), cache flags and fresh-cost accounting (#2821), and source scenarios and row indices (#2897).
+- **Simulated surveys**: rolling memory window (#2898) and verbatim quoting of earlier answers in prompts (#2832).
+- **Anthropic**: streamed complete responses and per-model timeouts. (#2857)
+- **CLI usability**: clearer missing-input errors (#2834), optional question settings shown (#2878), and the EDSL installation handling each command (#2905).
+- **Performance**: faster loading of saved ScenarioLists (#2875) and keyed answer reads in the runner (#2721).
+- **Optional dependencies**: provider SDKs are no longer needed for model preparation and remote submission. (#2914)
+
+### Changed
+- **Macros removed**: the `edsl.macros` package (`Macro`, `CompositeMacro`) has been removed. Collections that reference macros still load. (#3124)
+- **Scenario PDF extraction removed**: `Scenario.from_pdf()`, `Scenario.from_pdf_to_image()` and the `pdf`/`pdf_to_image` ScenarioList sources have been removed; attach PDFs as `FileStore` objects instead. (#2858)
+
 ## [1.0.9] - 2026-10-06
 ### Added
 - **Humanize custom JavaScript (v1)**: Attach author-written scripts to human-survey questions via the humanize schema, run them in the respondent's browser on the `question.ready` hook, and retrieve logged behavioral events. Includes new Coop endpoints, CLI (`ep humanize events`, `custom-js-access`, `--javascript`), and docs. Gated per approved account. (#2673)
@@ -24,7 +60,7 @@
 - **Reliability (fail-closed)**: Fail closed on unsuccessful remote inference runs (#2606) and when completed runner tasks have no answer (#2605); preserve validation failures across execution and persistence (#2599); integrate local adaptive-survey reliability fixes (#2568). (#2614)
 - **Piping & dynamic options**: render templates in individual question options (#2559), allow WithOther answers in mixed piped option lists (#2616), and pipe file-upload answers (#2501).
 - **Survey flexibility**: relax the minimum to allow a single question option (#2590), allow same-group questions to use skip rules based on earlier pages (#2638), omit skipped questions from memory context (#2608), and honor/preserve pinned option orders through Runner execution and JSONL round-trips (#2634, #2635).
-- **Security & performance**: bound and secure scenario network requests (#2609), content-stable FileStore cache key (#2543), and media input-token estimation for rate limiting (#2548).
+- **Security & performance**: add URL validation and finite timeouts to selected scenario fetch paths (#2609); CSV and HTML URL imports remain unbounded. Also add a content-stable FileStore cache key (#2543) and media input-token estimation for rate limiting (#2548).
 - **CLI/output**: keep `ep run` output as a JSON envelope (#2527); `Model.available()` improvements (#2486).
 - **Docs**: clean up old Sphinx docs / Mintlify migration (#2530), EP model-pricing clarification (#2591), align study-start guidance with pre-plan scaffolding (#2650).
 

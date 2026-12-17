@@ -74,7 +74,7 @@ class ResultsSerializationCases(SerializationBase):
             Agent(traits={"persona": p, "age": a}) for p, a in zip(personas, ages)
         ]
         # Use multiple models
-        models = [Model("gpt-3.5-turbo"), Model("gpt-4o")]
+        models = [Model("gpt-4o-mini"), Model("gpt-4o")]
 
         s = s.by(agents).by(models)
         return s
