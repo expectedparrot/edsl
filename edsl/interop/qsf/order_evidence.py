@@ -29,7 +29,7 @@ def _position(row, indexes):
 
 
 def review_choice_orders(data, layouts, path):
-    """Review observed orders. Only confirmed choice_layouts change the survey.
+    """Summarize observed orders and return eligible proposals without modifying the survey.
 
     Two items have exactly two permutations. Require both as well as all four
     combinations with an independently varying, known full shuffle on the same
@@ -73,17 +73,19 @@ def review_choice_orders(data, layouts, path):
                 or question.get("DynamicChoicesData")
             ):
                 continue
-            missing = qid in layouts and layouts[qid]["randomization"] is None
-            if not missing and policy.get("Type") != "All":
+            # A previously confirmed target must never become its own
+            # comparison or corroborate a different missing question.
+            target = qid in layouts
+            if not target and policy.get("Type") != "All":
                 continue
             try:
                 columns = _columns(headers, tag, ids)
             except ValueError:
-                if missing:
+                if target:
                     raise
                 continue  # An incomplete comparison cannot corroborate a shuffle.
             if columns:
-                (targets if missing else controls)[qid] = columns
+                (targets if target else controls)[qid] = columns
         if not targets:
             sequences = csv_sequences(questions, layouts, tags, qids, headers, reader)
             if sequences is not None:
@@ -118,6 +120,9 @@ def review_choice_orders(data, layouts, path):
 
     evidence, proposals = {}, {}
     for qid, count in counts.items():
+        supplied = layouts[qid]["randomization"] or {}
+        if supplied.get("Type") == "None" and count[True]:
+            raise ValueError(f"{qid} recorded ranks contradict the supplied fixed layout")
         evidence[qid] = dict(
             declared=count[False],
             reversed=count[True],
@@ -132,7 +137,7 @@ def review_choice_orders(data, layouts, path):
         if comparisons:
             size, key = max(comparisons)
             evidence[qid]["comparison"] = dict(question_id=key, joint_observations=size)
-            if size >= 30:
+            if size >= 30 and not supplied:
                 proposals[qid] = dict(
                     choice_ids=list(layouts[qid]["choice_ids"]),
                     randomization={"Type": "All"},

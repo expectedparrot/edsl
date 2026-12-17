@@ -153,7 +153,7 @@ exactly once or both blank, and no balancing or reversal settings. It proposes
 a full shuffle in `data.proposed_choice_layouts` only when at least 30 paired
 observations show all four combinations with a known shuffle. That threshold
 is a review heuristic. Observations alone cannot prove the original sampling
-probabilities. The draft keeps the unresolved layout. Confirm the design,
+probabilities. By default the draft keeps the unresolved layout. Confirm the design,
 save only confirmed entries to `orders.json` and reimport with
 `--choice-layouts orders.json`. In Python use `import_qsf(data,
 order_evidence="ranks.csv")` to get the same two report fields. Individual
@@ -262,6 +262,32 @@ pass `--choice-layouts` a JSON object keyed by question ID. Copy only
 `{"Type":"None"}` for a verified fixed order. Recorded group and rank cells
 describe the response and cannot establish initial positions.
 
+**Draft from recorded orders in one import.** Use a local export from
+the same survey version. `--order-evidence` alone reviews it. To build
+a draft directly from recorded orders, add `--apply-order-evidence`.
+
+```sh
+ep surveys import-qsf study.qsf -o draft.ep --order-evidence orders.csv --apply-order-evidence
+```
+
+In Python use `import_qsf(data, order_evidence="orders.csv", apply_order_evidence=True)`
+or the same arguments on `Survey.from_qsf`. The report records aggregate
+counts under `order_evidence` and the decisions under `applied_order_evidence`.
+Each original missing layout remains null in `choice_layouts`. No individual
+response or order history is added to the package.
+
+Every missing layout must qualify in that file. The importer stops if any
+lack support. Two-item ranks can support a shuffle. Complete CSV sequences
+or SPSS parts can support a fixed order. Counts of answered matrix rows
+alone cannot establish order. This option never applies QSF-only suggestions.
+
+`QSF_APPLIED_ORDER_EVIDENCE` flags a draft. Observed sequences cannot
+prove the intended settings or probabilities. Strict mode requires review.
+After author confirmation, save the approved entries from
+`data.applied_order_evidence` and replace `--apply-order-evidence` with
+`--choice-layouts orders.json`. Keep `--order-evidence` to check fixed
+decisions against the records. Do not combine both application options.
+
 **Review recorded choice or matrix row orders.** When the QSF omits an
 advanced layout, use the original export from the same version. Keep one
 order format per file and include a question with a known full shuffle.
@@ -280,7 +306,7 @@ as in `9|3|5`. For a legacy SPSS export install `pyreadstat` and pass
 Inspect `data.order_evidence[QID].parts`. A fixed order proposal requires
 at least 30 observations, all in the declared order, and variation in a
 known shuffle. CSV comparisons require 30 shared records. SPSS comparisons
-require at least two consecutive parts starting at one, each with 30 or
+require matching consecutive parts starting at one, at least two, with 30 or
 more observations for both questions. Check `comparison.joint_observations`.
 Zero means the comparison checks the export across separate groups.
 The report retains aggregate counts and question IDs.

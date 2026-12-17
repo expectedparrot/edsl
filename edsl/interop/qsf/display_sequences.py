@@ -155,9 +155,14 @@ def _summarize(records, fields, expected, layouts, source):
             observations=size, declared=declared, distinct_orders=len(counts),
             blank=blank, comparison=comparison,
         )
+    # A later wave on a comparison or a second target can expose a missing
+    # last wave even when a particular target's part numbers are contiguous.
+    waves = {part for _, part in fields}
     for key, item in evidence.items():
         parts = item["parts"]
-        if source == "spss_parts" and (len(parts) < 2 or set(parts) != {str(i + 1) for i in range(len(parts))}):
+        if source == "spss_parts" and (
+            len(parts) < 2 or set(parts) != waves or waves != {str(i + 1) for i in range(len(parts))}
+        ):
             continue
         if layouts[key]["randomization"] is None and all(
             p["observations"] == p["declared"] >= 30 and p["comparison"]

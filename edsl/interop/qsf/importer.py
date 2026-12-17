@@ -822,6 +822,7 @@ class QSFImportResult(_GraphicCaptions):
     choice_layouts: dict[str, dict] = field(default_factory=dict)
     order_evidence: dict[str, dict] = field(default_factory=dict)
     proposed_choice_layouts: dict[str, dict] = field(default_factory=dict)
+    applied_order_evidence: dict[str, dict] = field(default_factory=dict)
     choice_scoring: dict[str, dict] = field(default_factory=dict)
     inferred_option_orders: dict[str, dict] = field(default_factory=dict)
     inferred_scale_shuffles: dict[str, dict] = field(default_factory=dict)
@@ -1147,6 +1148,7 @@ def import_qsf(
     library_blocks=None,
     choice_layouts=None,
     order_evidence=None,
+    apply_order_evidence=False,
     scale_totals=None,
     scale_total_evidence=None,
     slider_sources=None,
@@ -1198,7 +1200,10 @@ def import_qsf(
     Check inferred_matrix_orders for fixed or shuffled rows in repeated blocks.
     Inspect inferred_option_orders for draft order in graded quizzes and
     numbered scales. Use encode_scored_choices to map saved answers locally.
-    Order evidence never applies proposals. Check inferred_card_shuffles
+    To draft every missing layout supported by a local export, set
+    apply_order_evidence=True. This requires evidence for every missing
+    order. Inspect applied_order_evidence before confirming the layout.
+    Check inferred_card_shuffles
     and inferred_slider_shuffles for draft shuffles in balanced arms. Supply
     choice_layouts to confirm or override it before fielding.
     Review conflicting bar or slider totals with scale_total_evidence, a local
@@ -1292,7 +1297,12 @@ def import_qsf(
             or len(set(quota_exit_priority)) != len(quota_exit_priority)
         ):
             raise ValueError("quota_exit_priority needs distinct EndCurrentSurvey quota IDs")
+    if not isinstance(apply_order_evidence, bool):
+        raise ValueError("apply_order_evidence must be a boolean")
+    if apply_order_evidence and (order_evidence is None or choice_layouts is not None):
+        raise ValueError("apply_order_evidence requires order_evidence without choice_layouts")
     data, layouts = restore_choice_layouts(data, choice_layouts)
+    recorded_layouts = {}
     evidence, proposed, inferred_layouts = {}, {}, {}
     scale_shuffles = {}
     card_shuffles, slider_shuffles, matrix_orders, option_orders = {}, {}, {}, {}
@@ -1300,6 +1310,11 @@ def import_qsf(
         from .order_evidence import review_choice_orders
 
         evidence, proposed = review_choice_orders(data, layouts, order_evidence)
+        if apply_order_evidence:
+            if not proposed or proposed.keys() != layouts.keys():
+                raise ValueError("Recorded orders must support every missing layout. Review order_evidence alone first.")
+            recorded_layouts, proposed = proposed, {}
+            inferred_layouts = recorded_layouts
     elif layouts and not choice_layouts:
         from .matrix_orders import infer_matrix_orders
         from .option_orders import infer_option_orders
@@ -1325,11 +1340,11 @@ def import_qsf(
             card_shuffles = infer_card_shuffles(reachable, data, placements, layouts)
             slider_shuffles = infer_slider_shuffles(reachable, data, placements, layouts)
         inferred_layouts = {**card_shuffles, **slider_shuffles, **matrix_orders, **option_orders, **scale_shuffles}
-        if inferred_layouts:
-            data, _ = restore_choice_layouts(data, {
-                key: dict(choice_ids=row["choice_ids"], randomization=row["randomization"])
-                for key, row in inferred_layouts.items()
-            })
+    if inferred_layouts:
+        data, _ = restore_choice_layouts(data, {
+            key: dict(choice_ids=row["choice_ids"], randomization=row["randomization"])
+            for key, row in inferred_layouts.items()
+        })
     data, repeats = collapse_adjacent_choice_ids(data)
     revised = (
         choice_layouts or inferred_layouts or repeats or slider_sources or scale_totals or inferred or inferred_membership
@@ -1524,6 +1539,14 @@ def import_qsf(
             key, "InferredSliderShuffle",
             f"Missing slider layout in {info['flow_id']}. The draft shuffles both rows "
             "like the other arms. Confirm the order and independence of the follow-up before launch.",
+        ))
+    result.applied_order_evidence = recorded_layouts
+    for key, layout in recorded_layouts.items():
+        order = "fixed order" if layout["randomization"]["Type"] == "None" else "a two-item shuffle"
+        result.diagnostics.append(QSFDiagnostic(
+            key, "AppliedOrderEvidence",
+            f"The draft uses {order} based on recorded display orders. "
+            "Confirm the fielded version and layout before launch.",
         ))
     result.order_evidence = evidence
     result.proposed_choice_layouts = proposed

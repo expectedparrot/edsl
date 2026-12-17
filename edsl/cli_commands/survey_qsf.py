@@ -156,7 +156,12 @@ def _scenario_attachment(package):
 @click.option(
     "--order-evidence", type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="Review CSV display sequences, two-item ranks or matrix coverage, or SPSS DO_Q_<tag>Pt<number> orders. "
-         "Inspect data.order_evidence and data.proposed_choice_layouts. Does not apply proposals.",
+         "Inspect data.order_evidence and data.proposed_choice_layouts. Review only by default.",
+)
+@click.option(
+    "--apply-order-evidence", is_flag=True,
+    help="Draft all missing orders from --order-evidence. Requires support for every missing layout. "
+         "Inspect data.applied_order_evidence and confirm with --choice-layouts before launch.",
 )
 @click.option(
     "--choice-layouts", type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -194,6 +199,7 @@ def import_qsf_command(
     completion_messages,
     choice_layouts,
     order_evidence,
+    apply_order_evidence,
     scale_totals,
     scale_total_evidence,
     slider_sources,
@@ -214,7 +220,8 @@ def import_qsf_command(
     fixed_controls in graded quizzes or shuffled_controls in parallel grids.
     Check data.inferred_option_orders for graded text answers and numbered
     scales. The local report can contain answer keys in choice_scoring.
-    The import never applies a proposal. For parallel blocks in one draw,
+    Use --apply-order-evidence with a local export to draft all missing
+    layouts when every one has support. For parallel blocks in one draw,
     check data.inferred_matrix_orders for fixed or independently shuffled
     rows in the draft. See data.inferred_scale_shuffles for missing row
     order among shuffled scales. Check data.inferred_card_shuffles
@@ -684,6 +691,7 @@ def import_qsf_command(
             graphics=graphics,
             media_urls=_read_mapping(media_urls, "media URLs to playback URLs") if media_urls else None,
             order_evidence=order_evidence,
+            apply_order_evidence=apply_order_evidence,
             choice_layouts=_read_mapping(choice_layouts, "QIDs to choice layouts") if choice_layouts else None,
             scale_total_evidence=scale_total_evidence,
             scale_totals=_read_mapping(scale_totals, "question IDs to total decisions") if scale_totals else None,
@@ -849,6 +857,7 @@ def import_qsf_command(
         "library_blocks": report.library_blocks,
         "choice_layouts": report.choice_layouts,
         "order_evidence": report.order_evidence,
+        "applied_order_evidence": report.applied_order_evidence,
         "proposed_choice_layouts": report.proposed_choice_layouts,
         "inferred_card_shuffles": report.inferred_card_shuffles,
         "inferred_option_orders": report.inferred_option_orders,
@@ -1912,6 +1921,7 @@ def import_qsf_command(
         "library_blocks": report.library_blocks,
         "choice_layouts": report.choice_layouts,
         "order_evidence": report.order_evidence,
+        "applied_order_evidence": report.applied_order_evidence,
         "proposed_choice_layouts": report.proposed_choice_layouts,
         "inferred_card_shuffles": report.inferred_card_shuffles,
         "inferred_option_orders": report.inferred_option_orders,
@@ -2182,6 +2192,12 @@ def import_qsf_command(
             "code": "QSF_INFERRED_OPTION_ORDER",
             "message": "The draft follows comparable choices in a shuffled block. "
                        "Review inferred_option_orders and confirm the option order before launch.",
+        })
+    if summary["applied_order_evidence"]:
+        warnings.append({
+            "code": "QSF_APPLIED_ORDER_EVIDENCE",
+            "message": "The draft uses recorded display orders. Review applied_order_evidence "
+                       "and confirm the study version and layout before launch.",
         })
     if summary["inferred_scale_shuffles"]:
         warnings.append({
