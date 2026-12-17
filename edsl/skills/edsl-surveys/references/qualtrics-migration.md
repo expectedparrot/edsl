@@ -159,6 +159,21 @@ save only confirmed entries to `orders.json` and reimport with
 order_evidence="ranks.csv")` to get the same two report fields. Individual
 responses are never included in the report.
 
+For a single-answer Likert or bipolar matrix missing its advanced row
+layout, run `ep surveys import-qsf study.qsf -o review.ep --order-evidence responses.csv`.
+Use the same survey version. Keep the three original Qualtrics header rows
+and the matrix columns with numeric answer IDs. Omit rank columns and
+unrelated data. EDSL checks export tags, question and row text, and
+`ImportId` values. Custom recodes and dynamic rows are unsupported.
+
+Inspect `data.order_evidence[QID]` for complete, partial and blank counts.
+If `max_answered_together` equals 16, a design showing only 15 rows could
+not have collected those answers. Smaller counts can reflect skipped rows.
+With `--choice-layouts`, the check rejects a hidden row that was answered
+or a subset too small for the observed answers. The report keeps aggregate
+counts only. `order_observed` stays false. Verify the shuffle, pins and
+reversal in the editor before applying any policy.
+
 Before using a screening rule, inspect `data.inactive_branch_sources`
 for `deleted_radio`, `missing_entry` and `missing_numeric_entry`. For a
 numeric attention check, verify the required value and any conditional

@@ -155,7 +155,7 @@ def _scenario_attachment(package):
 )
 @click.option(
     "--order-evidence", type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    help="Review missing two-item orders against a local CSV with <tag>_DO_<id> ranks. "
+    help="Review two-item <tag>_DO_<id> ranks or check matrix coverage in a three-header Qualtrics CSV. "
          "Inspect data.order_evidence and data.proposed_choice_layouts. Does not apply proposals.",
 )
 @click.option(

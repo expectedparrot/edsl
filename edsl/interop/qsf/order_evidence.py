@@ -81,9 +81,11 @@ def review_choice_orders(data, layouts, path):
             if columns:
                 (targets if missing else controls)[qid] = columns
         if not targets:
-            raise ValueError(
-                "No unique missing two-item layout matched the order evidence"
-            )
+            from .matrix_coverage import review_matrix_coverage
+
+            return review_matrix_coverage(
+                questions, layouts, tags, qids, headers, reader
+            ), {}
         counts = {qid: Counter() for qid in targets}
         joint = {qid: {key: Counter() for key in controls} for qid in targets}
         invalid = set()
