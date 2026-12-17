@@ -50,6 +50,13 @@ preview, use the saved survey with its JSON schema and test each scenario.
 Only the long version should open a timed page. Check the minimum wait and
 the recorded Page Submit metric. Do not infer a former page from a timer ID.
 
+For an unused notice that repeats submitted choices, open the archived
+timed block. Its `prior_answers` record identifies the earlier source
+block and question IDs. Submit different labels for each input and
+compare the rendered recap with the submitted values. When the block
+has `country_name_checks`, test true, false and unknown in the named
+scenario field. Only a visible notice page records its clock.
+
 For a live retry page, open the timer whenever at least one retry
 appears. EDSL can check that the timer condition is the union of the
 item conditions. If one item needs two consecutive misses, keep that

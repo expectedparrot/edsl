@@ -120,3 +120,93 @@ def test_unresolved_country_alias_does_not_enable_provider(case):
     assert report.country_code_field is None
     assert report.country_branch_fields == {}
     assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("operator,positive", [("Contains", True), ("DoesNotContain", False)])
+@pytest.mark.parametrize("display", [True, False])
+def test_country_name_check_uses_only_a_pinned_bool(operator, positive, display):
+    data = country_survey("United States", operator, "loc://CountryName")
+    if display:
+        elements = data["SurveyElements"]
+        flow = elements[-1]["Payload"]["Flow"]
+        elements[1]["Payload"]["DisplayLogic"] = flow[0]["BranchLogic"]
+        flow[0] = flow[0]["Flow"][0]
+    report = import_qsf(data)
+    check, = report.humanize_schema["survey"]["country_name_checks"]
+    assert report.country_code_field is None
+    saved = Survey.from_dict(report.survey.to_dict())
+    validate_humanize_schema(saved, report.humanize_schema)
+    rule, = saved.rule_collection.non_default_rules
+    key = "scenario." + check["field"]
+    for value in (True, False, "", 1, None, "False", "United States"):
+        assert bool(rule.evaluate({key: value})) == (value is not positive)
+    assert rule.evaluate({})
+
+
+def test_name_fragments_reject_ambiguous_or_dynamic_input():
+    from edsl.coop.location_map import CountryNameCheck
+
+    test = CountryNameCheck(field="match", contains="United States")
+    assert test.matches("United States of America") is True
+    assert test.matches("Canada") is False
+    assert test.matches("united states") is False
+    for label in (None, False, "US", "unknown", "", "Canada\n"):
+        assert test.matches(label) is None
+    for value in ("", "REPLACELATER", "  Canada", "${e://Field/name}", "USA\n", "<html>", 42):
+        report = import_qsf(country_survey(value, "Contains", "loc://CountryName"))
+        assert not report.country_name_checks
+        assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+    for other in (dict(location_maps=[dict(field="match", country="US", regions=["ME"])]),
+                  dict(country_code_field="match")):
+        with pytest.raises(ValueError, match="own scenario field"):
+            SurveyHumanizeSchema(country_name_checks=[test], **other)
+
+
+def test_name_fragment_alias_uses_provider_and_reserves_field():
+    data = country_alias(operator="DoesNotContain")
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[0]["EmbeddedData"].append({"Field": "qsf_country_name_match", "Type": "Custom", "Value": "label"})
+    report = import_qsf(data)
+    assert report.country_branch_fields == {"residence": "loc://CountryName"}
+    assert report.country_name_checks == [dict(field="qsf_country_name_match_2", contains="United States")]
+
+
+def test_country_display_compiles_exact_country_labels_to_known_codes():
+    data = country_survey("United States", "NotEqualTo", "loc://CountryName")
+    elems = data["SurveyElements"]
+    flow = elems[-1]["Payload"]["Flow"]
+    elems[1]["Payload"]["DisplayLogic"] = flow[0]["BranchLogic"]
+    flow[0] = flow[0]["Flow"][0]
+    report = import_qsf(data)
+    assert not report.country_name_checks
+    field = "scenario." + report.humanize_schema["survey"]["country_code_field"]
+    rule, = report.survey.rule_collection.non_default_rules
+    assert rule.evaluate({field: "US"}) and not rule.evaluate({field: "CA"})
+    assert rule.evaluate({field: ""})
+
+
+def test_unresolved_country_conjunction_does_not_request_a_provider():
+    data = country_survey("United States", "DoesNotContain", "loc://CountryName")
+    branch = data["SurveyElements"][-1]["Payload"]["Flow"][0]
+    branch["BranchLogic"]["0"]["1"] = dict(
+        Type="Expression", LogicType="Other", LeftOperand="missing", Conjunction="And",
+    )
+    report = import_qsf(data)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+    assert not report.country_name_checks
+
+
+def test_provider_result_drives_a_local_interview():
+    from edsl import Model, Scenario, ScenarioList
+    from edsl.coop.location_map import CountryNameCheck
+
+    report = import_qsf(country_survey("United States", "DoesNotContain", "loc://CountryName"))
+    check = CountryNameCheck(**report.country_name_checks[0])
+    survey = Survey.from_dict(report.survey.to_dict())
+    inputs = ScenarioList([Scenario({check.field: check.matches(label)})
+                           for label in ("Canada", "United States of America")])
+    result = survey.by(inputs).by(Model("test", canned_response="Oui")).run(
+        cache=False, disable_remote_cache=True, disable_remote_inference=True,
+        progress_bar=False, stop_on_exceptions=True,
+    )
+    assert {r.scenario[check.field]: r.answer.get("consent") for r in result} == {True: None, False: "Oui"}

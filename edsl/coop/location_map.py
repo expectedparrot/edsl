@@ -17,6 +17,31 @@ def metro_code(value):
     return isinstance(value, str) and bool(re.fullmatch(r"[1-9][0-9]{2}", value))
 
 
+class CountryNameCheck(BaseModel):
+    """A literal substring of the provider label, evaluated before the first page."""
+
+    model_config = ConfigDict(extra="forbid")
+    field: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    contains: str = Field(min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_literal(self):
+        value = self.contains
+        if (value != value.strip() or not any(c.isalpha() for c in value)
+                or not all(c.isalpha() or c in " .,-'’()&" for c in value)):
+            raise ValueError("Country name checks require a literal name fragment")
+        return self
+
+    def matches(self, label: str | None) -> bool | None:
+        """Unknown data cannot establish a positive or negative condition."""
+        if (not isinstance(label, str) or not 3 <= len(label) <= 128
+                or label != label.strip() or not label.isprintable()
+                or label.casefold() in {"unknown", "n/a", "none", "null", "unavailable"}
+                or not any(c.isalpha() for c in label)):
+            return None
+        return self.contains in label
+
+
 class LocationMap(BaseModel):
     """A union of US state/region codes and metro areas, represented by one Boolean."""
 

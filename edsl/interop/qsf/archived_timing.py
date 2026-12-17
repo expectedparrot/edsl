@@ -1,4 +1,4 @@
-"""Reopen an unused timed block with the inactive choices its page reads."""
+"""Reopen an unused timed block with the earlier choices its page reads."""
 
 from dataclasses import replace
 
@@ -7,7 +7,9 @@ from ...scenarios import Scenario, ScenarioList
 from ...surveys.qsf_parser import FlowNode
 from .first_display import static_choice_menu
 from .questions import make_name
+from .country import country_name_fragment, country_operand
 from .logic import boolean_expression
+from .piping import _TEXT
 from .randomization import uses_source_order
 from .treatment import random_integer_fields, writer_counts
 
@@ -125,17 +127,32 @@ def _active_context(compiler, standalone, needed, fields):
                         integer_fields=bindings)
 
 
-def timer_context(compiler, standalone, locations, active):
+def external_choice_pipes(standalone):
+    """Identify references to prior choices in the visible text of an unused page."""
+    local = {q.id for q in standalone.questions}
+    return {
+        match[1] for question in standalone.questions
+        if isinstance(question.raw_text, str)
+        for match in _TEXT.finditer(question.raw_text)
+        if match[2] == "ChoiceGroup/SelectedChoices" and not match[3] and match[1] not in local
+    }
+
+
+def timer_context(compiler, standalone, locations, active, *, piped=()):
     """Extract one required choice or one choice per arm, never an entire trash block."""
     block, = standalone.blocks
     settings = block.raw.get("Options") or {}
     if not uses_source_order(block) or settings.get("Looping") or settings.get("LoopingOptions"):
         return None
     local = {q.id for q in standalone.questions}
-    needed = set()
+    needed = set(piped)
     fields = set()
 
     def reference(test):
+        if test.get("LogicType") == "GeoIP" and (
+            country_name_fragment(test) or country_operand(test) is not None
+        ):
+            return "country"
         if (test.get("LogicType") == "EmbeddedField" and test.get("Operator") == "EqualTo"
                 and isinstance(test.get("LeftOperand"), str)):
             fields.add(test["LeftOperand"])
@@ -167,9 +184,9 @@ def timer_context(compiler, standalone, locations, active):
             return None
     if not needed or needed & compiler.duplicate_qids:
         return None
-    if needed <= active and fields and not any(locations.get(k) for k in needed):
+    if needed <= active and (fields or piped) and not any(locations.get(k) for k in needed):
         return _active_context(compiler, standalone, needed, fields)
-    if needed & active or fields:
+    if needed & active or fields or piped:
         return None
     parents = set()
     for qid in needed:

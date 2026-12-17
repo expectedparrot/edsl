@@ -468,6 +468,9 @@ def import_qsf_command(
     when the last response on a quota page also skips ahead.
     For an entry quota, question_exit_record identifies the count reached
     by an end-of-survey question skip. Verify both exit paths with a matching row.
+    Inspect data.country_name_checks for literal country name tests.
+    Simulate each match with a Boolean. Reopen archived timed blocks with
+    the prior questions listed in their timer records.
     Review data.location_maps for US region and metro selections. Supply Boolean
     membership in each field for simulations. Humanize requires a trusted provider.
     Inspect data.location_inputs for text the study must supply per respondent.
@@ -779,6 +782,7 @@ def import_qsf_command(
         "country_code_field": report.country_code_field,
         "device_types_field": report.device_types_field,
         "location_maps": report.location_maps,
+        "country_name_checks": report.country_name_checks,
         "start_date": report.start_date,
         "country_branch_fields": report.country_branch_fields,
         "unkeyed_exit_messages": [
@@ -1108,6 +1112,12 @@ def import_qsf_command(
             ]
             if objects:
                 summary["archived_flash_objects"] = objects
+            archived_checks = {
+                key: block.country_name_checks for key, block in bank.timed_blocks.items()
+                if block.country_name_checks
+            }
+            if archived_checks:
+                summary["archived_country_name_checks"] = archived_checks
             summary["archived_video_urls"] = {
                 name: row["archived_video_url"] for row in bank.questions
                 if row.get("archived_video_url") for name in row["edsl_names"]
@@ -1778,6 +1788,7 @@ def import_qsf_command(
         "country_code_field": report.country_code_field,
         "device_types_field": report.device_types_field,
         "location_maps": report.location_maps,
+        "country_name_checks": report.country_name_checks,
         "start_date": report.start_date,
         "country_branch_fields": report.country_branch_fields,
     }

@@ -1270,7 +1270,22 @@ that Boolean under `report.location_maps[i]["field"]`. Run
 `ep skills show edsl-human-survey --reference references/location-maps.md`
 for the construction and provider checks.
 
-Survey Flow GeoIP comparisons support `EqualTo` and `NotEqualTo` on two-letter ISO country codes, explicit blank values and the exact country names `United States` and `France`. Other names and placeholder operands remain in review. The generated skip rules use `report.country_code_field`. Supply this field in a scenario for a synthetic run. For a browser attempt, publish the companion Humanize schema and configure the trusted country provider in Coopr. Unknown country data matches an explicit blank check and cannot satisfy a named-country inequality.
+For `loc://CountryName` substring tests on a branch or a question,
+inspect `report.country_name_checks`. Each literal fragment uses a separate
+Boolean scenario field. `Contains` tests for true. `DoesNotContain` tests
+for false. Compare the provider label verbatim, including case. A missing
+label matches neither condition. Coopr requires a trusted name provider
+to start a live attempt and stores only the Boolean result. A country
+code alone cannot answer a substring question.
+
+For an unused timed block, check `data.archived_country_name_checks`
+and `data.archived_timer_inputs` in the CLI output. An archived notice
+may also show choices from a prior page. If the active inputs are static,
+single-answer questions in one uniquely placed source block, the timed
+package can replay them before the notice. Use the archived timed package
+to test both the labels and clock. The live survey remains unchanged.
+
+GeoIP comparisons on a branch or a question support `EqualTo` and `NotEqualTo` on two-letter ISO country codes, explicit blank values and the exact country names `United States` and `France`. Other names and placeholder operands remain in review. The generated skip rules use `report.country_code_field`. Supply this field in a scenario for a synthetic run. For a browser attempt, publish the companion Humanize schema and configure the trusted country provider in Coopr. Unknown country data matches an explicit blank check and cannot satisfy a named-country inequality.
 
 ## Choice follow-ups
 

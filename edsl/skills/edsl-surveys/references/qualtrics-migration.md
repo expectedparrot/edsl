@@ -2585,6 +2585,14 @@ question. For browser deployment, run
 
 ## Verify country screening
 
+For a country name substring, inspect `data.country_name_checks` and
+`data.archived_country_name_checks`. Test a longer label containing the
+literal, one without it and an unavailable observation. In EDSL pass
+the matching Boolean, its opposite and `None` through the field in
+each record. For `DoesNotContain` show the notice only for false.
+Use a trusted label with matching case for live Humanize attempts.
+Verify that reopening the attempt preserves the decision.
+
 When a branch reads a field assigned from `${loc://CountryName}` or
 `${loc://CountryCode}`, check `country_branch_fields` in the import receipt.
 It maps each supported field to its original location operand. For example,

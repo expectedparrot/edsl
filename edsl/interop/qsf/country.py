@@ -36,6 +36,23 @@ def country_operand(test):
     return None
 
 
+def country_name_fragment(test):
+    """Only a provider name can establish a substring match."""
+    from ...coop.location_map import CountryNameCheck
+
+    if (test.get("LogicType") != "GeoIP" or test.get("Type") != "Expression"
+            or test.get("LeftOperand") != "loc://CountryName"
+            or test.get("Operator") not in ("Contains", "DoesNotContain")
+            or test.get("RightOperand") == "REPLACELATER"
+            or test.keys() - {"Type", "LogicType", "LeftOperand", "RightOperand", "Operator",
+                              "Description", "Conjunction", "Conjuction"}):
+        return None
+    try:
+        return CountryNameCheck(field="match", contains=test.get("RightOperand")).contains
+    except ValueError:
+        return None
+
+
 def country_condition(name, operator, code):
     # Render only a Boolean into the rule. Missing data is never evidence
     # that the respondent is outside a particular country.

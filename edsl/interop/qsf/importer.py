@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 
 from .country import (
     LOCATION_TEXT, country_alias_test, country_aliases, country_condition,
-    country_operand, location_aliases, location_map_codes,
+    country_operand, country_name_fragment, location_aliases, location_map_codes,
 )
 from .response_quality import (
     quality_expression, quality_inputs, quality_key, quality_predicate, quality_sources,
@@ -70,7 +70,7 @@ from .logic import (
     absent_selection, boolean_expression, constant_display_condition, contradictory_selection,
     device_category, empty_branch_inputs, inactive_question_test, legacy_page_selection, question_exposure,
 )
-from .archived_timing import archived_choice_history, timer_context
+from .archived_timing import archived_choice_history, external_choice_pipes, timer_context
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template, user_agent_comparison
 from .interaction_templates import deleted_interaction_template
 from .input_templates import deleted_input_template
@@ -766,6 +766,7 @@ class QSFImportResult(_GraphicCaptions):
     device_types_field: str | None = None
     country_code_field: str | None = None
     location_maps: list[dict] = field(default_factory=list)
+    country_name_checks: list[dict] = field(default_factory=list)
     country_branch_fields: dict[str, str] = field(default_factory=dict)
     response_quality_fields: list[str] = field(default_factory=list)
     elapsed_seconds_field: str | None = None
@@ -904,6 +905,8 @@ class QSFImportResult(_GraphicCaptions):
             schema.setdefault("survey", {})["response_quality_fields"] = self.response_quality_fields
         if self.country_code_field:
             schema.setdefault("survey", {})["country_code_field"] = self.country_code_field
+        if self.country_name_checks:
+            schema.setdefault("survey", {})["country_name_checks"] = copy.deepcopy(self.country_name_checks)
         if self.location_maps:
             schema.setdefault("survey", {})["location_maps"] = copy.deepcopy(self.location_maps)
         if any(self.response_reminders.values()) or any(
@@ -1281,6 +1284,7 @@ class _Compiler:
         self.device_types_field = None
         self.country_code_field = None
         self.location_maps = []
+        self.country_name_checks = []
         self.country_aliases = {}
         self.location_columns = {}
         self.country_branch_fields = {}
@@ -2087,8 +2091,9 @@ class _Compiler:
                         source["placement"] = record["flow_id"]
         # Probing a compound branch may reserve an input before another
         # predicate fails. Only require location data for saved rules.
-        if self.location_maps:
+        if self.location_maps or self.country_name_checks:
             used = survey.routing_scenario_fields
+            self.country_name_checks = [check for check in self.country_name_checks if check["field"] in used]
             self.location_maps = [area for area in self.location_maps if area["field"] in used]
         self.attach_graphics()
         return QSFImportResult(
@@ -2121,6 +2126,7 @@ class _Compiler:
             device_types_field=self.device_types_field,
             country_code_field=self.country_code_field,
             location_maps=self.location_maps,
+            country_name_checks=self.country_name_checks,
             country_branch_fields=self.country_branch_fields,
             response_quality_fields=list(self.quality_bindings),
             elapsed_seconds_field=self.elapsed_seconds_field,
@@ -2383,6 +2389,7 @@ class _Compiler:
                 if timers and not metadata:
                     history = archived_choice_history(self, local, locations, active_questions)
                 result = local.build(survey_class)
+                piped = external_choice_pipes(standalone) if timers and not metadata else set()
                 if history:
                     if (result.scenario_list_method != "single_scenario"
                             or not any(p["kind"] == "question_order" for p in result.assignments)
@@ -2392,11 +2399,11 @@ class _Compiler:
                         raise ValueError("Unresolved shuffled page or prior choice checks")
                     for row in result.page_timers:
                         row["choice_history"] = history
-                elif timers and not metadata and any(
+                elif timers and not metadata and (piped or any(
                     row.get("reason") == "Untranslated question display predicate"
                     for row in result.page_timers
-                ):
-                    context = timer_context(self, standalone, locations, active_questions)
+                )):
+                    context = timer_context(self, standalone, locations, active_questions, piped=piped)
                     if context:
                         prior, receipt = context
                         candidate = _Compiler(
@@ -2418,6 +2425,8 @@ class _Compiler:
                             result = candidate
                             for row in result.page_timers:
                                 row["prior_answers"] = receipt
+                    if piped and any("prior_answers" not in row for row in result.page_timers):
+                        raise ValueError("Could not restore each prior choice used by the timed page")
             except (ValueError, TypeError, QuestionErrors, SurveyError) as exc:
                 for qid in controls:
                     timer_notes[qid] = (
@@ -3472,8 +3481,23 @@ class _Compiler:
         alias = None
         if flow_branch and test.get("LogicType") == "EmbeddedField":
             alias = country_alias_test(test, self.country_aliases)
-        if flow_branch and (alias or test.get("LogicType") == "GeoIP"):
-            if area := location_map_codes(test):
+        if alias or test.get("LogicType") == "GeoIP":
+            fragment = country_name_fragment(alias or test)
+            if fragment:
+                for check in self.country_name_checks:
+                    if check["contains"] == fragment:
+                        field = check["field"]
+                        break
+                else:
+                    field = make_name("qsf_country_name_match", "country", self.scenario_field_names)
+                    self.names.add(field)
+                    self.country_name_checks.append(dict(field=field, contains=fragment))
+                if alias:
+                    self.country_branch_fields[test["LeftOperand"]] = alias["LeftOperand"]
+                expected = "true" if test["Operator"] == "Contains" else "false"
+                match = f"scenario is defined and scenario.{field} is {expected}"
+                return f"'{{{{ {match} }}}}' == 'True'"
+            if flow_branch and (area := location_map_codes(test)):
                 for existing in self.location_maps:
                     if all(existing[k] == v for k, v in area.items()):
                         field = existing["field"]

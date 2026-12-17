@@ -895,8 +895,6 @@ again with `False`, using the map entry as `area`. A scenario column can
 control a skip rule even when no question mentions it. Inspect
 `survey.routing_scenario_fields` to list direct rule references.
 
-For a country branch, keep the [Humanize country field](/en/latest/humanize_schema) when publishing. To simulate the route in EDSL, use `Scenario({report.country_code_field: "FR"})` for France. Test the matching country, a different country and an empty string. An unknown country satisfies an explicit blank check and neither comparison with a named country. A branch can also read an embedded field that directly copies the country name or code. Inspect `report.country_branch_fields` for those fields and review exports of the original location text separately.
-
 When the flow visits the same block twice, a question on a later page of that block can display the answer from the current visit. For example, if a respondent enters **Monday** on the first visit and **Friday** on the second, the two follow-ups display **Monday** and **Friday** respectively. Leaving the second answer blank leaves the second follow-up blank.
 
 If a Qualtrics page puts a slider under a separate instruction, the slider
@@ -1015,6 +1013,42 @@ source setting for ignoring case. Check a different option, a bare label
 and a blank answer. All three have empty text for this comparison. For an
 inline checkbox write-in, test whether the text is empty or filled. Review
 dynamic comparison values and references to repeated questions separately.
+
+### Country name checks
+
+A country label can contain a phrase without matching it exactly. For
+example, `United States of America` contains `United States`. To ask a
+follow-up only on a positive match, give the check a Boolean scenario
+field. The following example skips the follow-up on a negative or
+unknown result.
+
+```python
+from edsl import QuestionFreeText, Scenario, Survey
+from edsl.coop.coop_humanize_schema import validate_humanize_schema
+from edsl.coop.location_map import CountryNameCheck
+
+check = CountryNameCheck(field="in_area", contains="United States")
+survey = Survey([
+    QuestionFreeText(question_name="region", question_text="Which state or territory?"),
+    QuestionFreeText(question_name="comments", question_text="Any comments?"),
+])
+survey.add_skip_rule("region", "'{{ scenario is defined and scenario.in_area is true }}' != 'True'")
+schema = {"survey": {"country_name_checks": [check.model_dump()]}}
+validate_humanize_schema(survey, schema)
+examples = [
+    Scenario({check.field: check.matches(label)})
+    for label in ("United States of America", "Canada", None)
+]
+```
+
+When importing a QSF, look in `report.country_name_checks` for a
+`Contains` or `DoesNotContain` test. Both use the same positive result.
+Only an explicit false result triggers the negative condition. Matching
+is literal and case-sensitive. Confirm the provider's spelling and case
+before opening a study. Coopr [requires a trusted label provider](https://github.com/expectedparrot/coopr/blob/qsf/docs/aws-env-vars.md#country-name-checks)
+for live attempts. It stores only the match result for each check.
+
+For a country branch, keep the [Humanize country field](/en/latest/humanize_schema) when publishing. To simulate the route in EDSL, use `Scenario({report.country_code_field: "FR"})` for France. Test the matching country, a different country and an empty string. An unknown country satisfies an explicit blank check and neither comparison with a named country. A branch can also read an embedded field that directly copies the country name or code. Inspect `report.country_branch_fields` for those fields and review exports of the original location text separately.
 
 ### Random integers in prompts
 

@@ -296,3 +296,51 @@ def test_do_not_map_untrusted_or_active_plugin_as_an_archived_display(fault):
     archive = report.archived_questions
     for bank in (report, archive, *archive.timed_blocks.values()):
         assert not any("archived_flash_object" in r for r in bank.questions)
+
+
+def country_notice():
+    data = study()
+    elements = data["SurveyElements"]
+    elements[-2]["Payload"][1]["Type"] = "Standard"
+    elements[-1]["Payload"]["Flow"].append(dict(Type="Standard", FlowID="FL_source", ID="BL_1"))
+    elements[-5]["Payload"].update(
+        QuestionType="DB", Selector="TB", QuestionText="Outside the area",
+        DisplayLogic=condition(dict(LogicType="GeoIP", LeftOperand="loc://CountryName",
+                                    Operator="DoesNotContain", RightOperand="United States")),
+    )
+    elements[-4]["Payload"].update(QuestionType="DB", Selector="TB",
+                                   QuestionText="Your choice: ${q://QIDA/ChoiceGroup/SelectedChoices}")
+    return data
+
+
+def test_archived_country_notice_restores_submitted_answers_before_clock(tmp_path):
+    data = country_notice()
+    original = deepcopy(data)
+    report = import_qsf(data, include_archived_questions=True)
+    assert data == original and not report.country_name_checks and not report.page_timers
+    block = report.archived_questions.timed_blocks["BL_2"]
+    timer, = block.page_timers
+    assert timer["prior_answers"]["question_ids"] == ["QIDA"]
+    saved = Survey.from_dict(block.survey.to_dict())
+    validate_humanize_schema(saved, block.humanize_schema)
+    assert saved.question_groups[timer["timer"]["page"]["group"]] == (1, 2)
+    for label in ("Yes", "No"):
+        assert saved["anchor"].render({"A": {"answer": label}}).question_text == f"Your choice: {label}"
+    check, = block.country_name_checks
+    rule, = saved.rule_collection.applicable_rules(1, before_rule=True)
+    for value in (True, False, None):
+        assert bool(rule.evaluate({"scenario." + check["field"]: value})) == (value is not False)
+    path = tmp_path / "notice.qsf"
+    path.write_text(json.dumps(data))
+    result = CliRunner().invoke(app, ["surveys", "import-qsf", str(path), "--include-archived-questions",
+                                      "-o", str(tmp_path / "notice.ep")])
+    assert result.exit_code == 0, result.output
+    summary = json.loads(result.output)["data"]
+    assert summary["archived_country_name_checks"] == {"BL_2": [check]}
+    assert not summary["country_name_checks"]
+
+
+def test_ambiguous_prior_choice_cannot_silently_become_literal_text():
+    data = country_notice()
+    data["SurveyElements"][-1]["Payload"]["Flow"].append(dict(Type="Standard", FlowID="again", ID="BL_1"))
+    assert not import_qsf(data, include_archived_questions=True).archived_questions.timed_blocks

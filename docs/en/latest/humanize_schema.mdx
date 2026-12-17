@@ -99,6 +99,16 @@ ep humanize schema create --survey survey.ep --base-schema pilot.json.gz \
     <ParamField path="survey.completion_redirects" type="object" required={false}>
       Set `default_url` to an absolute HTTPS address for completed browser attempts. To choose a destination by route, use `by_question` to map a compute question's name to a URL. The compute question must return the text `end` or a literal disposition of `Screened` or `QuotaMet` on the selected route. A skipped question has no effect. A null destination selects Coopr's usual completion page. Configure at most one reached marker per route. Coopr saves the selected destination when the attempt finishes, so a repeated submission receives the same destination.
     </ParamField>
+    <ParamField path="survey.country_name_checks" type="array" required={false}>
+      Each entry needs a distinct Boolean scenario `field` and a literal
+      `contains` fragment. For example, `{"field":"in_area","contains":"United States"}`
+      matches the label `United States of America`. Matching is case-sensitive.
+      Coopr records the result on first open and reuses it on resume.
+      A preview without a provider satisfies neither a positive nor a negative
+      check. Configure the [trusted provider](https://github.com/expectedparrot/coopr/blob/qsf/docs/aws-env-vars.md#country-name-checks)
+      before starting a live survey.
+    </ParamField>
+
     <ParamField path="survey.location_maps" type="array" required={false}>
       Each map needs a distinct Boolean scenario `field`, `country` set to `US` and at least one uppercase state or region code in `regions` or three-digit metro code in `metro_codes`. Matching either list selects the area. For example, `{"field":"in_area","country":"US","regions":["OR"],"metro_codes":["511"]}` includes Oregon and the Washington, D.C. metro area. Coopr pins the decision at first open. Live attempts require enough trusted location data to determine membership. An unconfigured preview has unknown membership. See [browser configuration](https://github.com/expectedparrot/coopr/blob/qsf/docs/aws-env-vars.md#browser-country-routing).
     </ParamField>
