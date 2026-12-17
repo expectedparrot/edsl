@@ -1542,6 +1542,28 @@ for the percentage. Repeat the numeric question with a distinct name for each
 independent field. If the shares must add to a fixed total, use `QuestionBudget`.
 A Heat Map can route respondents by distance between submitted points. A pair of clicks at (1, 2) and (4, 6) has distance 5 in the original coordinate system. To build this design, require two clicks with `QuestionImageClick`, compute the distance with `QuestionCompute`, then branch on that result. In a QSF import, check the one-based click numbers and saved question names in `data.field_calculations`. When a retry repeats the page, the last reached measurement controls the next branch. A ratio with a zero denominator is blank and fails ordered comparisons.
 
+For repeated feedback inside a balanced pick-one group, keep the
+allocation and the trial draws separate. Use one shared-state allocation
+at group entry. In each round, read an earlier required single-row slider
+or a prior numeric field, then use `QuestionCompute` for each dependent
+value in order. Use one `QuestionRandom` for a fresh draw in that round.
+For example, convert a bounded score to odds, divide the odds by one plus
+the odds, multiply by 100 and subtract a random integer from 0 through
+100 inclusive. A positive difference and a nonpositive difference can
+select complementary feedback messages. Test the exact tie as well as
+both extremes. Skip all calculations outside the selected group.
+
+After importing with `--allocation-scope`, check `data.arm_calculations`.
+Match each `arm_flow_id` to the allocation, then check the field names,
+operands, random bounds and source flow IDs. A pair of consecutive branches
+covering both choices of a required radio question can vary the first
+formula and share the remaining writes. Verify both selections. The
+importer checks ranges for sums, differences, products and division.
+It accepts a positive literal base above one and at most ten raised to a
+bounded input in the range −100 to 100. Review any
+`data.arm_calculation_reviews` in the source editor. The importer leaves
+unmatched parentheses unresolved.
+
 When an imported score lists `default_recodes` in `data.field_calculations`,
 check those inferred option codes against the study codebook before using the
 score for routing.

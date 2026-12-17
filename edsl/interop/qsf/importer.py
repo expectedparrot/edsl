@@ -164,6 +164,7 @@ from .randomization import (
     preceding_flow_blocks,
     uses_source_order,
 )
+from .arm_calculations import calculated_arms, emit_batch
 from .field_math import calculation, default_recodes, isolated_scores
 from .image_calculations import ImageCalculations
 from .conditional_math import (
@@ -1706,6 +1707,7 @@ class _Compiler:
         self.subset_memberships = []
         self.assigned_rows = []
         self.branch_domains = {}
+        self.arm_calculations = {}
         self.writers = writer_counts(self.execution_flow)
         self.writer_spellings = Counter()
         for key, count in self.writers.items():
@@ -5815,12 +5817,19 @@ class _Compiler:
     ):
         """Keep answers local to an ordered alternative or a shuffled group."""
         prior_scores = self.rotation_bindings.copy()
+        local = any(id(s) in self.arm_calculations for s in steps)
+        if local:
+            prior = self.fields, self.numeric_fields, self.positioned_fields
+            self.fields, self.numeric_fields, self.positioned_fields = (d.copy() for d in prior)
         outer, answers = self.active_answer_branch, self.branch_answers
         self.active_answer_branch, self.branch_answers = replace(arm, children=steps), {}
         try:
             for step in steps:
                 if plans and step.id in plans and step is plans[step.id][0]:
                     self.emit_treatment_draw(step, guard, plans)
+                elif id(step) in self.arm_calculations:
+                    if not emit_batch(self, self.arm_calculations[id(step)], guard, arm.id):
+                        self.report(step.id, "EmbeddedData", "Missing local inputs for the selected arm")
                 elif id(step) in self.rotation_scores:
                     if not self.bind_rotation_score(step, guard):
                         self.report(step.id, "EmbeddedData", "Unable to establish the selected score inputs")
@@ -5837,6 +5846,8 @@ class _Compiler:
                                 assignment["arm_flow_id"] = arm.id
         finally:
             self.active_answer_branch, self.branch_answers = outer, answers
+            if local:
+                self.fields, self.numeric_fields, self.positioned_fields = prior
             if any(id(step) in self.rotation_scores for step in steps):
                 self.rotation_bindings = {
                     token: name for token, name in prior_scores.items()
@@ -9822,6 +9833,9 @@ class _Compiler:
                     if arms:
                         return self.balanced_randomizer(node, arms)
                 arms = [self.selected_arm_steps(child) for child in candidate.children]
+                if not all(arms) and (calculated := calculated_arms(self, candidate)):
+                    arms, plans = calculated
+                    self.arm_calculations.update(plans)
                 # Keep a blank alternative in the allocator. It consumes an
                 # assignment like every other arm but has no question pages.
                 if all(arms) or (
@@ -10827,8 +10841,10 @@ class _Compiler:
             if implicit:
                 mapping[-1]["implicit_empty_blocks"] = implicit
             writes = [
-                step.id for step in steps if step.type == "branch" and step.children
+                flow_id for step in steps if step.type == "branch" and step.children
                 and all(c.type == "embedded_data" for c in step.children)
+                for flow_id in (self.arm_calculations[id(step)].branch_ids
+                                if id(step) in self.arm_calculations else [step.id])
             ]
             if writes:
                 mapping[-1]["write_branches"] = writes

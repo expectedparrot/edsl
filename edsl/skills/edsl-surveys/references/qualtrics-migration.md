@@ -342,6 +342,28 @@ restored from an editor description. Check the locator and both answer
 paths. In `data.appended_choices`, a fixed grid can have new rows inserted
 between surviving ones. Compare their positions with `ChoiceOrder`.
 
+For repeated feedback inside a balanced pick-one group, keep the
+allocation and the trial draws separate. Use one shared-state allocation
+at group entry. In each round, read an earlier required single-row slider
+or a prior numeric field, then use `QuestionCompute` for each dependent
+value in order. Use one `QuestionRandom` for a fresh draw in that round.
+For example, convert a bounded score to odds, divide the odds by one plus
+the odds, multiply by 100 and subtract a random integer from 0 through
+100 inclusive. A positive difference and a nonpositive difference can
+select complementary feedback messages. Test the exact tie as well as
+both extremes. Skip all calculations outside the selected group.
+
+After importing with `--allocation-scope`, check `data.arm_calculations`.
+Match each `arm_flow_id` to the allocation, then check the field names,
+operands, random bounds and source flow IDs. A pair of consecutive branches
+covering both choices of a required radio question can vary the first
+formula and share the remaining writes. Verify both selections. The
+importer checks ranges for sums, differences, products and division.
+It accepts a positive literal base above one and at most ten raised to a
+bounded input in the range −100 to 100. Review any
+`data.arm_calculation_reviews` in the source editor. The importer leaves
+unmatched parentheses unresolved.
+
 For a calculation that feeds later routing, inspect `data.field_calculations`.
 Follow each `operands` entry back to its source question or earlier assignment.
 For `SelectedChoicesRecode` products, compare explicit integer codes by option ID

@@ -291,6 +291,12 @@ Use `data.graded_tables` in the `ep surveys import-qsf` report to check
 single-column score categories against row and option IDs. Review
 `data.score_exports` for companion answer copies and runtime dates.
 
+For repeated numeric feedback in balanced groups, use `--allocation-scope`
+and check `data.arm_calculations`. Each group uses a shared reservation.
+Each trial uses its own local draw. Test both branches and the unselected
+group. Resolve syntax findings in `data.arm_calculation_reviews` at the
+reported flow ID before launch.
+
 Use `ep surveys import-qsf study.qsf -o study.ep --media-urls clips.json`
 to substitute verified HTTPS playback URLs for old audio and video links.
 For native media, map exact original URLs to replacements. For supported

@@ -229,6 +229,9 @@ def import_qsf_command(
     Check data.form_bounds for inclusive limits on individual text form rows.
     Inspect data.form_images and data.archived_form_images for picture fields.
     Review default_recodes in data.field_calculations against the source codes.
+    For repeated feedback in a balanced group, match data.arm_calculations
+    to the allocation by arm_flow_id. Test both choices and every draw range.
+    Check data.arm_calculation_reviews for malformed source formulas.
     Check deleted_recode_inputs against exported scores. These infer zero for
     binary choices found only in Trash in isolated output calculations.
     Check data.anonymous_link_only before distributing a survey. It requires
@@ -1049,6 +1052,13 @@ def import_qsf_command(
         summary["discard_guide"] = "ep skills show edsl-human-survey --reference references/discard-on-exit.md"
     if summary["score_fields"] or summary["redirects_to_review"]:
         summary["score_exit_guide"] = "ep skills show edsl-surveys --reference references/score-based-exits.md"
+    batches = [a for a in report.assignments if a.get("kind") == "arm_calculation"]
+    if batches:
+        summary["arm_calculations"] = batches
+    invalid = [{"flow_id": d.source_id, "reason": d.message}
+               for d in report.diagnostics if d.feature == "ArmCalculation"]
+    if invalid:
+        summary["arm_calculation_reviews"] = invalid
     calculations = [
         a for a in report.assignments if a.get("kind") in ("arithmetic_write", "image_calculation")
     ]
