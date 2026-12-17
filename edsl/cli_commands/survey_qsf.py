@@ -213,7 +213,8 @@ def import_qsf_command(
     data.proposed_choice_layouts. For full shuffles compare witnesses to
     fixed_controls in graded quizzes or shuffled_controls in parallel grids.
     The import never applies a proposal. Check data.inferred_card_shuffles
-    for draft full shuffles in balanced picture tasks. Confirm or override
+    and data.inferred_slider_shuffles for draft full shuffles in balanced
+    picture and two-row slider tasks. Confirm or override
     these with --choice-layouts before launch.
     Omit unresolved questions from the --choice-layouts file.
     For ambiguous bar or slider totals, check data.scale_total_evidence.
@@ -845,6 +846,7 @@ def import_qsf_command(
         "order_evidence": report.order_evidence,
         "proposed_choice_layouts": report.proposed_choice_layouts,
         "inferred_card_shuffles": report.inferred_card_shuffles,
+        "inferred_slider_shuffles": report.inferred_slider_shuffles,
         "scale_totals": report.scale_totals,
         "scale_total_evidence": report.scale_total_evidence,
         "video_bindings": report.video_bindings,
@@ -1903,6 +1905,7 @@ def import_qsf_command(
         "order_evidence": report.order_evidence,
         "proposed_choice_layouts": report.proposed_choice_layouts,
         "inferred_card_shuffles": report.inferred_card_shuffles,
+        "inferred_slider_shuffles": report.inferred_slider_shuffles,
         "scale_totals": report.scale_totals,
         "scale_total_evidence": report.scale_total_evidence,
         "video_bindings": report.video_bindings,
@@ -2162,6 +2165,12 @@ def import_qsf_command(
     except Exception as exc:
         error("QSF_WRITE_ERROR", str(exc), details=[summary], exit_code=EXIT_ERROR)
     warnings = []
+    if summary["inferred_slider_shuffles"]:
+        warnings.append({
+            "code": "QSF_INFERRED_SLIDER_SHUFFLE",
+            "message": "The draft shuffles both slider rows like the other balanced arms. "
+                       "Check inferred_slider_shuffles and confirm the follow-up order separately.",
+        })
     if summary["inferred_card_shuffles"]:
         warnings.append({
             "code": "QSF_INFERRED_CARD_SHUFFLE",

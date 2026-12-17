@@ -159,6 +159,23 @@ save only confirmed entries to `orders.json` and reimport with
 order_evidence="ranks.csv")` to get the same two report fields. Individual
 responses are never included in the report.
 
+**Check two-row sliders in balanced variants.** With `--allocation-scope`,
+inspect `data.inferred_slider_shuffles`. A balanced draw may choose one of at
+least three parallel blocks, even within a larger randomizer. If the blocks
+start with two comparable slider rows and end with a separately shuffled
+binary choice, EDSL checks the other arms of that draw. The draft shuffles
+both rows when every sibling explicitly shuffles them and exactly one
+advanced layout is missing. An absent randomization setting stays fixed.
+
+EDSL uses a question order plan to move the numerical questions together
+on one page, retaining each row's own label, starting value and answer key.
+The follow-up uses its own option draw. Check both orders before launch.
+The CLI warns with `QSF_INFERRED_SLIDER_SHUFFLE` and strict mode stops.
+Inspect `flow_id` and `witnesses`. To confirm, copy only `choice_ids` and
+`randomization` under the source question ID into `--choice-layouts`.
+Use `{"Type":"None"}` if the rows were fixed. Supplying `--order-evidence`
+instead disables automatic inference and returns proposals for review.
+
 **Check picture card order separately from assignment.** With
 `--allocation-scope` and the required `--graphic` inputs, inspect
 `data.inferred_card_shuffles` for a draft full shuffle. This applies when a

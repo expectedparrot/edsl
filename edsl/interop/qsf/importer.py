@@ -822,6 +822,7 @@ class QSFImportResult(_GraphicCaptions):
     choice_layouts: dict[str, dict] = field(default_factory=dict)
     order_evidence: dict[str, dict] = field(default_factory=dict)
     proposed_choice_layouts: dict[str, dict] = field(default_factory=dict)
+    inferred_slider_shuffles: dict[str, dict] = field(default_factory=dict)
     inferred_card_shuffles: dict[str, dict] = field(default_factory=dict)
     scale_totals: dict[str, dict] = field(default_factory=dict)
     scale_total_evidence: dict[str, dict] = field(default_factory=dict)
@@ -1174,7 +1175,7 @@ def import_qsf(
     to review a local Qualtrics CSV with ranks, display orders or matrix
     responses, or a legacy SPSS .sav with numbered display order parts.
     Order evidence never applies proposals. Check inferred_card_shuffles
-    for a draft shuffle in a balanced set of parallel picture tasks. Supply
+    and inferred_slider_shuffles for draft shuffles in balanced arms. Supply
     choice_layouts to confirm or override it before fielding.
     Review conflicting bar or slider totals with scale_total_evidence, a local
     three-header CSV. Only explicit scale_totals decisions change validation.
@@ -1268,7 +1269,7 @@ def import_qsf(
         ):
             raise ValueError("quota_exit_priority needs distinct EndCurrentSurvey quota IDs")
     data, layouts = restore_choice_layouts(data, choice_layouts)
-    evidence, proposed, card_shuffles = {}, {}, {}
+    evidence, proposed, card_shuffles, slider_shuffles = {}, {}, {}, {}
     if order_evidence is not None:
         from .order_evidence import review_choice_orders
 
@@ -1277,21 +1278,26 @@ def import_qsf(
         from .peer_orders import propose_peer_orders
 
         reachable, _ = _reachable_root(original)
+        placements = _block_placements(reachable)
         evidence, proposed = propose_peer_orders(
-            data, _block_placements(reachable), layouts, questions={q.id: q for q in original.questions}
+            data, placements, layouts, questions={q.id: q for q in original.questions}
         )
         if allocation_scope:
             from .card_shuffles import infer_card_shuffles
 
-            card_shuffles = infer_card_shuffles(reachable, data, _block_placements(reachable), layouts)
-            if card_shuffles:
+            from .slider_shuffles import infer_slider_shuffles
+
+            card_shuffles = infer_card_shuffles(reachable, data, placements, layouts)
+            slider_shuffles = infer_slider_shuffles(reachable, data, placements, layouts)
+            inferred_layouts = {**card_shuffles, **slider_shuffles}
+            if inferred_layouts:
                 data, _ = restore_choice_layouts(data, {
                     key: dict(choice_ids=row["choice_ids"], randomization=row["randomization"])
-                    for key, row in card_shuffles.items()
+                    for key, row in inferred_layouts.items()
                 })
     data, repeats = collapse_adjacent_choice_ids(data)
     revised = (
-        choice_layouts or card_shuffles or repeats or slider_sources or scale_totals or inferred or inferred_membership
+        choice_layouts or card_shuffles or slider_shuffles or repeats or slider_sources or scale_totals or inferred or inferred_membership
         or restored_screens is not None or quota_membership is not None or quota_references is not None
     )
     parsed, after_end = _reachable_root(QSFParser(data).parse() if revised else original)
@@ -1450,6 +1456,13 @@ def import_qsf(
             key, "InferredCardShuffle",
             f"Missing picture card layout in {info['flow_id']}. The draft shuffles all cards "
             "like the other arms. Confirm that every position could move before launch.",
+        ))
+    for key, info in slider_shuffles.items():
+        result.inferred_slider_shuffles[key] = info
+        result.diagnostics.append(QSFDiagnostic(
+            key, "InferredSliderShuffle",
+            f"Missing slider layout in {info['flow_id']}. The draft shuffles both rows "
+            "like the other arms. Confirm the order and independence of the follow-up before launch.",
         ))
     result.order_evidence = evidence
     result.proposed_choice_layouts = proposed

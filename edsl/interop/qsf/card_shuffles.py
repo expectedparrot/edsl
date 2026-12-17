@@ -1,8 +1,6 @@
 """Review a missing picture deck order in a balanced choice experiment."""
 
-from collections import Counter
-
-from .choices import simple_order
+from .parallel_shuffles import infer_parallel_shuffle
 
 
 def _deck(q):
@@ -50,53 +48,7 @@ def _deck(q):
 
 def infer_card_shuffles(source, data, placements, layouts):
     """Require a single missing order and unanimous shuffles in parallel arms."""
-    if len(layouts) != 1:
-        return {}
-    target, = layouts
-    questions = {}
-    for element in data["SurveyElements"]:
-        if element.get("Element") != "SQ":
-            continue
-        qid = element.get("PrimaryAttribute")
-        raw = element.get("Payload")
-        if (not isinstance(qid, str) or qid in questions or not isinstance(raw, dict)
-                or raw.get("QuestionID") != qid or raw.get("QuestionJS")):
-            return {}
-        questions[qid] = raw
-    profile = _deck(questions.get(target, {}))
-    if not profile:
-        return {}
-    policy = questions[target]["Randomization"]
-    if policy.keys() - {"Type", "TotalRandSubset", "Advanced"}:
-        return {}
-    blocks = {b.id: b for b in source.blocks}
-    if len(blocks) != len(source.blocks):
-        return {}
-    visits = Counter(e.question_id for b in source.blocks for e in b.elements if e.kind == "question")
-    for draw in source.flow.children:
-        if (not draw.id or draw.type != "randomizer" or draw.raw.get("SubSet") != 1
-                or draw.raw.get("EvenPresentation") is not True or len(draw.children) < 3):
-            continue
-        ids = []
-        for arm in draw.children:
-            block = blocks.get(arm.block_id)
-            if (arm.type not in ("block", "standard") or arm.children or not block
-                    or placements.get(block.id) != 1 or len(block.elements) != 1):
-                break
-            options = block.raw.get("Options") or {}
-            if (not isinstance(options, dict) or options.keys() - {
-                "BlockLocking", "RandomizeQuestions", "BlockVisibility"
-            } or options.get("BlockVisibility") not in (None, "Expanded", "Collapsed")
-                    or options.get("RandomizeQuestions") not in (None, False, "false")):
-                break
-            item, = block.elements
-            key = item.question_id
-            if (item.kind != "question" or item.raw.get("SkipLogic") or visits[key] != 1
-                    or key not in questions or _deck(questions[key]) != profile
-                    or (key != target and not simple_order(questions[key].get("Randomization"), "All"))):
-                break
-            ids.append(key)
-        if len(ids) == len(draw.children) and target in ids and len(set(ids)) == len(ids):
-            return {target: dict(flow_id=draw.id, witnesses=[k for k in ids if k != target],
-                                 choice_ids=layouts[target]["choice_ids"].copy(), randomization={"Type": "All"})}
-    return {}
+    return infer_parallel_shuffle(
+        source, data, placements, layouts, question_type="PGR",
+        profile=lambda items: _deck(items[0]) if len(items) == 1 else None,
+    )
