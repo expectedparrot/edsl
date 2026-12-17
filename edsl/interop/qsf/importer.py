@@ -166,7 +166,8 @@ from .randomization import (
     preceding_flow_blocks,
     uses_source_order,
 )
-from .arm_calculations import calculated_arms, emit_batch
+from .admission_displays import admission_display, verify_admission_displays
+from .arm_calculations import calculated_arms, emit_batch, verify_formula_repairs
 from .slider_sources import inactive_slider_test
 from .field_math import calculation, default_recodes, isolated_scores
 from .image_calculations import ImageCalculations
@@ -803,6 +804,8 @@ class QSFImportResult(_GraphicCaptions):
     quotas: list[dict] = field(default_factory=list)
     inactive_quotas: list[dict] = field(default_factory=list)
     quota_references: dict[str, dict] = field(default_factory=dict)
+    admission_displays: dict[str, dict] = field(default_factory=dict)
+    arm_formula_repairs: dict[str, dict] = field(default_factory=dict)
     restored_screens: dict[str, dict] = field(default_factory=dict)
     quota_membership: dict[str, dict] = field(default_factory=dict)
     quota_exit_conflicts: list[dict] = field(default_factory=list)
@@ -1125,6 +1128,8 @@ def import_qsf(
     empty_branch_conditions=None,
     quota_exit_priority=None,
     quota_references=None,
+    admission_displays=None,
+    arm_formula_repairs=None,
     restored_screens=None,
     quota_membership=None,
     completion_model=None,
@@ -1174,6 +1179,9 @@ def import_qsf(
     any country_screen cases. Parent guards still apply.
     For a missing simple quota in a branch, copy quota_references from
     the draft and set replacement_id to a confirmed branch counter.
+    Use admission_displays for confirmed external display records on a balanced draw.
+    To correct a malformed numeric write in a balanced arm, supply the draft
+    arm_formula_repairs with a confirmed replacement formula.
     To restore a deleted screen, confirm its placement and set operator in
     the draft restored_screens record to Selected or NotSelected.
     For unlisted automatic counters, copy the draft quota_membership and
@@ -1191,6 +1199,15 @@ def import_qsf(
     data, supplied_blocks = attach_library_blocks(
         _load(source, encoding), library_blocks, lambda donor: _load(donor, encoding)
     )
+    if arm_formula_repairs is not None and (
+        not allocation_scope or not isinstance(arm_formula_repairs, dict) or not arm_formula_repairs
+    ):
+        raise ValueError("arm_formula_repairs requires allocation_scope and a nonempty mapping")
+    if admission_displays is not None and (
+        not allocation_scope or not isinstance(admission_displays, dict) or not admission_displays
+    ):
+        raise ValueError("admission_displays requires allocation_scope and a nonempty mapping")
+    review_source = data
     original = QSFParser(data).parse()
     from .restored_screens import bind_restored_screens
     from .quota_membership import bind_quota_membership
@@ -1287,6 +1304,9 @@ def import_qsf(
     rejected = set()
     while True:
         compiler = _Compiler(parsed, raw_questions, **settings)
+        compiler.review_source = review_source
+        compiler.display_decisions = admission_displays or {}
+        compiler.formula_decisions = arm_formula_repairs or {}
         compiler.unbound_sliders = {
             key: entry for key, entry in bindings.items() if entry["replacement_qid"] is None
         }
@@ -1315,6 +1335,8 @@ def import_qsf(
     if compiler.branch_decisions:
         raise ValueError(f"Could not apply empty branch conditions for {sorted(compiler.branch_decisions)}")
     result.quota_references = references
+    verify_formula_repairs(compiler, result)
+    verify_admission_displays(compiler, result)
     result.restored_screens = screens
     if restored_screens is not None:
         for key, entry in screens.items():
@@ -1740,6 +1762,14 @@ class _Compiler:
         self.assigned_rows = []
         self.branch_domains = {}
         self.arm_calculations = {}
+        self.formula_reviews = {}
+        self.formula_decisions = {}
+        self.review_source = source_data
+        self.display_reviews = {}
+        self.display_decisions = {}
+        self.display_checks = {}
+        self.display_conditions = {}
+        self.bound_displays = set()
         self.writers = writer_counts(self.execution_flow)
         self.writer_spellings = Counter()
         for key, count in self.writers.items():
@@ -3560,6 +3590,9 @@ class _Compiler:
                     return match
             # Never infer absence from a missing native answer in a draft.
             qid = inactive_question_test(test) if branch_id or admission_id else None
+            if qid and (branch_id or admission_id, qid) in self.display_conditions:
+                self.bound_displays.add((branch_id or admission_id, qid))
+                return self.display_conditions[branch_id or admission_id, qid]
             if branch_id and self.before_first_placement(branch_id, test, qid):
                 later.add((qid, test["Operator"]))
                 return "False"
@@ -9888,6 +9921,8 @@ class _Compiler:
                 # Commit a shared set of quota reads only after every arm
                 # and its body can be represented by a native allocation.
                 reads = {}
+                if not guard:
+                    admission_display(self, node)
                 gated = self.conditional_draw_arms(node, quota_reads=reads)
                 if not gated:
                     reads.clear()

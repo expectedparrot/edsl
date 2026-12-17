@@ -7,7 +7,7 @@ from click.testing import CliRunner
 
 from edsl import Survey
 from edsl.__main__ import app
-from edsl.interop.qsf import import_qsf
+from edsl.interop.qsf import QSFImportWarning, import_qsf
 from tests.surveys.test_qsf_native_randomization import instrument, randomizer
 
 
@@ -107,3 +107,92 @@ def test_unproven_computations_preserve_review(case):
     assert not any(a["kind"] == "arm_calculation" for a in report.assignments)
     if case == "syntax":
         assert any(d.feature == "ArmCalculation" and d.source_id == "FL_score1" for d in report.diagnostics)
+
+
+def broken_score(index=1):
+    data, arm = experiment()
+    fields = arm["Flow"][index + 1]["Flow"][0]["EmbeddedData"]
+    fields[0]["Value"] = "$e{ 2 * e://Field/previous - 1) }"
+    return data, arm
+
+
+@pytest.mark.parametrize("index", [1, 2])
+def test_repair_only_the_confirmed_arm_formula(tmp_path, index):
+    from copy import deepcopy
+    from tests.test_cli_qsf import invoke
+
+    data, _ = broken_score(index)
+    untouched = deepcopy(data)
+    path = tmp_path / "study.qsf"
+    path.write_text(json.dumps(data))
+    opts = ("--allocation-scope", "trial")
+    _, draft = invoke(path, tmp_path / "draft.ep", *opts)
+    fid = f"FL_score{index}"
+    decisions = draft["data"]["arm_formula_repairs"]
+    assert list(decisions) == [fid]
+    assert decisions[fid]["field"] == "score"
+    assert decisions[fid]["original"] == "$e{ 2 * e://Field/previous - 1) }"
+    assert decisions[fid]["replacement"] is None
+    assert draft["data"]["arm_calculation_reviews"][0]["flow_id"] == fid
+    decisions[fid]["replacement"] = "$e{ 4 * e://Field/previous + 1 }"
+    settings = tmp_path / "confirmed.json"
+    settings.write_text(json.dumps(decisions))
+    result, ready = invoke(path, tmp_path / "ready.ep", *opts, "--arm-formula-repairs", str(settings))
+    assert result.exit_code == 0, result.output
+    assert ready["data"]["arm_formula_repairs"] == decisions
+    assert "arm_calculation_reviews" not in ready["data"]
+    saved = json.loads((tmp_path / "ready.ep.qsf-report.json").read_text())
+    assert saved["arm_formula_repairs"] == decisions
+    with pytest.warns(QSFImportWarning, match="Validation"):
+        survey = Survey.from_qsf(data, allocation_scope="trial", arm_formula_repairs=decisions)
+    survey = Survey.from_dict(survey.to_dict())
+    init, plan = ready["data"]["arm_calculations"]
+    for pos, choice in enumerate(["Buy", "Sell"], 1):
+        ctx = {plan["decision"]["question"]: {"answer": choice}}
+        previous = init["fields"]["previous"]
+        ctx[previous] = survey[previous].answer_question_directly(ctx)
+        actual = survey[plan["fields"]["score"]].answer_question_directly(ctx)["answer"]
+        assert actual == (3 if pos == index else (0 if pos == 1 else -1))
+    assert data == untouched
+    assert import_qsf(data, allocation_scope="trial").arm_formula_repairs[fid]["replacement"] is None
+
+
+@pytest.mark.parametrize("bad", ["scope", "mapping", "missing", "extra", "changed", "valid", "duplicate",
+                                 "field", "original", "unsafe", "unknown", "unbounded", "downstream",
+                                 "malformed", "empty", "self", "random", "unconfirmed", "shared"])
+def test_repair_requires_a_broken_write_and_valid_whole_chain(bad):
+    data, arm = broken_score()
+    fid = "FL_score1"
+    steps = arm["Flow"]
+    if bad == "shared":
+        for i in (2, 3):
+            steps[i]["Flow"][0]["EmbeddedData"][0]["Value"] = "$e{ 1 }"
+            steps[i]["Flow"][0]["EmbeddedData"][1]["Value"] = "$e{ 2) }"
+        assert not import_qsf(data, allocation_scope="test").arm_formula_repairs
+        return
+    record = import_qsf(data, allocation_scope="test").arm_formula_repairs[fid]
+    record["replacement"] = "$e{ 1 }"
+    decisions = {fid: record}
+    if bad == "mapping":
+        decisions = [fid]
+    elif bad == "missing":
+        decisions = {}
+    elif bad == "extra":
+        decisions["FL_other"] = record
+    elif bad == "changed":
+        steps[1]["EmbeddedData"][0]["Value"] = "$e{ .25 }"
+    elif bad == "valid":
+        steps[2]["Flow"][0]["EmbeddedData"][0]["Value"] = "$e{ .5 }"
+    elif bad == "duplicate":
+        steps[1]["FlowID"] = fid
+    elif bad in ("field", "original"):
+        record[bad] = "other"
+    elif bad != "scope":
+        record["replacement"] = {
+            "unsafe": "$e{ fn(1) }", "unknown": "$e{ e://Field/missing }",
+            "unbounded": "$e{ 1 / (2 - 2) }", "downstream": "$e{ 101 }",
+            "malformed": "$e{ 2 + }", "empty": "", "self": "$e{ e://Field/score }",
+            "random": "${rand://int/1:2}", "unconfirmed": None,
+        }[bad]
+    with pytest.raises(ValueError, match="arm_formula_repairs"):
+        import_qsf(data, allocation_scope=None if bad == "scope" else "test", arm_formula_repairs=decisions)

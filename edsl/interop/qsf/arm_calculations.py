@@ -2,6 +2,7 @@
 
 import ast
 from dataclasses import dataclass
+from hashlib import sha256
 import json
 import math
 import operator
@@ -131,6 +132,39 @@ class Batch:
     inputs: set
 
 
+def _review_formula(compiler, fid, key, formula):
+    """Only offer a correction for one unambiguous, syntactically broken write."""
+    def occurrences(step):
+        return int(step.id == fid) + sum(occurrences(child) for child in step.children)
+
+    if not isinstance(fid, str) or not fid or occurrences(compiler.source.flow) != 1:
+        return None
+    record = dict(
+        field=key, original=formula, replacement=None,
+        source_hash=sha256(json.dumps(compiler.review_source, separators=(",", ":")).encode()).hexdigest(),
+    )
+    compiler.formula_reviews[fid] = record
+    supplied = compiler.formula_decisions.get(fid)
+    if (not isinstance(supplied, dict) or not isinstance(supplied.get("replacement"), str)
+            or dict(supplied, replacement=None) != record):
+        return None
+    return supplied["replacement"]
+
+
+def verify_formula_repairs(compiler, result):
+    """An accepted correction must have reached a compiled arm, including downstream writes."""
+    result.arm_formula_repairs = compiler.formula_reviews
+    for fid, supplied in compiler.formula_decisions.items():
+        review = result.arm_formula_repairs.get(fid)
+        if (not review or review["replacement"] is None or supplied != review
+                or not any(a.get("kind") == "arm_calculation" and fid in a["flow_ids"]
+                           and review["field"] in a["fields"] for a in result.assignments)):
+            raise ValueError(
+                f"Could not apply arm_formula_repairs at {fid}. Keep the draft details, "
+                "confirm a valid replacement and check the full calculation chain."
+            )
+
+
 def _batch(compiler, steps, earlier, domains):
     step = steps[0]
     if step.type == "branch":
@@ -180,9 +214,19 @@ def _batch(compiler, steps, earlier, domains):
             batch.formulas[key] = None
         else:
             def checked_formula(formula, fid):
+                before = batch.inputs.copy()
                 try:
                     return _formula(formula, resolve)
                 except SyntaxError:
+                    # After the first field a paired batch shares its writes.
+                    # A decision for one branch must never edit its sibling.
+                    if not decision or index == 0:
+                        replacement = _review_formula(compiler, fid, key, formula)
+                        if replacement is not None:
+                            batch.inputs = before
+                            checked = _formula(replacement, resolve)
+                            compiler.formula_reviews[fid]["replacement"] = replacement
+                            return checked
                     compiler.report(fid, "ArmCalculation", f"Invalid arithmetic in {key}. Check operators and parentheses.")
                     raise
 

@@ -81,3 +81,82 @@ def test_ambiguous_source_remains_under_review(case):
     report = import_qsf(data, allocation_scope="study")
     assert not report.inactive_branch_sources
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
+
+
+def test_verified_external_display_is_per_respondent_and_precedes_allocation(tmp_path):
+    import json
+
+    from edsl import Agent, Model, Scenario, ScenarioList
+    from tests.test_cli_qsf import invoke
+
+    data = gated(displayed("QID99"))
+    original = deepcopy(data)
+    scope = {"allocation_scope": "study"}
+    draft = import_qsf(data, **scope)
+    fid, = draft.admission_displays
+    record = draft.admission_displays[fid]
+    assert record["external"] is None and record["question_id"] == "QID99"
+    assert len(record["branch_ids"]) == len(draft.inactive_branch_sources) == 3
+    decision = {fid: dict(record, external=True)}
+    report = import_qsf(data, **scope, admission_displays=decision)
+    assert report.admission_displays == decision and data == original
+    assert not report.diagnostics and not report.inactive_branch_sources
+    survey = Survey.from_dict(Survey.from_qsf(data, **scope, admission_displays=decision, strict=True).to_dict())
+    plan, = report.assignments
+    values = [None, False, "true", 1, True]
+    rows = ScenarioList([Scenario({"index": i, record["scenario_field"]: v}) for i, v in enumerate(values)])
+    results = survey.by(rows).by(Agent(traits={"respondent_id": "test"})).by(
+        Model("test", canned_response="ok")
+    ).run(cache=False, disable_remote_inference=True, disable_remote_cache=True, progress_bar=False,
+          stop_on_exceptions=True)
+    assert len(results) == len(values)
+    for row in results:
+        eligible = values[row.scenario["index"]] is True
+        assert row.answer[plan["admission_display_check"]] == int(eligible)
+        assert (row.answer.get(plan["question"]) is not None) == eligible
+    missing, = run(survey, ["no_record"])
+    assert missing.answer.get(plan["question"]) is None
+    src, flags = tmp_path / "source.qsf", tmp_path / "flags.json"
+    src.write_text(json.dumps(data))
+    flags.write_text(json.dumps(decision))
+    result, receipt = invoke(src, tmp_path / "study.ep", "--allocation-scope", "study",
+                             "--admission-displays", str(flags))
+    assert result.exit_code == 0, result.output
+    assert receipt["data"]["admission_displays"] == decision
+    assert json.loads((tmp_path / "study.ep.qsf-report.json").read_text())["admission_displays"] == decision
+
+
+@pytest.mark.parametrize("case", ["unconfirmed", "false", "numeric", "column", "stale", "extra",
+                                   "scope", "duplicate", "different", "or", "negative", "library", "placed"])
+def test_no_blanket_admission_or_partial_binding(case):
+    data = gated(displayed("QID99"))
+    draft = import_qsf(data, allocation_scope="study")
+    fid, = draft.admission_displays
+    record = dict(draft.admission_displays[fid], external=True)
+    decision = {fid: record}
+    elements = data["SurveyElements"]
+    arms = elements[-1]["Payload"]["Flow"][0]["Flow"]
+    if case in ("unconfirmed", "false", "numeric"):
+        record["external"] = {"unconfirmed": None, "false": False, "numeric": 1}[case]
+    elif case == "column":
+        record["scenario_field"] = "other"
+    elif case == "stale":
+        elements[0]["Payload"]["QuestionText"] = "Changed"
+    elif case == "extra":
+        decision["unknown"] = record
+    elif case == "duplicate":
+        arms[1]["FlowID"] = arms[0]["FlowID"]
+    elif case == "different":
+        arms[0]["BranchLogic"]["0"]["0"] = displayed("QID100")
+    elif case == "or":
+        arms[0]["BranchLogic"]["0"]["1"] = dict(literal(True), Conjuction="Or")
+    elif case == "negative":
+        arms[0]["BranchLogic"]["0"]["0"] = displayed("QID99", "NotDisplayed")
+    elif case == "library":
+        elements[-2]["Payload"][0]["ReferencedBlockID"] = "BL_missing"
+    elif case == "placed":
+        elements[-2]["Payload"][0]["BlockElements"].append(dict(Type="Question", QuestionID="QID99"))
+    if case in {"duplicate", "different", "or", "negative", "library", "placed"}:
+        assert not import_qsf(data, allocation_scope="study").admission_displays
+    with pytest.raises(ValueError, match="admission_displays"):
+        import_qsf(data, allocation_scope=None if case == "scope" else "study", admission_displays=decision)

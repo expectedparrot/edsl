@@ -1824,6 +1824,8 @@ class Survey(Base):
         choice_layouts: Optional[dict] = None,
         scale_totals: Optional[dict] = None,
         country_code_replacements: Optional[dict] = None,
+        admission_displays: Optional[dict] = None,
+        arm_formula_repairs: Optional[dict] = None,
         restored_screens: Optional[dict] = None,
         empty_branch_conditions: Optional[dict] = None,
         quota_exit_priority: Optional[list[str]] = None,
@@ -1837,6 +1839,8 @@ class Survey(Base):
         Use choice_layouts for author-confirmed orders missing from the QSF.
         Pass confirmed independent controls in scale_totals for ambiguous totals.
         Use country_code_replacements for confirmed corrections to unreachable exits.
+        Use admission_displays to bind verified external question display flags.
+        Pass confirmed corrections to broken feedback formulas in arm_formula_repairs.
         Use restored_screens for a confirmed archived radio item and its exit operator.
         Pass confirmed take_branch values in empty_branch_conditions from the draft.
         List simultaneous automatic exits in quota_exit_priority, highest first.
@@ -1860,6 +1864,8 @@ class Survey(Base):
             choice_layouts=choice_layouts,
             scale_totals=scale_totals,
             country_code_replacements=country_code_replacements,
+            admission_displays=admission_displays,
+            arm_formula_repairs=arm_formula_repairs,
             restored_screens=restored_screens,
             empty_branch_conditions=empty_branch_conditions,
             quota_exit_priority=quota_exit_priority,

@@ -1155,6 +1155,48 @@ standard choice and a write-in on every route. For imported recaps, compare
 each `data.redundant_choice_pipes[].sources` key with the original gate
 options and confirm that the missing ID contributes no text.
 
+### Confirming a feedback formula
+
+Run `ep surveys import-qsf study.qsf -o draft.ep --allocation-scope pilot`
+and inspect `data.arm_formula_repairs`. For a malformed expression such as
+`$e{ 2 * e://Field/prior - 1) }`, check the intended offset and grouping
+with the study author. Removing a parenthesis can still produce the wrong
+probability. Save the mapping as `formulas.json`, keeping the flow ID,
+field, original expression and source hash. Change only `replacement`
+to the confirmed QSF formula. Import again with `--arm-formula-repairs
+formulas.json`. Check both choices and the unselected group.
+
+This option applies only to a syntax error in an identifiable numeric
+write. A correction must pass the same input, arithmetic and range checks
+as the original calculation chain. A single decision cannot change a
+shared write in both branches. EDSL preserves the original QSF.
+
+### When a missing question controls entry to every group
+
+Inspect `data.admission_displays` when all alternatives of a balanced
+pick-one draw require the same absent question to have been displayed.
+By default the draw stays closed. If a trusted system records that
+display outside the survey, confirm the question and every listed branch,
+including nested branches. Save that entry in `displays.json` and set
+`external` to `true`. This enables a lookup for each respondent.
+Provide the listed `scenario_field` in the attached ScenarioList. Only
+Boolean `true` admits that respondent. Missing values, `false`, numbers
+and strings skip allocation. Test each case before distributing the survey.
+
+A record of display cannot establish consent. Collect any required consent
+separately and control access to the scenario data. Never populate this
+field from a respondent-controlled URL. If the missing question belongs
+in the survey, recover the original content and placement before launch.
+
+```sh
+ep surveys import-qsf study.qsf -o study.ep --allocation-scope pilot \
+  --arm-formula-repairs formulas.json --admission-displays displays.json
+```
+
+Use either option independently. The Python arguments to `import_qsf`
+and `Survey.from_qsf` are `arm_formula_repairs` and `admission_displays`.
+Recheck decisions after changing the source. A stale hash fails validation.
+
 ### Follow-ups from side-by-side ratings
 
 For one radio scale, use a `QuestionMatrix`. Give personalized statements

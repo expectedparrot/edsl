@@ -136,6 +136,16 @@ def _scenario_attachment(package):
     help="JSON from data.country_code_replacements with confirmed ISO replacement_code values.",
 )
 @click.option(
+    "--admission-displays", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="JSON from data.admission_displays with external set to true for verified display flags. "
+         "Requires --allocation-scope and a trusted Boolean scenario column per missing question.",
+)
+@click.option(
+    "--arm-formula-repairs", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="JSON from data.arm_formula_repairs with a confirmed replacement formula per flow ID. "
+         "Requires --allocation-scope.",
+)
+@click.option(
     "--restored-screens", type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="JSON from data.restored_screens confirming placement and Selected or NotSelected for a deleted radio item.",
 )
@@ -188,6 +198,8 @@ def import_qsf_command(
     scale_total_evidence,
     slider_sources,
     country_code_replacements,
+    admission_displays,
+    arm_formula_repairs,
     restored_screens,
     empty_branch_conditions,
 ):
@@ -666,6 +678,10 @@ def import_qsf_command(
                 _read_mapping(country_code_replacements, "flow IDs to country code replacements")
                 if country_code_replacements else None
             ),
+            admission_displays=_read_mapping(admission_displays, "draw IDs to confirmed external display records")
+            if admission_displays else None,
+            arm_formula_repairs=_read_mapping(arm_formula_repairs, "flow IDs to confirmed formula corrections")
+            if arm_formula_repairs else None,
             restored_screens=_read_mapping(restored_screens, "flow IDs to confirmed screens")
             if restored_screens else None,
             empty_branch_conditions=(
@@ -825,6 +841,8 @@ def import_qsf_command(
         "video_bindings": report.video_bindings,
         "slider_sources": report.slider_sources,
         "country_code_replacements": report.country_code_replacements,
+        "admission_displays": report.admission_displays,
+        "arm_formula_repairs": report.arm_formula_repairs,
         "restored_screens": report.restored_screens,
         "empty_branch_conditions": report.empty_branch_conditions,
         "text_prefills": {
@@ -1877,6 +1895,8 @@ def import_qsf_command(
         "video_bindings": report.video_bindings,
         "slider_sources": report.slider_sources,
         "country_code_replacements": report.country_code_replacements,
+        "admission_displays": report.admission_displays,
+        "arm_formula_repairs": report.arm_formula_repairs,
         "restored_screens": report.restored_screens,
         "empty_branch_conditions": report.empty_branch_conditions,
         "repeated_choice_ids": report.repeated_choice_ids,
