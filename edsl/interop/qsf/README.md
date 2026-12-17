@@ -863,6 +863,22 @@ A branch containing a stop still has an action even when its condition
 is blank. A branch inside a draw may affect eligibility. Both require
 their own routing checks.
 
+**Repeated follow-ups.** If each round ends with a two-choice question
+asking whether to continue, check `data.repeated_followups` in the CLI
+report. An extra empty branch around the last selection test can be an
+editor artifact. EDSL infers that the wrapper adds no test only for a
+repeated sequence of at least three rounds with at least two intact
+parallel sequences. The copies within a sequence must match, with only
+the continuation question omitted from the final round. Check the cited
+`peer_flow_ids`, the final `source_qid` and all item display conditions.
+An inference is flagged for review. Test both answers on the penultimate
+page. A confirmed `--empty-branch-conditions` decision overrides it.
+
+For a new design, give each round distinct question names. Gate each
+successive round on its preceding continuation answer and preserve the
+entry condition. End the last round without another continuation prompt.
+Keep screen-outs and quota decisions separate from these page rules.
+
 For a blank Boolean expression with actions in a fixed path, inspect
 `report.empty_branch_conditions`. The QSF doesn't say whether the
 branch runs. Confirm the intended behavior with the author or a

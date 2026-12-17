@@ -58,6 +58,7 @@ from .display_graphics import archived_graphic_link, attach_picture_form, bound_
 from .treatment_prompts import formatted_message, panel_fragments, label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .best_worst import best_worst
 from .branch_followups import branch_followup
+from .repeated_followups import repeated_followups
 from .cell_followups import cell_followup, entry_table
 from .displayed_choices import field_sample, option_lookup
 from .heat_maps import heat_map, region_index, surplus_region_tests, uniform_click_slots
@@ -1233,6 +1234,7 @@ def import_qsf(
     rejected = set()
     while True:
         compiler = _Compiler(parsed, raw_questions, **settings)
+        compiler.repeated_followups = repeated_followups(compiler, conditions)
         compiler.branch_decisions = {
             key: entry["take_branch"] for key, entry in conditions.items()
             if entry["take_branch"] is not None
@@ -1707,6 +1709,7 @@ class _Compiler:
         self.rotation_scores = rotation_scores(self, self.execution_flow) if self.has_repeats else {}
         self.prior_choice_pages = {}
         self.branch_decisions = {}
+        self.repeated_followups = {}
         self.active_answer_branch = None
         self.branch_choice_pipes = {}
         self.branch_answers = {}
@@ -5474,6 +5477,16 @@ class _Compiler:
         if (self.branch_decisions and node.id in self.branch_decisions and not position_test and not uncertain
                 and node.branch_logic == {"Type": "BooleanExpression"}):
             expr = str(self.branch_decisions.pop(node.id))
+        elif (self.repeated_followups and node.id in self.repeated_followups
+              and guard and not uncertain and not position_test):
+            plan = self.repeated_followups[node.id]
+            self.assignments.append(plan)
+            self.report(
+                node.id, "RepeatedFollowup",
+                "Treated an empty wrapper as transparent in a repeated sequence. "
+                f"Confirm the final test on {plan['source_qid']} or supply empty_branch_conditions.",
+            )
+            expr = "True"
         elif position_test:
             expr = position_test
         elif self.quotas and not uncertain and _uses_quota(node.branch_logic):

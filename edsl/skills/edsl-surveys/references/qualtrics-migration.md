@@ -908,6 +908,22 @@ Inspect `data.allocations[].alternatives[].implicit_empty_blocks` for local Stan
 
 Check `data.inactive_branch_sources` for `before_first_placement`. A positive test before its source cannot trigger on a fresh response. Keep the later question in place, try both answers to any earlier OR term and check that the saved survey takes the correct path. If building from a brief, put the controller before the branch on every route. Check `data.empty_branches` for top-level branches without actions. An empty predicate above an actual stop needs review.
 
+**Repeated follow-ups.** If each round ends with a two-choice question
+asking whether to continue, check `data.repeated_followups` in the CLI
+report. An extra empty branch around the last selection test can be an
+editor artifact. EDSL infers that the wrapper adds no test only for a
+repeated sequence of at least three rounds with at least two intact
+parallel sequences. The copies within a sequence must match, with only
+the continuation question omitted from the final round. Check the cited
+`peer_flow_ids`, the final `source_qid` and all item display conditions.
+An inference is flagged for review. Test both answers on the penultimate
+page. A confirmed `--empty-branch-conditions` decision overrides it.
+
+For a new design, give each round distinct question names. Gate each
+successive round on its preceding continuation answer and preserve the
+entry condition. End the last round without another continuation prompt.
+Keep screen-outs and quota decisions separate from these page rules.
+
 For `data.empty_branch_conditions`, identify which actions run when
 every parent condition passes. Ask for evidence of a constant decision
 at that point. Copy only confirmed entries into a JSON object keyed by

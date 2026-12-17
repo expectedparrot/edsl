@@ -177,6 +177,8 @@ def import_qsf_command(
     For data.empty_branch_conditions, keep the survey and flow IDs and
     set take_branch only for confirmed conditions. A true value still
     requires every parent condition. Omit unresolved entries.
+    Check data.repeated_followups for inferred wrappers around the last
+    selection test of a repeated series. Confirm the final visit.
     Check data.discard_on_exit for server stops that remove the human response.
     Check data.numeric_entry_searches for numeric answers used as text in
     a Contains branch. Test the original spelling, including leading zeros.
@@ -829,6 +831,7 @@ def import_qsf_command(
             {"flow_id": a["flow_id"], "fields": a["fields"]}
             for a in report.assignments if a.get("kind") == "score_field_write"
         ],
+        "repeated_followups": [a for a in report.assignments if a.get("kind") == "repeated_followup"],
         "branch_followups": [
             a for a in report.assignments if a.get("kind") == "branch_followup"
         ],
@@ -1768,6 +1771,7 @@ def import_qsf_command(
         "slider_sources": report.slider_sources,
         "empty_branch_conditions": report.empty_branch_conditions,
         "repeated_choice_ids": report.repeated_choice_ids,
+        "repeated_followups": summary["repeated_followups"],
         "branch_followups": summary["branch_followups"],
         "grouped_integers": summary["grouped_integers"],
         "rotation_scores": summary["rotation_scores"],
