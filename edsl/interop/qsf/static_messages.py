@@ -351,10 +351,12 @@ class _StyledLines(HTMLParser):
     unknown_decl = handle_decl
 
 
-def styled_passage(text):
+def styled_passage(text, *, allow_indent=False):
     if not text or "<" not in text or any(t in text for t in ("${", "{{", "{%", "{#")):
         return None
     parser = _StyledLines(has_italics=bool(re.search(r"<(?:em|i)\b", text, re.I)))
+    if allow_indent:
+        parser.properties = parser.properties | {"margin-left"}
     try:
         parser.feed(text)
         parser.close()
@@ -366,9 +368,9 @@ def styled_passage(text):
     return parser.lines
 
 
-def render_styled_passage(name, lines):
+def render_styled_passage(name, lines, *, container=".edsl-question-text"):
     """Emit only native Markdown and rules scoped to its rendered elements."""
-    root = f'.edsl-survey-item[data-question-name="{name}"] .edsl-question-text'
+    root = f'.edsl-survey-item[data-question-name="{name}"] {container}'
     if not lines:
         return "&#160;", root + " > p { display: none; }"
     rules = [root + " { white-space: normal; }", root + " > p { margin: 0; }"]

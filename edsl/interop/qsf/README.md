@@ -1385,6 +1385,25 @@ A zero is a value. A skipped controller cannot establish that the
 respondent left a visible row empty. Review dynamic cutoffs, ambiguous
 visits and sliders with a separate opt-out.
 
+A group can collect a slider on a fixed page before shuffling its
+follow-ups. The entire group can itself move. The importer checks that
+the source precedes every possible order and uses native block orders
+and numerical skip rules. A prompt such as
+`$e{q://QID6/ChoiceNumericEntryValue/1 - 1}` uses the submitted row
+value and a decimal offset. A missing answer renders an empty value.
+No offset is applied to the initial thumb position.
+
+For feedback that repeats a slider answer before a separate illustration,
+supply the original raster with `--graphic`. Try a blank submission,
+zero and a nonzero value. Reopen the message and check that the value,
+picture and any footer appear in that order. Only text slots may read
+a response. Picture attributes stay static.
+
+A single matrix with a missing advanced row layout and a consistent
+reversal flag still appears in `data.choice_layouts`. Inspect the block
+plan's `question_reviews`. The outer shuffle can run independently when
+no other placement shares the flag. Recover the row layout separately.
+
 When each branch in a group checks an earlier rating for equality and
 adds one to the same integer counter, the importer can emit one compute
 question for the group. Every check retains its branch, row and answer

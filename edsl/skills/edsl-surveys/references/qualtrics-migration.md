@@ -1080,6 +1080,16 @@ in order. Compare the [original and updated scores](score-snapshots.md) with
 the branch taken and skipped. A skipped question adds zero. A skipped write
 keeps the preceding value.
 
+For an estimate followed by shuffled confidence questions, keep the
+estimate first in its group. Shuffle whole follow-up blocks within that
+group, then let the outer draw move the group as a unit. Use numerical
+skip rules on the submitted estimate. Check both boundaries and confirm
+that each response reveals exactly one interval in each follow-up block.
+Verify `$e{q://QID6/ChoiceNumericEntryValue/1 + 1}` against the row ID.
+If feedback includes a picture, pass the file with `--graphic` and check
+the caption, file and footer after a changed response. An unresolved
+row layout on another grid can still appear in `question_reviews`.
+
 For a conditional payout, read `data.conditional_slider_updates` from
 `ep surveys import-qsf`. Confirm the slider row in `answer_inputs` and
 the prior values in `field_inputs`. To build one from a brief, ask for a

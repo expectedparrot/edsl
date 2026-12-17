@@ -143,6 +143,92 @@ def bound_passage(compiler, text, name):
     return message
 
 
+def slider_feedback(compiler, text, name, answers):
+    """Render submitted row values before an illustration in a display question."""
+    from .piping import _TEXT, SliderValues
+    from .static_messages import render_styled_passage, styled_passage
+
+    prefix = "QsfSliderFeedback"
+    if prefix in unescape(text):
+        return None
+    slots = {}
+
+    def mask(match):
+        binding = answers.get(match.groups())
+        if match[2] != "ChoiceNumericEntryValue" or not isinstance(binding, SliderValues):
+            return match[0]
+        key = f"{prefix}{len(slots)}End"
+        slots[key] = binding.expression()
+        return key
+
+    masked = _TEXT.sub(mask, text)
+    if not slots:
+        return None
+    fields = compiler.graphic_fields.copy()
+    used = compiler.scenario_field_names | compiler.names
+    # Validate the full fragment, including attributes and graphic source,
+    # before turning the text portions into independently rendered Markdown.
+    _, nodes, _, _ = graphic_prompt(masked, name, compiler.graphics, fields, used)
+
+    def pictures(parts):
+        for part in parts:
+            if isinstance(part, dict):
+                if part["tag"] == "img":
+                    yield part
+                yield from pictures(part.get("children", []))
+
+    image, = pictures(nodes)
+    marked, count = re.subn(r"<img\b[^>]*>", prefix + "Image", masked, flags=re.I)
+    lines = styled_passage(marked, allow_indent=True)
+    if count != 1 or not lines:
+        raise ValueError("Slider feedback needs one separate picture")
+    pos, = [i for i, line in enumerate(lines) if line.text.strip() == prefix + "Image"]
+    before, after = lines[:pos], lines[pos + 1:]
+    if not before or lines[pos].style.keys() - {"text-align"}:
+        raise ValueError("Unsupported feedback picture layout")
+    block = ".edsl-survey-message-question > div > div"
+    body, styles = render_styled_passage(
+        name, before, container=block + ":first-child > .edsl-question-text"
+    )
+    for token, value in slots.items():
+        if body.count(token) != 1:
+            raise ValueError("Slider values must precede the feedback picture")
+        body = body.replace(token, value)
+    pieces = [body, _reference(image["field"], image.get("alt", ""))]
+    # Coopr resolves the file into a separate block between the two text
+    # blocks. Numbered paragraph styles start over in the second block.
+    css = [styles]
+    root = f'.edsl-survey-item[data-question-name="{name}"]'
+    layout = ["max-width: 100%", "height: auto"]
+    if image.get("width"):
+        layout.append(f"width: {image['width']}px")
+    if image.get("height"):
+        if image.get("width"):
+            layout.append(f"aspect-ratio: {image['width']} / {image['height']}")
+        else:
+            layout.append(f"max-height: {image['height']}px")
+    alignment = lines[pos].style.get("text-align", "left")
+    if alignment == "center":
+        layout.append("margin-inline: auto")
+    elif alignment == "right":
+        layout.append("margin-left: auto")
+    elif alignment != "left":
+        raise ValueError("Unsupported feedback alignment")
+    css.append(root + " .edsl-question-image { " + "; ".join(layout) + "; }")
+    if after:
+        footer, styles = render_styled_passage(
+            name, after, container=block + ":last-child > .edsl-question-text"
+        )
+        pieces.append(footer)
+        css.append(styles)
+    message = SurveyMessage(question_name=name, question_text="\n\n".join(pieces))
+    compiler.graphic_fields.update(fields)
+    compiler.scenario_field_names.update(used)
+    compiler.names.update(field for field, _ in fields.values())
+    compiler.message_css[name] = "\n".join(css)
+    return message
+
+
 def _numeric_caption(text, numbers):
     """Protect generated answer references from literal Markdown escaping."""
     from .piping import PROMPT_FIELD

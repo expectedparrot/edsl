@@ -136,6 +136,41 @@ def branch_draw_condition(compiler, branch, draw, arm):
     return boolean_expression(arm.branch_logic, earlier_choice, lambda _, parts: all(parts))
 
 
+def preceding_slider_test(compiler, group, draw, branch):
+    """Defer comparisons with a fixed slider before a nested permutation.
+
+    At outer-draw preflight the slider has no native name yet. Only direct
+    earlier blocks in the same group can supply the value. The inner draw
+    must still compile the actual numerical test after those blocks run.
+    """
+    if not compiler.closed_inventory:
+        return False
+    sources = set()
+    for step in group.children:
+        if step is draw:
+            break
+        if _has_jump(compiler, step):
+            return False
+        sources.update(_fixed_sources(compiler, step))
+    else:
+        return False
+
+    def comparison(test):
+        qid = test.get("QuestionID")
+        if (
+            test.get("Type") == "Expression" and test.get("LogicType") == "Question"
+            and isinstance(qid, str) and qid in sources and qid not in compiler.duplicate_qids
+            and compiler.question_placements[qid] == 1
+            and compiler.raw[qid].get("QuestionType") == "Slider"
+            and compiler.numeric_row_locator(test)
+            and test.get("Operator") in ("LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual")
+        ):
+            return True
+        return None
+
+    return boolean_expression(branch.branch_logic, comparison, lambda _, parts: all(parts))
+
+
 def group_condition(compiler, shuffle, group, branch, positions):
     """Defer local answers until their visit, or prove a sibling presence check."""
     if not compiler.closed_inventory:

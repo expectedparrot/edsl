@@ -42,7 +42,7 @@ from .drill_down import deleted_drill_down_template, drill_down_question, drill_
 from .shuffled_treatments import grouped_integer_services, shuffled_treatments
 from .page_writes import PageWrites, emit_page_writes, page_writes
 from .first_display import first_display, prior_selection, shuffled_sources
-from .group_conditions import _has_jump, bind_positions, branch_draw_condition, group_condition, valid_sources
+from .group_conditions import _has_jump, bind_positions, branch_draw_condition, group_condition, preceding_slider_test, valid_sources
 from .budget_math import BudgetMath, calculated_content
 from .group_rank import GroupRankColumns, group_rank_question
 from .picture_options import picture_options
@@ -53,7 +53,7 @@ from .numeric_rows import (
 from .matrix_entries import (
     bind_entries, budget_entry_choices, carried_matrix_rows, entered_form_rows, selected_checkbox_rows, form_choice_options, form_option_params, form_option_keys, grid_source, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
-from .display_graphics import archived_graphic_link, attach_picture_form, bound_passage, fixed_graphic_text, editor_passage, graphic_message, graphic_prompt, picture_form, reading_passage
+from .display_graphics import archived_graphic_link, attach_picture_form, bound_passage, fixed_graphic_text, editor_passage, graphic_message, graphic_prompt, picture_form, reading_passage, slider_feedback
 from .treatment_prompts import formatted_message, panel_fragments, label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .best_worst import best_worst
 from .branch_followups import branch_followup
@@ -2635,14 +2635,34 @@ class _Compiler:
                     or policy.keys() - {
                         "Type", "Advanced", "TotalRandSubset", "EvenPresentation", "ConsistentScaleReversal",
                     }
-                    # Consistent reversal can link multiple questions.
-                    or policy.get("ConsistentScaleReversal") not in (None, False, "false")
+                    # Keep a missing row layout under review. A lone
+                    # reversal flag cannot link this grid to another
+                    # placement or change the surrounding block order.
+                    or (policy.get("ConsistentScaleReversal") not in (None, False, "false")
+                        and not self.isolated_row_reversal(qid, feature, policy))
                 ):
                     return None
             elif feature not in ("PipedText", "DefaultChoices"):
                 return None
             reviews[qid, feature] = {"qid": qid, "feature": feature}
         return list(reviews.values())
+
+    def isolated_row_reversal(self, qid, feature, policy):
+        if not (
+            feature == "Randomization" and self.raw[qid].get("QuestionType") == "Matrix"
+            and policy.get("Type") == "Advanced" and policy.get("Advanced") is None
+            and policy.get("ConsistentScaleReversal") in (True, "true")
+            and policy.get("TotalRandSubset") in (None, "")
+            and self.question_placements[qid] == 1 and qid not in self.duplicate_qids
+        ):
+            return False
+        return not any(
+            isinstance(raw.get(key), dict)
+            and raw[key].get("ConsistentScaleReversal") not in (None, False, "false")
+            for other, raw in self.raw.items()
+            for key in ("Randomization", "AnswerRandomization")
+            if (other, key) != (qid, feature)
+        )
 
     def unresolved_order(self, locations):
         for _, _, _, rows, eligibility, _ in locations:
@@ -3587,6 +3607,17 @@ class _Compiler:
                 # A previously submitted, unconditional box can also precede
                 # a screen-out that prevents tracking the whole source block.
                 if previous and raw.get("QuestionType") == "CS" and qid not in self.flow_exposures:
+                    return self.numeric_row_condition(test, previous)
+                # A completed block in an ordered group can precede every
+                # permutation of a later nested draw, even when the outer
+                # group itself moves. Exclude guarded or repeated sources.
+                submitted_row = self.submitted_numbers.get(qid)
+                if (previous and raw.get("QuestionType") == "Slider" and submitted_row
+                        and submitted_row[0] in preceding and not submitted_row[1]
+                        and qid not in self.flow_exposures and qid not in self.duplicate_qids
+                        and test.get("Operator") in (
+                            "LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual"
+                        )):
                     return self.numeric_row_condition(test, previous)
                 # A slider in a fixed slot on a shuffled page is submitted
                 # with the whole page before a later flow branch can run.
@@ -6726,7 +6757,7 @@ class _Compiler:
             & {key.casefold() for key in self.arm_field_references(shuffle)}
         )
 
-    def full_draw_with_conditional_arms(self, node, positions=None, *, enclosing_branch=None):
+    def full_draw_with_conditional_arms(self, node, positions=None, *, enclosing_branch=None, enclosing_group=None):
         """A permutation visits every eligible child; each child keeps its own draws."""
         if (
             not self.plain_draw(node)
@@ -6756,6 +6787,8 @@ class _Compiler:
                         step.branch_logic,
                         preceding=self.preceding_blocks.get((step.block_id, step.id), ()),
                     ) and not (
+                        enclosing_group and preceding_slider_test(self, enclosing_group, node, step)
+                    ) and not (
                         group and group_condition(self, node, group, step, positions)
                     ) and not (
                         top_level and enclosing_branch
@@ -6773,7 +6806,9 @@ class _Compiler:
                 return all(movable(child, parent, branch=scope) for child in step.children)
             if step.type == "randomizer" and len(step.children) > 1:
                 if step.randomizer.present == len(step.children):
-                    return self.full_draw_with_conditional_arms(step, enclosing_branch=branch)
+                    return self.full_draw_with_conditional_arms(
+                        step, enclosing_branch=branch, enclosing_group=group
+                    )
                 if self.exhausts_eligible_branches(step):
                     return True
                 if (group or top_level) and self.independent_group_draw(node, step):
@@ -13252,6 +13287,20 @@ class _Compiler:
                 else:
                     self.picture_options[q.id] = list(option_content)
                     content = q.raw_text
+        picture_message = None
+        if (
+            not archived and not drawn_prompt and q.id not in self.loop_positions
+            and q.type == "descriptive" and raw.get("QuestionType") == "DB"
+            and raw.get("Selector") in ("TB", "PTB") and not q.choices and not q.scale
+            and text_answers and q.raw_text == raw.get("QuestionText")
+            and "ChoiceNumericEntryValue/" in q.raw_text and "<img" in q.raw_text.lower()
+        ):
+            try:
+                picture_message = slider_feedback(self, q.raw_text, name, text_answers)
+            except ValueError as exc:
+                self.report(q.id, "Media", str(exc))
+            if picture_message is not None:
+                content = ""
         # A currency sign can precede an EDSL expression inserted above.
         # Authored template delimiters were already rejected before piping.
         # A Qualtrics arithmetic expression can contain bare answer locators.
@@ -13311,9 +13360,8 @@ class _Compiler:
                 else:
                     q = replace(q, raw_text=caption.question_text)
                 content = ""
-        picture_message = None
         if (
-            q.type == "descriptive" and raw.get("QuestionType") == "DB"
+            picture_message is None and q.type == "descriptive" and raw.get("QuestionType") == "DB"
             and raw.get("Selector") in ("TB", "PTB")
             and not q.choices and not q.scale and not drawn_prompt
             and q.id not in self.loop_positions and q.raw_text == raw.get("QuestionText")

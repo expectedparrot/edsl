@@ -633,6 +633,20 @@ _DECIMAL = r"[0-9]{1,12}(?:\.[0-9]{1,8})?"
 _BUDGET_OPERAND = r"q://QID[0-9]+/ChoiceNumericEntryValue/[0-9]+"
 
 
+def _slider_offset(body, answers):
+    """Apply one signed decimal offset to a submitted slider row."""
+    term = re.fullmatch(rf"\s*({_BUDGET_OPERAND})\s*([+-])\s*({_DECIMAL})\s*", body)
+    if not term:
+        return None
+    source = answers.get(tuple(term[1].removeprefix("q://").split("/")))
+    if not isinstance(source, SliderValues) or len(source.names) != 1:
+        return None
+    name, = source.names
+    offset = term[2] + term[3]
+    ready = f"{name} is defined and {name}.answer is number and {name}.answer is not boolean"
+    return "{{ ([" + name + ".answer, " + repr(offset) + "] | answer_sum if " + ready + " else '') }}"
+
+
 def _budget_product(body, answers):
     """Multiply submitted amounts and constants, dividing only by powers of ten."""
     if len(body) > 512:
@@ -710,6 +724,8 @@ def pipe_answer_math(text, answers):
             return match[0]
         if "*" in match[1]:
             return _scaled_answer(match[1], answers) or _budget_product(match[1], answers) or match[0]
+        if "ChoiceNumericEntryValue/" in match[1]:
+            return _slider_offset(match[1], answers) or match[0]
         terms = match[1].split("+")
         if len(terms) > 128:
             return match[0]
