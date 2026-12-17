@@ -38,8 +38,14 @@ class GroupRankColumns:
         if not self.groups or len(set(self.groups)) != len(self.groups):
             raise ValueError("A group needs a unique label for group/rank export.")
 
-    def decode(self, group_cells, rank_cells, *, text_cells=None, blank=""):
-        """Decode a numeric export, retaining unassigned items and blank responses."""
+    @staticmethod
+    def _check_base(group_base):
+        if type(group_base) is not int or group_base not in (0, 1):
+            raise ValueError("Choose a numeric group_base of 0 or 1 for this question.")
+
+    def decode(self, group_cells, rank_cells, *, text_cells=None, blank="", group_base=0):
+        """Decode numeric cells with an explicit group base and one-based ranks."""
+        self._check_base(group_base)
         if (
             group_cells.keys() != self.choices.keys()
             or rank_cells.keys() != self.choices.keys()
@@ -74,7 +80,8 @@ class GroupRankColumns:
             group, rank = int(group_cell), int(rank_cell)
             if str(group) != group_cell or str(rank) != rank_cell:
                 raise ValueError("Expected canonical integer group and rank codes.")
-            if group >= len(self.groups) or rank < 1:
+            group -= group_base
+            if group < 0 or group >= len(self.groups) or rank < 1:
                 raise ValueError(
                     f"Group or rank outside the source domain for choice {cid}."
                 )
@@ -91,15 +98,16 @@ class GroupRankColumns:
             result[group] = [members[i] for i in range(1, len(members) + 1)]
         return result
 
-    def encode(self, answer, *, blank=""):
+    def encode(self, answer, *, blank="", group_base=0):
         """Return (group cells, rank cells), each keyed by the authored choice ID."""
-        groups, ranks, text = self.encode_with_text(answer, blank=blank)
+        groups, ranks, text = self.encode_with_text(answer, blank=blank, group_base=group_base)
         if any(value != blank for value in text.values()):
             raise ValueError("Use encode_with_text to preserve write-in details.")
         return groups, ranks
 
-    def encode_with_text(self, answer, *, blank=""):
+    def encode_with_text(self, answer, *, blank="", group_base=0):
         """Return group, rank and write-in columns keyed by original choice IDs."""
+        self._check_base(group_base)
         text = {cid: blank for cid, label in self.choices.items() if label in self.write_in_options}
         groups, ranks = dict.fromkeys(self.choices, blank), dict.fromkeys(
             self.choices, blank
@@ -110,7 +118,7 @@ class GroupRankColumns:
             raise ValueError("Answer must contain each source group.")
         ids = {label: cid for cid, label in self.choices.items()}
         assigned = set()
-        for index, group in enumerate(self.groups):
+        for index, group in enumerate(self.groups, start=group_base):
             if not isinstance(answer[group], list):
                 raise ValueError("Each group needs an ordered list of choices.")
             for rank, label in enumerate(answer[group], start=1):

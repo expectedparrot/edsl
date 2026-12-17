@@ -2362,6 +2362,23 @@ save only confirmed entries to `orders.json` and reimport with
 order_evidence="ranks.csv")` to get the same two report fields. Individual
 responses are never included in the report.
 
+**Check picture card order separately from assignment.** With
+`--allocation-scope` and the required `--graphic` inputs, inspect
+`data.inferred_card_shuffles` for a draft full shuffle. This applies when a
+balanced draw selects one of at least three parallel, single-question blocks.
+Each uses one group of image cards with an exact pick count. Exactly one
+layout is missing and every other arm explicitly shuffles all its cards.
+EDSL uses `questions_to_randomize` for the cards. The balanced draw still
+selects the block independently.
+
+Check the listed witness questions and confirm that every position could move.
+`data.choice_layouts` retains the missing policy as null. The CLI warns with
+`QSF_INFERRED_CARD_SHUFFLE` and `--strict` stops on the inference. To confirm,
+pass `--choice-layouts` a JSON object keyed by question ID. Copy only
+`choice_ids` and `randomization` from each confirmed entry. Use
+`{"Type":"None"}` for a verified fixed order. Recorded group and rank cells
+describe the response and cannot establish initial positions.
+
 **Review recorded choice or matrix row orders.** When the QSF omits an
 advanced layout, use the original export from the same version. Keep one
 order format per file and include a question with a known full shuffle.

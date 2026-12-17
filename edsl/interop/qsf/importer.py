@@ -822,6 +822,7 @@ class QSFImportResult(_GraphicCaptions):
     choice_layouts: dict[str, dict] = field(default_factory=dict)
     order_evidence: dict[str, dict] = field(default_factory=dict)
     proposed_choice_layouts: dict[str, dict] = field(default_factory=dict)
+    inferred_card_shuffles: dict[str, dict] = field(default_factory=dict)
     scale_totals: dict[str, dict] = field(default_factory=dict)
     scale_total_evidence: dict[str, dict] = field(default_factory=dict)
     video_bindings: dict[str, dict] = field(default_factory=dict)
@@ -1172,7 +1173,9 @@ def import_qsf(
     full shuffles in parallel grids or graded quizzes. Pass order_evidence
     to review a local Qualtrics CSV with ranks, display orders or matrix
     responses, or a legacy SPSS .sav with numbered display order parts.
-    Only counts and proposed_choice_layouts are returned. No proposal is applied.
+    Order evidence never applies proposals. Check inferred_card_shuffles
+    for a draft shuffle in a balanced set of parallel picture tasks. Supply
+    choice_layouts to confirm or override it before fielding.
     Review conflicting bar or slider totals with scale_total_evidence, a local
     three-header CSV. Only explicit scale_totals decisions change validation.
     Use slider_sources to bind a confirmed replacement for a missing slider
@@ -1265,7 +1268,7 @@ def import_qsf(
         ):
             raise ValueError("quota_exit_priority needs distinct EndCurrentSurvey quota IDs")
     data, layouts = restore_choice_layouts(data, choice_layouts)
-    evidence, proposed = {}, {}
+    evidence, proposed, card_shuffles = {}, {}, {}
     if order_evidence is not None:
         from .order_evidence import review_choice_orders
 
@@ -1277,9 +1280,18 @@ def import_qsf(
         evidence, proposed = propose_peer_orders(
             data, _block_placements(reachable), layouts, questions={q.id: q for q in original.questions}
         )
+        if allocation_scope:
+            from .card_shuffles import infer_card_shuffles
+
+            card_shuffles = infer_card_shuffles(reachable, data, _block_placements(reachable), layouts)
+            if card_shuffles:
+                data, _ = restore_choice_layouts(data, {
+                    key: dict(choice_ids=row["choice_ids"], randomization=row["randomization"])
+                    for key, row in card_shuffles.items()
+                })
     data, repeats = collapse_adjacent_choice_ids(data)
     revised = (
-        choice_layouts or repeats or slider_sources or scale_totals or inferred or inferred_membership
+        choice_layouts or card_shuffles or repeats or slider_sources or scale_totals or inferred or inferred_membership
         or restored_screens is not None or quota_membership is not None or quota_references is not None
     )
     parsed, after_end = _reachable_root(QSFParser(data).parse() if revised else original)
@@ -1432,6 +1444,13 @@ def import_qsf(
                 raise ValueError("The replacement slider did not bind every branch and prompt")
     result.library_blocks = supplied_blocks
     result.choice_layouts = layouts
+    for key, info in card_shuffles.items():
+        result.inferred_card_shuffles[key] = info
+        result.diagnostics.append(QSFDiagnostic(
+            key, "InferredCardShuffle",
+            f"Missing picture card layout in {info['flow_id']}. The draft shuffles all cards "
+            "like the other arms. Confirm that every position could move before launch.",
+        ))
     result.order_evidence = evidence
     result.proposed_choice_layouts = proposed
     result.repeated_choice_ids = repeats

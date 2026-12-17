@@ -106,3 +106,19 @@ Start with an empty board and fixed labels. The key is visible to the browser,
 so avoid this design for confidential grading. After QSF import, inspect
 `data.required_matches` and any `data.archived_required_matches`. A library
 message ID is retained for review and Coopr supplies generic retry wording.
+
+## Numeric Qualtrics exports
+
+Check group codes separately for each task, even within a single file. The
+default starts at zero. For a verified one-based group column, use the same
+base in both directions. Ranks always start at one.
+
+```python
+mapping = report.group_ranks["cards"]
+answer = mapping.decode(groups, ranks, group_base=1)
+assert mapping.encode(answer, group_base=1) == (groups, ranks)
+```
+
+Key both dictionaries by source choice ID. Use `encode_with_text` for
+write-ins. Keep repeated images as distinct cards. Answer ranks alone cannot
+recover the order of the original pool.

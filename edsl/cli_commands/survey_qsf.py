@@ -212,7 +212,9 @@ def import_qsf_command(
     Check the matching question IDs in data.order_evidence before using
     data.proposed_choice_layouts. For full shuffles compare witnesses to
     fixed_controls in graded quizzes or shuffled_controls in parallel grids.
-    The import never applies a proposal.
+    The import never applies a proposal. Check data.inferred_card_shuffles
+    for draft full shuffles in balanced picture tasks. Confirm or override
+    these with --choice-layouts before launch.
     Omit unresolved questions from the --choice-layouts file.
     For ambiguous bar or slider totals, check data.scale_total_evidence.
     Observed sums cannot establish the intended validation. Only supply
@@ -842,6 +844,7 @@ def import_qsf_command(
         "choice_layouts": report.choice_layouts,
         "order_evidence": report.order_evidence,
         "proposed_choice_layouts": report.proposed_choice_layouts,
+        "inferred_card_shuffles": report.inferred_card_shuffles,
         "scale_totals": report.scale_totals,
         "scale_total_evidence": report.scale_total_evidence,
         "video_bindings": report.video_bindings,
@@ -1899,6 +1902,7 @@ def import_qsf_command(
         "choice_layouts": report.choice_layouts,
         "order_evidence": report.order_evidence,
         "proposed_choice_layouts": report.proposed_choice_layouts,
+        "inferred_card_shuffles": report.inferred_card_shuffles,
         "scale_totals": report.scale_totals,
         "scale_total_evidence": report.scale_total_evidence,
         "video_bindings": report.video_bindings,
@@ -2158,6 +2162,12 @@ def import_qsf_command(
     except Exception as exc:
         error("QSF_WRITE_ERROR", str(exc), details=[summary], exit_code=EXIT_ERROR)
     warnings = []
+    if summary["inferred_card_shuffles"]:
+        warnings.append({
+            "code": "QSF_INFERRED_CARD_SHUFFLE",
+            "message": "A picture task follows the full shuffle of the other balanced arms. "
+                       "Check inferred_card_shuffles and confirm all positions before launch.",
+        })
     if summary["inferred_country_screens"]:
         warnings.append({
             "code": "QSF_INFERRED_COUNTRY_SCREEN",
