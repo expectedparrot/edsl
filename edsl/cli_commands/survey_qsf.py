@@ -193,7 +193,9 @@ def import_qsf_command(
     Review data.choice_layouts for missing choice or row orders. Keep
     choice_ids intact and fill randomization only from confirmed settings.
     Check the matching question IDs in data.order_evidence before using
-    data.proposed_choice_layouts. The import never applies a proposal.
+    data.proposed_choice_layouts. For full shuffles compare witnesses to
+    fixed_controls in graded quizzes or shuffled_controls in parallel grids.
+    The import never applies a proposal.
     Omit unresolved questions from the --choice-layouts file.
     For ambiguous bar or slider totals, check data.scale_total_evidence.
     Observed sums cannot establish the intended validation. Only supply

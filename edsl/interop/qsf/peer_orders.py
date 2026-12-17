@@ -1,4 +1,4 @@
-"""Evidence for fixed response orders within shuffled question groups."""
+"""Evidence for response orders from comparable questions in the same survey."""
 
 from collections import Counter, defaultdict
 import json
@@ -83,7 +83,125 @@ def _numbered(rows):
     return True
 
 
-def fixed_order_evidence(data, placements, targets):
+def _all(policy):
+    return (
+        isinstance(policy, dict) and policy.get("Type") == "All"
+        and not any(v for k, v in policy.items() if k != "Type")
+    )
+
+
+def _plain_axis(q, field, order):
+    entries, ids = q.get(field), q.get(order)
+    if (not isinstance(entries, dict) or not isinstance(ids, list) or len(ids) < 2
+            or sorted(map(str, ids)) != sorted(entries)):
+        return
+    labels = []
+    for key in ids:
+        item = entries[str(key)]
+        if (not isinstance(item, dict) or set(item) != {"Display"}
+                or not isinstance(item["Display"], str) or "$" in item["Display"]):
+            return
+        labels.append((str(key), display(item["Display"])))
+    if all(label for _, label in labels) and len({label for _, label in labels}) == len(ids):
+        return tuple(labels)
+
+
+def _plain(q):
+    visibility = q.get("DataVisibility") or {}
+    return isinstance(visibility, dict) and not visibility.get("Hidden") and not any(q.get(k) for k in (
+        "ChoiceDisplayLogic", "DisplayLogic", "InPageDisplayLogic", "DynamicChoices",
+        "DynamicAnswers", "DynamicChoicesData", "DynamicAnswersData", "ChoiceRandomization",
+        "AnswerRandomization", "SkipLogic", "Language",
+    ))
+
+
+def _quiz_bank(q):
+    """Separate increasing numeric sequences from text choices within a graded quiz."""
+    if (q.get("QuestionType") != "MC" or q.get("Selector") != "SAVR"
+            or q.get("SubSelector") != "TX" or not _plain(q)):
+        return
+    labels = _plain_axis(q, "Choices", "ChoiceOrder")
+    grades = q.get("GradingData")
+    if (not labels or len(labels) < 3 or not isinstance(grades, list) or len(grades) != 1
+            or not isinstance(grades[0], dict) or not isinstance(grades[0].get("Grades"), dict) or not grades[0]["Grades"]
+            or str(grades[0].get("ChoiceID")) not in q["Choices"]):
+        return
+    if all(not re.search(r"\d", text) for _, text in labels):
+        return "text"
+    matches = [re.fullmatch(r"(\d+)(?:st|nd|rd|th|[-–]\d+)?", text) for _, text in labels]
+    if all(matches) and len({re.sub(r"\d+(?:st|nd|rd|th)?", "", text) for _, text in labels}) == 1:
+        starts = [int(m[1]) for m in matches]
+        if starts == sorted(set(starts)):
+            return "numeric"
+
+
+def _shuffle_evidence(blocks, definitions, targets):
+    """Suggest full shuffles only. Never modify a missing policy or draw a plan."""
+    from .choice_layouts import _missing
+
+    def compatible(key):
+        q = definitions[key]
+        return _missing(q) and not any(q["Randomization"].get(flag)
+                                      for flag in ("EvenPresentation", "ConsistentScaleReversal"))
+
+    groups = defaultdict(list)
+    evidence = {}
+    for block, ids in blocks:
+        options = block.get("Options") or {}
+        if not isinstance(options, dict) or options.get("Looping") not in (None, "None"):
+            continue
+        mode = options.get("RandomizeQuestions")
+        if mode == "RandomWithXPerPage" and targets.intersection(ids):
+            # A contrast within a quiz is stronger than simply counting shuffled questions.
+            banks = {k: _quiz_bank(definitions[k]) for k in ids}
+            if not all(banks.values()) or len({len(definitions[k]["Choices"]) for k in ids}) != 1:
+                continue
+            text = [k for k in ids if banks[k] == "text"]
+            numeric = [k for k in ids if banks[k] == "numeric"]
+            if len(text) < 5 or len(numeric) < 3 or not all(
+                "Randomization" in definitions[k] and _fixed(definitions[k]) for k in numeric
+            ):
+                continue
+            for k in sorted(targets.intersection(text)):
+                peers = [j for j in text if j != k]
+                witnesses = [j for j in peers if _all(definitions[j].get("Randomization"))]
+                if len(witnesses) >= 4 and all(j in witnesses or compatible(j) for j in peers):
+                    evidence[k] = dict(kind="graded_text_choices", witnesses=witnesses, fixed_controls=numeric)
+        elif mode in ("false", False, None):
+            # Compare the same sequence of unconditional grids across parallel blocks.
+            matrices = []
+            for k in ids:
+                q = definitions[k]
+                if (q.get("QuestionType") != "Matrix" or q.get("Selector") != "Likert"
+                        or q.get("SubSelector") != "SingleAnswer" or not _plain(q)):
+                    continue
+                rows = _plain_axis(q, "Choices", "ChoiceOrder")
+                scale = _plain_axis(q, "Answers", "AnswerOrder")
+                if rows and scale:
+                    matrices.append((k, (rows, scale)))
+            if len(matrices) >= 2 and len(set(bank for _, bank in matrices)) == len(matrices):
+                groups[tuple(bank for _, bank in matrices)].append([k for k, _ in matrices])
+
+    for copies in groups.values():
+        if len(copies) < 3:
+            continue
+        for column in zip(*copies):
+            wanted = targets.intersection(column)
+            if not wanted:
+                continue
+            controls = [k for block in copies for k in block if k not in column]
+            if not all(_all(definitions[k].get("Randomization")) for k in controls):
+                continue
+            for k in sorted(wanted):
+                peers = [j for j in column if j != k]
+                witnesses = [j for j in peers if _all(definitions[j].get("Randomization"))]
+                if witnesses and all(j in witnesses or compatible(j) for j in peers):
+                    evidence[k] = dict(kind="parallel_shuffled_grids", witnesses=witnesses,
+                                       shuffled_controls=controls)
+    return evidence
+
+
+def peer_order_evidence(data, placements, targets):
     """Return witnesses only. Do not use the target's policy as evidence."""
     definitions = {}
     blocks = []
@@ -107,11 +225,18 @@ def fixed_order_evidence(data, placements, targets):
         item.get("QuestionID") for b in blocks for item in b.get("BlockElements") or []
         if isinstance(item, dict) and item.get("Type") == "Question" and isinstance(item.get("QuestionID"), str)
     )
+    comparable = []
     matrices = defaultdict(list)
     evidence = {}
     for block in blocks:
         if block.get("Type") == "Trash" or placements.get(block.get("ID")) != 1:
             continue
+        items = block.get("BlockElements") or []
+        if all(isinstance(e, dict) and e.get("Type") in ("Question", "Page Break")
+               and not e.get("SkipLogic") for e in items):
+            ids = [e.get("QuestionID") for e in items if e["Type"] == "Question"]
+            if ids and all(isinstance(k, str) and occurrences[k] == 1 and k in definitions for k in ids):
+                comparable.append((block, ids))
         pool = _pool(block, definitions)
         if not pool or any(occurrences[k] != 1 or k not in definitions for k in pool):
             continue
@@ -142,10 +267,11 @@ def fixed_order_evidence(data, placements, targets):
                     evidence[k] = dict(
                         kind="repeated_matrices", witnesses=[p[pool.index(k)] for p in others]
                     )
+    evidence.update(_shuffle_evidence(comparable, definitions, targets))
     return evidence
 
 
-def propose_fixed_orders(data, placements, layouts):
+def propose_peer_orders(data, placements, layouts):
     """Keep absent policies unresolved until an author confirms the proposal."""
     candidates = set()
     for element in data["SurveyElements"]:
@@ -155,9 +281,11 @@ def propose_fixed_orders(data, placements, layouts):
         policy = element["Payload"]["Randomization"]
         if not policy.get("EvenPresentation") and not policy.get("ConsistentScaleReversal"):
             candidates.add(key)
-    evidence = fixed_order_evidence(data, placements, candidates) if candidates else {}
+    evidence = peer_order_evidence(data, placements, candidates) if candidates else {}
     proposals = {
-        key: dict(choice_ids=layouts[key]["choice_ids"].copy(), randomization={"Type": "None"})
-        for key in evidence
+        key: dict(choice_ids=layouts[key]["choice_ids"].copy(), randomization={
+            "Type": "All" if row["kind"] in ("graded_text_choices", "parallel_shuffled_grids") else "None"
+        })
+        for key, row in evidence.items()
     }
     return evidence, proposals

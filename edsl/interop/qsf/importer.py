@@ -1154,8 +1154,9 @@ def import_qsf(
     For an absent advanced choice or row layout, fill the randomization
     policy in the returned choice_layouts entry and pass the confirmed
     mapping as choice_layouts. The original source stays unchanged.
-    Review proposed_choice_layouts for matching fixed response scales in
-    shuffled groups. Pass order_evidence to check a local two-item rank CSV instead.
+    Review proposed_choice_layouts for fixed scales in shuffled groups and
+    full shuffles in parallel grids or graded quizzes. Pass order_evidence
+    to check a local two-item rank CSV instead.
     Only counts and proposed_choice_layouts are returned. No proposal is applied.
     Review conflicting bar or slider totals with scale_total_evidence, a local
     three-header CSV. Only explicit scale_totals decisions change validation.
@@ -1220,10 +1221,10 @@ def import_qsf(
 
         evidence, proposed = review_choice_orders(data, layouts, order_evidence)
     elif layouts and not choice_layouts:
-        from .peer_orders import propose_fixed_orders
+        from .peer_orders import propose_peer_orders
 
         reachable, _ = _reachable_root(original)
-        evidence, proposed = propose_fixed_orders(data, _block_placements(reachable), layouts)
+        evidence, proposed = propose_peer_orders(data, _block_placements(reachable), layouts)
     data, repeats = collapse_adjacent_choice_ids(data)
     revised = (
         choice_layouts or repeats or slider_sources or scale_totals

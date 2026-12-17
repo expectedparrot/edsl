@@ -44,6 +44,26 @@ reports the missing setting. Verify the design, then pass only confirmed
 entries with `--choice-layouts`. In Python inspect `report.order_evidence`
 and `report.proposed_choice_layouts` before using `choice_layouts=`.
 
+### Reviewing inferred shuffles
+
+When an advanced choice layout is missing, inspect `data.order_evidence`
+and `data.proposed_choice_layouts` in the `ep surveys import-qsf` report.
+Two patterns can suggest a full shuffle.
+
+- `parallel_shuffled_grids` compares the same sequence of at least two
+  distinct rating grids in three or more live blocks. Check the matching
+  row and scale IDs in `witnesses`, then check `shuffled_controls` for the
+  other grids. Confirm whether each grid should draw independently.
+- `graded_text_choices` compares text answers in a graded quiz with at
+  least four shuffled peers and three fixed sets of increasing numbers.
+  Check `witnesses` and `fixed_controls` for a pinned option or another
+  exception to that pattern.
+
+These suggestions leave the original diagnostic in place. Pass only
+confirmed entries to `--choice-layouts`. Test that rows or choices move
+as intended, scale points and fixed controls stay in order, and reloading
+the attempt restores the same draw.
+
 ### Reviewing a display-order export
 
 For a missing two-item layout, review a local UTF-8 CSV with one header

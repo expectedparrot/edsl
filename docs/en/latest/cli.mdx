@@ -281,6 +281,24 @@ Boolean. Omit unresolved entries. Run
 The report records the decisions. Parent and child conditions still apply.
 If the missing test varies by respondent, recover the original logic.
 
+When an advanced choice layout is missing, inspect `data.order_evidence`
+and `data.proposed_choice_layouts` in the `ep surveys import-qsf` report.
+Two patterns can suggest a full shuffle.
+
+- `parallel_shuffled_grids` compares the same sequence of at least two
+  distinct rating grids in three or more live blocks. Check the matching
+  row and scale IDs in `witnesses`, then check `shuffled_controls` for the
+  other grids. Confirm whether each grid should draw independently.
+- `graded_text_choices` compares text answers in a graded quiz with at
+  least four shuffled peers and three fixed sets of increasing numbers.
+  Check `witnesses` and `fixed_controls` for a pinned option or another
+  exception to that pattern.
+
+These suggestions leave the original diagnostic in place. Pass only
+confirmed entries to `--choice-layouts`. Test that rows or choices move
+as intended, scale points and fixed controls stay in order, and reloading
+the attempt restores the same draw.
+
 For fixed-total budgets, inspect `data.budget_limits` after import. Use
 `ep surveys create --question-type budget` with `--budget-sum 100`,
 `--min-value 1` and `--max-value 80` for an inclusive per-option range.
