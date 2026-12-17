@@ -140,6 +140,16 @@ or `"random_direction"`. Otherwise omit it. Reopen the same attempt and
 check the positions and answer keys. Try new attempts to check the draw.
 Keep the original template and any unknown historical layout unchanged.
 
+For a deleted checkbox listing unanswered matrix rows, inspect
+`data.matrix_followup_restoration` with `--include-archived-questions`.
+Ask the author to match each retired row ID to a distinct unassigned ID.
+Do not pair the lists by position. Pass the confirmed string IDs without
+the optional `x` prefix to `edsl.interop.qsf.restore_matrix_followup`
+using `archived_questions.matrix_followup_templates[qid]` and
+`row_map={"4": "18"}` for a single replacement. Test both sides of the
+display threshold. Check that answered rows disappear before shuffling,
+that surviving fixed rows stay last and that a reload keeps the same draw.
+
 If a deleted slider uses selected or unselected matrix rows, look in
 `archived_questions.carry_forward_blocks` for its runnable pair. If
 `data.matrix_slider_restoration` reports a missing answer ID, inspect

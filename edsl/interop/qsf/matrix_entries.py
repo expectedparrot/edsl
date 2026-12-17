@@ -865,6 +865,18 @@ def _unselected_order(raw, keys):
         return keys, [], False
     if simple_order(order, "All"):
         return keys, [], True
+    slots = unselected_slots(order)
+    if not slots:
+        return None
+    ids, size = slots
+    # Discard retired IDs only when every current row has a unique slot.
+    if set(keys) - set(ids):
+        return None
+    return ([k for k in ids if k in keys], [k for k in ids[size:] if k in keys], True)
+
+
+def unselected_slots(order):
+    """Read the shuffled pool and fixed tail, including retired row IDs."""
     if (not isinstance(order, dict) or order.get("Type") != "Advanced"
             or order.keys() - {"Advanced", "Type", "EvenPresentation", "TotalRandSubset"}
             or order.get("EvenPresentation") or order.get("TotalRandSubset")):
@@ -882,11 +894,10 @@ def _unselected_order(raw, keys):
         return None
     if len({str(k).startswith("x") for k in ids}) != 1:
         return None
-    # Discard retired IDs only when every current row has a unique slot.
     ids = ["x" + str(k).removeprefix("x") for k in ids]
-    if len(ids) != len(set(ids)) or set(keys) - set(ids):
+    if len(ids) != len(set(ids)):
         return None
-    return ([k for k in ids if k in keys], [k for k in ids[len(pool):] if k in keys], True)
+    return ids, len(pool)
 
 
 def matrix_complement(compiler, raw, rows, guards, guard, page):
@@ -941,3 +952,29 @@ def matrix_complement(compiler, raw, rows, guards, guard, page):
     return binding, dict(question_options="{{ " + " + ".join(terms) + " }}", option_labels=options), (
         "'{{ " + condition + " }}' == 'True'"
     )
+
+
+def import_matrix_pair(source, target):
+    """Build a separate two-page survey from a matrix and a restored follow-up."""
+    from .importer import import_qsf
+
+    qid = target["QuestionID"]
+    block = {
+        "Type": "Standard", "ID": "BL_restored",
+        "BlockElements": [
+            {"Type": "Question", "QuestionID": source["QuestionID"]},
+            {"Type": "Page Break"},
+            {"Type": "Question", "QuestionID": qid},
+        ],
+    }
+    return import_qsf({
+        "SurveyEntry": {},
+        "SurveyElements": [
+            {"Element": "SQ", "PrimaryAttribute": source["QuestionID"], "Payload": source},
+            {"Element": "SQ", "PrimaryAttribute": qid, "Payload": target},
+            {"Element": "BL", "Payload": [block]},
+            {"Element": "FL", "Payload": {"Type": "Root", "Flow": [
+                {"Type": "Block", "ID": block["ID"]},
+            ]}},
+        ],
+    })

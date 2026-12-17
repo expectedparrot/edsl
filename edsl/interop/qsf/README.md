@@ -4990,6 +4990,30 @@ one match and several matches. Check the visible labels, skip rules and
 starting positions even when the source matrix shuffles. The helper
 leaves both the original archive and live survey unchanged.
 
+### Reuse a deleted checkbox with a changed matrix
+
+A follow-up may ask about rows left unanswered on an earlier matrix. If a
+later edit retired some rows, the deleted checkbox can still specify their
+positions in a shuffle or a fixed tail. Import with
+`--include-archived-questions` and inspect `data.matrix_followup_restoration`.
+It lists retired IDs and the current IDs that lack a slot. The two lists
+do not establish which IDs correspond.
+
+```python
+from edsl.interop.qsf import restore_matrix_followup
+
+template = report.archived_questions.matrix_followup_templates["QID12"]
+# Example only. Confirm each replacement against the study records.
+pair = restore_matrix_followup(template, row_map={"4": "18", "8": "21"})
+print(pair.questions[-1]["unselected_matrix_rows"])
+```
+
+Map each retired ID exactly once using strings without the optional `x`
+prefix. Use the returned survey and its own Humanize settings to test the
+pair on separate pages. Answer enough rows to show the follow-up and check
+that only unanswered rows remain. Repeat with a fixed row answered and
+with all rows answered. The original archive and live survey stay unchanged.
+
 ### Reuse the scale from a deleted question
 
 Qualtrics can leave a stem, scale and start positions in Trash after every

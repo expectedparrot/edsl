@@ -187,3 +187,68 @@ def test_reject_unresolved_complement(bad):
     report = import_qsf(data)
     assert not any(r.get("unselected_matrix_rows") for r in report.questions)
     assert any(d.feature == "DynamicChoices" for d in report.diagnostics)
+
+
+def retired_followup():
+    data = unanswered()
+    _, target, _, blocks, _ = [e["Payload"] for e in data["SurveyElements"]]
+    layout = target["Randomization"]["Advanced"]
+    layout["RandomizeAll"] = ["x7", "x41"]
+    layout["FixedOrder"] = ["{~Randomized~}", "{~Randomized~}", "x42"]
+    blocks.append({"ID": "BL_bin", "Type": "Trash", "BlockElements": [blocks[0]["BlockElements"].pop(2)]})
+    return data
+
+
+def test_restore_matrix_followup_from_saved_archive(tmp_path):
+    from edsl.interop.qsf import restore_matrix_followup
+    from tests.test_cli_qsf import invoke
+
+    data = retired_followup()
+    path = tmp_path / "survey.qsf"
+    path.write_text(json.dumps(data))
+    result, receipt = invoke(path, tmp_path / "live.ep", "--include-archived-questions")
+    assert result.exit_code == 0, result.output
+    assert receipt["data"]["matrix_followup_restoration"]["QIDform"] == {
+        "source_id": "QIDgrid", "retired": ["41", "42"], "unassigned": ["2", "3"],
+        "helper": "restore_matrix_followup",
+    }
+    archive = json.loads((tmp_path / "live.ep.qsf-report.json").read_text())["archived_questions"]
+    template = archive["matrix_followup_templates"]["QIDform"]
+    live = import_qsf(data)
+    assert "form" not in live.survey.question_names
+    for a, b in [("2", "3"), ("3", "2")]:
+        pair = restore_matrix_followup(template, row_map={"41": a, "42": b})
+        saved = Survey.from_dict(pair.survey.to_dict())
+        assert saved.options_to_pin == {"form": ["x" + b]}
+        assert pair.questions[-1]["unselected_matrix_rows"]["keys"] == ["x7", "x" + a, "x" + b]
+        skip, = saved.rule_collection.applicable_rules(1, before_rule=True)
+        assert skip.evaluate({"grid": {}})
+        answer = {"Joe's coffee": ["Low"]}
+        assert not skip.evaluate({"grid": answer})
+        assert saved["form"].render({"grid": {"answer": answer}}).question_options == ["x" + a, "x" + b]
+    assert template == dict(source=data["SurveyElements"][0]["Payload"], followup=data["SurveyElements"][1]["Payload"])
+    for bad in (None, {"41": "2"}, {"41": "2", "42": "2"}, {"41": "3", "42": "7"},
+                {"41": "2", "42": 3}, {"41": "2", "42": "3", "7": "7"}):
+        with pytest.raises(ValueError, match="retired row"):
+            restore_matrix_followup(template, row_map=bad)
+
+
+@pytest.mark.parametrize("bad", ["duplicate", "mixed", "unequal", "condition", "placement", "unused"])
+def test_no_template_for_ambiguous_matrix_followup(bad):
+    data = retired_followup()
+    _, target, _, blocks, _ = [e["Payload"] for e in data["SurveyElements"]]
+    layout = target["Randomization"]["Advanced"]
+    if bad == "duplicate":
+        layout["FixedOrder"][-1] = "x41"
+    elif bad == "mixed":
+        layout["FixedOrder"][-1] = "42"
+    elif bad == "unequal":
+        layout["FixedOrder"].append("x43")
+    elif bad == "condition":
+        target["DisplayLogic"]["0"]["0"]["QuestionID"] = "QIDunknown"
+    elif bad == "placement":
+        blocks[-1]["BlockElements"][0]["SkipLogic"] = True
+    else:
+        blocks[-1]["Type"] = "Standard"
+    report = import_qsf(data, include_archived_questions=True)
+    assert not report.archived_questions.matrix_followup_templates

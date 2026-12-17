@@ -75,6 +75,7 @@ from .browser_metadata import bind_browser_metadata, deleted_metadata_template, 
 from .interaction_templates import deleted_interaction_template
 from .input_templates import deleted_input_template
 from .matrix_sliders import deleted_matrix_sliders, matrix_slider_locator
+from .matrix_followups import deleted_matrix_followup
 from .scale_templates import deleted_scale_template, shuffled_scale_inputs
 from .timing import (
     bind_timers, deleted_timer_template, page_submit_comparison, standalone_timer_pages, submitted_timer_metric,
@@ -679,6 +680,7 @@ class QSFArchivedQuestions(_GraphicCaptions):
     metadata_templates: dict[str, dict] = field(default_factory=dict)
     scale_templates: dict[str, dict] = field(default_factory=dict)
     matrix_slider_templates: dict[str, dict] = field(default_factory=dict)
+    matrix_followup_templates: dict[str, dict] = field(default_factory=dict)
     interaction_templates: dict[str, dict] = field(default_factory=dict)
     input_templates: dict[str, dict] = field(default_factory=dict)
     drill_down_templates: dict[str, dict] = field(default_factory=dict)
@@ -2384,6 +2386,7 @@ class _Compiler:
         metadata_templates = {}
         scale_templates = {}
         matrix_slider_templates = {}
+        matrix_followup_templates = {}
         interaction_templates = {}
         input_templates = {}
         drill_down_templates = {}
@@ -2430,6 +2433,15 @@ class _Compiler:
                     self.report(qid, "EditorPassage", "The deleted prompt is blank. Review the alternate editor text before reuse.")
             elif qid in carry_forward_blocks:
                 self.report(qid, kind, f"Archived follow-up retained with source {source} in a separate survey")
+                items = []
+            elif (
+                kind == "MC" and source and qid not in self.duplicate_qids
+                and qid in discarded and len(locations[qid]) == 1 and live
+                and (template := deleted_matrix_followup(live, raw, discarded[qid]))
+            ):
+                matrix_followup_templates[qid] = template
+                self.report(qid, "DynamicChoices", "Deleted checkbox layout contains retired matrix rows. "
+                            "Supply an explicit row map with restore_matrix_followup.")
                 items = []
             elif (
                 kind == "Slider" and qid not in self.duplicate_qids
@@ -2659,6 +2671,7 @@ class _Compiler:
             metadata_templates=metadata_templates,
             scale_templates=scale_templates,
             matrix_slider_templates=matrix_slider_templates,
+            matrix_followup_templates=matrix_followup_templates,
             interaction_templates=interaction_templates,
             input_templates=input_templates,
             drill_down_templates=drill_down_templates,

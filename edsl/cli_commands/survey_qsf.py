@@ -324,6 +324,8 @@ def import_qsf_command(
     A balanced_slot_sample in data.allocations uses one reservation across
     several runs. Compare runs[].offset and count to the authored slots,
     then use runs[].members to recover the displayed copy for each source ID.
+    With --include-archived-questions, data.matrix_followup_restoration lists
+    retired row IDs and unassigned rows for deleted matrix follow-ups.
     With --include-archived-questions, data.matrix_slider_restoration lists
     deleted sliders that need an explicit replacement matrix answer ID.
     Run data.scale_restoration_guide before rebinding them.
@@ -1736,6 +1738,14 @@ def import_qsf_command(
             summary["input_restoration_guide"] = (
                 "ep skills show edsl-surveys --reference references/qualtrics-migration.md"
             )
+        if archive.matrix_followup_templates:
+            from edsl.interop.qsf.matrix_followups import row_changes
+
+            summary["matrix_followup_restoration"] = {
+                qid: dict(row_changes(t), source_id=t["source"]["QuestionID"],
+                          helper="restore_matrix_followup")
+                for qid, t in archive.matrix_followup_templates.items()
+            }
         if archive.matrix_slider_templates:
             summary["matrix_slider_restoration"] = {
                 qid: dict(locator=t["followup"]["DynamicChoices"]["Locator"],
@@ -1781,6 +1791,7 @@ def import_qsf_command(
             "metadata_templates": archive.metadata_templates,
             "scale_templates": archive.scale_templates,
             "matrix_slider_templates": archive.matrix_slider_templates,
+            "matrix_followup_templates": archive.matrix_followup_templates,
             "interaction_templates": archive.interaction_templates,
             "input_templates": archive.input_templates,
             "drill_down_templates": archive.drill_down_templates,

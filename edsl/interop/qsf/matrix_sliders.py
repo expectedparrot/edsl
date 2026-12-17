@@ -64,7 +64,7 @@ def deleted_matrix_sliders(compiler, raw, placement):
 
 def restore_matrix_sliders(template, *, answer_id):
     """Choose a surviving answer ID explicitly and return a separate runnable pair."""
-    from .importer import import_qsf
+    from .matrix_entries import import_matrix_pair
 
     if (not isinstance(template, dict) or set(template) != {"source", "followup"}
             or not all(isinstance(v, dict) for v in template.values())):
@@ -82,25 +82,7 @@ def restore_matrix_sliders(template, *, answer_id):
     ):
         raise ValueError("Supply an existing answer ID from the source matrix")
     target["DynamicChoices"]["Locator"] = match[0][:match.start(2)] + answer_id
-    block = {
-        "Type": "Standard", "ID": "BL_restored",
-        "BlockElements": [
-            {"Type": "Question", "QuestionID": match[1]},
-            {"Type": "Page Break"},
-            {"Type": "Question", "QuestionID": qid},
-        ],
-    }
-    result = import_qsf({
-        "SurveyEntry": {},
-        "SurveyElements": [
-            {"Element": "SQ", "PrimaryAttribute": match[1], "Payload": source},
-            {"Element": "SQ", "PrimaryAttribute": qid, "Payload": target},
-            {"Element": "BL", "Payload": [block]},
-            {"Element": "FL", "Payload": {"Type": "Root", "Flow": [
-                {"Type": "Block", "ID": block["ID"]},
-            ]}},
-        ],
-    })
+    result = import_matrix_pair(source, target)
     if (
         not result.humanize_schema or len(result.questions) != 2
         or result.questions[-1].get("carried_matrix_rows", {}).get("answer_id") != answer_id
