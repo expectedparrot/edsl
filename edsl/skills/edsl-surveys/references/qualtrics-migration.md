@@ -140,6 +140,14 @@ or `"random_direction"`. Otherwise omit it. Reopen the same attempt and
 check the positions and answer keys. Try new attempts to check the draw.
 Keep the original template and any unknown historical layout unchanged.
 
+For a rating after a required drag ranking, inspect `data.rank_thresholds`.
+A cutoff of 2 takes positions 3 and later in the submitted ranking.
+Check the same labels after reversing the order and reloading a saved draw.
+If `data.rank_threshold_restoration` lists a deleted pair, obtain the
+original cutoff before calling `restore_rank_threshold(template, threshold=n)`
+on `report.archived_questions.rank_threshold_templates[qid]`. A blank
+value is unknown. Keep this pair outside the live survey.
+
 Inspect `data.rank_extremes` after a checkbox and a page of numeric ranks.
 EDSL offers all selected items tied for the highest or lowest number.
 Confirm ties before reuse. To build one from a brief see

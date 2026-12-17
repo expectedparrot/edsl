@@ -5,7 +5,7 @@ import re
 
 from ...questions.exceptions import QuestionErrors
 from ...surveys.exceptions import SurveyError
-from .matrix_entries import import_matrix_pair, matrix_complement_source, unselected_slots
+from .matrix_entries import import_question_pair, matrix_complement_source, unselected_slots
 
 
 def row_changes(template):
@@ -76,7 +76,7 @@ def restore_matrix_followup(template, *, row_map):
             key = str(slot).removeprefix("x")
             if key in row_map:
                 layout[part][i] = ("x" if str(slot).startswith("x") else "") + row_map[key]
-    result = import_matrix_pair(source, child)
+    result = import_question_pair(source, child)
     if (not result.humanize_schema or len(result.questions) != 2
             or not result.questions[-1].get("unselected_matrix_rows")
             or any(d.feature in {

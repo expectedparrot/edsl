@@ -57,21 +57,23 @@ def independent_scales(raw):
 
 def selected_rank_entries(q, raw, name, parent, keys):
     """Reuse each selected option's key and picture on an independent numeric input."""
-    if (parent.question_type != "checkbox" or not parent.min_selections
-            or parent.min_selections != parent.max_selections
-            or parent.question_options != list(keys.values()) or parent.exclusive_options
+    fixed = (
+        parent.question_type == "checkbox" and parent.min_selections
+        and parent.min_selections == parent.max_selections and not parent.exclusive_options
+    ) or (parent.question_type == "rank" and parent.num_selections == len(keys))
+    if (not fixed or parent.question_options != list(keys.values())
             or not keys or not all(re.fullmatch(r"[0-9]+", cid) for cid in keys)
             or not isinstance(raw.get("Configuration", {}), dict)
             or raw.get("Configuration", {}).keys() - {"QuestionDescriptionOption"}
             or re.search(r"\$\{|\{[{%#]|<(?:img|video|audio|iframe|script|object)\b", q.raw_text, re.I)):
-        raise ValueError("Selected rank entries need a fixed-size checkbox answer and static prompt")
+        raise ValueError("Selected rank entries need a fixed-size selection and static prompt")
     heading = display(q.raw_text)
     if not heading:
         raise ValueError("Missing rank entry prompt")
     items, formats, pictures = [], [], []
     for cid, key in keys.items():
         label, marker, nodes = key, "", []
-        if parent.option_content:
+        if getattr(parent, "option_content", None):
             parts = parent.option_content[key]
             if len(parts) != 1 or not isinstance(parts[0], dict) or "field" not in parts[0]:
                 raise ValueError("Selected rank entries need one picture per option")

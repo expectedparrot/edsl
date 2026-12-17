@@ -954,8 +954,8 @@ def matrix_complement(compiler, raw, rows, guards, guard, page):
     )
 
 
-def import_matrix_pair(source, target):
-    """Build a separate two-page survey from a matrix and a restored follow-up."""
+def import_question_pair(source, target):
+    """Build a separate two-page survey from a question and a restored follow-up."""
     from .importer import import_qsf
 
     qid = target["QuestionID"]

@@ -5033,6 +5033,34 @@ and Humanize settings. Run
 `ep skills show edsl-surveys --reference references/sampled-options.md`
 for a construction example.
 
+### Collect numbers for items below a rank cutoff
+
+Suppose a respondent ranks five options, then rates each option outside
+their top two. A required drag ranking followed on a new page by
+`ChoicesWithValuesGreaterThan?v=2` creates three required number boxes.
+The test uses positions 3 through 5 in the submitted ranking. Shuffling
+the initial list leaves the answer keys unchanged. Check
+`data.rank_thresholds` for the source ID, cutoff and row names.
+A cutoff of zero includes all options. A cutoff equal to the list length
+skips the follow-up. Both pages must be in the same ordered block.
+
+An empty `?v=` leaves the cutoff unknown. A live question needs review.
+If both questions are in the trash, use `--include-archived-questions`
+and inspect `data.rank_threshold_restoration`. After confirming the
+cutoff with the author, build a separate survey from the saved pair.
+
+```python
+from edsl.interop.qsf import restore_rank_threshold
+
+template = report.archived_questions.rank_threshold_templates["QID12"]
+pair = restore_rank_threshold(template, threshold=2)  # Confirmed for this example
+print(pair.questions[-1]["rank_threshold"]["rows"])
+```
+
+Test a ranking and its reverse after reopening the survey. The model
+runner returns an ordered list of labels. Coopr records a position for
+each label. The same items should qualify in both runs.
+
 ### Recover a deleted copy with broken references
 
 A deleted question can request all choices from an ID that now names a

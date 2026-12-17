@@ -64,7 +64,7 @@ def deleted_matrix_sliders(compiler, raw, placement):
 
 def restore_matrix_sliders(template, *, answer_id):
     """Choose a surviving answer ID explicitly and return a separate runnable pair."""
-    from .matrix_entries import import_matrix_pair
+    from .matrix_entries import import_question_pair
 
     if (not isinstance(template, dict) or set(template) != {"source", "followup"}
             or not all(isinstance(v, dict) for v in template.values())):
@@ -82,7 +82,7 @@ def restore_matrix_sliders(template, *, answer_id):
     ):
         raise ValueError("Supply an existing answer ID from the source matrix")
     target["DynamicChoices"]["Locator"] = match[0][:match.start(2)] + answer_id
-    result = import_matrix_pair(source, target)
+    result = import_question_pair(source, target)
     if (
         not result.humanize_schema or len(result.questions) != 2
         or result.questions[-1].get("carried_matrix_rows", {}).get("answer_id") != answer_id

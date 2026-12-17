@@ -76,6 +76,7 @@ from .interaction_templates import deleted_interaction_template
 from .input_templates import deleted_input_template
 from .matrix_sliders import deleted_matrix_sliders, matrix_slider_locator
 from .matrix_followups import deleted_matrix_followup
+from .rank_thresholds import deleted_rank_threshold, threshold_binding, threshold_locator
 from .choice_copy_templates import deleted_choice_copy
 from .scale_templates import deleted_scale_template, shuffled_scale_inputs
 from .timing import (
@@ -682,6 +683,7 @@ class QSFArchivedQuestions(_GraphicCaptions):
     scale_templates: dict[str, dict] = field(default_factory=dict)
     matrix_slider_templates: dict[str, dict] = field(default_factory=dict)
     matrix_followup_templates: dict[str, dict] = field(default_factory=dict)
+    rank_threshold_templates: dict[str, dict] = field(default_factory=dict)
     choice_copy_templates: dict[str, dict] = field(default_factory=dict)
     interaction_templates: dict[str, dict] = field(default_factory=dict)
     input_templates: dict[str, dict] = field(default_factory=dict)
@@ -2401,6 +2403,7 @@ class _Compiler:
         scale_templates = {}
         matrix_slider_templates = {}
         matrix_followup_templates = {}
+        rank_threshold_templates = {}
         choice_copy_templates = {}
         interaction_templates = {}
         input_templates = {}
@@ -2448,6 +2451,12 @@ class _Compiler:
                     self.report(qid, "EditorPassage", "The deleted prompt is blank. Review the alternate editor text before reuse.")
             elif qid in carry_forward_blocks:
                 self.report(qid, kind, f"Archived follow-up retained with source {source} in a separate survey")
+                items = []
+            elif (kind == "RO" and qid in discarded and live
+                  and (template := deleted_rank_threshold(live, raw, discarded[qid], discarded, locations))):
+                rank_threshold_templates[qid] = template
+                self.report(qid, "DynamicChoices", "Deleted follow-up has a blank rank cutoff. "
+                            "Supply the original value with restore_rank_threshold.")
                 items = []
             elif (
                 kind == "MC" and source and qid not in self.duplicate_qids
@@ -2695,6 +2704,7 @@ class _Compiler:
             scale_templates=scale_templates,
             matrix_slider_templates=matrix_slider_templates,
             matrix_followup_templates=matrix_followup_templates,
+            rank_threshold_templates=rank_threshold_templates,
             choice_copy_templates=choice_copy_templates,
             interaction_templates=interaction_templates,
             input_templates=input_templates,
@@ -11429,9 +11439,10 @@ class _Compiler:
                         self.inactive_choices.append(dict(
                             flow_id=node.id, display_qid=qid, qid=source, choice_id=cid,
                         ))
-            complement = extreme = None
+            complement = extreme = threshold = None
             if (ordered_page and row_block is None and not (reactive or uncertain or prior_exit)
                     and self.question_placements[qid] == 1 and raw.get("DynamicChoices")):
+                threshold = threshold_binding(self, raw, rows, fixed_guards, guard, page_answers)
                 extreme = extreme_choices(self, raw, rows, fixed_guards, guard, page_answers)
                 complement = matrix_complement(self, raw, rows, fixed_guards, guard, page_answers)
                 if complement:
@@ -11472,7 +11483,7 @@ class _Compiler:
                 and not any(i in self.display_page_breaks for i in range(page_start, len(self.items) + 1))
             ):
                 subset = row_sample = None
-            carry = None
+            carry = threshold["rank_question"] if threshold else None
             rank_entries = selected_rank_source(raw)
             source_id = selected_choice_source(raw) or rank_entries
             source_answer = None
@@ -12149,12 +12160,14 @@ class _Compiler:
                 page_answers.add(qid)
             selected_rows = {}
             selected_keys = {}
-            if rank_entries and carry and items:
+            if (rank_entries or threshold) and carry and items:
                 from ...surveys.in_page_conditions import literal
 
                 selected_rows = {
                     cid: dict(option=key, question=item.question_name)
-                    for (cid, key), item in zip(self.checkboxes[carry].choices.items(), items, strict=True)
+                    for (cid, key), item in zip(
+                        (self.rankings if threshold else self.checkboxes)[carry].choices.items(), items, strict=True
+                    )
                 }
                 selected_keys = {r["question"]: r["option"] for r in selected_rows.values()}
             for item_index, item in enumerate(rendered_items):
@@ -12163,6 +12176,15 @@ class _Compiler:
                 if selected_rows:
                     key = selected_keys[item.question_name]
                     condition = f"{carry} is defined and {literal(key)} in ({carry}.answer or [])"
+                    if threshold:
+                        # Humanize stores one-based positions. The model runner returns labels in order.
+                        cutoff = threshold["threshold"]
+                        condition = (
+                            f"{carry} is defined and ("
+                            f"({carry}.answer[{literal(key)}] | default(0) | int) > {cutoff} "
+                            f"if {carry}.answer is mapping else "
+                            f"{literal(key)} in ({carry}.answer or [])[{cutoff}:])"
+                        )
                     item_guard = exclude_when(item_guard, "'{{ " + condition + " }}' != 'True'")
                 if field_conditions:
                     condition = field_conditions[q.choices[item_index].id]
@@ -12329,8 +12351,9 @@ class _Compiler:
                     edsl_names=[item.question_name for item in items],
                     **({"cell_followup": grid.binding()} if grid and items else {}),
                     **self.item_mapping(q, items),
-                    **({"selected_choice_source": carry} if carry and items else {}),
-                    **({"selected_rank_entries": selected_rows} if selected_rows else {}),
+                    **({"selected_choice_source": carry} if carry and items and not threshold else {}),
+                    **({"selected_rank_entries": selected_rows} if selected_rows and not threshold else {}),
+                    **({"rank_threshold": dict(threshold, rows=selected_rows)} if threshold and items else {}),
                     **({"carried_matrix_rows": matrix_carry} if matrix_carry and items else {}),
                     **({"matrix_entry_form": dict(matrix_form, fields={
                         c.id: item.question_name for c, item in zip(q.choices, items, strict=True)
@@ -13101,7 +13124,7 @@ class _Compiler:
                 item.question_name: {"choice_id": cid, "answer_id": aid}
                 for item, (cid, aid) in zip(items, cells, strict=True)
             }}
-        if selected_rank_source(raw):
+        if selected_rank_source(raw) or threshold_locator(raw):
             return mapping
         if open_rank_entries(raw):
             mapping["rank_text_boxes"] = raw["Selector"]
@@ -13947,12 +13970,12 @@ class _Compiler:
                     question_name=name, question_text=display(q.raw_text), use_code=False,
                     **form_option_params(form_choices),
                 )]
-            elif carry and selected_rank_source(raw):
+            elif carry and (selected_rank_source(raw) or threshold_locator(raw)):
                 from .numeric_rows import selected_rank_entries
 
                 parent = next(item for item in self.items if item.question_name == carry)
                 items, number_formats, rank_pictures = selected_rank_entries(
-                    q, raw, name, parent, self.checkboxes[carry].choices
+                    q, raw, name, parent, (self.rankings if threshold_locator(raw) else self.checkboxes)[carry].choices
                 )
                 notes.append("Each selected option takes a required number. No consecutive-rank rule was specified.")
             elif carry:
