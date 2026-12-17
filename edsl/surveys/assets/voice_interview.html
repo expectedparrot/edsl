@@ -26,6 +26,11 @@ button { font:inherit; font-weight:600; padding:14px 28px; border-radius:60px; b
 button:focus-visible { outline:3px solid #1880b2; outline-offset:5px }
 button:hover { background:#0a4b39 }
 button:disabled { opacity:.7; cursor:wait }
+#alternate { display:block; margin:12px auto; color:#12624c; background:transparent; text-decoration:underline; font-size:15px }
+#alternate[hidden] { display:none }
+#phoneBox { max-width:350px; margin:auto }
+#phoneBox input:not([type=checkbox]) { width:100%; margin:6px 0 14px; padding:11px; font:inherit; border:1px solid #637f73; background:white; border-radius:10px }
+#phoneBox p { font-size:15px }
 #end { background:#963a30 }
 footer { color:#4d655a; font-size:14px; max-width:625px; margin:auto; text-align:center; justify-content:center }
 </style>
@@ -38,11 +43,24 @@ footer { color:#4d655a; font-size:14px; max-width:625px; margin:auto; text-align
 <h1 id="title">Let’s talk</h1>
 <p id="copy">Allow microphone access, then answer out loud. The interviewer will ask one question at a time. You can say “repeat question” or “stop survey” anytime.</p>
 <button id="start" disabled>Start interview</button>
+<section id="phoneBox" hidden>
+<label>Phone number including country code<input type="tel" id="number" placeholder="+1 555 010 1234" autocomplete="tel"></label>
+<p id="smsNotice">We’ll text a verification code. Message rates may apply. We’ll call only when you request it.</p>
+<div id="challenge" hidden>
+<label>Verification code<input id="code" autocomplete="one-time-code" inputmode="numeric"></label>
+<label><input type="checkbox" id="permission"> I request one interview call now.</label>
+</div>
+<p id="error" role="alert"></p>
+<button id="request">Text me a code</button>
+</section>
+<button id="alternate" hidden>Use my phone instead</button>
 <button id="end" hidden>End interview</button>
 </main>
 <footer>ElevenLabs processes your voice. The survey saves your transcribed answers. You can leave at any time.</footer>
 <script>
 const el=id=>document.getElementById(id);
+// Following a second invitation in this tab can be a fragment-only navigation.
+window.addEventListener("hashchange",()=>{if(location.hash)location.reload()});
 const params=new URLSearchParams(location.hash.slice(1));
 history.replaceState(null,"",location.pathname);
 const start=el("start"), end=el("end"), statusLine=el("status"), copy=el("copy");
@@ -57,7 +75,7 @@ function finish(message){
   if(done)return;
   done=true;
   document.body.classList.remove("live");
-  start.hidden=end.hidden=true;
+  start.hidden=end.hidden=el("alternate").hidden=el("phoneBox").hidden=true;
   statusLine.textContent=connected?"Microphone off":"Voice interview";
   el("title").textContent=connected?"Interview ended":"Unable to start";
   copy.textContent=message;
@@ -69,7 +87,8 @@ async function closeSession(){
 end.onclick=closeSession;
 window.addEventListener("pagehide",closeSession);
 let signedUrl=params.get("session");
-const invitation=params.get("invite");
+let invitation=params.get("invite");
+const collector=params.get("collector");
 const days=params.get("record_days");
 const managed=!signedUrl && ["0","7","30","90"].includes(days);
 if(managed && days!=="0"){
@@ -78,23 +97,80 @@ if(managed && days!=="0"){
 }
 function supported(){
   try {
+    if(managed && !signedUrl && collector)return !invitation && /^[a-f0-9]{32}\.(?:[a-f0-9]{32})?\.[a-f0-9]{64}$/.test(collector);
     if(managed && !signedUrl)return /^[a-f0-9]{64}$/.test(invitation);
     const url=new URL(signedUrl);
     return url.protocol==="wss:" && /(^|\.)elevenlabs\.io$/.test(url.hostname)
        && !url.username && !url.password && /^[a-f0-9]{64}$/.test(invitation);
   } catch { return false; }
 }
+async function launch(action, fields){
+  const result=await fetch(location.pathname+"/"+action,{
+    method:"POST",credentials:"omit",cache:"no-store",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({collector,days:Number(days),consent:days!=="0",...fields})
+  });
+  const data=await result.json().catch(()=>({}));
+  if(!result.ok)throw Error(typeof data.detail==="string"?data.detail:"Check your details and try again.");
+  return data;
+}
+const alternate=el("alternate"), phoneBox=el("phoneBox"), request=el("request");
+const canCall=managed && collector && params.get("callback")==="1" && supported();
+const browserCopy=copy.textContent;
+let challenge;
+alternate.hidden=!canCall;
+alternate.onclick=()=>{
+  phoneBox.hidden=!phoneBox.hidden;
+  start.hidden=!phoneBox.hidden;
+  copy.textContent=phoneBox.hidden?browserCopy:(days==="0"?"Answer by phone without a microphone in your browser.":browserCopy);
+  alternate.textContent=phoneBox.hidden?"Use my phone instead":"Use my browser instead";
+};
+request.onclick=async()=>{
+  const destination=el("number").value.replace(/[ ()-]/g,"");
+  const permission=el("permission").checked;
+  const error=el("error");
+  if(!/^\+[1-9][0-9]{6,14}$/.test(destination)){
+    error.textContent="Include + and your country code."; return;
+  }
+  if(challenge && !permission){error.textContent="Confirm you would like a call now.";return;}
+  error.textContent="";
+  request.disabled=alternate.disabled=true;
+  try{
+    if(!challenge){
+      const data=await launch("verify",{destination});
+      if(!data.challenge)throw Error("Could not send a code. Please try again.");
+      challenge=data.challenge;
+      el("number").disabled=true;
+      el("challenge").hidden=false;
+      el("smsNotice").textContent="Enter the code we just texted you.";
+      request.textContent=days==="0"?"Call me now":"Agree to recording and call me now";
+      el("code").focus();
+    }else{
+      const result=await launch("callback",{challenge,destination,permission,code:el("code").value.trim()});
+      if(!result.accepted)throw Error("Could not confirm the call.");
+      finish("Please answer the incoming call. You can close this page.");
+      el("title").textContent="Calling you now";
+    }
+  }catch(e){error.textContent=e.message;}
+  finally{request.disabled=alternate.disabled=false;}
+};
+function browserUnavailable(message){
+  if(!canCall)return finish(message);
+  if(phoneBox.hidden)alternate.click();
+  alternate.hidden=true;
+  statusLine.textContent="Phone interview";
+}
 if(!supported()){
   finish("Open the complete invitation link sent to you.");
 }else if(!window.isSecureContext || !navigator.mediaDevices?.getUserMedia){
-  finish("Use a browser with microphone access and open your link over HTTPS.");
+  browserUnavailable("Use a browser with microphone access and open your link over HTTPS.");
 }else{
   const sdk=document.createElement("script");
   sdk.src="https://cdn.jsdelivr.net/npm/@elevenlabs/client@1.44.0/dist/lib.iife.js";
   sdk.integrity="sha384-1G8+7HS0PsD+8AUXineV7cwYhO1DetRfX5qYpakhodjTviDXBTeePs99hp42k3Mf";
   sdk.crossOrigin="anonymous";
   sdk.onload=()=>{start.disabled=false};
-  sdk.onerror=()=>finish("Could not load voice support. Check your connection and reopen the invitation.");
+  sdk.onerror=()=>browserUnavailable("Could not load voice support. Check your connection and reopen the invitation.");
   document.head.append(sdk);
 }
 // Firefox captures at the device sample rate. The SDK needs a separate
@@ -110,6 +186,7 @@ async function microphoneWorklet(){
 }
 start.onclick=async()=>{
   start.disabled=true;
+  alternate.hidden=true;
   statusLine.textContent="Preparing audio…";
   let libsampleratePath, audioReady=false;
   try {
@@ -118,13 +195,12 @@ start.onclick=async()=>{
     if(done)return;
     statusLine.textContent="Connecting…";
     if(managed && !signedUrl){
-      const result=await fetch(location.pathname+"/session",{
-        method:"POST",credentials:"omit",cache:"no-store",
-        headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({invite:invitation,days:Number(days)})
-      });
-      if(!result.ok)throw Error("Invitation unavailable");
-      signedUrl=(await result.json()).session;
+      let data;
+      try{
+        data=collector?await launch("start",{}):await launch("session",{invite:invitation});
+      }catch(e){finish(e instanceof TypeError?"Check your connection and reopen your invitation.":e.message);return;}
+      signedUrl=data.session;
+      if(collector)invitation=data.invite;
       if(!signedUrl||!supported()||done)throw Error("Invalid session");
     }
     session=await ElevenLabsClient.Conversation.startSession({
@@ -155,11 +231,11 @@ start.onclick=async()=>{
     if(!done && !audioReady){
       statusLine.textContent="Audio setup failed";
       copy.textContent="The browser couldn’t load the audio converter. Check your connection and try again.";
-      start.disabled=false;
+      start.disabled=false;alternate.hidden=!canCall;
     }else if(!done && !connected && ["NotAllowedError","NotFoundError","NotReadableError"].includes(error?.name)){
       statusLine.textContent="Microphone unavailable";
       copy.textContent="Check your microphone and allow this site to use it, then try again.";
-      start.disabled=false;
+      start.disabled=false;alternate.hidden=!canCall;
     }else finish("Check microphone access and your connection. If the link has expired or was already used, ask for a new one.");
   }finally{
     if(libsampleratePath)URL.revokeObjectURL(libsampleratePath);
