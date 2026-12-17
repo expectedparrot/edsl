@@ -1288,6 +1288,24 @@ seconds since the attempt opened, including time away. The survey saves
 the value at that branch. A local simulation must supply the scenario
 field named in `report.elapsed_seconds_field` or the survey stops there.
 
+### Checking an inferred duration screen
+
+Inspect `data.inferred_duration_screens` after `ep surveys import-qsf`. Each
+entry names the original operand, proposed clock, comparison, seconds and
+exit. The draft uses the inferred clock. The original QSF stays unchanged.
+The CLI warns and `--strict` declines to save a survey with this finding.
+
+The importer recognizes one adjacent letter swap within `Duration` only
+when the opening flow declares `Q_TotalDuration`, the branch tests a
+positive upper limit, writes `term=speeder` and screens out the respondent
+without keeping the response or counting it toward quotas. A second
+reference to the misspelling or a competing declaration prevents recovery.
+
+Confirm the clock with the author before fielding. With a 60-second
+inclusive limit, test 59, 60 and 61 seconds. Only the third attempt should
+continue. Check that the first two leave no quota increments. A misspelled
+operand may have behaved differently in the original live survey.
+
 ## Country conditions
 
 When a branch reads a field assigned from `${loc://CountryName}` or

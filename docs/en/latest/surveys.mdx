@@ -2001,6 +2001,13 @@ Check `data.allocations[].alternatives[].implicit_empty_blocks` when a local Sta
 
 **Review repeated option IDs.** If a fixed radio order lists IDs 5, 8, 8 and 12, the importer can offer three choices when each ID has one label and a distinct response code. Check `data.repeated_choice_ids` in the CLI output. It shows both orders and the original response codes. A gap in those codes does not establish that an option is missing. Confirm the labels and codes against the study codebook.
 
+**Duration screens.** Check `data.inferred_duration_screens` for a
+transposed letter pair in a declared survey clock. The draft uses
+`Q_TotalDuration` for these screens. Confirm the original operand and
+threshold before launch because the matching exit discards the response.
+Test one second below, exactly at and one second above the limit. Check
+the quota counters after each attempt.
+
 **Repeated follow-ups.** If each round ends with a two-choice question
 asking whether to continue, check `data.repeated_followups` in the CLI
 report. An extra empty branch around the last selection test can be an

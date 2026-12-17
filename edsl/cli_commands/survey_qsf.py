@@ -177,6 +177,8 @@ def import_qsf_command(
     For data.empty_branch_conditions, keep the survey and flow IDs and
     set take_branch only for confirmed conditions. A true value still
     requires every parent condition. Omit unresolved entries.
+    Check data.inferred_duration_screens before launch. A transposed
+    clock field can control a screen that discards the response.
     Check data.repeated_followups for inferred wrappers around the last
     selection test of a repeated series. Confirm the final visit.
     Check data.discard_on_exit for server stops that remove the human response.
@@ -830,6 +832,9 @@ def import_qsf_command(
         "score_fields": [
             {"flow_id": a["flow_id"], "fields": a["fields"]}
             for a in report.assignments if a.get("kind") == "score_field_write"
+        ],
+        "inferred_duration_screens": [
+            a for a in report.assignments if a.get("kind") == "inferred_duration_screen"
         ],
         "repeated_followups": [a for a in report.assignments if a.get("kind") == "repeated_followup"],
         "branch_followups": [
@@ -1771,6 +1776,7 @@ def import_qsf_command(
         "slider_sources": report.slider_sources,
         "empty_branch_conditions": report.empty_branch_conditions,
         "repeated_choice_ids": report.repeated_choice_ids,
+        "inferred_duration_screens": summary["inferred_duration_screens"],
         "repeated_followups": summary["repeated_followups"],
         "branch_followups": summary["branch_followups"],
         "grouped_integers": summary["grouped_integers"],
@@ -1997,6 +2003,12 @@ def import_qsf_command(
     except Exception as exc:
         error("QSF_WRITE_ERROR", str(exc), details=[summary], exit_code=EXIT_ERROR)
     warnings = []
+    if summary["inferred_duration_screens"]:
+        warnings.append({
+            "code": "QSF_INFERRED_DURATION_SCREEN",
+            "message": "Confirm the inferred clock and threshold before launch. "
+                       "Matching responses will be discarded and will not count toward quotas.",
+        })
     if summary.get("response_reviews"):
         warnings.append({
             "code": "QSF_RESPONSE_REVIEW",

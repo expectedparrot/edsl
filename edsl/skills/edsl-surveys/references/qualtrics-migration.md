@@ -2720,7 +2720,11 @@ When a quota closes the survey to new respondents (`DontDisplaySurvey`), verify 
 When branches set segment codes, match each quota check to the field
 assignment in `checks[].after`. Test numeric boundaries and whether a
 speed screen at exactly the limit counts. The import receipt gives the
-attempt clock in `data.elapsed_seconds_field`. Inspect `review_redirect`
+attempt clock in `data.elapsed_seconds_field`. If `data.inferred_duration_screens`
+has entries, flag each original operand, comparison and exit for confirmation.
+The draft uses the declared clock for an isolated letter swap in a speeder
+screen. A matching exit discards the response. Check that no quotas increment
+on the excluded side, then check a passing time. Inspect `review_redirect`
 on quota plans before configuring panel destinations.
 
 For a quota and a jump on the same submitted page, compare

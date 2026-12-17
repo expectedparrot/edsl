@@ -58,6 +58,7 @@ from .display_graphics import archived_graphic_link, attach_picture_form, bound_
 from .treatment_prompts import formatted_message, panel_fragments, label_only, treatment_prompts, bind_treatment_prompts, fixed_sheet, stratified_prompts
 from .best_worst import best_worst
 from .branch_followups import branch_followup
+from .duration_screen import CLOCK, inferred_clock
 from .repeated_followups import repeated_followups
 from .cell_followups import cell_followup, entry_table
 from .displayed_choices import field_sample, option_lookup
@@ -5323,20 +5324,33 @@ class _Compiler:
             if (
                 test.get("Type") == "Expression"
                 and test.get("LogicType") == "EmbeddedField"
-                and test.get("LeftOperand") == "Q_TotalDuration"
                 and test.get("Operator") in ("LessThan", "LessThanOrEqual")
                 and test.get("_HiddenExpression", False) is False
                 and isinstance(seconds, str) and re.fullmatch(r"[0-9]{1,9}", seconds)
                 and not test.keys() - {"Type", "LogicType", "LeftOperand", "Operator",
                                        "RightOperand", "_HiddenExpression", "Description"}
             ):
-                return ("<=" if test["Operator"] == "LessThanOrEqual" else "<", int(seconds))
+                return ("<=" if test["Operator"] == "LessThanOrEqual" else "<", int(seconds), test)
             return None
 
         comparison = boolean_expression(node.branch_logic, threshold, lambda *_: None)
         if not comparison:
             return None
-        operator, seconds = comparison
+        operator, seconds, test = comparison
+        operand = test.get("LeftOperand")
+        if operand != CLOCK:
+            if guard or not seconds or not inferred_clock(self, node, test):
+                return None
+            self.assignments.append(dict(
+                kind="inferred_duration_screen", flow_id=node.id, operand=operand,
+                clock=CLOCK, operator=operator, seconds=seconds, exit_id=node.children[-1].id,
+            ))
+            self.report(
+                node.id, "InferredDurationScreen",
+                f"Inferred {CLOCK} for {operand} from its declaration and the speeder exit. "
+                f"Confirm the {operator} {seconds} second rule before launch. "
+                "It discards responses and excludes them from quotas.",
+            )
         if self.elapsed_seconds_field is None:
             self.elapsed_seconds_field = make_name(
                 "qsf_elapsed_seconds", "duration", self.scenario_field_names
