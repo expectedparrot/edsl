@@ -657,6 +657,18 @@ async def test_web_link_and_voice_session(tmp_path, monkeypatch):
         assert page.status == 200 and page.headers["Cache-Control"] == "no-store"
         html = await page.text()
         assert "Start interview" in html and key not in html and invite not in html
+        # Firefox needs the SDK's sample-rate converter. Only permit fetching
+        # the pinned file, which the browser verifies before loading as a blob.
+        converter = (
+            "https://cdn.jsdelivr.net/npm/@alexanderolsen/"
+            "libsamplerate-js@2.1.2/dist/libsamplerate.worklet.js"
+        )
+        policy = page.headers["Content-Security-Policy"].split(";")
+        connect = next(p for p in policy if p.strip().startswith("connect-src "))
+        assert converter in connect.split()
+        assert "https://cdn.jsdelivr.net" not in connect.split()
+        assert converter in html and 'integrity:"sha384-' in html
+        assert "libsampleratePath" in html and "URL.revokeObjectURL" in html
         assert "Work from home" in await post(client, 1, "yes", invite=invite)
         assert "Why?" in await post(client, 2, "no", invite=invite)
         assert (

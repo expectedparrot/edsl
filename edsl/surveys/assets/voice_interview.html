@@ -58,7 +58,7 @@ function finish(message){
   done=true;
   document.body.classList.remove("live");
   start.hidden=end.hidden=true;
-  statusLine.textContent="Microphone off";
+  statusLine.textContent=connected?"Microphone off":"Voice interview";
   el("title").textContent=connected?"Interview ended":"Unable to start";
   copy.textContent=message;
 }
@@ -97,10 +97,26 @@ if(!supported()){
   sdk.onerror=()=>finish("Could not load voice support. Check your connection and reopen the invitation.");
   document.head.append(sdk);
 }
+// Firefox captures at the device sample rate. The SDK needs a separate
+// audio worklet to convert that stream before sending it to ElevenLabs.
+async function microphoneWorklet(){
+  if(navigator.mediaDevices.getSupportedConstraints().sampleRate)return;
+  const response=await fetch("https://cdn.jsdelivr.net/npm/@alexanderolsen/libsamplerate-js@2.1.2/dist/libsamplerate.worklet.js",{
+    credentials:"omit",
+    integrity:"sha384-A+pblSOblmaU0rBZZu2/cSfnwBmsokDT1+Vli0MwNVICEFczVWc3qTIp26HEa4K3"
+  });
+  if(!response.ok)throw Error("Audio converter unavailable");
+  return URL.createObjectURL(new Blob([await response.arrayBuffer()],{type:"text/javascript"}));
+}
 start.onclick=async()=>{
   start.disabled=true;
-  statusLine.textContent="Connecting…";
+  statusLine.textContent="Preparing audio…";
+  let libsampleratePath, audioReady=false;
   try {
+    libsampleratePath=await microphoneWorklet();
+    audioReady=true;
+    if(done)return;
+    statusLine.textContent="Connecting…";
     if(managed && !signedUrl){
       const result=await fetch(location.pathname+"/session",{
         method:"POST",credentials:"omit",cache:"no-store",
@@ -112,7 +128,7 @@ start.onclick=async()=>{
       if(!signedUrl||!supported()||done)throw Error("Invalid session");
     }
     session=await ElevenLabsClient.Conversation.startSession({
-      signedUrl,connectionType:"websocket",
+      signedUrl,connectionType:"websocket",libsampleratePath,
       dynamicVariables:{edsl_invitation:invitation},
       onConnect(){
         connected=true;
@@ -136,11 +152,17 @@ start.onclick=async()=>{
     });
     if(done)await session.endSession();
   }catch(error){
-    if(!done && !connected && ["NotAllowedError","NotFoundError","NotReadableError"].includes(error?.name)){
+    if(!done && !audioReady){
+      statusLine.textContent="Audio setup failed";
+      copy.textContent="The browser couldn’t load the audio converter. Check your connection and try again.";
+      start.disabled=false;
+    }else if(!done && !connected && ["NotAllowedError","NotFoundError","NotReadableError"].includes(error?.name)){
       statusLine.textContent="Microphone unavailable";
       copy.textContent="Check your microphone and allow this site to use it, then try again.";
       start.disabled=false;
     }else finish("Check microphone access and your connection. If the link has expired or was already used, ask for a new one.");
+  }finally{
+    if(libsampleratePath)URL.revokeObjectURL(libsampleratePath);
   }
 };
 </script>
