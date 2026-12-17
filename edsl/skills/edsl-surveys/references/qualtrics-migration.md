@@ -2056,6 +2056,14 @@ and category to its original ID and verify the minimum and maximum.
 Run `ep skills show edsl-surveys --reference references/text-highlights.md`
 for an example that marks only the second occurrence of a word.
 
+When a brief calls for a page of instructions followed by a Next button,
+use a `SurveyMessage` and check the next page in each treatment. If a
+response is required, provide an explicit question and its choices.
+For imports, `data.navigation_messages` identifies empty multiple-choice
+items with repeated next-page instructions and a matching optional
+copy. Confirm the active wording, unused recodes and required flags.
+Verify that no answer is inferred from advancing past a message.
+
 For a single-answer Likert grid with picture rows, inspect
 `data.matrix_row_content` and `data.archived_matrix_row_content`. Match
 each `row_<id>` to its original choice ID and the scenario raster. Keep

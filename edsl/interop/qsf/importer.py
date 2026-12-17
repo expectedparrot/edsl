@@ -84,7 +84,7 @@ from .text_prefills import text_prefills
 from .video import archived_embed, choice_video, responsive_frame, youtube_message
 from .questions import (
     archived_player, bound_choice_passage, budget_slider_positions, choice_spacer, convert_item, display, profile_checkboxes,
-    has_numeric_validation, labels, make_name, source_number, transcription_prompt,
+    has_numeric_validation, labels, make_name, navigation_messages, source_number, transcription_prompt,
 )
 from .capabilities import QSFDiagnostic
 from .sliders import (
@@ -1272,6 +1272,9 @@ class _Compiler:
             and (script := raw_questions.get(element.question_id, {}).get("QuestionJS"))
         ]
         self.scripted = bool(scripts)
+        self.navigation_messages = {} if self.scripted else navigation_messages(
+            source_data, self.raw, self.question_placements, duplicate_qids
+        )
         # Preserve the parsed document in the report, including the original URL.
         self.service_text = {}
         self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
@@ -13261,7 +13264,23 @@ class _Compiler:
         notes = []
         pictures = None
         try:
-            if video:
+            if (
+                q.id in self.navigation_messages and not archived and not carry and not q.choices and not q.scale
+                and drawn_prompt is None and q.id not in self.loop_positions and q.raw_text == raw.get("QuestionText")
+            ):
+                nodes, css = styled_prompt(q.raw_text, name, passage=True)
+                items = [SurveyMessage(question_name=name, question_text=display(q.raw_text))]
+                self.message_prompts[name] = nodes
+                self.message_css[name] = css
+                self.assignments.append(dict(
+                    kind="navigation_message", source_id=q.id, target=name, **self.navigation_messages[q.id]
+                ))
+                self.report(
+                    q.id, "NavigationMessage",
+                    "No choices remain. Check the navigation instruction, unused recodes and force-response flag.",
+                    category="question_content",
+                )
+            elif video:
                 url, settings = video
                 items = [SurveyMessage(question_name=name, question_text=url)]
                 if archived:

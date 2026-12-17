@@ -1,6 +1,5 @@
 """Map named Qualtrics regions to native checkboxes or rating grids and Humanize polygons."""
 
-import json
 import re
 
 from ...coop.coop_humanize_schema import HotSpot
@@ -9,7 +8,7 @@ from ...scenarios import FileStore
 from .display_graphics import bind_graphic
 from .logic import boolean_expression
 from .prompt_content import styled_prompt
-from .questions import display, labels, static_message_text
+from .questions import display, labels, static_message_text, unreferenced_question
 
 
 def trailing_region_labels(q, raw, source):
@@ -44,22 +43,8 @@ def trailing_region_labels(q, raw, source):
         )
     ):
         return {}
-    # Allow only the declaration and bare block placements. An answer pipe,
-    # score, condition or other dependency may require the full choice bank.
-    for e in source["SurveyElements"]:
-        if e.get("Element") == "SQ" and e.get("PrimaryAttribute") == q.id:
-            rest = {k: v for k, v in e["Payload"].items() if k != "QuestionID"}
-        elif e.get("Element") == "BL":
-            blocks = e["Payload"]
-            rest = []
-            for block in blocks.values() if isinstance(blocks, dict) else blocks:
-                rest.append({k: v for k, v in block.items() if k != "BlockElements"})
-                rest.extend(entry for entry in block.get("BlockElements", [])
-                            if entry != {"Type": "Question", "QuestionID": q.id})
-        else:
-            rest = e
-        if q.id in json.dumps(rest):
-            return {}
+    if not unreferenced_question(source, q.id):
+        return {}
     return {cid: choices[cid]["Display"] for cid in ids[len(regions):]}
 
 

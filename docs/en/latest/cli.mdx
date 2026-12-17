@@ -385,6 +385,13 @@ The arm index is zero-based. In both cases `qid` identifies the source
 and `display_qid` identifies the follow-up. Verify the intended source with the author. Exercise
 any other conditions that can still show the follow-up.
 
+### Check instructions to continue
+
+Review `data.navigation_messages` after `ep surveys import-qsf`. Compare
+each source question with its `optional_source` and check the original
+`force_response` flag and `unused_recodes`. In preview, verify that the
+instruction has no answer control and leads to the correct next page.
+
 ### Check picture rows
 
 In `ep surveys import-qsf`, look for `data.matrix_row_content` and

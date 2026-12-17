@@ -1,5 +1,6 @@
 """Translate Qualtrics question definitions to native EDSL questions."""
 
+import json
 import re
 from decimal import Decimal, InvalidOperation
 from html import unescape
@@ -254,6 +255,95 @@ def is_static_form_message(raw):
         clean and _static_message_content(clean, allow_styled=True)
         and (clean.get("Validation") or {}).get("Settings", {}).get("ForceResponse") == "OFF"
     )
+
+
+def unreferenced_question(source, qid):
+    # Allow only the declaration and bare block placements. An answer pipe,
+    # score, condition or other dependency may require the full choice bank.
+    for e in source["SurveyElements"]:
+        if e.get("Element") == "SQ" and e.get("PrimaryAttribute") == qid:
+            rest = {k: v for k, v in e["Payload"].items() if k != "QuestionID"}
+        elif e.get("Element") == "BL":
+            blocks = e["Payload"]
+            rest = []
+            for block in blocks.values() if isinstance(blocks, dict) else blocks:
+                rest.append({k: v for k, v in block.items() if k != "BlockElements"})
+                rest.extend(entry for entry in block.get("BlockElements", [])
+                            if entry != {"Type": "Question", "QuestionID": qid})
+        else:
+            rest = e
+        if qid in json.dumps(rest):
+            return False
+    return True
+
+
+def navigation_messages(source, questions, placements, duplicates):
+    """Recognize repeated standalone instructions with an optional, identical copy."""
+    if not source:
+        return {}
+    candidates = {}
+    occurrences = Counter()
+    optional = {}
+    for qid, raw in questions.items():
+        if (
+            raw.get("QuestionType") != "MC" or raw.get("Selector") not in ("SAVR", "SAHR")
+            or raw.get("SubSelector") not in ("TX", None)
+            or raw.get("Choices") not in ([], {}) or raw.get("ChoiceOrder") != []
+            or raw.get("DisplayLogic") or placements[qid] != 1 or qid in duplicates
+        ):
+            continue
+        validation = raw.get("Validation")
+        settings = validation.get("Settings") if isinstance(validation, dict) else None
+        if (
+            not isinstance(settings, dict) or set(validation) != {"Settings"}
+            or settings.get("ForceResponse") not in ("ON", "OFF")
+            or settings.get("Type") != "None"
+        ):
+            continue
+        text = raw.get("QuestionText")
+        if not isinstance(text, str) or raw.get("QuestionText_Safe", text) != text:
+            continue
+        words = " ".join(display(text).split())
+        if not re.search(
+            r"\b(?:press|click|tap) (?:next|>>|»|→) to (?:continue|proceed|advance)[.!]?$",
+            words, re.I,
+        ):
+            continue
+        # The previous choice IDs can survive in editor metadata. Keep them
+        # for inspection, but never use them to create response slots.
+        recodes = raw.get("RecodeValues", {})
+        names = raw.get("VariableNaming", {})
+        if (
+            not isinstance(recodes, dict) or not isinstance(names, dict)
+            or names.keys() - recodes.keys()
+            or any(not isinstance(k, str) or not k.isdecimal() or not isinstance(v, str) for k, v in recodes.items())
+        ):
+            continue
+        clean = {k: v for k, v in raw.items() if k not in ("RecodeValues", "VariableNaming")}
+        clean["Validation"] = {"Settings": dict(settings, ForceResponse="OFF")}
+        if not _static_message_settings(clean):
+            continue
+        try:
+            styled_prompt(text, "", passage=True)
+            if "QuestionText_Unsafe" in raw:
+                draft = raw["QuestionText_Unsafe"]
+                if not isinstance(draft, str):
+                    continue
+                styled_prompt(draft, "")
+        except ValueError:
+            continue
+        if not unreferenced_question(source, qid):
+            continue
+        required = settings["ForceResponse"] == "ON"
+        if not required:
+            optional.setdefault(words, qid)
+        occurrences[words] += 1
+        candidates[qid] = words, required, recodes
+    return {
+        qid: dict(optional_source=optional[words], force_response=required, unused_recodes=recodes)
+        for qid, (words, required, recodes) in candidates.items()
+        if words in optional and occurrences[words] > 1 and (required or recodes)
+    }
 
 
 def is_static_choice_message(raw):

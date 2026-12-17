@@ -140,6 +140,22 @@ immediate success survives skipped retries, and that each feedback page
 quotes the latest completed score. Subsets and changes to the graded pool
 need review.
 
+## Navigation instructions with empty choice lists
+
+Some exports contain repeated multiple-choice stems that instruct the
+respondent to press Next. Both the choice bank and its order are explicitly
+empty. A deleted option can leave a recode and a required-response flag.
+The importer keeps a display step when the visible instruction repeats
+on the live path or in another live branch, there is an optional copy,
+and no answer reference, custom validation or dynamic list is present.
+It matches visible text after collapsing whitespace and preserves each
+copy's own formatting. It creates no answer from an old recode.
+
+Check `data.navigation_messages` for the source question, optional
+copy, original required flag and unused recodes. Confirm the intended
+action before fielding. An empty bank by itself does not establish that
+the author intended a display step.
+
 ## Pictures in rating rows
 
 Single-answer Likert rows with library pictures become `QuestionMatrix`
