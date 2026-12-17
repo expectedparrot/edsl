@@ -402,6 +402,16 @@ the names, check the source `matrix_id` and selected `answer_id`.
 Run `ep skills show edsl-surveys --reference references/answer-piping.md`
 to build and test this design.
 
+To let at most two rows use the Top column, set `column_limits`.
+
+```sh
+ep surveys create --question-type checkbox_matrix --question-name priorities --question-text "Choose up to two priorities" --question-json '{"question_items":["A","B","C"],"question_options":["Top","Other"],"column_limits":{"Top":2}}' --output priorities.ep
+```
+
+For an imported grid, check `data.matrix_column_limits`. Inspect
+`data.matrix_entry_forms` for the explanation fields and
+`data.unselected_matrix_rows` for checkboxes of unanswered rows.
+
 After importing a QSF, inspect `data.selected_rank_entries` for the
 mapping from source IDs to the saved answer columns.
 

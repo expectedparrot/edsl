@@ -571,7 +571,7 @@ class MatrixSelection:
         return _answer_filter(self.name, function, self.column, self.rows)
 
 
-def matrix_sources(question, items, raw):
+def matrix_sources(question, items, raw, *, row_entries=None):
     """Bind stable cell IDs or a submitted column's rows to later prompts."""
     if any(raw.get(k) for k in (
         "ChoiceDisplayLogic", "AnswerDisplayLogic", "DynamicChoices", "DynamicAnswers",
@@ -605,8 +605,12 @@ def matrix_sources(question, items, raw):
         or any(not v or re.search(r"[{}]|[<>](?!\s*[0-9])", v) for v in (*rows, *cols))
         or any(
             not isinstance(raw.get(key), dict) or any(
-                not isinstance(v, dict) or v.get("TextEntry") or v.get("DisplayLogic")
-                for v in raw[key].values()
+                not isinstance(v, dict) or v.get("DisplayLogic")
+                or (v.get("TextEntry") and not (
+                    key == "Choices" and item.question_type == "checkbox_matrix"
+                    and row_entries and cid in row_entries
+                ))
+                for cid, v in raw[key].items()
             )
             for key in ("Choices", "Answers")
         )

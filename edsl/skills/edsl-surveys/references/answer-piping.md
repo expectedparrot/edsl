@@ -253,3 +253,33 @@ for selected in (["Market", "Deli", "Farm"], ["Farm", "Bakery", "Deli"]):
 To ask for a single favorite, use `QuestionMultipleChoice` with the same
 options template and omit `num_selections`. If the first question is
 optional, skip the follow-up when no labels were selected.
+
+## Ask why each row was a priority
+
+Cap a column with `column_limits`. Use the same label for the submitted
+row and its follow-up condition. This keeps the field attached to the
+correct row after shuffling.
+
+```python
+from edsl import QuestionCheckboxMatrix, QuestionFreeText, Survey
+
+grid = QuestionCheckboxMatrix(
+    question_name="priorities",
+    question_text="Choose up to two top priorities.",
+    question_items=["Cost", "Quality", "Speed"],
+    question_options=["Top", "Secondary"],
+    exclusive_options=["Top", "Secondary"],
+    column_limits={"Top": 2},
+)
+survey = Survey([grid])
+for label in grid.question_items:
+    name = "why_" + label.lower()
+    survey.add_question(QuestionFreeText(question_name=name, question_text=f"Why is {label} a priority?"))
+    selected = f'priorities.answer is mapping and "Top" in priorities.answer.get("{label}", [])'
+    survey.add_skip_rule(name, "'{{ " + selected + " }}' != 'True'")
+```
+
+Test with no priorities, then with two priorities. Change one selection
+and confirm that only its follow-up disappears. A third top priority
+must fail validation. For a QSF, inspect `data.matrix_entry_forms` to
+match the generated names to the source row IDs.

@@ -212,6 +212,9 @@ def import_qsf_command(
     branches and data.conditional_choice_slots for fixed checkbox choices
     filtered by field values before the shuffle.
 
+    Check data.matrix_column_limits for caps across rows in checkbox matrices.
+    Check data.unselected_matrix_rows for filtered checkboxes and pinned keys.
+    Check data.matrix_entry_forms for text fields shown by a matrix column.
     Check data.form_choices for radios, checkboxes and rankings supplied
     by earlier form fields. Use the stable field keys for answers.
     For a rank filtered by a matrix, confirm matrix_id, answer_id and
@@ -564,6 +567,14 @@ def import_qsf_command(
         diagnostic_count += len(report.archived_questions.diagnostics)
     review_required = bool(diagnostic_count)
     summary = {
+        "unselected_matrix_rows": [
+            {"qid": row["qid"], "flow_id": row["flow_id"], **row["unselected_matrix_rows"]}
+            for row in report.questions if row.get("unselected_matrix_rows")
+        ],
+        "matrix_entry_forms": [
+            {"qid": row["qid"], "flow_id": row["flow_id"], **row["matrix_entry_form"]}
+            for row in report.questions if row.get("matrix_entry_form")
+        ],
         "form_choices": [
             {"qid": row["qid"], "flow_id": row["flow_id"], **row["form_choices"]}
             for row in report.questions if row.get("form_choices")
@@ -749,6 +760,10 @@ def import_qsf_command(
         "matrix_column_keys": {
             q.question_name: list(q.column_labels) for q in report.survey.questions
             if q.question_type == "checkbox_matrix" and q.column_labels
+        },
+        "matrix_column_limits": {
+            q.question_name: q.column_limits for q in report.survey.questions
+            if q.question_type == "checkbox_matrix" and q.column_limits
         },
         "exclusive_matrix_options": {
             q.question_name: q.exclusive_options for q in report.survey.questions
@@ -1623,7 +1638,10 @@ def import_qsf_command(
         "response_quality_options": summary["response_quality_options"],
         "profile_checkboxes": summary["profile_checkboxes"],
         "matrix_column_keys": summary["matrix_column_keys"],
+        "matrix_column_limits": summary["matrix_column_limits"],
         "exclusive_matrix_options": summary["exclusive_matrix_options"],
+        "unselected_matrix_rows": summary["unselected_matrix_rows"],
+        "matrix_entry_forms": summary["matrix_entry_forms"],
         "form_choices": summary["form_choices"],
         "selected_checkbox_rows": summary["selected_checkbox_rows"],
         "entered_form_rows": summary["entered_form_rows"],

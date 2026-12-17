@@ -371,6 +371,64 @@ def selected_checkbox_rows(compiler, question, raw, rows, guards, guard):
     return replace(question, choices=choices), local, conditions, empty, binding
 
 
+def matrix_entry_form(compiler, question, raw, rows, guards, guard, submitted):
+    """Expand a form supplied by a submitted column into keyed free-text fields."""
+    from .piping import MatrixSelection
+
+    dynamic = raw.get("DynamicChoices")
+    if (raw.get("QuestionType") != "TE" or raw.get("Selector") != "FORM"
+            or question.choices or question.scale or not isinstance(dynamic, dict)
+            or dynamic.get("Type") != "Dynamic" or dynamic.get("DynamicType") != "ChoiceGroup"
+            or dynamic.keys() - {"Type", "DynamicType", "Locator", "Description"}
+            or any(raw.get(k) for k in (
+                "Choices", "ChoiceOrder", "Answers", "AnswerOrder", "Language", "DynamicAnswers",
+                "ChoiceDisplayLogic", "DefaultChoices", "GradingData", "DisplayLogic", "SkipLogic",
+                "QuestionJS", "RecodeValues", "Randomization", "ChoiceRandomization", "ChoiceDataExportTags",
+            ))):
+        return None
+    match = re.fullmatch(r"q://([^/{}]+)/ChoiceGroup/SelectedChoicesForAnswer/([0-9]+)", str(dynamic.get("Locator")))
+    if not match:
+        return None
+    source, column = match.groups()
+    selection = submitted.get((source, "ChoiceGroup/SelectedChoicesForAnswer", column))
+    if (not isinstance(selection, MatrixSelection) or source not in rows or source not in guards
+            or guards[source] != guard or compiler.question_placements[source] != 1):
+        return None
+    settings = question.validation.raw if question.validation else {}
+    if (settings.keys() - {"Type", "ForceResponse", "ForceResponseType"}
+            or settings.get("Type") not in (None, "None") or settings.get("ForceResponse") != "OFF"
+            or settings.get("ForceResponseType") not in (None, "ON", "OFF", "RequestResponse")):
+        return None
+    parent, items = rows[source]
+    if (len(items) != 1 or items[0].question_name != selection.name
+            or tuple(labels(parent.choices)) != selection.rows
+            or any(not re.fullmatch(r"[0-9]+", c.id) for c in parent.choices)):
+        return None
+    keys = {"x" + c.id: c.id for c in parent.choices}
+    overrides = raw.get("DynamicChoicesData") or {}
+    if (not isinstance(overrides, dict) or overrides.keys() - keys.keys()
+            or any(v not in ({}, {"TextEntryLength": "Long"}) for v in overrides.values())):
+        return None
+    choices, predicates = [], {}
+    matrix = selection.name
+
+    def quoted(label):
+        return json.dumps(label, ensure_ascii=False).replace("'", "\\u0027")
+
+    for choice, label in zip(parent.choices, selection.rows, strict=True):
+        cid = "x" + choice.id
+        choices.append(replace(choice, id=cid, text=choice.text, recode=None, export_tag=None))
+        cell = f"{matrix}.answer[{quoted(label)}]"
+        value = quoted(selection.column)
+        selected = (f"{cell} == {value}" if items[0].question_type == "matrix"
+                    else f"{cell} is sequence and {cell} is not string and {value} in {cell}")
+        predicates[cid] = f"{matrix} is defined and {matrix}.answer is mapping and {cell} is defined and {selected}"
+    local = dict(raw, DynamicChoices=None, DynamicChoicesData=None, ChoiceOrder=list(keys),
+                 Choices={c.id: {"Display": c.text} for c in choices})
+    binding = dict(source_id=source, matrix_question=matrix, answer_id=column, column=selection.column)
+    return replace(question, choices=choices), local, predicates, binding
+
+
 def entered_form_rows(compiler, question, raw, rows, guards, guard, submitted, *, local=False):
     """Use the submitted form field ID as the key, even for duplicate labels."""
     source = grid_source(raw)
@@ -715,3 +773,112 @@ def bind_entries(compiler, q, raw, rows, items, visibility, *, drawn):
         settings["optional"] = True
     compiler.matrix_inputs[owner.question_name] = inputs
     return inputs
+
+
+def matrix_complement_source(raw):
+    """Optional checkbox drawn from unanswered rows of an earlier question."""
+    from .choices import _choice_group_source
+
+    if (raw.get("QuestionType") != "MC" or raw.get("Selector") not in ("MACOL", "MAVR", "MAHR")
+            or not raw.get("DynamicChoices") or raw.get("RecodeValues") or raw.get("ChoiceDataExportTags")):
+        return None
+    validation = raw.get("Validation")
+    if not isinstance(validation, dict) or set(validation) != {"Settings"}:
+        return None
+    settings = validation["Settings"]
+    if (not isinstance(settings, dict) or settings.get("Type") != "None"
+            or settings.get("ForceResponse") != "OFF"
+            or any(not re.fullmatch("[0-9]+", str(settings[k]))
+                   for k in ("MinChoices", "MaxChoices") if k in settings)):
+        return None
+    # Inactive min/max metadata is not a choice-count validator. The
+    # layout and display test depend on the actual parent and are read below.
+    current = {k: v for k, v in settings.items() if k not in ("MinChoices", "MaxChoices")}
+    return _choice_group_source(dict(raw, DisplayLogic=None, Randomization=None,
+                                     Validation={"Settings": current}), "UnselectedChoices")
+
+
+def _unselected_order(raw, keys):
+    from .choices import simple_order
+
+    order = raw.get("Randomization")
+    if not order or simple_order(order, "None"):
+        return keys, [], False
+    if simple_order(order, "All"):
+        return keys, [], True
+    if (not isinstance(order, dict) or order.get("Type") != "Advanced"
+            or order.keys() - {"Advanced", "Type", "EvenPresentation", "TotalRandSubset"}
+            or order.get("EvenPresentation") or order.get("TotalRandSubset")):
+        return None
+    layout = order.get("Advanced")
+    if (not isinstance(layout, dict)
+            or any(v for k, v in layout.items() if k not in ("RandomizeAll", "FixedOrder"))):
+        return None
+    pool, slots = layout.get("RandomizeAll"), layout.get("FixedOrder")
+    if (not isinstance(pool, list) or not isinstance(slots, list) or not pool
+            or slots[:len(pool)] != ["{~Randomized~}"] * len(pool)):
+        return None
+    ids = pool + slots[len(pool):]
+    if not all(re.fullmatch(r"x?[0-9]+", str(k)) for k in ids):
+        return None
+    if len({str(k).startswith("x") for k in ids}) != 1:
+        return None
+    # Discard retired IDs only when every current row has a unique slot.
+    ids = ["x" + str(k).removeprefix("x") for k in ids]
+    if len(ids) != len(set(ids)) or set(keys) - set(ids):
+        return None
+    return ([k for k in ids if k in keys], [k for k in ids[len(pool):] if k in keys], True)
+
+
+def matrix_complement(compiler, raw, rows, guards, guard, page):
+    """Filter before applying a deferred choice shuffle, preserving the fixed tail."""
+    source = matrix_complement_source(raw)
+    if (not source or source not in rows or source in page or source not in guards
+            or guards[source] != guard or compiler.question_placements[source] != 1):
+        return None
+    parent, items = rows[source]
+    if (len(items) != 1 or items[0].question_type not in ("matrix", "checkbox_matrix")
+            or compiler.raw[source].get("Selector") != "Likert"
+            or any(compiler.raw[source].get(k) for k in ("ChoiceDisplayLogic", "DynamicChoices", "DynamicAnswers"))
+            or not isinstance(items[0].question_items, list)
+            or any(not re.fullmatch("[0-9]+", c.id) for c in parent.choices)):
+        return None
+    options = dict(zip(("x" + c.id for c in parent.choices), labels(parent.choices), strict=True))
+    if (set(options.values()) != set(items[0].question_items) or len(set(options.values())) != len(options)
+            or any(not s or re.search(r"[{}]", s) for s in options.values())):
+        return None
+    order = _unselected_order(raw, list(options))
+    if not order:
+        return None
+    keys, pins, shuffle = order
+    name = items[0].question_name
+
+    def cell(key):
+        label = json.dumps(options[key], ensure_ascii=False).replace("'", "\\u0027")
+        return f"({name}.answer[{label}] | default(none))"
+
+    count = "([" + ", ".join(map(cell, keys)) + "] | select | list | length)"
+
+    def selected(test):
+        op = {"GreaterThan": ">", "EqualTo": "=="}.get(str(test.get("Operator")))
+        value = str(test.get("RightOperand"))
+        loc = f"q://{source}/SelectedChoicesCount"
+        if (op and re.fullmatch("[0-9]{1,5}", value) and test.get("QuestionID") == source
+                and test.get("QuestionIDFromLocator", source) == source
+                and test.get("QuestionIsInLoop") in ("no", None)
+                and test.get("LogicType") == "Question" and test.get("Type") == "Expression"
+                and test.get("ChoiceLocator") == loc == test.get("LeftOperand")):
+            return f"{count} {op} {int(value)}"
+        return None
+
+    condition = f"{name} is defined and {name}.answer is mapping and {count} < {len(keys)}"
+    if raw.get("DisplayLogic"):
+        test = boolean_expression(raw["DisplayLogic"], selected)
+        if not test:
+            return None
+        condition += f" and ({test})"
+    terms = [f"([] if {cell(k)} else ['{k}'])" for k in keys]
+    binding = dict(source_id=source, matrix_question=name, keys=keys, pins=pins, shuffle=shuffle)
+    return binding, dict(question_options="{{ " + " + ".join(terms) + " }}", option_labels=options), (
+        "'{{ " + condition + " }}' == 'True'"
+    )

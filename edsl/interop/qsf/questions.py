@@ -148,6 +148,67 @@ def labels(choices):
     ]
 
 
+def checkbox_column_limits(q, raw):
+    """Translate conjunctions of exact column counts bounded from above."""
+    from .logic import boolean_expression
+
+    if (q.type != "matrix_multi" or raw.get("Selector") != "Likert"
+            or raw.get("SubSelector") != "MultipleAnswer"
+            or not q.validation or q.validation.type != "CustomValidation"
+            or q.validation.force_response or not q.choices or not q.scale
+            or any(raw.get(k) for k in ("AnswerDisplayLogic", "DynamicAnswers", "DynamicChoices",
+                                        "ChoiceDisplayLogic", "ChoiceGroups", "AnswerRandomization"))):
+        return None
+    settings = q.validation.raw
+    custom = settings.get("CustomValidation")
+    if (not isinstance(custom, dict) or custom.keys() - {"Logic", "Message"}
+            # Qualtrics can retain inactive choice counts when the selected
+            # validator is CustomValidation. Only its logic tree is active.
+            or settings.keys() - {"Type", "ForceResponse", "ForceResponseType", "CustomValidation",
+                                  "MinChoices", "MaxChoices"}
+            or any(not re.fullmatch("[0-9]+", str(settings[k]))
+                   for k in ("MinChoices", "MaxChoices") if k in settings)
+            or settings.get("ForceResponse") not in ("OFF", None)
+            or settings.get("ForceResponseType") not in ("ON", "OFF", "RequestResponse", None)):
+        return None
+    columns = dict(zip((c.id for c in q.scale), labels(q.scale)))
+    answers = raw.get("Answers")
+    if (len(set(columns.values())) != len(q.scale) or not isinstance(answers, dict)
+            or set(answers) != set(columns)
+            or any(not isinstance(v, dict) or v.get("DisplayLogic") for v in answers.values())
+            or any(not col or re.search(r"[{}]", col) for col in columns.values())):
+        return None
+
+    def count(test):
+        locator = test.get("ChoiceLocator")
+        match = re.fullmatch(r"q://([^/]+)/SelectedAnswerCount/([0-9]+)", str(locator))
+        threshold = str(test.get("RightOperand"))
+        op = test.get("Operator")
+        if (not match or match[1] != q.id or match[2] not in columns
+                or test.get("LeftOperand", locator) != locator
+                or test.get("Type") != "Expression" or test.get("LogicType") != "Question"
+                or test.get("QuestionID") != q.id or test.get("QuestionIDFromLocator", q.id) != q.id
+                or test.get("QuestionIsInLoop") not in (None, "no")
+                or not re.fullmatch("[0-9]{1,6}", threshold)
+                or op not in ("LessThan", "LessThanOrEqual")):
+            return None
+        maximum = int(threshold) - (op == "LessThan")
+        if 0 <= maximum <= len(q.choices):
+            return {columns[match[2]]: maximum}
+        return None
+
+    def combine(operator, parts):
+        if operator != "and" or not all(parts):
+            return None
+        caps = {}
+        for part in parts:
+            for key, value in part.items():
+                caps[key] = min(caps.get(key, value), value)
+        return caps
+
+    return boolean_expression(custom.get("Logic"), count, combine)
+
+
 def has_numeric_validation(raw, validation):
     return (
         raw.get("QuestionType") == "TE"
@@ -1246,6 +1307,7 @@ def convert_item(
                 item_labels=choice_labels,
                 question_options=column_bank[0] if column_bank else columns,
                 column_labels=column_bank[1] if column_bank else None,
+                column_limits=None if column_bank else checkbox_column_limits(q, raw),
                 min_selections=1 if column_bank and q.validation and q.validation.force_response else 0,
                 exclusive_options=exclusive,
             )

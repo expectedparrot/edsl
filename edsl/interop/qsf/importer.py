@@ -51,6 +51,7 @@ from .numeric_rows import (
     independent_scales, numeric_rows, shuffled_matrix_budget,
 )
 from .matrix_entries import (
+    matrix_complement_source, matrix_complement, matrix_entry_form,
     bind_entries, budget_entry_choices, carried_matrix_rows, entered_form_rows, selected_checkbox_rows, form_choice_options, form_option_params, form_option_keys, grid_source, matrix_rank_source, entry_choices, entry_visibility, matrix_default, submitted_cell_test,
 )
 from .display_graphics import archived_graphic_link, attach_picture_form, bound_passage, fixed_graphic_text, editor_passage, graphic_message, graphic_prompt, picture_form, reading_passage, slider_feedback
@@ -87,7 +88,7 @@ from .text_prefills import text_prefills
 from .video import archived_embed, choice_video, legacy_youtube, native_player, responsive_frame, youtube_message
 from .questions import (
     archived_player, bound_choice_passage, budget_slider_positions, choice_spacer, convert_item, display, profile_checkboxes,
-    has_numeric_validation, labels, make_name, navigation_messages, source_number, transcription_prompt,
+    checkbox_column_limits, has_numeric_validation, labels, make_name, navigation_messages, source_number, transcription_prompt,
 )
 from .capabilities import QSFDiagnostic
 from .sliders import (
@@ -2139,6 +2140,9 @@ class _Compiler:
         result = compiler.build(survey_class)
         if (
             result.humanize_schema is None
+            or (matrix_complement_source(self.raw[deleted.question_id]) and not (
+                result.questions and result.questions[-1].get("unselected_matrix_rows")
+            ))
             or (form_choice_source(self.raw[deleted.question_id]) and not any(
                 r["qid"] == deleted.question_id and r.get("form_choices") for r in result.questions
             ))
@@ -2342,7 +2346,7 @@ class _Compiler:
             companions = {}
             translations = None
             source = (selected_choice_source(raw) or selected_rank_source(raw) or matrix_rank_source(raw)
-                      or grid_source(raw) or form_choice_source(raw) or entered_rank_source(raw, filtered=True))
+                      or matrix_complement_source(raw) or grid_source(raw) or form_choice_source(raw) or entered_rank_source(raw, filtered=True))
             if (qid in discarded and qid not in self.duplicate_qids
                     and (locator := matrix_slider_locator(raw)) and locator[1] not in self.duplicate_qids):
                 source = locator[1]
@@ -11237,6 +11241,12 @@ class _Compiler:
                         self.inactive_choices.append(dict(
                             flow_id=node.id, display_qid=qid, qid=source, choice_id=cid,
                         ))
+            complement = None
+            if (ordered_page and row_block is None and not (reactive or uncertain or prior_exit)
+                    and self.question_placements[qid] == 1 and raw.get("DynamicChoices")):
+                complement = matrix_complement(self, raw, rows, fixed_guards, guard, page_answers)
+                if complement:
+                    show = complement[2]
             current_guard = exclude_when(guard, f"not ({show})") if show else guard
             if qid in quota_guards:
                 current_guard = exclude_when(current_guard, quota_guards[qid])
@@ -11507,7 +11517,8 @@ class _Compiler:
                     if parent.validation and parent.validation.type in (None, "None") and not parent.validation.force_response:
                         for field_name in form["fields"].values():
                             self.response_reminders.setdefault(field_name, False)
-            matrix_carry = slider_conditions = None
+            matrix_form = None
+            matrix_carry = field_conditions = None
             if (
                 ordered_page and row_block is None and not subset and not reactive
                 and self.question_placements[qid] == 1 and raw.get("DynamicChoices")
@@ -11516,6 +11527,10 @@ class _Compiler:
                 # Keep that additional guard and also skip an empty selection.
                 rank_source = matrix_rank_source(raw)
                 inherited = None
+                if not (display_unknown or page_test or uncertain or prior_exit):
+                    form = matrix_entry_form(self, q, raw, rows, fixed_guards, current_guard, text_answers)
+                    if form:
+                        q, raw, field_conditions, matrix_form = form
                 if not rank_source or not (display_unknown or page_test or uncertain):
                     inherited = carried_matrix_rows(
                         self, q, raw, rows, fixed_guards, guard if rank_source else current_guard
@@ -11528,7 +11543,7 @@ class _Compiler:
                         if matrix.allow_partial:
                             self.response_reminders.setdefault(matrix.question_name, False)
                     if q.type == "slider":
-                        slider_conditions, row_conditions = row_conditions, None
+                        field_conditions, row_conditions = row_conditions, None
             preference = None
             if (
                 q.type == "rank" and not matrix_carry and fixed_pages and not guard
@@ -11615,7 +11630,7 @@ class _Compiler:
                         key: answer for key, answer in self.earlier_answers.items()
                         if key in rows and key not in page_answers
                     } if fixed_within_block and not draw and "${gr://" in q.raw_text else None,
-                    pinned_choices=pins, subset=subset, label_fields=label_fields, carry=carry, row_sample=row_sample, form_choices=form_choices,
+                    pinned_choices=pins, subset=subset, label_fields=label_fields, carry=carry, row_sample=row_sample, form_choices=form_choices, complement=complement,
                     required_cells=(
                         required_page_cells
                         if raw.get("Selector") == "CS" and fixed_pages and source_reachable
@@ -11651,13 +11666,19 @@ class _Compiler:
                 )
                 item.num_selections = None
                 self.rankings[item.question_name] = preference
-            if slider_conditions and (
-                len(items) != len(slider_conditions)
+            if matrix_form:
+                if len(items) != len(field_conditions) or any(item.question_type != "free_text" for item in items):
+                    self.report(qid, "DynamicChoices", "Incomplete matrix text fields")
+                    items = []
+                for item in items:
+                    self.response_reminders.setdefault(item.question_name, False)
+            elif field_conditions and (
+                len(items) != len(field_conditions)
                 or any(item.question_name not in self.slider_settings for item in items)
             ):
                 self.report(qid, "DynamicChoices", "Conditional slider settings require review")
                 items = []
-            elif slider_conditions:
+            elif field_conditions:
                 matrix_carry["rows"] = {
                     key: item.question_name for key, item in zip(matrix_carry["rows"], items, strict=True)
                 }
@@ -11761,7 +11782,7 @@ class _Compiler:
             )
             if (
                 (fixed_within_block or collect_permutation or local_piping)
-                and unique_for_visit and not display_unknown and items and not slider_conditions
+                and unique_for_visit and not display_unknown and items and not field_conditions
             ):
                 fields = {}
                 if (
@@ -11810,7 +11831,7 @@ class _Compiler:
                     else:
                         fields = rank_sources(q, items[0], raw)
                 elif raw.get("QuestionType") == "Matrix":
-                    fields = matrix_sources(q, items, raw)
+                    fields = matrix_sources(q, items, raw, row_entries=companions)
                     fields.update({
                         (qid, "ChoiceTextEntryValue", cid): entry.question_name
                         for cid, entry in companions.items() if cid not in visibility
@@ -11945,8 +11966,8 @@ class _Compiler:
                     key = selected_keys[item.question_name]
                     condition = f"{carry} is defined and {literal(key)} in ({carry}.answer or [])"
                     item_guard = exclude_when(item_guard, "'{{ " + condition + " }}' != 'True'")
-                if slider_conditions:
-                    condition = slider_conditions[q.choices[item_index].id]
+                if field_conditions:
+                    condition = field_conditions[q.choices[item_index].id]
                     item_guard = exclude_when(item_guard, "'{{ " + condition + " }}' != 'True'")
                 if item_guard:
                     self.rules.append((item.question_name, item_guard))
@@ -11956,7 +11977,7 @@ class _Compiler:
             if (
                 placements > 1 and unique_for_visit and ordered_page and row_block is None
                 and qid not in self.duplicate_qids and qid not in eligibility
-                and not (page_test or display_unknown or subset or carry or slider_conditions)
+                and not (page_test or display_unknown or subset or carry or field_conditions)
                 and current_guard == (exclude_when(guard, f"not ({show})") if show else guard)
                 and len(items) == 1 and items[0].question_type in (
                     "multiple_choice", "checkbox", "linear_scale"
@@ -11987,7 +12008,7 @@ class _Compiler:
                         self.referenced[qid], None if first_fixed else scope, current_guard, (q, items)
                     )
             if (
-                ordered_page and not (page_test or display_unknown or slider_conditions)
+                ordered_page and not (page_test or display_unknown or field_conditions)
                 and (
                     raw.get("QuestionType") == "TE" and len(items) == 1
                     or raw.get("QuestionType") == "HeatMap" and len(items) == 1 and unique_for_visit
@@ -12053,7 +12074,7 @@ class _Compiler:
                 track_arm = False
             if (
                 items
-                and not (uncertain or current_guard or page_test or display_unknown or slider_conditions)
+                and not (uncertain or current_guard or page_test or display_unknown or field_conditions)
                 and self.referenced[qid] == 1
             ):
                 self.earlier_answers[qid] = q, items
@@ -12113,8 +12134,12 @@ class _Compiler:
                     **({"selected_choice_source": carry} if carry and items else {}),
                     **({"selected_rank_entries": selected_rows} if selected_rows else {}),
                     **({"carried_matrix_rows": matrix_carry} if matrix_carry and items else {}),
+                    **({"matrix_entry_form": dict(matrix_form, fields={
+                        c.id: item.question_name for c, item in zip(q.choices, items, strict=True)
+                    })} if matrix_form and items else {}),
                     **({"entered_form_rows": form_rows} if form_rows and items else {}),
                     **({"selected_checkbox_rows": checkbox_rows} if checkbox_rows and items else {}),
+                    **({"unselected_matrix_rows": complement[0]} if complement and items else {}),
                     **({"form_choices": form_choices} if form_choices and items else {}),
                     **({"recovered_form_reference": recovered_form} if recovered_form and items else {}),
                     **({"blank_entry_pipes": blank_entries} if blank_entries else {}),
@@ -12860,7 +12885,7 @@ class _Compiler:
             c.id: item.question_name for c, item in zip(question.choices, items, strict=True)
         }}
 
-    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, label_fields=None, carry=None, row_conditions=None, row_sample=None, slider_sample=None, budget_inputs=False, deleted_rating=None, form_choices=None, required_cells=()):
+    def question(self, q, raw, *, archived=False, drawn_prompt=None, score_inputs=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, label_fields=None, carry=None, row_conditions=None, row_sample=None, slider_sample=None, budget_inputs=False, deleted_rating=None, form_choices=None, complement=None, required_cells=()):
         if (not archived and q.type == "matrix_single" and raw.get("Selector") == "Likert"
                 and not q.scale and not drawn_prompt and q.id not in self.loop_positions):
             messages = display_matrix(self, q, raw, flow_id)
@@ -12968,7 +12993,7 @@ class _Compiler:
             "Language",
             "ChoiceDisplayLogic",
         ):
-            if (carry or form_choices) and key in ("DynamicChoices", "Randomization"):
+            if (carry or form_choices or complement) and key in ("DynamicChoices", "Randomization"):
                 continue
             if key == "Randomization" and (
                 subset is not None
@@ -13032,7 +13057,7 @@ class _Compiler:
                     "Validation",
                     "Additional source rank validation settings require review",
                 )
-        elif not (bounds or required or required_rows or max_diff or entry_grid) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot", "HL") and q.validation and (
+        elif not (bounds or required or required_rows or max_diff or entry_grid or checkbox_column_limits(q, raw)) and not sum_matrix and raw.get("QuestionType") not in ("PGR", "HotSpot", "HL") and q.validation and (
             q.validation.force_response
             or (
                 q.validation.type not in (None, "None")
@@ -13360,6 +13385,7 @@ class _Compiler:
         if (
             raw.get("QuestionType") == "DB" and raw.get("Selector") == "TB"
             and q.id not in self.loop_positions and not has_static_prompt
+            and "/ChoiceGroup/SelectedChoicesForAnswer/" not in str(raw.get("QuestionText"))
             and "<img" in q.raw_text.lower() and not re.search(r"<(?:video|audio|iframe|embed|object)\b", q.raw_text, re.I)
         ):
             sheet = fixed_sheet(self, q.raw_text)
@@ -13512,6 +13538,23 @@ class _Compiler:
                 self.report(q.id, "Media", str(exc))
             if picture_message is not None:
                 content = ""
+        if (
+            not archived and not drawn_prompt and q.id not in self.loop_positions
+            and q.type == "descriptive" and raw.get("QuestionType") == "DB"
+            and raw.get("Selector") == "TB" and not q.choices and not q.scale
+            and text_answers and isinstance(raw.get("QuestionText"), str)
+            and "/ChoiceGroup/SelectedChoicesForAnswer/" in raw["QuestionText"]
+            and "<img" in q.raw_text.lower()
+            and q.raw_text == pipe_text(raw["QuestionText"], text_answers, prompt=True)
+        ):
+            from .display_graphics import matrix_summary
+
+            try:
+                picture_message = matrix_summary(self, raw["QuestionText"], name, text_answers)
+            except ValueError as exc:
+                self.report(q.id, "Media", str(exc))
+            else:
+                content = ""
         # A currency sign can precede an EDSL expression inserted above.
         # Authored template delimiters were already rejected before piping.
         # A Qualtrics arithmetic expression can contain bare answer locators.
@@ -13655,6 +13698,10 @@ class _Compiler:
             elif reading:
                 items = [reading_passage(self, raw, name)]
                 notes.append("Optional choice-free passage preserves its pictures and links")
+            elif complement:
+                items = [QuestionCheckBox(
+                    question_name=name, question_text=display(q.raw_text), use_code=False, **complement[1]
+                )]
             elif form_choices:
                 cls = {
                     "single_choice": QuestionMultipleChoice,
@@ -13938,7 +13985,7 @@ class _Compiler:
             else:
                 self.report(q.id, "AnswerRandomization", "matrix column order requires review")
         reminder = response_reminder(q.validation.raw) if q.validation else None
-        if (carry or form_choices or bounds or pictures) and reminder is None and not (q.validation and q.validation.force_response):
+        if (carry or form_choices or complement or bounds or pictures) and reminder is None and not (q.validation and q.validation.force_response):
             reminder = False
         if raw.get("QuestionType") == "SBS" and items and raw.get("AdditionalQuestions"):
             # One reminder for the entire table is faithful only when all
@@ -14121,6 +14168,13 @@ class _Compiler:
                 self.shuffled_questions.append(item.question_name)
             if carry and item.question_type == "checkbox":
                 self.checkboxes[name] = self.checkboxes[carry]
+            elif complement and item.question_type == "checkbox":
+                binding = complement[0]
+                self.checkboxes[name] = CheckboxChoices({key: key for key in binding["keys"]})
+                if binding["shuffle"]:
+                    self.shuffled_questions.append(name)
+                    if binding["pins"]:
+                        self.pinned_options[name] = binding["pins"]
             elif form_choices and item.question_type == "checkbox":
                 self.checkboxes[name] = CheckboxChoices(form_option_keys(form_choices))
             elif item.question_type in ("checkbox", "checkbox_with_other"):

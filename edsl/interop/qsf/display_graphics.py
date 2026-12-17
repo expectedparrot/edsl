@@ -595,3 +595,49 @@ def attach_picture_form(compiler, question, items, pictures):
         rows[0] = [*heading, {"tag": "br"}, *rows[0]]
     for item, nodes in zip(items, rows, strict=True):
         compiler.message_prompts[item.question_name] = nodes
+
+
+def matrix_summary(compiler, text, name, answers):
+    """One illustration followed by a row of named groups of submitted matrix rows."""
+    from .piping import _ACTIVE, _TEXT, MatrixSelection, pipe_text
+
+    layout = re.fullmatch(
+        r"(.*?)(<img\b[^>]*>)\s*<table\b[^>]*>\s*(?:<tbody>\s*)?<tr>\s*"
+        r"(.*?)</tr>\s*(?:</tbody>\s*)?</table>\s*(?:<em>\s*</em>)?\s*",
+        text, re.I | re.S,
+    )
+    if (not layout or _ACTIVE.search(unescape(text))
+            or re.search(r"(?:colspan|rowspan|hidden|display\s*:\s*none|visibility\s*:)", text, re.I)
+            or any(mark in unescape(text) for mark in ("{{", "{%", "{#", "$e{"))
+            or re.search(r"<(?!/?(?:div|span|br|strong|em|td)\b)", layout[3], re.I)
+            or re.search(r"<[^>]*\$\{", text)
+            or len(re.findall(r"<img\b", text, re.I)) != 1):
+        raise ValueError("Expected a single picture and a simple matrix summary table")
+    fields = compiler.graphic_fields.copy()
+    used = compiler.scenario_field_names | compiler.names
+    intro, _, _, _ = graphic_prompt(layout[1], name, compiler.graphics, fields, used)
+    image, _, _, found = graphic_prompt(layout[2], name, compiler.graphics, fields, used)
+    if not found:
+        raise ValueError("Expected a matrix summary picture")
+    headings, cells = [], []
+    cells_pattern = re.compile(r"<td\b[^>]*>(.*?)</td>\s*", re.I | re.S)
+    if cells_pattern.sub("", layout[3]):
+        raise ValueError("Unexpected content between matrix summary cells")
+    for part in cells_pattern.findall(layout[3]):
+        heading, _, body = display(part).partition("\n")
+        slots = [answers.get(m.groups()) for m in _TEXT.finditer(body)]
+        if (not heading or "|" in display(part) or "${" in heading or not slots
+                or body.count("${") != len(slots)
+                or any(not isinstance(s, MatrixSelection)
+                       or any(re.search(r"[|\r\n]", row) for row in s.rows) for s in slots)):
+            raise ValueError("Expected labeled groups of matrix choices")
+        headings.append(heading)
+        cells.append(pipe_text(" ".join(body.splitlines()), answers, prompt=True))
+    if not cells or len(cells) != len(re.findall(r"<td\b", text, re.I)):
+        raise ValueError("Incomplete matrix summary table")
+    table = "\n".join("| " + " | ".join(row) + " |" for row in (headings, ["---"] * len(cells), cells))
+    message = SurveyMessage(question_name=name, question_text="\n\n".join([intro, image, table]))
+    compiler.graphic_fields.update(fields)
+    compiler.scenario_field_names.update(used)
+    compiler.names.update(field for field, _ in fields.values())
+    return message

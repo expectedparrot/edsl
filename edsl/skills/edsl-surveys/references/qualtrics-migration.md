@@ -1228,6 +1228,27 @@ or stale ranking supplies a blank. Check the original single-entry behavior
 before launch. See `ep skills show edsl-surveys --reference references/answer-piping.md`
 for a construction example.
 
+For a checkbox matrix, inspect `data.matrix_column_limits` after import.
+A `SelectedAnswerCount` upper bound caps how many rows can select one
+column. A strict bound below four allows three. A limit of zero disables
+that choice under validation. A per-row maximum and exclusive options
+still apply independently. Import supports conjunctions of upper bounds
+on fixed text columns in optional multiple-answer Likert grids.
+
+`data.matrix_entry_forms` maps an optional text form to the submitted
+matrix column named by `SelectedChoicesForAnswer`. Each field uses the
+original row ID with an `x` prefix, even when the row order changes.
+A summary can list the selected labels beside an attached diagram in a
+Markdown table. The row's write-in remains a separate answer. Check the
+layout and labels before deployment.
+
+`data.unselected_matrix_rows` describes a checkbox of unanswered rows.
+A row with any selection disappears. The display count measures answered
+rows. EDSL filters the eligible keys before shuffling and keeps surviving
+fixed choices at the end. A missing slot for a current row needs review.
+Use `archived_questions.carry_forward_blocks` to rehearse a deleted pair
+separately from the live survey.
+
 On QSF import, inspect `data.form_choices` for the source field IDs.
 `EnteredChoicesTextEntry` filters out empty fields.
 `AllChoicesTextEntry` keeps all field positions, including blank labels.
