@@ -160,7 +160,7 @@ the IDs and limits intact. A false decision leaves the definition in
 the source and omits it from execution. A referenced counter cannot
 be excluded.
 
-```sh
+```bash
 ep surveys import-qsf study.qsf -o review.ep --allocation-scope wave1
 ep surveys import-qsf study.qsf -o confirmed.ep --allocation-scope wave1 --quota-membership membership.json
 ```

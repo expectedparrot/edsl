@@ -4,18 +4,10 @@ description: Define and verify evidence-backed gates for agent-managed research 
 tags: [edsl, cli, workflow-gates, provenance]
 ---
 
-# EDSL workflow gates
+# Project sign-offs
 
-Use `ep workflow` to record an ordered definition of done in `.ep-workflow/`.
-Gates can require user approval, agent attestation, a file or artifact, or a
-command. Freeze the gate set before work begins; attest approval gates with
-evidence and verify automatic gates against the project state.
+`ep workflow` records ordered gates in `.ep-workflow/`. Freeze the gate definitions before attesting user approvals or verifying automatic file and command gates. Clearing an earlier gate invalidates downstream passes.
 
-When reviewing a signed-off project folder, run `ep workflow audit-files --root .` to compare the current files with the active file-gate receipts. Parse `data.files` on success or `error.details` on a mismatch (exit 5). Each row identifies the gate, path, finding and hashes. Add `--csv review.csv` for a two-column file and finding report, including discrepancies. The check preserves the approval ledger and runs no command gates.
+`ep workflow audit-files --root . --csv review.csv` compares current files with active file receipts without rerunning command gates. Read `data.files` on success or `error.details` on mismatch (exit 5). Both include the gate, path, finding and hashes.
 
-This CLI feature tracks task evidence. It is separate from respondent
-orchestration in `edsl.workflows` and shared-state machines used during survey
-execution. See `edsl:edsl-orchestration` for respondent workflows and
-`edsl:edsl-shared-state` for durable state shared across interviews.
-
-For command syntax and worked examples, see [gate setup and verification](references/examples.md).
+[Setup, attestation and verification](references/examples.md). Respondent workflows use `edsl:edsl-orchestration`.

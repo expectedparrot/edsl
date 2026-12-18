@@ -122,6 +122,59 @@ class QuestionDrawing(QuestionBase):
 
         return {key: resolve(getattr(self, key)) for key in self.geometry_fields}
 
+    def resolve_geometry(self, replacements):
+        """Return a copy with only the geometry fields rendered.
+
+        The text fields keep their templates, so prompt construction still sees
+        file references and verbatim fragments in them.
+        """
+        rendered = self.render(replacements, return_dict=True)
+        resolved = self.duplicate()
+        for key in self.geometry_fields:
+            setattr(resolved, key, rendered[key])
+        try:
+            validate_definition(resolved)
+        except ValueError as exc:
+            raise QuestionCreationValidationError(str(exc)) from exc
+        return resolved
+
+    def resolve_for(self, scenario=None, agent=None, answers=None):
+        """Render the drawing as shown, from the values a model prompt sees.
+
+        Text and geometry both resolve, for callers outside prompt construction:
+        direct answers and the drawing definition they record.
+
+        ``answers`` holds earlier answers keyed as an interview stores them:
+        ``name``, ``name_comment`` and so on.
+        """
+        from ..invigilators.prompt_constructor import PromptConstructor
+        from ..invigilators.question_template_replacements_builder import (
+            QuestionTemplateReplacementsBuilder,
+        )
+        from ..scenarios import Scenario
+        from .question_free_text import QuestionFreeText
+
+        answers = {
+            key: value
+            for key, value in (answers or {}).items()
+            if "." not in key
+        }
+        names = {
+            PromptConstructor._extract_question_and_entry_type(key)[0]
+            for key in answers
+        }
+        prior = PromptConstructor._add_answers(
+            {
+                name: QuestionFreeText(question_name=name, question_text="(dependency)")
+                for name in names - {self.question_name}
+            },
+            answers,
+        )
+        builder = QuestionTemplateReplacementsBuilder(
+            Scenario(dict(scenario or {})), self, prior, agent
+        )
+        return self.render(builder.build_replacement_dict(self.data))
+
     def prompt_preview(self, scenario=None, agent=None):
         if scenario is None:
             return super().prompt_preview(scenario, agent)

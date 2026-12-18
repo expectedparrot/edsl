@@ -5,6 +5,8 @@ from __future__ import annotations
 import gzip
 import json
 import re
+import sys
+from contextlib import redirect_stdout
 from itertools import zip_longest
 import shlex
 from pathlib import Path
@@ -19,7 +21,9 @@ from edsl.cli_humanize_helpers import (
     wait_for_delivery as wait_for_delivery_helper,
 )
 from edsl.cli_shared import (
+    EXIT_AUTH,
     EXIT_ERROR,
+    EXIT_NOT_FOUND,
     EXIT_REMOTE,
     EXIT_USAGE,
     EXIT_VALIDATION,
@@ -795,6 +799,29 @@ def register(humanize: click.Group) -> None:
                 suggestion="Check the human survey UUID and Expected Parrot API key.",
                 exit_code=EXIT_REMOTE,
             )
+
+
+    @humanize.command("field-link")
+    @click.argument("human_survey_uuid", type=click.UUID)
+    def humanize_field_link(human_survey_uuid):
+        """Get an offline fieldworker link for an existing Humanize survey."""
+        from edsl.coop import Coop
+        from edsl.coop.exceptions import CoopServerResponseError
+
+        try:
+            data = Coop(interactive=False).create_human_survey_field_link(human_survey_uuid)
+        except CoopServerResponseError as exc:
+            code, exit_code = {
+                401: ("AUTH_ERROR", EXIT_AUTH),
+                403: ("AUTH_ERROR", EXIT_AUTH),
+                404: ("NOT_FOUND", EXIT_NOT_FOUND),
+                422: ("VALIDATION_ERROR", EXIT_VALIDATION),
+            }.get(exc.status_code, ("REMOTE_ERROR", EXIT_REMOTE))
+            error(code, str(exc), exit_code=exit_code)
+        except Exception as exc:
+            error("REMOTE_ERROR", str(exc), exit_code=EXIT_REMOTE)
+        data["commands"] = {"results": f"ep humanize responses {human_survey_uuid} --output responses.ep"}
+        output(data)
 
 
     @humanize.command("pause")
@@ -1882,8 +1909,11 @@ def register(humanize: click.Group) -> None:
         """Check whether your account may use custom JavaScript in a humanize schema."""
         try:
             from edsl.coop import Coop
+            from edsl.coop.coop import noninteractive_requests
 
-            allowed = Coop().get_custom_js_access()
+            # A bad key must be an error here, not a login prompt and a "no".
+            with noninteractive_requests(), redirect_stdout(sys.stderr):
+                allowed = Coop().get_custom_js_access()
             data = {"custom_js_allowed": allowed}
             if not allowed:
                 data["next_step"] = (
@@ -1901,6 +1931,32 @@ def register(humanize: click.Group) -> None:
                 exit_code=EXIT_REMOTE,
             )
 
+    @humanize.command("email-access")
+    def humanize_email_access():
+        """Check whether your account may send email from human surveys."""
+        try:
+            from edsl.coop import Coop
+            from edsl.coop.coop import noninteractive_requests
+
+            # A bad key must be an error here, not a login prompt and a "no".
+            with noninteractive_requests(), redirect_stdout(sys.stderr):
+                allowed = Coop().get_humanize_email_access()
+            data = {"email_allowed": allowed}
+            if not allowed:
+                data["next_step"] = (
+                    "Survey email is available on approved accounts only. "
+                    "Email info@expectedparrot.com to request access."
+                )
+            output(data)
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check your Expected Parrot API key with 'ep auth status'.",
+                exit_code=EXIT_REMOTE,
+            )
 
     @humanize_schema.command("get")
     @click.argument("human_survey_uuid")

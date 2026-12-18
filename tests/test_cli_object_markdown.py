@@ -221,6 +221,20 @@ def test_local_relative_object_precedes_remote_alias(tmp_path, monkeypatch):
     assert json.loads(result.output)["data"]["object_type"] == "Survey"
 
 
+@pytest.mark.parametrize("spelling", ["agent", "Agent", "persona"])
+def test_single_agent_json_is_inspected_and_saved(tmp_path, spelling):
+    agent = Agent(name="Robin", traits={"age": 30})
+    path, saved = tmp_path / "person.json", tmp_path / "saved.json"
+    path.write_text(json.dumps(agent.to_dict()))
+    args = ["inspect", str(path), "--type", spelling]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["object_type"] == "Agent"
+    result = CliRunner().invoke(app, [*args, "--save", str(saved)])
+    assert result.exit_code == 0, result.output
+    assert Agent.from_dict(json.loads(saved.read_text())) == agent
+
+
 @pytest.mark.parametrize("sample", [None, 0, 1, 8])
 def test_survey_inspection_samples_match_show_with_rule_count(tmp_path, sample):
     survey = Survey.example()

@@ -1,0 +1,31 @@
+issue	task	title
+2921	qsf	CIMER QSF migration: CLI import, write-ins, routing safety, formatting, and preview compatibility
+2918	other	default ai interview interview_mode to `both`
+2913	model	Use the provider default when OpenAI reasoning effort is unset
+2911	author	Multiple-choice prompts show placeholders when question_options references a list-valued agent trait
+2909	human	Add Pi terminal and Codex adapters for ep ask user surveys
+2901	other	Export only the cached model responses referenced by a saved Results file
+2845	qsf	Track QSF randomization support across native EDSL, Humanize, and import
+2844	author	Support per-choice values and write-ins alongside native rank answers
+2843	qsf	Preserve and enforce exclusive checkbox choices in native EDSL and QSF imports
+2842	qsf	Track Qualtrics QSF migration across the converter, EDSL and Humanize
+2837	author	Matrix row randomization can assign a model rating to the opposite displayed statement
+2836	author	QuestionRank reports a Pydantic context error for wrong lengths and invalid choice codes
+2835	qsf	Preserve Qualtrics rank counts, shuffled choice IDs and per-item response columns
+2833	qsf	Preserve the randomized number of answer options in QSF choice-set experiments
+2831	author	Preserve the declared text type for computed survey fields, including empty strings
+2830	author	Runner rejects resolved prior checkbox options when a follow-up adds a static choice
+2829	qsf	Import QSF carry-forward predicates and retain per-interview choice display history
+2828	qsf	Import Qualtrics scoring categories, question grade tables and score references
+2827	author	Preserve a respondent’s literal text when piping an answer into a follow-up question
+2826	qsf	Import recorded Qualtrics flow order from a response CSV paired with its QSF
+2825	qsf	Choose among eligible child branches when importing Qualtrics flow randomizers
+2824	human	Honor native question-order plans in Humanize respondent delivery
+2823	routing	Allow pre-block exits and downstream branch rules around a question-order permutation
+2822	human	Honor numerical decimal-place limits in human survey validation
+2819	human	Support page-level timing controls and measured events in human surveys
+2818	qsf	Deliver routed QSF treatment text and media to the model questions that depend on them
+2816	qsf	Import QSF Loop & Merge field tables with stable per-row answer and stimulus identities
+2815	qsf	Compile QSF block-element skip logic, including consent exits and end-of-block destinations
+2814	qsf	Support optional matrix statements and preserve partial responses on QSF import and execution
+2813	qsf	Preserve Qualtrics Likert matrix scale recodes and statement export identities

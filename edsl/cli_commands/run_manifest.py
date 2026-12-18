@@ -51,6 +51,8 @@ def _execute_run(run: dict, *, base: Path, timeout: float) -> dict:
     result.parent.mkdir(parents=True, exist_ok=True)
     command = [sys.executable, "-m", "edsl", "run", "--jobs", str(job), "--background", "--wait",
                "--timeout", str(timeout), "--output", str(result)]
+    if run.get("results_description"):
+        command.extend(["--results_description", run["results_description"]])
     completed = subprocess.run(command, capture_output=True, text=True)
     if completed.returncode != 0:
         raise RuntimeError(completed.stdout.strip() or completed.stderr.strip() or "ep run failed")
@@ -72,6 +74,7 @@ def register(app: click.Group) -> None:
     def run_manifest(manifest, result_base, parallel, timeout, execute):
         """Check saved Results row counts, or execute incomplete jobs in a run manifest.
 
+        Set results_description on each run to name its remote Results object.
         Compare each stored instrument with ep results check-survey RESULTS --against JOB.
 
         \b
@@ -90,6 +93,9 @@ def register(app: click.Group) -> None:
         records = []
         incomplete = []
         for run in runs:
+            description = run.get("results_description")
+            if description is not None and (not isinstance(description, str) or not description.strip()):
+                error("INVALID_MANIFEST", "results_description must be a nonempty string.", exit_code=EXIT_USAGE)
             result = Path(str(run.get("result_path", "")))
             if not result.is_absolute():
                 result = base / result

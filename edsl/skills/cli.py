@@ -239,7 +239,18 @@ def _render_html(name: str, description: str, files: list[dict]) -> Path:
 def skills(ctx: click.Context):
     """Discover and install version-matched EDSL skills."""
     if ctx.invoked_subcommand is None:
-        output({"commands": list(skills.commands), "help": "Use 'ep skills <command> --help' for details."})
+        # The router's Task | Skill table is shared with agents that load it directly.
+        router = (SKILLS_ROOT / "edsl-harness" / "SKILL.md").read_text(encoding="utf-8")
+        routes = re.findall(r"^\|[ \t]*([^|\n]+?)\s*\|[ \t]*`(edsl-[\w-]+)`[ \t]*\|$", router, re.M)
+        output({
+            "tasks": [
+                {"task": task, "show_command": _show_command(name, "--reference", "SKILL.md")}
+                for task, name in routes
+            ],
+            "search_command": 'ep skills search "<task topic>" --snippets',
+            "commands": list(skills.commands),
+            "help": "Run the show_command for your task. For other tasks, use search_command.",
+        })
 
 
 @skills.command("list")

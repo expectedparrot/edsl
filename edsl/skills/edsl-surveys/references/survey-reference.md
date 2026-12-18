@@ -274,6 +274,122 @@ A response has the form `{"answer": {"Monday": ["Exercise", "Reading"],
 "Tuesday": [], "Wednesday": ["Cooking"]}}`. Rows are required and selections
 must be declared options unless `permissive=True`.
 
+### QuestionSideBySide
+
+Use a side by side table when each column asks something different about the same
+rows. When every column is an option on one shared scale, use `QuestionMatrix`.
+
+```python
+from edsl import QuestionSideBySide
+
+q = QuestionSideBySide(
+    question_name="activities",
+    question_text="Tell us about each activity.",
+    question_items=["Walking", "Cycling"],
+    question_columns=[
+        {
+            "key": "frequency",
+            "label": "How often?",
+            "kind": "radio",
+            "options": ["Daily", "Weekly"],
+            "required": True,
+        },
+        {
+            "key": "reasons",
+            "label": "Why?",
+            "kind": "checkbox",
+            "options": ["Health", "Fun"],
+        },
+        {
+            "key": "outing",
+            "label": "Typical outing",
+            "kind": "number",
+            "fields": [
+                {"key": "km", "label": "Kilometers"},
+                {"key": "minutes", "label": "Minutes"},
+            ],
+        },
+    ],
+)
+```
+
+`kind` is `radio`, `dropdown`, `checkbox`, `text` or `number`. The first three take
+`options`; text and number columns take `fields`. `required` applies to the column in
+every row. A response maps each row label to its cells, by column key:
+
+```python
+{
+    "Walking": {
+        "frequency": "Daily",
+        "reasons": ["Health", "Fun"],
+        "outing": {"km": 3, "minutes": 40},
+    },
+    "Cycling": {"frequency": "Weekly"},
+}
+```
+
+Text and number cells are keyed by field even with one field. Model answers can leave
+out optional cells. Answers from people in Humanize include every cell, with `[]` for a
+blank checkbox cell and `None` for any other blank.
+
+### QuestionDrawing
+
+A plot respondents draw on: a freehand sketch, or named curves such as supply and
+demand. The answer records strokes in the plot's own coordinates. A stroke is one pen
+movement, and a named line can have several.
+
+```python
+from edsl import QuestionDrawing
+
+q = QuestionDrawing(
+    question_name="housing_market",
+    question_text="Draw supply and demand before and after a population increase.",
+    background="cartesian",
+    x_label="Quantity",
+    y_label="Price",
+    lines=[
+        {"name": "supply", "label": "Supply", "color": "#B73527"},
+        {"name": "before", "label": "Original demand", "style": "dashed"},
+        {"name": "after", "label": "New demand", "style": "dotted"},
+    ],
+)
+```
+
+An answer lists strokes in the order drawn, each with its points in order:
+
+```python
+{"strokes": [
+    {"line": "supply", "points": [[0, 10], [50, 50], [100, 90]]},
+    {"line": "before", "points": [[0, 90], [50, 50], [100, 10]]},
+    {"line": "after", "points": [[0, 100], [50, 60], [100, 20]]},
+]}
+```
+
+- **Background and axes.** `background` is `blank` (the default), `grid` or
+  `cartesian`; only `cartesian` shows tick labels. Axes default to [0, 100], with y
+  increasing upward from the lower left. Set `x_range` and `y_range` to change them.
+- **Named lines.** Each line in `lines` fixes its `style` (`solid`, `dashed`, `dotted`
+  or `dash-dot`), `color` (six-digit hex) and `width`. Each named stroke needs two
+  distinct points. Every line is required unless it sets `"required": False`.
+- **Free drawing.** Omit `lines`. Respondents choose each stroke's style, color and
+  width, and single-point dots are allowed.
+- **Reference lines.** `initial_lines` with `"editable": False` are drawn on the plot
+  and shown in the prompt, but aren't part of the answer. Use them for a series to
+  extend, for example.
+- **Scenario values.** Bounds and points can come from a scenario:
+  `x_range="{{ scenario.years }}"` or `"points": "{{ scenario.history }}"`.
+- **Limits.** 100 strokes and 10,000 points by default; `max_strokes` goes up to
+  1,000 and `max_points` up to 100,000. An empty submission is invalid. A skipped
+  question's answer is `None`.
+
+To analyze answers, keep points in the order received: order matters for loops,
+vertical segments and retracing. Treat each stroke separately so the gaps between
+strokes never create crossings. `q.render_drawing(answer)` returns an SVG `FileStore`
+(`format="png"` needs rsvg-convert or CairoSVG). `q.normalized_strokes(answer)` rescales
+points to [0, 1]. Each result row keeps the question as that respondent saw it, with
+piped text and scenario values filled in: rebuild it with
+`QuestionDrawing.from_dict(row["question_to_attributes"][name]["drawing_definition"])`.
+
 ### Date, datetime, and numerical range questions
 
 `QuestionDate` validates ISO calendar dates and optional inclusive date bounds.

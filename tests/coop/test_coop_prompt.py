@@ -109,7 +109,6 @@ def test_push_uploads_the_standalone_form():
     "cls",
     [
         "edsl.notebooks.Notebook",
-        "edsl.macros.composite_macro.CompositeMacro",
     ],
 )
 def test_push_names_the_class_for_objects_that_used_to_omit_it(cls):

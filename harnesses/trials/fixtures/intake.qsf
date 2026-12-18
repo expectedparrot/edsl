@@ -1,0 +1,21 @@
+{
+  "SurveyEntry": {"SurveyName": "Participation"},
+  "SurveyElements": [
+    {"Element": "SQ", "PrimaryAttribute": "QID2", "Payload": {
+      "QuestionID": "QID2", "DataExportTag": "feedback", "QuestionType": "TE",
+      "Selector": "SL", "QuestionText": "What could we do better?"
+    }},
+    {"Element": "SQ", "PrimaryAttribute": "QID1", "Payload": {
+      "QuestionID": "QID1", "DataExportTag": "participate", "QuestionType": "MC",
+      "Selector": "SAVR", "QuestionText": "Would you like to participate?",
+      "Choices": {"2": {"Display": "Decline"}, "5": {"Display": "Continue"}}, "ChoiceOrder": ["5", "2"]
+    }},
+    {"Element": "BL", "Payload": [{"ID": "BL_1", "Description": "Intake", "BlockElements": [
+      {"Type": "Question", "QuestionID": "QID1", "SkipLogic": [
+        {"Condition": "Selected", "ChoiceLocator": "q://QID1/SelectableChoice/2", "SkipToDestination": "ENDOFSURVEY"}
+      ]},
+      {"Type": "Page Break"}, {"Type": "Question", "QuestionID": "QID2"}
+    ]}]},
+    {"Element": "FL", "Payload": {"Type": "Root", "Flow": [{"Type": "Block", "ID": "BL_1", "FlowID": "FL_2"}]}}
+  ]
+}

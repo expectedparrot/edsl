@@ -143,8 +143,9 @@ class QuestionInstructionPromptBuilder:
         _t0 = _time.time()
         if self.question.question_type == "drawing":
             # Resolve bounds and reference points once for both prompt and validation.
+            # The text keeps its templates so file references still attach.
             replacements = self.qtrb.build_replacement_dict(self.question.data)
-            self.question = self.question.render(replacements)
+            self.question = self.question.resolve_geometry(replacements)
         base_prompt = self._create_base_prompt()
         _t1 = _time.time()
 

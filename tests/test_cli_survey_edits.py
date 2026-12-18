@@ -733,3 +733,15 @@ def test_prior_answer_survives_package_and_show(tmp_path):
     invoke(*args, "--expression", "{{ q0.answer if q0 else None }} != 'yes'")
     data = invoke("surveys", "show", package)["data"]
     assert [r["prior_answers"] for r in data["rules"] if "prior_answers" in r] == [["q0"]]
+
+
+def test_pre_question_skip_warns_only_for_its_own_answer(tmp_path):
+    path = tmp_path / "form.ep"
+    Survey([QuestionFreeText(question_name=name, question_text=name)
+            for name in ("gate", "detail")]).git.save(path, sync_coop=False)
+    args = ("surveys", "add-skip-rule", path, "--question", "detail", "--expression")
+    assert invoke(*args, "{{ gate.answer }} == 'closed'")["warnings"] == []
+    result = invoke(*args, "{{ detail.answer }} == 'closed'")
+    assert [w["code"] for w in result["warnings"]] == ["SKIP_USES_CURRENT_ANSWER"]
+    assert "add-stop-rule" in result["warnings"][0]["suggestion"]
+    assert result["data"]["rules"][-1]["before_rule"] is True

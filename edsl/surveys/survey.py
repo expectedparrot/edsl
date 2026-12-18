@@ -244,6 +244,9 @@ class Survey(Base):
         # if a rule collection is provided, use it instead of the constructed one
         if rule_collection is not None:
             self.rule_collection = rule_collection
+        # The question list is authoritative, including for older serialized
+        # surveys whose count was not updated after adding questions.
+        self.rule_collection.num_questions = len(self.questions)
 
         self.name = name
 
@@ -1409,6 +1412,18 @@ class Survey(Base):
             # injected Loop & Merge follow-up question). Such questions carry
             # no survey-level instructions.
             return []
+
+    def stress_test(self, **kwargs):
+        """Check seeded, interleaved interviews using supplied participants and answers."""
+        from edsl.sharedstate.stress import stress_test
+
+        return stress_test(self, **kwargs)
+
+    def explore(self, **kwargs):
+        """Launch a local shared-state explorer. Return a server with .url and .close()."""
+        from edsl.sharedstate.explorer_server import explore
+
+        return explore(self, **kwargs)
 
     def show_flow(self, filename: Optional[str] = None, renderer: Optional[str] = None):
         """Show authored routing, groups, randomization policies, and state steps.
@@ -5310,6 +5325,12 @@ class Survey(Base):
             cta=cta,
             include_question_name=include_question_name,
         )
+
+    def to_offline_html(self, filename, *, survey_id=None, title=None):
+        """Write a standalone fieldwork app."""
+        from .offline.snapshot import export_html
+
+        return export_html(self, filename, survey_id=survey_id, title=title)
 
     def to_markdown(
         self,

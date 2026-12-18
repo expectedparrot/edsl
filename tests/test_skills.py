@@ -1,4 +1,5 @@
 import json
+import shlex
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -19,6 +20,25 @@ def test_skills_index_advertises_package_guide():
     assert envelope["status"] == "ok"
     assert "guide" in envelope["data"]["commands"]
     assert set(envelope["data"]["commands"]) == set(skills_command.commands)
+
+
+def test_skills_index_routes_to_runnable_task_entrypoints():
+    runner = CliRunner()
+    index = json.loads(runner.invoke(skills_command, []).output)["data"]
+    expected = {"edsl-surveys", "edsl-run", "edsl-agent-lists", "edsl-human-survey", "edsl-results"}
+    found = set()
+    for route in index["tasks"]:
+        ep, group, *args = shlex.split(route["show_command"])
+        assert route["task"] and (ep, group) == ("ep", "skills")
+        result = runner.invoke(skills_command, args)
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["reference"] == "SKILL.md"
+        found.add(data["name"])
+    assert expected <= found
+    fallback = shlex.split(index["search_command"].replace("<task topic>", "shared state"))
+    assert fallback[:2] == ["ep", "skills"]
+    assert runner.invoke(skills_command, fallback[2:]).exit_code == 0
 
 
 def test_html_heading_and_link_fragments_share_a_slug():
@@ -1312,7 +1332,7 @@ def test_conditional_recipes_run_and_reopen(tmp_path, recipe, package):
     assert result.exit_code == 0, result.output
     guide = json.loads(result.output)["data"]["files"][0]["content"]
     scripts = re.findall(r"```python\n(.*?)\n```", guide, re.S)
-    assert len(scripts) == (2 if recipe == "last-eligible-page" else 3)
+    assert len(scripts) == {"last-eligible-page": 2, "conditional-matrix-rows": 4}.get(recipe, 3)
     with runner.isolated_filesystem(temp_dir=tmp_path):
         for code in scripts:
             Path("people.py").write_text(code)
@@ -1332,7 +1352,8 @@ def test_card_sort_recipe_reopens_and_checks_both_routes(tmp_path):
     result = runner.invoke(app, command.split()[1:])
     assert result.exit_code == 0, result.output
     guide = json.loads(result.output)["data"]["files"][0]["content"]
-    build, rehearse, write_in, matching = re.findall(r"```python\n(.*?)\n```", guide, re.S)
+    # The fifth block decodes a QSF import report, which this test does not build.
+    build, rehearse, write_in, matching, _numeric_export = re.findall(r"```python\n(.*?)\n```", guide, re.S)
     with runner.isolated_filesystem(temp_dir=tmp_path):
         for code in (build, rehearse, write_in, matching):
             Path("projects.py").write_text(code)
@@ -1503,10 +1524,11 @@ def test_shuffled_assignment_recipe_from_brief(tmp_path, skill, recipe, filename
     assert result.exit_code == 0, result.output
     content = json.loads(result.output)["data"]["files"][0]["content"]
     with runner.isolated_filesystem(temp_dir=tmp_path):
+        scope = {}  # later blocks may continue an earlier example
         for lang, code in re.findall(r"```(python|sh)\n(.*?)\n```", content, re.DOTALL):
             if lang == "python":
                 Path("example.py").write_text(code)
-                runpy.run_path("example.py")
+                scope = runpy.run_path("example.py", init_globals=scope)
             else:
                 for line in code.splitlines():
                     result = runner.invoke(app, shlex.split(line)[1:])
@@ -1554,13 +1576,17 @@ def test_budget_label_guide_builds_and_rehearses_allocations(tmp_path):
     assert reply.exit_code == 0, reply.output
     content = json.loads(reply.output)["data"]["files"][0]["content"]
     with runner.isolated_filesystem(temp_dir=tmp_path):
-        for command in re.findall(r"^ep surveys .*", content, re.MULTILINE):
+        for command in re.findall(r"^ep surveys .*", content.replace("\\\n", " "), re.MULTILINE):
             reply = runner.invoke(app, shlex.split(command)[1:])
             assert reply.exit_code == 0, reply.output
-        assert json.loads(reply.output)["data"]["budget_label_guide"] == guide
-        check, = re.findall(r"```python\n(.*?)\n```", content, re.S)
-        Path("check.py").write_text(check)
-        runpy.run_path("check.py")
+            if command == "ep surveys show projects.ep":
+                shown = reply
+        assert json.loads(shown.output)["data"]["budget_label_guide"] == guide
+        checks = re.findall(r"```python\n(.*?)\n```", content, re.S)
+        assert len(checks) == 2
+        for check in checks:
+            Path("check.py").write_text(check)
+            runpy.run_path("check.py")
 
 
 @pytest.mark.parametrize("brief", [

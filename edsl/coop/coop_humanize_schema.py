@@ -938,12 +938,18 @@ class DistributionSummary(HumanizeSchemaBase):
 
 
 class DrawingHumanizeSchema(QuestionHumanizeSchemaBase):
-    """Drawing geometry and limits belong to the question itself."""
+    """Drawing geometry and limits belong to the question itself.
+
+    No ``time_limit``: on expiry the page submits what's there, and a half-finished
+    drawing (a required line missing) is refused, so the respondent would have to
+    finish it after time is up.
+    """
 
     drawing_size: Literal["small", "medium", "large"] = "large"
     show_background_text: bool = Field(default=False, strict=True)
     optional: bool = False
     comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
@@ -1006,10 +1012,18 @@ class PromptElement(HumanizeSchemaBase):
 
 
 class SideBySideHumanizeSchema(OptionalQuestionHumanizeSchema):
-    """Display passive content above the table and on exact column keys."""
+    """Display passive content above the table and on exact column keys.
+
+    ``optional`` applies only to a table with no required column; each column
+    otherwise says whether it is required (checked in validate_humanize_schema).
+    """
 
     prompt_content: Optional[list[Union[str, PromptElement]]] = None
     column_content: Optional[dict[str, list[Union[str, PromptElement]]]] = None
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
 
 
 class HotSpot(HumanizeSchemaBase):

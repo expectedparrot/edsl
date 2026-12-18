@@ -882,8 +882,9 @@ and keep them in a separate question bank for reuse.
 
 Start with `ep surveys import-qsf study.qsf --output draft.ep --report import-report.json`. Add `--strict` to save only the report and return exit code 5 when findings need review. Inspect the report’s `questions` and `diagnostics` for active source IDs, partial mappings, and native question limitations. The Python equivalent is `report = import_qsf(path)` followed by `report.as_survey(strict=True)`. For outstanding source features:
 
-1. Inventory the questions, blocks and survey flow in `SurveyElements`. Follow the block and flow references for presentation order. For each question, record its `QuestionID`, `DataExportTag`, wording and selector. Use `ChoiceOrder` for display order and retain any recodes separately for reporting.
+1. Inventory the questions, blocks and survey flow in `SurveyElements`. Follow the block and flow references for presentation order. For each question, record its `QuestionID`, `DataExportTag`, wording and selector. Use `ChoiceOrder` for display order. Resolve each skip condition’s `ChoiceLocator` ID to its saved answer label. Retain recodes separately for reporting.
 2. Map the items into an EDSL survey using `ep surveys create` and `ep surveys add-question`. Match single versus multiple selection. Translate display logic and piped text explicitly. For example, an EDSL follow-up referring to a question named `location` can use `{{ location.answer }}`.
+For a block element with `SkipToDestination: ENDOFSURVEY`, attach a post-answer stop to its source, e.g. `ep surveys add-stop-rule survey.ep --question consent --expression "{{ consent.answer }} == 'No'"`.
 3. Save a table of expected paths from the QSF. For a question shown only to locker users, list a locker answer that should show it and a home-delivery answer that should skip it. Exercise those answers in the saved EDSL survey, check the actual question sequence and rendered follow-up wording, and compare them to the table. If the source is a live test link, traverse those paths there too.
 
 Check post-answer jumps in `skips`. For a numerical entry, test zero,
