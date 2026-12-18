@@ -176,19 +176,24 @@ def _export_revision(path: Path, ref: str, worktree: Path, archive: Path) -> Non
     gitpkg.pack_package_archive(worktree, archive, package_suffix=PACKAGE_SUFFIX)
 
 
+def _read_questions_at_ref(path: Path, ref: str) -> list[dict]:
+    """Stored question records at ``ref``, in manifest order, read in one Git batch."""
+    manifest = _load_manifest_at_ref(path, ref)
+    members = [f"questions/{qid}.json" for qid in manifest.get("question_order", [])]
+    return [
+        question for _, question in gitpkg.read_json_batch_at_ref(
+            path, members, ref, error_cls=SurveyGitError
+        )
+    ]
+
+
 def _read_survey_dict_at_ref(path: Path, ref: str) -> dict:
     ref = gitpkg.git(
         path, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{tree}}",
         capture=True, error_cls=SurveyGitError,
     ).strip()
-    manifest = _load_manifest_at_ref(path, ref)
-    members = [f"questions/{qid}.json" for qid in manifest.get("question_order", [])]
     survey_dict = {
-        "questions": [
-            question for _, question in gitpkg.read_json_batch_at_ref(
-                path, members, ref, error_cls=SurveyGitError
-            )
-        ],
+        "questions": _read_questions_at_ref(path, ref),
         "memory_plan": {},
         "rule_collection": {},
         "question_groups": {},
