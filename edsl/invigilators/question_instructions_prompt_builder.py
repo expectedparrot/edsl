@@ -191,8 +191,6 @@ class QuestionInstructionPromptBuilder:
     def render_question(self) -> dict:
         """Render the answer schema using the matrix rows selected by build()."""
         question = self.question
-        if question.question_type == "drawing":
-            return question.to_dict(add_edsl_version=False)
         if self.ordered_items is not None:
             # The survey question can be shared across interviews.
             question = copy(question)

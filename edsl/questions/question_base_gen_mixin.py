@@ -496,14 +496,6 @@ class QuestionBaseGenMixin:
                 rendered_dict["option_content"], replacement_dict
             )
 
-        if self.question_type == "side_by_side":
-            # Only headings are presentation text. Column keys and the
-            # response domains must remain stable across assignments.
-            rendered_dict["question_columns"] = [
-                {**column, "label": render_string(column["label"])}
-                for column in self.question_columns
-            ]
-
         original_question_options = self.data.get("question_options")
         if isinstance(original_question_options, str):
             try:
