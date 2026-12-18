@@ -526,17 +526,31 @@ class TestValidateHumanizeSchemaGeneral:
             Survey([QuestionSideBySide.example()]), humanize_schema
         )
 
-    @pytest.mark.parametrize(
-        "setting",
-        [
-            {"optional": True},
-            {"format": {"type": "table"}},
-        ],
-        ids=["optional", "format"],
-    )
-    def test_side_by_side_refuses_other_settings(self, setting):
+    def test_side_by_side_refuses_other_settings(self):
         with pytest.raises(ValidationError):
-            QUESTION_TYPE_TO_HUMANIZE_CLASS["side_by_side"].model_validate(setting)
+            QUESTION_TYPE_TO_HUMANIZE_CLASS["side_by_side"].model_validate(
+                {"format": {"type": "table"}}
+            )
+
+    def test_side_by_side_is_optional_only_without_required_columns(self):
+        # The example has a required column, which already decides for each row.
+        with pytest.raises(HumanizeSchemaValidationError, match="required columns"):
+            validate_humanize_schema(
+                Survey([QuestionSideBySide.example()]),
+                {"questions": {"activities": {"optional": True}}},
+            )
+        table = QuestionSideBySide(
+            question_name="trips",
+            question_text="Tell us about each trip.",
+            question_items=["Bus", "Train"],
+            question_columns=[
+                {"key": "often", "label": "How often?", "kind": "radio",
+                 "options": ["Daily", "Weekly"]},
+            ],
+        )
+        validate_humanize_schema(
+            Survey([table]), {"questions": {"trips": {"optional": True}}}
+        )
 
     def test_survey_message_accepts_only_empty_display_configuration(self):
         survey = Survey(
