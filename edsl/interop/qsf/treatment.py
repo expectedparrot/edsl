@@ -137,6 +137,32 @@ def contact_fields(flow, candidates, *, quota_labels=()):
     return [key for key in keys if known_field_writers(flow, protected={key.casefold()})]
 
 
+def similar_contact_names(fields, writers):
+    """Report near spellings for review. Never use these to resolve a read."""
+    def close(a, b):
+        if a == b:
+            return True
+        if min(len(a), len(b)) < 4 or abs(len(a) - len(b)) > 1:
+            return False
+        if len(b) > len(a):
+            a, b = b, a
+        index = next((i for i, pair in enumerate(zip(a, b)) if pair[0] != pair[1]), len(b))
+        if len(a) != len(b):
+            return a[index + 1:] == b[index:]
+        return (a[index + 1:] == b[index + 1:]
+                or (a[index:index + 2] == b[index:index + 2][::-1] and a[index + 2:] == b[index + 2:]))
+
+    result = {}
+    for field in fields:
+        candidates = sorted(
+            key for key in writers if key != field
+            and close(field.strip().casefold(), key.strip().casefold())
+        )
+        if candidates:
+            result[field] = candidates
+    return result
+
+
 def distinct_routing_inputs(flow, candidates, display_tests, branch_tests):
     """Preserve case in display tests and literal spaces in branch operands.
 
@@ -1122,6 +1148,36 @@ _ROUNDED_DRAW = re.compile(
 )
 
 
+def exit_integer_fields(children, writers, spellings):
+    """A terminal branch and a later root draw can never share an interview."""
+    def single(node):
+        fields = node.raw.get("EmbeddedData")
+        if (node.type != "embedded_data" or not isinstance(fields, list)
+                or len(fields) != 1 or not isinstance(fields[0], dict)):
+            return None
+        key = fields[0].get("Field")
+        if not isinstance(key, str) or writers[key] != 2 or spellings[key.casefold()] != 2:
+            return None
+        return random_integer_fields(node, {key: 1})
+
+    result, later = {}, {}
+    for step in reversed(children):
+        if values := single(step):
+            later[next(iter(values[0]))] = step, values
+        elif (step.type == "branch" and step.branch_logic and len(step.children) >= 3
+              and step.children[-1].type == "end_survey"
+              and not step.children[-1].raw.keys() - {"Type", "FlowID"}
+              and all(n.type in ("standard", "block") for n in step.children[1:-1])):
+            draw = step.children[0]
+            if values := single(draw):
+                key = next(iter(values[0]))
+                if key in later:
+                    after, final = later[key]
+                    result[id(draw)] = values
+                    result[id(after)] = final
+    return result
+
+
 def random_integer_fields(node, writers, *, include_rounded=False):
     """Read independent draws. Only the root pass accepts rounded real draws."""
     if node.type != "embedded_data" or node.children:
@@ -1145,7 +1201,10 @@ def random_integer_fields(node, writers, *, include_rounded=False):
             not isinstance(key, str)
             # The raw field key is retained in the report. The names of
             # the random and compute questions are sanitized separately.
-            or not all(word.isidentifier() for word in key.split(" "))
+            or not (all(word.isidentifier() for word in key.split(" ")) or (
+                re.fullmatch(r"[A-Za-z]\w*(?: [A-Za-z]\w*)* [0-9]+-[0-9]+", key)
+                and isinstance(field.get("Value"), str) and _INTEGER_DRAW.fullmatch(field["Value"])
+            ))
             or key.startswith("_")
             or key in {"scenario", "agent", "model", "shared_state"}
             or writers[key] != 1

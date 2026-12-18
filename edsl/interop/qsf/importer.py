@@ -201,6 +201,7 @@ from .treatment import (
     unused_editor_fields,
     without_editor_fields,
     random_integer_fields,
+    exit_integer_fields,
     independent_integer_fields,
     recipient_integer_fields,
     integer_expression,
@@ -229,6 +230,7 @@ from .treatment import (
     contact_fields,
     confirmed_quota_labels,
     distinct_routing_inputs,
+    similar_contact_names,
     panel_steps,
     panel_section,
     recipient_label,
@@ -1978,6 +1980,8 @@ class _Compiler:
         self.question_plans = []
         self.fields = {}
         self.response_id_name = None
+        self.response_copies = {}
+        self.exit_integers = {}
         self.recipient_fields = set()
         self.piped_text_fields = set()
         self.numeric_pipe_names = set()
@@ -2159,6 +2163,39 @@ class _Compiler:
                 [Scenario({**row, **files}) for row in self.scenario_list]
             )
 
+    def response_id_copies(self, root, token):
+        """Find unambiguous root writes with visible reads after the assignment."""
+        copies = []
+        if not self.literal_writes:
+            return copies
+        for pos, node in enumerate(root.children):
+            if node.type != "embedded_data" or not isinstance(node.raw.get("EmbeddedData"), list):
+                continue
+            values = numeric_field_values(node, self.writers)
+            if not values or len(values) != 1 or not self.supports_positioned_literal(node):
+                continue
+            key, value = next(iter(values.items()))
+            if (value != token or self.writer_spellings[key.casefold()] != 1
+                    or not known_field_writers(root, protected={key.casefold()})):
+                continue
+            pipe = "${e://Field/" + key + "}"
+            uses = []
+            for step in root.children[pos + 1:]:
+                if step.type not in ("standard", "block") or step.block_id not in self.blocks:
+                    continue
+                for element in self.blocks[step.block_id].elements:
+                    qid = element.question_id
+                    if (element.kind != "question" or self.question_placements[qid] != 1
+                            or qid in self.duplicate_qids):
+                        continue
+                    text = self.raw.get(qid, {}).get("QuestionText")
+                    if isinstance(text, str) and pipe in text and pipe in display(text):
+                        uses.append(qid)
+            if uses:
+                self.response_copies[id(node)] = key
+                copies.append(dict(flow_id=node.id, field=key, source_ids=uses))
+        return copies
+
     def bind_response_id(self, root):
         """Provide one public draw for live prompts using the built-in field."""
         token = "${e://Field/ResponseID}"
@@ -2170,7 +2207,10 @@ class _Compiler:
             and isinstance(text := self.raw.get(qid, {}).get("QuestionText"), str)
             and token in text and token in display(text)
         ]
-        if not live or not known_field_writers(root, protected={"responseid"}):
+        if not known_field_writers(root, protected={"responseid"}):
+            return
+        copies = self.response_id_copies(root, token)
+        if not live and not copies:
             return
         name = make_name("qsf_response_id", root.id, self.names)
         self.response_id_name = name
@@ -2178,11 +2218,13 @@ class _Compiler:
         self.items.append(QuestionRandom(question_name=name, result_type="response_id"))
         self.field_windows.append((position, position))
         external = []
-        for qid in live:
+        uses = [(qid, token) for qid in live]
+        uses.extend((qid, "${e://Field/" + copy["field"] + "}") for copy in copies for qid in copy["source_ids"])
+        for qid, pipe in uses:
             text = self.raw[qid]["QuestionText"]
-            if any(m[1] is None and token in m[0] for m in PROMPT_FIELD.finditer(text)) or re.search(
-                r"https?://[^\s<>]*" + re.escape(token), text, re.I
-            ):
+            if qid not in external and (any(
+                m[1] is None and pipe in m[0] for m in PROMPT_FIELD.finditer(text)
+            ) or re.search(r"https?://[^\s<>]*" + re.escape(pipe), text, re.I)):
                 external.append(qid)
                 self.report(
                     qid, "ResponseIdLink",
@@ -2192,6 +2234,7 @@ class _Compiler:
         self.assignments.append(dict(
             kind="response_id", question=name, field="ResponseID",
             source_ids=live, external_source_ids=external,
+            **({"copies": copies} if copies else {}),
         ))
 
     def build(self, survey_class):
@@ -6610,6 +6653,9 @@ class _Compiler:
                 self.scenario_field_names.update(external)
                 self.names.update(external)
                 self.bind_recipient_fields(root, external, inferred=True)
+                nearby = similar_contact_names(external, self.writers)
+                if nearby:
+                    self.assignments[-1]["similar_fields"] = nearby
                 if distinct:
                     self.assignments[-1]["distinct_spellings"] = distinct
                     self.report(
@@ -6736,6 +6782,8 @@ class _Compiler:
             else ({}, {})
         )
         copies = self.random_integer_copies(children)
+        if self.literal_writes:
+            self.exit_integers = exit_integer_fields(children, self.writers, self.writer_spellings)
         preserved = set()
         incoming = self.before_draw_inputs(children, routing) if routing else {}
         if self.literal_writes and self.conditional_fields:
@@ -6743,6 +6791,16 @@ class _Compiler:
         self.budget_math = BudgetMath(self, children)
         ordered = iter(enumerate(children))
         for index, child in ordered:
+            if id(child) in self.exit_integers:
+                self.bind_random_integer_fields(child, self.exit_integers[id(child)])
+                continue
+            if id(child) in self.response_copies:
+                # A copy is a new name for the original code. Expose it
+                # only from the write onward and never draw a second code.
+                key = self.response_copies[id(child)]
+                self.fields[key] = self.response_id_name, set()
+                self.positioned_fields[key] = self.response_id_name
+                continue
             if bind_moderated_text(self, child):
                 continue
             if self.budget_math.visit(child):
@@ -8610,13 +8668,13 @@ class _Compiler:
 
     def bind_branch_integers(self, node, guard, local_draws):
         """Keep an independent draw and all of its readers under the branch gate."""
-        values = random_integer_fields(node, self.writers)
+        values = self.exit_integers.get(id(node)) or random_integer_fields(node, self.writers)
         if not values:
             return self.bind_computed_fields(node, guard=guard, local_draws=local_draws)
         draws, literals, recipients = values
         if literals or recipients or draws.keys() & self.fields.keys():
             return False
-        if any(self.writer_spellings[key.casefold()] != 1 for key in draws):
+        if id(node) not in self.exit_integers and any(self.writer_spellings[key.casefold()] != 1 for key in draws):
             return False
         self.bind_random_integer_fields(node, values, guard=guard)
         local_draws.update(draws)

@@ -1051,6 +1051,11 @@ def import_qsf_command(
             if a.get("kind") == "contact_scenario_input"
             for key, name in a["fields"].items()
         },
+        "similar_contact_fields": {
+            key: candidates for a in report.assignments
+            if a.get("kind") == "contact_scenario_input"
+            for key, candidates in a.get("similar_fields", {}).items()
+        },
         "distinct_spellings": {
             key: assigned for a in report.assignments
             for key, assigned in a.get("distinct_spellings", {}).items()
