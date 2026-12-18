@@ -49,7 +49,9 @@ def server(monkeypatch):
             return state["orgs"]
 
         def get_org(self, org_id, search=None, page=1, page_size=100):
-            self._record("get_org", org_id, search=search, page=page, page_size=page_size)
+            self._record(
+                "get_org", org_id, search=search, page=page, page_size=page_size
+            )
             members = [
                 m
                 for m in state["members"]
@@ -120,6 +122,25 @@ def test_list_wraps_the_orgs(server):
 
     assert result.exit_code == 0, result.output
     assert out["data"] == {"orgs": server["orgs"]}
+
+
+def test_client_never_prompts_and_its_notices_stay_off_stdout(server, monkeypatch):
+    from edsl.coop.coop import _interactive_prompts
+
+    prompts_allowed = []
+
+    def noisy_list_orgs(self):
+        prompts_allowed.append(_interactive_prompts.get())
+        print("A new version of EDSL is available.")
+        return server["orgs"]
+
+    monkeypatch.setattr(edsl.coop.Coop, "list_orgs", noisy_list_orgs)
+    result = CliRunner().invoke(app, ["orgs", "list"])
+
+    assert result.exit_code == 0, result.output
+    assert prompts_allowed == [False]
+    assert json.loads(result.stdout)["data"] == {"orgs": server["orgs"]}
+    assert "A new version of EDSL is available." in result.stderr
 
 
 def test_show_defaults_to_the_only_administered_org(server):

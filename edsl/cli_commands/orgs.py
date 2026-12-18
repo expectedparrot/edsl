@@ -7,6 +7,9 @@ administer.
 
 from __future__ import annotations
 
+import sys
+from contextlib import redirect_stdout
+
 import click
 import requests
 
@@ -53,10 +56,13 @@ def _client():
 
 
 def _call(method, *args, **kwargs):
+    from edsl.coop.coop import noninteractive_requests
     from edsl.coop.exceptions import CoopServerResponseError
 
     try:
-        return method(*args, **kwargs)
+        # Keeps the client's upgrade prompt from blocking and its notices off the JSON on stdout.
+        with noninteractive_requests(), redirect_stdout(sys.stderr):
+            return method(*args, **kwargs)
     except CoopServerResponseError as exc:
         # The exception appends its docstring and doc links after the server's message.
         message = str(exc).partition("\n\n")[0]
