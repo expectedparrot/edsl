@@ -85,6 +85,23 @@ class QuestionTemplateReplacementsBuilder:
             result = self._extract_file_keys_from_question_text(
                 question_text, file_keys
             )
+            if getattr(self.question, "question_type", None) == "group_rank" and self.question.choice_images:
+                # Leave the cached text lookup untouched. Two questions can
+                # share a stem and have different image cards.
+                result = list(result)
+                for option in self.question.question_options:
+                    image = self.question.choice_images.get(option)
+                    if image and image["field"] in file_keys and image["field"] not in result:
+                        result.append(image["field"])
+            if any(getattr(self.question, key, None) for key in ("option_content", "cell_content", "item_content")):
+                result = list(result)
+                from .question_option_processor import QuestionOptionProcessor
+
+                processor = QuestionOptionProcessor(self.scenario, self.prior_answers_dict)
+                options = processor.get_question_options(self.question.data)
+                for field in self.question.option_image_fields(options):
+                    if field in file_keys and field not in result:
+                        result.append(field)
             self._cached_question_file_keys = result
 
         return self._cached_question_file_keys
@@ -383,6 +400,10 @@ class QuestionTemplateReplacementsBuilder:
 
         rpl["scenario"] = self._scenario_replacements(file_references=file_references)
         rpl["question"] = self._question_data_replacements(self.question, question_data)
+        if content := rpl["question"].get("option_content"):
+            from ..questions.option_content import resolve_numeric_parts
+
+            rpl["question"]["option_content"] = resolve_numeric_parts(content, self.prior_answers_dict)
         rpl["prior_answers"] = self.prior_answers_dict
         rpl["agent"] = {"agent": self.agent}
         if "run" in self.scenario:

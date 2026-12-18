@@ -80,6 +80,7 @@ async def test_compute_direct_answer_receives_prior_answer_piping_context():
 
     service = SimpleNamespace(
         _survey_cache=SurveyCache(),
+        _interviews=SimpleNamespace(get_definition=lambda *_: None),
         _gather_current_answers=lambda job_id, interview_id: {
             "channels": ["Channel A", "Channel B"],
             "channels.answer": ["Channel A", "Channel B"],

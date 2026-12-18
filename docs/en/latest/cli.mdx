@@ -187,6 +187,54 @@ If stdout cannot be parsed as JSON, treat it as a command failure and inspect st
 
 ## Create and validate study objects
 
+### Restoring an archived screening question
+
+If a screen ends with an invalid OR condition, inspect `data.restored_screens`
+in the draft from `ep surveys import-qsf`. EDSL can propose moving one
+deleted radio question to the end of the preceding block. Confirm that
+the study should still ask it, where it belongs and which choice should
+trigger the exit. A shared export tag can also belong to a separate
+consent question. Check the question IDs and the text of both questions.
+
+Save the entire mapping as `screens.json`. Change only `operator` from
+`null` to `Selected` or `NotSelected`. For example, if choosing Yes is
+required to continue, verify that `choice_id` identifies Yes and use
+`NotSelected` to end the interview when Yes was not chosen.
+
+```sh
+ep surveys import-qsf study.qsf -o study.ep --restored-screens screens.json
+```
+
+The Python entry points `import_qsf` and `Survey.from_qsf` take the same
+mapping as `restored_screens`. The record includes a hash of the source.
+A stale decision or edited placement fails validation. Without a decision
+the question stays in the trash and the branch remains unresolved. After
+restoring it, test each earlier condition, both radio answers and any
+separate consent exit. Check the next page for eligible respondents.
+
+### Copied choice tests in parallel branches
+
+Inspect `data.paired_branch_operands` from `ep surveys import-qsf` and
+the `PairedBranchOperand` warning. A copied test can retain the question
+IDs and description from another route. EDSL uses the local question
+named by both `LeftOperand` and `ChoiceLocator` only when the other
+question belongs to a later, mutually exclusive route. Both routes
+must have matching source positions, matching flow structure at the
+source and test, corresponding export tags and the same binary choice IDs.
+The opposite route must test the same choice at the same position.
+
+For example, a question named `decision_A` may lead to a follow-up in
+route A while `decision_B` occupies the corresponding position in B.
+Check `qid` against the original choice paths and `copied_qid` against
+`witness_flow_id` in B. The source retains both IDs. This interpretation
+cannot establish how a particular Qualtrics deployment handled the conflict.
+Verify both choices and the skipped case with the author before fielding.
+
+When building from a brief, use distinct question names and a separate
+skip rule for each route. Check the route selector and the local answer
+before showing a follow-up. If a random draw can skip the local question,
+test that an absent answer leaves that follow-up hidden.
+
 ### Check a CSV before importing or sharing it
 
 ```sh
@@ -236,7 +284,10 @@ A question example shows one configuration. For the full list of explicitly name
 
 For a ratings grid, `ep schema show --question-type checkbox_matrix` also lists
 the related `matrix` type. Choose `matrix` for one choice per row and
-`checkbox_matrix` for multiple choices per fixed row.
+`checkbox_matrix` for multiple choices per row. Both accept
+`--param randomize_items=true` and `--param 'items_to_pin=["Tuesday"]'` when Tuesday
+is a row label. Run `ep skills show edsl-surveys --reference references/matrix-rows.md`
+for a complete example.
 
 You can also use object-creation commands directly. For example, add a question to the survey from the local example:
 
@@ -254,13 +305,1041 @@ ep inspect survey.ep
 
 `add-question` updates the survey package in place. A job built earlier retains its saved survey, so rebuild the job to include the new question. Use `ep agents create --help` and `ep scenarios create --help` for creating respondent profiles and scenario data from files.
 
+For a single-answer grid with changing labels, set `item_labels` to a mapping from row keys to display text. The keys stay fixed when the two labels match. Supply both city names as scenario fields when running this example.
+
+```bash
+ep surveys create --question-type matrix --question-name rate --question-text 'Rate each visit' --question-item first --question-item second --option Low --option High --param 'item_labels={"first":"{{ scenario.city_a | verbatim }}","second":"{{ scenario.city_b | verbatim }}"}' --output rating.ep
+ep surveys show rating.ep
+```
+
+Check `data.questions[].question_items` for the answer keys and `item_labels` for the displayed text templates.
+
+Check `data.shuffled_scale_rows` when reusing a deleted Likert grid.
+Match the pool IDs to row labels. If `column_order_required` is true, the
+export lacks a column layout. Confirm the intended order before calling
+`restore_scale_rows`. See the
+[shuffled grid example](https://github.com/expectedparrot/edsl/blob/qsf/edsl/interop/qsf/README.md#restore-a-deleted-grid-with-shuffled-rows).
+
+**Country screens with a blank inner test.** Check
+`data.inferred_country_screens` after `ep surveys import-qsf`. In an
+entry sequence with two separate single-choice screens and distinct
+screened messages from the same library, a blank branch can wrap the
+only exit under a country mismatch test. The draft keeps the outer
+test and treats the inner branch as an extra level of nesting. This is
+an inference about eligibility. Verify the exact exit ID with the author
+before fielding. The CLI warns and `--strict` stops before saving.
+
+For example, if the test excludes countries other than FR, check that
+BE reaches the screened message while FR and a blank country continue.
+Test any earlier device gate first. To confirm or override the draft,
+copy the corresponding entry from `data.empty_branch_conditions` to a
+JSON mapping keyed by its flow ID, preserving the hash and examples.
+Set `take_branch` to `true` to retain the exit when the country test
+matches or `false` to skip it. Pass the file with
+`--empty-branch-conditions decisions.json`. If another condition was
+intended, recover it before launch.
+
+If `data.empty_branch_conditions` lists a branch with actions and a
+blank test, confirm whether it always runs or always skips when reached.
+Copy the confirmed entries into `decisions.json`, retaining the flow ID
+keys and survey, parent and child IDs. Set `take_branch` to a JSON
+Boolean. Omit unresolved entries. Run
+`ep surveys import-qsf study.qsf -o study.ep --empty-branch-conditions decisions.json`.
+The report records the decisions. Parent and child conditions still apply.
+If the missing test varies by respondent, recover the original logic.
+
+**Check the required answer independently of order.** For a required
+radio question with one active local `Selected` test, inspect
+`data.required_radio_answers` for the question name, choice ID and label.
+Keep the receipt private because it includes answer keys. Humanize uses
+`custom_validation.select_exact_answer` with the label. Coopr checks the
+label after shuffling. Recodes remain available for analysis. The importer
+uses standard feedback. Review optional questions, compound conditions,
+dynamic options, samples and repeated labels separately.
+
+For a new human survey, add an entry like this under `questions` in the
+Humanize schema. Use the exact label from the multiple-choice question.
+
+```json
+{"fruit_check": {"custom_validation": {"select_exact_answer": "Apple"}}}
+```
+
+In a balanced draw, repeated comprehension checks can lose their
+advanced layouts. Inspect `data.inferred_option_orders` for two drafts.
+
+- `joint_page` keeps the first check in listed order when both checks
+  also occur as standalone shuffled lists and the second always explicitly
+  shuffles in the combined scenarios.
+- `separate_pages` shuffles the matching first check on each branch like
+  the following check on its own page.
+
+These are inferences. Confirm the layout with the author or recorded
+orders. Strict mode rejects an unconfirmed draft. Keep the original
+`choice_ids` with the approved `randomization` under each question ID
+and pass that mapping with `--choice-layouts`. Test a correct choice,
+a wrong choice and a blank on each path after refreshing.
+
+**Check answer order and scoring separately.** A shuffled question block
+can contain both fixed and shuffled options. Inspect
+`data.inferred_option_orders` and the `QSF_INFERRED_OPTION_ORDER` warning.
+For a quiz with the same one-point rubric throughout, a draft can shuffle
+text answers if at least four text peers shuffle, their correct keys cover
+every position and at least three increasing numeric sets stay fixed.
+For a numbered scale, a draft can keep the same visible scale fixed when
+the intact items agree and include at least two forward and two reverse
+keys. Both rules require one shuffled pool. Only the quiz text items
+use `questions_to_randomize` for answer order.
+
+These are estimates. The source layout stays null in `choice_layouts`.
+Review the witnesses and controls. To confirm or change the draft, copy
+only `choice_ids` and `randomization` under each QID into a JSON file
+and pass it with `--choice-layouts`. Strict mode rejects unconfirmed
+drafts. Supplying `--order-evidence` disables automatic inference.
+
+Keep the local `.qsf-report.json` private. Its `choice_scoring` field
+can reveal answer keys. For static single-choice items with unique plain
+labels and explicit recodes or one graded key, use
+`report.encode_scored_choices({"item": "Red"})` on saved answer labels.
+Each entry gives the original choice ID, recode (defaults to that ID)
+and category grades, even if the display position changed. A supplied
+null stays null. Unknown labels raise an error. Unmapped questions are
+omitted. The lookup leaves categories separate and adds no score to
+the survey or Humanize schema.
+
+**Review shuffled scales with a missing matrix layout.** Suppose
+a flow randomizer permutes three or more blocks. All but one start with
+instructions and shuffle every rating question on one page. The last
+scale uses a single matrix with an empty advanced row layout. Check
+`data.inferred_scale_shuffles` for the flow, matrix block, sibling item
+pools and draft order. The importer uses the native question plan to
+shuffle each set of statements and `randomize_items=True` for the matrix.
+Answer columns stay fixed. A saved `ConsistentScaleReversal` flag is
+retained in the record. It does not identify any reversing slots.
+
+The `QSF_INFERRED_SCALE_SHUFFLE` warning means that only the sibling
+scales specify their item order. A full shuffle, a forward or reverse
+draw, pinned rows and a subset can yield different experiments. Strict
+mode requires review. Supply `--order-evidence` to inspect records without
+applying this draft. To confirm or override it, pass `--choice-layouts`
+with just `choice_ids` and `randomization` under the grid QID, preserving
+the original consistency flag. For a new design, choose the row policy
+explicitly and test it independently of the block and question shuffles.
+
+**Check repeated matrices inside one flow draw.** The order of blocks,
+the order of whole grids inside a block and the order of rows inside a grid
+are separate decisions. Inspect `data.inferred_matrix_orders` first. The
+draft can infer a missing row policy when parallel blocks in one randomizer
+match in structure and the intact grids agree. Only aligned questions at the
+same position may be missing a policy. A missing entry cannot be a witness.
+
+- For fixed rows, at least three matching copies of the grid occur in
+  matching pools of shuffled questions. The draft keeps the row IDs in
+  source order while the surrounding questions move.
+- For shuffled rows, at least three blocks share a sequence of rating
+  grids. A single intact copy requires at least two more shuffled grids
+  in every block. For a new survey, set `randomize_items=True` on each
+  `QuestionMatrix` to give it an independent shuffle.
+
+Inspect `flow_id`, `block_ids`, `witnesses` and `controls` before launch.
+The CLI warns with `QSF_INFERRED_MATRIX_ORDER`. Strict mode requires
+confirmation. Check for hidden rows, pinned items or a shared permutation.
+Only copy `choice_ids` and the verified `randomization` under each source
+ID into `--choice-layouts`. The original entry in `data.choice_layouts`
+stays null until confirmed. Supplying `--order-evidence` disables inference.
+Weaker matches remain in `data.proposed_choice_layouts` for manual review.
+
+**Check two-row sliders in balanced variants.** With `--allocation-scope`,
+inspect `data.inferred_slider_shuffles`. A balanced draw may choose one of at
+least three parallel blocks, even within a larger randomizer. If the blocks
+start with two comparable slider rows and end with a separately shuffled
+binary choice, EDSL checks the other arms of that draw. The draft shuffles
+both rows when every sibling explicitly shuffles them and exactly one
+advanced layout is missing. An absent randomization setting stays fixed.
+
+EDSL uses a question order plan to move the numerical questions together
+on one page, retaining each row's own label, starting value and answer key.
+The follow-up uses its own option draw. Check both orders before launch.
+The CLI warns with `QSF_INFERRED_SLIDER_SHUFFLE` and strict mode stops.
+Inspect `flow_id` and `witnesses`. To confirm, copy only `choice_ids` and
+`randomization` under the source question ID into `--choice-layouts`.
+Use `{"Type":"None"}` if the rows were fixed. Supplying `--order-evidence`
+instead disables automatic inference and returns proposals for review.
+
+**Check picture card order separately from assignment.** With
+`--allocation-scope` and the required `--graphic` inputs, inspect
+`data.inferred_card_shuffles` for a draft full shuffle. This applies when a
+balanced draw selects one of at least three parallel, single-question blocks.
+Each uses one group of image cards with an exact pick count. Exactly one
+layout is missing and every other arm explicitly shuffles all its cards.
+EDSL uses `questions_to_randomize` for the cards. The balanced draw still
+selects the block independently.
+
+Check the listed witness questions and confirm that every position could move.
+`data.choice_layouts` retains the missing policy as null. The CLI warns with
+`QSF_INFERRED_CARD_SHUFFLE` and `--strict` stops on the inference. To confirm,
+pass `--choice-layouts` a JSON object keyed by question ID. Copy only
+`choice_ids` and `randomization` from each confirmed entry. Use
+`{"Type":"None"}` for a verified fixed order. Recorded group and rank cells
+describe the response and cannot establish initial positions.
+
+**Draft from recorded orders in one import.** Use a local export from
+the same survey version. `--order-evidence` alone reviews it. To build
+a draft directly from recorded orders, add `--apply-order-evidence`.
+
+```sh
+ep surveys import-qsf study.qsf -o draft.ep --order-evidence orders.csv --apply-order-evidence
+```
+
+In Python use `import_qsf(data, order_evidence="orders.csv", apply_order_evidence=True)`
+or the same arguments on `Survey.from_qsf`. The report records aggregate
+counts under `order_evidence` and the decisions under `applied_order_evidence`.
+Each original missing layout remains null in `choice_layouts`. No individual
+response or order history is added to the package.
+
+Every missing layout must qualify in that file. The importer stops if any
+lack support. Two-item ranks can support a shuffle. Complete CSV sequences
+or SPSS parts can support a fixed order. Counts of answered matrix rows
+alone cannot establish order. This option never applies QSF-only suggestions.
+
+`QSF_APPLIED_ORDER_EVIDENCE` flags a draft. Observed sequences cannot
+prove the intended settings or probabilities. Strict mode requires review.
+After author confirmation, save the approved entries from
+`data.applied_order_evidence` and replace `--apply-order-evidence` with
+`--choice-layouts orders.json`. Keep `--order-evidence` to check fixed
+decisions against the records. Do not combine both application options.
+
+**Review recorded choice or matrix row orders.** When the QSF omits an
+advanced layout, use the original export from the same version. Keep one
+order format per file and include a question with a known full shuffle.
+
+```sh
+ep surveys import-qsf study.qsf -o review.ep --order-evidence orders.csv
+```
+
+For a UTF-8 CSV keep the three Qualtrics header rows. A column such as
+`trust_DO` must have the matching question ID in its metadata, for example
+`{"ImportId":"QID7_DO"}`. Each nonblank cell must list every choice ID once,
+as in `9|3|5`. For a legacy SPSS export install `pyreadstat` and pass
+`--order-evidence study.sav`. EDSL reads order columns such as
+`DO_Q_trustPt1` and `DO_Q_trustPt2`.
+
+Inspect `data.order_evidence[QID].parts`. A fixed order proposal requires
+at least 30 observations, all in the declared order, and variation in a
+known shuffle. CSV comparisons require 30 shared records. SPSS comparisons
+require matching consecutive parts starting at one, at least two, with 30 or
+more observations for both questions. Check `comparison.joint_observations`.
+Zero means the comparison checks the export across separate groups.
+The report retains aggregate counts and question IDs.
+
+An unobserved alternative order is still possible. Confirm the layout
+before copying entries from `data.proposed_choice_layouts` to a JSON file.
+Pass it with `--choice-layouts orders.json` and keep the evidence option
+to check for recorded orders that contradict a fixed decision.
+
+For a single-answer Likert or bipolar matrix missing its advanced row
+layout, run `ep surveys import-qsf study.qsf -o review.ep --order-evidence responses.csv`.
+Use the same survey version. Keep the three original Qualtrics header rows
+and the matrix columns with numeric answer IDs. Omit rank columns and
+unrelated data. EDSL checks export tags, question and row text, and
+`ImportId` values. Custom recodes and dynamic rows are unsupported.
+
+Inspect `data.order_evidence[QID]` for complete, partial and blank counts.
+If `max_answered_together` equals 16, a design showing only 15 rows could
+not have collected those answers. Smaller counts can reflect skipped rows.
+With `--choice-layouts`, the check rejects a hidden row that was answered
+or a subset too small for the observed answers. The report keeps aggregate
+counts only. `order_observed` stays false. Verify the shuffle, pins and
+reversal in the editor before applying any policy.
+
+When an advanced choice layout is missing, inspect `data.order_evidence`
+and `data.proposed_choice_layouts` in the `ep surveys import-qsf` report.
+Two patterns can suggest a full shuffle.
+
+- `parallel_shuffled_grids` compares the same sequence of at least two
+  distinct rating grids in three or more live blocks. Check the matching
+  row and scale IDs in `witnesses`, then check `shuffled_controls` for the
+  other grids. Confirm whether each grid should draw independently.
+- `graded_text_choices` compares text answers in a graded quiz with at
+  least four shuffled peers and three fixed sets of increasing numbers.
+  Check `witnesses` and `fixed_controls` for a pinned option or another
+  exception to that pattern.
+
+For legacy single-answer Likert grids, inspect
+`data.inferred_matrix_orders` for `kind="legacy_listed_order"`. The draft
+keeps the exported row sequence and preserves a separate explicit shuffle.
+The source still has an empty advanced layout in `data.choice_layouts`.
+A null layout alone cannot establish the intended order.
+
+The importer checks for older grids without ID counters, visibility or
+balancing fields. It requires a separate shuffled scale on the next page
+or a scale split across pages with continuous row export tags and a
+shuffled comparison block. Check `scale_pages`, `controls` and each
+`choice_ids` list. Compare the draft with a fielded survey or use
+`--order-evidence` to review a matching release. Strict mode requires
+confirmation. Copy only `choice_ids` and the approved `randomization`
+under each question ID into the JSON file for `--choice-layouts`.
+For a new design, use `QuestionMatrix` with `randomize_items=False` on
+fixed pages and `randomize_items=True` on the shuffled comparison.
+Keep the response scale in its original order.
+
+For a single-column checkbox grid, `pinned_write_in` suggests shuffling
+the regular rows and keeping the final write-in last. Check that at least
+two other advanced grids with the same column and write-in labels pin
+that row. Review any `fixed_controls` separately.
+
+The importer can draft that shuffle when the grids lead consecutive
+blocks, share a column limit and have an explicit fixed comparison
+outside the run of advanced grids. Check `data.inferred_matrix_orders`
+for the witnesses, fixed controls, limit and proposed row IDs. The
+receipt keeps the missing source layout in `data.choice_layouts`.
+Check that the text field moves with the right label and that the
+selection limit still applies. Strict mode requires confirmation.
+For an approved draft copy only `choice_ids` and `randomization` under
+the question ID into the JSON file for `--choice-layouts`. Otherwise
+supply the corrected layout. With weaker evidence the suggestion in
+`data.proposed_choice_layouts` leaves the rows unchanged.
+
+For a new design, use `QuestionCheckboxMatrix` with `randomize_items=True`
+and `items_to_pin=[items[-1]]`, where `items` lists the row keys and the
+last key identifies the write-in row. Configure the text input separately
+with Humanize `row_text_questions`.
+
+Entries in `proposed_choice_layouts` retain the diagnostic. Pass only
+confirmed entries to `--choice-layouts`. Test that rows or choices move
+as intended, scale points and fixed controls stay in order, and reloading
+the attempt restores the same draw.
+
+When a bar lists multiple totals, `--scale-total-evidence responses.csv`
+reports counts without selecting a rule. Copy confirmed entries from
+`data.scale_totals` to `confirmed.json`. Set `independent` to `true` for
+separate controls or `false` with one listed integer `total` for budget
+sliders. Run `ep surveys import-qsf study.qsf --scale-totals confirmed.json -o study.ep`.
+Check the range and captions on the resulting page.
+
+For fixed-total budgets, inspect `data.budget_limits` after import. Use
+`ep surveys create --question-type budget` with `--budget-sum 100`,
+`--min-value 1` and `--max-value 80` for an inclusive per-option range.
+Run `ep skills show edsl-surveys --reference references/budget-labels.md`
+for a complete example that reloads the survey and tests both limits.
+
+Use `data.graded_tables` in the `ep surveys import-qsf` report to check
+single-column score categories against row and option IDs. Review
+`data.score_exports` for companion answer copies and runtime dates.
+
+For `missing_slider_threshold` in `data.inactive_branch_sources`, the
+source has no definition or placement for the numeric row. An ordered
+comparison requires two numbers. It fails even at a threshold of zero.
+The importer checks that the field starts at zero, that only this branch
+can set it to one and that every message using the missing amount requires
+one. Those visits retain their guards and show a blank amount if inspected.
+Check `threshold`, `flag`, `write_flow_id` and `prompt_visits` against the
+saved results. A similarly named slider can change who qualifies.
+Use `--slider-sources` only for an intentional, confirmed change.
+
+For repeated numeric feedback in balanced groups, use `--allocation-scope`
+and check `data.arm_calculations`. Each group uses a shared reservation.
+Each trial uses its own local draw. Test both branches and the unselected
+group. Resolve syntax findings in `data.arm_calculation_reviews` at the
+reported flow ID before launch.
+
+Use `ep surveys import-qsf study.qsf -o study.ep --media-urls clips.json`
+to substitute verified HTTPS playback URLs for old audio and video links.
+For native media, map exact original URLs to replacements. For supported
+third-party frames, map each reviewed `data.video_bindings[QID].key` to a
+public HTTPS MP4, WebM or OGV URL without a query or fragment. Reimport and
+check `applied` and `data.unresolved_video_players` before launch. Inspect
+`data.media_players` for controls and autoplay, then test the clips in Coopr.
+For Loop & Merge, use `data.loop_media_players` to find the source row,
+flow visit and generated question name for each clip. Compare the same
+row and flow visit in the saved report’s `page_timers` after shuffling.
+
+With `ep surveys import-qsf --include-archived-questions`, inspect
+`data.archived_timer_inputs`. For an entry with `choice_history`, the
+separate archived survey assumes no earlier visits. Supply the previously
+displayed questions and selected choice IDs with
+`edsl.interop.qsf.with_choice_history` before reusing it later in a survey.
+See `ep skills show edsl-human-survey --reference references/archived-timers.md`.
+
+When `ep surveys import-qsf` returns `data.carried_matrix_rows`, match each
+follow-up to `source_id` and the original scale ID in `answer_id`. If
+`selected` is false, respondents see rows answered in other columns.
+The `rows` map gives grid item keys, individual slider names or rank
+column IDs. A ranking can have a different length for every respondent.
+Inspect `data.piped_rankings` for subsequent rankings of earlier first
+choices. Replay zero, one and several eligible rows, including a winner
+that the final question excludes.
+
+For a panel screener, check `data.entry_selection_fields` in the
+`ep surveys import-qsf` report. The importer recognizes leading
+CloudResearch qualification exits with matching completion routing and
+an `aid` recipient field. All selection references must agree and must
+refer to questions absent from the QSF. A question in the trash or a
+missing library block prevents this inference for that question.
+
+Compare each `entry_selection_input` assignment with the original panel
+record. For example, `entry_QID70_3` is true if choice 3 on QID70 was
+selected. An explicit false value satisfies a NotSelected test. Each
+selection needs an independent Boolean. Confirm that the panel collected
+these answers before invitation and that the question and choice IDs
+match. The importer cannot recover the original screener wording.
+
+For local runs attach the verified fields to each scenario. Missing or
+invalid inputs produce a value of -1 and stop the interview before a
+qualification exit. Coopr uses `survey.entry_selection_fields` and requires
+a trusted server provider before opening a new attempt. It restores the
+same answers on resume. Never sample other people's screening answers or
+accept eligibility flags from a link.
+
+For a duplicate or fraud screen, check `data.response_quality_fields` after
+`ep surveys import-qsf`. The `data.response_quality_options` mapping identifies
+inputs that lack a field declaration and names the enabled survey option
+behind each one. For example, `Q_RecaptchaScore` can come from `RecaptchaV3`.
+Confirm that the host supplies each input before publishing.
+
+Check `data.missing_library_blocks` after `ep surveys import-qsf`. These
+source block IDs point to library content absent from the export. Obtain
+a copy with the questions included and check its routes before fielding.
+Never substitute an empty control arm for a missing library block.
+
+### Draft independent bars from recorded sums
+
+Use this when a Constant Sum bar or slider lists conflicting totals. The
+default import keeps the question open for review. To try independent
+controls, supply the three-header numeric Qualtrics CSV from the same
+version and opt in to a draft.
+
+```sh
+ep surveys import-qsf study.qsf -o trial.ep --scale-total-evidence responses.csv --apply-scale-total-evidence
+```
+
+Every ambiguous question needs a complete response below the smallest
+listed total and another above the largest. EDSL checks the prompt,
+row labels, tags and ImportIds. The CSV needs distinct nonempty
+`ResponseId` values. Each answered scale must be complete, with whole
+values in range, `Status=0`, `Progress=100` and `Finished=1`. An entirely
+blank scale contributes no evidence. The importer keeps aggregate counts
+in `data.applied_scale_total_evidence`. It leaves the original decision
+in `data.scale_totals` unset.
+
+```python
+from edsl.interop.qsf import import_qsf
+
+trial = import_qsf(
+    "study.qsf",
+    scale_total_evidence="responses.csv",
+    apply_scale_total_evidence=True,
+)
+print(trial.applied_scale_total_evidence)
+```
+
+`Survey.from_qsf` accepts the same options. Strict mode rejects the
+draft. Observed sums can rule out a proposed limit for those responses,
+but a changed questionnaire can produce the same evidence. Confirm the
+fielded version and the intended validation with the author. For a
+confirmed import, replace both evidence options with
+`--scale-totals confirmed.json`.
+
+### Confirming a feedback formula
+
+Run `ep surveys import-qsf study.qsf -o draft.ep --allocation-scope pilot`
+and inspect `data.arm_formula_repairs`. For a malformed expression such as
+`$e{ 2 * e://Field/prior - 1) }`, check the intended offset and grouping
+with the study author. Removing a parenthesis can still produce the wrong
+probability. Save the mapping as `formulas.json`, keeping the flow ID,
+field, original expression and source hash. Change only `replacement`
+to the confirmed QSF formula. Import again with `--arm-formula-repairs
+formulas.json`. Check both choices and the unselected group.
+
+This option applies only to a syntax error in an identifiable numeric
+write. A correction must pass the same input, arithmetic and range checks
+as the original calculation chain. A single decision cannot change a
+shared write in both branches. EDSL preserves the original QSF.
+
+### When a missing question controls entry to every group
+
+Inspect `data.admission_displays` when all alternatives of a balanced
+pick-one draw require the same absent question to have been displayed.
+By default the draw stays closed. If a trusted system records that
+display outside the survey, confirm the question and every listed branch,
+including nested branches. Save that entry in `displays.json` and set
+`external` to `true`. This enables a lookup for each respondent.
+Provide the listed `scenario_field` in the attached ScenarioList. Only
+Boolean `true` admits that respondent. Missing values, `false`, numbers
+and strings skip allocation. Test each case before distributing the survey.
+
+A record of display cannot establish consent. Collect any required consent
+separately and control access to the scenario data. Never populate this
+field from a respondent-controlled URL. If the missing question belongs
+in the survey, recover the original content and placement before launch.
+
+```sh
+ep surveys import-qsf study.qsf -o study.ep --allocation-scope pilot \
+  --arm-formula-repairs formulas.json --admission-displays displays.json
+```
+
+Use either option independently. The Python arguments to `import_qsf`
+and `Survey.from_qsf` are `arm_formula_repairs` and `admission_displays`.
+Recheck decisions after changing the source. A stale hash fails validation.
+
+### Shuffle selected positions on a page
+
+Define the page before applying `--fixed-page-slots`. List only the questions
+that can trade places, in their original order. Each occurrence needs a unique
+name, even when two prompts have the same wording.
+
+```bash
+ep surveys add-question-group visits.ep --name ratings --start service_a --end service_b
+ep surveys add-question-order-block visits.ep --name prompts --question service_a --question price --question service_b --fixed-page-slots
+ep surveys show visits.ep
+```
+
+The [complete recipe](/en/latest/guides/survey_randomization#shuffle-selected-page-slots)
+includes a comment box that stays in the second slot. When importing a QSF,
+inspect `data.placement_shuffles`. Pair each source ID in `source_placements`
+with the answer name at the same index in `questions`. A dictionary keyed
+by source ID alone would discard repeated placements.
+
+For a page that samples one item and independently shuffles other questions,
+inspect `data.sampled_page_shuffles`. Match `companion_order` to a block in
+`ep surveys show` under `data.question_order.blocks`. The block lists the
+questions that change places. The sample's `alternatives` occupy a separate
+slot. For a balanced sample, match `question` to the allocator in
+`data.allocations`. A uniform sample uses `draw` instead. To build the design
+from scratch, run `ep skills show edsl-surveys --reference references/page-slots.md`.
+
+### Check the start date used for routing
+
+```sh
+ep surveys import-qsf weekly.qsf --output weekly.ep --time-zone America/New_York
+ep skills show edsl-human-survey --reference references/start-date.md
+```
+
+Inspect `data.start_date` and its `field`, `format` and `time_zone` values.
+Use the original account's time zone. The default is UTC. Keep the
+companion Humanize settings for Coopr and supply the named scenario
+column yourself for a model run.
+
+### Choose a randomizer from a brief
+
+```sh
+ep surveys randomization-guides --brief "Evenly present one of three conditions within each demographic group"
+ep skills search "Evenly present one of three conditions within each demographic group" --snippets
+```
+
+Both commands point to the stratified assignment example. Run the first
+guide’s `show_command` and adapt its store question to the grouping variable.
+Check a reservation in each group and a response with no group. If the
+survey only collects demographics **after** assignment, use one allocation
+pool for everyone.
+
+### Sample the choices in a question
+
+```sh
+ep surveys create --question-type multiple_choice --question-name drink --question-text "Which drink would you try?" --option Mint --option Ginger --option Peach --option Lemon --option-sample-size 3 --output menu.ep
+ep surveys show menu.ep
+ep skills show edsl-surveys --reference references/sampled-options.md
+```
+
+Use the same flag with `ep surveys add-question`. The sample size sets how
+many options appear. Check the full pool and `option_sample_size` in
+`data.questions`. After an interview, inspect `randomization.option_orders`
+to see which options the respondent received.
+
+For a checkbox, set the number shown separately from the number selected.
+This command shows three names and requires two selections.
+
+```sh
+ep surveys create --question-type checkbox --question-name photos --question-text "Choose two" --option dawn --option noon --option dusk --option night --option-sample-size 3 --min-selections 2 --max-selections 2 --output photos.ep
+```
+
+See `ep skills show edsl-surveys --reference references/sampled-options.md`
+to attach images and ask for a number beside each selected picture.
+For a ranking of names entered on a previous page, inspect
+`data.form_choices`. Match each visit by `flow_id`. If a matrix filters
+the names, check the source `matrix_id` and selected `answer_id`.
+Run `ep skills show edsl-surveys --reference references/answer-piping.md`
+to build and test this design.
+
+To let at most two rows use the Top column, set `column_limits`.
+
+```sh
+ep surveys create --question-type checkbox_matrix --question-name priorities --question-text "Choose up to two priorities" --question-json '{"question_items":["A","B","C"],"question_options":["Top","Other"],"column_limits":{"Top":2}}' --output priorities.ep
+```
+
+For an imported grid, check `data.matrix_column_limits`. Inspect
+`data.matrix_entry_forms` for the explanation fields and
+`data.unselected_matrix_rows` for checkboxes of unanswered rows.
+
+After importing a QSF, inspect `data.selected_rank_entries` for the
+mapping from source IDs to the saved answer columns.
+
+For pictures, run `ep skills show edsl-surveys --reference references/picture-options.md`.
+The QSF import response includes `data.option_content` for converted pictures.
+Compare the source IDs in `data.choice_keys` with the saved question in
+`ep surveys show` and check the files in the attached scenario list.
+
+### Review edited question orders
+
+Try `ep surveys randomization-guides --brief "Shuffle sections and questions within each section but keep the comment last"`.
+Use the suggested skill to build and check all eight plans. After QSF import,
+inspect `data.recovered_question_orders`. Each record identifies a block,
+a flow visit and the evidence for a changed slot. Compare the original
+IDs with the report before accepting the inferred design. For example,
+`witness_block` identifies the matching page used to place a final question.
+
+The `empty_subset_slots` count records placeholders for an explicitly empty
+subset. Check that the full shuffle and fixed positions cover the page once.
+Any requested positive sample size still requires review.
+
+For independent draws within a full shuffle, inspect
+`data.shuffled_treatments`. The keys of `treatment_sections` are the source
+flow IDs and the values are moving block names. Use `data.allocations`
+to check that a balanced draw in an unchosen section consumes no reservation.
+Run `ep skills show edsl-shared-state --reference references/independent-samples.md`
+for a worked example.
+
+### Check display rules across randomized arms
+
+After `ep surveys import-qsf`, check `data.inactive_display_sources`.
+A record with `reason="unplaced"` identifies a positive test on a defined
+question with no placement in the live flow. A record with `draw` and
+`source_arm` identifies a question confined to another pick-one alternative.
+The arm index is zero-based. In both cases `qid` identifies the source
+and `display_qid` identifies the follow-up. Verify the intended source with the author. Exercise
+any other conditions that can still show the follow-up.
+
+### Check instructions to continue
+
+Use `ep surveys add-question-order-block` with `--fixed-page-slots` and
+`--follow-order-of ratings` to repeat the permutation of a previously
+defined page-slot block called `ratings`. List the new questions in the
+same underlying item order. After a QSF import, compare each entry in
+`data.slider_row_pools[].displayed` with the source row IDs. Run
+`ep skills show edsl-surveys --reference references/matched-rows.md`
+for a worked example.
+
+For deleted Likert follow-ups with a missing axis, run
+`ep surveys import-qsf survey.qsf --include-archived-questions` and inspect
+`data.matrix_carry_restoration`. Retrieve the template by ID from
+`report.archived_questions.matrix_carry_templates` in Python. Pass it to
+`edsl.interop.qsf.restore_matrix_carry` with the reviewed inputs for its mode.
+
+- For `missing_row_source`, pass the confirmed source matrix payload as
+  `displayed_rows_from`. Matching export IDs alone cannot establish the link.
+- For `selected_columns`, supply `rows` as an ordered ID-to-label mapping and
+  `column_order` with every fixed and carried ID. Each selected scale point
+  appears once, even if several rows received it.
+- For `piped_rows`, provide `columns` in display order keyed by the surviving
+  recode IDs. An unanswered source row contributes an empty string.
+
+The result contains a separate two-page `survey`, its `humanize_schema`,
+`row_keys`, `column_keys` and `recodes`. Use the keys to distinguish
+identical captions. The live survey stays unchanged. Keep the template
+archived whenever the missing inputs cannot be confirmed.
+
+With `--include-archived-questions`, inspect
+`data.total_confirmation_restoration` for deleted three-row allocations
+with a broken numeric reference. The importer preserves the two validation
+rules, their original prompts and the invalid source. Confirm the intended
+row and both prompts before reusing the pair. When the intended row is
+the remaining local slider, use `restore_total_confirmation` with an explicit
+locator mapping. The resulting page requires all three entries and asks
+for approval when the sum differs. It uses reviewed static prompts in
+place of same-page text pipes and Coopr's standard validation feedback.
+The original survey stays unchanged.
+
+With `--include-archived-questions`, check `data.matrix_slider_restoration`
+for deleted follow-ups that refer to a missing scale point. The CLI lists
+the original locator and the surviving answer IDs. Follow
+`data.scale_restoration_guide` to try a confirmed replacement in a separate
+survey. The import leaves the original reference intact.
+
+Review `data.navigation_messages` after `ep surveys import-qsf`. Compare
+each source question with its `optional_source` and check the original
+`force_response` flag and `unused_recodes`. In preview, verify that the
+instruction has no answer control and leads to the correct next page.
+
+### Check picture rows
+
+In `ep surveys import-qsf`, look for `data.matrix_row_content` and
+`data.archived_matrix_row_content`. Each key such as `row_7` identifies
+the source row even if two pictures are identical. Use `ep surveys show`
+to check `item_content` in the saved survey. Keep the scenario image
+fields with it. Run `ep skills show edsl-surveys --reference references/matrix-rows.md`
+for a construction example.
+
+### Check clickable image regions
+
+For an On/Off Hot Spot, `ep surveys import-qsf` reports trailing labels
+without a polygon under `data.hot_spot_labels`. Match `region_ids` to the
+image and confirm that none of the entries in `labels_without_regions`
+should be selectable. Test the saved choice IDs after reloading.
+
+### Check repeated budget calculations
+
+After `ep surveys import-qsf`, follow `data.budget_calculations` in flow
+order. Inspect `blank_thresholds` for the field and operator of each
+ordered comparison with an explicitly empty threshold. EDSL treats this
+term as false. Check whether another OR condition can still trigger the
+update and confirm the cutoff before launch.
+
+### Check score fields and early exits
+
+After `ep surveys import-qsf`, inspect `data.score_fields` for original
+field names and their EDSL compute questions. Use `data.score_visits` to
+distinguish repeated attempts. Each entry in `data.redirects_to_review`
+names a stop whose export omits the destination mode while the survey
+uses a redirect. Confirm its destination before deployment.
+
+For a shuffled quiz with retries, use a full shuffle of the same blocks on
+every attempt. Put the score write immediately after each shuffle. Keep
+the graded questions required and use one category and one field for all
+attempts. In `data.score_visits`, match `visit_flow_id` to the shuffle and
+`score_inputs` to the current attempt. On a retry, `condition_question`
+records entry and `previous_score` identifies the total to keep if skipped.
+Check that a failed attempt followed by success replaces the score, that
+immediate success survives skipped retries, and that each feedback page
+quotes the latest completed score. Subsets and changes to the graded pool
+need review.
+
+Run `ep skills show edsl-surveys --reference references/score-based-exits.md`
+to build a two-item quiz and check the cutoff after reopening it.
+
+When `ep surveys import-qsf` returns `data.score_percentages`, compare
+the raw names in `field_inputs` with the later names in `fields`. Each
+`score_ranges` entry gives the lower and upper bounds. Run
+`ep skills show edsl-surveys --reference references/score-percentages.md`
+to build a shuffled rating grid and check the rounded cutoff.
+
+### Sample or balance whole blocks
+
+Try `ep surveys randomization-guides --brief "Shuffle blocks and pipe an earlier text answer into the next page"`.
+Use the first result's `show_command` to build and reopen a two-visit
+example. The same brief works with `ep skills search` and `--snippets`.
+After saving, run `ep surveys show visits.ep` to check the page groups.
+
+For a repeated block, inspect `data.loop_rows` after `ep surveys import-qsf`.
+Each placement lists its flow ID, block ID, row IDs and live follow-ups.
+Compare the controllers in `data.in_page_sources` with the row mappings
+in the import report. Run `ep skills show edsl-surveys --reference references/live-loop-rows.md`
+to build the grouped form and check both orders.
+
+Use `ep surveys randomization-guides --brief "Randomize the position of the survey exit"`
+for a stop that travels with the shuffle. Both `ep surveys import-qsf` and
+`ep surveys show` can suggest this guide for compute markers. Read
+`flow_endings` in the import report to match each marker to its source exit.
+A saved plan may include questions after the stop. Check the answers
+actually submitted before analyzing exposure.
+
+**Review a duplicate outside a panel group.** With an allocation scope,
+inspect `data.inferred_quota_membership`. A draft can use the only
+selected `PlaceInAll` group's explicit list when the named counters
+share a quota exit URL and suppress increments. One unreferenced
+counter named `New Quota` outside that group must repeat exactly one
+listed condition, have a limit of 100 and use the default message.
+The original definition stays in the source. This is an inference
+about the panel design. It can change eligibility and exit counts.
+
+For example, with limits of 100 outside the group and 130 inside,
+test otherwise eligible attempts 100, 101, 130 and 131 under each
+decision. Check the exit flag, counter increments and any earlier
+limits. The CLI warns and `--strict` stops before saving. To confirm
+or override the draft, copy `data.quota_membership`, preserve the IDs
+and limits and set `include` to `false` or `true`. Pass the JSON using
+`--quota-membership membership.json`. If including the counter, check
+`data.quota_exit_conflicts` before choosing an exit order.
+
+When two exits differ only in whether they count the response, EDSL
+compares the conditions for each pair with opposite counting rules.
+For example, one age cannot satisfy both 18–30 and 31–40. Two
+overlapping age bands that both suppress increments can share a page
+with a counted band that is disjoint from both. No priority is needed
+in that case.
+
+For an unresolved page, `counting_pairs` lists potential overlaps as
+`[counted_id, suppressed_id]`. A pair stays on the list if the importer
+cannot prove the conditions disjoint. `count_first` and `suppress_first`
+are alternative full orders for testing. Neither is applied automatically.
+These fields are available only when the other ending settings agree.
+
+```python
+from edsl.interop.qsf import import_qsf
+
+draft = import_qsf(source, allocation_scope="review")
+page, = draft.quota_exit_conflicts  # Example with one unresolved page
+print(page["after"], page["counting_pairs"])
+for mode in ("count_first", "suppress_first"):
+    trial = import_qsf(source, allocation_scope=mode, quota_exit_priority=page[mode])
+    print(mode, len(trial.quotas))
+```
+
+Use separate state for the two trials. Fill both counters, leave a
+third matching counter one place from its limit and test a respondent
+who matches all three. Both trials should end the response. Then try
+someone who matches only the third counter. A counted exit can fill
+that last place. Confirm the priority with the author before launch.
+For a mixed policy, pass the confirmed IDs in order, highest first,
+using `quota_exit_priority` or repeating `--quota-exit-priority`.
+
+When an overall panel quota ID is missing, check
+`data.inferred_quota_references`. With an allocation scope, the draft
+can use a single existing completion counter when the entry branch
+sets `gc=3` with a quota reason, all early exits exclude counts and
+only the final completion writes `gc=1`. The limit comes from the
+counter's `Occurrences` field. A number in a display label can be stale.
+
+Confirm the counter and limit before fielding. The draft warns and
+`--strict` stops before saving. For confirmation, copy
+`data.quota_references`, fill in `replacement_id` and pass the JSON to
+`--quota-references`. The confirmed mapping takes precedence. To test
+a new design, use a shared completion counter. Start one below the
+limit, finish one eligible session and verify the next entrant stops
+before the first question without changing any counts.
+
+Try `ep surveys randomization-guides --brief "Stop at the quota limit even when sections are shuffled"`.
+Run the first matching `show_command` to build a survey and test both orders.
+For an imported moving check, inspect the block and steps in
+`data.completion_quotas[].moving_check`. Follow `data.moving_quota_guide`
+to rehearse a blank answer, a completion and a full quota.
+
+Use `ep surveys randomization-guides --brief "Shuffle cards and route by placement"`
+to rank examples by matching words. Inspect `data.guides[].matched_terms` and
+run the relevant `show_command`. A partial match can omit constraints.
+If the list is empty, omit `--brief` to browse the catalog.
+
+Try `ep skills search "Balance questions within shuffled sections" --snippets`.
+When the brief matches a known design, the first result can point directly
+to the runnable recipe even if an overview mentions the same words. Run
+its `show_command` and check both the section order and the visible questions.
+Use `ep surveys show bank.ep` to inspect the saved draw and order policy.
+
+For a timed comparison, supply each original with `--graphic IM_id file.png`.
+Include the pictures in the feedback. Compare `data.reading_passages` with
+the number of pictures in each message and check their order and sizes.
+A `Media` warning can mean the message still has a URL in place of an image.
+
+Inspect `data.browser_metadata` for a partial display order. Confirm each
+metric in `fields_outside_order` before publishing. For a timed card sort,
+check `data.group_rank_drafts` for saved alternate wording and
+`data.timer_presence` for the routing field. Replay a skipped visit
+and a submitted visit with zero clicks.
+
+Look for `skip_if_empty` in the saved report's `browser_metadata` and `page_timers`.
+Try one assignment that reveals a prompt and one that hides the whole page.
+Only the visible route should have a visit and values in the export.
+For a timer between a stimulus and a question, verify that the clock
+ends on submission, before any feedback based on the submitted answer.
+A live reveal remains in the same group.
+
+For a shuffled timer, run `ep surveys randomization-guides --brief "Follow a timer through shuffled page slots"`.
+The example validates the Humanize settings and all six orders. When an
+import deduplicates prompts using section positions, inspect
+`data.first_eligible_displays` for the source question IDs and saved order.
+
+Try `ep surveys randomization-guides --brief "Ask a shared question once in the first eligible shuffled section"`.
+Run the returned `show_command` for a survey that asks about trip cost
+once even if the commuter skips the first section or leaves cost blank.
+
+Try `ep surveys randomization-guides --brief "Balance topic assignments, then take a uniform sample within products"`.
+The mixed example combines a shared reservation with a uniform child sample.
+When a direct skill search misses, `ep skills search` can return a
+randomization example with `match` set to `partial`. Compare its
+`matched_terms` and the recipe with the full brief before building.
+
+Try `ep surveys randomization-guides --brief "Balance blocks with open quotas"`.
+The clinic example checks two completions and an empty pool after reload.
+Look for `data.completion_quotas` and `eligible_question` in `data.balanced_allocations`.
+
+Try `ep surveys randomization-guides --brief "Compare a bid to a random price"`.
+The `sampled-thresholds` example checks equality, zero and missing bids.
+For surveys with `AnonymizeResponse=Yes` in survey options, check
+`data.anonymous_link_only` and deploy the Humanize companion on a public
+browser link. Coopr keeps the answers without linking the signed-in account.
+Login requirements, individual invitations, agent runs and Prolific attribution
+are incompatible with this mode. Review answers, attachments, scenario data,
+location and browser metadata for identifiers. Earlier records are unchanged.
+A request made only at an exit still needs review. See
+`ep skills show edsl-human-survey --reference references/anonymous-links.md`.
+
+[Qualtrics disables thank-you emails](https://www.qualtrics.com/support/survey-platform/distributions-module/email-distribution/reminder-thank-emails/)
+when survey-wide anonymization is on. The source can still have
+`EmailThankYou` enabled on an ending. Inspect
+`data.inactive_thank_you_emails` for the affected flow IDs. Keep the
+on-screen closing message and test each path with an anonymous link.
+Do not create an email callback for that switch. An exit-only request
+to anonymize answers cannot establish this policy.
+
+A multiple-choice item with no options can contain instructions. If the
+stem is optional and has no dynamic choices, the importer can preserve a
+scenario field or a submitted text answer in a `SurveyMessage`. The respondent
+continues without selecting anything. For example, a message asking the
+respondent to consider the assigned topic can read the same `topic` column
+as the rest of the block. Reuse the attached ScenarioList and inspect
+`data.passage_fields` for the live columns. Before restoring an archived
+message, supply the columns in `data.archived_passage_fields`. Archived
+messages have no prior answers. Required items, unbound live fields and
+unresolved choice lists still need review.
+
+For a slider with rounded stops, inspect `data.slider_ticks` for every
+answer in position order, including duplicates. The numerical question
+lists each distinct answer once in `allowed_values`. Archived rows appear
+in `data.archived_slider_ticks`. Run the command in `data.slider_tick_guide`
+to construct a scale and check its answers.
+
+For discrete star ratings, `ep surveys import-qsf` reports each live row
+and its maximum in `data.star_ratings`. Use `StarCount` even if the export
+still lists a 0–100 slider. Each row becomes a numerical question with
+whole answers from zero through that maximum and Humanize
+`appearance="stars"`. A blank row has no rating. For a worked example, run
+`ep skills show edsl-human-survey --reference references/star-ratings.md`.
+Half-step and continuous stars need review.
+
+When an estimate precedes a nested shuffle, inspect the saved block
+orders and try both sides of each slider threshold. A prompt may use
+the row value plus or minus a decimal constant. For a display message
+with feedback before a picture, supply the raster with `--graphic`.
+Test a zero and a blank answer separately. Check `data.choice_layouts`
+for any missing row order even if the block shuffle was recovered.
+
+For QSF scores built from individual slider rows, inspect
+`data.slider_row_scores[].row_inputs` for each original locator and its
+saved question name.
+
+Try `ep surveys randomization-guides --brief "Balance two of five questions and shuffle their order"`.
+In `ep surveys show`, check for two reservations per visitor in
+`data.balanced_allocations` and five questions in the permutation.
+QSF imports expose both `sample_size` and `companion_order` under
+`data.sampled_page_shuffles`.
+
+Try `ep surveys randomization-guides --brief "Reassign a treatment after its quota fills"`.
+The `quota-fallback` example checks the reservation and final destination
+separately. When importing a QSF, inspect `data.completion_quotas` for
+`record_only` counters and `nonmatching_endings` that cannot yet qualify.
+
+Run `ep surveys randomization-guides --brief "Balance up to three eligible blocks"`.
+The `eligible-block-samples` example checks each pool size after reopening.
+Look for `eligible_question`, `sample_size` and `allow_shortfall` in
+`data.balanced_allocations` from `ep surveys show`.
+
+Try `ep surveys randomization-guides --brief "Balance pictures separately by region"`.
+The `stratified-images` example combines a region and its local draw into one
+image index and checks both prompts after reloading the survey.
+
+For a new design, run `ep surveys randomization-guides` before creating a
+file. Choose the closest brief in `data.guides` and run its `show_command`.
+You can also search by describing the draw in a few words.
+
+```bash
+ep skills search "sample two topics and sample drinks within products" --snippets
+ep skills search "balance eligible services by store" --snippets
+```
+
+Follow `data.results[0].snippet.show_command` for the matching example.
+Identify what moves, which items are eligible, and whether counts must
+balance across people. Rehearse the saved design and compare the assigned
+items with those actually shown.
+
+When a saved design includes block orders or built-in balanced draws,
+`ep surveys show` includes `data.randomization_guides`. Each entry is a
+complete `ep skills show` command with an example you can build and test.
+`ep surveys import-qsf` also points to the field assignment guide when
+the report identifies shuffled writes. Keep the report alongside the survey
+because it preserves the original field names and write order.
+
+For conditional follow-ups in shuffled blocks, run
+`ep skills show edsl-surveys --reference references/shuffled-follow-ups.md`.
+The example builds two independent screeners and checks four paths. Both
+`show` and `import-qsf` suggest this guide when a skip rule reads an earlier
+answer inside the same moving block.
+
+Use `ep surveys set-block-order` once per level of a nested sample. Add
+`--sample-size` for a uniform draw without replacement. After saving, run
+`ep surveys show` and check `data.question_order.block_order`. For nested
+orders, `data.block_order_parents` maps each inner order to its immediate
+parent. For example, drawing drinks only within the products block of a
+topic sample gives this entry.
+
+```json
+{"drinks": {"parent_order": "topics", "parent_block": "products"}}
+```
+
+Independent orders have no entry. Use `ep surveys check-paths` to test
+both selection and omission of products. Omit the drinks order from the
+case where products is absent. Check Results separately for exposure.
+
+When counts must balance across respondents, use the shared-state recipe
+to construct the survey in Python. Verify each allocator's sample size
+and state ID in `data.balanced_allocations` from `ep surveys show`.
+Compare `state_id`, `machine` and `scope_group` together. For example, two stores
+can share a machine and state ID while keeping separate counts. Equal scope
+expressions get the same group number within this report. The number keeps
+scope values private and can change across reports. When scope depends on an
+answer or participant, verify the resolved groups in a rehearsal.
+For screening, `with_eligibility` indicates a filtered pool. When a prior
+answer supplies the list, `eligible_question` names that question. Compare
+the list and assignment in Results for each respondent. Literal pools have
+no source question.
+
+For draws without repeats across rounds, check that the saved draws share
+a `state_id`, `machine` and `scope_group` and have different `round_id` values. When `ep surveys import-qsf` reports `evenly: true` in
+`data.allocations`, expect `uniform: false` in the corresponding
+`data.balanced_allocations` entry from `ep surveys show`. Both commands
+suggest the distinct rounds example.
+
+To shuffle all sections and the questions in each, run
+`ep skills show edsl-surveys --reference references/nested-shuffles.md`.
+Use `ep surveys show` to verify each inner order's parent. The example
+reopens the package and checks all 48 possible orders.
+
+For balanced topics with a full shuffle inside each, look for the
+`balanced-section-shuffles` guide. Verify the parent skip rule on every
+child question and check that the child block order has no sample limit.
+Additional display rules can still hide individual questions.
+
+When a shared reservation guards every question in a nested uniform
+sample, `ep surveys import-qsf` and `ep surveys show` suggest the mixed
+example. Check the parent assignment in `data.balanced_allocations` and
+the child sample size in `data.question_order.block_order` on the saved
+survey. Use the skip rules to verify which parent choice opens the child.
+
+When two or more independent allocators have skip rules, both
+`ep surveys show` and `ep surveys import-qsf` suggest the stratified
+randomization example. Check the rules and the counts within each group.
+When at least two of those allocators also filter their alternatives,
+look for the [combined example](/en/latest/shared-state/balanced-assignment#balance-eligible-choices-within-groups).
+These suggestions alone cannot establish whether the groups overlap.
+
+```bash
+ep skills show edsl-surveys --reference references/group-rank.md
+ep skills show edsl-surveys --reference references/image-cards.md
+ep skills show edsl-surveys --reference references/conditional-matrix-rows.md
+ep skills show edsl-surveys --reference references/nested-randomizers.md
+ep skills show edsl-shared-state --reference references/balanced-randomizers.md
+ep skills show edsl-shared-state --reference references/balanced-section-shuffles.md
+ep skills show edsl-shared-state --reference references/mixed-nested-draws.md
+ep skills show edsl-shared-state --reference references/eligible-randomizers.md
+ep skills show edsl-shared-state --reference references/distinct-rounds.md
+ep skills show edsl-shared-state --reference references/stratified-randomizers.md
+ep skills show edsl-shared-state --reference references/eligible-by-group.md
+```
+
 ### Import a Qualtrics QSF
 
 ```bash
 ep surveys import-qsf study.qsf --output draft.ep --report import-report.json
 ep surveys import-qsf study.qsf --output checked.ep --strict
 ep surveys import-qsf study.qsf --output balanced.ep --allocation-scope study-1 --strict
+ep surveys import-qsf study.qsf --graphic IM_boxes@2 boxes.bmp --output boxes.ep
 ```
+
+For an On/Off Hot Spot, supply the image with `--graphic`. In the saved
+report, read `humanize_schema.questions[name].preselected_options` for the
+labels that start checked. An omitted list means no region starts checked.
+
+Repeat `--graphic` for pictures inside a caption and for the separate graphic
+that follows it. Supply a local file for each library ID or exact image URL.
+For archived graphics, review `graphic_source` in the question mapping for
+original display flags and file references before reusing the message.
 
 The command accepts a local file or HTTP(S) QSF URL, and saves a Survey plus a
 JSON report containing source mappings, recodes, and conversion diagnostics.
@@ -269,7 +1348,117 @@ With `--strict`, findings return exit code 5 and only the report is saved.
 The default report path is `OUTPUT.qsf-report.json`. Existing files are not
 replaced. See [QSF import and limitations](/en/latest/surveys#import-a-qualtrics-survey-file).
 
-`--allocation-scope` opts into shared-state balanced one-of-N block allocation.
+A leading field draw can set `data.scenario_attachment.randomizer_flow_id`.
+Look for its `flow_id` in the report's `assignments`. For draws that use
+shared state, check `data.allocations`. The list `data.after_end_flow_ids`
+identifies the top-level steps after a recognized
+unconditional stop. Look up those IDs in the report's `source.flow` to see
+any nested draws. Use `--include-archived-questions` to inspect unused
+question definitions.
+
+Check `data.spacers` for explicit blank display steps. A timed waiting page
+keeps its display question and the timer on the same page. Compare the
+timer's original question ID, time limits and direction with the saved
+Humanize settings. With `--include-archived-questions`, inspect
+`data.archived_spacers` separately. An empty layout in the archive becomes
+a native display message with a nonbreaking space. A conflicting prompt
+copy or evidence of a missing file still needs review.
+
+An export can retain quotas tied to questions outside the live flow.
+Inspect `data.inactive_quotas` for the source IDs, thresholds, unplaced
+questions and dependencies. For a fresh study, a positive counter cannot
+fill if every path to a match requires an unavailable selection or display.
+A closure that requires that counter to be full cannot trigger either.
+EDSL skips state allocation only after proving this for the entire group.
+Recheck the source before restoring any block or carrying over prior counts.
+
+An explicit screen-out may also specify a static message. Supply the
+library text with `--completion-messages` and check the matching marker
+in `survey.completion_messages.by_question` and `survey.discard_on_exit`.
+The Coopr browser shows the notice once, without saving a response or
+issuing a message token. Refreshing the page shows a generic notice.
+
+When a QSF closes to new participants, inspect `data.entry_quota.question`
+and `data.entry_quota.has_closed_text` on import. Use `--completion-messages`
+for the inactive survey library text. Keep the Humanize settings in the
+report with the saved survey. [Rehearse the entry check](/en/latest/surveys#close-a-survey-to-new-respondents).
+
+For [completion quotas](/en/latest/surveys#check-when-a-quota-counts), use
+`--allocation-scope` and inspect `data.completion_quotas` in the import
+receipt. A check with `after` follows the named page or field assignment.
+A check with `flow_id` reads the counter at an explicit branch. One counter
+can have both checks. Only `EndCurrentSurvey` has an automatic stop in
+`exit_question`. For mixed groups, follow `data.mixed_quota_guide` and
+inspect `exit_records` on every matching counter, including `ForBranching`.
+For a cross quota, compare `subquota_id`, `cell_id` and `limit` for each
+segment. An explicit `override_occurrences` takes precedence over the
+`percentage_target` when it agrees with the saved cell threshold. Test
+one full segment and one open segment before launch.
+The `source_public_dashboard` flag describes the source sharing setting.
+Importing never publishes counts. The final
+write appears in `question`. After saving, `ep surveys show` lists
+`record_questions` by counter. Run the command in `data.quota_guide` to
+rehearse matching and nonmatching paths.
+
+For segment quotas assigned in branches, `checks[].after` points to the
+conditional field write for the matching code. The importer checks for
+distinct codes and mutually exclusive choices or numeric ranges before
+placing the counters. For an inclusive speed screen, `data.elapsed_seconds_field`
+names the whole-attempt clock supplied by Coopr. A threshold of 900 seconds
+with `LessThanOrEqual` screens at 900 and allows 901.
+
+When uncounted automatic stops differ only in unavailable redirect URLs,
+`data.completion_quotas[].review_redirect` flags the destinations for setup.
+The checks run before the stop. If several limits are full, the first
+matching marker in survey order ends the attempt. Configure and verify the
+panel destinations before launching.
+
+For a panel survey, `data.recipient_inputs` maps declared scenario columns
+to their compute questions. Supply these columns even if the study uses
+them only in a quota. Inspect `data.recipient_remainders` for calculated
+fields that depend on integer panel codes. When present, follow
+`data.recipient_quota_guide` to build and rehearse a segment limit.
+
+For a quota that can match on several pages, inspect each entry in
+`data.completion_quotas[].checks`. Each automatic check identifies its
+page with `after` and its stop with `exit_question`. Run the command in
+`data.multi_page_quota_guide` to rehearse first and later matches.
+Inspect `data.deferred_jumps` for block exits that wait for these checks.
+`data.matrix_jumps` lists the cell locator and destination for each matrix jump.
+`data.recipient_differences` identifies the inputs to scaled integer differences.
+
+After `ep surveys import-qsf`, inspect `data.in_page_sources`. Each key
+names a live follow-up and its value lists the questions that control it.
+For example, `{"detail":["screen"],"reason":["screen","detail"]}` describes
+two follow-ups on the same page. Check the exact choices and AND/OR logic
+in `humanize_schema.survey.in_page_conditions` in the saved report.
+Compare with `data.question_groups` and `data.rules` from `ep surveys show`.
+Conditions that depend only on earlier submissions use page-entry rules.
+
+For a follow-up wave, check `data.panel_lookups`. A supported lookup
+lists the provider result in `verified_field` and the contact columns in
+`recipient_fields`. Match `declaration_flow_id` to the source. Its
+`declaration_placement` can be `child` (the lookup's sole child),
+`following` (the next root step), or `enclosing` (the first step inside
+a panel wrapping the whole survey). The external panel must authenticate the respondent
+and provide the matched scenario. A missing or non-Boolean result stops
+the survey. The `Authenticator` diagnostic remains, so `--strict` writes
+only the review report. See [panel inputs](/en/latest/surveys#use-verified-panel-data).
+
+For map screening, `data.location_maps` lists each Boolean scenario field
+with the selected US regions and metro codes. Rehearse both values with
+`ep skills show edsl-human-survey --reference references/location-maps.md`.
+Check the [provider settings](/en/latest/humanize_schema) before deployment.
+
+For country screening, `data.country_code_field` names the scenario column
+to supply in simulations. `data.country_branch_fields` identifies embedded
+fields that route on the country provider. Check the report for remaining
+location export diagnostics. For recipient codes collected only when
+missing, compare the `recipient_scenario_input` and `conditional_piped_write`
+entries in the report's `assignments`.
+
+`--allocation-scope` enables shared-state allocation for supported “Evenly
+Present Elements” draws, including nested blocks and subsets.
 It requires stable, nonempty text `respondent_id` agent traits and a persistent
 backend. Counts start at zero and advance on allocation at randomizer entry,
 not on completion. Retries reuse the same respondent's allocation. The receipt's
@@ -278,6 +1467,48 @@ alternatives. Use local execution; preserve the Survey and backend together.
 Supported conditional branches retain their predicates and independent allocation
 ledgers, so an earlier answer can determine which stratum's randomizer is reached.
 The receipt records each randomizer's `eligibility`; false branches do not allocate.
+
+For a uniform or balanced pick-one group, `data.arm_writes` lists the
+conditional literal writes in execution order. Match `arm_flow_id` to the
+group and `branch_flow_id` to the condition. For balanced draws,
+`data.allocations[].alternatives[].write_branches` also lists the branch IDs.
+Check `condition_question` to see whether each branch ran. A skipped branch
+forwards the prior value. Use the latest name in `fields` before each page.
+
+For a conditional exit in a shuffled group, `data.exit_writes` links the
+branch and literal field names to `exit_flow_id`. Match that ID to
+`flow_endings` in the report. If an entry quota is active, check
+`data.completion_quotas[].exit_records` for early stops that count.
+
+A group in a full shuffle can also save a treatment code, present fixed
+blocks and end the survey. Look for `group_flow_id` in `data.exit_writes`.
+The group moves as one unit. The respondent reaches only the first such
+stop. Read the code from the named column in `fields` on that path.
+A full shuffle with even presentation still permutes every group. It
+does not balance the number of respondents who reach each stop.
+Pages that read the new value, jumps within the section and active
+quotas need separate handling.
+
+Check `data.inactive_essay_orders` for old form choices attached to an essay.
+Confirm that the prompt asks for a single response and the follow-up reads
+that answer without a row index.
+
+A draft can preserve a whole-block draw while a question in it still needs
+work. In `data.block_question_reviews`, match each flow ID to the
+corresponding block order in the report. Each `question_reviews` entry names
+a source question and the unresolved setting, such as piped text or a default.
+Check the saved order separately from the question content. Strict import
+still refuses the draft. A missing question or unresolved eligibility can
+prevent saving the draw itself.
+
+A QSF can contain choices added after a shuffle was configured. For supported
+advanced layouts, `data.appended_choices` lists each source question ID,
+target question name and the inferred `fixed_ids` in display order. Compare
+those IDs with the source `ChoiceOrder`. When `before_fixed_id` is present,
+the inferred positions immediately precede that explicit pin. Otherwise
+they follow the old layout. Reopen the file with `ep surveys show`
+to see fixed option labels in `data.options_to_pin`. For shuffled matrix rows
+check `randomize_items` and `items_to_pin` on the entry in `data.questions`.
 
 ### Edit a saved survey locally
 
@@ -428,6 +1659,11 @@ The following check fails if the note is missing or the ID appears in either pro
 ```bash
 ep surveys preview-prompt revised.ep comparison --answers '{"first_note":"floral","panel_id":"PRIVATE_390"}' --expect-text floral --forbid-text PRIVATE_390
 ```
+
+For write-ins, lists of matrix rows and answer totals, `ep surveys show`
+and `ep surveys import-qsf` list matching prompts in
+`data.answer_piping_questions`. Follow `data.answer_piping_guide` to
+build a survey and test ordinary choices and entered text.
 
 To check several respondents at once, save named cases in a JSON file. Each case
 can include `scenario`, `traits`, and the full `answers` history. Only earlier
@@ -712,6 +1948,46 @@ ep validate --file survey.ep
 ```
 
 Inspect `warnings` from `ep surveys show` or `ep validate` to catch obsolete pins, pins that match no current fixed choice, and shuffles with fewer than two different movable values. For example, pinning both Email and Text in a three-choice list leaves App as the only movable option. Every draw then produces the same order. For a verified fixed shuffle, the receipt lists the pinned values and their one-based slots along with the number of movable options. The `data.option_order_check.requires_interview_data` list identifies questions with templated choices. Check those with representative scenario values or prior answers. Setting a new pin that matches no fixed choice returns a validation error before saving the edit.
+
+For survey text that needs an external location value, `ep surveys import-qsf`
+lists the required scenario columns in `data.location_inputs`. A mapping of
+`{"Region":"qsf_location_region"}` means the study supplies that column for
+each respondent. Check a synthetic value and an empty row before deployment.
+The importer never looks up locations.
+
+For a uniform block assignment with embedded fields, inspect `data.uniform_block_assignments` from `ep surveys import-qsf`. The random question is `draw`. Each selected index in `question` identifies both the assigned block and its writes. Check `fields_after_blocks` for their timing. Supply numeric scenario columns listed in `data.numeric_recipient_inputs` as numbers. Run `ep skills show edsl-surveys --reference references/assigned-block-fields.md` for a worked example.
+
+For external decisions, `data.service_inputs` links a flow ID and provider
+response keys to required scenario columns and computed questions.
+Supply trusted nonblank text before running and test the missing-input
+stop. EDSL sends no request to the provider. The external dependency
+keeps the import in review under `--strict`.
+
+For a branch on a submitted browser header, inspect `data.user_agent_fields` in the `ep surveys import-qsf` receipt. The source must capture User Agent on an earlier visible page. In Humanize, give that capture a unique `user_agent_field` and include `user_agent` in its exported fields. Coopr uses the submitted header on resume. A missing sample satisfies neither Contains nor Does Not Contain. A header is self-reported and unsuitable for identity or access checks. Disclose collection to respondents. When simulating these paths in EDSL, provide a representative header in the named scenario field.
+
+For a balanced page sample repeated under mutually exclusive branches, check `data.shared_page_allocators`. Each listed block uses one set of counts. Each placement has its own question names. To build this design, draw a single introduction, branch on the selected introduction and reuse the same scoped EDSL balanced allocator for each occurrence of a given sample. Use a separate allocator for each distinct sample. Reopen a response and verify that a skipped branch consumes no assignment. Fixed browser captures belong on the displayed sample page. Timers and browser captures use the same automatic page breaks as the prompts.
+
+For example, suppose both routes sample one of two messages, A or B, then ask a different follow-up for each message. Use the assignment from the current route for `Displayed` and `NotDisplayed` on later fixed pages in that branch. A message can appear without an answer. If another page depends on the follow-up answer, require both the matching assignment and the selected answer. Test both routes and check that the skipped route shows no follow-ups.
+
+Inspect `data.inactive_field_draws` for top-level randomizers explicitly set to select zero alternatives. The importer preserves the original draw in the source report and creates no assignment when every alternative contains only unused literal embedded data. A live field reference, unknown action or inconsistent count keeps the draw under review. To build a new survey with a disabled treatment, omit that allocation until you intend to collect it.
+
+For a balanced sample of groups, inspect `data.group_membership_fields` by flow ID. In the matching `balanced_block_subset` allocation, each alternative lists the EDSL questions and the field values for that group. A downstream debrief can read those fields. An unselected group keeps its earlier literal default or a blank value. The importer requires separate fields, a leading literal assignment in every group and no reads of those fields inside the sample.
+
+For a full shuffle of tasks, a task may itself choose one set of pages and record a condition. Keep the assignment with its task. Every alternative must write the same private fields at the same boundary, before or after its pages. Test both task orders, then verify the condition used by the debrief. A sibling task that reads the condition could run first and still needs review.
+
+For numbered feedback, inspect `data.loop_feedback`. Compare the source row ID with the image and answer names across two different draws. Check each `recovered_operand` against the original and its witness. The fields in `data.loop_prompt_fields` should contain the exact random amounts shown on those pages. If `data.loop_rows[].first_visit_ranges` is present, test an endpoint on the first visit and again on a later one. Each required any-iteration condition already has a match after the first valid answer.
+
+After `ep surveys import-qsf`, check `data.loop_rows[].retry` for the opening message, required numeric entries and success message. The row IDs give the attempt limit. Try a correct answer on the first and last attempts and an entirely unsuccessful run. If `referenced_block` appears, verify the inferred local success message against the source.
+
+Inspect `data.conditional_tables` after `ep surveys import-qsf`. Each entry lists all possible row keys. Try each controlling choice and check the rows on the next page. Edit the choice and confirm hidden cells disappear from the draft. For a Loop & Merge table, use the visit's `loop_row` together with the original column ID to identify each answer. An empty optional contact field can hide a row. Check its spelling against the source before supplying it through a ScenarioList.
+
+For a side-by-side comparison, inspect `data.piped_table_headings` after import. Each entry lists the column keys whose labels depend on earlier embedded data. A balanced draw can swap two labels together. Test both orders, submit different ratings in adjacent columns and confirm the answers stay under their original keys. Missing assignments and headings that can coincide require review.
+
+For a QSF with undeclared contact fields, `ep surveys import-qsf` lists the exact scenario columns and corresponding reader questions in `data.contact_inputs`. Review the spelling and provide the values before deployment. Run `ep skills show edsl-surveys --reference references/contact-inputs.md` to build and check a survey using a contact list. For automatic quotas, `data.completion_quotas[].contact_inputs` lists the columns each counter reads. Check the source of each value before activating a quota that may refer to a deleted field. Run the command in `data.recipient_quota_guide` to rehearse an entry check.
+
+For a QSF that shuffles embedded data, `ep surveys import-qsf` returns `data.field_shuffles`. Each entry identifies the flow, its saved `write_order` question, the field names written by each child in `written_fields` and the resulting answer names in `fields`. Read the recorded child IDs in order, separated by `|`. Use the matching assignment in the companion report for the values. A later draw or branch may replace an answer. Run `ep skills show edsl-surveys --reference references/field-shuffles.md` to [build and check an example](/en/latest/guides/survey_randomization#shuffle-field-assignments-before-a-conditional-draw).
+
+For a multiple-choice question whose labels can repeat, use `--option` for each fixed answer key and `--option-label KEY=LABEL` for every displayed label. Use keys in `--pin-options` and routing rules. Check `ep surveys show` for the saved label templates. For a QSF, `ep surveys import-qsf` reports the source choice IDs and their answer keys under `data.choice_keys`. Run `ep skills show edsl-surveys --reference references/shuffled-choice-labels.md` for an example.
 
 Use `--clear` to remove the survey's option-randomization settings. See [Surveys](/en/latest/surveys#randomize-answer-option-order) for execution behavior and Python examples.
 

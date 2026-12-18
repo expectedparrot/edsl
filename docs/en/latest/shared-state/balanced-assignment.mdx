@@ -17,6 +17,130 @@ reservations at allocation, not exposure or completion. Keep the state identity
 and backend when resuming. The QSF importer uses this helper for explicitly
 configured [balanced one-of-N blocks](/en/latest/surveys#import-a-qualtrics-survey-file).
 
+## Balance two nested samples
+
+Suppose each person rates two of three topics. When products is one of the
+two, ask about two of three drinks. To balance both levels, use one
+`balanced_allocator(..., sample_size=2)` per level. Put the drink allocation
+inside the products block. Skip it whenever the topic reservation omits
+products. Use whole-block randomization to shuffle the alternatives without
+taking a second sample.
+
+```sh
+ep skills show edsl-shared-state --reference references/balanced-randomizers.md
+```
+
+The example builds the survey in Python and reopens it with
+`ep surveys show balanced.ep`. Check for two state IDs in
+`data.balanced_allocations`. With nine new respondents and empty ledgers,
+each topic receives six reservations. Only those six people assigned
+products enter the drink draw, so each drink receives four reservations.
+The example checks both counts and the questions answered.
+
+## Draw distinct items across rounds
+
+Ask a listener to rate one show and suggest a headline for a different
+show. Balance the ratings across shows and draw the headline show uniformly
+from those remaining.
+
+```python
+from edsl.sharedstate import balanced_allocator
+
+shows = balanced_allocator(
+    ["music", "sports", "travel"],
+    rounds=["rating", "headline"], uniform_rounds=["headline"],
+)
+```
+
+Pass the same respondent ID and a different `round_id` to each
+`allocate` call on the same machine and state. Read the chosen show from
+`shared_state.shows.alternatives['rating']` or
+`shared_state.shows.alternatives['headline']` when the machine is named
+`shows`. Each round tracks its own counts. Uniform rounds ignore those
+counts during selection. The draw excludes shows already assigned to this
+listener in any other round, even if the presentation order changes.
+A retry returns the original selection.
+
+This mode takes one item per round, with at most one round per available
+item. Eligibility comes from prior reservations. Use the following example
+to save a survey, inspect both draws and verify the rendered prompts.
+
+```sh
+ep skills show edsl-shared-state --reference references/distinct-rounds.md
+```
+
+### Interleave several pools
+
+Suppose readers rate one city story and write a headline for another.
+They do the same for nature stories. Shuffle all four tasks together with
+`Survey.randomize_block_order`. Give each disjoint pool its own allocator
+and use the same two round IDs in each. Keep the reservation, read and
+prompt in the same block. A headline can now come first and exclude its
+story from the rating task. Separate histories allow repeats if the
+pools overlap.
+
+```sh
+ep surveys randomization-guides --brief "Shuffle rounds from independent story pools without repeats"
+ep skills show edsl-shared-state --reference references/interleaved-rounds.md
+```
+
+## Balance among eligible alternatives
+
+When eligibility varies by respondent, create the allocator with
+`with_eligibility=True`. Pass a list of eligible IDs to each reservation,
+for example the answer to a preceding checkbox question. All respondents
+in the scope share the same counts. The allocator chooses among the
+least-assigned eligible alternatives and preserves the first reservation
+on replay. By default, an initial request with fewer distinct eligible alternatives
+than `sample_size` returns `insufficient_eligible_alternatives` and leaves
+the counts intact.
+
+```python
+from edsl import QuestionCheckBox, QuestionCompute, Survey
+from edsl.sharedstate import SharedState, SharedStateMap, balanced_allocator, current
+
+topics = ["reading", "running", "music"]
+eligible = QuestionCheckBox(
+    question_name="eligible", question_text="Which topics apply?", question_options=topics,
+    min_selections=1,
+)
+spaces = SharedStateMap(SharedState(draw=balanced_allocator(topics, with_eligibility=True)))
+draw = spaces.by("study").draw
+survey = Survey([
+    eligible,
+    draw.allocate(respondent_id=current.agent.respondent_id, eligible=eligible.answer),
+    draw.read(),
+    QuestionCompute(question_name="topic", question_text="{{ shared_state.draw.alternative }}"),
+])
+```
+
+For an **up to K** sample, add `allow_shortfall=True` with
+`with_eligibility=True` and a sample size greater than one. A smaller,
+nonempty pool reserves each distinct eligible ID once. Skip an empty pool
+before the write. Use `allocation_answer_template("draw", 2, eligible_question="pool")`
+for a two-item draw whose eligible IDs come from the question `pool`.
+The saved assignment stays a list in shared state even for one eligible ID.
+
+Run `ep skills show edsl-shared-state --reference references/eligible-block-samples.md`
+to build and rehearse a survey that shuffles the selected blocks.
+
+## Balance eligible choices within groups
+
+Suppose shoppers review one service they used and each store needs its own
+counts. Use one state scope per store. Pass the shopper’s list of eligible
+services to the active allocator. A shopper who used only pickup contributes
+to that store’s pickup count, which affects the next shopper who used both
+services. Skip the reservation entirely for an empty list or a different store.
+
+```sh
+ep skills show edsl-shared-state --reference references/eligible-by-group.md
+```
+
+The example saves a survey and reopens it for 14 scripted interviews.
+With both services available, check the split separately in each store.
+Then test pickup only, delivery only and neither. Forced choices can make
+the totals unequal. Compare recorded assignments with the reviews shown.
+
 ## Build and run the complete example
 
 Everything needed for this example is defined on this page. Use an EDSL build

@@ -4,6 +4,8 @@ Respond only with a JSON object containing a "probabilities" array.
 Provide exactly one probability per option in the displayed order.
 Every probability must be nonnegative and the probabilities must sum to 1.
 Do not choose an option or generate a random draw.
+{% elif option_labels is defined and option_labels %}
+Respond only with the answer key before the colon for your chosen option.
 {% elif enumeration == "letters" or enumeration == "letters_lower" %}
 Respond only with the letter corresponding to one of the options (e.g., A, B, C, D).
 {% elif enumeration == "numeric_starts_with_0" or enumeration == "numeric_starts_with_1" or use_code %}

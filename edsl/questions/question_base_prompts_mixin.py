@@ -48,15 +48,20 @@ class QuestionBasePromptsMixin:
         """Return the question text.
 
         >>> from edsl import QuestionMultipleChoice as Q
-        >>> Q.example()._all_text()
-        "how_feelingHow are you?['Good', 'Great', 'OK', 'Bad']"
+        >>> Q.example()._all_text().splitlines()
+        ['how_feelingHow are you?', 'Good', 'Great', 'OK', 'Bad']
         """
         txt = ""
         for key, value in self.data.items():
             if isinstance(value, str):
                 txt += value
+            elif key == "scale_labels" and isinstance(value, list):
+                for label in value:
+                    txt += "\n" + (label if isinstance(label, str) else "\n".join(label))
             elif isinstance(value, list):
-                txt += "".join(str(value))
+                # Parse templates as written. Python's list repr adds
+                # backslashes to quoted strings inside Jinja expressions.
+                txt += "\n" + "\n".join(map(str, value))
             elif isinstance(value, dict):
                 # Handle dict-based question options (for piping with additional options)
                 # Extract template strings from dict values
@@ -64,7 +69,7 @@ class QuestionBasePromptsMixin:
                     if isinstance(dict_value, str):
                         txt += dict_value
                     elif isinstance(dict_value, list):
-                        txt += "".join(str(dict_value))
+                        txt += "\n" + "\n".join(map(str, dict_value))
         return txt
 
     @model_instructions.setter

@@ -124,7 +124,10 @@ def options(question, marker, notes=None):
         values.append(other)
     labels = getattr(question, "option_labels", None) or {}
     rows = []
+    groups = getattr(question, "option_groups", None)
     for index, value in enumerate(values):
+        if groups and (index == 0 or groups[value] != groups[values[index - 1]]):
+            rows.append(f"**{text(groups[value])}**")
         row = f"{marker} {option_text(value, labels)}"
         if other is not None and value == other:
             row += " ______"
@@ -167,7 +170,7 @@ def matrix(question, instruction, marker="○"):
     """Render the response grid, leaving piped axes unresolved."""
     rows = question.question_items
     choices = question.question_options
-    labels = question.option_labels
+    labels = getattr(question, "column_labels", None) or question.option_labels
     with_text = getattr(question, "items_with_text", ())
     if not isinstance(rows, list) or not isinstance(choices, list):
         parts = [
@@ -188,7 +191,28 @@ def matrix(question, instruction, marker="○"):
         headers.append("Additional text")
     cells = []
     for row in rows:
-        cells_for_row = [" ".join(text(row).splitlines())] + [marker] * len(choices)
+        response_cells = [marker] * len(choices)
+        if getattr(question, "cell_labels", None):
+            response_cells = [
+                marker + " " + " ".join(value.splitlines()).replace("|", r"\|")
+                for value in question.cell_labels[row]
+            ]
+        if getattr(question, "cell_content", None):
+            response_cells = [
+                marker + " " + "".join(
+                    text(" ".join(part.splitlines())) if isinstance(part, str)
+                    else text(part.get("alt") or part["field"])
+                    for part in question.cell_content[row][choice]
+                )
+                for choice in choices
+            ]
+        label = question.item_labels[row] if getattr(question, "item_labels", None) else row
+        if getattr(question, "item_content", None):
+            label = "".join(
+                part if isinstance(part, str) else part.get("alt") or part["field"]
+                for part in question.item_content[row]
+            )
+        cells_for_row = [" ".join(text(label).splitlines())] + response_cells
         if with_text:
             cells_for_row.append("Free text" if row in with_text else "")
         cells.append(cells_for_row)

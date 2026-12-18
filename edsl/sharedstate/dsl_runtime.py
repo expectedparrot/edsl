@@ -924,10 +924,27 @@ class Runtime:
         if kind == "sequence":
             if not isinstance(value, (list, tuple)):
                 raise DSLValidationError(f"{name} must be a sequence")
+            item_type = constraints["item"]
+            options = item_type.kwargs.get("options")
+            if (
+                value
+                and item_type.args == ("choice",)
+                and isinstance(options, (list, tuple))
+                and all(isinstance(option, str) for option in options)
+            ):
+                # Literal text options are identical for every member. The
+                # declaration has already been evaluated under this budget.
+                if budget is not None:
+                    budget.charge(len(options) + len(value))
+                allowed = set(options)
+                for index, item in enumerate(value):
+                    if not isinstance(item, str) or item not in allowed:
+                        raise DSLValidationError(
+                            f"{name}[{index}] must be one of {list(options)!r}"
+                        )
+                return
             for index, item in enumerate(value):
-                self._validate_type(
-                    f"{name}[{index}]", item, constraints["item"], context
-                )
+                self._validate_type(f"{name}[{index}]", item, item_type, context)
         if kind == "record":
             if not isinstance(value, dict):
                 raise DSLValidationError(f"{name} must be a record")

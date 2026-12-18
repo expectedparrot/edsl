@@ -13,15 +13,576 @@ Suppose you are testing a grocery delivery service. Showing shoppers the deliver
 | Whether a scale runs low-to-high or high-to-low | `survey.randomize_scale_direction(...)` | `randomization.scale_directions` and `randomization.option_orders` |
 | Which questions each respondent gets | `survey.sample_questions(...)` | `randomization.sampled_questions` and `randomization.unselected_questions` |
 | Order of questions everyone reaching a section should answer | `survey.randomize_question_order(...)` | `randomization.planned_question_order` and actual exposure |
+| Which whole sections appear, including a sample inside another sample | `survey.randomize_block_order(..., sample_size=k)` at each level | `randomization.planned_block_order` and `randomization.exposure_order` |
+| Which sections appear when counts must balance across respondents | One `balanced_allocator(..., sample_size=k)` per draw and skip rules for unselected sections | Reservations in `results.shared_state` and actual exposure |
 | Which path a respondent follows by chance | `QuestionRandom` followed by a routing rule | The draw in `answer.<name>` and the branch answers |
 | Which treatment or questionnaire version a respondent gets | `jobs.set_treatment_assignment(...)` with a saved schedule | `randomization.treatment_assignment` and `randomization.treatment_exposure` |
 | Exactly how often a concept appears first, second, or third | Build counterbalanced forms as scenarios and assign the forms | Form ID and stimulus at each position in `scenario.*` |
 
 The Python recipes below use the local model runner. The worked choice example runs without a provider key. For web respondents, see [assigning versions to human participants](#assign-versions-to-human-participants).
 
+To reproduce a Humanize attempt in a Coopr backend test, call
+`draw_randomization(survey, rng=random.Random(17))` with a fresh
+`random.Random` instance for each replay. With the same survey and question
+plan, this reproduces fixed choice shuffles, sampled or piped choices, scale
+directions and matrix row seeds. For piped lists, supply the same earlier
+answers too. Question and block order use a separate question plan. In live
+surveys, keep the saved draw for each respondent when they refresh.
+
 For diagrams of these policies, nested whole-block orders, and answer-based balanced allocation, see [Randomization, illustrated](/en/latest/guides/randomization_visual_tutorial).
 
+## Shuffle sections and keep the questions in each section together
+
+If everyone rates food, drinks and service, shuffle the three sections
+and give each section its own shuffle. Omit `sample_size` throughout.
+For two questions per section there are 48 possible orders. The
+worked example checks all 48 and keeps a closing question last.
+
+```sh
+ep surveys randomization-guides --brief "Randomly order three groups, and shuffle questions within each group"
+ep skills show edsl-surveys --reference references/nested-shuffles.md
+```
+
+## Refer to a name on the next page of each shuffled visit
+
+A respondent names a companion at a café, then describes what the
+companion did there. Repeat for a park. Either place can appear first.
+Use one block per place, with a separate page for each question. Pipe
+the name into the second prompt with `verbatim`. Give each place its
+own answer names so visiting the park first cannot change the café prompt.
+
+```sh
+ep surveys randomization-guides --brief "Shuffle blocks and pipe an earlier text answer into the next page"
+ep skills show edsl-surveys --reference references/visit-pipes.md
+```
+
+The example reopens the saved survey and checks both orders, including
+a name containing template syntax. For a live follow-up on the same
+page, use a Humanize in-page condition instead.
+
+## Reverse groups of choices
+
+To show two categories in either order, give each checkbox option a
+heading. Keep members of the same group adjacent. Here the two train
+options stay in order even when the bus group appears first.
+
+```python
+from edsl import QuestionCheckBox, Survey
+
+travel = QuestionCheckBox(
+    question_name="travel",
+    question_text="Which services have you used?",
+    question_options=["Local", "Express", "Shuttle", "Night bus"],
+    option_groups={
+        "Local": "Train", "Express": "Train",
+        "Shuttle": "Bus", "Night bus": "Bus",
+    },
+    min_selections=1, max_selections=3,
+)
+survey = Survey([travel]).randomize_scale_direction("travel", consistent=True)
+```
+
+Selection limits apply across the question. Headings have no answer
+value. Use `option_labels` for longer descriptions keyed by stable option
+IDs. Pass several question names with `consistent=True` to give them
+one direction draw per respondent. Reopening the attempt preserves it.
+Individual pins and ordinary option shuffling would break these groups.
+
+## Repeat a task for the option shown on a timed page
+
+Suppose a respondent sees one of three descriptions for a fraction of a
+second. The next page asks about that description. Allocate one stable
+ID with a balanced allocator when the page opens. Use the saved ID to
+look up the description and to skip follow-ups for the other two IDs.
+A timer can advance the page with no submitted answer.
+
+For a QSF import, check `data.displayed_choice_loops` in the CLI report.
+Resume the page and confirm that the option, its assigned text and the
+follow-up all use the same draw. If a question asks which option the
+respondent *selected*, route on their answer instead.
+
+## Shuffle follow-up rows after a checkbox grid
+
+If a shopper selects the products they tried, ask about prices only for
+those products. Put the checkbox grid in the first section. In a later
+section, use a `QuestionSideBySide` with a numeric field, stable row keys
+and `randomize_items=True`. Filter the keys using the submitted checkbox
+answers, then shuffle the eligible rows. Keep a fixed question like
+“Total spent” outside that condition if everyone should answer it.
+Skip the table when it has no eligible rows.
+
+The two sections can shuffle their pages independently. Finish the first
+section before starting the second. For QSF imports, `data.cell_followups`
+identifies each controlling source cell. Check that selecting the same
+product at a different position still reveals the same price field.
+
+For a signup form, put a page break after the activity matrix. Use
+a `QuestionSideBySide` text column with two required fields per selected
+activity, such as availability and contact details. Check that changing
+the selection removes the old row and that declining every activity skips
+the form. The import report records `entry_kind` as `text` for plain inputs
+and `number` for fields with numeric validation.
+
+## Reuse a follow-up across balanced arms
+
+Suppose the tea and coffee arms each ask whether the respondent wants
+another sample. Give the two decisions distinct names. Gate each copy of
+the follow-up on the assigned arm and the decision submitted in that arm.
+For example, only a tea assignment with a yes to the tea question should
+show the tea follow-up. A respondent who skipped the coffee question has
+given no answer about coffee.
+
+For a QSF import, inspect `data.branch_followups` in the output of
+`ep surveys import-qsf`. For each assignment value, check the source
+question, test both answers and reopen the page. If the survey ends early
+after displaying a message, confirm that the current copy controls the
+exit. A shared browser capture on alternative exit pages should export
+one set of columns.
+
+## Compare a bid with a sampled price
+
+Collect the bid in cents. Draw one price, save it and use that same price
+to route the participant and describe the offer in the follow-up. A bid
+equal to the price qualifies. Zero is a valid bid. A missing answer skips
+both routes.
+
+```sh
+ep surveys randomization-guides --brief "Compare a bid to a random price"
+ep skills show edsl-surveys --reference references/sampled-thresholds.md
+```
+
+The example reopens the design and checks each price at, above and below
+the boundary. A balanced offer can use a shared reservation in place of
+the independent draw. Save the amount separately from the allocation ID.
+
+## Assign unequal probabilities and shuffle the selected pages
+
+For a 3-to-1 split, draw one ticket from 1 through 4. Send tickets 1 to 3
+to the first arm and ticket 4 to the second. Shuffle pages within each
+arm and apply the same ticket to every skip rule. Test the cutoff and
+both page orders after reopening the survey. With independent draws the
+observed counts can vary.
+
+```sh
+ep surveys randomization-guides --brief "Branch on a random integer and shuffle pages within each range"
+ep skills show edsl-surveys --reference references/integer-routes.md
+```
+
+## Keep a rating scale aligned with a balanced treatment
+
+Half the shoppers see free delivery and half see a pickup discount. Reserve
+one offer per shopper. Derive the offer name from that code and reuse it in
+the introductory text and both endpoints of the rating grid. Keep the row
+keys fixed. Reopen the survey and render each arm to check the wording,
+column order and accepted answers.
+
+```sh
+ep surveys randomization-guides --brief "Balance offers and pipe the assigned offer into grid labels"
+ep skills show edsl-shared-state --reference references/treatment-scales.md
+```
+
+## Shuffle independent draws or field assignments
+
+Suppose every visitor reviews two drinks and two snacks. Give each menu
+a separate balanced allocator. Shuffle the two reservations, keeping each
+with its flags. Ask the rating questions after both draws. Setting a sample
+size on the outer order could skip an entire menu.
+
+A different design mixes two pages with a hidden step that stores a campaign
+code. Use a full block shuffle with one block per step. Read the code only
+after the shuffle. A page inside it could appear before the code was set.
+
+```sh
+ep surveys randomization-guides --brief "Shuffle two independent balanced draws and set flags"
+ep skills show edsl-shared-state --reference references/independent-samples.md
+ep skills show edsl-surveys --reference references/shuffled-page-fields.md
+```
+
+The first example saves the survey and checks six visitors and six retries.
+The second builds a survey with the CLI and checks all six step orders.
+After a QSF import, inspect the common `parent_flow_id` in `data.allocations`
+or `data.shuffled_literal_writes` and compare reached questions on both
+sides of each branch.
+
+## Shuffle a fixed budget
+
+To ask people to divide 100 points among city services, use a single
+`QuestionBudget` with an option key for each service. Shuffle the options
+with `ep surveys set-option-randomization services.ep --question spend`.
+Read the amounts by key. The [survey guide](/en/latest/surveys#divide-a-fixed-total-between-earlier-answers) explains how to
+label options from earlier responses.
+
+```sh
+ep surveys randomization-guides --brief "Randomize the rows of a constant sum question"
+ep skills show edsl-surveys --reference references/shuffled-budgets.md
+```
+
+The example checks all six orders and rejects a total of 99.
+
+## Count matches after a row shuffle
+
+Suppose a follow-up appears only if at least two of three ratings equal five.
+Shuffle only the three ratings. After the page, use a `QuestionCompute` to
+sum one indicator per named answer. Put the skip rule on the follow-up.
+The example checks all six orders, blank answers and both sides of the cutoff.
+
+```sh
+ep surveys randomization-guides --brief "Shuffle ratings and count matching rows for a follow-up"
+ep skills show edsl-surveys --reference references/numeric-row-counts.md
+```
+
+## Screen respondents before drawing an arm
+
+A shopper who visited today gets a question about either price or service.
+Everyone rates the location. Put the visit rule on a `QuestionRandom`,
+use its answer to route the two alternatives, then move that entire
+section with `randomize_block_order`. Check both positions of the section
+and verify that a nonvisitor has no draw or assigned question.
+
+```sh
+ep surveys randomization-guides --brief "Screen respondents before drawing a random arm"
+ep skills show edsl-surveys --reference references/screened-draws.md
+```
+
+### What happens when the shopper fails the screen?
+
+The same screener can control several different decisions. Identify what
+the respondent can still receive before choosing a recipe.
+
+| What the brief says | What to build | What to verify |
+| --- | --- | --- |
+| Only visitors get an assignment | Put one skip rule on the draw and guard every arm with its result. | A nonvisitor has no draw and still rates the location. |
+| Split visitors evenly between two offers | Put the visit rule on a single shared allocator. | Six visitors split three and three, with no writes for nonvisitors. |
+| Everyone gets an arm. Only visitors rate the visit. | [Shuffle the pages inside the assigned arm](#assign-one-arm-and-shuffle-its-eligible-pages) and gate the visit page. | Skipping the page leaves the assignment unchanged. |
+| Balance assignments among services the shopper used | Filter the candidate pool before reserving a service with shared state. | A shopper who used no services consumes no reservation. |
+
+Try the first design from a brief, then compare the two designs with shared counts.
+
+```sh
+ep surveys randomization-guides --brief "Screen first, then randomly assign eligible respondents to a treatment arm"
+ep skills show edsl-surveys --reference references/screened-draws.md
+ep skills show edsl-shared-state --reference references/balanced-arms.md
+ep skills show edsl-shared-state --reference references/eligible-randomizers.md
+```
+
+## Compare two bids and draw one eligible block
+
+Decide which topics qualify using two submitted numbers. Draw one topic
+from that pool and shuffle its two pages. Try a tie and a missing bid.
+In both cases, this example goes directly to the closing comment.
+
+```sh
+ep surveys randomization-guides --brief "Compare two bids and draw one eligible block"
+ep skills show edsl-surveys --reference references/numeric-draws.md
+```
+
+## Assign one arm and shuffle its eligible pages
+
+Ask everyone whether they took a bus. Draw one of two arms with
+`--sample-size 1`. In the travel arm, shuffle the bus and fare pages, then
+skip the bus page for non-riders. The control arm asks about the station.
+Both arms finish with a comment box. The example builds the survey from
+scratch and checks six paths, including both positions of the skipped page.
+
+```sh
+ep surveys randomization-guides --brief "Assign one arm then shuffle the eligible pages within it"
+ep skills show edsl-surveys --reference references/conditional-arm-shuffles.md
+```
+
+## Move a passive timer with a shuffle
+
+To measure the page containing a randomly placed timer, reserve a slot
+with an always skipped message. Include the marker in a full permutation
+using `fixed_page_slots=True`. Specify both its original group and
+`slot_question` in the Humanize settings. Coopr uses the respondent's
+saved order to find the measured page on refresh and submission.
+
+```sh
+ep surveys randomization-guides --brief "Follow a timer through shuffled page slots"
+ep skills show edsl-surveys --reference references/shuffled-timer-slots.md
+```
+
+## Ask once in the first eligible section
+
+Suppose bus, train and ferry each have a section. Ask for the cost of the
+whole trip in the first section the commuter qualifies for, even when the
+first section in the draw is skipped. Use `randomize_block_order` for a
+full shuffle. In a `QuestionCompute` before the sections, filter
+`run.block_positions` by the commuter’s selections and take the smallest
+remaining position. Show the cost prompt only in that section. A skipped
+or unanswered cost question elsewhere cannot establish eligibility.
+
+The example checks all six orders against all eight combinations of
+services, including an empty selection. Use this when eligibility is
+known before the sections and no later rule can bypass a chosen prompt.
+
+```sh
+ep surveys randomization-guides --brief "Ask a shared question once in the first eligible shuffled section"
+ep skills show edsl-surveys --reference references/first-eligible-section.md
+```
+
+## Save the code of the last eligible page
+
+Suppose each section writes its own code when it ends. Draw the order once
+with `randomize_block_order`. For each field, use `QuestionCompute` to take
+the value with the highest `run.block_positions` position among eligible
+writers. Reserve position zero for the incoming value. If a parent draw
+omits the section, the incoming value survives. Check both page orders
+and a route that skips the page in the final position.
+
+```sh
+ep surveys randomization-guides --brief "Record the last block shown in random order"
+ep skills show edsl-surveys --reference references/last-eligible-page.md
+```
+
+## Rate selected services and ask about the rest
+
+Ask commuters which services they used. On a later page, ask for satisfaction
+ratings for the services they checked. Ask about interest in the others on a
+separate page. Use a conditional list of row keys in `question_items`, store
+the service names in `item_labels` and set `randomize_items=True`. EDSL
+filters the rows before shuffling them. Skip each grid if no rows qualify.
+
+If this is one treatment arm, keep all three pages together. Someone who
+submitted an empty selection should see every service in the interest grid.
+Someone assigned to another arm should see neither grid. The example saves
+and reopens a survey and checks all eight subsets of three services.
+
+```sh
+ep surveys randomization-guides --brief "Shuffle unchecked rows in a matrix"
+ep skills show edsl-surveys --reference references/selected-matrix-rows.md
+```
+
+When an earlier grid supplies the answer, use the same
+`MatrixCellSelected` test for the visible rows and the empty-grid rule.
+Check a blank row, a matching cell and a correction after going back.
+If the row came from another filtered grid, recheck its original visibility
+before using a saved answer. The selected rows guide shows the two forms
+of the test.
+
+## Sample follow-ups from earlier checkbox selections
+
+A respondent checked Tea and Juice. Ask about up to two drinks they tried.
+If the planned order is Coffee, Tea, Juice, drawing the first two and
+skipping Coffee loses the Juice questions.
+
+Use `randomize_block_order` to shuffle **all** drink blocks. Before the
+first block, use `QuestionCompute` to keep the checked IDs in
+`run.block_positions` order and take the first two. Skip each block whose
+ID is absent from that answer. This gives a uniform sample without
+replacement within each person's selections. Someone who checks one
+drink gets one block. An empty answer skips all three.
+
+```sh
+ep surveys randomization-guides --brief "Sample two drinks from the drinks checked earlier"
+ep skills show edsl-surveys --reference references/eligible-loop-sample.md
+```
+
+The recipe builds a survey and reopens it to check all eight checkbox
+answers against all six orders. For an imported Loop & Merge subset,
+compare the IDs in the computed selection with the questions actually
+shown to the respondent.
+
+If taste and price can appear in either order, give each drink a separate
+inner page order. The same recipe also checks
+these 48 plans against the eight possible answers. Try the combined brief
+with `ep surveys randomization-guides --brief "Randomly choose two eligible sections, then shuffle pages within each section"`.
+
+## Give respondents a second attempt
+
+Assign one fare quiz per person. Offer a retry only after a miss, then
+ask for an explanation only after two misses. Keep the first question,
+retry and explanation in one block. Give each attempt its own answer key.
+Recheck the first answer when deciding whether to show the explanation,
+so correcting it on Back also hides the follow-up.
+
+```sh
+ep surveys randomization-guides --brief "Randomly assign a quiz block with a second attempt after a wrong answer"
+ep skills show edsl-surveys --reference references/shuffled-follow-ups.md
+```
+
+The fare quiz example builds a survey and includes four paths to check
+with `ep surveys check-paths`. For a Qualtrics import, match each repeated
+source question to the answer key from its own visit before testing.
+
+## Read a choice from a section only when it came first
+
+A rail section asks about transfers if a respondent has already
+reported using the bus. Write the bus section first. Give the skip
+rule an explicit missing value and name the optional source.
+
+```python
+survey.add_skip_rule(
+    "transfer", "{{ bus.answer if bus else None }} != 'Yes'",
+    prior_answers=("bus",),
+)
+survey.randomize_block_order("services", {"road": ["bus"], "rail": ["train", "transfer"]})
+```
+
+If rail comes first, the transfer prompt stays hidden even on a replay
+with a saved bus answer. If road comes first, only Yes reveals it.
+This option applies to a rule that skips its own question. Each read of
+the optional source needs a literal fallback. Ordinary dependencies,
+including references in question text, still require the source first.
+For CLI examples, run `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md`.
+
+## Skip to the start of a shuffled section
+
+First-time riders can skip the questions about their previous trip. Put
+the same skip rule on each trip question. Everyone then follows their
+drawn order for the fare and safety sections. A fixed jump to fares could
+lose the safety section. Test both answers in both orders.
+
+```sh
+ep surveys randomization-guides --brief "Skip remaining questions before shuffled blocks"
+ep skills show edsl-surveys --reference references/shuffle-exits.md
+```
+
+## Show a break after whichever section comes first
+
+For two sections that everyone visits, compare their positions in the
+saved shuffle. Compute the answer before the first section and use it
+to hide the second break. For example, the first section is the bus
+section when `run.block_positions['travel']['bus'] < run.block_positions['travel']['train']`.
+Both EDSL and Coopr use the saved plan. A sampled section may be absent
+from this mapping.
+
+```sh
+ep surveys randomization-guides --brief "Show a break between two shuffled sections"
+ep skills show edsl-surveys --reference references/between-blocks.md
+```
+
+## Sample sections within sections
+
+Suppose everyone rates two of three topics. People assigned products also rate two of three drinks. With independent uniform draws, each drink appears with probability 4/9. With balanced draws, each drink's count depends on how many people reach products.
+
+For [uniform samples](/en/latest/surveys#randomize-whole-blocks-in-one-survey), run `ep surveys set-block-order` once per level. For [balanced samples](/en/latest/shared-state/balanced-assignment#balance-two-nested-samples), let each allocator select the sample and use block order only to shuffle it. The first recipe checks two paths. The second checks reservation counts and responses after reopening the saved survey.
+
+```sh
+ep skills show edsl-surveys --reference references/nested-randomizers.md
+ep skills show edsl-shared-state --reference references/balanced-randomizers.md
+```
+
+### Save a flag for each selected topic
+
+Suppose you balance four of nineteen topics, show one of six examples within each selected topic, then display a debrief for those topics. Use one shared-state allocator for the four topics. Derive each topic flag from that reservation using `QuestionCompute`. For a pipe-delimited answer, test the complete token `'|1|'` so topic 1 cannot match topic 11. Use a separate allocator per topic for the six examples. Guard the inner allocator and all of its questions with the same membership test. Use block order to shuffle the groups.
+
+After a QSF import, match `data.group_membership_fields` to `data.allocations` by flow ID. Reopen the survey with the same respondent ID and verify that four topics have flags, only those four inner allocators ran, and the debrief uses those same flags. See `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` for the allocator code.
+
+### Draw questions inside every selected topic
+
+Suppose shoppers get two of three topics at random and answer two of
+three questions per selected topic. Draw the topics once, then give each
+topic its own question draw. A single draw of four questions from nine
+could give someone three questions on food and only one on service.
+
+```sh
+ep surveys randomization-guides --brief "Pick two blocks at random then pick two questions per block"
+ep skills show edsl-surveys --reference references/nested-randomizers.md
+```
+
+The second example saves the survey, reopens it and checks all 27 possible
+sets of four questions. It also checks that questions from the same topic
+stay together and that an omitted topic has no inner draw. Use both
+`sampling_seed` and `order_seed` to replay a plan.
+
+### Decide where to sample
+
+“Shuffle sections and ask two random questions in each” gives everyone
+every section. “Pick two sections and shuffle all their questions” omits a
+section. With three sections of three questions, both designs serve six
+questions. Check which sections appeared as well as the question count.
+
+| Brief | Outer order | Each inner order | Saved example |
+| --- | --- | --- | --- |
+| Shuffle all sections and pick two questions per section | Omit `sample_size` | `sample_size=2` | `all_topics.ep` |
+| Pick two sections and shuffle every question inside them | `sample_size=2` | Omit `sample_size` | `all_questions.ep` |
+| Pick two sections and two questions in each | `sample_size=2` | `sample_size=2` | `shopping.ep` |
+
+The nested randomizers recipe builds and reopens all three examples.
+These are uniform draws. If the brief calls for even exposure across
+people at both levels, use a shared allocator for each draw and guard
+the inner reservation so only people assigned its section count.
+
+```sh
+ep surveys randomization-guides --brief "Shuffle sections and ask two random questions in each"
+ep skills search "Evenly present two blocks and evenly present two questions per block" --snippets
+```
+
+### Balance topics and shuffle every question inside them
+
+Suppose each shopper gets two of three topics and answers both questions in
+each assigned topic. Use a single allocator with `sample_size=2` for the
+topics. Shuffle the topics and the items inside each topic with separate
+block orders. Omit `sample_size` on all those orders.
+
+Run `ep skills show edsl-shared-state --reference references/balanced-section-shuffles.md`.
+This example checks that the questions in each pair stay together in either
+order. Nine shoppers each answer four items. With six assignments per topic,
+each item should receive six answers if everyone finishes.
+
+### Balance topics and sample items uniformly
+
+Try a design brief in the CLI and open the returned `show_command`.
+
+```sh
+ep surveys randomization-guides --brief "Balance topics across respondents and randomly sample items within each topic"
+```
+
+The mixed example assumes each item in a selected topic has the same chance of appearing.
+If the item counts must also balance across people, use the two-allocator example above.
+If everyone sees every item in a different order, omit the inner sample size.
+
+Suppose every shopper rates two of three topics. Balance the topic
+assignments across shoppers. Only shoppers assigned products rate two
+random drinks. Use one allocator for topics and a skip rule on every
+drink. Set `sample_size=2` on the drink order alone. The topic order
+shuffles the candidates after the allocator has chosen the sample.
+
+Run `ep skills show edsl-shared-state --reference references/mixed-nested-draws.md`.
+The example saves and reloads the survey, checks all three drink pairs
+and rehearses nine shoppers. Six reach products. Their twelve ratings
+can be unevenly distributed across drinks.
+
+## Follow up on a message in a sampled block
+
+Suppose two pages show the same notice and the third asks a question.
+Draw one page. Ask about clarity only if a respondent advanced past a
+notice. Give the copies separate answer names and check for `continued`
+after the draw. Use
+`ep skills show edsl-surveys --reference references/message-exposure.md`
+to build this design and replay all three paths.
+
+A skip rule after a sample may read a missing answer if every read
+supplies a fallback, as in `{{ notice.answer if notice else 'None' }}`.
+A source that could appear later in the shuffle is still invalid. Piping
+a sampled answer into the prompt also requires that answer to be present.
+When testing the saved plan with `next_group`, pass both `order` and
+`unselected` from the same draw.
+
+## Sample picture options
+
+Give each photo an answer key and bind the file to that key with
+`option_content`. For example, show two of three pictures and ask a
+follow-up when the shopper chooses B. A model should receive only the
+two pictures shown. In Humanize, verify that clicking either picture
+submits the right key after reloading the page.
+
+```sh
+ep surveys randomization-guides --brief "Draw three pictures as answer choices"
+ep skills show edsl-surveys --reference references/picture-options.md
+```
+
 ## Shuffle all choices, or show only a few
+
+To show three of four drinks and ask a follow-up only when the customer
+chooses Mint, use `--option-sample-size 3`. Run the example below to check
+each possible answer and replay the displayed drinks using the saved seeds.
+
+```sh
+ep surveys randomization-guides --brief "Draw three answer options at random, then branch on the respondent's choice"
+ep skills show edsl-surveys --reference references/sampled-options.md
+```
 
 A shopper chooses a delivery window. Keep “No preference” last and shuffle the other three. This example uses a scripted model that always picks position zero, so you can check how EDSL decodes that position back to the label the shopper saw.
 
@@ -49,6 +610,29 @@ for shown, answer in results.select("question_options.window", "answer.window").
 ```
 
 Pinning preserves a choice's **original slot**. Put “No preference” last in the source list if it must always appear last. Two interviews may draw the same order. Each model interview gets its own draw, including when two models answer for the same shopper.
+
+### Keep answer keys stable when labels repeat
+
+Suppose two plans can both be called “Standard”. Shuffle the plans, keep “Neither” last, and ask a follow-up only for the second plan. Give each option a fixed string key. Humans see the labels. A model sees each key with its label and returns the key.
+
+```python
+from edsl import QuestionFreeText, QuestionMultipleChoice, Survey
+
+pick = QuestionMultipleChoice(
+    question_name="pick", question_text="Which plan?",
+    question_options=["first", "second", "neither"],
+    option_labels={"first": "{{ scenario.a | verbatim }}",
+                   "second": "{{ scenario.b | verbatim }}", "neither": "Neither"},
+)
+why = QuestionFreeText(question_name="why", question_text="Why that plan?")
+plans = Survey([pick, why], questions_to_randomize=["pick"],
+               options_to_pin={"pick": ["neither"]})
+plans.add_skip_rule("why", "{{ pick.answer }} != 'second'")
+```
+
+Supply scenario fields `a` and `b`. Check both orders with matching names and with different names. The second plan still records `second` when it appears first. Labels require a fixed list of string keys, a label for every key, and no enumeration or option sampling. For CLI instructions run `ep skills show edsl-surveys --reference references/shuffled-choice-labels.md`.
+
+### Sample a menu
 
 To **show two choices out of a larger menu**, set the sample size on the question. Here each scenario supplies a different store's menu.
 
@@ -84,6 +668,77 @@ fixed_form = Survey([fixed_window])
 
 Save the fixed form and run each model against it. For a small number of choices, `window.option_permutations()` creates a separately named question for every ordering. Four choices have 24 orders; ten have over three million. For larger lists, sample a manageable set of forms. [Question variants](/en/latest/questions)
 
+## Split a slider bank across two pages
+
+To show six of twelve ratings and then the six remaining ratings, give
+each row a stable ID. Save six `QuestionRandom` draws and use a
+`QuestionCompute` to select from a shrinking list of IDs. At each step,
+take the integer part of the draw times the remaining count and remove
+the ID at that zero-based index. Save the result with delimiters such as
+`|1|11|3|7|9|2|` so a lookup for `|1|` cannot match `|11|`.
+
+Create two groups with distinct numerical question names. Skip IDs outside
+the sample on page one and skip the sampled IDs on page two. Shuffle each
+group independently with `fixed_page_slots=True`. Test by leaving a rating
+blank on page one. Its ID must still be absent on page two. For imported
+surveys, inspect `data.slider_row_pools` in the CLI receipt to find the
+saved draw and both mappings.
+
+## Repeat the same row order across pages
+
+Ask for the cost of three services, then their quality in the same random
+order. Create a group for each page. List services in the same order
+in both calls, using a separate question name for each answer.
+
+```python
+from edsl import QuestionNumerical, Survey
+
+services = ["bus", "train", "taxi"]
+survey = Survey([
+    QuestionNumerical(question_name=f"{measure}_{service}",
+                      question_text=f"Rate {service} {measure} from 1 to 5.",
+                      min_value=1, max_value=5)
+    for measure in ("cost", "quality") for service in services
+])
+survey.add_question_group("cost_bus", "cost_taxi", "cost")
+survey.add_question_group("quality_bus", "quality_taxi", "quality")
+survey.randomize_question_order(
+    "fees", ["cost_bus", "cost_train", "cost_taxi"], fixed_page_slots=True,
+)
+survey.randomize_question_order(
+    "ratings", ["quality_bus", "quality_train", "quality_taxi"],
+    fixed_page_slots=True, follow_order_of="fees",
+)
+order = survey.draw_question_plan(order_seed=7)["order"]
+assert [q.split("_")[1] for q in order[:3]] == [q.split("_")[1] for q in order[3:]]
+```
+
+The second block reuses the first permutation by position. Each block
+needs the same number of slots. A third page can follow `fees` directly.
+To rate a subset twice, save membership once and skip the same omitted
+IDs on each page after ordering. Individual sampling before the shuffle
+could remove a different slot from each page and is rejected. In Humanize,
+use group presentation and compare both pages after resuming the survey.
+
+## Balance a subset of rating rows
+
+Suppose each respondent rates nine of sixteen services. Use a shared
+`balanced_allocator` with `sample_size=9` and one stable ID per service.
+Reserve once per respondent at page entry. For sliders, give each service
+its own numerical question and skip it when its ID is absent. Call
+`survey.randomize_question_order("services", names, fixed_page_slots=True)`
+on the full group. The skip rules leave nine controls in random order.
+
+For a grid, assemble `question_items` from the reserved IDs and keep
+the wording in `item_labels`. Insert any always-visible rows at their
+authored positions and list them in `items_to_pin`. Use
+`randomize_items=True` to shuffle the remaining rows after the IDs resolve.
+Check counts at entry separately from responses because people can leave
+the page unfinished.
+
+For Qualtrics imports, pass `--allocation-scope` to `ep surveys import-qsf`.
+Inspect `data.allocations` and run `data.row_sample_guide` to test resumption.
+
 ## Shuffle matrix rows or reverse a scale
 
 A shopper rates three aspects of delivery. Shuffle the **rows** to vary which aspect they consider first. Keep the response columns in their meaningful order. For a separate satisfaction question, reverse the **whole scale** on some interviews to test which endpoint appears first.
@@ -108,7 +763,37 @@ satisfaction = QuestionLinearScale(
 ratings = Survey([service, satisfaction]).randomize_scale_direction("satisfaction")
 ```
 
+For several selections per row, use `QuestionCheckboxMatrix` with the same
+`randomize_items` and `items_to_pin` settings. Each answer maps a unique row
+label to a list of selections. The displayed row order can change without
+changing those keys or the order of the columns. Coopr replays the row order
+when a respondent returns to the same attempt.
+
 The matrix leaves “Overall experience” in its original row. On the scale, a saved answer of `5` always means “Very satisfied”, even when it appeared first. The runner makes a 50/50 forward/reverse draw for each configured scale and shares it across models for the same agent, scenario, and iteration. Small samples can be uneven. Choose either direction reversal or ordinary choice shuffling for a given scale.
+
+### Reverse a pair and shuffle other rows
+
+Suppose Speed and Care should exchange places together with the direction
+of the answer scale. Cost and Access should shuffle independently while
+Overall stays last. Use the row keys for each group.
+
+```python
+from edsl import QuestionMatrix, Survey
+
+grid = QuestionMatrix(
+    "service", "Rate each aspect", ["Speed", "Care", "Cost", "Access", "Overall"],
+    ["Poor", "Good"], randomize_items=True, items_to_pin=["Overall"],
+    items_to_reverse=["Speed", "Care"], consistent_item_reversal=True,
+)
+survey = Survey([grid]).randomize_scale_direction("service", consistent=True)
+```
+
+When Good appears first, Care also appears first. When Poor appears first,
+Speed appears first. Add more question names to the call for a shared
+direction across grids or fixed single-choice lists. Inspect
+`randomization.matrix_row_orders` and `randomization.scale_directions`
+together. To reverse all rows, supply the full row list in `items_to_reverse`.
+Without `consistent_item_reversal`, a grid draws its own direction.
 
 ## Ask a subset of questions
 
@@ -185,6 +870,20 @@ ep surveys check-paths screen.ep --cases paths.json
 
 Only the members of the block change positions. An earlier consent rule can stop the interview or bypass the whole section. A jump into a block must enter its first declared slot. Use contiguous, independent questions: piping one filter's answer into the other would break one of the two orders. Keep instructions outside the block. Multiple disjoint blocks can each shuffle their own members. A display group arranges questions on a page. To vary the order of **whole sections** while keeping their internal questions together, use `survey.randomize_block_order()`; see the [whole-section example](/en/latest/guides/randomization_visual_tutorial#shuffle-whole-sections). Putting every question from both sections in one shuffle block would allow the two topics to interleave.
 
+## End at a random position
+
+Shuffle a hidden stop and two optional sections after the introduction.
+A third of respondents should see no optional section, a third should see
+one and a third should see both. Each section has a one-half chance of
+being seen. Verify actual exposure against the part of the planned order
+before the stop.
+
+Run `ep skills show edsl-surveys --reference references/randomized-endings.md`
+to build the survey and test all six orders. If instead you want everyone
+to see exactly one of several endings, draw one alternative and guard
+each ending with the result. For nested balanced endings, only the selected
+group should make an inner reservation.
+
 ## Send a respondent down a path by chance
 
 Use one saved draw when several later decisions must agree. This design offers free delivery with probability 0.25. Everyone else sees the standard offer. A fresh interview can draw a different value for the same shopper.
@@ -202,6 +901,212 @@ offers.add_rule("standard", "True", "end")
 ```
 
 `QuestionRandom` generates a number from zero up to (but excluding) one without calling a model. Inspect `answer.offer_draw` to reconstruct the assignment. Branch expressions also accept `random()`, but each evaluation draws again. Use a named draw for routing that needs to be auditable. A 25% probability allows uneven realized counts. For a fixed count or an assignment that must stay the same across models, use a schedule.
+
+### Show the same public code on two pages
+
+Put one draw before both messages. The respondent can copy the code
+and the researcher can find it in `answer.receipt`.
+
+```python
+from edsl import QuestionRandom, Survey, SurveyMessage
+
+survey = Survey([
+    QuestionRandom(question_name="receipt", result_type="response_id"),
+    SurveyMessage(question_name="save_code", question_text="Save {{ receipt.answer }}"),
+    SurveyMessage(question_name="check_code", question_text="Your code is {{ receipt.answer }}"),
+])
+```
+
+Coopr saves the draw on the first visit and reuses it on refresh.
+Each new response draws a fresh code independently of Python's random
+seed. Anyone who sees the message can copy the code. Use submitted
+results to confirm completion and keep session credentials private.
+
+## Preserve a default when a group is skipped
+
+Give each respondent an initial code such as `00`. When eligible, reserve
+one group with the shared allocator. Use the same reservation for both
+page selection and the code written by the chosen group. If the group
+sets its code after the page, the questions on that page still see `00`.
+An ineligible respondent keeps `00` throughout and consumes no reservation.
+
+For a QSF import, check `data.allocations[].fields_after_blocks`. Use the
+literal keys in `data.recipient_inputs` for scenario columns, even when a
+key resembles an assignment. For worked examples, run
+`ep skills show edsl-surveys --reference references/assigned-block-fields.md`
+and `ep skills show edsl-shared-state --reference references/balanced-arms.md`.
+
+## Keep field values across branches
+
+Suppose the first branch selects a delivery message and the second branch
+can replace it. Store the decisions and the field values as separate
+answers. Within each branch, compute the current service name before
+drawing the message that uses it. Skip the allocator when the branch is
+inactive. Run the final message computation on every path so it can copy
+the earlier answer when the second branch is skipped.
+
+Try four paths after reloading the survey. With only the first branch,
+keep its message. With only the second branch, use the second message.
+With both branches, keep the second message and verify both reservations.
+With neither branch, keep the input value or the original blank.
+
+For a Qualtrics import, inspect `data.pre_branch_inputs` to find fields
+read before a later conditional write. Supply those columns in the
+ScenarioList when the study has incoming values. A similar spelling in a
+different assignment is a separate field.
+
+## Shuffle field assignments before a conditional draw
+
+Suppose A sets delivery to standard and disables an upgrade. B enables the upgrade and leaves delivery alone. Shuffle both assignments. Only respondents eligible for an upgrade draw between free and express delivery.
+
+| Recorded order | Eligible for an upgrade | Final delivery |
+| --- | --- | --- |
+| A then B | Yes | Free or express |
+| B then A | No | Standard |
+
+Keep the order as a saved answer. For each field, use the last assignment that actually wrote that field. Both orders start the upgrade decision with standard delivery, even when B ran last. Skip the upgrade draw for B then A. Always compute the final offer, forwarding standard delivery when the draw was skipped.
+
+With uniform independent draws this gives standard delivery to half the respondents and each upgrade to a quarter. Run this CLI recipe to build the survey in a fresh directory and check the three outcomes.
+
+```sh
+ep skills show edsl-surveys --reference references/field-shuffles.md
+```
+
+For an imported QSF, check `data.field_shuffles` in [the CLI](/en/latest/cli) for the order and the answer names. For a balanced upgrade draw, inspect `data.allocations` and verify that a skipped draw never reserves an upgrade.
+
+## Randomize among eligible blocks after a screener
+
+Suppose shoppers can review only services they used. Ask which services
+they tried. A shopper who tried only pickup must review pickup. Someone
+who tried both pickup and delivery can review either. Someone who tried
+neither goes straight to the closing question.
+
+Use `balanced_allocator(["pickup", "delivery"], with_eligibility=True)` for
+one shared set of reservation counts. Pass a list of eligible IDs through
+`eligible=pool.answer` when allocating. Skip the allocation when the list
+is empty. Drawing first and hiding ineligible blocks later can leave a
+qualified shopper without a question.
+
+Run the example below to build and reopen the survey. The rehearsal covers
+all four responses and checks the question each shopper saw.
+
+```bash
+ep skills show edsl-shared-state --reference references/eligible-randomizers.md
+```
+
+In `ep surveys show`, inspect `data.balanced_allocations[].eligible_question`.
+For an imported QSF, match it to the pool in the allocation report. Counts
+advance when a place is reserved. Restricted pools can force unequal totals.
+
+## Balance questions within a page
+
+Ask every visitor about two of five services in random order. Keep an
+opening and closing prompt on the page. Use a shared allocator with
+`sample_size=2` and keep all five services in the order policy. The
+reservation controls which two prompts survive the skip rules. The
+permutation controls which of those two appears first.
+
+```sh
+ep surveys randomization-guides --brief "Balance two of five questions and shuffle their order"
+ep skills show edsl-shared-state --reference references/balanced-question-samples.md
+```
+
+Try `ep surveys randomization-guides --brief "Balance questions within shuffled sections"`.
+The example checks both orders for a fixed pair after reloading and verifies
+that a separate travel question can come before or after the entire bank. For one
+prompt per page, put each candidate in its own group. If you also shuffle
+sections, keep the reservation and all its prompts in the same section.
+Check the count on entry and reuse the same respondent ID when resuming.
+
+## Balance up to two eligible blocks
+
+Suppose a commuter knows one, two or three routes. Ask about up to two
+known routes. Reserve once from the known routes, preferring those with
+fewer reservations across commuters. Shuffle whole route blocks with
+`randomize_block_order` and skip the unchosen ones. A second sample at
+the order step could drop a route the allocator already counted.
+
+Use `balanced_allocator(routes, sample_size=2, with_eligibility=True, allow_shortfall=True)`.
+If only one route qualifies it gets one reservation. Skip the allocation
+when none qualify. Test all four pool sizes after reloading. When a later
+question depends on a particular message, check whether that message was
+shown. The assignment alone cannot prove exposure.
+
+```bash
+ep surveys randomization-guides --brief "Balance up to two eligible blocks per respondent"
+ep skills show edsl-shared-state --reference references/eligible-block-samples.md
+```
+
+## Reassign after a quota fills
+
+Suppose East and West split initial assignments evenly. After East fills,
+a new East assignment goes to West. Keep the reservation, observe the
+counter and save a second value for the clinic actually reviewed. Use
+this final value to select the questions and record a completion.
+The allocation totals can stay even while completion totals diverge.
+
+If a screen ends before the clinic is assigned, neither clinic gets a
+completion. Check an early exit, then compare four sequential assignments
+with East limited to one review. Two people should initially draw East.
+Only one should finish there.
+
+```bash
+ep surveys randomization-guides --brief "Reassign a treatment after its quota fills"
+ep skills show edsl-shared-state --reference references/quota-fallback.md
+```
+
+## Balance assignments among open quotas
+
+Read each completion counter once before building the eligible list.
+Give the balanced allocator only the open alternatives. Decide what
+happens when the list is empty. The clinic example stops before the draw.
+A survey can also skip the draw and continue to an explanation.
+
+Record a completion only for the selected clinic after the review.
+An abandoned review can leave an assignment without a completion.
+Concurrent arrivals can both observe an open quota. Test that case
+separately if you need a strict limit.
+
+```bash
+ep surveys randomization-guides --brief "Balance assignments only among arms with open quotas"
+ep skills show edsl-shared-state --reference references/quota-filtered-draws.md
+```
+
+## Balance separately within each group
+
+Suppose East and West stores each need half their shoppers to see free
+delivery and half to see a discount. A single allocator could send every
+East shopper to delivery and every West shopper to discount and still
+meet the overall target.
+
+For stratified randomization as people arrive, use a separate allocator
+per store. Ask which store the shopper visited. Skip each reservation
+unless that store was selected. Use the store answer to choose which
+assignment to carry forward. Shoppers who visited neither store skip
+both reservations and see only the closing question after screening.
+
+```bash
+ep skills show edsl-shared-state --reference references/stratified-randomizers.md
+```
+
+The example builds and reopens a survey. It checks two reservations per
+offer in each store, which offer each shopper saw, and the path that
+skips both draws. An odd number of reservations can leave a difference
+of one. For a fixed roster you can prepare the schedule in advance.
+
+### Show the assigned image again
+
+Suppose East and West have different posters. Each store balances its own
+two posters, so code `0` can mean a different image at each store. Combine
+the store and its saved code once and reuse that index in every prompt.
+A second draw could change the poster between the rating and the follow-up.
+Keep all four assets in one scenario row. Check all four store and code
+combinations after saving and reloading.
+
+```bash
+ep surveys randomization-guides --brief "Balance pictures separately by region"
+ep skills show edsl-shared-state --reference references/stratified-images.md
+```
 
 ## Assign exactly half the respondents to each treatment
 
@@ -267,6 +1172,143 @@ concepts = Survey([
 
 Give equal numbers of respondents each form using the treatment schedule pattern above, with one condition per form. All four positions are fixed in the survey. Join `answer.score1` to `scenario.p1` to learn which concept the first rating describes. If the goal is simply to draw a smaller **input population** before running a job, use `AgentList.sample(n, seed=...)` or `ScenarioList.sample(n, seed=...)`. That selects rows once for the job.
 
+## Shuffle selected page slots
+
+Suppose the same rating appears twice to measure consistency, a price rating
+appears once and a comment box must always stay second. Create independent
+questions named `service_a`, `note`, `price` and `service_b` in that order.
+Use the same text for the two service ratings. Once the page group is defined,
+shuffle its three rating positions.
+
+```python
+survey.add_question_group("service_a", "service_b", "ratings")
+survey.randomize_question_order(
+    "prompts", ["service_a", "price", "service_b"], fixed_page_slots=True,
+)
+```
+
+The three answer names can occupy the open slots in six orders. Keep the
+comment box independent of earlier answers because it shares a page with
+the ratings. Run `ep skills show edsl-surveys --reference references/page-slots.md`
+to build the survey from scratch and test all six orders after reopening it.
+
+### Sample one prompt and shuffle the rest
+
+Ask about price and quality in random order. In the middle, ask about
+either delivery or support. Give each alternative its own answer key and
+keep both out of the list of positions to shuffle.
+
+* For equal odds per person, reuse one `QuestionRandom` draw in complementary
+  skip rules. A draw of exactly 0.5 must select just one alternative.
+* To balance exposure across people, use a shared allocator with a stable
+  respondent ID. Check reservations separately from completed responses.
+
+Run `ep skills search "sample one prompt and shuffle the rest" --snippets`
+and follow the matching `snippet.show_command`. The
+`references/page-slots.md` examples build both versions from scratch, save
+them and verify all four paths. For a QSF import, match
+`data.sampled_page_shuffles[].companion_order` to the named order block
+in `ep surveys show study.ep`.
+
+## Find a worked example for your design
+
+Try `ep surveys randomization-guides --brief "Balance treatments separately for each city"`.
+The results include matching words and a command to open each recipe.
+Inspect several results for designs that combine multiple draws.
+
+Describe the unit being drawn and which decisions depend on earlier
+answers. The same search works in the CLI and the agent skills.
+
+| Brief | Guide | What to verify |
+| --- | --- | --- |
+| Randomize the order of the questions within each block, and the order of blocks | `nested-shuffles` | Every block appears once. Its questions stay together. |
+| Assign respondents evenly across conditions within each country | `stratified-randomizers` | A reservation in one country leaves the counts in every other country unchanged. |
+| Evenly present one of three conditions within each demographic group | `stratified-randomizers` | Only the allocator for the respondent’s group changes. Check the path for a missing group. |
+| Shuffle sections, shuffle the items inside each, but always end each section with a comment box | `fixed-section-endings` | Each comment stays last on its own page in both section orders. |
+| Randomly split participants into treatment and control and show follow-up pages in random order depending on answers | `conditional-arm-shuffles` | Skipping a page preserves the original assignment. |
+
+A match suggests a starting example. For a survey with two or more draws,
+write out the expected paths before checking the saved survey. Confirm
+whether each draw shuffles all items, samples a subset or balances counts
+across respondents.
+
+Starting with a brief? Run `ep surveys randomization-guides` to see examples
+without a survey file. Choose the closest `data.guides[].brief` and run its
+`show_command`. For a targeted search, try
+`ep skills search "randomize blocks without repeats" --snippets` and use
+`data.results[0].snippet.show_command`. The examples include both CLI edits
+and Python for custom allocation logic.
+
+For example, try `ep surveys randomization-guides --brief "Balance eligible products separately in each city"`.
+The `eligible-by-group` recipe first filters the pool for each respondent
+and keeps separate assignment counts for each group. If every option
+is eligible, try `--brief "Balance assignments within groups"` for the
+simpler stratified design. Inspect `matched_terms` to see why the CLI
+suggested each recipe.
+
+If you already have a survey, run `ep surveys show study.ep`. Look for
+`data.randomization_guides` and run the commands there to retrieve
+the matching construction and rehearsal examples. A survey that balances
+a sample and then shuffles its blocks uses both mechanisms. Check who
+received a reservation and which questions they actually saw.
+
+| Research brief | Example to build and check |
+| --- | --- |
+| Shuffle rows in a fixed budget | `ep skills show edsl-surveys --reference references/shuffled-budgets.md` |
+| Sample picture options and ask why one image was chosen | `ep skills show edsl-surveys --reference references/picture-options.md` |
+| Sample three answer options and branch on the selected choice | `ep skills show edsl-surveys --reference references/sampled-options.md` |
+| Shuffle choices with repeating labels | `ep skills show edsl-surveys --reference references/shuffled-choice-labels.md` |
+| Shuffle sections and ratings while keeping a comment last on each page | `ep skills show edsl-surveys --reference references/fixed-section-endings.md` |
+| Sample one prompt between two shuffled ratings | `ep skills show edsl-surveys --reference references/page-slots.md` |
+| Screen everyone before a uniform draw | `ep skills show edsl-surveys --reference references/screened-draws.md` |
+| Compare two bids and draw one eligible block | `ep skills show edsl-surveys --reference references/numeric-draws.md` |
+| Assign one arm and shuffle its eligible pages | `ep skills show edsl-surveys --reference references/conditional-arm-shuffles.md` |
+| Save the last eligible page in a shuffled survey | `ep skills show edsl-surveys --reference references/last-eligible-page.md` |
+| Follow a timer through shuffled page slots | `ep skills show edsl-surveys --reference references/shuffled-timer-slots.md` |
+| Ask a shared question once in the first eligible shuffled section | `ep skills show edsl-surveys --reference references/first-eligible-section.md` |
+| Show a break between two shuffled sections | `ep skills show edsl-surveys --reference references/between-blocks.md` |
+| Keep each follow-up with its screener as the blocks move | `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md` |
+| Follow up if any sampled copy of a message appeared | `ep skills show edsl-surveys --reference references/message-exposure.md` |
+| Count matching ratings after a shuffle and branch on the count | `ep skills show edsl-surveys --reference references/numeric-row-counts.md` |
+| Shuffle rating rows and repeat the same order on follow-up pages | `ep skills show edsl-surveys --reference references/matched-rows.md` |
+| Shuffle numeric boxes within a page and move the whole page | `ep skills show edsl-surveys --reference references/numeric-rows.md` |
+| Keep a write-in beside Other when rating rows shuffle | `ep skills show edsl-surveys --reference references/matrix-write-ins.md` |
+| Ask a follow-up when every shuffled rating equals zero | `ep skills show edsl-surveys --reference references/all-loop-ratings.md` |
+| Sample two drinks from the drinks checked earlier | `ep skills show edsl-surveys --reference references/eligible-loop-sample.md` |
+| Skip the rest of a block before shuffled sections | `ep skills show edsl-surveys --reference references/shuffle-exits.md` |
+| Compare a bid to a random price | `ep skills show edsl-surveys --reference references/sampled-thresholds.md` |
+| Draw a random integer and route people to shuffled blocks | `ep skills show edsl-surveys --reference references/integer-routes.md` |
+| Shuffle visits and repeat a name from the previous page of each visit | `ep skills show edsl-surveys --reference references/visit-pipes.md` |
+| Shuffle repeated pages and reveal a follow-up on the same page | `ep skills show edsl-surveys --reference references/live-loop-rows.md` |
+| Shuffle cards then rank them within named groups | `ep skills show edsl-surveys --reference references/group-rank.md` |
+| Shuffle picture cards and follow up on the top ranked image | `ep skills show edsl-surveys --reference references/image-cards.md` |
+| Shuffle matrix rows based on earlier checkbox selections | `ep skills show edsl-surveys --reference references/selected-matrix-rows.md` |
+| Shuffle only the matrix rows with names entered earlier | `ep skills show edsl-surveys --reference references/conditional-matrix-rows.md` |
+| Shuffle days in an activity grid and keep Tuesday second | `ep skills show edsl-surveys --reference references/matrix-rows.md` |
+| Shuffle sections and every question within each section | `ep skills show edsl-surveys --reference references/nested-shuffles.md` |
+| Sample topics and then sample questions inside selected topics | `ep skills show edsl-surveys --reference references/nested-randomizers.md` |
+| Shuffle a stop with two optional sections | `ep skills show edsl-surveys --reference references/randomized-endings.md` |
+| Keep a quota check with its shuffled section | `ep skills show edsl-shared-state --reference references/moving-quotas.md` |
+| Balance topics and shuffle every question in each | `ep skills show edsl-shared-state --reference references/balanced-section-shuffles.md` |
+| Balance the outer draw and take a uniform sample inside one section | `ep skills show edsl-shared-state --reference references/mixed-nested-draws.md` |
+| Run independent balanced samples and set flags for later questions | `ep skills show edsl-shared-state --reference references/independent-samples.md` |
+| Shuffle pages with a hidden field assignment | `ep skills show edsl-surveys --reference references/shuffled-page-fields.md` |
+| Balance offers and reuse the assigned treatment in the passage and matrix labels | `ep skills show edsl-shared-state --reference references/treatment-scales.md` |
+| Assign treatments evenly across respondents | `ep skills show edsl-shared-state --reference references/balanced-arms.md` |
+| Balance both draws across respondents | `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` |
+| Shuffle rounds from independent story pools without repeats | `ep skills show edsl-shared-state --reference references/interleaved-rounds.md` |
+| [Draw a different show each round](/en/latest/shared-state/balanced-assignment#draw-distinct-items-across-rounds) with one balanced and one uniform draw | `ep skills show edsl-shared-state --reference references/distinct-rounds.md` |
+| Balance two of five questions and shuffle their order | `ep skills show edsl-shared-state --reference references/balanced-question-samples.md` |
+| Balance up to two eligible blocks per respondent | `ep skills show edsl-shared-state --reference references/eligible-block-samples.md` |
+| Reassign to another arm when a quota fills | `ep skills show edsl-shared-state --reference references/quota-fallback.md` |
+| Balance assignments only among arms with open quotas | `ep skills show edsl-shared-state --reference references/quota-filtered-draws.md` |
+| Balance images within each store and reuse the selected image | `ep skills show edsl-shared-state --reference references/stratified-images.md` |
+| Balance offers independently within each store | `ep skills show edsl-shared-state --reference references/stratified-randomizers.md` |
+| Balance reviews only among services each shopper used | `ep skills show edsl-shared-state --reference references/eligible-randomizers.md` |
+| [Balance eligible services separately within each store](/en/latest/shared-state/balanced-assignment#balance-eligible-choices-within-groups) | `ep skills show edsl-shared-state --reference references/eligible-by-group.md` |
+| Pick one block and save its code after the questions | `ep skills show edsl-surveys --reference references/assigned-block-fields.md` |
+| Shuffle two assignments before deciding whether to draw an upgrade | `ep skills show edsl-surveys --reference references/field-shuffles.md` |
+
 ## Configure a saved design with the CLI
 
 Use the command for the object that owns the draw. The examples below assume the named questions already exist in your survey. Run `ep surveys show` after editing a Survey and `ep validate --file` on the edited Survey or Jobs package. [CLI reference](/en/latest/cli#create-and-validate-study-objects)
@@ -278,6 +1320,28 @@ Use the command for the object that owns the draw. The examples below assume the
 | Draw two questions and always include the outcome | `ep surveys set-question-sampling bank.ep --eligible-question outcome --eligible-question packaging --eligible-question timing --sample-size 2 --required-question outcome` |
 | Define a shuffled section | `ep surveys add-question-order-block screen.ep --name filters --question fresh --question late` |
 | Apply a precomputed assignment schedule | `ep jobs set-treatment-assignment study.ep --policy treatment-policy.json` |
+
+## Keep a comment last on each shuffled page
+
+Suppose food and service each get their own page. Everyone answers two
+questions and a final comment on each page. Randomize which topic comes
+first and which question starts each page. Define one question group per
+page. Pass all three names per topic to `randomize_block_order`, then use
+`randomize_question_order` with `fixed_page_slots=True` on the first two
+names in each group. Keep the comment in the group and outside the pool.
+
+If the brief asks for **one comment at the end of the survey**, put that
+question after all the blocks and leave it out of both orders. The
+`nested-shuffles` example shows how to keep that single comment last.
+
+```sh
+ep surveys randomization-guides --brief "Shuffle sections and questions within each section but keep the comment last"
+ep skills show edsl-surveys --reference references/fixed-section-endings.md
+```
+
+Run the Python example and inspect `ep surveys show comments.ep`. The
+example reloads the survey and checks all eight possible orders. If you
+add routing, also check actual exposure on each path.
 
 ## Rehearse and audit a saved design
 
@@ -314,4 +1378,4 @@ For a web rating scale, use the same `survey.randomize_scale_direction("satisfac
 
 The native question-bank sample, shuffled question blocks and their exit rules, sampled answer choices, and Jobs treatment schedules above are model-run features. For assignments that depend on **previous participants**, such as allocating the next arrival to an underrepresented arm, see the separate [shared-state balanced assignment example](/en/latest/shared-state/balanced-assignment).
 
-If you are starting from a QSF, check the import diagnostics before running your pilot. The importer recognizes simple static single-choice shuffles and subsets. Source block permutations still require review. [QSF import](/en/latest/surveys#import-a-qualtrics-survey-file)
+For a [Qualtrics import](/en/latest/surveys#import-a-qualtrics-survey-file), inspect the diagnostics for each draw. Supported whole-block permutations and nested samples transfer directly. For “Evenly Present Elements”, use `ep surveys import-qsf` with `--allocation-scope` and check each draw in `data.allocations`. Verify that a respondent who skips a parent block makes no reservation in its child draw.

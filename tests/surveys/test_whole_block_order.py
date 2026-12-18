@@ -153,8 +153,45 @@ def test_dependencies_checked_against_permitted_orders():
         Survey(
             [*questions[:3], Instruction(name="pause", text="Pause"), *questions[3:]]
         ).randomize_block_order("blocks", BLOCKS)
-    with pytest.raises(SurveyError, match="sampling can omit"):
-        questionnaire().randomize_block_order("blocks", BLOCKS).sample_questions(["a1", "a2"], 1)
+    with pytest.raises(SurveyError, match="crosses moving block"):
+        questionnaire().randomize_block_order("blocks", BLOCKS).sample_questions(["a1", "b"], 1)
+
+
+@pytest.mark.parametrize("sample_first", [True, False])
+def test_question_sample_moves_with_its_section_and_replays(sample_first):
+    survey = questionnaire()
+    if sample_first:
+        survey.sample_questions(BLOCKS["C"], 2, required_questions=["c1"])
+    survey.randomize_block_order("blocks", BLOCKS)
+    if not sample_first:
+        survey.sample_questions(BLOCKS["C"], 2, required_questions=["c1"])
+    restored = Survey.from_dict(survey.to_dict())
+    seen = set()
+    for seed in range(128):
+        plan = survey.draw_question_plan(sampling_seed=seed, order_seed=seed)
+        assert restored.draw_question_plan(sampling_seed=seed, order_seed=seed) == plan
+        other = survey.draw_question_plan(sampling_seed=seed, order_seed=seed + 1)
+        assert plan["sampled"] == other["sampled"]
+        assert plan["sampled"][0] == "c1"
+        assert len(plan["unselected"]) == 1
+        blocks = plan["block_order"]["blocks"]
+        assert plan["order"] == [q for q in expected(blocks) if q not in plan["unselected"]]
+        seen.add((tuple(blocks), plan["unselected"][0]))
+    assert len(seen) == 12
+
+
+def test_nested_sampling_must_respect_inner_block_boundaries():
+    survey = questionnaire().randomize_block_order(
+        "inside", {"x": ["c1"], "y": ["c2", "c3"]}
+    )
+    survey.randomize_block_order("outside", BLOCKS)
+    with pytest.raises(SurveyError, match="crosses moving block"):
+        survey.sample_questions(["c1", "c2", "c3"], 1)
+    survey.sample_questions(["c2", "c3"], 1)
+    plan = survey.draw_question_plan(sampling_seed=1, order_seed=2)
+    assert len(plan["order"]) == len(NAMES) - 1
+    assert "c1" in plan["order"]
+    assert set(plan["block_order"]["inside"]) == {"x", "y"}
 
 
 def test_cli_saved_package_and_failed_replacement(tmp_path):
@@ -230,3 +267,177 @@ def test_clear_preserves_shuffling_with_safe_cross_block_memory():
     assert set(order[:2]) == set(blocks["A"])
     assert set(order[2:]) == set(blocks["C"])
     assert result.answer == dict.fromkeys(names, "ok")
+
+
+def test_draw_two_whole_blocks_and_replay_both_seeds():
+    survey = questionnaire().randomize_block_order("blocks", BLOCKS, sample_size=2)
+    survey = Survey.from_dict(survey.to_dict())
+    orders = set()
+    for seed in range(50):
+        plan = survey.draw_question_plan(sampling_seed=seed, order_seed=5)
+        chosen = plan["block_order"]["blocks"]
+        assert len(set(chosen)) == len(chosen) == 2
+        assert plan["order"] == expected(chosen)
+        assert set(plan["unselected"]) == set(NAMES) - set(plan["order"])
+        assert set(plan["sampled"]) == set(plan["order"]) - {"intro", "debrief"}
+        assert (
+            survey.draw_question_plan(sampling_seed=seed, order_seed=9)["sampled"]
+            == plan["sampled"]
+        )
+        assert survey.draw_question_plan(sampling_seed=seed, order_seed=5) == plan
+        orders.add(frozenset(chosen))
+    assert len(orders) == 3
+
+
+@pytest.mark.parametrize("size", [0, 4, -1, "2", True, 1.5])
+def test_reject_invalid_block_sample_size(size):
+    with pytest.raises(SurveyError, match="sample_size"):
+        questionnaire().randomize_block_order("blocks", BLOCKS, sample_size=size)
+
+
+def test_block_sampling_rejects_missing_dependencies_and_overlapping_pools():
+    survey = questionnaire()
+    survey.add_skip_rule("debrief", "{{ a1.answer }} == 'no'")
+    with pytest.raises(SurveyError):
+        survey.randomize_block_order("blocks", BLOCKS, sample_size=1)
+    survey = questionnaire().randomize_block_order("blocks", BLOCKS, sample_size=1)
+    with pytest.raises(SurveyError):
+        survey.sample_questions(["intro", "a1"], 1, required_questions=["a1"])
+
+
+def test_model_run_records_only_sampled_blocks():
+    survey = questionnaire().randomize_block_order("blocks", BLOCKS, sample_size=2)
+    answers = {name: f"reply to {name}" for name in NAMES}
+    result = survey.by(Model("test", canned_response=answers)).run(
+        n=2,
+        cache=False,
+        disable_remote_inference=True,
+        disable_remote_cache=True,
+        progress_bar=False,
+    )
+    for row in result:
+        record = row["randomization"]
+        chosen = record["planned_block_order"]["blocks"]
+        assert len(chosen) == 2
+        assert expected(chosen) == record["exposure_order"]
+        assert {q for q, a in row.answer.items() if a is not None} == set(
+            expected(chosen)
+        )
+
+
+def test_nested_block_samples_leave_omitted_inner_regions_empty():
+    s = questionnaire().randomize_block_order(
+        "inside", {"x": ["c1"], "y": ["c2", "c3"]}, sample_size=1
+    )
+    s.randomize_block_order("outside", BLOCKS, sample_size=1)
+    for seed in range(25):
+        draw = s.draw_question_plan(sampling_seed=seed, order_seed=3)
+        assert set(draw["order"]) == set(NAMES) - set(draw["unselected"])
+        (outer,) = draw["block_order"]["outside"]
+        if outer == "C":
+            (inner,) = draw["block_order"]["inside"]
+            assert draw["order"][1:-1] == (["c1"] if inner == "x" else ["c2", "c3"])
+        else:
+            assert "inside" not in draw["block_order"]
+            assert draw["order"] == expected([outer])
+
+
+def test_sampling_subgroups_within_a_page_keeps_fixed_prompts():
+    survey = questionnaire()
+    survey.add_question_group("intro", "c3", "page")
+    survey.randomize_block_order("sample", BLOCKS, sample_size=2)
+    saved = Survey.from_dict(survey.to_dict())
+    seen = set()
+    for seed in range(48):
+        plan = saved.draw_question_plan(sampling_seed=seed, order_seed=seed)
+        blocks = plan["block_order"]["sample"]
+        assert len(blocks) == 2
+        seen.add(tuple(blocks))
+        assert plan["order"] == expected(blocks)
+        page = saved.next_group(order=plan["order"], unselected=plan["unselected"])
+        assert page["question_names"] == plan["order"][:-1]
+        assert page["group_name"] == "page"
+    assert seen == set(permutations(BLOCKS, 2))
+
+
+def test_sampling_subgroups_cannot_move_a_question_between_pages():
+    survey = questionnaire()
+    survey.add_question_group("intro", "a2", "first")
+    survey.add_question_group("b", "c3", "second")
+    with pytest.raises(SurveyError, match="split display group"):
+        survey.randomize_block_order("sample", BLOCKS, sample_size=2)
+    assert not survey.question_order["blocks"]
+
+
+def test_separate_row_pages_keep_boundaries_across_independent_orders():
+    survey = questionnaire()
+    survey.add_question_group("a1", "a2", "first_page")
+    survey.add_question_group("c1", "c3", "last_page")
+    survey.randomize_block_order("first", {"A": ["a1", "a2"], "B": ["b"]})
+    survey.randomize_block_order("last", {"C": ["c1"], "D": ["c2", "c3"]})
+    restored = Survey.from_dict(survey.to_dict())
+    assert restored.question_order == survey.question_order
+    # A fixed row may contain an entire page, but cannot take just the
+    # end of that page along with a question from another one.
+    with pytest.raises(SurveyError, match="intersects display group"):
+        restored.randomize_block_order("first", {"A": ["a1"], "B": ["a2", "b"]})
+    assert restored.question_order == survey.question_order
+
+
+def test_guarded_skip_after_sampling_runs_for_models_and_restored_pages():
+    survey = questionnaire()
+    for name in NAMES:
+        survey.add_question_group(name, name, name + "_page")
+    survey.add_skip_rule("debrief", "{{ a1.answer if a1 else 'absent' }} != 'ok'")
+    survey.randomize_block_order("blocks", BLOCKS, sample_size=1)
+    saved = Survey.from_dict(survey.to_dict())
+    visited = set()
+    for seed in range(32):
+        plan = saved.draw_question_plan(order_seed=seed, sampling_seed=seed)
+        answers = {}
+        page = saved.next_group(answers=answers, order=plan["order"], unselected=plan["unselected"])
+        while not page["is_end"]:
+            assert not answers.keys() & set(page["question_names"])
+            answers.update(dict.fromkeys(page["question_names"], "ok"))
+            page = saved.next_group(
+                page["group_name"], answers, order=plan["order"], unselected=plan["unselected"]
+            )
+        visited.add("debrief" in answers)
+        assert ("debrief" in answers) == ("a1" in answers)
+    assert visited == {True, False}
+    results = saved.by(Model("test", canned_response="ok")).run(
+        n=5, cache=False, disable_remote_inference=True, disable_remote_cache=True,
+        progress_bar=False,
+    )
+    for row in results:
+        served = row["randomization"]["exposure_order"]
+        assert ("debrief" in served) == ("a1" in served)
+        assert bool(row.answer.get("debrief")) == ("a1" in served)
+
+
+@pytest.mark.parametrize("bad_read", [
+    "{{ a1.answer if a1 else 'absent' }} == 'ok' or {{ a1.answer }} == 'no'",
+    "{{ a1.answer if intro else 'absent' }} == 'ok'",
+    "{{ a1.answer if a1 else a1.answer }} == 'ok'",
+    "'{{ a1.answer }}' == 'ok'",
+])
+def test_unsafe_reads_still_require_the_source_block(bad_read):
+    survey = questionnaire()
+    survey.add_skip_rule("debrief", bad_read)
+    with pytest.raises(SurveyError):
+        survey.randomize_block_order("blocks", BLOCKS, sample_size=1)
+
+
+def test_guarded_skip_cannot_erase_a_required_prompt_dependency():
+    survey = questionnaire()
+    survey["debrief"].question_text = "Explain {{ a1.answer }}."
+    survey.add_skip_rule("debrief", "{{ a1.answer if a1 else 'absent' }} == 'absent'")
+    with pytest.raises(SurveyError, match="depends"):
+        survey.randomize_block_order("blocks", BLOCKS, sample_size=1)
+
+
+def test_guarded_answer_cannot_be_read_while_the_source_can_still_follow():
+    survey = questionnaire()
+    survey.add_skip_rule("b", "{{ a1.answer if a1 else 'absent' }} == 'absent'")
+    with pytest.raises(SurveyError, match="can ask"):
+        survey.randomize_block_order("blocks", BLOCKS, sample_size=2)

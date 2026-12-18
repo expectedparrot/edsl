@@ -141,6 +141,7 @@ from .question_budget import QuestionBudget
 from .question_distribution import QuestionDistribution
 from .question_demand import QuestionDemand
 from .question_rank import QuestionRank
+from .question_group_rank import QuestionGroupRank
 from .question_random import QuestionRandom
 from .question_dropdown import QuestionDropdown
 from .question_interview import QuestionInterview
@@ -159,6 +160,7 @@ from .question_file_upload import QuestionFileUpload
 from .question_edsl_object import QuestionEDSLObject
 from .question_pydantic import QuestionPydantic
 from .question_thinking import QuestionThinking, thinking_question
+from .question_image_click import QuestionImageClick
 from .question_image_generation import QuestionImageGeneration
 from .survey_message import SurveyMessage
 
@@ -212,6 +214,7 @@ __all__ = [
     "QuestionBudget",
     "QuestionDemand",
     "QuestionRank",
+    "QuestionGroupRank",
     "QuestionRandom",
     "QuestionDropdown",
     "QuestionInterview",
@@ -229,6 +232,7 @@ __all__ = [
     "QuestionEDSLObject",
     "QuestionPydantic",
     "QuestionThinking",
+    "QuestionImageClick",
     "QuestionImageGeneration",
     "SurveyMessage",
     "thinking_question",

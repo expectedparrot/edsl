@@ -3,7 +3,7 @@
 import ast
 import json
 from itertools import combinations, permutations, product
-from math import comb, factorial, prod
+from math import comb, factorial, perm, prod
 from pathlib import Path
 from typing import Any
 
@@ -94,16 +94,24 @@ def _routes(survey, case):
     names = survey.question_names
     policies = {policy["name"]: policy for policy in plan.get("block_order", [])}
     sampling = survey.question_sampling
-    shuffled_blocks = [b for b in plan["blocks"] if b["method"] == "permute"]
+    # Followers derive their slots from a leader, including for explicit path checks.
+    shuffled_blocks = [
+        b for b in plan["blocks"] if b["method"] == "permute" and "follow_order_of" not in b
+    ]
     members_of = {block["name"]: block["questions"] for block in plan["blocks"]}
 
     def check_sequence(order_name, sequence):
         policy = policies[order_name]
-        if sorted(sequence) != sorted(policy["blocks"]):
+        size = policy.get("sample_size", len(policy["blocks"]))
+        if (
+            len(sequence) != size
+            or len(set(sequence)) != size
+            or not set(sequence) <= set(policy["blocks"])
+        ):
             raise _CaseError(
                 f"Case {case.name!r} has {order_name} order {sequence}; it must list "
-                f"each of {policy['blocks']} once.",
-                "Name every block exactly once.",
+                f"{size} distinct blocks from {policy['blocks']}.",
+                "List the blocks this respondent sees, in presentation order.",
             )
         allowed = policy["allowed_orders"]
         if allowed is not None and list(sequence) not in allowed:
@@ -142,21 +150,50 @@ def _routes(survey, case):
         for order_name, sequence in named.items():
             check_sequence(order_name, sequence)
 
+    # A fixed parent sample can remove a whole nested order. It then
+    # contributes no permutations and should have no draw in the receipt.
+    omitted = {
+        question
+        for key, sequence in named.items()
+        for block in policies[key]["blocks"] if block not in sequence
+        for question in members_of[block]
+    }
+    if omitted:
+        for key, policy in list(policies.items()):
+            if all(q in omitted for b in policy["blocks"] for q in members_of[b]):
+                if key in named:
+                    raise _CaseError(
+                        f"Case {case.name!r} draws {key!r} inside an omitted block.",
+                        "Remove the inner draw or include its parent in block_order.",
+                    )
+                del policies[key]
+        shuffled_blocks = [b for b in shuffled_blocks if not omitted.issuperset(b["questions"])]
+
     if case.question_order is not None:
         order = list(case.question_order)
-        if sorted(order) != sorted(names):
+        samples_blocks = any("sample_size" in p for p in policies.values())
+        if (
+            len(set(order)) != len(order)
+            or not set(order) <= set(names)
+            or (not samples_blocks and sorted(order) != sorted(names))
+        ):
             raise _CaseError(
                 f"Case {case.name!r}: question_order must list every question once.",
                 "List each question in the order the respondent sees it.",
             )
         drawn = {
             order_name: sorted(
-                policy["blocks"],
-                key=lambda b: min(order.index(q) for q in members_of[b]),
+                [b for b in policy["blocks"] if any(q in order for q in members_of[b])],
+                key=lambda b: min(order.index(q) for q in members_of[b] if q in order),
             )
             for order_name, policy in policies.items()
         }
-        for order_name, sequence in drawn.items():
+        for order_name, sequence in list(drawn.items()):
+            if not sequence and samples_blocks and order_name not in named:
+                # arrange() below still checks that the enclosing sample
+                # actually removes these questions.
+                del drawn[order_name]
+                continue
             check_sequence(order_name, sequence)
             if order_name in named and named[order_name] != sequence:
                 raise _CaseError(
@@ -179,9 +216,14 @@ def _routes(survey, case):
     else:
         open_orders = [n for n in policies if n not in named]
         order_count = prod(
-            len(policies[n]["allowed_orders"])
-            if policies[n]["allowed_orders"] is not None
-            else factorial(len(policies[n]["blocks"]))
+            (
+                len(policies[n]["allowed_orders"])
+                if policies[n]["allowed_orders"] is not None
+                else perm(
+                    len(policies[n]["blocks"]),
+                    policies[n].get("sample_size", len(policies[n]["blocks"])),
+                )
+            )
             for n in open_orders
         ) * prod(factorial(len(b["questions"])) for b in shuffled_blocks)
 
@@ -240,7 +282,10 @@ def _routes(survey, case):
             elif policy["allowed_orders"] is not None:
                 sequences = [list(o) for o in policy["allowed_orders"]]
             else:
-                sequences = [list(o) for o in permutations(policy["blocks"])]
+                sequences = [
+                    list(o)
+                    for o in permutations(policy["blocks"], policy.get("sample_size"))
+                ]
             order_options.append([(order_name, seq) for seq in sequences])
         shuffle_options = [
             [(b["name"], list(p)) for p in permutations(b["questions"])]
@@ -267,10 +312,12 @@ def _routes(survey, case):
                 labels["block_order"] = drawn
             if shuffled_blocks or case.question_order is not None:
                 labels["question_order"] = order
-            unselected = ()
+            unselected = set(names) - set(order)
             if sample is not None:
                 labels["sampled_questions"] = sample
-                unselected = [q for q in sampling["eligible_questions"] if q not in sample]
+                unselected.update(
+                    q for q in sampling["eligible_questions"] if q not in sample
+                )
             routes.append((labels, OrderedRoute(survey, order, unselected)))
     return routes
 

@@ -119,6 +119,16 @@ def validate_local_schema(survey_path, schema_path, *, answers=None, expect_page
             error("USAGE_ERROR", "--wording-csv requires --wording-cases.", exit_code=EXIT_USAGE)
         samples = load_json_object(answers) if answers is not None else None
         context, warnings = describe_survey_context(survey, humanize_schema_data, samples)
+        if samples is not None:
+            from edsl.coop.coop_humanize_schema import resolve_review_answer
+
+            reviews = {
+                name: resolve_review_answer(entry["preselect_from"], samples, survey[name].question_options)
+                for name, entry in (humanize_schema_data.get("questions") or {}).items()
+                if isinstance(entry, dict) and entry.get("preselect_from") and name in survey.question_names
+            }
+            if reviews:
+                context["review_answers"] = reviews
         layout = describe_humanize_layout(survey, humanize_schema_data)
         _check_expected_pages(layout, expect_page_count, page_specs)
         if assistant_pages:
@@ -881,7 +891,7 @@ def register(humanize: click.Group) -> None:
     @humanize_schema.command("validate")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey .ep, JSON, or package directory.")
     @click.option("--schema", "schema_path", required=True, type=click.Path(exists=True), help="Humanize schema JSON.")
-    @click.option("--answers", help="Sample answers as JSON or a file. Render local question wording and interview guides for all branches. Use surveys check-paths for routing.")
+    @click.option("--answers", help="Sample answers as JSON or a file. Preview review answers, question wording and interview guides for all branches. Use surveys check-paths for routing.")
     @click.option("--expect-page-count", type=click.IntRange(min=0), help="Require this many configured pages before routing.")
     @click.option("--expect-page", "page_specs", multiple=True, metavar="Q1,Q2",
                   help="Require these question names in order. Repeat once for every page. Use '' for an instruction-only page.")
@@ -934,7 +944,13 @@ def register(humanize: click.Group) -> None:
     @click.option("--logo-position", "logo_position", default=None, type=click.Choice(["left", "center", "right"]), help="Where the logo sits in the banner. Omit to use the default.")
     @click.option("--back-button", is_flag=True, default=False, help="Enable Back navigation for respondents.")
     @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question name where Back to earlier questions becomes unavailable. Later questions can still return here.")
+    @click.option("--show-response-summary/--no-response-summary", default=None,
+                  help="Show a printable copy of supported answers after a browser submission.")
+    @click.option("--budget-sliders", "budget_slider_specs", multiple=True,
+                  help="QUESTION=JSON map of whole starting amounts by budget option. Repeat per question.")
     def humanize_schema_create(
+        show_response_summary,
+        budget_slider_specs,
         survey_path,
         base_path,
         output_path,
@@ -1027,6 +1043,13 @@ def register(humanize: click.Group) -> None:
                 back_button=back_button,
                 no_back_past_questions=no_back_past_questions,
             )
+            if show_response_summary is not None:
+                _schema_section(schema, "survey")["show_response_summary"] = show_response_summary
+            for name, text in _parse_key_value_specs(budget_slider_specs, "--budget-sliders"):
+                starts = json.loads(text)
+                if not isinstance(starts, dict):
+                    raise ValueError("--budget-sliders needs a JSON object keyed by budget option.")
+                _schema_section(schema, "questions", name)["budget_slider_positions"] = starts
             if presentation is not None:
                 _schema_section(schema, "survey")["presentation"] = presentation
             warnings = []
@@ -3188,7 +3211,7 @@ def register(humanize: click.Group) -> None:
     @click.option("--name", "human_survey_name", default="New survey", help="Human survey name.")
     @click.option("--schema", "schema_path", default=None, type=click.Path(exists=True), help="Humanize schema JSON.")
     @click.option("--scenario_list", "scenario_list_path", default=None, type=click.Path(exists=True), help="ScenarioList .ep, JSON, or package directory.")
-    @click.option("--scenario_method", default=None, type=click.Choice(["randomize", "loop", "single_scenario", "ordered"]), help="Scenario assignment method.")
+    @click.option("--scenario_method", default=None, type=click.Choice(["randomize", "loop", "single_scenario", "ordered", "balanced"]), help="Scenario assignment method.")
     @click.option("--agent_list", "--persona_list", "--persona-list", "--personas", "agent_list_path", default=None, type=click.Path(exists=True), help="AgentList or PersonaList .ep, JSON, or package directory.")
     @click.option("--survey_description", default=None, help="Description for uploaded survey.")
     @click.option("--survey_alias", default=None, help="Alias for uploaded survey.")

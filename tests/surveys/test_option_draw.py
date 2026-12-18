@@ -1,10 +1,49 @@
+from random import Random
+from types import SimpleNamespace
+
 import pytest
 
 from edsl import Model, QuestionLinearScale, QuestionMatrix, Survey
-from edsl.surveys.option_draw import present_scale, replay_row_draw, scale_direction
+from edsl.surveys.option_draw import (
+    draw_deferred_options,
+    draw_option_permutations,
+    present_scale,
+    replay_option_draw,
+    replay_row_draw,
+    scale_direction,
+)
 
 SCALE = [1, 2, 3, 4, 5]
 ROWS = ["Price", "Quality", "Speed", "None of these"]
+
+
+def test_choice_draws_share_the_callers_generator_in_question_order():
+    fixed = SimpleNamespace(
+        question_name="fixed", question_options=ROWS,
+        to_dict=lambda: {"question_options": ROWS},
+    )
+    piped = SimpleNamespace(
+        question_name="piped", question_options="{{ earlier.answer }}",
+        to_dict=lambda: {"question_options": "{{ earlier.answer }}"},
+    )
+    sample = SimpleNamespace(question_name="sample", question_options=ROWS)
+    questions = [fixed, piped, sample]
+    names = ["fixed", "piped"]
+    pins = {"fixed": [ROWS[-1]]}
+    rng = Random(42)
+    expected = Random(42)
+    draws = draw_option_permutations(questions, names, pins, rng=rng)
+    assert set(draws) == {"fixed"}
+    seed, order = draws["fixed"]
+    assert seed == expected.getrandbits(64)
+    assert order == replay_option_draw(
+        "fixed", ROWS, {"seed": seed, "pin_options": pins["fixed"]}
+    )
+    assert order[-1] == ROWS[-1]
+    assert draw_deferred_options(questions, names, {"sample": 2}, pins, rng=rng) == {
+        "piped": {"seed": expected.getrandbits(64), "pin_options": []},
+        "sample": {"seed": expected.getrandbits(64), "pin_options": [], "sample_size": 2},
+    }
 
 
 @pytest.mark.parametrize("seed,direction", [(0, "reverse"), (1, "forward")])

@@ -224,6 +224,12 @@ class DirectAnswerRegistry:
                     question.__dict__["_question_options"] = list(options)
                 else:
                     question.question_options = list(options)
+        if question.question_type == "side_by_side":
+            from .question_resolution import resolve_table_headings
+
+            question.question_columns = resolve_table_headings(
+                question.question_columns, current_answers, entry.scenario
+            )
         items = self._job_service._resolve_question_items(
             question_data,
             current_answers,
@@ -232,6 +238,27 @@ class DirectAnswerRegistry:
         )
         if isinstance(items, list) and hasattr(question, "question_items"):
             question.question_items = items
+            if getattr(question, "item_labels", None):
+                from ..questions.question_matrix import visible_item_labels
+
+                question._item_labels = visible_item_labels(items, question.item_labels)
+        if question.question_type == "matrix" and question.column_labels:
+            from ..questions.question_matrix import visible_column_labels
+            from .question_resolution import resolve_table_labels
+
+            question._column_labels = resolve_table_labels(
+                visible_column_labels(question.question_options, question.column_labels),
+                current_answers, entry.scenario,
+            )
+        if getattr(question, "item_labels", None) and (
+            question.question_type == "side_by_side"
+            or (question.question_type == "matrix" and question.column_labels)
+        ):
+            from .question_resolution import resolve_table_labels
+
+            question._item_labels = resolve_table_labels(
+                question.item_labels, current_answers, entry.scenario
+            )
         return question
 
     async def _execute_functional(self, entry: DirectAnswerEntry) -> dict:
@@ -280,6 +307,20 @@ class DirectAnswerRegistry:
                         answered_questions[question_name].answer = answer
 
                 scenario = scenario | answered_questions
+
+        if (
+            getattr(entry.question, "question_type", None) == "compute"
+            and self._job_service and entry.job_id and entry.interview_id
+        ):
+            # Direct computations bypass prompt rendering but must see the
+            # same saved permutation as the prompts that use their result.
+            from .render import _run_context
+
+            interview = self._job_service._interviews.get_definition(
+                entry.job_id, entry.interview_id
+            )
+            if interview and interview.planned_block_order:
+                scenario = scenario | {"run": _run_context(interview.iteration, interview)}
 
         kwargs = {"scenario": scenario, "agent_traits": agent_traits}
         answer_func = getattr(

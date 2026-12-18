@@ -8,6 +8,7 @@ from .exceptions import (
 from .resources import ExecutionLimits, ResourceLimitError
 from .refs import current
 from .balanced_allocation import balanced_allocator
+from .completion_quota import completion_quota
 from .call_market import call_market
 from .market_rules import (
     CallMarketRules,
@@ -95,6 +96,7 @@ from .dsl_runtime import Runtime
 
 __all__ = [
     "balanced_allocator",
+    "completion_quota",
     "seeded_integer",
     "seeded_order",
     "decimal_units",

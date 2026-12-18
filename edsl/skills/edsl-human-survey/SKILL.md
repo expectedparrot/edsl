@@ -23,3 +23,5 @@ Pipe earlier answers into browser wording or interview guides with `{{ rating.an
 For in-person interviews or places without a reliable connection, give interviewers a fieldworker link instead of the respondent link. Read `edsl:edsl-offline-surveys` before deploying, since many survey features and any changed Humanize setting can't run offline.
 
 [Schema](references/humanize-schema.md) · [Grouped pages and messages](references/grouped-pages-and-messages.md) · [Background questions](references/background-questions.md) · [Interview questions](references/question-interview.md) · [Interview languages](references/interview-languages.md) · [Partial responses](references/in-progress-responses.md) · [Live edits](references/editing-live-surveys.md)
+
+For Humanize controls used by imported Qualtrics surveys (sliders, timers, in-page conditions, tables, receipts and exits), see the [Humanize recipes for imported surveys](references/qsf-humanize-recipes.md).

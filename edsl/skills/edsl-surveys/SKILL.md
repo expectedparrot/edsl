@@ -31,3 +31,5 @@ To draw a random subset per interview, keep the multiple-choice option list or t
 - [Survey API reference](references/survey-reference.md) gives Python constructors and examples.
 
 Standalone HTML surveys and fieldworker archives use `edsl:edsl-offline-surveys`. Web layout and respondent links use `edsl:edsl-human-survey`. Model execution uses `edsl:edsl-run`.
+
+For specific Qualtrics-style designs (nested randomizers, eligible-block draws, quotas, scores, tables, timers and drawings), see the [imported survey and randomization recipes](references/qsf-design-recipes.md).

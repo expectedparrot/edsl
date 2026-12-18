@@ -145,7 +145,7 @@ Most types share `question_name` and `question_text`. The table lists additional
 | `list` | Optional `max_list_items`. | A list of open-ended items. |
 | `extract` | `answer_template`: keys and example values. | A dictionary with the requested fields. |
 | `dict` | `answer_keys`, with optional `value_types` and `value_descriptions`. | A dictionary with named, typed values. |
-| `matrix` | `question_items`, `question_options`, and optional `option_labels`. | A mapping from each item to a rating. |
+| `matrix` | `question_items`, `question_options`, and optional `item_labels`, `item_content` and `option_labels`. | A mapping from each item to a rating. |
 | `side_by_side` | `question_items`, and `question_columns`: each column's `key`, `label`, `kind`, and `options` or `fields`. | A mapping from each row to its cells, by column key. |
 | `distribution` | `question_options` and optional `tolerance`. | A probability for each option, summing to one within the tolerance. |
 
@@ -157,6 +157,33 @@ choose fewer or more from the listed options. Saving and reopening a survey
 retains this setting for each question. `ep surveys questions survey.ep` shows
 the flag alongside the saved selection limits.
 
+A numerical question can constrain both the range and the number of fractional digits. For example, `QuestionNumerical(question_name="price", question_text="Price in dollars?", min_value=0, max_decimal_places=2)` accepts `0.29` and rejects `0.291`. Set `max_decimal_places=0` for whole numbers. Native results store numeric values, so trailing zeros have no effect on the answer.
+
+Use `step` to restrict answers to equally spaced values. For example,
+`QuestionNumerical("rating", "Rate the proposal", min_value=0, max_value=100, step=5)`
+accepts 35 and rejects 36. Steps start at the minimum when one is supplied and at
+zero otherwise. Fractional steps work with a nonzero minimum: a scale starting at
+0.05 with a step of 0.1 accepts 0.15 and 0.25. If you also set
+`max_decimal_places`, answers must meet both constraints.
+
+For a numerical question that also permits an explicit nonnumeric response,
+set `not_applicable_label` on the question. For example, a respondent can
+rate a product or indicate they have never used it.
+
+```python
+from edsl import QuestionNumerical
+
+rating = QuestionNumerical(
+    "rating", "Rate the product", min_value=0, max_value=10, step=1,
+    not_applicable_label="I have never used this product",
+)
+```
+
+Selecting the alternative records the string `"NA"`. The number 0 remains
+a valid rating. Check for `"NA"` before doing arithmetic on this column.
+The model prompt includes the label and code. Coopr offers a checkbox
+alongside the input or slider. Omitting the label keeps answers numeric.
+
 Use `checkbox_matrix` when respondents may select multiple options independently in each row:
 
 ```python
@@ -166,7 +193,8 @@ q = QuestionCheckboxMatrix(
     question_name="weekly_activities",
     question_text="Which activities do you do on each day?",
     question_items=["Monday", "Tuesday", "Wednesday"],
-    question_options=["Exercise", "Cooking", "Reading"],
+    question_options=["Exercise", "Cooking", "Reading", "None"],
+    exclusive_options=["None"],
     min_selections=0,
     max_selections=2,
     option_labels={"Exercise": "Workout or sport"},
@@ -174,6 +202,20 @@ q = QuestionCheckboxMatrix(
 ```
 
 The answer maps each row label to a list, for example `{"Monday": ["Exercise", "Reading"], "Tuesday": [], "Wednesday": ["Cooking"]}`. The bounds apply independently to every row. By default, every declared row must be present and all selections must be declared options.
+
+For columns named by earlier text answers, give each column a stable
+text key. Set `column_labels` to a dictionary mapping those keys to the
+display text, using `verbatim` for participant input. A template in
+`question_options` can choose which keys appear on the current path.
+Only served keys can be submitted. Identical headings can have different
+answers. Use `ep skills show edsl-surveys --reference references/conditional-matrix-rows.md`
+for a worked example.
+
+An exclusive option must be the only selection in its row. It satisfies
+the row minimum by itself. Choosing `None` for Monday still allows
+Exercise and Cooking on Tuesday. An empty list records no selection,
+which is distinct from explicitly choosing `None`. Use exact text
+options in `exclusive_options`.
 
 Use `side_by_side` when each column of a table asks something different about the same rows:
 
@@ -342,8 +384,104 @@ ratings = Question(
 
 The response contains one configured rating per item. Use separate questions if the items need different scales or survey logic.
 
+Suppose respondents name two trips and then rate each trip. Both answers might say “Paris”. Give the rows stable keys in `question_items` and display the earlier answers through `item_labels`. Keep the two source questions before the grid even if their order varies.
+
+```python
+from edsl import QuestionFreeText, QuestionMatrix, Survey
+
+trips = Survey([
+    QuestionFreeText(question_name="recent", question_text="Where did you go most recently?"),
+    QuestionFreeText(question_name="favorite", question_text="Which trip did you like best?"),
+    QuestionMatrix(
+        question_name="rating",
+        question_text="How easy was the journey?",
+        question_items=["last_trip", "best_trip"],
+        item_labels={
+            "last_trip": "{{ recent.answer | verbatim }}",
+            "best_trip": "{{ favorite.answer | verbatim }}",
+        },
+        question_options=["Easy", "Hard"],
+        randomize_items=True,
+    ),
+])
+```
+
+The answer can contain both `{"last_trip": "Easy", "best_trip": "Hard"}` entries even when both labels are identical. Check `ep surveys show` for the keys and label templates. After a test run, compare the recorded row order with the earlier answers.
+
 </Accordion>
 </AccordionGroup>
+
+## Pictures in matrix rows
+
+To ask people to rate two maps in random order, assign each map a
+stable row key. Put the picture and any visible caption in
+`item_content`. Each `field` names a scenario image. Optional `width`
+and `height` are positive pixel counts.
+
+```python
+from edsl import FileStore, QuestionMatrix, Scenario, ScenarioList, Survey
+
+maps = QuestionMatrix(
+    question_name="maps",
+    question_text="How easy is each map to read?",
+    question_items=["first", "second"],
+    question_options=["Easy", "Hard"],
+    item_content={
+        "first": [{"field": "north", "width": 180}, "Map"],
+        "second": [{"field": "south", "width": 180}, "Map"],
+    },
+    randomize_items=True,
+)
+survey = Survey([maps])
+pictures = ScenarioList([Scenario({
+    "north": FileStore("north.png"),
+    "south": FileStore("south.png"),
+})])
+```
+
+Pass the scenarios with the survey to Humanize or use
+`survey.by(pictures)` for model interviews. The answer
+`{"first": "Easy", "second": "Hard"}` rates the north map Easy even
+if it appears second. Check both orders and reload before submitting.
+Use plain text captions and supply content for every row. Omit
+`item_labels` when using `item_content`.
+
+## Rating regions on an image
+
+For a survey that asks which parts of a picture someone likes or dislikes,
+use a matrix with one row per region. The following example allows one
+marked region. Supply a 600 by 300 pixel image with the two products side by side.
+
+```python
+from edsl import FileStore, QuestionMatrix, ScenarioList, Survey
+
+products = QuestionMatrix(
+    question_name="products",
+    question_text="Rate one product.\n\n![]({{ scenario.picture }})",
+    question_items=["Left", "Right"],
+    question_options=["Dislike", "Neutral", "Like"],
+    neutral_option="Neutral", min_non_neutral=1, max_non_neutral=1,
+)
+survey = Survey([products])
+pictures = ScenarioList.from_list("picture", [FileStore("products.png")])
+schema = {"questions": {"products": {"hot_spot": {
+    "width": 600, "height": 300, "show_outlines": True,
+    "regions": {
+        "Left": [[0, 0], [300, 0], [300, 300], [0, 300]],
+        "Right": [[300, 0], [600, 0], [600, 300], [300, 300]],
+    },
+}}}}
+```
+
+Pass the survey, scenarios and schema together to Humanize. Coopr cycles
+from Neutral to Like to Dislike and back to Neutral on each click, tap or
+keyboard activation. A valid answer could be
+`{"Left": "Dislike", "Right": "Neutral"}`. The row limits also apply to
+model answers. For a model, describe the regions in the prompt or use
+self-explanatory row names. Humanize draws the polygons in the browser.
+
+For simple on/off regions, use a checkbox with the polygon names as
+options. For a location anywhere on the picture, use `QuestionImageClick`.
 
 ## Drawing curves and sketches
 
@@ -421,6 +559,13 @@ ep surveys response-schema market.ep
 ep results export market-results.ep --column answer.housing_market --output drawings.json
 ```
 
+For a web survey, `drawing_size` limits the pad width to 256, 384 or 576
+CSS pixels for `small`, `medium` or `large`. It shrinks on narrow screens.
+The optional `show_background_text` hint disappears with the first stroke.
+These Humanize settings leave the recorded coordinates unchanged.
+Run `ep skills show edsl-surveys --reference references/drawing.md`
+for a complete example.
+
 For free drawing, omit `lines`. Dots are allowed. Each stroke can specify `style`
 (`solid`, `dashed`, `dotted` or `dash-dot`), `color` (six-digit hex with a leading
 `#`) and `width` (above 0 through 20). Defaults are solid black at width 2.
@@ -477,7 +622,7 @@ Choose a specialized type for the behavior you need:
 
 | Type | Purpose and configuration |
 | --- | --- |
-| `multiple_choice_with_other`, `checkbox_with_other` | Allow supplied choices and custom Other responses. Set `question_options` and optionally `other_option_text`; the checkbox type also supports selection bounds. |
+| `multiple_choice_with_other`, `checkbox_with_other` | Allow supplied choices and custom Other responses. Set `question_options` and optionally `other_option_text`; the checkbox type also supports selection bounds. To attach one text field to a checkbox, include its label in `question_options`, set `other_option_text` to that label, and set `inline_other` to `"optional"` or `"required"`. The requirement applies when that checkbox is selected. |
 | `dropdown` | Search a large option set. Supply `question_options`, optionally `question_options_details`, and `top_k` to bound the retrieved choices. |
 | `pydantic` | Validate a structured answer against a Pydantic class supplied as `pydantic_model`. |
 | `markdown`, `url` | Collect Markdown text or a valid absolute URL. URL validation does not establish whether the destination exists or supports a claim. |

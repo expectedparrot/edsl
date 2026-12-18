@@ -4,6 +4,7 @@
 
 - [Making questions optional](#making-questions-optional)
 - [Format options by question type](#format-options-by-question-type)
+- [Review an earlier answer](#review-an-earlier-answer)
 - [Matrix preselection](#matrix-preselection)
 - [Survey progress](#survey-progress)
 - [Requiring Expected Parrot login](#requiring-expected-parrot-login)
@@ -15,6 +16,7 @@
 - [Submitting indicator](#submitting-indicator)
 - [Full schema support matrix](#full-schema-support-matrix)
 - [Reading a deployed schema](#reading-a-deployed-schema)
+- [Initial checkbox selections](#initial-checkbox-selections)
 - [Checkbox Select all](#checkbox-select-all)
 - [Updating the schema on a live survey](#updating-the-schema-on-a-live-survey)
 
@@ -138,6 +140,28 @@ set it to `False` when respondents are likely to review and revise answers.
 ### Check numerical slider answers
 
 Run `ep humanize schema validate --survey survey.ep --schema web.json` and read the JSON `warnings`. A slider can be configured correctly yet offer values outside the saved numerical question’s answer bounds. Each warning names the question and a selectable value to check. For example, a slider from 0 to 52 by fives offers 50, which a question capped at 45 rejects. A narrower slider can be intentional. The check uses fixed answer bounds and also runs during local schema creation.
+
+### Review an earlier answer
+
+Suppose someone choosing East should see their answer again and be able to change it. Give the review its own question name and the same choices.
+
+```sh
+ep surveys create --question-type multiple_choice --question-name route --question-text 'Which route?' --option East --option West --output routes.ep
+ep surveys add-question routes.ep --question-type multiple_choice --question-name review --question-text 'Review the route' --option East --option West
+ep surveys add-skip-rule routes.ep --question review --expression "{{ route.answer }} != 'East'"
+```
+
+Save this as `review.json`.
+
+```json
+{"questions":{"review":{"preselect_from":["route"]}}}
+```
+
+```sh
+ep humanize schema validate --survey routes.ep --schema review.json --answers '{"route":"East"}'
+```
+
+Expect `data.review_answers.review` to equal `East`. This checks the initial selection. Use `ep surveys check-paths` separately to check that West skips review. Submit a changed answer and verify that the first answer is still available. For several retries, list the earlier questions newest first. A skipped attempt supplies no answer. A preselected option can be submitted unchanged.
 
 ### Matrix preselection
 
@@ -370,6 +394,57 @@ can call `Coop().get_human_survey_humanize_schema(uuid)`; it returns the stored
 schema or `None` if none was set. `.json.gz` output is compressed; other suffixes
 produce plain JSON. Inspect current settings before constructing a narrow patch,
 especially when replacing lists such as checklist items.
+
+### Initial checkbox selections
+
+Use `preselected_options` on a checkbox to start with exact option labels
+checked. Omit it to start empty. Each label must match one option, the list
+must fit the selection limit and an exclusive option must appear alone.
+Only labels in the served sample start checked. A saved answer takes
+precedence, including an empty list when the respondent cleared every box.
+
+For an image puzzle, make each named polygon a checkbox option. Supply the
+image in the last prompt block, set `hot_spot.regions` by option label and
+set `select_all` to null. For example, use `"preselected_options": ["West"]`
+to highlight the West polygon. Check the initial state in preview and
+resume after deselecting it.
+
+### Rating regions on an image
+
+For a survey that asks which parts of a picture someone likes or dislikes,
+use a matrix with one row per region. The following example allows one
+marked region. Supply a 600 by 300 pixel image with the two products side by side.
+
+```python
+from edsl import FileStore, QuestionMatrix, ScenarioList, Survey
+
+products = QuestionMatrix(
+    question_name="products",
+    question_text="Rate one product.\n\n![]({{ scenario.picture }})",
+    question_items=["Left", "Right"],
+    question_options=["Dislike", "Neutral", "Like"],
+    neutral_option="Neutral", min_non_neutral=1, max_non_neutral=1,
+)
+survey = Survey([products])
+pictures = ScenarioList.from_list("picture", [FileStore("products.png")])
+schema = {"questions": {"products": {"hot_spot": {
+    "width": 600, "height": 300, "show_outlines": True,
+    "regions": {
+        "Left": [[0, 0], [300, 0], [300, 300], [0, 300]],
+        "Right": [[300, 0], [600, 0], [600, 300], [300, 300]],
+    },
+}}}}
+```
+
+Pass the survey, scenarios and schema together to Humanize. Coopr cycles
+from Neutral to Like to Dislike and back to Neutral on each click, tap or
+keyboard activation. A valid answer could be
+`{"Left": "Dislike", "Right": "Neutral"}`. The row limits also apply to
+model answers. For a model, describe the regions in the prompt or use
+self-explanatory row names. Humanize draws the polygons in the browser.
+
+For simple on/off regions, use a checkbox with the polygon names as
+options. For a location anywhere on the picture, use `QuestionImageClick`.
 
 ### Checkbox Select all
 

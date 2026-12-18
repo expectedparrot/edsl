@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import warnings
 import zipfile
+from io import BytesIO
 from pathlib import Path
 from typing import Optional, Type
 from urllib.parse import urlparse
@@ -984,6 +985,58 @@ def read_json_at_ref(
     return json.loads(text)
 
 
+def read_json_batch_at_ref(
+    path: Path,
+    members: list[str],
+    ref: str,
+    *,
+    optional: bool = False,
+    error_cls: Type[Exception] = GitPackageError,
+):
+    """Yield (member, JSON value) in order, omitting only missing optional blobs.
+
+    Callers resolve the tree once so concurrent commits cannot mix revisions.
+    Use bounded requests to limit the serialized data held alongside decoded rows.
+    """
+    command = ["git", "-C", str(path), "cat-file", "--batch"]
+    batch_size = 64
+    for offset in range(0, len(members), batch_size):
+        batch = members[offset : offset + batch_size]
+        specs = [f"{ref}:{member}".encode() for member in batch]
+        if any(b"\0" in spec for spec in specs):
+            raise ValueError("Invalid null character in Git package path.")
+        if any(b"\n" in spec or b"\r" in spec for spec in specs):
+            # Older Git batch protocols cannot represent newlines in filenames.
+            for member in batch:
+                if optional and not git(
+                    path, "ls-tree", "-z", ref, "--", f":(literal){member}",
+                    capture=True, error_cls=error_cls,
+                ):
+                    continue
+                yield member, read_json_at_ref(path, member, ref, error_cls=error_cls)
+            continue
+        response = subprocess.run(
+            command, input=b"\n".join(specs) + b"\n", capture_output=True
+        )
+        if response.returncode:
+            raise error_cls(command, stderr=response.stderr.decode(errors="replace"))
+        stream = BytesIO(response.stdout)
+        del response
+        for member, spec in zip(batch, specs):
+            line = stream.readline()
+            if optional and line == spec + b" missing\n":
+                continue
+            header = line.split()
+            if len(header) != 3 or header[1] != b"blob" or not header[2].isdigit():
+                raise error_cls(command, stderr=f"Missing or invalid blob: {ref}:{member}")
+            body = stream.read(int(header[2]))
+            if stream.read(1) != b"\n":
+                raise error_cls(command, stderr=f"Incomplete blob: {ref}:{member}")
+            yield member, json.loads(body)
+            del body
+        stream.close()
+
+
 def read_manifest_file(path: Path) -> dict:
     manifest_path = path / "manifest.json"
     if not manifest_path.exists():
@@ -1320,31 +1373,31 @@ def clone_package(
     commits. A ``user:key@`` in the URL is used for the clone only; ``origin``
     keeps the URL without it."""
     worktree_path = new_package_worktree(destination)
-    run_git(
-        ["git", "clone", "-o", REMOTE_NAME, url, str(worktree_path)],
-        error_cls=error_cls,
-        env=http_auth_git_env(url, token),
-    )
-    if not has_commits(worktree_path):
-        shutil.rmtree(worktree_path, ignore_errors=True)
-        return None
-    if without_credentials(url) != url:
-        git(
-            worktree_path,
-            "remote",
-            "set-url",
-            REMOTE_NAME,
-            without_credentials(url),
+    try:
+        run_git(
+            ["git", "clone", "-o", REMOTE_NAME, url, str(worktree_path)],
             error_cls=error_cls,
+            env=http_auth_git_env(url, token),
         )
-    if read_manifest_file(worktree_path).get("object_type") == "FileTree":
-        from edsl.file_trees.asset_transport import hydrate_clone
-        try:
-            hydrate_clone(worktree_path, url)
-        except BaseException:
+        if not has_commits(worktree_path):
             shutil.rmtree(worktree_path, ignore_errors=True)
-            raise
-    pack_package_archive(worktree_path, destination, package_suffix=package_suffix)
+            return None
+        if without_credentials(url) != url:
+            git(
+                worktree_path,
+                "remote",
+                "set-url",
+                REMOTE_NAME,
+                without_credentials(url),
+                error_cls=error_cls,
+            )
+        if read_manifest_file(worktree_path).get("object_type") == "FileTree":
+            from edsl.file_trees.asset_transport import hydrate_clone
+            hydrate_clone(worktree_path, url)
+        pack_package_archive(worktree_path, destination, package_suffix=package_suffix)
+    except BaseException:
+        shutil.rmtree(worktree_path, ignore_errors=True)
+        raise
     return worktree_path
 
 

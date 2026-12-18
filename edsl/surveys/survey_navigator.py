@@ -332,18 +332,23 @@ class SurveyNavigator:
                 raise SurveyError(f"Group name {current_group!r} not found in survey.")
 
             _, start_idx, end_idx = current_group_tuple
-            # Recover where the previous pages landed. A jump may have skipped
-            # a before-rule at the beginning of the current page.
-            entry = self._next_renderable_question_index(0, answer_dict)
-            while entry is not EndOfSurvey and entry < start_idx:
-                previous = self._group_containing_question_index(entry)
-                if previous is None:
-                    entry = self._next_renderable_question_index(entry + 1, answer_dict)
-                else:
-                    entry = self._index_after_page(entry, previous[2], answer_dict)
-            if entry is EndOfSurvey or entry > end_idx:
-                # Preserve explicit navigation from a group outside the recorded route.
-                entry = start_idx
+            # A single-question page has one possible entry, including
+            # when navigating explicitly from a page outside the route.
+            # Avoid replaying the entire prefix for each hidden state step.
+            entry = start_idx
+            if start_idx != end_idx:
+                # Recover where the previous pages landed. A jump may have skipped
+                # a before-rule at the beginning of the current page.
+                entry = self._next_renderable_question_index(0, answer_dict)
+                while entry is not EndOfSurvey and entry < start_idx:
+                    previous = self._group_containing_question_index(entry)
+                    if previous is None:
+                        entry = self._next_renderable_question_index(entry + 1, answer_dict)
+                    else:
+                        entry = self._index_after_page(entry, previous[2], answer_dict)
+                if entry is EndOfSurvey or entry > end_idx:
+                    # Preserve explicit navigation from a group outside the recorded route.
+                    entry = start_idx
             target_idx = self._index_after_page(entry, end_idx, answer_dict)
 
         while target_idx != EndOfSurvey:

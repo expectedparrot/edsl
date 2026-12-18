@@ -5,6 +5,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel
 
+from .descriptors import QuestionTextDescriptor
 from .question_base import QuestionBase
 from .response_validator_abc import ResponseValidatorABC
 
@@ -40,6 +41,8 @@ class SurveyMessage(QuestionBase):
     without invoking a language model.
     """
 
+    # A timed interval may have navigation and a clock but no prompt.
+    question_text = QuestionTextDescriptor(allow_empty=True)
     question_type = "survey_message"
     _markdown_hint = "Continue without answering"
     _response_model = SurveyMessageResponse

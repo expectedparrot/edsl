@@ -2,19 +2,40 @@
 
 Rows:
     {% for item in question_items %}
-{{ loop.index0 }}: {{item}}
+{{ loop.index0 }}: {% if item_content is defined and item_content %}{% for part in item_content[item] %}{% if part is string %}{{ part }}{% else %}{{ scenario[part["field"]] }}{% endif %}{% endfor %}{% else %}{{ item_labels[item] if item_labels is defined and item_labels else item }}{% endif %}
+        {%- if cell_labels is defined and cell_labels %}
+        {% for text in cell_labels[item] %}
+        Column {{ loop.index0 }}: {{ text }}
+        {% endfor %}
+        {%- endif %}
     {% endfor %}
 
 Columns:
     {% for option in question_options %}
 {{ loop.index0 }}: {{option}}
-        {%- if option in option_labels %}
+        {%- if column_labels is defined and column_labels %}
+ ({{ column_labels[option] }})
+        {%- elif option in option_labels %}
  ({{option_labels[option]}})
         {%- endif %}
     {% endfor %}
 
 
+{% if neutral_option is defined and neutral_option is not none %}
+Choose a rating other than {{ neutral_option }} in {{ min_non_neutral }} to {{ max_non_neutral }} rows. Use {{ neutral_option }} for every unmarked row.
+{% endif %}
+{% if require_all_columns is defined and require_all_columns %}
+Choose exactly one different row for each column. Omit all other rows from the answer.
+{% else %}
+{% if unique_columns is defined and unique_columns %}
+Use each column at most once across all rows.
+{% endif %}
+{% if allow_partial %}
+Select one column option for each row you answer. Omit unanswered rows. Return {} if you leave all rows unanswered.
+{% else %}
 Select one column option for each row.
 {% if required %}
 All rows require a response.
-{% endif %} 
+{% endif %}
+{% endif %}
+{% endif %}

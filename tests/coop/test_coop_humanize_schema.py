@@ -526,17 +526,31 @@ class TestValidateHumanizeSchemaGeneral:
             Survey([QuestionSideBySide.example()]), humanize_schema
         )
 
-    @pytest.mark.parametrize(
-        "setting",
-        [
-            {"optional": True},
-            {"format": {"type": "table"}},
-        ],
-        ids=["optional", "format"],
-    )
-    def test_side_by_side_refuses_other_settings(self, setting):
+    def test_side_by_side_refuses_other_settings(self):
         with pytest.raises(ValidationError):
-            QUESTION_TYPE_TO_HUMANIZE_CLASS["side_by_side"].model_validate(setting)
+            QUESTION_TYPE_TO_HUMANIZE_CLASS["side_by_side"].model_validate(
+                {"format": {"type": "table"}}
+            )
+
+    def test_side_by_side_is_optional_only_without_required_columns(self):
+        # The example has a required column, which already decides for each row.
+        with pytest.raises(HumanizeSchemaValidationError, match="required columns"):
+            validate_humanize_schema(
+                Survey([QuestionSideBySide.example()]),
+                {"questions": {"activities": {"optional": True}}},
+            )
+        table = QuestionSideBySide(
+            question_name="trips",
+            question_text="Tell us about each trip.",
+            question_items=["Bus", "Train"],
+            question_columns=[
+                {"key": "often", "label": "How often?", "kind": "radio",
+                 "options": ["Daily", "Weekly"]},
+            ],
+        )
+        validate_humanize_schema(
+            Survey([table]), {"questions": {"trips": {"optional": True}}}
+        )
 
     def test_survey_message_accepts_only_empty_display_configuration(self):
         survey = Survey(
@@ -1095,6 +1109,7 @@ class TestValidateHumanizeSchemaTimeLimit:
         "edit",
         "email",
         "file_upload",
+        "image_click",
         "likert_five",
         "linear_scale",
         "list",
@@ -1439,12 +1454,13 @@ class TestValidateGroupPresentation:
         survey.question_groups = {"g0": (0, 0), "g1": (1, 1)}
         validate_humanize_schema(survey, self.GROUP)
 
-    @pytest.mark.parametrize("background_type", ["compute", "detect_ai"])
+    @pytest.mark.parametrize("background_type", ["compute", "detect_ai", "random"])
     def test_instruction_on_a_background_only_group_raises(self, background_type):
         """That group is run and passed over, taking the instruction with it."""
-        from edsl.questions import QuestionCompute, QuestionDetectAI
+        from edsl.questions import QuestionCompute, QuestionDetectAI, QuestionRandom
 
         background = {
+            "random": QuestionRandom(question_name="c0"),
             "compute": QuestionCompute(question_name="c0", question_text="{{ 1 + 1 }}"),
             "detect_ai": QuestionDetectAI(
                 question_name="c0", question_text="{{ a.answer }}"
@@ -1675,13 +1691,36 @@ class TestQuestionJavaScript:
         )
 
 
-def test_rank_choice_fields_are_refused_for_preview_and_create():
+def test_native_question_defaults_for_preview_and_create():
     from unittest.mock import Mock
-    from edsl import QuestionRank, Survey
+    from edsl import QuestionCheckBox, QuestionMatrix, QuestionRank, Survey
     from edsl.coop.coop import Coop
     from edsl.coop.exceptions import HumanizeSchemaValidationError
 
     c = Mock(spec=Coop)
+    c.url = "https://example.org"
+    c.push.return_value = {"uuid": "survey"}
+    c._send_server_request.return_value.json.return_value = {"uuid": "preview"}
+    survey = Survey(
+        [
+            QuestionCheckBox(
+                "diet", "Which apply?", ["A", "None"], exclusive_options=["None"]
+            ),
+            QuestionMatrix(
+                "m", "Rate the rows.", ["X", "Y"], ["Low", "High"], allow_partial=True
+            ),
+        ]
+    )
+    explicit = {"questions": {"m": {"optional": False}}}
+    Coop.get_survey_preview_url(c, survey, explicit)
+    assert c._send_server_request.call_args.kwargs["payload"]["humanize_schema"] == {
+        "questions": {"diet": {"exclusive_options": ["None"]}, "m": {"optional": False}}
+    }
+    assert explicit == {"questions": {"m": {"optional": False}}}
+    Coop.create_human_survey(c, survey)
+    assert c._send_server_request.call_args.kwargs["payload"]["humanize_schema"][
+        "questions"
+    ]["m"] == {"optional": True}
     rank = Survey(
         [
             QuestionRank(
@@ -1699,7 +1738,7 @@ def test_rank_choice_fields_are_refused_for_preview_and_create():
 
 def test_option_sampling_is_allowed_for_humanize():
     from edsl import QuestionMultipleChoice
-    from edsl.coop.coop_humanize_schema import refuse_rank_choice_fields
+    from edsl.coop.coop_humanize_schema import with_native_question_defaults
 
     survey = Survey(
         [
@@ -1709,8 +1748,7 @@ def test_option_sampling_is_allowed_for_humanize():
         ]
     )
 
-    refuse_rank_choice_fields(survey)
-    validate_humanize_schema(survey, {"questions": {"pick": {}}})
+    assert with_native_question_defaults(survey, None) is None
 
 
 def test_an_attention_check_cannot_sit_on_a_sampled_question():

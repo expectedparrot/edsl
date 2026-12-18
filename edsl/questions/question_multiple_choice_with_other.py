@@ -2,10 +2,12 @@ from __future__ import annotations
 from typing import Union, Literal, Optional, List, Any
 
 from jinja2 import Template
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import markdown_layout as md
+from .write_in_options import primary_write_in, split_write_in
 from .question_base import QuestionBase
+from .option_content import OptionContentMixin, _checked_option_content
 from .descriptors import QuestionOptionsDescriptor, OtherOptionTextDescriptor
 from .decorators import inject_exception
 from .question_multiple_choice import (
@@ -68,6 +70,20 @@ def create_response_model_with_other(choices: List[str], permissive: bool = Fals
     return ChoiceWithOtherResponse
 
 
+def _write_in_model(options, modes):
+    """Validate exact label identities, including labels that contain colons."""
+    class NamedWriteInResponse(BaseMultipleChoiceWithOtherResponse):
+        answer: str
+
+        @field_validator("answer")
+        @classmethod
+        def validate_write_in(cls, answer):
+            split_write_in(answer, options, modes)
+            return answer
+
+    return NamedWriteInResponse
+
+
 class MultipleChoiceWithOtherResponseValidator(MultipleChoiceResponseValidator):
     """
     Validator for multiple choice with "other" responses.
@@ -95,7 +111,7 @@ class MultipleChoiceWithOtherResponseValidator(MultipleChoiceResponseValidator):
         'Other: Paris'
     """
 
-    required_params = ["question_options", "use_code", "other_option_text"]
+    required_params = ["question_options", "use_code", "other_option_text", "write_in_options"]
 
     def __init__(self, **kwargs):
         """
@@ -103,7 +119,10 @@ class MultipleChoiceWithOtherResponseValidator(MultipleChoiceResponseValidator):
 
         Ensures that other_option_text is added to the question_options.
         """
+        kwargs.setdefault("write_in_options", None)
         super().__init__(**kwargs)
+        if self.write_in_options:
+            return
 
         # Make sure other_option_text is always in the list of valid options
         question_options = list(self.question_options)
@@ -135,6 +154,11 @@ class MultipleChoiceWithOtherResponseValidator(MultipleChoiceResponseValidator):
         Returns:
             A validated response dict with the full answer string preserved
         """
+        if self.write_in_options:
+            # The legacy validator guesses a single Other label and may repair
+            # an invalid answer into a different, unintended selection.
+            return self._extract_answer(self._base_validate(self._preprocess(response_dict)))
+
         # Create a copy to avoid modifying the original that may be needed elsewhere
         response_dict = response_dict.copy()
         answer = str(response_dict.get("answer", ""))
@@ -275,7 +299,7 @@ class MultipleChoiceWithOtherResponseValidator(MultipleChoiceResponseValidator):
     ]
 
 
-class QuestionMultipleChoiceWithOther(QuestionBase):
+class QuestionMultipleChoiceWithOther(OptionContentMixin, QuestionBase):
     """
     A question that prompts the agent to select one option from a list of choices or specify "Other".
 
@@ -355,6 +379,8 @@ class QuestionMultipleChoiceWithOther(QuestionBase):
         Returns:
             The processed result object
         """
+        if self.write_in_options:
+            return result
         # Process each result in the results list
         for r in result:
             if "answer" in r:
@@ -396,6 +422,8 @@ class QuestionMultipleChoiceWithOther(QuestionBase):
             question_name=self.question_name,
             question_text=self.question_text,
             question_options=self.question_options,
+            option_content=self.option_content,
+            option_labels=self.option_labels,
         )
 
     @property
@@ -419,6 +447,9 @@ class QuestionMultipleChoiceWithOther(QuestionBase):
         question_presentation: Optional[str] = None,
         permissive: bool = False,
         other_option_text: str = "Other",
+        write_in_options: Optional[dict[str, Literal["optional", "required"]]] = None,
+        option_content: Optional[dict[str, list[str | dict]]] = None,
+        option_labels: Optional[dict[str, str]] = None,
     ):
         """
         Initialize a new multiple choice with "Other" question.
@@ -432,8 +463,16 @@ class QuestionMultipleChoiceWithOther(QuestionBase):
             The actual text of the question to be asked.
 
         question_options : Union[list[str], list[list], list[float], list[int]]
-            The list of options the agent can select from. The "Other" option will be
-            automatically added to this list.
+            Available options. By default the question adds an "Other" option.
+
+        option_labels : dict, optional
+            Display text for each fixed answer key. Labels may reference prior
+            answers. The submitted choice and its write-in mode use the key.
+
+        write_in_options : dict, optional
+            Map listed choices to "optional" or "required" for text entry.
+            The answer is the selected label, followed by ": " and the entered
+            text when provided. Requires text options and use_code=False.
 
         include_comment : bool, default=True
             Whether to include a comment field in the response.
@@ -467,7 +506,24 @@ class QuestionMultipleChoiceWithOther(QuestionBase):
         self.question_name = question_name
         self.question_text = question_text
         self.question_options = question_options
+        if write_in_options is not None:
+            other_option_text = primary_write_in(
+                question_options, write_in_options, other_option_text, use_code
+            )
+            self._write_in_options = dict(write_in_options)
         self.other_option_text = other_option_text
+        if option_content is not None:
+            if use_code or other_option_text not in question_options:
+                raise ValueError("Picture write-ins use listed option keys without enumeration.")
+            self._option_content = _checked_option_content(question_options, option_content)
+
+        if option_labels is not None:
+            if (not write_in_options or option_content is not None
+                    or not isinstance(option_labels, dict) or set(option_labels) != set(question_options)
+                    or not all(k.strip() and "{" not in k and "}" not in k for k in question_options)
+                    or not all(isinstance(v, str) for v in option_labels.values())):
+                raise ValueError("Named write-ins require one text label per fixed key and no option_content.")
+            self._option_labels = dict(option_labels)
 
         # Add other specific attributes
         self._include_comment = include_comment
@@ -476,10 +532,22 @@ class QuestionMultipleChoiceWithOther(QuestionBase):
         self.question_presentation = question_presentation
         self.permissive = permissive
 
+    @property
+    def option_labels(self):
+        """Displayed text by stable answer key, including choices with text fields."""
+        return getattr(self, "_option_labels", None)
+
+    @property
+    def write_in_options(self):
+        return getattr(self, "_write_in_options", None)
+
     def create_response_model(self, replacement_dict: Optional[dict] = None):
         """Create a response model that allows for the 'Other' option."""
         if replacement_dict is None:
             replacement_dict = {}
+
+        if self.write_in_options:
+            return _write_in_model(self.question_options, self.write_in_options)
 
         # Create options list with other_option_text and "Other" options added
         options = list(self.question_options)
@@ -499,6 +567,19 @@ class QuestionMultipleChoiceWithOther(QuestionBase):
     @property
     def question_html_content(self) -> str:
         """Return the HTML version of the question with the Other option."""
+        if self.write_in_options:
+            from jinja2 import Environment
+
+            return Environment(autoescape=True).from_string("""
+            {% for option in options %}
+            <label><input type="radio" name="{{ name }}" value="{{ option }}">{{ labels.get(option, option) }}</label>
+            {% if option in modes %}
+            <input type="text" name="{{ name }}_other_text_{{ loop.index0 }}"
+                   aria-label="{{ labels.get(option, option) }}">
+            {% endif %}
+            {% endfor %}
+            """).render(name=self.question_name, options=self.question_options, modes=self.write_in_options,
+                        labels=self.option_labels or {})
         if hasattr(self, "option_labels"):
             option_labels = self.option_labels
         else:

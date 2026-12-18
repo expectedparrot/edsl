@@ -59,6 +59,7 @@ def native_controls():
         question_text="Select all that apply.",
         question_options=["A", "B", "None"],
         use_code=False,
+        exclusive_options=["None"],
     )
     rank = QuestionRank(
         question_name="rank",
@@ -75,6 +76,7 @@ def native_controls():
     for mode, settings in [
         ("standard", {}),
         ("permissive", {"permissive": True}),
+        ("optional_rows", {"allow_partial": True}),
     ]:
         question = QuestionMatrix(
             question_name="rating",
