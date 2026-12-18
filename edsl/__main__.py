@@ -455,7 +455,7 @@ def humanize(ctx):
                 "background", "schedules", "deliveries", "callbacks",
                 "agent-list", "persona-list", "agent-access", "schema", "css", "custom-js-access",
                 "email-access",
-                "assets", "prolific",
+                "assets", "prolific", "voice",
             ],
             "help": "Use 'ep humanize <command> --help' for details. To trace local respondent screens, "
                     "use ep surveys check-paths SURVEY --schema SCHEMA --routes ROUTES --page-csv screens.csv.",

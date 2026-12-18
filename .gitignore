@@ -22,6 +22,7 @@ _build/*
 *csv
 *txt
 *html
+!edsl/surveys/assets/voice_interview.html
 .backups
 .DS_Store
 .coverage

@@ -4186,6 +4186,7 @@ class TestHumanizeCli:
             "email-access",
             "assets",
             "prolific",
+            "voice",
         ]
 
     def test_humanize_schema_group_lists_commands(self):

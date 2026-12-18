@@ -8,7 +8,7 @@ classifiers = [ "Topic :: Scientific/Engineering :: Artificial Intelligence", "T
 description = "Create and analyze LLM-based surveys"
 documentation = "https://docs.expectedparrot.com"
 homepage = "https://www.expectedparrot.com/"
-include = [ { path = "edsl/sharedstate/explorer_assets/*", format = ["sdist", "wheel"] }, "edsl/questions/templates/**/*", "edsl/assistants/EDSL_SPECIFICATION.md", "edsl/cli_commands/study_resources/**/*", "edsl/skills/**/*", "edsl/examples/**/*", { path = "edsl/surveys/offline/app.*", format = ["sdist", "wheel"] }, { path = "edsl/surveys/assets/expected_parrot_logo.png", format = ["sdist", "wheel"] },]
+include = [ { path = "edsl/sharedstate/explorer_assets/*", format = ["sdist", "wheel"] }, "edsl/questions/templates/**/*", "edsl/assistants/EDSL_SPECIFICATION.md", "edsl/cli_commands/study_resources/**/*", "edsl/skills/**/*", "edsl/examples/**/*", { path = "edsl/surveys/offline/app.*", format = ["sdist", "wheel"] }, { path = "edsl/surveys/assets/voice_interview.html", format = ["sdist", "wheel"] }, { path = "edsl/surveys/assets/expected_parrot_logo.png", format = ["sdist", "wheel"] },]
 keywords = [ "LLM", "social science", "surveys", "user research",]
 license = "MIT"
 name = "edsl"
@@ -39,6 +39,7 @@ tenacity = "^8.2.3"
 psutil = "^6.1.0"
 
 [tool.poetry.extras]
+voice = ["twilio"]
 hf = [ "datasets", "huggingface-hub", "pyarrow",]
 inference = [ "openai", "groq", "boto3", "anthropic", "azure-ai-inference", "google-genai", "mistralai", "sqlalchemy",]
 file-formats = [ "python-docx", "openpyxl", "pypdf2", "python-pptx", "pandas",]
@@ -55,6 +56,10 @@ gcp = [ "google-cloud-storage",]
 [tool.poetry.scripts]
 edsl = "edsl.__main__:main"
 ep = "edsl.__main__:main"
+
+[tool.poetry.dependencies.twilio]
+version = "^9.0"
+optional = true
 
 [tool.ty.rules]
 unresolved-import = "ignore"
