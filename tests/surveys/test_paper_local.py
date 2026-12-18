@@ -411,3 +411,99 @@ def test_review_survey_answers_settle_open_fields(tmp_path):
     assert read.select("answer.why", "agent.paper_reviewed", "agent.paper_needs_review").to_list() == [
         ("Because", ["why"], False)
     ]
+
+
+def test_blank_answer_a_rule_cannot_use_holds_only_its_copy(tmp_path):
+    from edsl.jobs import Jobs
+
+    survey = Survey(
+        [
+            QuestionLinearScale(question_name="conf", question_text="Sure?", question_options=[1, 2, 3, 4, 5]),
+            QuestionYesNo(question_name="more", question_text="More?"),
+        ]
+    ).add_skip_rule("more", "{{ conf.answer }} > 3")
+    pdf, _ = build_forms(survey, "Rule", humanize_schema={})
+    blank = tmp_path / "blank.pdf"
+    blank.write_bytes(pdf)
+    fill_pdf(blank, {"conf": 2, "more": "Yes"}, tmp_path / "f.pdf")
+    sheets = [scan(blank, tmp_path / "s0.pdf"), scan(tmp_path / "f.pdf", tmp_path / "s1.pdf")]
+    report = {}
+    results = Jobs(survey).read_scans(sheets, title="Rule", humanize_schema={}, report=report)
+    assert results.select("answer.conf", "answer.more", "agent.paper_needs_review").to_list() == [
+        (None, None, True),
+        (2, "Yes", False),
+    ]
+    assert [item["copy"] for item in report["review"]] == ["copy-0001"]
+    assert "skip logic" in report["review"][0]["issues"]["conf"]
+
+
+def test_combined_answer_errors_reach_the_review_survey(tmp_path):
+    from edsl import QuestionRank
+    from edsl.surveys.paper_local import add_review_crops, build_results, read_scans, review_survey
+
+    survey = Survey(
+        [
+            QuestionRank(question_name="r", question_text="Rank", question_options=["a", "b", "c"]),
+            QuestionCheckBox(question_name="c", question_text="Pick", question_options=["x", "y", "z"], max_selections=1),
+        ]
+    )
+    pdf, form = build_forms(survey, "Combined", humanize_schema={})
+    blank = tmp_path / "blank.pdf"
+    blank.write_bytes(pdf)
+    copies, _ = read_scans([scan(blank, tmp_path / "s.pdf")], form)
+    # Each row and the circles read cleanly; only the joined answers break the rules.
+    copies[0]["sheets"][0]["answers"].update({"r.1": 1, "r.2": 1, "r.3": 2, "c": ["x", "y"]})
+    _, review = build_results(form, copies)
+    assert set(review[0]["issues"]) == {"r.1", "r.2", "r.3", "c"}
+    add_review_crops(form, copies, review)
+    people = review_survey(form, copies, tmp_path / "crops", only={"copy-0001": review[0]["issues"]})
+    assert len(people.survey.question_names) == 4
+
+
+def test_coded_choices_keep_their_printed_labels(tmp_path):
+    from edsl.jobs import Jobs
+
+    survey = Survey(
+        [
+            QuestionMultipleChoice(
+                question_name="color", question_text="Color?", question_options=["red", "blue"], use_code=True
+            ),
+            QuestionCheckBox(
+                question_name="tags", question_text="Tags?", question_options=["a", "b", "c"], use_code=True
+            ),
+        ]
+    )
+    pdf, _ = build_forms(survey, "Coded", humanize_schema={})
+    blank = tmp_path / "blank.pdf"
+    blank.write_bytes(pdf)
+    fill_pdf(blank, {"color": "blue", "tags": ["a", "c"]}, tmp_path / "f.pdf")
+    report = {}
+    results = Jobs(survey).read_scans(
+        [scan(tmp_path / "f.pdf", tmp_path / "s.pdf")], title="Coded", humanize_schema={}, report=report
+    )
+    assert results.select("answer.color", "answer.tags").to_list() == [("blue", ["a", "c"])]
+    assert report["review"] == []
+
+
+def test_uncertain_transcriptions_stay_open():
+    from edsl.surveys.paper_local import reading_value
+
+    text = {"kind": "free_text", "format": "string"}
+    for reply in ("Because [unclear]", "[UNCLEAR] it rains", "?"):
+        with pytest.raises(ValueError):
+            reading_value(text, reply)
+
+
+def test_skipped_questions_need_no_review(printed, tmp_path):
+    from edsl.surveys.paper_local import build_results, read_scans
+
+    job, blank = printed
+    fill_pdf(blank, [{"capital": "Paris", "colors": ["red"], "visited": "No", "conf": 3}], tmp_path / "f.pdf")
+    _, form = build_forms(job, "Flag quiz")
+    copies, _ = read_scans([scan(tmp_path / "f.pdf", tmp_path / "s.pdf", pages={0, 1})], form)
+    # Handwriting in the year box, which the No answer skips.
+    sheet = next(s for s in copies[0]["sheets"] if "year" in s["answers"])
+    sheet["issues"]["year"] = "Transcribe the handwriting."
+    results, review = build_results(form, copies)
+    assert results.select("agent.paper_needs_review").to_list() == [False]
+    assert all("year" not in item["issues"] for item in review)

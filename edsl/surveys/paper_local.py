@@ -627,6 +627,53 @@ def _crop_box(field, canvas_width):
     return None
 
 
+def _crop_field(field, aligned, canvas_width, v):
+    """The PNG a reviewer sees for one field, or None when it has no printed area."""
+    box = _crop_box(field, canvas_width)
+    if not box:
+        return None
+    x, y, right, bottom = (max(0, round(3 * i)) for i in box)
+    return _encode_png(v, aligned[y:bottom, x:right])
+
+
+def add_review_crops(form, copies, review, v=None):
+    """Crop fields flagged after reading, such as combined answers that fail checks.
+
+    read_sheet crops only what it could not settle itself; this rereads the few
+    sheets whose later flags have no crop yet, so every flag can be reviewed.
+    """
+    from .paper_fields import physical_fields
+
+    wanted = {}
+    for item in review:
+        n = int(item["copy"].split("-")[1])
+        copy = copies[n - 1]
+        layout = form["layouts"][copy["version"]]
+        fields = {f["name"]: f for f in physical_fields(layout["fields"])}
+        for name in item["issues"]:
+            field = fields.get(name)
+            if field is None or any(name in s["crops"] for s in copy["sheets"]):
+                continue
+            sheet = copy["sheets"][field.get("page", 1) - 1]
+            wanted.setdefault(sheet["source"]["file"], []).append((sheet, layout, field))
+    if not wanted:
+        return
+    v = v or _vision()
+    for path, needs in wanted.items():
+        pages = {sheet["source"]["page"] for sheet, _, _ in needs}
+        for number, image in scan_images(path, v):
+            if number not in pages:
+                continue
+            for sheet, layout, field in needs:
+                if sheet["source"]["page"] != number:
+                    continue
+                aligned, _ = _align(image, layout, v)
+                width = layout.get("canvas_size", (612, 792))[0]
+                crop = _crop_field(field, aligned, width, v)
+                if crop:
+                    sheet["crops"][field["name"]] = crop
+
+
 def read_sheet(image, form, v=None):
     """Read one sheet image. Returns version, page, answers, issues, notes and crops.
 
@@ -688,10 +735,9 @@ def read_sheet(image, form, v=None):
             crops[NAME_FIELD] = _encode_png(v, aligned[y:bottom, x - 6 : right + 6])
     for field in fields:
         if field["name"] in issues or field["name"] in notes:
-            box = _crop_box(field, canvas_width)
-            if box:
-                x, y, right, bottom = (max(0, round(3 * i)) for i in box)
-                crops[field["name"]] = _encode_png(v, aligned[y:bottom, x:right])
+            crop = _crop_field(field, aligned, canvas_width, v)
+            if crop:
+                crops[field["name"]] = crop
     return dict(
         version=version, page=page, answers=answers, issues=issues, notes=notes, crops=crops
     )
@@ -785,20 +831,26 @@ def _submitted(q, field, answers):
         return q.response_model.model_validate({"answer": answer}).model_dump(mode="json")[
             "answer"
         ]
-    if kind == "rank" and isinstance(answer, list) and getattr(q, "use_code", False):
-        # Rank validates option codes; Results hold the option text, as in a model run.
-        options = list(q.question_options)
-        if any(choice not in options for choice in answer):
-            raise ValueError("Check the ranked options.")
-        q._validate_answer({"answer": [options.index(choice) for choice in answer]})
-        return answer
     if kind == "budget" and isinstance(answer, list):
         answer = {str(k): amount for k, amount in zip(q.question_options, answer)}
+    coded = kind in CODED_KINDS and getattr(q, "use_code", False)
+    if coded:
+        # These validate option codes; Results hold the option text, as in a model run.
+        options = list(q.question_options)
+        labels = answer if isinstance(answer, list) else [answer]
+        if any(choice not in options for choice in labels):
+            raise ValueError("Check the marked options.")
+        codes = [options.index(choice) for choice in labels]
+        checked = codes if isinstance(answer, list) else codes[0]
     try:
-        validated = q._validate_answer({"answer": answer})
+        validated = q._validate_answer({"answer": checked if coded else answer})
     except Exception as exc:
         raise ValueError(str(exc).splitlines()[0] if str(exc) else "Check the marked answer.")
-    return validated["answer"]
+    return answer if coded else validated["answer"]
+
+
+# Question types that validate option codes when use_code is set.
+CODED_KINDS = {"multiple_choice", "checkbox", "dropdown", "rank"}
 
 
 def evaluate(survey, layout, answers):
@@ -814,6 +866,7 @@ def evaluate(survey, layout, answers):
     def blank(name):
         return all(answers.get(key) in (None, "", []) for key in groups.get(name, [name]))
 
+    stuck = None
     q = survey.next_question()
     while q != EndOfSurvey:
         name = q.question_name
@@ -832,12 +885,26 @@ def evaluate(survey, layout, answers):
             question_options=getattr(q, "question_options", None),
         )
         values[name] = answer
-        q = survey.next_question(q, values)
+        try:
+            q = survey.next_question(q, values)
+        except Exception:
+            # A rule that cannot use this answer (often a blank) holds only this copy.
+            # The rule's own error quotes its template, which must not reach review text.
+            issues[name] = (
+                "The survey's skip logic could not use this answer, so later questions "
+                "were not routed."
+            )
+            stuck = name
+            break
     for name in survey.question_names:
         if name in entries:
             continue
         if not blank(name):
-            notes[name] = "Marked, but an earlier answer skips it; recorded as skipped."
+            notes[name] = (
+                f"Marked, but not routed because the skip logic stopped at {stuck}."
+                if stuck
+                else "Marked, but an earlier answer skips it; recorded as skipped."
+            )
         entries[name] = dict(
             answer=None, comment=None, question_presented=False, question_options=None
         )
@@ -937,7 +1004,8 @@ def reading_value(field, text):
         t = t.strip("`").removeprefix("json").strip()
     if t.upper() in ("", "BLANK", "NONE"):
         return [] if field.get("kind") == "checkbox" and field.get("bubbles") else None
-    if t.upper() == "UNCLEAR":
+    # UNCLEAR is the model's reply; ? is what the review survey asks a person to type.
+    if t.upper() == "UNCLEAR" or t == "?":
         raise ValueError("The reader could not tell.")
     if field.get("bubbles"):
         if field["kind"] == "checkbox":
@@ -965,7 +1033,13 @@ def reading_value(field, text):
     if field.get("format") in ("integer", "number"):
         number = float(t.replace(",", ""))
         return int(number) if number.is_integer() else number
+    if UNCLEAR_MARK in t.lower():
+        # A partial transcription stays open for a person rather than being saved.
+        raise ValueError(f"Part of the handwriting was marked {UNCLEAR_MARK}.")
     return t
+
+
+UNCLEAR_MARK = "[unclear]"
 
 
 def review_job(form, copies, folder):
@@ -1292,10 +1366,18 @@ def build_results(form, copies, *, corrections=None, readings=None):
             notes.pop(name, None)
         entries, logic_issues, logic_notes = evaluate(survey, layout, answers)
         notes.update(logic_notes)
+        for name, entry in entries.items():
+            if not entry["question_presented"]:
+                # Routing discards a skipped answer, so its reading needs no review.
+                for key in [k for k in issues if k == name or k.startswith(name + ".")]:
+                    del issues[key]
+        printed = {f["name"]: f for f in layout["fields"]}
         for name, message in logic_issues.items():
             # A part already flagged by the reader explains the question's own error.
             if not any(key == name or key.startswith(name + ".") for key in issues):
-                issues[name] = message
+                # Flag the printed parts, so a reviewer sees each one's crop.
+                for part in printed.get(name, {}).get("parts") or [{"name": name}]:
+                    issues[part["name"]] = message
         for name, entry in entries.items():
             entry["comment"] = _paper_comment(name, entry, issues, notes)
         scenario = _scenario_data(form["scenarios"][version])
@@ -1370,6 +1452,8 @@ def read_paper_results(
             readings = pending.by(model).run(**options)
         parsed = readings_from_results(readings, form, copies) if readings is not None else {}
         results, review = build_results(form, copies, corrections=corrections, readings=parsed)
+        if make_review_survey or review_dir is not None:
+            add_review_crops(form, copies, review, v)
         # People see only what the scanner and any model left unresolved.
         people = None
         if make_review_survey:
@@ -1381,11 +1465,15 @@ def read_paper_results(
             work.cleanup()
     if review_dir is not None:
         for item in review:
-            item["crops"] = {
-                name: str(Path(review_dir) / f"{item['copy']}.{name}.png")
-                for name in {**item["issues"], **item["notes"]}
-                if (Path(review_dir) / f"{item['copy']}.{name}.png").exists()
-            }
+            copy = copies[int(item["copy"].split("-")[1]) - 1]
+            images = {k: png for s in copy["sheets"] for k, png in s["crops"].items()}
+            item["crops"] = {}
+            for name in {**item["issues"], **item["notes"]}:
+                path = Path(review_dir) / f"{item['copy']}.{name}.png"
+                if not path.exists() and name in images:
+                    path.write_bytes(images[name])
+                if path.exists():
+                    item["crops"][name] = str(path)
     report = dict(form_id=form["form_id"], copies=len(copies), rejected=rejected, review=review)
     if make_review_job:
         report["review_job"] = pending
