@@ -26,7 +26,7 @@ teammate, and find it in the object catalog once your server supports session ob
 
 ```bash
 ep push pretesting.ep --alias pretesting --visibility private
-ep share pretesting.ep --user teammate@example.org
+ep share pretesting.ep --user teammate@example.org --role comment
 ep objects search --type research_agent_session --query pretesting --page 1 --page_size 20
 ep unshare pretesting.ep --user teammate@example.org
 ```

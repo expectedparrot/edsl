@@ -60,6 +60,7 @@ from .utils import (
 
 from ..jobs.data_structures import AlertOnCompletionConfig
 from .coop_functions import CoopFunctionsMixin
+from .coop_sharing import CoopSharingMixin, check_push_roles
 from .coop_regular_objects import CoopRegularObjects
 from .coop_jobs_objects import CoopJobsObjects
 from .coop_prolific_filters import CoopProlificFilters
@@ -167,7 +168,7 @@ def _git_remote(response) -> dict:
     return {"git_remote_url": url} if url else {}
 
 
-class Coop(CoopFunctionsMixin):
+class Coop(CoopFunctionsMixin, CoopSharingMixin):
     """
     Client for the Expected Parrot API that provides cloud-based functionality for EDSL.
 
@@ -1960,117 +1961,6 @@ class Coop(CoopFunctionsMixin):
                 "visibility": visibility,
                 "json_string": None,
             },
-        )
-        self._resolve_server_response(response)
-        return response.json()
-
-    ################
-    # Object Sharing
-    ################
-    def get_object_shared_users(self, url_or_uuid: Union[str, UUID]) -> dict:
-        """
-        List all users an object is currently shared with.
-
-        You must be the owner of the object to call this.
-
-        Parameters:
-            url_or_uuid (Union[str, UUID]): The UUID or URL of the object.
-
-        Returns:
-            dict: A dict with:
-                - shared_with: list of dicts with "username" and "email"
-                - unregistered_shared_with: list of dicts with "email" (for non-registered users)
-
-        Raises:
-            CoopServerResponseError: If the server returns an error.
-
-        Example:
-            >>> coop.get_object_shared_users("123e4567-e89b-12d3-a456-426614174000")
-            {'shared_with': [...], 'unregistered_shared_with': [...]}
-        """
-        obj_uuid = self._resolve_to_uuid(url_or_uuid)
-        response = self._send_server_request(
-            uri="api/v0/object/share",
-            method="GET",
-            params={"uuid": obj_uuid},
-        )
-        self._resolve_server_response(response)
-        content = response.json()
-        return {
-            "shared_with": content.get("shared_with", []),
-            "unregistered_shared_with": content.get("unregistered_shared_with", []),
-        }
-
-    def share_object(
-        self, url_or_uuid: Union[str, UUID], username_or_email: str
-    ) -> dict:
-        """
-        Share an object with another Expected Parrot user.
-
-        You must be the owner of the object. The recipient can be identified by
-        username or email address. If no account exists for the email, an invitation
-        is sent and access is granted when they sign up.
-
-        Parameters:
-            url_or_uuid (Union[str, UUID]): The UUID or URL of the object to share.
-            username_or_email (str): The username or email of the recipient.
-
-        Returns:
-            dict: A dict with:
-                - message: Confirmation message
-                - username: The recipient's username (if they have an account)
-                - email: The recipient's email
-
-        Raises:
-            CoopServerResponseError: If the server returns an error (e.g., object not
-                found, already shared, sharing with yourself).
-
-        Example:
-            >>> coop.share_object("123e4567-e89b-12d3-a456-426614174000", "alice")
-            {'message': 'Successfully shared with alice.', 'username': 'alice', 'email': '...'}
-        """
-        obj_uuid = self._resolve_to_uuid(url_or_uuid)
-        response = self._send_server_request(
-            uri="api/v0/object/share",
-            method="POST",
-            payload={"uuid": obj_uuid, "username_or_email": username_or_email},
-        )
-        self._resolve_server_response(response)
-        content = response.json()
-        return {
-            "message": content.get("message"),
-            "username": content.get("username"),
-            "email": content.get("email"),
-        }
-
-    def unshare_object(
-        self, url_or_uuid: Union[str, UUID], username_or_email: str
-    ) -> dict:
-        """
-        Remove a user's access to an object.
-
-        You must be the owner of the object. Accepts either a username or email address.
-
-        Parameters:
-            url_or_uuid (Union[str, UUID]): The UUID or URL of the object.
-            username_or_email (str): The username or email of the user to remove.
-
-        Returns:
-            dict: A dict with a "message" confirmation key.
-
-        Raises:
-            CoopServerResponseError: If the server returns an error (e.g., object not
-                shared with that user).
-
-        Example:
-            >>> coop.unshare_object("123e4567-e89b-12d3-a456-426614174000", "alice")
-            {'message': 'Removed access for alice.'}
-        """
-        obj_uuid = self._resolve_to_uuid(url_or_uuid)
-        response = self._send_server_request(
-            uri="api/v0/object/unshare",
-            method="POST",
-            payload={"uuid": obj_uuid, "username_or_email": username_or_email},
         )
         self._resolve_server_response(response)
         return response.json()
@@ -7764,12 +7654,20 @@ class Coop(CoopFunctionsMixin):
         visibility: Optional[VisibilityType] = "private",
         force: bool = False,
         git_repo: bool = False,
+        share_with: Optional[Mapping[str, str]] = None,
+        org_role: Optional[str] = None,
+        owner_email: Optional[str] = None,
     ) -> "Scenario":
         """
         Upload an EDSL object to Coop via a signed GCS URL (PUT), then confirm the upload.
 
         Parameters:
             object: The EDSL object to upload (e.g. Survey, Scenario).
+            share_with: ``{username_or_email: role}`` to share it with; roles
+                are viewer, commenter and editor (or view, comment, edit).
+            org_role: The role everyone in your org gets.
+            owner_email: Make this Expected Parrot user the owner once it is
+                uploaded; you keep editor access. Not for jobs.
 
         Returns:
             Scenario: Coop upload metadata as a ``Scenario`` so notebooks/terminals keep
@@ -7786,6 +7684,8 @@ class Coop(CoopFunctionsMixin):
 
         # Validate alias before attempting to push
         self._validate_alias(alias)
+        check_push_roles(share_with, org_role)
+        owner_payload = {"owner_email": owner_email} if owner_email else {}
 
         object_type = ObjectRegistry.get_object_type_by_edsl_class(object)
         if object_type == "research_agent_session" and description is None:
@@ -7807,6 +7707,7 @@ class Coop(CoopFunctionsMixin):
                 "visibility": visibility,
                 "object_hash": object_hash,
                 "version": self._edsl_version,
+                **owner_payload,
             },
         )
         response_json = response.json()
@@ -7841,13 +7742,17 @@ class Coop(CoopFunctionsMixin):
 
                 # Get complete metadata after the patch
                 metadata = self.get_metadata(alias_url)
+                self._share_on_push(metadata["uuid"], share_with, org_role)
+                if owner_email:
+                    self.transfer_ownership(metadata["uuid"], owner_email, drop_alias=True)
+                    metadata = self.get_metadata(metadata["uuid"])
 
                 # Return as Scenario for Rich table repr (dict alone loses notebook formatting).
                 return Scenario(
                     {
                         "object_type": object_type,
                         "url": metadata.get("url"),
-                        "alias": alias,
+                        "alias": metadata.get("alias"),
                         "alias_url": metadata.get("alias_url"),
                         "uuid": metadata.get("uuid"),
                         "description": metadata.get("description"),
@@ -7934,13 +7839,22 @@ class Coop(CoopFunctionsMixin):
 
             raise CoopResponseError("No object_uuid was returned from the push request")
 
+        # The pusher still owns it until confirm, so it can share it now.
+        self._share_on_push(object_uuid, share_with, org_role)
+
         # Confirm the upload completion
         confirm_response = self._send_server_request(
             uri="api/v0/object/confirm-upload",
             method="POST",
-            payload={"object_uuid": object_uuid, **({"git_repo": True} if git_repo else {})},
+            payload={
+                "object_uuid": object_uuid,
+                **({"git_repo": True} if git_repo else {}),
+                **owner_payload,
+            },
         )
         self._resolve_server_response(confirm_response)
+        if owner_email:
+            owner_username = self._pushed_owner(object_uuid, owner_email).get("username")
 
         return Scenario(
             {

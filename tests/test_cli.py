@@ -17,6 +17,7 @@ import pytest
 from click.testing import CliRunner
 
 import edsl.__main__ as cli_module
+from edsl.base.coop_accessor import UNSET
 from edsl.cli_commands.models import _select_model_profile
 
 try:
@@ -243,6 +244,7 @@ class TestCliModuleBoundaries:
             "settings",
             "share",
             "shared",
+            "transfer",
             "unshare",
             "update-metadata",
             "validate",
@@ -1810,13 +1812,16 @@ class TestCliSmokeFlows:
                 assert identifier.endswith("/content/alice/survey")
                 return {"uuid": "survey-uuid", "alias": "survey"}
 
-            def get_object_shared_users(self, identifier):
-                assert identifier.endswith("/content/alice/survey")
-                return {"shared_with": [], "unregistered_shared_with": []}
+            def __init__(self, url=None):
+                pass
 
-            def share_object(self, identifier, username_or_email):
+            def get_permissions(self, identifier):
                 assert identifier.endswith("/content/alice/survey")
-                return {"message": "shared", "email": username_or_email}
+                return {"my_role": "owner", "users": [], "pending": []}
+
+            def update_permissions(self, identifier, **changes):
+                assert identifier.endswith("/content/alice/survey")
+                return {"my_role": "owner", "users": [{"email": "bob@example.com", "role": "viewer"}]}
 
             def remote_inference_list(self, **kwargs):
                 return [{"uuid": "job-uuid", "status": "completed", "results_uuid": "results-uuid"}]
@@ -3366,56 +3371,136 @@ class TestRemoteObjectCommands:
         out = json.loads(result.output)
         assert out["data"]["alias"] == "new-alias"
 
-    def test_share_and_unshare(self, monkeypatch):
+    @pytest.fixture
+    def sharing_coop(self, monkeypatch):
+        """A fake Coop that records each permission call."""
         import edsl.coop
 
         calls = []
 
         class FakeCoop:
-            def share_object(self, identifier, username_or_email):
-                calls.append(("share", identifier, username_or_email))
-                return {"message": "shared"}
+            def __init__(self, url=None):
+                pass
 
-            def unshare_object(self, identifier, username_or_email):
-                calls.append(("unshare", identifier, username_or_email))
-                return {"message": "unshared"}
-
-        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
-
-        share_result = CliRunner().invoke(
-            cli_module.app,
-            ["share", "object-uuid", "--user", "bob@example.com"],
-        )
-        unshare_result = CliRunner().invoke(
-            cli_module.app,
-            ["unshare", "object-uuid", "--user", "bob@example.com"],
-        )
-
-        assert share_result.exit_code == 0, share_result.output
-        assert unshare_result.exit_code == 0, unshare_result.output
-        assert calls == [
-            ("share", "object-uuid", "bob@example.com"),
-            ("unshare", "object-uuid", "bob@example.com"),
-        ]
-
-    def test_shared_lists_users(self, monkeypatch):
-        import edsl.coop
-
-        class FakeCoop:
-            def get_object_shared_users(self, identifier):
-                assert identifier == "object-uuid"
+            def get_permissions(self, identifier):
+                calls.append(("permissions", identifier))
                 return {
-                    "shared_with": [{"username": "bob", "email": "bob@example.com"}],
-                    "unregistered_shared_with": [],
+                    "my_role": "owner",
+                    "org": {"uuid": "org-uuid", "name": "Lab", "role": "viewer"},
+                    "users": [{"username": "bob", "email": "bob@example.com", "role": "editor"}],
+                    "pending": [],
                 }
 
-        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+            def update_permissions(self, identifier, users=None, org_role=UNSET, notify=True, notify_org=True):
+                calls.append(("update", identifier, users, org_role, notify))
+                return {"my_role": "owner"}
 
+            def transfer_ownership(self, identifier, new_owner_email, drop_alias=False):
+                calls.append(("transfer", identifier, new_owner_email, drop_alias))
+                return {"owner": {"email": new_owner_email}, "alias": None}
+
+            def push(self, obj, description, alias, visibility, force, **sharing):
+                calls.append(("push", type(obj).__name__, sharing))
+                return {"uuid": "pushed-uuid"}
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        return calls
+
+    def test_share_gives_people_and_the_org_a_role(self, sharing_coop):
+        runner = CliRunner()
+
+        people = runner.invoke(
+            cli_module.app,
+            ["share", "object-uuid", "--user", "bob@example.com", "--user", "eve", "--role", "edit"],
+        )
+        org = runner.invoke(cli_module.app, ["share", "object-uuid", "--org", "--role", "view", "--no-notify"])
+
+        assert people.exit_code == 0, people.output
+        assert org.exit_code == 0, org.output
+        assert sharing_coop == [
+            ("update", "object-uuid", {"bob@example.com": "editor", "eve": "editor"}, UNSET, True),
+            ("update", "object-uuid", {}, "viewer", False),
+        ]
+
+    def test_unshare_removes_people_or_the_org(self, sharing_coop):
+        runner = CliRunner()
+
+        person = runner.invoke(cli_module.app, ["unshare", "object-uuid", "--user", "bob@example.com"])
+        org = runner.invoke(cli_module.app, ["unshare", "object-uuid", "--org"])
+
+        assert person.exit_code == 0, person.output
+        assert org.exit_code == 0, org.output
+        assert sharing_coop == [
+            ("update", "object-uuid", {"bob@example.com": None}, UNSET, True),
+            ("update", "object-uuid", {}, None, True),
+        ]
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ["share", "object-uuid"],
+            ["unshare", "object-uuid"],
+            ["share", "object-uuid", "--user", "bob", "--role", "owner"],
+            ["push", "PATH", "--share", "bob:admin"],
+        ],
+    )
+    def test_sharing_usage_errors(self, sharing_coop, tmp_path, command):
+        json_path = tmp_path / "prompt.json"
+        json_path.write_text("{}")
+        command = [str(json_path) if part == "PATH" else part for part in command]
+
+        result = CliRunner().invoke(cli_module.app, command)
+
+        assert result.exit_code == cli_module.EXIT_USAGE, result.output
+        assert sharing_coop == []
+
+    def test_shared_shows_roles_and_org_access(self, sharing_coop):
         result = CliRunner().invoke(cli_module.app, ["shared", "object-uuid"])
 
         assert result.exit_code == 0, result.output
-        out = json.loads(result.output)
-        assert out["data"]["shared_with"][0]["username"] == "bob"
+        data = json.loads(result.output)["data"]
+        assert data["users"][0]["role"] == "editor"
+        assert data["org"]["role"] == "viewer"
+
+    def test_transfer_names_the_new_owner(self, sharing_coop):
+        result = CliRunner().invoke(
+            cli_module.app, ["transfer", "object-uuid", "--to", "carol@example.com", "--drop-alias"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert sharing_coop == [("transfer", "object-uuid", "carol@example.com", True)]
+
+    def test_a_pushed_package_is_shared_by_its_coop_uuid(self, sharing_coop, tmp_path):
+        from edsl.surveys import Survey
+
+        package_path = tmp_path / "survey.ep"
+        survey = Survey.example()
+        survey.git.save(package_path)
+        survey.git._write_coop_info_and_commit({"uuid": "package-uuid"}, message="Store Coop info")
+
+        result = CliRunner().invoke(
+            cli_module.app, ["share", str(package_path), "--user", "bob", "--role", "comment"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert sharing_coop == [("update", "package-uuid", {"bob": "commenter"}, UNSET, True)]
+
+    def test_push_shares_a_file_as_it_publishes(self, sharing_coop, tmp_path):
+        report = tmp_path / "report.md"
+        report.write_text("# Report")
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            ["push", str(report), "--share", "bob@example.com:edit", "--share", "eve", "--org-role", "comment"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert sharing_coop == [(
+            "push",
+            "FileStore",
+            {"share_with": {"bob@example.com": "editor", "eve": "viewer"}, "org_role": "commenter"},
+        )]
+
 
     def test_delete_requires_confirmation(self):
         result = CliRunner().invoke(cli_module.app, ["delete", "object-uuid"])
