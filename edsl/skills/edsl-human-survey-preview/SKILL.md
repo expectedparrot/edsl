@@ -4,8 +4,10 @@ description: Render an EDSL humanized survey locally with the optional Runway pr
 tags: [edsl, reference]
 ---
 
-# EDSL human survey preview
+# Local browser preview
 
-The optional `runway` tool renders a saved EDSL survey and humanize schema as local HTML without deploying it. It can render question groups, scenarios, images, and custom CSS. Use `runway --help` for installed options and validate the survey/schema with EDSL before rendering.
+For a local screen-by-screen rehearsal through completion, run `ep surveys check-paths survey.ep --schema web.json --routes routes.json --page-csv screens.csv`. Each named answer set produces its own sequence of visible pages.
 
-A local preview shows layout and static content; it does not execute server-side dynamic behavior. See the [detailed preview guide](references/detailed-guide.md) for input files, commands, and limitations. Runway is an external preview utility, not part of the EDSL Python API.
+The optional `runway` tool renders a saved survey and Humanize schema, including groups, scenarios, images and CSS. Use it to check static layout. Server-side behavior requires a deployed survey.
+
+[Preview commands, inputs and coverage](references/detailed-guide.md)

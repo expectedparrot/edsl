@@ -26,7 +26,7 @@ teammate, and find it in the object catalog once your server supports session ob
 
 ```bash
 ep push pretesting.ep --alias pretesting --visibility private
-ep share pretesting.ep --user teammate@example.org
+ep share pretesting.ep --user teammate@example.org --role comment
 ep objects search --type research_agent_session --query pretesting --page 1 --page_size 20
 ep unshare pretesting.ep --user teammate@example.org
 ```
@@ -331,6 +331,7 @@ edsl humanize schema set <human_survey_uuid> --clear-logo
 edsl humanize schema set <human_survey_uuid> --javascript rating:question.ready=rating.js
 edsl humanize schema set <human_survey_uuid> --clear-javascript rating
 edsl humanize custom-js-access
+edsl humanize email-access
 edsl humanize respondents <human_survey_uuid> --page 1 --page_size 50
 edsl humanize events <human_survey_uuid> --limit 50
 edsl humanize events <human_survey_uuid> --all --output events.jsonl
@@ -368,6 +369,8 @@ edsl humanize prolific delete <human_survey_uuid> <draft_study_id> --yes
 
 `edsl humanize schema create` and `edsl humanize schema set` take `--javascript QUESTION:HOOK=FILE` to attach a JavaScript file to a question's hook, for example `--javascript rating:question.ready=rating.js`; `question.ready` is the only hook today. `edsl humanize schema set` also takes `--clear-javascript QUESTION` to remove a question's JavaScript. Custom JavaScript is available on approved accounts only; check with `edsl humanize custom-js-access`. `edsl humanize events` returns the events a survey's scripts logged, oldest first, one batch at a time (`--limit`, at most 200); `--all` fetches every batch and requires `--output` (`.json` or `.jsonl`), so a whole log is written to a file rather than printed. Every result carries `next_cursor`: pass it as `--after` to get only newer events. Fetching only new events can occasionally miss one that was still being saved, so use it to check a survey while it collects, and download the full log for analysis once fielding has ended, at least an hour after the last response. `--count` returns how many events the survey has without fetching any.
 
+Survey email is available on approved accounts only; check with `edsl humanize email-access`.
+
 Delivery, schedule, and callback commands accept optional `--routes` JSON files where supported. A route file may be a single route object or a list of route objects. Simple routes can also be created with helper flags such as `--owner-email-template owner_response_received` or `--respondent-email-template respondent_invitation`.
 
 `edsl humanize prolific update --config` takes a JSON object containing only the fields to change. `stop` permanently ends a study and requires `--yes`; `delete` is limited to unpublished draft studies and also requires `--yes`.
@@ -390,6 +393,26 @@ edsl research-agent pull <session-uuid> --output ./session-copy
 ```
 
 Session listing returns one page at a time (50 by default, up to 200). Its response includes has_next and next_page so callers can request another page. Use files to list a session's files, download to save one file or a ZIP, and pull to extract the complete session (including chat_history.md) into a new local directory. Pull destinations must not already exist; extracted files and directories are private to your user.
+
+## Offline fieldwork
+
+Deploy the survey once with Humanize. Use the deployment UUID from the create receipt for both subsequent commands. Share `data.fieldworker_url` with interviewers. Completed interviews appear in the survey’s Responses tab after sync.
+
+```bash
+ep humanize create --survey survey.ep --name "Field interviews"
+ep humanize field-link HUMAN_SURVEY_UUID
+ep humanize responses HUMAN_SURVEY_UUID --output responses.ep
+```
+
+For file-based collection, export a compatible Survey as a single HTML file. Import the HTML with fieldworker archives to collect completed interviews into local Results.
+
+```bash
+ep surveys export-offline survey.ep -o survey.html
+ep surveys import-offline survey.html fieldworker-1.json fieldworker-2.json -o results.ep
+ep surveys offline-archive-schema
+```
+
+The fieldworker workflow, supported routing, and archive contract are described in [Offline surveys](en/latest/offline_surveys.mdx).
 
 ## Results
 

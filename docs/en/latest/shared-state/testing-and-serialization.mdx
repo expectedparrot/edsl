@@ -141,7 +141,7 @@ ep results state --file results.ep
 ep results state --file results.ep --binding 0
 ```
 
-## Exploring reachable states
+## Checking reachable states
 
 To try a machine interactively in a browser, start the local playground.
 
@@ -158,18 +158,18 @@ Change **Participant context** and refresh the view to see what another responde
 can read from the same state.
 
 Choose another example or load the JSON produced by `Machine.to_json()` in the
-browser. The explorer runs commands with the local EDSL interpreter and keeps
+browser. The playground runs commands with the local EDSL interpreter and keeps
 each tab's history in memory. Keep the command running while you explore and
 press Ctrl-C to stop it. Omit `--open` to get the local URL in `data.url`.
 
-Use `ep state explore` to try each command case at every reachable state. The
+Use `ep state check` to try each command case at every reachable state. The
 case file has the same format as the transition array above. For the poll, the
-two listed votes give four combinations of voters who have voted. Exploration
+two listed votes give four combinations of voters who have voted. The check
 tries both orders and repeated votes. Each case may also supply a `current`
 object for a command that reads respondent context.
 
 ```bash
-ep state explore --file machine.json --cases transitions.json --diagram
+ep state check --file machine.json --cases transitions.json --diagram
 ep state simulate --file machine.json --transitions transitions.json --diagram
 ```
 
@@ -177,14 +177,14 @@ The first diagram covers the declared domain of command calls. The second
 shows one replay in file order. Both return Mermaid `stateDiagram-v2` source
 in `data.diagram`. Add `--project /votes/Amina` to group diagram nodes by
 Amina's vote. Nested map keys can be absent in the initial state. A missing
-key has its own label. Repeat `--project` for multiple fields. Exploration
-always checks the underlying full states.
+key has its own label. Repeat `--project` for multiple fields. The check
+always evaluates the underlying full states.
 
 Read `data.coverage` before interpreting the graph. `exhausted` means every
 supplied case was tried from every reachable state. `truncated` means a limit
 prevented full coverage. The defaults are `--max-depth 12`, `--max-states 100`,
 and `--max-transitions 1000`. `execution_error` means a command, completion
-condition, invariant, or participant view raised an error. The explorer renders
+condition, invariant, or participant view raised an error. `ep state check --diagram` renders
 the view for each retained result state and caller context, including after a
 no-op. Inspect `limits_hit` for bounds reached.
 The search covers the supplied calls on a single machine. Backend finalization
@@ -219,7 +219,7 @@ to the initial state.
 ### Can every state still reach completion?
 
 Pass `--check-completion` for machines with a `complete_when` condition.
-On an exhausted graph, the explorer starts at all complete states and follows
+On an exhausted graph, the check starts at all complete states and follows
 transitions backward. Any state it cannot reach in this backward search has
 lost every path to completion. One branch can lose that ability even when
 `completion_reached` is true and every incomplete state has an outgoing move.
@@ -234,7 +234,7 @@ can still choose to repeat other commands indefinitely.
 ### Require a check when attaching a machine to a survey
 
 A `Machine` can carry a `checks` list. Each entry supplies a finite list of
-concrete calls and accepts the explorer's `invariant`, `check_completion`,
+concrete calls and accepts the same `invariant`, `check_completion`,
 `max_states`, `max_depth`, and `max_transitions` options. For example, the
 following declaration requires the seat allocation to respect capacity for
 both respondents, including retries and either arrival order.
@@ -310,5 +310,5 @@ Path("cases.json").write_text(json.dumps(cases))
 ```
 
 ```bash
-ep state explore --file review.json --cases cases.json --check-completion
+ep state check --file review.json --cases cases.json --check-completion
 ```

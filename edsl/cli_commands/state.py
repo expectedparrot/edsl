@@ -38,6 +38,183 @@ def register(app: click.Group, results: click.Group) -> None:
     def state_group():
         """Validate, inspect, simulate, and explore shared-state machines."""
 
+    @state_group.command("explore")
+    @click.argument("path", required=False, type=click.Path(exists=True))
+    @click.option(
+        "--machine", type=click.Path(exists=True), help="Standalone Machine JSON."
+    )
+    @click.option(
+        "--example",
+        help="Bundled example, e.g. appointment_booking or second_price_auction.",
+    )
+    @click.option(
+        "--people",
+        type=click.Path(exists=True),
+        help="JSON array of interviews with traits, scenario, round and answers.",
+    )
+    @click.option(
+        "--port",
+        type=click.IntRange(0, 65535),
+        default=0,
+        help="Local port. Default picks a free port.",
+    )
+    @click.option(
+        "--no-browser", is_flag=True, help="Print the URL without opening a tab."
+    )
+    @click.option(
+        "--output",
+        "html",
+        type=click.Path(dir_okay=False),
+        help="Export offline HTML and exit. Includes internal state and responses.",
+    )
+    def state_explore(path, machine, example, people, port, no_browser, html):
+        """Explore a trusted local Survey, Jobs, Results or Machine. Stop with Ctrl-C."""
+        import sys
+        import threading
+        from edsl.cli_shared import load_any_object
+        from edsl.sharedstate.explorer_server import explore
+        from edsl.sharedstate.explorer import EXAMPLES
+
+        if sum(bool(x) for x in (path, machine, example)) > 1 or (people and not path):
+            error(
+                "USAGE_ERROR",
+                "Choose one source. --people requires a Survey or Jobs path.",
+                exit_code=EXIT_USAGE,
+            )
+        if not path and not machine:
+            example = example or EXAMPLES[0]
+            if example not in EXAMPLES:
+                error(
+                    "USAGE_ERROR",
+                    "Choose an example from " + ", ".join(EXAMPLES),
+                    exit_code=EXIT_USAGE,
+                )
+        try:
+            obj = (
+                load_any_object(path, preview=True)
+                if path
+                else _load_machine(machine)
+                if machine
+                else None
+            )
+            interviews = read_json_file(people) if people else None
+            if html:
+                from edsl.sharedstate.explorer import Explorer
+                from edsl.sharedstate.standalone import write_replay
+
+                source = (
+                    Explorer.example(example)
+                    if example
+                    else Explorer(obj, people=interviews)
+                )
+                output(
+                    {
+                        "path": write_replay(source, html),
+                        "title": source.title,
+                        "mode": "offline",
+                    }
+                )
+                return
+            server = explore(
+                obj,
+                people=interviews,
+                port=port,
+                open_browser=not no_browser,
+                example=example,
+            )
+        except Exception as exc:
+            error("EXPLORER_ERROR", str(exc), exit_code=EXIT_ERROR)
+        try:
+            output(
+                {
+                    "url": server.url,
+                    "mode": server.source.mode,
+                    "title": server.source.title,
+                }
+            )
+            sys.stdout.flush()
+            threading.Event().wait()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.close()
+
+    @state_group.command("stress-test")
+    @click.argument("path", required=False, type=click.Path(exists=True))
+    @click.option("--example", help="A bundled survey example.")
+    @click.option(
+        "--people",
+        type=click.Path(exists=True),
+        help="Interview list with traits and answers.",
+    )
+    @click.option(
+        "--simulations", type=click.IntRange(min=1), default=20, show_default=True
+    )
+    @click.option(
+        "--concurrency", type=click.IntRange(min=1), default=2, show_default=True
+    )
+    @click.option(
+        "--seed", type=int, default=0, show_default=True, help="First schedule seed."
+    )
+    @click.option(
+        "--require-no-rejections",
+        is_flag=True,
+        help="Treat every rejected command as a failure.",
+    )
+    @click.option(
+        "--output",
+        "html",
+        type=click.Path(dir_okay=False),
+        help="Offline HTML report with failure replays.",
+    )
+    def state_stress(
+        path,
+        example,
+        people,
+        simulations,
+        concurrency,
+        seed,
+        require_no_rejections,
+        html,
+    ):
+        """Test seeded interleavings of a local survey. Failed checks exit 5."""
+        from edsl.cli_shared import load_any_object
+        from edsl.sharedstate.explorer import Explorer
+        from edsl.sharedstate.stress import stress_test
+
+        if bool(path) == bool(example):
+            error(
+                "USAGE_ERROR",
+                "Supply one Survey or Jobs path or --example.",
+                exit_code=EXIT_USAGE,
+            )
+        try:
+            source = (
+                Explorer.example(example)
+                if example
+                else load_any_object(path, preview=True)
+            )
+            report = stress_test(
+                source,
+                people=read_json_file(people) if people else None,
+                simulations=simulations,
+                concurrency=concurrency,
+                seed=seed,
+                require_no_rejections=require_no_rejections,
+                output=html,
+            )
+        except Exception as exc:
+            error("STRESS_TEST_ERROR", str(exc), exit_code=EXIT_ERROR)
+        if report["failed"]:
+            error(
+                "INVARIANT_FAILURE",
+                f"{report['failed']} of {simulations} simulations failed.",
+                suggestion="Inspect the report or rerun one failing seed with --simulations 1.",
+                details=[report],
+                exit_code=EXIT_VALIDATION,
+            )
+        output(report)
+
     @state_group.command("validate")
     @click.option(
         "--file",
@@ -101,7 +278,7 @@ def register(app: click.Group, results: click.Group) -> None:
             }
         )
 
-    @state_group.command("explore")
+    @state_group.command("check")
     @click.option("--file", "file_path", required=True, help="Serialized Machine JSON.")
     @click.option(
         "--cases",
@@ -135,7 +312,7 @@ def register(app: click.Group, results: click.Group) -> None:
         multiple=True,
         help="Group diagram nodes by this state JSON pointer. Repeatable.",
     )
-    def state_explore(
+    def state_check(
         file_path,
         cases,
         invariant,
@@ -177,7 +354,7 @@ def register(app: click.Group, results: click.Group) -> None:
     @click.option("--port", type=click.IntRange(0, 65535), default=0, help="Local port (default: an available port).")
     @click.option("--open", "open_browser", is_flag=True, help="Open the explorer in the default browser.")
     def state_playground(file_path, port, open_browser):
-        """Serve the interactive machine explorer on localhost until interrupted."""
+        """Serve the interactive machine playground on localhost until interrupted."""
         import sys
         import webbrowser
         from edsl.sharedstate.playground import playground_server

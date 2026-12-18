@@ -19,19 +19,7 @@ from edsl.cli_shared import (
 
 
 def update_question(survey, name, fields):
-    """Rebuild the question in place in the serialized survey, retaining its references."""
-    from edsl.questions.question_base import QuestionBase
-
-    if not isinstance(fields, dict) or not fields:
-        raise ValueError("Supply at least one question field to update.")
-    protected = {"question_name", "question_type", "edsl_version", "edsl_class_name"}
-    if protected.intersection(fields):
-        raise ValueError(
-            "Use ep surveys rename-question to change a name or ep surveys replace-question to change its type."
-        )
-    old = survey.get(name)
-    replacement = QuestionBase.from_dict({**old.to_dict(), **fields})
-    return replace_question(survey, name, replacement)
+    return survey.update_questions({name: fields})
 
 
 def replace_question(survey, name, replacement):
@@ -174,6 +162,7 @@ def replace_rule(
             survey.question_name_to_index,
             old.priority,
             old.before_rule,
+            block_exit=old.block_exit,
         )
     if old.before_rule and current in updated.named_questions_by_index:
         raise ValueError(
@@ -185,6 +174,11 @@ def replace_rule(
         rules=[updated if rule is old else rule for rule in rules],
         question_name_to_index=survey.question_name_to_index,
     )
+    try:
+        survey._validate_question_order(survey.question_order)
+    except Exception:
+        survey.rule_collection = rules
+        raise
     return survey
 
 
@@ -217,6 +211,15 @@ def register(group):
     register_question_model(group, edit)
     group.add_command(check_prompts)
     group.add_command(check_web_wording)
+
+    @group.command("update-questions", cls=SurveyEditCommand)
+    @click.argument("survey_path", type=local_file)
+    @click.option("--patches", required=True, help="JSON object or file mapping question names to field patches.")
+    @click.option("--output", "-o", type=click.Path(dir_okay=False), help="Destination. Defaults to the input.")
+    def update_many(survey_path, patches, output):
+        """Validate and save several question updates in one revision."""
+        fields = load_json_object(patches)
+        edit(survey_path, output, lambda survey: survey.update_questions(fields))
 
     @group.command("update-question", cls=SurveyEditCommand)
     @interview_options
@@ -538,7 +541,7 @@ def register(group):
     @click.option(
         "--cases",
         type=click.Path(exists=True, dir_okay=False, path_type=Path),
-        help="JSON file of named question-level cases with answers and expected_path.",
+        help="JSON file of named cases with answers and expected_path. Use {\"any_order\": [\"a\", \"b\"]} for a shuffled block.",
     )
     @click.option(
         "--routes",
@@ -553,7 +556,12 @@ def register(group):
         """Check routes through a saved survey without running models or publishing.
 
         Use --cases for question-level assertions with optional scenario and agent
-        context. Write expected paths from the study brief. With grouped Humanize settings,
+        context. A path step such as {"any_order":["a","b"]} matches one complete
+        shuffled block. Write each expectation from the research brief. When two
+        follow-ups are alternatives, each path should contain exactly the one
+        intended for that respondent. A mismatch identifies a release blocker.
+
+        With grouped Humanize settings,
         --routes traces the visible screens for each set of sample answers. Use
         --paths to assert an expected sequence of pages. A background-only group
         is traversed without serving a screen. Model outcomes are supplied locally.

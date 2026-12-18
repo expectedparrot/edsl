@@ -671,6 +671,20 @@ class DistributionSummary(HumanizeSchemaBase):
         return self
 
 
+class DrawingHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Drawing geometry and limits belong to the question itself.
+
+    No ``time_limit``: on expiry the page submits what's there, and a half-finished
+    drawing (a required line missing) is refused, so the respondent would have to
+    finish it after time is up.
+    """
+
+    optional: bool = False
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
 class DistributionHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the distribution question type."""
 
@@ -1330,10 +1344,33 @@ class NumericalRangeHumanizeSchema(QuestionHumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
+class RandomHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the random question type (none).
+
+    Like compute, a random question is answered by the server (a draw between 0
+    and 1, no LLM) and never reaches a page, so it has no per-question options and
+    no ``submitting_indicator``.
+    """
+
+    pass
+
+
 class RankHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the rank question type."""
 
     optional: bool = False
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class SideBySideHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the side by side question type.
+
+    No ``optional``: each column says whether it is required.
+    """
+
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
@@ -1389,6 +1426,7 @@ HumanizeQuestionSchema = Union[
     FreeTextHumanizeSchema,
     BudgetHumanizeSchema,
     DistributionHumanizeSchema,
+    DrawingHumanizeSchema,
     DropdownHumanizeSchema,
     CheckboxHumanizeSchema,
     CheckboxMatrixHumanizeSchema,
@@ -1412,7 +1450,9 @@ HumanizeQuestionSchema = Union[
     MultipleChoiceWithOtherHumanizeSchema,
     NumericalHumanizeSchema,
     NumericalRangeHumanizeSchema,
+    RandomHumanizeSchema,
     RankHumanizeSchema,
+    SideBySideHumanizeSchema,
     TopKHumanizeSchema,
     URLHumanizeSchema,
     YesNoHumanizeSchema,
@@ -1434,6 +1474,7 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "free_text": FreeTextHumanizeSchema,
     "budget": BudgetHumanizeSchema,
     "distribution": DistributionHumanizeSchema,
+    "drawing": DrawingHumanizeSchema,
     "dropdown": DropdownHumanizeSchema,
     "checkbox": CheckboxHumanizeSchema,
     "checkbox_matrix": CheckboxMatrixHumanizeSchema,
@@ -1457,12 +1498,43 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "multiple_choice_with_other": MultipleChoiceWithOtherHumanizeSchema,
     "numerical": NumericalHumanizeSchema,
     "numerical_range": NumericalRangeHumanizeSchema,
+    "random": RandomHumanizeSchema,
     "rank": RankHumanizeSchema,
+    "side_by_side": SideBySideHumanizeSchema,
     "top_k": TopKHumanizeSchema,
     "url": URLHumanizeSchema,
     "yes_no": YesNoHumanizeSchema,
     "survey_message": SurveyMessageHumanizeSchema,
 }
+
+
+def attention_check_sampling_error(question_name: str) -> str:
+    """Why an attention check can't sit on a question that samples its options."""
+    return (
+        f"Question {question_name!r} has an attention check (select_exact_answer) and "
+        "samples its options (option_sample_size). The sample may leave out the "
+        "expected answer, so a respondent shown that sample could not answer it. "
+        "Remove one of the two."
+    )
+
+
+def _validate_attention_check_sampling(
+    question_name: str,
+    question: "QuestionBase",
+    question_schema: Any,
+) -> None:
+    """Refuse an attention check on a question that samples its options.
+
+    Coop refuses the same combination when an attempt opens, so a survey that
+    gains it after publishing stops taking respondents rather than trapping them.
+    """
+    custom_validation = getattr(question_schema, "custom_validation", None)
+    if getattr(custom_validation, "select_exact_answer", None) and (
+        getattr(question, "option_sample_size", None) is not None
+    ):
+        raise HumanizeSchemaValidationError(
+            attention_check_sampling_error(question_name)
+        )
 
 
 def _validate_preselection_targets(
@@ -1742,6 +1814,15 @@ def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> li
     return messages
 
 
+def refuse_rank_choice_fields(survey):
+    """Refuse a survey with per-choice rank values, which Humanize can't collect."""
+    for question in survey.questions:
+        if question.question_type == "rank" and question.choice_fields:
+            raise HumanizeSchemaValidationError(
+                f"{question.question_name}: Humanize cannot collect per-choice rank values"
+            )
+
+
 def validate_humanize_schema(
     survey: Survey,
     humanize_schema: Dict[str, Any],
@@ -1765,6 +1846,13 @@ def validate_humanize_schema(
         raise HumanizeSchemaValidationError(str(e)) from e
 
     questions: Dict[str, QuestionType] = survey.question_names_to_questions()
+    if warnings is not None and any(
+        getattr(q, "question_type", None) == "drawing" for q in questions.values()
+    ):
+        warnings.append(
+            "Drawing questions require a Humanize deployment with the drawing "
+            "widget. Preview before fielding."
+        )
     assistant = validated_schema.survey.assistant if validated_schema.survey else None
     if warnings is not None and assistant and assistant.question_overrides:
         from difflib import get_close_matches
@@ -1817,6 +1905,7 @@ def validate_humanize_schema(
         # an option exists is a fact about the question, and only this function has
         # both halves.
         _validate_preselection_targets(question_name, q, validated_entry)
+        _validate_attention_check_sampling(question_name, q, validated_entry)
         if warnings is not None and isinstance(validated_entry, NumericalHumanizeSchema):
             if isinstance(validated_entry.format, NumericalFormatSliderSchema):
                 warnings.extend(_slider_answer_warnings(q, validated_entry.format))

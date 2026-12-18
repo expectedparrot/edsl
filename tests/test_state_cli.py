@@ -138,7 +138,7 @@ def test_explore_booking_and_replay_cli(tmp_path):
     )
     runner = CliRunner()
     for command, flag, caption in [
-        ("explore", "--cases", "Exhaustive for supplied cases"),
+        ("check", "--cases", "Exhaustive for supplied cases"),
         ("simulate", "--transitions", "One replayed trace"),
     ]:
         result = runner.invoke(
@@ -162,13 +162,13 @@ def test_explore_booking_and_replay_cli(tmp_path):
             label in diagram
             for label in ["(missing)", "held", "confirmed", "released", caption]
         )
-        if command == "explore":
+        if command == "check":
             assert [finding["kind"] for finding in data["findings"]] == ["stuck"]
             assert len(data["edges"]) == 12
 
     cases.write_text('[{"command":"typo"}]')
     result = runner.invoke(
-        app, ["state", "explore", "--file", str(machine), "--cases", str(cases)]
+        app, ["state", "check", "--file", str(machine), "--cases", str(cases)]
     )
     assert result.exit_code == 5
     assert json.loads(result.output)["error"]["code"] == "VALIDATION_ERROR"

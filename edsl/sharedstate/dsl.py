@@ -410,6 +410,12 @@ class Machine:
     algorithms: tuple[str, ...] = ()
     checks: list[dict[str, Any]] | tuple[dict[str, Any], ...] = ()
 
+    def explore(self, **kwargs):
+        """Launch a local shared-state explorer. Return a server with .url and .close()."""
+        from edsl.sharedstate.explorer_server import explore
+
+        return explore(self, **kwargs)
+
     def show_diagram(
         self,
         filename: str | None = None,

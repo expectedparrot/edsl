@@ -24,6 +24,7 @@ from collections import UserList
 import inspect
 
 from .. import logger
+from .coop_accessor import CoopDescriptor, remember_coop_object
 
 
 if TYPE_CHECKING:
@@ -125,6 +126,8 @@ class PersistenceMixin:
     EDSL cooperative platform.
     """
 
+    coop = CoopDescriptor()
+
     def duplicate(self, add_edsl_version=False):
         """Create and return a deep copy of the object.
 
@@ -171,7 +174,9 @@ class PersistenceMixin:
         from edsl.coop import Coop
 
         c = Coop(url=expected_parrot_url)
-        return c.push(self, description, alias, visibility, force, git_repo=git_repo)
+        result = c.push(self, description, alias, visibility, force, git_repo=git_repo)
+        remember_coop_object(self, result.get("uuid"), expected_parrot_url)
+        return result
 
     def to_yaml(self, add_edsl_version=False, filename: str = None) -> Union[str, None]:
         """Convert the object to YAML format.
@@ -572,12 +577,18 @@ class PersistenceMixin:
         return Coop().get_object_shared_users(url_or_uuid)
 
     @classmethod
-    def share(cls, url_or_uuid: Union[str, UUID], username_or_email: str) -> dict:
+    def share(
+        cls,
+        url_or_uuid: Union[str, UUID],
+        username_or_email: str,
+        role: str = "viewer",
+    ) -> dict:
         """Share an object with another Expected Parrot user.
 
         Args:
             url_or_uuid: The UUID or URL of the object on Coop.
             username_or_email: The username or email of the recipient.
+            role: viewer, commenter or editor (or view, comment, edit).
 
         Returns:
             dict: Confirmation with "message", "username", and "email" keys.
@@ -593,7 +604,7 @@ class PersistenceMixin:
                 "share is not supported for Jobs."
             )
 
-        return Coop().share_object(url_or_uuid, username_or_email)
+        return Coop().share_object(url_or_uuid, username_or_email, role)
 
     @classmethod
     def unshare(cls, url_or_uuid: Union[str, UUID], username_or_email: str) -> dict:

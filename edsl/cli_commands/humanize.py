@@ -5,6 +5,8 @@ from __future__ import annotations
 import gzip
 import json
 import re
+import sys
+from contextlib import redirect_stdout
 from itertools import zip_longest
 import shlex
 from pathlib import Path
@@ -19,7 +21,9 @@ from edsl.cli_humanize_helpers import (
     wait_for_delivery as wait_for_delivery_helper,
 )
 from edsl.cli_shared import (
+    EXIT_AUTH,
     EXIT_ERROR,
+    EXIT_NOT_FOUND,
     EXIT_REMOTE,
     EXIT_USAGE,
     EXIT_VALIDATION,
@@ -785,6 +789,29 @@ def register(humanize: click.Group) -> None:
                 suggestion="Check the human survey UUID and Expected Parrot API key.",
                 exit_code=EXIT_REMOTE,
             )
+
+
+    @humanize.command("field-link")
+    @click.argument("human_survey_uuid", type=click.UUID)
+    def humanize_field_link(human_survey_uuid):
+        """Get an offline fieldworker link for an existing Humanize survey."""
+        from edsl.coop import Coop
+        from edsl.coop.exceptions import CoopServerResponseError
+
+        try:
+            data = Coop(interactive=False).create_human_survey_field_link(human_survey_uuid)
+        except CoopServerResponseError as exc:
+            code, exit_code = {
+                401: ("AUTH_ERROR", EXIT_AUTH),
+                403: ("AUTH_ERROR", EXIT_AUTH),
+                404: ("NOT_FOUND", EXIT_NOT_FOUND),
+                422: ("VALIDATION_ERROR", EXIT_VALIDATION),
+            }.get(exc.status_code, ("REMOTE_ERROR", EXIT_REMOTE))
+            error(code, str(exc), exit_code=exit_code)
+        except Exception as exc:
+            error("REMOTE_ERROR", str(exc), exit_code=EXIT_REMOTE)
+        data["commands"] = {"results": f"ep humanize responses {human_survey_uuid} --output responses.ep"}
+        output(data)
 
 
     @humanize.command("pause")
@@ -1859,8 +1886,11 @@ def register(humanize: click.Group) -> None:
         """Check whether your account may use custom JavaScript in a humanize schema."""
         try:
             from edsl.coop import Coop
+            from edsl.coop.coop import noninteractive_requests
 
-            allowed = Coop().get_custom_js_access()
+            # A bad key must be an error here, not a login prompt and a "no".
+            with noninteractive_requests(), redirect_stdout(sys.stderr):
+                allowed = Coop().get_custom_js_access()
             data = {"custom_js_allowed": allowed}
             if not allowed:
                 data["next_step"] = (
@@ -1878,6 +1908,32 @@ def register(humanize: click.Group) -> None:
                 exit_code=EXIT_REMOTE,
             )
 
+    @humanize.command("email-access")
+    def humanize_email_access():
+        """Check whether your account may send email from human surveys."""
+        try:
+            from edsl.coop import Coop
+            from edsl.coop.coop import noninteractive_requests
+
+            # A bad key must be an error here, not a login prompt and a "no".
+            with noninteractive_requests(), redirect_stdout(sys.stderr):
+                allowed = Coop().get_humanize_email_access()
+            data = {"email_allowed": allowed}
+            if not allowed:
+                data["next_step"] = (
+                    "Survey email is available on approved accounts only. "
+                    "Email info@expectedparrot.com to request access."
+                )
+            output(data)
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check your Expected Parrot API key with 'ep auth status'.",
+                exit_code=EXIT_REMOTE,
+            )
 
     @humanize_schema.command("get")
     @click.argument("human_survey_uuid")
@@ -2860,10 +2916,15 @@ def register(humanize: click.Group) -> None:
     @humanize_callbacks.command("create")
     @click.argument("human_survey_uuid")
     @click.option("--name", required=True, help="Callback name.")
-    @click.option("--type", "callback_type", required=True, help="Callback event type.")
+    @click.option("--type", "callback_type", help="Callback event type. Defaults to human_survey.answer_matched with --question; use human_survey.response_submitted to check the final answer.")
+    @click.option("--callback-url", "--webhook-url", multiple=True, help="POST matching events to this HTTPS URL. Repeat for multiple destinations.")
+    @click.option("--question", help="Question name for an answer callback.")
+    @click.option("--equals", help="Match this exact answer.")
+    @click.option("--contains", help="Match a list answer containing this exact member.")
+    @click.option("--json-value", is_flag=True, help="Parse the match value as a JSON scalar (e.g. 1 or false).")
     @click.option("--routes", "routes_path", default=None, type=click.Path(exists=True), help="Routes JSON list.")
     @click.option("--max_fires", default=None, type=int, help="Maximum callback fires.")
-    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript"]), help="Create an owner email route with this built-in template.")
+    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_answer_matched"]), help="Create an owner email route with this built-in template.")
     @click.option("--respondent-email-template", default=None, type=click.Choice(["respondent_invitation", "respondent_transcript"]), help="Create a respondent email route with this built-in template.")
     @click.option("--template_file", default=None, type=click.Path(exists=True), help="Inline HTML template file for a respondent email route.")
     @click.option("--respondent_filter", "respondent_filter_path", default=None, type=click.Path(exists=True), help="Respondent filter JSON for respondent email route.")
@@ -2872,6 +2933,7 @@ def register(humanize: click.Group) -> None:
         human_survey_uuid,
         name,
         callback_type,
+        callback_url, question, equals, contains, json_value,
         routes_path,
         max_fires,
         owner_email_template,
@@ -2884,19 +2946,53 @@ def register(humanize: click.Group) -> None:
         try:
             from edsl.coop import Coop
 
+            condition_options = {}
+            match_requested = any(option is not None for option in (question, equals, contains))
+            if match_requested or json_value or callback_type == "human_survey.answer_matched":
+                if callback_type not in (None, "human_survey.answer_matched", "human_survey.response_submitted"):
+                    _humanize_usage_error(
+                        "Answer conditions require --type human_survey.answer_matched "
+                        "or human_survey.response_submitted."
+                    )
+                if not question or (equals is None) == (contains is None):
+                    _humanize_usage_error("Supply --question and exactly one of --equals or --contains.")
+                from edsl.coop.coop_humanize_notifications import AnswerCondition
+
+                callback_type = callback_type or "human_survey.answer_matched"
+                raw = equals if equals is not None else contains
+                try:
+                    condition = AnswerCondition(
+                        question_name=question,
+                        operator="equals" if equals is not None else "contains",
+                        value=json.loads(raw) if json_value else raw,
+                    )
+                except ValueError as exc:
+                    _humanize_usage_error(str(exc))
+                condition_options["answer_condition"] = condition.model_dump()
+                if not callback_url and not routes_path and not owner_email_template:
+                    owner_email_template = "owner_answer_matched"
+            elif not callback_type:
+                _humanize_usage_error("Supply --type or an answer condition.")
+
+            routes = _build_routes_input(
+                routes_path,
+                owner_email_template,
+                respondent_email_template,
+                template_file,
+                respondent_filter_path,
+                subject,
+            )
+            if callback_url:
+                routes = list(routes or [])
+                routes.extend({"channel": "webhook", "subtype": "endpoint", "url": url} for url in callback_url)
+
             output(jsonable(Coop().create_human_survey_callback(
                 human_survey_uuid,
                 name=name,
                 callback_type=callback_type,
-                routes=_build_routes_input(
-                    routes_path,
-                    owner_email_template,
-                    respondent_email_template,
-                    template_file,
-                    respondent_filter_path,
-                    subject,
-                ),
+                routes=routes,
                 max_fires=max_fires,
+                **condition_options,
             )))
         except SystemExit:
             raise
@@ -2973,8 +3069,9 @@ def register(humanize: click.Group) -> None:
     @humanize_callbacks.command("route-add")
     @click.argument("human_survey_uuid")
     @click.argument("callback_uuid")
+    @click.option("--callback-url", "--webhook-url", help="Add a webhook destination for this callback.")
     @click.option("--route", "route_path", default=None, type=click.Path(exists=True), help="Route JSON object.")
-    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript"]), help="Create an owner email route with this built-in template.")
+    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_answer_matched"]), help="Create an owner email route with this built-in template.")
     @click.option("--respondent-email-template", default=None, type=click.Choice(["respondent_invitation", "respondent_transcript"]), help="Create a respondent email route with this built-in template.")
     @click.option("--template_file", default=None, type=click.Path(exists=True), help="Inline HTML template file for a respondent email route.")
     @click.option("--respondent_filter", "respondent_filter_path", default=None, type=click.Path(exists=True), help="Respondent filter JSON for respondent email route.")
@@ -2982,6 +3079,7 @@ def register(humanize: click.Group) -> None:
     def humanize_callbacks_route_add(
         human_survey_uuid,
         callback_uuid,
+        callback_url,
         route_path,
         owner_email_template,
         respondent_email_template,
@@ -2993,18 +3091,15 @@ def register(humanize: click.Group) -> None:
         try:
             from edsl.coop import Coop
 
-            output(jsonable(Coop().add_human_survey_callback_route(
-                human_survey_uuid,
-                callback_uuid,
-                _build_route_input(
-                    route_path,
-                    owner_email_template,
-                    respondent_email_template,
-                    template_file,
-                    respondent_filter_path,
-                    subject,
-                ),
-            )))
+            if callback_url is not None:
+                if any((route_path, owner_email_template, respondent_email_template, template_file, respondent_filter_path, subject)):
+                    _humanize_usage_error("Add one destination at a time with route-add.")
+                route = {"channel": "webhook", "subtype": "endpoint", "url": callback_url}
+            else:
+                route = _build_route_input(route_path, owner_email_template, respondent_email_template,
+                                           template_file, respondent_filter_path, subject)
+
+            output(jsonable(Coop().add_human_survey_callback_route(human_survey_uuid, callback_uuid, route)))
         except SystemExit:
             raise
         except Exception as e:

@@ -4,10 +4,10 @@ description: Add browser-side JavaScript hooks to EDSL humanized survey question
 tags: [edsl, reference]
 ---
 
-# EDSL human survey JavaScript
+# Question scripts and browser events
 
-EDSL humanized survey questions can include browser-side scripts for interactive behavior and event logging. Use the documented question script fields and hooks; scripts can record events with `ep.log(eventName, payload)`. Download them after fieldwork with `ep humanize events <uuid> --all --output events.jsonl`. Each event carries its question name and `response_uuid` for joining to responses. Check the [detailed JavaScript guide](references/detailed-guide.md) and [event reference](references/events.md), then use installed `ep humanize` help for configuration and retrieval commands.
+Record an event inside a question hook with `ep.log(eventName, payload)`. Download all events with `ep humanize events UUID --all --output events.jsonl`. Join responses by `response_uuid` and distinguish questions by name.
 
-To remove scripts from selected questions in a local draft, run `ep humanize schema create --survey survey.ep --base-schema pilot.json --clear-javascript choice --output public.json`. Repeat `--clear-javascript` for each question. The command validates the revised settings before saving them.
+To remove a hook from a draft, use `ep humanize schema create --survey survey.ep --base-schema pilot.json --clear-javascript choice --output public.json`. Repeat the flag for each question.
 
-This bundle documents EDSL's integration surface. Browser code must follow the documented sandbox and event contracts.
+[Script fields, hooks and sandbox](references/detailed-guide.md) · [Event records](references/events.md)

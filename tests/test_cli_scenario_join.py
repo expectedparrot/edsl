@@ -11,6 +11,32 @@ def save_list(path, rows, codebook=None):
     path.write_text(json.dumps(obj.to_dict()))
 
 
+def test_join_csv_inputs_by_text_key(tmp_path):
+    people, lookup, dest = (tmp_path / n for n in ("people.csv", "lookup.csv", "joined.ep"))
+    people.write_text("id,name\n007,Ari\n7,Bo\n")
+    lookup.write_text('id,note\n7,Second\n007,"First, today"\n')
+    cmd = ["scenarios", "join", str(people), str(lookup), "--on", "id", "--require-match"]
+    runner = CliRunner()
+    check = runner.invoke(app, cmd + ["--check-only"])
+    assert check.exit_code == 0, check.output
+    assert json.loads(check.output)["data"]["matched_rows"] == 2
+    result = runner.invoke(app, cmd + ["-o", str(dest)])
+    assert result.exit_code == 0, result.output
+    expected = [{"id": "007", "name": "Ari", "note": "First, today"},
+                {"id": "7", "name": "Bo", "note": "Second"}]
+    assert [dict(row) for row in ScenarioList.git.load(dest, sync_coop=False)] == expected
+
+    for source in (people, lookup):
+        before = source.read_bytes()
+        assert runner.invoke(app, cmd + ["-o", str(source)]).exit_code == 2
+        assert source.read_bytes() == before
+    before = dest.read_bytes()
+    lookup.write_text("id,note\n7\n")
+    invalid = runner.invoke(app, cmd + ["-o", str(dest)])
+    assert invalid.exit_code == 5 and json.loads(invalid.output)["error"]["code"] == "INVALID_CSV"
+    assert dest.read_bytes() == before
+
+
 def test_join_keeps_repeats_and_reports_incomplete_coverage(tmp_path):
     left, right, dest = [
         tmp_path / name for name in ("visits.json", "lookup.json", "joined.ep")

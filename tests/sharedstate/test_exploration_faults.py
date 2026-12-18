@@ -60,7 +60,7 @@ def test_cli_finds_fault_replays_it_and_clears_repair(
             options.extend(("--invariant", checks["invariant"]))
         if checks.get("check_completion"):
             options.append("--check-completion")
-        code, receipt = invoke("explore", "--cases", str(cases_file), *options)
+        code, receipt = invoke("check", "--cases", str(cases_file), *options)
         assert code == 0, receipt
         report = receipt["data"]
         if repaired:
