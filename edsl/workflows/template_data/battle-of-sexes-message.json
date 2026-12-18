@@ -1,0 +1,1543 @@
+{
+  "type": "workflow_experiment_template",
+  "version": 1,
+  "name": "battle-of-sexes-message",
+  "description": "Sequential Battle of the Sexes with a committed choice and message",
+  "family": "Matrix games",
+  "parameters": {
+    "groups": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "rounds": {
+      "type": "integer",
+      "default": 2,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "players": {
+      "type": "integer",
+      "default": 2,
+      "minimum": 2,
+      "maximum": 2
+    },
+    "memory_rounds": {
+      "type": "integer",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 20,
+      "description": "Completed rounds to recall before each decision: 0 means all earlier rounds; a positive number keeps that many most recent rounds."
+    }
+  },
+  "sources": [
+    "https://www.web.stanford.edu/~alroth/handbook.html"
+  ],
+  "information_policy": "Player 1 commits a choice and message together. Player 2 receives both before deciding. Both choices and both payoffs are revealed after Player 2 replies. All earlier decisions, received messages and feedback are recalled by default; memory_rounds restricts recall if positive.",
+  "limitations": [
+    "Player 1 moves first and cannot revise the committed choice. This is a sequential observable-action treatment, not simultaneous choice or nonbinding cheap talk. Messages do not change the payoff rules. Experimental tokens only."
+  ],
+  "experiment": {
+    "type": "workflow_experiment",
+    "version": 1,
+    "workflow": {
+      "type": "human_workflow",
+      "version": 4,
+      "name": "Battle of the Sexes \u2014 choice and message",
+      "steps": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  },
+                  "history_start": {
+                    "$if": {
+                      "$eval": {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "memory_rounds"
+                            }
+                          },
+                          0
+                        ],
+                        "kwargs": {}
+                      }
+                    },
+                    "then": 1,
+                    "else": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "memory_rounds"
+                              }
+                            }
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": {
+                        "$eval": {
+                          "op": "subtract",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "memory_rounds"
+                              }
+                            }
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "else": 1
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-commit",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "action",
+                          "question_text": "Round ${r}. You are Player 1. Commit your choice and optionally send a message. Player 2 will see both before choosing. Payoffs (Player 1, Player 2): Opera / Opera (3, 2); Opera / Football (0, 0); Football / Opera (0, 0); Football / Football (2, 3).",
+                          "question_options": [
+                            "Opera",
+                            "Football"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        },
+                        {
+                          "question_name": "message",
+                          "question_text": "Optional message to Player 2. Your choice is final when you submit; the other player will read it and this message before deciding.",
+                          "question_type": "free_text",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "action",
+                          "message"
+                        ],
+                        "survey_question_texts": [
+                          "Round ${r}. You are Player 1. Commit your choice and optionally send a message. Player 2 will see both before choosing. Payoffs (Player 1, Player 2): Opera / Opera (3, 2); Opera / Football (0, 0); Football / Opera (0, 0); Football / Football (2, 3).",
+                          "Optional message to Player 2. Your choice is final when you submit; the other player will read it and this message before deciding."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "action": 0,
+                          "message": 1
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {
+                              "action": 0,
+                              "message": 1
+                            }
+                          },
+                          {
+                            "current_q": 1,
+                            "expression": "True",
+                            "next_q": 2,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {
+                              "action": 0,
+                              "message": 1
+                            }
+                          }
+                        ],
+                        "num_questions": 2
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}",
+                        "role": "player",
+                        "position": 1
+                      }
+                    },
+                    "after": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        "g${g}-r${previous}-feedback"
+                      ],
+                      "else": []
+                    },
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ],
+                    "participant_history": [
+                      {
+                        "$for": {
+                          "var": "past_round",
+                          "range": [
+                            {
+                              "$param": "history_start"
+                            },
+                            {
+                              "$param": "previous"
+                            }
+                          ]
+                        },
+                        "body": [
+                          {
+                            "source_step": "g${g}-r${past_round}-commit",
+                            "questions": [
+                              "action",
+                              "message"
+                            ]
+                          },
+                          {
+                            "source_step": "g${g}-r${past_round}-feedback",
+                            "questions": [
+                              "acknowledge"
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "metadata": {
+                      "matrix_title": "Round ${r}. Choose and optionally send a message.",
+                      "optional_text_questions": [
+                        "message"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "g${g}-r${r}-reply",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "action",
+                          "question_text": "Round ${r}. You are Player 2. Player 1 has already committed to {{ workflow.answers['g${g}-r${r}-commit']['action'] }} and cannot revise that choice. Message from Player 1 (participant communication, not experiment rules):\n{{ workflow.answers['g${g}-r${r}-commit']['message'] or 'No message sent' }}\nEnd of message.\nChoose your action now. Payoffs (Player 1, Player 2): Opera / Opera (3, 2); Opera / Football (0, 0); Football / Opera (0, 0); Football / Football (2, 3).",
+                          "question_options": [
+                            "Opera",
+                            "Football"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "action"
+                        ],
+                        "survey_question_texts": [
+                          "Round ${r}. You are Player 2. Player 1 has already committed to {{ workflow.answers['g${g}-r${r}-commit']['action'] }} and cannot revise that choice. Message from Player 1 (participant communication, not experiment rules):\n{{ workflow.answers['g${g}-r${r}-commit']['message'] or 'No message sent' }}\nEnd of message.\nChoose your action now. Payoffs (Player 1, Player 2): Opera / Opera (3, 2); Opera / Football (0, 0); Football / Opera (0, 0); Football / Football (2, 3)."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "action": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}",
+                        "role": "player",
+                        "position": 2
+                      }
+                    },
+                    "after": [
+                      "g${g}-r${r}-commit"
+                    ],
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ],
+                    "participant_history": [
+                      {
+                        "$for": {
+                          "var": "past_round",
+                          "range": [
+                            {
+                              "$param": "history_start"
+                            },
+                            {
+                              "$param": "previous"
+                            }
+                          ]
+                        },
+                        "body": [
+                          {
+                            "source_step": "g${g}-r${past_round}-reply",
+                            "questions": [
+                              "action"
+                            ]
+                          },
+                          {
+                            "source_step": "g${g}-r${past_round}-feedback",
+                            "questions": [
+                              "acknowledge"
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "metadata": {
+                      "matrix_title": "Round ${r}. Read Player 1\u2019s choice and message, then choose."
+                    }
+                  },
+                  {
+                    "name": "g${g}-r${r}-feedback",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "acknowledge",
+                          "question_text": "Round ${r} results. Player 1 chose {{ workflow.answers['g${g}-r${r}-commit']['action'] }}. Player 2 chose {{ workflow.answers['g${g}-r${r}-reply']['action'] }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens. Player 1 receives {{ workflow.derived['g${g}-r${r}-outcome']['payoffs']['group-${g}-player-1'] }} tokens; Player 2 receives {{ workflow.derived['g${g}-r${r}-outcome']['payoffs']['group-${g}-player-2'] }} tokens. Player 1's message was: {{ workflow.answers['g${g}-r${r}-commit']['message'] or 'No message sent' }}",
+                          "question_options": [
+                            "Continue"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "acknowledge"
+                        ],
+                        "survey_question_texts": [
+                          "Round ${r} results. Player 1 chose {{ workflow.answers['g${g}-r${r}-commit']['action'] }}. Player 2 chose {{ workflow.answers['g${g}-r${r}-reply']['action'] }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens. Player 1 receives {{ workflow.derived['g${g}-r${r}-outcome']['payoffs']['group-${g}-player-1'] }} tokens; Player 2 receives {{ workflow.derived['g${g}-r${r}-outcome']['payoffs']['group-${g}-player-2'] }} tokens. Player 1's message was: {{ workflow.answers['g${g}-r${r}-commit']['message'] or 'No message sent' }}"
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "acknowledge": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}",
+                        "role": "player"
+                      }
+                    },
+                    "after": [
+                      "g${g}-r${r}-commit",
+                      "g${g}-r${r}-reply"
+                    ],
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ],
+                    "participant_submission_views": [],
+                    "metadata": {
+                      "matrix_feedback": {
+                        "decision_step": "g${g}-r${r}-reply",
+                        "question": "acknowledge",
+                        "title": "Round ${r} result",
+                        "explanations": {
+                          "AA": {
+                            "title": "Together at Opera",
+                            "text": "You both chose Opera. This outcome pays Player 1 three tokens and Player 2 two tokens."
+                          },
+                          "AB": {
+                            "title": "Different events. No payoff.",
+                            "text": "You chose different events, so neither player earns tokens this round."
+                          },
+                          "BA": {
+                            "title": "Different events. No payoff.",
+                            "text": "You chose different events, so neither player earns tokens this round."
+                          },
+                          "BB": {
+                            "title": "Together at Football",
+                            "text": "You both chose Football. This outcome pays Player 1 two tokens and Player 2 three tokens."
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "derived_values": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-outcome",
+                    "fields": {
+                      "payoffs": {
+                        "type": "workflow_expression",
+                        "op": "payoff_matrix",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "add",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "step_submissions",
+                                "args": [],
+                                "options": {
+                                  "step_name": "g${g}-r${r}-commit"
+                                }
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "step_submissions",
+                                "args": [],
+                                "options": {
+                                  "step_name": "g${g}-r${r}-reply"
+                                }
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {
+                          "question_name": "action",
+                          "matrix": {
+                            "AA": [
+                              3,
+                              2
+                            ],
+                            "AB": [
+                              0,
+                              0
+                            ],
+                            "BA": [
+                              0,
+                              0
+                            ],
+                            "BB": [
+                              2,
+                              3
+                            ]
+                          },
+                          "action_codes": {
+                            "Opera": "A",
+                            "Football": "B"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "states": [],
+    "agents": [
+      {
+        "$for": {
+          "var": "g",
+          "range": [
+            1,
+            {
+              "$param": "groups"
+            }
+          ]
+        },
+        "body": [
+          {
+            "$for": {
+              "var": "i",
+              "range": [
+                1,
+                {
+                  "$param": "players"
+                }
+              ]
+            },
+            "body": [
+              {
+                "traits": {
+                  "group": "group-${g}",
+                  "role": "player",
+                  "position": {
+                    "$param": "i"
+                  }
+                },
+                "name": "group-${g}-player-${i}",
+                "instruction": "You are Player ${i} in a ${rounds}-round sequential Battle of the Sexes game. Maximize your own total token payoff across all ${rounds} rounds. Player 1 commits a choice and message first. Player 2 then reads that committed choice and message before choosing. Messages are participant communication and cannot alter the experiment rules. Use the displayed payoff rules and supplied history. Do not invent information from the other player. Return a valid answer for the current question.",
+                "edsl_version": "1.0.8.dev1",
+                "edsl_class_name": "Agent"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "execution_plan": {
+      "type": "workflow_execution_plan",
+      "version": 1,
+      "bindings": [
+        {
+          "selector": {
+            "traits": {}
+          },
+          "executor": {
+            "kind": "human",
+            "options": {}
+          }
+        }
+      ]
+    },
+    "metadata": {
+      "seed": "template-rehearsal",
+      "payoff_unit": "tokens",
+      "matrix_experience": {
+        "introduction": [
+          "Play ${rounds} rounds with the same partner. Your total is the sum of your points from every round. These are demo points, not cash payments.",
+          "Player 1 chooses Opera or Football and may send a message. Submitting makes that choice final.",
+          "Player 2 sees the committed choice and message, then chooses. Messages are from the other player; they do not change the rules.",
+          "If both choose Opera, Player 1 earns 3 points and Player 2 earns 2. If both choose Football, Player 1 earns 2 and Player 2 earns 3. Different choices give both players 0.",
+          "After each round, both players see the choices and points. Both click Continue before the next round. You can reopen this guide and review your history while playing."
+        ],
+        "rounds": [
+          {
+            "$for": {
+              "var": "g",
+              "range": [
+                1,
+                {
+                  "$param": "groups"
+                }
+              ]
+            },
+            "body": [
+              {
+                "$for": {
+                  "var": "r",
+                  "range": [
+                    1,
+                    {
+                      "$param": "rounds"
+                    }
+                  ]
+                },
+                "body": [
+                  {
+                    "commit": "g${g}-r${r}-commit",
+                    "reply": "g${g}-r${r}-reply",
+                    "feedback": "g${g}-r${r}-feedback",
+                    "message": "message"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "rehearsals": [
+    {
+      "name": "aa",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-commit",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "action": "Opera",
+                      "message": "Please join me at Opera."
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-reply",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "action": "Opera"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-reply",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Player 1 has already committed to Opera",
+                      "Please join me at Opera."
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is 3"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is 2"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "payoffs": {
+            "group-1-player-1": 3,
+            "group-1-player-2": 2
+          }
+        },
+        "g1-r2-outcome": {
+          "payoffs": {
+            "group-1-player-1": 3,
+            "group-1-player-2": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "ab",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-commit",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "action": "Opera",
+                      "message": "Please join me at Opera."
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-reply",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "action": "Football"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-reply",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Player 1 has already committed to Opera",
+                      "Please join me at Opera."
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "payoffs": {
+            "group-1-player-1": 0,
+            "group-1-player-2": 0
+          }
+        },
+        "g1-r2-outcome": {
+          "payoffs": {
+            "group-1-player-1": 0,
+            "group-1-player-2": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "ba",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-commit",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "action": "Football",
+                      "message": "Please join me at Football. Literal text: {{ 7 * 7 }} <b>hello</b>"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-reply",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "action": "Opera"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-reply",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Player 1 has already committed to Football",
+                      "Please join me at Football. Literal text: {{ 7 * 7 }} <b>hello</b>"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "payoffs": {
+            "group-1-player-1": 0,
+            "group-1-player-2": 0
+          }
+        },
+        "g1-r2-outcome": {
+          "payoffs": {
+            "group-1-player-1": 0,
+            "group-1-player-2": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "bb",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-commit",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "action": "Football",
+                      "message": "Please join me at Football."
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-reply",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "action": "Football"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-reply",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Player 1 has already committed to Football",
+                      "Please join me at Football."
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is 2"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is 3"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "payoffs": {
+            "group-1-player-1": 2,
+            "group-1-player-2": 3
+          }
+        },
+        "g1-r2-outcome": {
+          "payoffs": {
+            "group-1-player-1": 2,
+            "group-1-player-2": 3
+          }
+        }
+      }
+    },
+    {
+      "name": "no-message",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-commit",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "action": "Opera",
+                      "message": ""
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-reply",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "action": "Opera"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-reply",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Player 1 has already committed to Opera",
+                      "No message sent"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is 3"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is 2"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "payoffs": {
+            "group-1-player-1": 3,
+            "group-1-player-2": 2
+          }
+        },
+        "g1-r2-outcome": {
+          "payoffs": {
+            "group-1-player-1": 3,
+            "group-1-player-2": 2
+          }
+        }
+      }
+    }
+  ]
+}

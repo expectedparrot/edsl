@@ -90,9 +90,13 @@ serialized size.
 A state is a finite map containing exactly the machine's declared fields. A
 state is valid when every field value recursively satisfies its declared type.
 
-The initial state is obtained by evaluating field initial expressions in field
-declaration order. An initial expression MAY read constants and previously
-initialized fields. It MUST NOT read inputs, viewer context, or lexical locals.
+The initial state is obtained by evaluating field initial expressions in
+dependency order. An initial expression MAY read constants and other declared
+fields, including fields listed later in the JSON document. Implementations MUST
+initialize each referenced field before its dependents; a dotted reference
+depends on its root field. Cyclic initial-field dependencies MUST be rejected.
+JSON object key order MUST NOT affect initialization. An initial expression MUST
+NOT read inputs or viewer context, or use unbound lexical locals.
 
 For the poll:
 

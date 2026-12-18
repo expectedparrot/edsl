@@ -56,6 +56,8 @@ probable_junk/
 !edsl/surveys/offline/app.respond.*.gz
 !edsl/utilities/data/*.json
 !edsl/skills/packages.json
+!edsl/workflows/template_data/*.json
+!edsl/workflows/tutorial_data/*.json
 !.vscode/settings.json
 !tests/serialization/data/*.json
 !performance.yml
@@ -86,6 +88,8 @@ artifacts/workflow_gallery_artifacts/
 artifacts/workflow_stress_gallery.html
 artifacts/workflow_human_runs/
 
+# Local participant credentials, model outputs, and experiment databases.
+/local_runs/
 # Generated documentation gallery and its maintained HTML template.
 !docs/assets/randomization/*.png
 !docs/assets/randomization/gallery.html

@@ -1,0 +1,1915 @@
+{
+  "type": "workflow_experiment_template",
+  "version": 1,
+  "name": "procurement-auction",
+  "description": "Procurement Auction",
+  "family": "Auctions",
+  "parameters": {
+    "groups": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "rounds": {
+      "type": "integer",
+      "default": 2,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "players": {
+      "type": "integer",
+      "default": 3,
+      "minimum": 3,
+      "maximum": 3
+    },
+    "private_values": {
+      "type": "array",
+      "default": [
+        10,
+        8,
+        6
+      ],
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 10000
+      }
+    },
+    "budget": {
+      "type": "number",
+      "default": 30,
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "reserve": {
+      "type": "number",
+      "default": 20,
+      "minimum": 0,
+      "maximum": 10000
+    }
+  },
+  "sources": [
+    "https://www.web.stanford.edu/~alroth/handbook.html"
+  ],
+  "information_policy": "Only your own value/cost is displayed before bidding. Bids remain sealed. Only your own allocation, payment, and payoff are displayed after all bids; own decisions and feedback are recalled in later rounds.",
+  "limitations": [
+    "Three bidders per group with configurable private values/costs. Deterministic priority ties, not random ties. Tokens are not actual money disbursements."
+  ],
+  "experiment": {
+    "type": "workflow_experiment",
+    "version": 1,
+    "workflow": {
+      "type": "human_workflow",
+      "version": 4,
+      "name": "Procurement Auction",
+      "steps": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-choose",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "bid",
+                          "question_text": "Your private cost is {{ participant.private_value }} tokens. Submit a sealed offer from 0 to ${budget}. The lowest offer at or below the maximum purchase price ${reserve} wins and is paid its offer. Ties go to the lowest numbered bidder. Profit equals payment minus your cost; losses are possible.",
+                          "min_value": 0,
+                          "max_value": {
+                            "$param": "budget"
+                          },
+                          "include_comment": false,
+                          "question_type": "numerical",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "bid"
+                        ],
+                        "survey_question_texts": [
+                          "Your private cost is {{ participant.private_value }} tokens. Submit a sealed offer from 0 to ${budget}. The lowest offer at or below the maximum purchase price ${reserve} wins and is paid its offer. Ties go to the lowest numbered bidder. Profit equals payment minus your cost; losses are possible."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "bid": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}",
+                        "role": "player"
+                      }
+                    },
+                    "after": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        "g${g}-r${previous}-feedback"
+                      ],
+                      "else": []
+                    },
+                    "output_visibility": [],
+                    "participant_history": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        {
+                          "source_step": "g${g}-r${previous}-choose",
+                          "questions": [
+                            "bid"
+                          ]
+                        },
+                        {
+                          "source_step": "g${g}-r${previous}-feedback",
+                          "questions": [
+                            "acknowledge"
+                          ]
+                        }
+                      ],
+                      "else": []
+                    }
+                  },
+                  {
+                    "name": "g${g}-r${r}-feedback",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "acknowledge",
+                          "question_text": "Round ${r} results. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens. Your allocation is {{ workflow.derived['g${g}-r${r}-outcome']['allocations'][participant.name] }}. Your receipt is {{ workflow.derived['g${g}-r${r}-outcome']['payments'][participant.name] }} tokens.",
+                          "question_options": [
+                            "Continue"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "acknowledge"
+                        ],
+                        "survey_question_texts": [
+                          "Round ${r} results. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens. Your allocation is {{ workflow.derived['g${g}-r${r}-outcome']['allocations'][participant.name] }}. Your receipt is {{ workflow.derived['g${g}-r${r}-outcome']['payments'][participant.name] }} tokens."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "acknowledge": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}",
+                        "role": "player"
+                      }
+                    },
+                    "after": [
+                      "g${g}-r${r}-choose"
+                    ],
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "derived_values": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-outcome",
+                    "fields": {
+                      "payoffs": {
+                        "type": "workflow_expression",
+                        "op": "map_submissions",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "step_submissions",
+                            "args": [],
+                            "options": {
+                              "step_name": "g${g}-r${r}-choose"
+                            }
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "if_else",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "if_else",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "at_most",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "minimum",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "step_outputs",
+                                            "args": [],
+                                            "options": {
+                                              "step_name": "g${g}-r${r}-choose",
+                                              "question_name": "bid"
+                                            }
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          {
+                                            "$param": "reserve"
+                                          }
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "equals",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "submission_participant",
+                                        "args": [],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "get_item",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "argmin_by",
+                                            "args": [
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "step_submissions",
+                                                "args": [],
+                                                "options": {
+                                                  "step_name": "g${g}-r${r}-choose"
+                                                }
+                                              },
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "minimum",
+                                                "args": [
+                                                  {
+                                                    "type": "workflow_expression",
+                                                    "op": "step_outputs",
+                                                    "args": [],
+                                                    "options": {
+                                                      "step_name": "g${g}-r${r}-choose",
+                                                      "question_name": "bid"
+                                                    }
+                                                  }
+                                                ],
+                                                "options": {}
+                                              }
+                                            ],
+                                            "options": {
+                                              "question_name": "bid",
+                                              "ties": "first"
+                                            }
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              0
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      false
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "subtract",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "submission_value",
+                                    "args": [],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "lookup",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "submission_participant",
+                                        "args": [],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {
+                                      "mapping": {
+                                        "group-${g}-player-1": {
+                                          "type": "workflow_expression",
+                                          "op": "literal",
+                                          "args": [
+                                            {
+                                              "$eval": {
+                                                "op": "at",
+                                                "args": [
+                                                  {
+                                                    "op": "ref",
+                                                    "args": [],
+                                                    "kwargs": {
+                                                      "namespace": "input",
+                                                      "name": "private_values"
+                                                    }
+                                                  },
+                                                  0
+                                                ],
+                                                "kwargs": {}
+                                              }
+                                            }
+                                          ],
+                                          "options": {}
+                                        },
+                                        "group-${g}-player-2": {
+                                          "type": "workflow_expression",
+                                          "op": "literal",
+                                          "args": [
+                                            {
+                                              "$eval": {
+                                                "op": "at",
+                                                "args": [
+                                                  {
+                                                    "op": "ref",
+                                                    "args": [],
+                                                    "kwargs": {
+                                                      "namespace": "input",
+                                                      "name": "private_values"
+                                                    }
+                                                  },
+                                                  1
+                                                ],
+                                                "kwargs": {}
+                                              }
+                                            }
+                                          ],
+                                          "options": {}
+                                        },
+                                        "group-${g}-player-3": {
+                                          "type": "workflow_expression",
+                                          "op": "literal",
+                                          "args": [
+                                            {
+                                              "$eval": {
+                                                "op": "at",
+                                                "args": [
+                                                  {
+                                                    "op": "ref",
+                                                    "args": [],
+                                                    "kwargs": {
+                                                      "namespace": "input",
+                                                      "name": "private_values"
+                                                    }
+                                                  },
+                                                  2
+                                                ],
+                                                "kwargs": {}
+                                              }
+                                            }
+                                          ],
+                                          "options": {}
+                                        }
+                                      }
+                                    }
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  0
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {
+                          "question_name": "bid"
+                        }
+                      },
+                      "allocations": {
+                        "type": "workflow_expression",
+                        "op": "map_submissions",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "step_submissions",
+                            "args": [],
+                            "options": {
+                              "step_name": "g${g}-r${r}-choose"
+                            }
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "if_else",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "if_else",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "at_most",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "minimum",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "step_outputs",
+                                            "args": [],
+                                            "options": {
+                                              "step_name": "g${g}-r${r}-choose",
+                                              "question_name": "bid"
+                                            }
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          {
+                                            "$param": "reserve"
+                                          }
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "equals",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "submission_participant",
+                                        "args": [],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "get_item",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "argmin_by",
+                                            "args": [
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "step_submissions",
+                                                "args": [],
+                                                "options": {
+                                                  "step_name": "g${g}-r${r}-choose"
+                                                }
+                                              },
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "minimum",
+                                                "args": [
+                                                  {
+                                                    "type": "workflow_expression",
+                                                    "op": "step_outputs",
+                                                    "args": [],
+                                                    "options": {
+                                                      "step_name": "g${g}-r${r}-choose",
+                                                      "question_name": "bid"
+                                                    }
+                                                  }
+                                                ],
+                                                "options": {}
+                                              }
+                                            ],
+                                            "options": {
+                                              "question_name": "bid",
+                                              "ties": "first"
+                                            }
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              0
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      false
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  1
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  0
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {
+                          "question_name": "bid"
+                        }
+                      },
+                      "payments": {
+                        "type": "workflow_expression",
+                        "op": "map_submissions",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "step_submissions",
+                            "args": [],
+                            "options": {
+                              "step_name": "g${g}-r${r}-choose"
+                            }
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "if_else",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "if_else",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "at_most",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "minimum",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "step_outputs",
+                                            "args": [],
+                                            "options": {
+                                              "step_name": "g${g}-r${r}-choose",
+                                              "question_name": "bid"
+                                            }
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          {
+                                            "$param": "reserve"
+                                          }
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "equals",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "submission_participant",
+                                        "args": [],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "get_item",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "argmin_by",
+                                            "args": [
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "step_submissions",
+                                                "args": [],
+                                                "options": {
+                                                  "step_name": "g${g}-r${r}-choose"
+                                                }
+                                              },
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "minimum",
+                                                "args": [
+                                                  {
+                                                    "type": "workflow_expression",
+                                                    "op": "step_outputs",
+                                                    "args": [],
+                                                    "options": {
+                                                      "step_name": "g${g}-r${r}-choose",
+                                                      "question_name": "bid"
+                                                    }
+                                                  }
+                                                ],
+                                                "options": {}
+                                              }
+                                            ],
+                                            "options": {
+                                              "question_name": "bid",
+                                              "ties": "first"
+                                            }
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              0
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      false
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "submission_value",
+                                "args": [],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  0
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {
+                          "question_name": "bid"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "states": [],
+    "agents": [
+      {
+        "$for": {
+          "var": "g",
+          "range": [
+            1,
+            {
+              "$param": "groups"
+            }
+          ]
+        },
+        "body": [
+          {
+            "$for": {
+              "var": "i",
+              "range": [
+                1,
+                {
+                  "$param": "players"
+                }
+              ]
+            },
+            "body": [
+              {
+                "traits": {
+                  "group": "group-${g}",
+                  "role": "player",
+                  "position": {
+                    "$param": "i"
+                  },
+                  "private_value": {
+                    "$eval": {
+                      "op": "at",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "private_values"
+                          }
+                        },
+                        {
+                          "$eval": {
+                            "op": "subtract",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "input",
+                                  "name": "i"
+                                }
+                              },
+                              1
+                            ],
+                            "kwargs": {}
+                          }
+                        }
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "name": "group-${g}-player-${i}",
+                "instruction": "Participate using only the information provided.",
+                "edsl_version": "1.0.8.dev1",
+                "edsl_class_name": "Agent"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "execution_plan": {
+      "type": "workflow_execution_plan",
+      "version": 1,
+      "bindings": [
+        {
+          "selector": {
+            "traits": {}
+          },
+          "executor": {
+            "kind": "human",
+            "options": {}
+          }
+        }
+      ]
+    },
+    "metadata": {
+      "seed": "template-rehearsal",
+      "payoff_unit": "tokens"
+    }
+  },
+  "rehearsals": [
+    {
+      "name": "distinct",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "bid": 5
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "bid": 6
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "bid": 7
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is -5"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your private cost is 10 tokens"
+                    ],
+                    "excludes": [
+                      "Your private cost is 8 tokens",
+                      "Your private cost is 6 tokens"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your private cost is 8 tokens"
+                    ],
+                    "excludes": [
+                      "Your private cost is 10 tokens",
+                      "Your private cost is 6 tokens"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-3",
+                    "contains": [
+                      "Your private cost is 6 tokens"
+                    ],
+                    "excludes": [
+                      "Your private cost is 10 tokens",
+                      "Your private cost is 8 tokens"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "payoffs": {
+            "group-1-player-1": -5,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "allocations": {
+            "group-1-player-1": 1,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "payments": {
+            "group-1-player-1": 5,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          }
+        },
+        "g1-r2-outcome": {
+          "payoffs": {
+            "group-1-player-1": -5,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "allocations": {
+            "group-1-player-1": 1,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "payments": {
+            "group-1-player-1": 5,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "tie",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "bid": 5
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "bid": 5
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "bid": 5
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is -5"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your private cost is 10 tokens"
+                    ],
+                    "excludes": [
+                      "Your private cost is 8 tokens",
+                      "Your private cost is 6 tokens"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your private cost is 8 tokens"
+                    ],
+                    "excludes": [
+                      "Your private cost is 10 tokens",
+                      "Your private cost is 6 tokens"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-3",
+                    "contains": [
+                      "Your private cost is 6 tokens"
+                    ],
+                    "excludes": [
+                      "Your private cost is 10 tokens",
+                      "Your private cost is 8 tokens"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "payoffs": {
+            "group-1-player-1": -5,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "allocations": {
+            "group-1-player-1": 1,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "payments": {
+            "group-1-player-1": 5,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          }
+        },
+        "g1-r2-outcome": {
+          "payoffs": {
+            "group-1-player-1": -5,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "allocations": {
+            "group-1-player-1": 1,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "payments": {
+            "group-1-player-1": 5,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "no-trade",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "bid": 21
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "bid": 22
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "bid": 23
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your private cost is 10 tokens"
+                    ],
+                    "excludes": [
+                      "Your private cost is 8 tokens",
+                      "Your private cost is 6 tokens"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your private cost is 8 tokens"
+                    ],
+                    "excludes": [
+                      "Your private cost is 10 tokens",
+                      "Your private cost is 6 tokens"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-3",
+                    "contains": [
+                      "Your private cost is 6 tokens"
+                    ],
+                    "excludes": [
+                      "Your private cost is 10 tokens",
+                      "Your private cost is 8 tokens"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "payoffs": {
+            "group-1-player-1": 0,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "allocations": {
+            "group-1-player-1": 0,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "payments": {
+            "group-1-player-1": 0,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          }
+        },
+        "g1-r2-outcome": {
+          "payoffs": {
+            "group-1-player-1": 0,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "allocations": {
+            "group-1-player-1": 0,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "payments": {
+            "group-1-player-1": 0,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "tie-reversed-arrival",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "bid": 5
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "bid": 5
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "bid": 5
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is -5"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your private cost is 10 tokens"
+                    ],
+                    "excludes": [
+                      "Your private cost is 8 tokens",
+                      "Your private cost is 6 tokens"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your private cost is 8 tokens"
+                    ],
+                    "excludes": [
+                      "Your private cost is 10 tokens",
+                      "Your private cost is 6 tokens"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-3",
+                    "contains": [
+                      "Your private cost is 6 tokens"
+                    ],
+                    "excludes": [
+                      "Your private cost is 10 tokens",
+                      "Your private cost is 8 tokens"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "payoffs": {
+            "group-1-player-1": -5,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "allocations": {
+            "group-1-player-1": 1,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "payments": {
+            "group-1-player-1": 5,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          }
+        },
+        "g1-r2-outcome": {
+          "payoffs": {
+            "group-1-player-1": -5,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "allocations": {
+            "group-1-player-1": 1,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          },
+          "payments": {
+            "group-1-player-1": 5,
+            "group-1-player-2": 0,
+            "group-1-player-3": 0
+          }
+        }
+      }
+    }
+  ]
+}

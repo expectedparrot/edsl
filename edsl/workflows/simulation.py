@@ -145,6 +145,20 @@ class WorkflowSimulation:
         resume: bool = False,
         retry_policy: RetryPolicy | None = None,
     ) -> None:
+        if any(
+            ("deadline" in step.metadata or "not_before" in step.metadata)
+            for step in self.coordinator.workflow.steps
+        ):
+            raise ValueError(
+                "Wall-clock deadlines require LiveWorkflow; this simulator cannot enforce them"
+            )
+        if any(
+            "live_observation" in step.metadata
+            for step in self.coordinator.workflow.steps
+        ):
+            raise ValueError(
+                "Live observations require LiveWorkflow; this simulator does not refresh them"
+            )
         policy = retry_policy or RetryPolicy()
         if resume:
             self.coordinator.recover(instance_id, max_attempts=policy.max_attempts)
