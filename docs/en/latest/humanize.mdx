@@ -51,6 +51,21 @@ may still need provider-side cancellation or access control.
 Use [shared state](/en/latest/shared_state) when those tasks also read or update
 typed common data.
 
+### Shared state within one human survey
+
+A survey with [shared state](/en/latest/shared_state) steps can also be launched
+with `survey.humanize()`, so respondents to the same survey share quotas,
+balanced assignments, or other common data. These combinations are not supported
+yet, and are refused before anything is uploaded:
+
+| Not supported with shared state | What to do instead |
+|---|---|
+| More than one state map | Put the machines in one `SharedState`. |
+| Interview questions | Leave them out of the survey. |
+| Thinking, image generation, AI detection, or random questions | Leave them out of the survey. `QuestionCompute` is supported. |
+| Question time limits (`time_limit` in the humanize schema) | Remove the limits. |
+| State steps on grouped pages (`"presentation": "group"`) | Use `"question"`, or put each step on a `QuestionCompute` in a group of its own. |
+
 ---
 
 ## Basic usage

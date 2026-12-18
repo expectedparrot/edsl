@@ -2898,11 +2898,16 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
             raise CoopValueError(
                 "You must specify both a scenario list and a scenario list method to use scenarios with your survey."
             )
-        from .coop_humanize_schema import refuse_rank_choice_fields
+        from .coop_humanize_schema import (
+            refuse_rank_choice_fields,
+            refuse_unsupported_state,
+        )
 
         refuse_rank_choice_fields(survey)
         if humanize_schema is not None:
             self.validate_human_survey_humanize_schema(survey, humanize_schema)
+        refuse_unsupported_state(survey, humanize_schema)
+        if humanize_schema is not None:
             survey_entry = humanize_schema.get("survey") or {}
             custom_css = survey_entry.get("custom_css")
             if custom_css:
