@@ -60,6 +60,7 @@ from .utils import (
 
 from ..jobs.data_structures import AlertOnCompletionConfig
 from .coop_functions import CoopFunctionsMixin
+from .coop_orgs import CoopOrgsMixin
 from .coop_sharing import CoopSharingMixin, check_push_roles
 from .coop_regular_objects import CoopRegularObjects
 from .coop_jobs_objects import CoopJobsObjects
@@ -168,7 +169,7 @@ def _git_remote(response) -> dict:
     return {"git_remote_url": url} if url else {}
 
 
-class Coop(CoopFunctionsMixin, CoopSharingMixin):
+class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
     """
     Client for the Expected Parrot API that provides cloud-based functionality for EDSL.
 
