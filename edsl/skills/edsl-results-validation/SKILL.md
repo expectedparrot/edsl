@@ -22,11 +22,15 @@ Use the planned iteration count. Coverage checks the joint agent, scenario, mode
 - `--weight agent.survey_weight` adds represented bases. Report actual `answered` alongside `answered_weight` or `total_weight`. A zero-weight reply counts as a reply. A zero weighted base yields a blank percentage.
 - For item completion by wave, use the [exposure and answer audit](references/item-completion.md). The [numeric audit script](scripts/item_completion.py) takes known complete exposure lists, counts zero-valued answers and includes unseen items.
 
-## Compare and sample
+## Compare model predictions to human labels
+
+To check agreement with human reviewers, match predictions and human labels by record ID. Use `ep results sql predictions.ep --table reviews human_labels.csv --describe` to inspect both inputs. Count agreement among records with one prediction and one reviewed label. Report records found on only one side separately.
 
 Compare simulated and human distributions on compatible wording, options, scale direction, routing and stimuli. For record-level agreement, join on stable study IDs and check unmatched and duplicate records. `agent.name` is the stored name or null. `agent.agent_name` can generate a different display label on a subset. `scenario.scenario_index` is job-local.
 
 For repeated respondents or scenarios, resample at the independent unit. A human split-half distance is a descriptive noise reference. A positive bootstrap interval for a nonnegative distance alone cannot establish a difference.
+
+## Sample for review
 
 ```bash
 ep results sample visits.ep --filter "answer.followup == 'Yes'" --group-by scenario.site --rows 3 --seed 41 -o review.ep

@@ -37,7 +37,7 @@ Use `--suite study` for the end-to-end message rating task. It starts with two C
 
 Use `--suite export` for a focused trial of column selection and renaming. It starts with saved Results and checks the CSV's ordered headers, complete rows, leading zeros, punctuation and original input bytes. [Export verifier](export_handoff.py)
 
-Use `--suite coverage` to compare predictions with shuffled human labels and to verify a batch containing complete and missing Results. The scorecard counts expected `INCOMPLETE_RUNS` receipts separately from unexpected errors. The scorer checks the saved receipt against the verification-only call. [Artifact checks](coverage_tasks.py)
+Use `--suite coverage` to compare predictions with shuffled human labels and to verify a batch containing complete and missing Results. The scorecard counts expected `INCOMPLETE_RUNS` receipts separately from unexpected errors. The scorer checks the saved receipt against the verification-only call. Separately, `pytest -q tests/test_skills.py -k catalog_workflows` checks whether ordinary search queries in the catalog retrieve the expected bundled skill among the first three hits. [Artifact checks](coverage_tasks.py)
 
 Use `--suite assignment` for two fixtures where each respondent receives one assigned notice. Both shuffle the assignment rows. The second uses different key names in the two files. The verifier checks respondent identity, assigned notice, saved prompt and CSV. The scorecard records whether each harness saw `--expect-interviews` in command help and whether it passed the option to `run` or `jobs build`. [Assignment verifier](assigned_notice.py)
 
