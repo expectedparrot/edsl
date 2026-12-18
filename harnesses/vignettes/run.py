@@ -138,6 +138,27 @@ def mount_guidance(work, names, revision):
     return hashes
 
 
+def upload_graded(work):
+    """Use the Harbor environment only for locally opted-in benchmark runs."""
+    runs = HERE / "runs"
+    setting = runs / ".private-hub"
+    if not work.is_relative_to(runs) or not setting.is_file():
+        return
+    org = setting.read_text().strip()
+    if not org:
+        raise ValueError(f"Expected a Harbor organization in {setting}")
+    subprocess.run(
+        [
+            str(ROOT.parent / "evals/.venv/bin/python"),
+            str(HERE / "private_hub.py"),
+            "--org",
+            org,
+            str(work),
+        ],
+        check=True,
+    )
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("action", choices=["prepare", "run", "grade"])
@@ -147,6 +168,11 @@ def main():
     ap.add_argument("--harness", choices=AGENTS, default="codex")
     ap.add_argument("--panel-image", action="store_true")
     ap.add_argument("--parallel", type=int, default=4)
+    ap.add_argument(
+        "--no-upload",
+        action="store_true",
+        help="Keep this grade local even if private Hub uploads are configured.",
+    )
     ap.add_argument(
         "--guidance",
         help="Mount router and Results skills from a Git revision or 'working'",
@@ -167,7 +193,10 @@ def main():
     if args.action == "grade":
         from review import grade
 
-        return grade(ev, work, args.parallel)
+        grade(ev, work, args.parallel)
+        if not args.no_upload:
+            upload_graded(work)
+        return
     ids = ev.read(ev.ROOT / "catalog.json")["numbers"]
     default_cases = (
         RESULTS_PANEL if args.results_panel or args.harness != "codex" else AUTHORING
