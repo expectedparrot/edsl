@@ -50,3 +50,12 @@ Machines with custom algorithms require the matching runtime capability. Check
 `machine.required_capabilities()` and use a runtime that registers the declared
 algorithm versions. Do not assume a generic installation can execute an
 extension just because it can deserialize the machine.
+
+## Survey attachment checks
+
+Use a machine's `checks` list to declare a finite command domain and required
+properties, for example `{"cases": cases, "invariant": "capacity_ok"}`.
+Survey construction and reload verify the attached target. Catch
+`edsl.sharedstate.StateCheckError` for the status and replay trace, or
+`SharedStateAuthoringError` for invalid bindings. Scheduled stop or finalization
+also checks completion paths using the combined set of declared calls.
