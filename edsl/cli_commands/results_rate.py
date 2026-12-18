@@ -7,6 +7,7 @@ from math import isfinite
 from pathlib import Path
 
 import click
+from edsl.results.exposure_order import recorded_menu
 from edsl._persona_aliases import stored_column_name
 
 from edsl.cli_shared import (
@@ -61,24 +62,6 @@ def _survey_options(results, column):
     return options
 
 
-def _recorded_menu(record, question):
-    """Read either a human display record or a captured model prompt menu."""
-    from edsl.results.exposure_order import recorded_exposure
-
-    shown = recorded_exposure(record, question)["presented"]
-    attributes = (record.get("question_to_attributes") or {}).get(question) or {}
-    captured = (attributes.get("presentation") or {}).get("version") == 1
-    if shown is False or (shown is not True and not captured):
-        return None
-    provenance = record.get("randomization") or {}
-    menus = provenance.get("presented_options") or {}
-    if question in menus:
-        return menus[question]
-    if captured:
-        return attributes.get("question_options")
-    return None
-
-
 def offered_rate_command(results, path):
     """Give inspect one runnable example for a menu recorded in this file."""
     survey = results.survey
@@ -89,7 +72,7 @@ def offered_rate_command(results, path):
         return None
     for row in results:
         for question in questions:
-            menu = _recorded_menu(row, question)
+            menu = recorded_menu(row, question)
             if not isinstance(menu, list) or not menu:
                 continue
             column = f"answer.{question}"
@@ -178,7 +161,7 @@ def _response_rates(
         elif base_field != "total":
             continue
         if among_offered:
-            menu = _recorded_menu(record, question)
+            menu = recorded_menu(record, question)
             if menu is None or not _answer_present(answer):
                 continue
             if not isinstance(menu, list):

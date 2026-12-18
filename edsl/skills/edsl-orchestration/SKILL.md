@@ -4,70 +4,18 @@ description: Design, validate, run, and recover durable EDSL respondent workflow
 tags: [edsl, orchestration, respondent-workflows]
 ---
 
-# EDSL respondent orchestration
+# Route work between respondents
 
-For CLI construction, read [incremental authoring](references/cli-authoring.md).
-It covers typed template overrides, derived payoff formulas, private decisions,
-participant-relative feedback and no-model-call rehearsals.
+In `edsl.workflows`, define steps and dependencies with `Workflow` and assign `human`, `llm` or `scripted` executors with an `ExecutionPlan`. Bundle the compiled workflow, state maps, participants and plan in a `WorkflowExperiment`.
 
-For experimental-economics protocols, start with `ep orchestration templates list`
-and `templates show NAME`. `templates build NAME --parameters JSON --output FILE`
-expands a data-only template into a portable WorkflowExperiment. Add
-`--ai-players N --model MODEL --service SERVICE` for mixed delivery. Run
-`templates rehearse NAME --output DIRECTORY` to verify saved decisions, payoffs,
-information exposure and invalid-response cases without model calls. A new template
-can be supplied as a JSON path; do not write custom Python or server callbacks to
-configure a game that the data templates support.
+For a handoff, insert `review.answer("note").template` in the next question and set `after=review`. For a branch that may skip, use `.template_or("No revision requested")` and `after_settled=`. Rehearse variable replies with `human()` and local `--responses`. Scripted executors always use embedded answers.
 
-Use `edsl.workflows` when a study is a durable graph of respondent work: who
-gets each step, when it becomes ready, which earlier answers it can observe,
-and how completion or retries release later work. This is the respondent
-orchestration API. For research-task evidence gates managed with `ep workflow`,
-see `edsl:edsl-workflow-gates`.
+```bash
+ep orchestration check-item rehearsal/ --step decision --participant Eden --expect-text "the earlier reader’s exact note"
+```
 
-Start with `Workflow` to author steps and dependencies. Use conditions, quorum
-completion, derived values, and bounded repeats only when the protocol requires
-them. Route participants with an `ExecutionPlan` to `human`, `llm`, or
-`scripted` executors. Use shared state when transitions need durable common
-state across interviews; see `edsl-shared-state` for its Machine and scope
-contracts.
+Use `--expect-status skipped` or `--expect-answers` to check the recorded outcome. Use `run` for scripted/LLM execution or replay, and `start`, `sync`, `status` for Humanize delivery. Resume with the same definition, instance ID, output directory and replay file.
 
-To show a previous participant’s actual answer in another step, put the earlier
-step handle’s `review.answer("note").template` in the later question text and
-declare `after=review`. For an optional step, its answer reference supports
-`.template_or("No revision requested")`. The join can use `after_settled=`
-to proceed when a branch is skipped. A rehearsal that supplies different
-answers on each run can bind participants to `human()` and run with
-`--responses` locally. The `scripted` executor always uses its embedded answers.
+For experimental-economics games, run `ep orchestration templates list`, `show NAME`, `build NAME --parameters JSON --output FILE` and `rehearse NAME --output DIR`. These expand data-only templates into a `WorkflowExperiment` and rehearse payoffs and information exposure without model calls. Supply a new template as a JSON path instead of writing Python callbacks. Declare `participant_history` to recall a recipient's own earlier answers (`ep orchestration set-history`). Use `serve` for local browser delivery to human, scripted and LLM participants.
 
-Verify the saved render for each handoff after replay. For example, run
-`ep orchestration check-item rehearsal/ --step decision --participant Eden --expect-text "the earlier reader’s exact note"`.
-Check a skipped assignment with `--expect-status skipped` and a committed
-submission with `--expect-answers '{"decision":"Accept"}'`.
-
-For repeated participant decisions, declare `participant_history` on the receiving
-step. It recalls only selected questions from that recipient's own completed
-ancestor work, including the saved question text and their answers. Use
-`ep orchestration set-history --help` to edit a saved experiment without Python.
-For a mixed public-goods game, `ep orchestration demo --ai-players 3 --model MODEL
---service SERVICE --history previous-round --output mixed.json` saves the entire
-protocol and executor plan as data. Audit history with `check-item`; do not infer
-model memory merely because steps run in sequence.
-
-For portable bundles, use `WorkflowExperiment` to combine the compiled workflow,
-state maps, participants, and executor plan. Validate and inspect the serialized
-bundle before execution. Choose `ep orchestration run` for scripted/LLM runs or
-answer replay. Choose `serve` for local browser delivery with human, scripted,
-and LLM participants, or `start`/`sync`/`status` for Humanize email delivery. Read
-[CLI lifecycle details](references/cli-lifecycle.md) before starting a run,
-especially when model calls or participant invitations are involved.
-
-The API and serialized format are experimental and versioned. Preserve the
-experiment definition, output directory, and instance ID when resuming. Use the
-same replay answer file on every replay-driven resume. Read
-[workflow authoring and execution](references/authoring-and-execution.md) for
-the object model and durable-run invariants.
-
-See the [worked workflow examples](references/examples.md) for a sequential
-respondent flow with a shared-state read/write. Fetch this reference with
-`ep skills show edsl-orchestration --reference references/examples.md`.
+[Incremental CLI authoring](references/cli-authoring.md) · [CLI lifecycle](references/cli-lifecycle.md) · [Authoring and durable execution](references/authoring-and-execution.md) · [Worked examples](references/examples.md). Shared machine state uses `edsl:edsl-shared-state`. Project sign-offs use `edsl:edsl-workflow-gates`.

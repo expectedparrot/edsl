@@ -1,0 +1,25 @@
+{
+  "status": "error",
+  "error": {
+    "code": "INCOMPLETE_RUNS",
+    "message": "1 run(s) are incomplete.",
+    "details": [
+      {
+        "job_path": "pilot.ep",
+        "result_path": "predictions.ep",
+        "expected_count": 3,
+        "actual_count": 3,
+        "status": "complete",
+        "executed": false
+      },
+      {
+        "job_path": "followup.ep",
+        "result_path": "followup-results.ep",
+        "expected_count": 1,
+        "actual_count": 0,
+        "status": "incomplete",
+        "executed": false
+      }
+    ]
+  }
+}

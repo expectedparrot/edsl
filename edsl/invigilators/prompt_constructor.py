@@ -656,6 +656,13 @@ class PromptConstructor:
         """
         return self.build_question_instructions_prompt()
 
+    @cached_property
+    def question_instruction_builder(self):
+        from .question_instructions_prompt_builder import QuestionInstructionPromptBuilder
+
+        self._prepare_prior_file_placeholders()
+        return QuestionInstructionPromptBuilder.from_prompt_constructor(self)
+
     def build_question_instructions_prompt(self) -> "Prompt":
         """
         Builds the question instructions prompt by combining question text, options, and formatting.
@@ -685,13 +692,8 @@ class PromptConstructor:
             - Updates the captured_variables dictionary with any new variables
             - Returns a complete Prompt object ready for rendering
         """
-        from .question_instructions_prompt_builder import (
-            QuestionInstructionPromptBuilder,
-        )
-
         _t_qipb_init = _time.time()
-        self._prepare_prior_file_placeholders()
-        qipb = QuestionInstructionPromptBuilder.from_prompt_constructor(self)
+        qipb = self.question_instruction_builder
         _t_qipb_build = _time.time()
         prompt = qipb.build()
         prompt.file_references = qipb.rendered_files

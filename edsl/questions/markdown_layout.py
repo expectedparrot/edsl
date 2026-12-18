@@ -94,11 +94,20 @@ def select_count(lower, upper):
 
 def option_text(value, labels):
     result = text(value)
-    if labels:
+    # A template names the whole mapping, so no option can be matched to a label yet.
+    if labels and not isinstance(labels, str):
         label = labels.get(value, labels.get(str(value)))
         if label is not None:
             result += f" — {text(label)}"
     return result
+
+
+def with_piped_labels(rendered, question):
+    """Show a whole-mapping label template, which belongs to no single option."""
+    labels = getattr(question, "option_labels", None)
+    if isinstance(labels, str) and labels:
+        return f"{rendered}\n\n**Labels** — {text(labels)}"
+    return rendered
 
 
 def options(question, marker, notes=None):
@@ -108,7 +117,7 @@ def options(question, marker, notes=None):
         other = getattr(question, "other_option_text", None)
         if other is not None:
             result += f"  \n{marker} {text(other)} ______"
-        return result
+        return with_piped_labels(result, question)
     values = list(values)
     other = getattr(question, "other_option_text", None)
     if other is not None and other not in values:
@@ -122,7 +131,7 @@ def options(question, marker, notes=None):
         if notes and index in notes:
             row += f" → {notes[index]}"
         rows.append(row)
-    return lines(rows)
+    return with_piped_labels(lines(rows), question)
 
 
 def single_choice(question, view):
@@ -168,7 +177,7 @@ def matrix(question, instruction, marker="○"):
         ]
         if with_text:
             parts.append(f"**Text response** — {option_list(with_text)}")
-        return "\n\n".join(parts)
+        return with_piped_labels("\n\n".join(parts), question)
 
     # Keep a cell on one line and give even one-character headings a Markdown delimiter.
     headers = [
@@ -183,4 +192,6 @@ def matrix(question, instruction, marker="○"):
         if with_text:
             cells_for_row.append("Free text" if row in with_text else "")
         cells.append(cells_for_row)
-    return instruction + "\n\n" + simple_table(headers, cells, fmt="pipe")
+    return with_piped_labels(
+        instruction + "\n\n" + simple_table(headers, cells, fmt="pipe"), question
+    )

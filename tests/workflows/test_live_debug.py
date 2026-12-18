@@ -39,6 +39,7 @@ def experiment():
 
 
 def test_actual_model_call_capture_auth_and_resume(tmp_path):
+    pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
 
     exp = experiment()

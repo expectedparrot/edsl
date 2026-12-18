@@ -17,6 +17,7 @@ import pytest
 from click.testing import CliRunner
 
 import edsl.__main__ as cli_module
+from edsl.base.coop_accessor import UNSET
 from edsl.cli_commands.models import _select_model_profile
 
 try:
@@ -243,6 +244,7 @@ class TestCliModuleBoundaries:
             "settings",
             "share",
             "shared",
+            "transfer",
             "unshare",
             "update-metadata",
             "validate",
@@ -1810,13 +1812,16 @@ class TestCliSmokeFlows:
                 assert identifier.endswith("/content/alice/survey")
                 return {"uuid": "survey-uuid", "alias": "survey"}
 
-            def get_object_shared_users(self, identifier):
-                assert identifier.endswith("/content/alice/survey")
-                return {"shared_with": [], "unregistered_shared_with": []}
+            def __init__(self, url=None):
+                pass
 
-            def share_object(self, identifier, username_or_email):
+            def get_permissions(self, identifier):
                 assert identifier.endswith("/content/alice/survey")
-                return {"message": "shared", "email": username_or_email}
+                return {"my_role": "owner", "users": [], "pending": []}
+
+            def update_permissions(self, identifier, **changes):
+                assert identifier.endswith("/content/alice/survey")
+                return {"my_role": "owner", "users": [{"email": "bob@example.com", "role": "viewer"}]}
 
             def remote_inference_list(self, **kwargs):
                 return [{"uuid": "job-uuid", "status": "completed", "results_uuid": "results-uuid"}]
@@ -2546,6 +2551,51 @@ class TestModels:
 
         monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
 
+    def test_models_seeded_sample_is_stable_across_catalog_order_and_sort(self, fake_model_catalog, monkeypatch):
+        import edsl.coop
+
+        runner = CliRunner()
+        args = ["models", "--text", "--sample", "2", "--seed", "42"]
+        first = runner.invoke(cli_module.app, args)
+        assert first.exit_code == 0, first.output
+        data = json.loads(first.output)["data"]
+        identities = lambda rows: {(m["service_name"], m["model_name"]) for m in rows}
+        selected = identities(data["models"])
+        assert len(selected) == data["count"] == 2
+        assert data["total_count"] == 3
+        assert data["filters"]["sample"] == 2
+        assert data["filters"]["seed"] == 42
+
+        repeated = runner.invoke(cli_module.app, args)
+        assert repeated.exit_code == 0, repeated.output
+        assert json.loads(repeated.output)["data"]["models"] == data["models"]
+        original = edsl.coop.Coop.fetch_working_models
+        monkeypatch.setattr(edsl.coop.Coop, "fetch_working_models", lambda self: list(reversed(original(self))))
+        reordered = runner.invoke(cli_module.app, [*args, "--refresh", "--sort", "input-price"])
+        assert reordered.exit_code == 0, reordered.output
+        rows = json.loads(reordered.output)["data"]["models"]
+        assert identities(rows) == selected
+        assert [m["usd_per_1M_input_tokens"] for m in rows] == sorted(m["usd_per_1M_input_tokens"] for m in rows)
+
+    def test_models_sample_applies_filters_first(self, fake_model_catalog):
+        result = CliRunner().invoke(cli_module.app, ["models", "--service", "openai", "--no-vision", "--sample", "1", "--seed", "0"])
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["count"] == data["total_count"] == 1
+        assert data["models"][0]["model_name"] == "gpt-text-only"
+
+    @pytest.mark.parametrize("args", [
+        ["--sample", "4"],
+        ["--service", "missing", "--sample", "1"],
+        ["--sample", "1", "--limit", "1"],
+        ["--seed", "42"],
+        ["--sample", "0"],
+    ])
+    def test_models_sample_rejects_invalid_requests(self, fake_model_catalog, args):
+        result = CliRunner().invoke(cli_module.app, ["models", *args])
+        assert result.exit_code == cli_module.EXIT_USAGE
+        assert json.loads(result.output)["error"]["code"] == "USAGE_ERROR"
+
     def test_models_returns_list(self, fake_model_catalog):
         result = CliRunner().invoke(cli_module.app, ["models"])
 
@@ -2565,6 +2615,8 @@ class TestModels:
             "vision": None,
             "sort": "service",
             "limit": None,
+            "sample": None,
+            "seed": None,
         }
 
     def test_model_entries_have_fields(self, fake_model_catalog):
@@ -2609,6 +2661,8 @@ class TestModels:
             "vision": None,
             "sort": "service",
             "limit": None,
+            "sample": None,
+            "seed": None,
         }
         assert out["data"]["models"] == [
             {
@@ -3233,6 +3287,21 @@ class TestCredits:
 # ---------------------------------------------------------------------------
 
 class TestRemoteObjectCommands:
+    def test_metadata_for_unpublished_package_suggests_local_inspection(self, tmp_path):
+        import shlex
+        from edsl import Survey
+
+        path = tmp_path / "survey draft.ep"
+        Survey.example().git.save(path, sync_coop=False)
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, ["metadata", str(path)])
+        assert result.exit_code == cli_module.EXIT_VALIDATION
+        failure = json.loads(result.output)["error"]
+        assert failure["code"] == "NO_COOP_INFO"
+        command = shlex.split(failure["suggestion"].removeprefix("Inspect the local package with ").removesuffix("."))
+        assert command == ["ep", "inspect", "--", str(path)]
+        assert runner.invoke(cli_module.app, command[1:]).exit_code == 0
+
     def test_profile_returns_expected_parrot_profile(self, monkeypatch):
         import edsl.coop
 
@@ -3302,56 +3371,136 @@ class TestRemoteObjectCommands:
         out = json.loads(result.output)
         assert out["data"]["alias"] == "new-alias"
 
-    def test_share_and_unshare(self, monkeypatch):
+    @pytest.fixture
+    def sharing_coop(self, monkeypatch):
+        """A fake Coop that records each permission call."""
         import edsl.coop
 
         calls = []
 
         class FakeCoop:
-            def share_object(self, identifier, username_or_email):
-                calls.append(("share", identifier, username_or_email))
-                return {"message": "shared"}
+            def __init__(self, url=None):
+                pass
 
-            def unshare_object(self, identifier, username_or_email):
-                calls.append(("unshare", identifier, username_or_email))
-                return {"message": "unshared"}
-
-        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
-
-        share_result = CliRunner().invoke(
-            cli_module.app,
-            ["share", "object-uuid", "--user", "bob@example.com"],
-        )
-        unshare_result = CliRunner().invoke(
-            cli_module.app,
-            ["unshare", "object-uuid", "--user", "bob@example.com"],
-        )
-
-        assert share_result.exit_code == 0, share_result.output
-        assert unshare_result.exit_code == 0, unshare_result.output
-        assert calls == [
-            ("share", "object-uuid", "bob@example.com"),
-            ("unshare", "object-uuid", "bob@example.com"),
-        ]
-
-    def test_shared_lists_users(self, monkeypatch):
-        import edsl.coop
-
-        class FakeCoop:
-            def get_object_shared_users(self, identifier):
-                assert identifier == "object-uuid"
+            def get_permissions(self, identifier):
+                calls.append(("permissions", identifier))
                 return {
-                    "shared_with": [{"username": "bob", "email": "bob@example.com"}],
-                    "unregistered_shared_with": [],
+                    "my_role": "owner",
+                    "org": {"uuid": "org-uuid", "name": "Lab", "role": "viewer"},
+                    "users": [{"username": "bob", "email": "bob@example.com", "role": "editor"}],
+                    "pending": [],
                 }
 
-        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+            def update_permissions(self, identifier, users=None, org_role=UNSET, notify=True, notify_org=True):
+                calls.append(("update", identifier, users, org_role, notify))
+                return {"my_role": "owner"}
 
+            def transfer_ownership(self, identifier, new_owner_email, drop_alias=False):
+                calls.append(("transfer", identifier, new_owner_email, drop_alias))
+                return {"owner": {"email": new_owner_email}, "alias": None}
+
+            def push(self, obj, description, alias, visibility, force, **sharing):
+                calls.append(("push", type(obj).__name__, sharing))
+                return {"uuid": "pushed-uuid"}
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        return calls
+
+    def test_share_gives_people_and_the_org_a_role(self, sharing_coop):
+        runner = CliRunner()
+
+        people = runner.invoke(
+            cli_module.app,
+            ["share", "object-uuid", "--user", "bob@example.com", "--user", "eve", "--role", "edit"],
+        )
+        org = runner.invoke(cli_module.app, ["share", "object-uuid", "--org", "--role", "view", "--no-notify"])
+
+        assert people.exit_code == 0, people.output
+        assert org.exit_code == 0, org.output
+        assert sharing_coop == [
+            ("update", "object-uuid", {"bob@example.com": "editor", "eve": "editor"}, UNSET, True),
+            ("update", "object-uuid", {}, "viewer", False),
+        ]
+
+    def test_unshare_removes_people_or_the_org(self, sharing_coop):
+        runner = CliRunner()
+
+        person = runner.invoke(cli_module.app, ["unshare", "object-uuid", "--user", "bob@example.com"])
+        org = runner.invoke(cli_module.app, ["unshare", "object-uuid", "--org"])
+
+        assert person.exit_code == 0, person.output
+        assert org.exit_code == 0, org.output
+        assert sharing_coop == [
+            ("update", "object-uuid", {"bob@example.com": None}, UNSET, True),
+            ("update", "object-uuid", {}, None, True),
+        ]
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ["share", "object-uuid"],
+            ["unshare", "object-uuid"],
+            ["share", "object-uuid", "--user", "bob", "--role", "owner"],
+            ["push", "PATH", "--share", "bob:admin"],
+        ],
+    )
+    def test_sharing_usage_errors(self, sharing_coop, tmp_path, command):
+        json_path = tmp_path / "prompt.json"
+        json_path.write_text("{}")
+        command = [str(json_path) if part == "PATH" else part for part in command]
+
+        result = CliRunner().invoke(cli_module.app, command)
+
+        assert result.exit_code == cli_module.EXIT_USAGE, result.output
+        assert sharing_coop == []
+
+    def test_shared_shows_roles_and_org_access(self, sharing_coop):
         result = CliRunner().invoke(cli_module.app, ["shared", "object-uuid"])
 
         assert result.exit_code == 0, result.output
-        out = json.loads(result.output)
-        assert out["data"]["shared_with"][0]["username"] == "bob"
+        data = json.loads(result.output)["data"]
+        assert data["users"][0]["role"] == "editor"
+        assert data["org"]["role"] == "viewer"
+
+    def test_transfer_names_the_new_owner(self, sharing_coop):
+        result = CliRunner().invoke(
+            cli_module.app, ["transfer", "object-uuid", "--to", "carol@example.com", "--drop-alias"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert sharing_coop == [("transfer", "object-uuid", "carol@example.com", True)]
+
+    def test_a_pushed_package_is_shared_by_its_coop_uuid(self, sharing_coop, tmp_path):
+        from edsl.surveys import Survey
+
+        package_path = tmp_path / "survey.ep"
+        survey = Survey.example()
+        survey.git.save(package_path)
+        survey.git._write_coop_info_and_commit({"uuid": "package-uuid"}, message="Store Coop info")
+
+        result = CliRunner().invoke(
+            cli_module.app, ["share", str(package_path), "--user", "bob", "--role", "comment"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert sharing_coop == [("update", "package-uuid", {"bob": "commenter"}, UNSET, True)]
+
+    def test_push_shares_a_file_as_it_publishes(self, sharing_coop, tmp_path):
+        report = tmp_path / "report.md"
+        report.write_text("# Report")
+
+        result = CliRunner().invoke(
+            cli_module.app,
+            ["push", str(report), "--share", "bob@example.com:edit", "--share", "eve", "--org-role", "comment"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert sharing_coop == [(
+            "push",
+            "FileStore",
+            {"share_with": {"bob@example.com": "editor", "eve": "viewer"}, "org_role": "commenter"},
+        )]
+
 
     def test_delete_requires_confirmation(self):
         result = CliRunner().invoke(cli_module.app, ["delete", "object-uuid"])
@@ -4034,6 +4183,7 @@ class TestHumanizeCli:
             "schema",
             "css",
             "custom-js-access",
+            "email-access",
             "assets",
             "prolific",
         ]
@@ -5983,6 +6133,57 @@ class TestHumanizeCli:
         assert data["custom_js_allowed"] is allowed
         assert ("next_step" in data) is not allowed
 
+    @pytest.mark.parametrize("allowed", [True, False])
+    def test_humanize_email_access(self, monkeypatch, allowed):
+        import edsl.coop
+
+        class FakeCoop:
+            def get_humanize_email_access(self):
+                return allowed
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+
+        result = CliRunner().invoke(cli_module.app, ["humanize", "email-access"])
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["email_allowed"] is allowed
+        assert ("next_step" in data) is not allowed
+
+    @pytest.mark.parametrize("command", ["custom-js-access", "email-access"])
+    @pytest.mark.parametrize(
+        "detail",
+        [
+            "The API key you provided is invalid.",
+            "`Authorization` header is missing.",
+        ],
+    )
+    def test_humanize_access_checks_fail_on_a_bad_key(
+        self, monkeypatch, command, detail
+    ):
+        from requests import Response
+
+        from edsl.coop.coop import Coop
+
+        def unexpected_prompt(*args, **kwargs):
+            pytest.fail("Access check waited for user input")
+
+        response = Response()
+        response.status_code = 401
+        response.headers["X-EDSL-Version"] = "999.0.0"  # would offer an upgrade
+        response._content = json.dumps({"detail": detail}).encode()
+        monkeypatch.setattr(Coop, "_send_server_request", lambda self, **kw: response)
+        monkeypatch.setattr(Coop, "_display_login_url", unexpected_prompt)
+        monkeypatch.setattr(Coop, "_poll_for_api_key", unexpected_prompt)
+        monkeypatch.setattr("builtins.input", unexpected_prompt)
+
+        result = CliRunner().invoke(cli_module.app, ["humanize", command])
+
+        assert result.exit_code == cli_module.EXIT_REMOTE, result.output
+        out = json.loads(result.stdout)
+        assert out["status"] == "error"
+        assert out["error"]["code"] == "HUMANIZE_ERROR"
+
     def _events_coop(self, monkeypatch, fail_after_batches=None):
         """A Coop serving five events by cursor. It inherits the real cursor-following
         loop, so --all is exercised against actual batches."""
@@ -7497,6 +7698,56 @@ class TestHumanizeCli:
             result = CliRunner().invoke(cli_module.app, command)
             assert result.exit_code == 0, result.output
 
+    @pytest.mark.parametrize(
+        "type_args,callback_type",
+        [
+            ([], "human_survey.answer_matched"),
+            (["--type", "human_survey.response_submitted"], "human_survey.response_submitted"),
+        ],
+    )
+    def test_humanize_answer_callback(self, type_args, callback_type, monkeypatch):
+        from edsl.coop import Coop
+
+        requests = []
+        def send(self, *, uri, method, payload):
+            requests.append(payload)
+            return MockResponse()
+
+        class MockResponse:
+            def json(self):
+                return {"callback_uuid": "callback-id"}
+
+        monkeypatch.setattr(Coop, "_send_server_request", send)
+        monkeypatch.setattr(Coop, "_resolve_server_response", lambda *args: None)
+        args = ["humanize", "callbacks", "create", "survey-id", "--name", "Urgent",
+                "--question", "priority", "--equals", "urgent", *type_args]
+        result = CliRunner().invoke(cli_module.app, args)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["callback_uuid"] == "callback-id"
+        assert requests[0]["callback_type"] == callback_type
+        assert requests[0]["answer_condition"] == {
+            "question_name": "priority", "operator": "equals", "value": "urgent",
+        }
+        assert requests[0]["routes"][0]["subtype"] == "owner"
+        webhook = {"channel": "webhook", "subtype": "endpoint", "url": "https://alerts.example.org/triage"}
+        result = CliRunner().invoke(cli_module.app, args + ["--callback-url", webhook["url"]])
+        assert result.exit_code == 0, result.output
+        assert requests[-1]["routes"] == [webhook]
+        result = CliRunner().invoke(cli_module.app, args + [
+            "--callback-url", webhook["url"], "--owner-email-template", "owner_answer_matched",
+        ])
+        assert result.exit_code == 0, result.output
+        assert [route["channel"] for route in requests[-1]["routes"]] == ["email", "webhook"]
+        invalid = CliRunner().invoke(cli_module.app, args + ["--contains", "urgent"])
+        assert invalid.exit_code == 2
+        wrong_type = CliRunner().invoke(cli_module.app, [
+            "humanize", "callbacks", "create", "survey-id", "--name", "Urgent",
+            "--type", "human_survey_respondent.completed",
+            "--question", "priority", "--equals", "urgent",
+        ])
+        assert wrong_type.exit_code == 2
+        assert len(requests) == 3
+
     def test_humanize_callback_commands(self, tmp_path, monkeypatch):
         import edsl.coop
 
@@ -7651,7 +7902,8 @@ class TestResults:
         dest = tmp_path / "partner.ndjson"
         dest.write_text("previous")
         args = ["results", "export", results_file, "--field", "answer.q0", "reply", "-o", str(dest)]
-        for extra in (["--column", "agent.age"], ["--header", "answer.q0", "answer"],
+        for extra in (["--column", "agent.age", "--header", "agent.age", "reply"],
+                      ["--header", "answer.q0", "answer"],
                       ["--field", "agent.age", "reply"], ["--field", "answer.q0", "second"]):
             run = CliRunner().invoke(cli_module.app, args + extra)
             assert run.exit_code == 2, run.output
@@ -8566,7 +8818,8 @@ class TestRunValidation:
         out = json.loads(result.output)
         assert out["error"]["code"] == "USAGE_ERROR"
 
-    def test_run_background_wait_fetches_and_saves_results(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("row_count", [0, 10])
+    def test_run_background_wait_fetches_and_saves_results(self, tmp_path, monkeypatch, row_count):
         from types import SimpleNamespace
         from edsl.jobs import Jobs
         from edsl.results import Results
@@ -8594,7 +8847,7 @@ class TestRunValidation:
                 iteration=0,
                 answer={"name": "Ada"},
             )
-            return Results(survey=survey, data=[result])
+            return Results(survey=survey, data=[result] * row_count)
 
         def fake_run(self, **kwargs):
             captured.update(kwargs)
@@ -8664,6 +8917,9 @@ class TestRunValidation:
         assert wait_data["saved"]["format"] == "ep"
         assert out["data"]["meta"]["saved"]["path"] == str(output_path)
         assert output_path.exists()
+        reopened = Results.git.load(output_path)
+        assert len(reopened) == row_count
+        assert out["data"]["meta"]["result_count"] == wait_data["result_count"] == len(reopened)
 
     def test_run_background_wait_timeout(self, monkeypatch):
         from types import SimpleNamespace
@@ -8727,6 +8983,8 @@ class TestRunValidation:
         assert result.exit_code == cli_module.EXIT_USAGE
         out = json.loads(result.output)
         assert out["error"]["code"] == "USAGE_ERROR"
+        assert "Omit --wait" in out["error"]["suggestion"]
+        assert "--output" in out["error"]["suggestion"]
 
     def test_run_passes_iterations_and_local_flags(self, tmp_path, monkeypatch):
         from edsl import Agent

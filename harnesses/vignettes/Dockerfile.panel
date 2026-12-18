@@ -1,0 +1,7 @@
+FROM ep-vignettes:local
+USER root
+RUN npm install --global --no-audit --no-fund @anthropic-ai/claude-code@2.1.332 && npm cache clean --force
+RUN printf '%s\n' '^api[.]anthropic[.]com$' >> /opt/allowlist
+USER node
+RUN claude --version && pi --version && opencode --version
+USER root

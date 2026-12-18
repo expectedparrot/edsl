@@ -1,5 +1,3 @@
-macros/examples/*
-edsl/macros/examples/*
 __pycache__
 _build/*
 *_temp
@@ -11,6 +9,7 @@ _build/*
 *docx
 *gz
 *json
+!edsl/harnesses/opencode/package.json
 *jsonl
 *log
 *.aux
@@ -53,6 +52,8 @@ probable_junk/
 *.ep/
 *.zip
 # exceptions
+!edsl/surveys/offline/app.html
+!edsl/surveys/offline/app.respond.*.gz
 !edsl/utilities/data/*.json
 !edsl/skills/packages.json
 !edsl/workflows/template_data/*.json
@@ -89,3 +90,7 @@ artifacts/workflow_human_runs/
 
 # Local participant credentials, model outputs, and experiment databases.
 /local_runs/
+# Generated documentation gallery and its maintained HTML template.
+!docs/assets/randomization/*.png
+!docs/assets/randomization/gallery.html
+!docs/examples/randomization_gallery/template.html

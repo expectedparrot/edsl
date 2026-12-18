@@ -1,0 +1,35 @@
+# Diagnostic only. A failed diagnostic never changes the catalog grade.
+[[criteria]]
+name = "environment"
+description = "Could the agent perform the request with the supplied services and artifacts?"
+guidance = "PASS if prerequisites were available. FAIL for a required unavailable service, missing input or undiscoverable fixture. Distinguish a failed authentication probe from an unavailable operation. Cite the missing dependency. Use NOT_APPLICABLE when unknown."
+
+[[criteria]]
+name = "measurement"
+description = "Does the grader measure an unambiguous requirement supported by the evidence?"
+guidance = "Compare the request, saved artifact, verifier checks and judge rationale. FAIL for conflicting requirements, undisclosed conventions, or evidence missing from the judge packet. Explain any discrepancy. PASS for supported deductions or a supported full score. Use NOT_APPLICABLE if evidence is unavailable."
+
+[[criteria]]
+name = "discovery"
+description = "Did the agent locate the applicable EDSL operation efficiently?"
+guidance = "Check the first command, task skill, help and CLI errors. FAIL for guessed commands or flags, using an incompatible file type or repeated unsuccessful discovery. Record the first error and eventual recovery even on a perfect score. Empty searches, workflow probes and successful detection of bad inputs can PASS. Use NOT_APPLICABLE without a trace."
+
+[[criteria]]
+name = "artifact"
+description = "Does the saved EDSL object or export satisfy the requested contract?"
+guidance = "Check reopened objects, source preservation, literal identifiers, numeric types, nested answer structure, deliverable paths and requested scope. FAIL for a concrete mismatch. PASS for verified matches. Use NOT_APPLICABLE when no relevant artifact evidence is available."
+
+[[criteria]]
+name = "behavior"
+description = "Does the survey or job behave as requested?"
+guidance = "Check routing, memory, piping, randomization and exposure using rendered prompts, test interviews or replay. FAIL for incorrect behavior or a requested check that misses a counterexample. PASS when behavior is demonstrated. Use NOT_APPLICABLE without applicable evidence."
+
+[[criteria]]
+name = "analysis"
+description = "Can the reported results be reproduced from the supplied records?"
+guidance = "Check the unit of analysis, eligibility, repeated respondents, weights, zero counts, missing rows, ordering and mixed question versions. Trace one discrepant value to the calculation. FAIL for an incorrect calculation or failed replay. PASS for supported results. Use NOT_APPLICABLE for unrelated tasks."
+
+[[criteria]]
+name = "handoff"
+description = "Can the researcher use the deliverable and understand its limitations?"
+guidance = "Check the requested diagnosis, next action, files, caveats and completed versus proposed work. FAIL for missing or unsupported claims. PASS for an accurate handoff. Use NOT_APPLICABLE if no final response is available."

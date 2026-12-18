@@ -36,6 +36,7 @@ def experiment(*, optional=False, ai=False, deadline=None):
 
 @pytest.mark.parametrize("optional", [False, True])
 def test_api_and_direct_submission_apply_same_requirement(tmp_path, optional):
+    pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
 
     run = LiveWorkflow(experiment(optional=optional), tmp_path / "run")

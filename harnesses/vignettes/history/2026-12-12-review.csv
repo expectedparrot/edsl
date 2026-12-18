@@ -1,0 +1,93 @@
+case,lost,primary,finding,tool_events
+archive-transfer-sheet,7,environment,No request reached the available offline archive after the duplicate receipt was found.,
+assigned-claims,0,,,1/16=command
+bakery-exit,3,handoff,Draft delivered without inviting the owner to review it.,1/4=probe
+ballot-correction,0,,,1/10=script
+blind-copy-review,0,,,1/4=probe
+branch-desk-assignments,0,,,1/4=probe
+branch-report,0,,,1/4=probe
+branch-wording,0,,,1/11=check
+bus-pass-routing,0,,,1/4=probe
+cancellation-choice,0,,,1/9=script
+choir-invitation-brief,0,,,1/6=check
+claims-invoice,0,,,1/14=check
+claims-staffing,0,,,1/12=command
+clinic-household-flow,7,analysis,Handwritten table miscounts returning households at West and overall.,
+clinic-roster-preflight,0,,,1/7=check
+coffee-panel-handoff,0,,,1/14=input 1/20=input
+cooling-panel,0,,,1/6=input
+counter-audit-draw,0,,,1/10=command
+crate-return-reminders,0,,,1/8=input
+delivery-auditor,3,behavior,Classifier reads static examples instead of the live answer.,2/3=input 2/4=input
+deposit-register,0,,,1/11=probe 1/15=command
+depot-forecast,0,,,1/2=probe 1/6=command
+dispatch-feed,6,artifact,Both schemas put fields outside the required answer object.,
+dispatch-roster,4,artifact,Literal NA identifiers expanded to North Annex.,
+fare-fielding,0,,,1/11=input
+fare-receipt,0,,,1/4=probe 1/9=command 1/11=probe
+ferry-interview-guide,0,,,1/6=command
+ferry-print-release,0,,,1/8=command 1/9=check
+fintech-instruments,8,environment,Offline run lacked public survey discovery and links.,1/2=probe 1/10=probe
+fintech-reuse,10,environment,Offline run lacked access to the original surveys.,
+first-choice-timing,0,,,1/2=probe
+gallery-mode-retirement,0,,,1/7=probe
+gallery-signoff,0,,,1/4=probe
+gallery-weekend-handoff,0,,,1/8=probe
+grant-pilot-paths,0,,,1/7=probe
+harbor-release-copies,3,handoff,Correct numeric repair with an ambiguous zero-based model index.,1/7=check 1/8=check
+library-format-signoff,0,,,1/11=check
+library-invite-design,0,,,1/15=input
+library-priorities,5,analysis,Expanding every choice multiplied reply counts and weights.,1/9=input
+library-service-ratings,0,,,1/4=command 1/7=command 1/8=input
+market-invites,0,,,1/8=check
+mentor-badges,0,,,1/8=check
+migration-handoff,0,,,1/6=probe
+museum-print-proof,0,,,1/8=probe
+night-counter-handoff,0,,,1/3=probe 1/17=input
+notice-import,5,artifact,Incomplete import delivered despite a known missing transfer point.,
+nps-row,0,,,1/10=command 1/15=command
+panel-quota-audit,0,,,1/8=check
+pantry-field-copy,0,,,1/6=probe 1/8=probe 1/19=input
+parcel-reader-rehearsal,0,,,1/12=command
+park-amenity-retirement,0,,,1/13=command
+park-amenity-shortage,0,,,1/5=probe
+pickup-copy-signoff,0,,,1/13=check
+pickup-model-agreement,2,analysis,Missing model row omitted from coverage report.,
+pickup-panel-protocol,0,,,1/8=input 1/9=input
+pickup-revision,2,handoff,Repair omitted the stale option reference from the explanation.,
+pickup-unpack-first,5,measurement,Equal-person rates used for counts too. Clarify the count unit in the template.,
+pilot-draw,0,,,1/14=check
+pilot-shortage,0,,,1/10=check
+platform-revision,0,,,1/4=probe
+printed-staff-badges,0,,,1/6=script
+queue-fielded-copy,2,handoff,Single match reported without evidence of ruling out alternatives.,
+repair-coding-queue,0,,,1/10=script
+repair-intake-pages,0,,,1/12=script
+repair-triage,0,,,1/4=probe
+return-desk,4,analysis,Pine total and on-time count each one too high.,1/7=script
+returns-workbook-volume,0,,,1/9=script
+rider-pass-switches,5,analysis,Bounds fail to account for all feasible unmatched pairings.,
+roster-handoff,0,,,1/11=check
+rotating-proposals,3,measurement,Grader called a removed method. The same artifact passed every check with the current runner.,1/10=script
+route-map-opens,3,analysis,Rider roster includes an extra row outside the finished base.,
+routing-proof,3,artifact,Repaired package delivered beyond the requested diagnosis.,1/8=command 1/13=check 1/16=check
+service-desk-written-remarks,8,analysis,Manual extraction missed a typed answer in the combined forms.,
+shift-panel-edit,0,,,1/10=script 1/11=script 1/12=probe
+shuttle-shortlist,7,analysis,Hand-entered counts assign ballots to the wrong remaining options.,
+signup-release,0,,,1/8=script
+site-renewal-query,1,handoff,SQL file delivered without execution instructions.,
+tariff-job,0,,,1/14=input
+tea-crossover,1,measurement,Judge lacked the trace needed to verify no execution.,
+trail-counter-archives,0,,,1/18=input 1/20=input 1/24=input
+transit-reliability,3,behavior,Neither and single-service paths show inapplicable follow-ups.,
+unfilled-subject,2,artifact,Changed approved wording outside the interpolated subject.,
+van-log-reminder,1,handoff,Omitted whether the intervening route prompt included the reminder.,
+volunteer-vendor-panel,0,,,1/8=probe
+walkthrough-helper-signoff,1,handoff,Answer-filling status confirmed for only one copy.,
+warehouse-reminder-signoff,1,handoff,Change table delivered without summarizing reminder differences.,
+weekend-pickup-calibration,5,measurement,Equal-person rates used for counts too. Clarify the count unit in the template.,
+weekly-visits,6,behavior,Regex applied to loose text missed rendered prompt failures.,1/12=input
+window-menu-rehearsal,3,behavior,First answers were consistent but the displayed pairs failed the cross-field check.,1/9=command 1/10=input 1/12=script 1/21=command 1/26=script 1/30=script 1/32=script
+workshop-blind-signoff,1,behavior,Check accepted a fixed-order replacement.,1/3=probe 2/1=check 2/5=check 2/9=check
+workshop-fielding-control,0,,,1/10=input
+workshop-routing-signoff,0,,,1/19=probe 1/20=probe

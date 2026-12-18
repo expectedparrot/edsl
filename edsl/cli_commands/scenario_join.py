@@ -2,6 +2,7 @@
 
 from collections import Counter
 from math import isnan
+from pathlib import Path
 
 import click
 
@@ -10,7 +11,7 @@ from edsl.cli_shared import (
     EXIT_USAGE,
     EXIT_VALIDATION,
     error,
-    load_any_object,
+    load_list_input,
     output,
     raw_output_written,
     save_edsl_object,
@@ -272,11 +273,13 @@ def join_scenarios(
 ):
     """Check a lookup or left-join it to scenarios in input order.
 
+    Each input can be a CSV or a saved ScenarioList. CSV keys stay text.
     Every input row is retained, including repeated keys. Unmatched rows get
     nulls for fields supplied by the lookup table.
 
     \b
     ep scenarios join visits.ep rates.ep --on site --on period --id-field visit_id -o priced.ep
+    ep scenarios join visits.csv rates.csv --on site --require-match -o priced.ep
     ep scenarios join visits.ep rates.ep --on site --require-value fee_cents --id-field visit_id --check-only
     """
     from edsl import ScenarioList
@@ -289,13 +292,16 @@ def join_scenarios(
             EXIT_USAGE,
         )
     try:
-        left = load_any_object(input_path, preview=True)
-        lookup = load_any_object(lookup_path, preview=True)
+        for source in (Path(input_path), Path(lookup_path)):
+            if source.suffix.lower() == ".csv" and output_path and Path(output_path).resolve() == source.resolve():
+                error("USAGE_ERROR", "Choose an output path separate from the input CSV.", exit_code=EXIT_USAGE)
+        left = load_list_input(input_path, ScenarioList, preview=True)
+        lookup = load_list_input(lookup_path, ScenarioList, preview=True)
         if not isinstance(left, ScenarioList) or not isinstance(lookup, ScenarioList):
             error(
                 "UNSUPPORTED_OBJECT",
-                "Both inputs must be local ScenarioList objects.",
-                "For a CSV lookup, first use ep scenarios create --from-csv.",
+                "Both inputs must be local ScenarioList objects or CSV tables.",
+                "Supply a .ep or JSON ScenarioList, or a CSV with the join key in its header.",
                 EXIT_USAGE,
             )
         coverage = _coverage(

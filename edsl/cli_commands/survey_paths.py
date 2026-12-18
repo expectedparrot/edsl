@@ -19,11 +19,16 @@ from edsl.surveys.ordered_route import OrderedRoute
 MAX_ROUTES = 24
 
 
+class ShuffledStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    any_order: list[str] = Field(min_length=2)
+
+
 class PathCase(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1)
-    expected_path: list[str]
+    expected_path: list[str | ShuffledStep]
     answers: dict[str, Any] = Field(default_factory=dict)
     scenario: dict[str, Any] = Field(default_factory=dict)
     agent: dict[str, Any] = Field(default_factory=dict)
@@ -276,12 +281,23 @@ def _replay(survey, case, routing_inputs, route, labels=None):
     visited = []
     record = {"name": case.name, "passed": False, "visited": visited, **(labels or {})}
 
-    unknown = case.answers.keys() - set(survey.question_names) - set(case.expected_path)
+    expected_names = {
+        name for step in case.expected_path
+        for name in (step.any_order if isinstance(step, ShuffledStep) else [step])
+    }
+    unknown = case.answers.keys() - set(survey.question_names) - expected_names
     if unknown:
         return {
             **record,
             "message": f"Unknown answer keys: {', '.join(sorted(unknown))}.",
         }
+
+    def advance(current):
+        if current in case.answers:
+            context[f"{current}.answer"] = case.answers[current]
+        elif current in routing_inputs:
+            raise ValueError(f"Supply an answer for routing input {current!r}.")
+        return route.next(current, context)
 
     try:
         actual = route.first(context)
@@ -289,7 +305,29 @@ def _replay(survey, case, routing_inputs, route, labels=None):
         # Compare the end as a final step; a matching prefix alone cannot pass.
         for expected in [*case.expected_path, None]:
             previous = visited[-1] if visited else None
-            if actual is not None:
+            if isinstance(expected, ShuffledStep):
+                expected = expected.model_dump()
+                members = next(
+                    (b["questions"] for b in survey.question_order["blocks"]
+                     if b["method"] == "permute" and actual in b["questions"]),
+                    None,
+                )
+                if members:
+                    seen = []
+                    while actual in members and actual not in seen:
+                        seen.append(actual)
+                        actual = advance(actual)
+                    if set(seen) == set(members):
+                        visited.append({"any_order": members})
+                        if sorted(members) == sorted(expected["any_order"]):
+                            continue
+                        actual = visited[-1]
+                    else:
+                        actual = seen
+                        visited.extend(seen)
+                elif actual is not None:
+                    visited.append(actual)
+            elif actual is not None:
                 visited.append(actual)
             if actual != expected:
                 location = (
@@ -305,14 +343,7 @@ def _replay(survey, case, routing_inputs, route, labels=None):
                 }
             if actual is None:
                 break
-            if actual in case.answers:
-                context[f"{actual}.answer"] = case.answers[actual]
-            elif actual in routing_inputs:
-                return {
-                    **record,
-                    "message": f"Supply an answer for routing input {actual!r}.",
-                }
-            actual = route.next(actual, context)
+            actual = advance(actual)
     except Exception as exc:
         return {
             **record,
