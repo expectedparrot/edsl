@@ -287,3 +287,70 @@ def test_browser_run_with_real_renderer(tmp_path):
         assert [e["event_name"] for e in run.events()] == ["ready", "eval_blocked"]
     finally:
         instance.shutdown()
+
+
+# ---- Results export -------------------------------------------------------------------
+
+
+def finish(run, name="Ada", score=420):
+    page = play(run, name=name, score=score)
+    run.log(page["response_uuid"], "game", [{"event_name": "game_over", "payload": {"score": score}}])
+    return run.submit(page["response_uuid"], "comments", "fun")
+
+
+def test_results_match_hosted_human_results(tmp_path):
+    import warnings
+
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    finish(run, "Ada", 420)
+    finish(run, "Bo", 99)
+    run.start()  # an unfinished response is left out
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        results = run.results()
+    rows = results.select("agent.response_uuid", "agent.response_status", "answer.game", "answer.player").to_dicts()
+    assert [(r["game"], r["player"], r["response_status"]) for r in rows] == [(420, "Ada", "complete"), (99, "Bo", "complete")]
+    bindings = results.shared_state["bindings"]
+    assert [b["state_id"] for b in bindings] == ["local-board-test"]
+    assert bindings[0]["entry_snapshots"][0]["state"] == {"board": {"scores": []}}
+    assert bindings[0]["exit_snapshots"][0]["state"]["board"]["scores"] == [
+        {"name": "Ada", "score": 420}, {"name": "Bo", "score": 99}]
+
+
+def test_results_need_a_completed_response(tmp_path):
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    with pytest.raises(LocalRunError, match="No completed"):
+        run.results()
+
+
+def test_export_results_and_event_summary_cli(tmp_path):
+    from edsl.__main__ import app
+
+    survey_path = tmp_path / "survey.json"
+    survey_path.write_text(json.dumps(game_survey().to_dict()))
+    out = tmp_path / "out"
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=out)
+    finish(run, "Ada", 420)
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["humanize", "serve-local", str(survey_path), "--output", str(out),
+                                 "--schema", _schema_file(tmp_path), "--export-results"])
+    assert result.exit_code == 0, result.output
+    saved = json.loads(result.output)["data"]["results"]
+    assert saved["responses"] == 1 and (out / "results.ep").exists()
+
+    summary = runner.invoke(app, ["results", "event-summary", str(out / "results.ep"), "--events",
+                                  str(out / "events.jsonl"), "--question", "game", "--event", "game_over",
+                                  "-o", str(tmp_path / "summary.csv")])
+    assert summary.exit_code == 0, summary.output
+    data = json.loads(summary.output)["data"]
+    assert (data["eligible_responses"], data["observed"]) == (1, 1)
+
+    state = runner.invoke(app, ["results", "state", "--file", str(out / "results.ep")])
+    assert json.loads(state.output)["data"]["binding_count"] == 1
+
+
+def _schema_file(tmp_path):
+    path = tmp_path / "humanize.json"
+    path.write_text(json.dumps(SCHEMA))
+    return str(path)

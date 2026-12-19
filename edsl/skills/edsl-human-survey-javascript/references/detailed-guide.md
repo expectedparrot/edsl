@@ -138,8 +138,11 @@ info@expectedparrot.com.
     code, requests other than cdnjs libraries), appear there and in the console. The
     other rules in section 4 are checked only when the schema is saved.
   - **Output.** Responses go to `responses.jsonl`, and events to `events.jsonl` in the
-    same fields as `ep humanize events`, so analysis code can be written before
-    fielding.
+    same fields as `ep humanize events`. Stopping the server (Ctrl-C) saves the
+    completed responses as human Results in `results.ep`, with `agent.response_uuid`
+    and the local shared-state history. `--export-results` does the same without
+    serving. `ep results event-summary`, `ep results state` and `ep results sql` then
+    work as on fielded data, so analysis code can be written before fielding.
   - **Not covered:** question types the offline renderer lacks, grouped pages,
     timing limits, assistants and respondent links.
 - **Runway previews don't run scripts** (see `edsl:edsl-human-survey-preview`). Check

@@ -443,6 +443,88 @@ class LocalHumanizeRun:
                 if response_uuid is None or e["response_uuid"] == response_uuid
             ]
 
+    # ---- Results ------------------------------------------------------------------
+
+    def completed_records(self) -> list[dict]:
+        if not self.responses_path.exists():
+            return []
+        return [
+            json.loads(line)
+            for line in self.responses_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+    def shared_state_export(self) -> dict | None:
+        """Bindings in the shape the runner stores on Results, over the whole local store."""
+        steps = {}
+        for phase in self._phases():
+            for anchored in phase.values():
+                for step in anchored:
+                    steps.setdefault(step.state_id, step)
+        bindings = []
+        for state_id, step in steps.items():
+            binding = self._binding(step)
+            events = binding.history(after_sequence=0)
+            scopes = []
+            for event in events:
+                if event["scope"] not in scopes:
+                    scopes.append(event["scope"])
+            bindings.append(
+                {
+                    "state_id": state_id,
+                    "definition": binding.state_map.definition.to_dict(),
+                    "entry_snapshots": [binding.snapshot(scope, at_sequence=0).__dict__ for scope in scopes],
+                    "events": events,
+                    "exit_snapshots": [binding.snapshot(scope).__dict__ for scope in scopes],
+                }
+            )
+        return {"version": 1, "bindings": bindings} if bindings else None
+
+    def results(self):
+        """Human Results for every completed local response, as hosted surveys return them."""
+        from edsl.results import Results
+
+        records = self.completed_records()
+        if not records:
+            raise LocalRunError("No completed local responses yet.")
+        rows = []
+        for record in records:
+            presented = set(record.get("path") or [])
+            entries = {
+                name: {"question_presented": name in presented, "answer": record["answers"].get(name)}
+                for name in self.survey.question_names
+            }
+            rows.append(
+                {
+                    "response_uuid": record["response_uuid"],
+                    "response_json_string": json.dumps(entries, default=str),
+                    # Hosted Humanize Results carry these traits; event-summary joins on them.
+                    "agent_traits_json_string": json.dumps(
+                        {"response_uuid": record["response_uuid"], "response_status": "complete"}
+                    ),
+                }
+            )
+        results = Results.from_human_responses(self.survey, rows, decode_files=False)
+        for result, record in zip(results, records):
+            result.metadata.update(
+                local_run=True,
+                started_at=record["started_at"],
+                completed_at=record["completed_at"],
+                events=record.get("events", 0),
+            )
+        results.shared_state = self.shared_state_export()
+        return results
+
+    def save_results(self, path: str | Path | None = None) -> dict:
+        target = Path(path) if path else self.output_dir / "results.ep"
+        if target.exists() and target.suffix == ".ep":
+            import shutil
+
+            shutil.rmtree(target) if target.is_dir() else target.unlink()
+        results = self.results()
+        info = results.git.save(target, sync_coop=False, message="local serve-local responses")
+        return {"path": str(target), "responses": len(results), "commit": info.get("commit")}
+
     # ---- output -------------------------------------------------------------------
 
     def _save_events(self) -> None:
