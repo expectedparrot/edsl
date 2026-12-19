@@ -318,6 +318,26 @@
     "installed_next_command": "oneheart next"
   },
   {
+    "name": "Predict",
+    "description": "Forecast binary events and map conditional probabilities. Record evidence, forecast each branch, combine the estimates and score sub-forecasts when outcomes resolve.",
+    "methods": [
+      "probability forecasting",
+      "binary event forecasting",
+      "event probabilities",
+      "forecast evaluation",
+      "conditional forecasting",
+      "condition mapping",
+      "sub-forecasts",
+      "event networks",
+      "forecaster disagreement"
+    ],
+    "repository": "https://github.com/expectedparrot/predict",
+    "readme_url": "https://raw.githubusercontent.com/expectedparrot/predict/HEAD/README.md",
+    "guide_url": "https://raw.githubusercontent.com/expectedparrot/predict/HEAD/docs/AGENT_GUIDE.md",
+    "installed_guide_command": "predict guide",
+    "installed_next_command": "predict next"
+  },
+  {
     "name": "Premortem",
     "description": "Ask stakeholders to imagine a project has failed and explain what went wrong. Map failure modes into a causal graph, prioritize mitigations, and record open research questions.",
     "methods": [
@@ -482,21 +502,6 @@
     "guide_url": "https://raw.githubusercontent.com/expectedparrot/uxtest/HEAD/uxtest/resources/docs/README.md",
     "installed_guide_command": "uxtest guide",
     "installed_next_command": "uxtest next"
-  },
-  {
-    "name": "Vorhersage",
-    "description": "Forecast whether an event will occur. Record evidence and probability estimates, revise them as new information arrives, then evaluate forecasts against observed outcomes.",
-    "methods": [
-      "probability forecasting",
-      "binary event forecasting",
-      "event probabilities",
-      "forecast evaluation"
-    ],
-    "repository": "https://github.com/expectedparrot/vorhersage",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/vorhersage/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/vorhersage/HEAD/docs/AGENT_GUIDE.md",
-    "installed_guide_command": "vorhersage guide",
-    "installed_next_command": "vorhersage next"
   },
   {
     "name": "Voting",
