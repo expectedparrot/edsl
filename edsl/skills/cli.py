@@ -524,6 +524,25 @@ def package_guide(name: str, human: bool):
                 "show_command": f"ep skills show {skill['name']}"})
 
 
+@click.command("guide")
+@click.argument("name", required=False, default="edsl-harness")
+@click.option("--human", is_flag=True, help="Print the guide as Markdown.")
+@click.pass_context
+def guide(ctx, name: str, human: bool):
+    """Start here: read the EDSL harness guide, or another skill's or package's guide.
+
+    With no NAME this prints the edsl-harness overview, which routes each kind
+    of task to the right command or skill. NAME works as in 'ep skills guide'.
+
+    \b
+    Examples:
+      ep guide
+      ep guide --human
+      ep guide edsl-shared-state
+    """
+    ctx.invoke(package_guide, name=name, human=human)
+
+
 def _show_package_guide(package: dict, human: bool):
     url = package["guide_url"]
     try:
