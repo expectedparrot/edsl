@@ -1849,6 +1849,126 @@ def register(humanize: click.Group) -> None:
                 exit_code=EXIT_REMOTE,
             )
 
+    @humanize.group("state", invoke_without_command=True)
+    @click.pass_context
+    def humanize_state(ctx):
+        """Get the data of a survey's shared state: its values now, and every read and
+        write that led to them.
+
+        \b
+        Examples:
+          ep humanize state current <uuid>
+          ep humanize state scopes <uuid>
+          ep humanize state events <uuid> --all --output state-events.jsonl
+        """
+        if ctx.invoked_subcommand is None:
+            output({
+                "commands": ["current", "scopes", "events"],
+                "help": "Use 'ep humanize state <command> --help' for details.",
+            })
+
+    @humanize_state.command("current")
+    @click.argument("human_survey_uuid")
+    @click.option("--scope", default=None, help="The key of the scope to show, from 'ep humanize state scopes'. Default: the one used last.")
+    @click.option("--preview", is_flag=True, default=False, help="Show the state that previews share, instead of respondents'.")
+    def humanize_state_current(human_survey_uuid, scope, preview):
+        """Get each machine's values now and whether it's complete, in one scope:
+        a group of respondents who share a copy of the state.
+
+        summary counts the writes that were applied, changed nothing (noop) or were
+        rejected. Before the first response, scope is null and the values are the
+        starting ones.
+        """
+        try:
+            from edsl.coop import Coop
+
+            output(
+                jsonable(
+                    Coop().get_human_survey_state(
+                        human_survey_uuid, scope=scope, preview=preview
+                    )
+                )
+            )
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check the human survey UUID, scope key, and Expected Parrot API key.",
+                exit_code=EXIT_REMOTE,
+            )
+
+    @humanize_state.command("scopes")
+    @click.argument("human_survey_uuid")
+    @click.option("--after", default=None, help="Only scopes after this one's key, e.g. the next_cursor from an earlier run.")
+    @click.option("--limit", default=200, type=int, help="Scopes per request, at most 200.")
+    @click.option("--all", "fetch_all", is_flag=True, default=False, help="Fetch every scope, not one batch. Requires --output.")
+    @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save scopes to a .json or .jsonl file.")
+    @click.option("--preview", is_flag=True, default=False, help="Get the scopes previews have used, instead of respondents'.")
+    def humanize_state_scopes(human_survey_uuid, after, limit, fetch_all, output_path, preview):
+        """Get the scopes respondents have used, in the order each was first used.
+
+        A scope's value is what its respondents have in common, such as a country.
+        Pass its key as --scope to 'current' or 'events'. A text key includes its
+        double quotes, so wrap it in single quotes: --scope '"US"'.
+        """
+        _humanize_rows(
+            human_survey_uuid,
+            key="scopes",
+            fetch_name="get_human_survey_state_scopes",
+            iterate_name="_iter_human_survey_state_scope_batches",
+            after=after,
+            limit=limit,
+            fetch_all=fetch_all,
+            output_path=output_path,
+            filters={"preview": preview},
+        )
+
+    @humanize_state.command("events")
+    @click.argument("human_survey_uuid")
+    @click.option("--after", default=None, help="Only events after this one's id, e.g. the next_cursor from an earlier run.")
+    @click.option("--limit", default=200, type=int, help="Events per request, at most 200.")
+    @click.option("--response", "response_uuid", default=None, help="Only this response's events.")
+    @click.option("--machine", default=None, help="Only this machine's events.")
+    @click.option("--scope", default=None, help="Only events in the scope with this key, from 'ep humanize state scopes'.")
+    @click.option("--result", default=None, type=click.Choice(["applied", "noop", "rejected", "read"]), help="Only reads, or only writes that changed something, changed nothing or were rejected.")
+    @click.option("--all", "fetch_all", is_flag=True, default=False, help="Fetch every event, not one batch. Requires --output.")
+    @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save events to a .json or .jsonl file.")
+    @click.option("--preview", is_flag=True, default=False, help="Get the previews' events, instead of respondents'.")
+    def humanize_state_events(human_survey_uuid, after, limit, response_uuid, machine, scope, result, fetch_all, output_path, preview):
+        """Get every read and write of a survey's shared state, oldest first: the
+        response and question, the machine, and what a write changed or a read gave
+        the survey page.
+
+        response_uuid matches agent.response_uuid in the survey's results. Each
+        result carries next_cursor: pass it back as --after, with the same filters,
+        to get only newer events.
+
+        \b
+        Examples:
+          ep humanize state events <uuid> --result rejected
+          ep humanize state events <uuid> --machine balance --result read
+          ep humanize state events <uuid> --all --output state-events.jsonl
+        """
+        _humanize_rows(
+            human_survey_uuid,
+            key="events",
+            fetch_name="get_human_survey_state_events",
+            iterate_name="_iter_human_survey_state_event_batches",
+            after=after,
+            limit=limit,
+            fetch_all=fetch_all,
+            output_path=output_path,
+            filters={
+                "response_uuid": response_uuid,
+                "machine": machine,
+                "scope": scope,
+                "result": result,
+                "preview": preview,
+            },
+        )
+
     @humanize.group("background", invoke_without_command=True)
     @click.pass_context
     def humanize_background(ctx):

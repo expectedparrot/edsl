@@ -1937,6 +1937,88 @@ def refuse_rank_choice_fields(survey):
             )
 
 
+# Answered without the respondent. Compute questions are too, but support shared state.
+_BACKGROUND_TYPES = {"detect_ai", "image_generation", "random"}
+
+
+def refuse_unsupported_state(
+    survey: Survey, humanize_schema: Optional[Dict[str, Any]] = None
+) -> None:
+    """Refuse a survey whose shared state Humanize can't run yet."""
+    phases = (survey._state_reads, survey._state_before_writes, survey._state_writes)
+    anchors = {name for phase in phases for name in phase}
+    if not anchors:
+        return
+    schema = humanize_schema or {}
+
+    def refuse(problem: str, names: list[str], advice: str = "") -> None:
+        raise HumanizeSchemaValidationError(
+            f"Humanize does not support shared state {problem} yet "
+            f"({', '.join(names)}).{advice}"
+        )
+
+    if (schema.get("survey") or {}).get("presentation") == "group":
+        questions = survey.questions
+        compute_pages = {
+            questions[start].question_name
+            for start, end in survey.question_groups.values()
+            if start == end and questions[start].question_type == "compute"
+        }
+        shared = anchors - compute_pages
+        if survey.question_groups and shared:
+            refuse(
+                "on grouped pages",
+                sorted(shared),
+                " Set presentation to 'question', or put each state step on a compute "
+                "question in a group of its own.",
+            )
+    interviews = [
+        q.question_name for q in survey.questions if q.question_type == "interview"
+    ]
+    if interviews:
+        refuse("in a survey with interview questions", interviews)
+    background = [
+        q.question_name
+        for q in survey.questions
+        if getattr(q, "_is_thinking_question", False)
+        or q.question_type in _BACKGROUND_TYPES
+    ]
+    if background:
+        refuse(
+            "in a survey with thinking, image generation, AI detection or random "
+            "questions",
+            background,
+        )
+    timed = [
+        name
+        for name, entry in (schema.get("questions") or {}).items()
+        if (entry or {}).get("time_limit")
+    ]
+    if timed:
+        refuse("in a survey with question time limits", timed)
+
+    steps = [step for phase in phases for anchor in phase.values() for step in anchor]
+    definitions = {step.state_id: step.definition for step in steps}
+    if len(definitions) > 1:
+        refuse(
+            "across more than one state map",
+            [" + ".join(d.machines) for d in definitions.values()],
+            " Put the machines in one SharedState.",
+        )
+    from ..sharedstate.dsl_runtime import default_runtime
+
+    runtime = default_runtime()
+    for definition in definitions.values():
+        for machine in definition.machines.values():
+            try:
+                machine.validate()
+                runtime.initial_state(machine)
+            except (TypeError, ValueError) as exc:
+                raise HumanizeSchemaValidationError(
+                    f"Humanize cannot run shared-state machine {machine.name!r}: {exc}"
+                ) from exc
+
+
 def validate_humanize_schema(
     survey: Survey,
     humanize_schema: Dict[str, Any],
