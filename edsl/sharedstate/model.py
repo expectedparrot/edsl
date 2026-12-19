@@ -229,7 +229,8 @@ class MachineHandle:
     def __init__(self, owner: "ScopedState", name: str, machine: Machine):
         self.owner, self.name, self.machine = owner, name, machine
 
-    def command(self, name: str, **inputs: Any) -> StateWrite:
+    def command(self, name: str, /, **inputs: Any) -> StateWrite:
+        # name is positional-only so a command input may itself be called "name".
         if name not in self.machine.commands:
             raise SharedStateAuthoringError(
                 f"{self.machine.name} has no command {name!r}"

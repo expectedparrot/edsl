@@ -241,3 +241,31 @@ def test_ep_push_refuses_a_shared_state_package(tmp_path):
     error = json.loads(result.output)["error"]
     assert error["code"] == "UNSUPPORTED_OBJECT"
     assert "can't be pushed to Expected Parrot yet" in error["message"]
+
+
+# ---- command inputs -----------------------------------------------------------
+
+
+def test_a_command_input_may_be_called_name():
+    from edsl.sharedstate import Command, Machine, StateType, arg, assign, field, state_field
+
+    machine = Machine(
+        name="Roster",
+        constants={},
+        fields={"names": state_field(StateType.sequence(StateType.text()), [])},
+        commands={
+            "join": Command(
+                inputs={"name": StateType.text()},
+                effects=(assign("names", field("names").appended(arg("name"))),),
+            )
+        },
+        view={"names": field("names")},
+    )
+    roster = SharedStateMap(SharedState(roster=machine)).by("global").roster
+
+    via_attribute = roster.join(name="Ada")
+    via_command = roster.command("join", name="Bo")
+
+    assert via_attribute.command == via_command.command == "join"
+    assert via_attribute.inputs == {"name": "Ada"}
+    assert via_command.inputs == {"name": "Bo"}
