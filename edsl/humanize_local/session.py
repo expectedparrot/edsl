@@ -98,22 +98,12 @@ class LocalHumanizeRun:
         )
 
         self.survey = survey
-        self.schema = json.loads(json.dumps(humanize_schema or {}))
         self.script_files = {
             q: {event: Path(path) for event, path in events.items()}
             for q, events in (script_files or {}).items()
         }
-        for q, events in self.script_files.items():
-            entry = self.schema.setdefault("questions", {}).setdefault(q, {})
-            hooks = entry.setdefault("javascript", {}).setdefault("hooks", {})
-            for event, path in events.items():
-                hooks[event] = path.read_text(encoding="utf-8")
-        try:
-            if self.schema:
-                validate_humanize_schema(survey, self.schema)
-            refuse_unsupported_state(survey, self.schema)
-        except HumanizeSchemaValidationError as exc:
-            raise LocalRunError(str(exc)) from exc
+        self.schema = {}
+        self.reload_schema(humanize_schema or {})
         unsupported = [
             f"{q.question_name} ({q.question_type})"
             for q in survey.questions
@@ -151,6 +141,28 @@ class LocalHumanizeRun:
             for steps in phase.values():
                 for step in steps:
                     self._binding(step)
+
+    def reload_schema(self, humanize_schema: dict) -> None:
+        """Validate and use a (possibly edited) humanize schema; script files are merged in."""
+        from edsl.coop.coop_humanize_schema import (
+            HumanizeSchemaValidationError,
+            refuse_unsupported_state,
+            validate_humanize_schema,
+        )
+
+        schema = json.loads(json.dumps(humanize_schema))
+        for q, events in self.script_files.items():
+            entry = schema.setdefault("questions", {}).setdefault(q, {})
+            hooks = entry.setdefault("javascript", {}).setdefault("hooks", {})
+            for event, path in events.items():
+                hooks[event] = path.read_text(encoding="utf-8")
+        try:
+            if schema:
+                validate_humanize_schema(self.survey, schema)
+            refuse_unsupported_state(self.survey, schema)
+        except HumanizeSchemaValidationError as exc:
+            raise LocalRunError(str(exc)) from exc
+        self.schema = schema
 
     # ---- survey facts ------------------------------------------------------------
 
@@ -365,6 +377,10 @@ class LocalHumanizeRun:
                 "shared_state": dict(response.shared_state),
                 "state_outcomes": list(response.state_outcomes),
                 "events": response.events,
+                "payload_bytes": sum(
+                    len(json.dumps(e["payload"])) for e in self._events
+                    if e["response_uuid"] == response.response_uuid
+                ),
             }
             if response.completed:
                 return data

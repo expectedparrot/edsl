@@ -131,8 +131,10 @@ info@expectedparrot.com.
     and the `ep.log` limits apply.
   - **Shared state.** Reads and writes go to SQLite files in the output directory and
     persist between runs. `--fresh-state` resets them.
-  - **Live edits.** Scripts given with `--javascript` are read again for each new
-    respondent, so edits need no restart.
+  - **Live edits.** Edits to `--javascript` files and the `--schema` file are picked
+    up within a second: the page re-renders the current question with the new hooks
+    and keeps the respondent. Reloading the tab also keeps the respondent; "New
+    respondent" starts another. An edited survey file needs a restart.
   - **The side panel** shows each event with the running payload size, shared state,
     state writes and answers. Thrown errors, and code the page blocks (`eval`-style
     code, requests other than cdnjs libraries), appear there and in the console. The
@@ -143,6 +145,18 @@ info@expectedparrot.com.
     and the local shared-state history. `--export-results` does the same without
     serving. `ep results event-summary`, `ep results state` and `ep results sql` then
     work as on fielded data, so analysis code can be written before fielding.
+  - **Automated check.** `--check` visits every page in headless Chromium (needs
+    Playwright: `pip install playwright && playwright install chromium`). It reports
+    hook errors, blocked code, dropped `ep.log` events, console errors and hooks that
+    logged nothing, screenshots each page, and exits non-zero on problems. Run this
+    before asking a person to test. `--respondents 3` runs respondents in turns so they
+    share state; `--answers answers.json` (`{"name": ["Ada", "Bo"]}`) sets answers,
+    and the rest are simulated. By default checks use their own `check/` directory
+    with fresh state.
+
+    ```bash
+    ep humanize serve-local survey.ep --schema humanize.json --check --respondents 3 --answers answers.json
+    ```
   - **Not covered:** question types the offline renderer lacks, grouped pages,
     timing limits, assistants and respondent links.
 - **Runway previews don't run scripts** (see `edsl:edsl-human-survey-preview`). Check

@@ -1,6 +1,7 @@
 """ep humanize serve-local: the local runtime for human surveys with scripts and shared state."""
 
 import json
+from pathlib import Path
 import os
 import time
 import urllib.error
@@ -416,3 +417,124 @@ def test_cli_state_option_reads_a_package_at_a_ref(tmp_path):
     assert "another definition" in json.loads(result.output)["error"]["message"]
     result = runner.invoke(app, base + ["--state", str(tmp_path / "missing.ep")])
     assert json.loads(result.output)["error"]["code"] == "FILE_NOT_FOUND"
+
+
+# ---- watching files, resuming, drawer --------------------------------------------------
+
+
+def test_watcher_reloads_schema_and_flags_survey_changes(tmp_path):
+    import os
+    from edsl.humanize_local.server import Watcher
+
+    schema_path = tmp_path / "humanize.json"
+    schema_path.write_text(json.dumps(SCHEMA))
+    survey_path = tmp_path / "survey.json"
+    survey_path.write_text("{}")
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path / "out")
+    watcher = Watcher(run, survey=survey_path, schema=schema_path,
+                      load_schema=lambda: json.loads(schema_path.read_text()))
+    assert watcher.check() == {"version": 0, "changed": []}
+
+    def touch(path, text):
+        path.write_text(text)
+        stamp = time.time() + watcher.version + 5
+        os.utime(path, (stamp, stamp))
+
+    edited = json.loads(json.dumps(SCHEMA))
+    edited["questions"]["game"]["javascript"]["hooks"]["question.ready"] = "ep.log('v2');"
+    touch(schema_path, json.dumps(edited))
+    result = watcher.check()
+    assert result["version"] == 1 and result["changed"][-1]["reloaded"] is True
+    assert run.hooks("game") == {"question.ready": "ep.log('v2');"}
+
+    touch(schema_path, json.dumps({"questions": {"nope": {"optional": True}}}))
+    assert "Kept the previous schema" in watcher.check()["changed"][-1]["error"]
+    assert run.hooks("game") == {"question.ready": "ep.log('v2');"}
+
+    touch(survey_path, "{ }")
+    assert "Restart serve-local" in watcher.check()["changed"][-1]["error"]
+
+
+def test_page_reports_payload_bytes_and_events_for_resuming(server):
+    _, _, raw = request(server, server.prefix + "api", {"action": "start"})
+    rid = json.loads(raw)["response_uuid"]
+    request(server, server.prefix + "api", {"action": "log", "response_uuid": rid, "question_name": "game",
+                                            "events": [{"event_name": "a", "payload": {"x": 1}}]})
+    _, _, raw = request(server, server.prefix + "api", {"action": "page", "response_uuid": rid})
+    page = json.loads(raw)
+    assert (page["events"], page["payload_bytes"]) == (1, len('{"x": 1}'))
+    _, _, raw = request(server, server.prefix + "api", {"action": "events", "response_uuid": rid})
+    assert [e["event_name"] for e in json.loads(raw)["events"]] == ["a"]
+    _, _, raw = request(server, server.prefix + "api", {"action": "version"})
+    assert json.loads(raw) == {"version": 0, "changed": []}
+
+
+def _browser_or_skip():
+    channel = os.environ.get("EDSL_OFFLINE_BROWSER")
+    if not channel:
+        pytest.skip("Set EDSL_OFFLINE_BROWSER=chrome to run the installed browser.")
+    return channel, pytest.importorskip("playwright.sync_api")
+
+
+def test_browser_reload_resumes_and_script_edits_reload(tmp_path):
+    channel, playwright = _browser_or_skip()
+    from edsl.humanize_local.server import Watcher, serve
+
+    script = tmp_path / "game.js"
+    script.write_text("ep.log('v1');")
+    run = LocalHumanizeRun(game_survey(), output_dir=tmp_path / "out",
+                           script_files={"game": {"question.ready": script}})
+    instance = serve(run, open_browser=False, watcher=Watcher(run, scripts=[script]))
+    try:
+        with playwright.sync_playwright() as p, p.chromium.launch(channel=channel) as browser:
+            page = browser.new_page(viewport={"width": 800, "height": 900})
+            page.set_default_timeout(10000)
+            page.goto(instance.url)
+            page.wait_for_selector('body[data-hooks-done="game"]')
+            rid = page.get_attribute("body", "data-response-uuid")
+            assert page.is_hidden("#dev")  # narrow window: drawer starts closed
+            page.click("#dev-toggle")
+            assert page.is_visible("#dev")
+
+            page.reload()
+            page.wait_for_selector('body[data-hooks-done="game"]')
+            assert page.get_attribute("body", "data-response-uuid") == rid
+            page.locator("#event-log", has_text="same respondent").wait_for()
+
+            script.write_text("ep.log('v2');")
+            page.locator("#event-log", has_text="script changed").wait_for()
+            page.locator("#event-log", has_text="game · v2").wait_for()
+            deadline = time.time() + 5  # events are sent in batches
+            while len(run.events(rid)) < 3 and time.time() < deadline:
+                time.sleep(0.1)
+        assert [e["event_name"] for e in run.events(rid)] == ["v1", "v1", "v2"]
+    finally:
+        instance.shutdown()
+
+
+def test_check_mode_reports_and_shares_state(tmp_path):
+    _browser_or_skip()
+    from edsl.__main__ import app
+
+    survey_path = tmp_path / "survey.json"
+    survey_path.write_text(json.dumps(game_survey().to_dict()))
+    answers = tmp_path / "answers.json"
+    answers.write_text(json.dumps({"player": ["Ada", "Bo"], "game": [5, 50]}))
+    good = tmp_path / "good.js"
+    good.write_text("ep.log('ready');")
+    base = ["humanize", "serve-local", str(survey_path), "--optional", "comments", "--check"]
+
+    result = CliRunner().invoke(app, base + ["--javascript", f"game:question.ready={good}", "--respondents", "2",
+                                             "--answers", str(answers), "--output", str(tmp_path / "ok")])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert data["ok"] and data["pages_checked"] == 6
+    assert [s["name"] for s in data["shared_state"]["board"]["scores"]] == ["Ada", "Bo"]
+    assert all(Path(p["screenshot"]).exists() for p in data["pages"])
+
+    bad = tmp_path / "bad.js"
+    bad.write_text("ep.log('big', 'x'.repeat(5000)); throw new Error('boom');")
+    result = CliRunner().invoke(app, base + ["--javascript", f"game:question.ready={bad}", "--output", str(tmp_path / "bad")])
+    assert result.exit_code != 0
+    problems = json.loads(result.output)["data"]["pages"][0]["problems"]
+    assert any("boom" in p for p in problems) and any("limit is 4000" in p for p in problems)

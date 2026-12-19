@@ -7,6 +7,8 @@
   const $ = id => document.getElementById(id);
   let page = null, buffer = [], flushTimer = null, payloadBytes = 0, loggedCount = 0;
   const loadedHooks = new Set();
+  const RESPONSE_KEY = "ep-local-response:" + prefix;   // per tab, survives reloads
+  const DRAWER_KEY = "ep-local-dev-open";
 
   async function api(action, body = {}) {
     const response = await fetch(prefix + "api", {
@@ -23,6 +25,7 @@
     const box = $("problems");
     box.hidden = false;
     box.textContent = (box.textContent ? box.textContent + "\n" : "") + text;
+    if (document.body.classList.contains("dev-closed")) $("dev-toggle").classList.add("alert");
     console.error("[local run]", text);
   }
   function logLine(text, cls) {
@@ -51,6 +54,7 @@
         if (typeof eventName !== "string" || !eventName) {
           console.warn("ep.log: eventName must be a non-empty string; event dropped");
           logLine("dropped: eventName must be a non-empty string", "dropped");
+          problem(`ep.log on ${questionName}: eventName must be a non-empty string; event dropped`);
           return;
         }
         const name = eventName.slice(0, MAX_NAME);
@@ -59,11 +63,13 @@
         catch (error) {
           console.warn(`ep.log(${name}): payload isn't JSON (${error.message}); event dropped`);
           logLine(`dropped ${name}: payload isn't JSON`, "dropped");
+          problem(`ep.log(${name}) on ${questionName}: payload isn't JSON; event dropped`);
           return;
         }
         if (json.length > MAX_PAYLOAD) {
           console.warn(`ep.log(${name}): payload is ${json.length} characters; the limit is ${MAX_PAYLOAD}. Event dropped`);
           logLine(`dropped ${name}: ${json.length} characters > ${MAX_PAYLOAD}`, "dropped");
+          problem(`ep.log(${name}) on ${questionName}: payload is ${json.length} characters; the limit is ${MAX_PAYLOAD}. Event dropped`);
           return;
         }
         if (loggedCount >= MAX_EVENTS) {
@@ -162,6 +168,12 @@
 
   function show(next, draft) {
     page = next;
+    try { sessionStorage.setItem(RESPONSE_KEY, page.response_uuid); } catch (_) {}
+    // For automated checks: who and where, and (below) when this page's hooks have run.
+    document.body.dataset.responseUuid = page.response_uuid;
+    document.body.dataset.question = page.question_name || "";
+    document.body.dataset.status = page.status;
+    delete document.body.dataset.hooksDone;
     $("error").hidden = true;
     facts();
     if (page.status === "completed") {
@@ -187,7 +199,9 @@
       },
     });
     window.scrollTo(0, 0);
-    runHooks(current, container);
+    runHooks(current, container).finally(() => {
+      if (page === current) document.body.dataset.hooksDone = current.question_name;
+    });
   }
 
   async function submit(current, value, skip = false) {
@@ -205,13 +219,75 @@
     } catch (error) { problem(error.message); }
   }
 
-  async function start() {
-    await flush();
+  function resetPanel() {
     loggedCount = 0; payloadBytes = 0; loadedHooks.clear();
     $("event-log").textContent = "";
     $("problems").hidden = true; $("problems").textContent = "";
+  }
+
+  async function start() {
+    await flush();
+    resetPanel();
     try { show(await api("start")); } catch (error) { problem(error.message); }
   }
+
+  async function resume(responseUuid) {
+    // A reload keeps the respondent: show where they were, with their events.
+    resetPanel();
+    const current = await api("page", {response_uuid: responseUuid});
+    const {events} = await api("events", {response_uuid: responseUuid});
+    for (const event of events) {
+      const json = JSON.stringify(event.payload);
+      logLine(`${event.question_name} · ${event.event_name} ${json.length > 120 ? json.slice(0, 120) + "…" : json}`);
+    }
+    loggedCount = current.events; payloadBytes = current.payload_bytes;
+    show(current);
+    logLine("— page reloaded; same respondent");
+  }
+
+  async function boot() {
+    let stored = null;
+    try { stored = sessionStorage.getItem(RESPONSE_KEY); } catch (_) {}
+    if (stored) {
+      try { return await resume(stored); } catch (_) { /* the server restarted; start fresh */ }
+    }
+    start();
+  }
+
+  // ---- file watching ---------------------------------------------------------------
+  let version = null;
+  async function poll() {
+    try {
+      const result = await api("version");
+      if (version !== null && result.version !== version) {
+        const notes = result.changed.slice(-(result.version - version));
+        for (const note of notes) {
+          if (note.error) problem(`${note.path}: ${note.error}`);
+          else logLine(`— ${note.kind} changed: ${note.path.split("/").pop()}; reloaded`);
+        }
+        if (page && page.status !== "completed" && notes.some(n => !n.error)) {
+          await flush();
+          loadedHooks.clear();
+          show(await api("page", {response_uuid: page.response_uuid}));
+        }
+      }
+      version = result.version;
+    } catch (_) { /* server stopped; keep the page as it is */ }
+    setTimeout(poll, 1000);
+  }
+
+  // ---- developer drawer ---------------------------------------------------------------
+  function setDrawer(open) {
+    document.body.classList.toggle("dev-closed", !open);
+    if (open) $("dev-toggle").classList.remove("alert");
+    $("dev-toggle").setAttribute("aria-expanded", String(open));
+    $("dev-toggle").textContent = open ? "Hide developer panel" : "Developer panel";
+    try { localStorage.setItem(DRAWER_KEY, open ? "1" : "0"); } catch (_) {}
+  }
+  let savedDrawer = null;
+  try { savedDrawer = localStorage.getItem(DRAWER_KEY); } catch (_) {}
+  setDrawer(savedDrawer === null ? window.innerWidth >= 1000 : savedDrawer === "1");
+  $("dev-toggle").addEventListener("click", () => setDrawer(document.body.classList.contains("dev-closed")));
 
   window.addEventListener("error", event => {
     if (event.filename && event.filename.includes("/hooks/")) {
@@ -221,9 +297,33 @@
   document.addEventListener("securitypolicyviolation", event => {
     problem(`Blocked by the survey's script rules: ${event.violatedDirective} ${event.blockedURI || ""}`.trim());
   });
-  window.addEventListener("pagehide", () => { flush(); });
+  // On reload or close, ordinary requests are cancelled; keepalive ones finish.
+  // Browsers cap keepalive bodies at 64 KB, so send in chunks.
+  function flushOnExit() {
+    if (!buffer.length || !page) return;
+    const batch = buffer; buffer = [];
+    let chunk = [], size = 0;
+    const send = () => {
+      if (!chunk.length) return;
+      const byQuestion = new Map();
+      for (const e of chunk) (byQuestion.get(e.question_name) || byQuestion.set(e.question_name, []).get(e.question_name)).push(e);
+      for (const [question_name, events] of byQuestion) {
+        fetch(prefix + "api", {method: "POST", keepalive: true, headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({action: "log", response_uuid: page.response_uuid, question_name, events})});
+      }
+      chunk = []; size = 0;
+    };
+    for (const event of batch) {
+      const length = JSON.stringify(event).length + 200;
+      if (size + length > 60000) send();
+      chunk.push(event); size += length;
+    }
+    send();
+  }
+  window.addEventListener("pagehide", flushOnExit);
   $("skip").addEventListener("click", () => page && submit(page, null, true));
   $("again").addEventListener("click", start);
   $("restart").addEventListener("click", start);
-  start();
+  boot();
+  poll();
 })();

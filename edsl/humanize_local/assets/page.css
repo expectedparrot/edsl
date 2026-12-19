@@ -29,4 +29,16 @@ body { margin: 0; background: #f6f7f9; color: #1f2933; }
 #event-log li { margin: 2px 0; word-break: break-all; }
 #event-log .dropped { color: #9b1c1c; }
 #dev .note { color: #616e7c; font-size: 12px; line-height: 1.4; }
-@media (max-width: 1000px) { #layout { grid-template-columns: 1fr; } #dev { height: auto; position: static; border-left: 0; border-top: 1px solid #d9dde2; } }
+#dev-toggle {
+  position: fixed; right: 16px; bottom: 16px; z-index: 20; font: inherit; font-size: 13px;
+  padding: 7px 14px; border-radius: 999px; border: 1px solid #9aa5b1; background: #fff;
+  color: #1f2933; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.12);
+}
+#dev-toggle.alert { border-color: #c05621; color: #8a4b00; background: #fff4e5; }
+body.dev-closed #layout { grid-template-columns: 1fr; }
+body.dev-closed #dev { display: none; }
+@media (max-width: 1000px) {
+  #layout { grid-template-columns: 1fr; }
+  #dev { position: fixed; top: 0; right: 0; width: min(380px, 92vw); height: 100vh; z-index: 10;
+         box-shadow: -4px 0 16px rgba(0,0,0,.15); padding-bottom: 64px; }
+}
