@@ -1,0 +1,289 @@
+"""ep humanize serve-local: the local runtime for human surveys with scripts and shared state."""
+
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+from click.testing import CliRunner
+
+from edsl import QuestionCompute, QuestionFreeText, QuestionMultipleChoice, QuestionNumerical, Survey
+from edsl.humanize_local.session import MAX_PAYLOAD_CHARS, LocalHumanizeRun, LocalRunError
+from edsl.sharedstate import (
+    Command,
+    Machine,
+    SharedState,
+    SharedStateMap,
+    StateType,
+    arg,
+    assign,
+    field,
+    record,
+    state_field,
+)
+
+ENTRY = StateType.record({"name": StateType.text(), "score": StateType.number(minimum=0)})
+
+
+def board_map():
+    machine = Machine(
+        name="Board",
+        constants={},
+        fields={"scores": state_field(StateType.sequence(ENTRY), [])},
+        commands={
+            "submit": Command(
+                inputs={"player": StateType.text(), "score": StateType.number(minimum=0)},
+                effects=(
+                    assign("scores", field("scores").appended(record(name=arg("player"), score=arg("score")))),
+                ),
+            )
+        },
+        view={"scores": field("scores"), "plays": field("scores").length()},
+    )
+    return SharedStateMap(SharedState(board=machine), state_id="local-board-test")
+
+
+def game_survey():
+    board = board_map().by("global").board
+    game = QuestionNumerical(question_name="game", question_text="Play, then report your score.")
+    name = QuestionFreeText(question_name="player", question_text="You scored {{ game.answer }}. Your name?")
+    double = QuestionCompute(question_name="double", question_text="{{ game.answer * 2 }}")
+    table = QuestionFreeText(
+        question_name="comments",
+        question_text="{{ shared_state.board.plays }} plays; latest {{ shared_state.board.scores[-1].name }}. Comments?",
+    )
+    return Survey([board.read(), game, name, board.submit(player=name.answer, score=game.answer),
+                   double, board.read(), table])
+
+
+HOOK = "ep.log('ready', {q: context.questionName});"
+SCHEMA = {"questions": {"game": {"javascript": {"hooks": {"question.ready": HOOK}}},
+                        "comments": {"optional": True}}}
+
+
+def play(run, name="Ada", score=420):
+    page = run.start()
+    assert page["question_name"] == "game"
+    page = run.submit(page["response_uuid"], "game", score)
+    assert page["question"]["question_text"] == f"You scored {score}. Your name?"
+    page = run.submit(page["response_uuid"], "player", name)
+    return page
+
+
+# ---- engine ---------------------------------------------------------------------
+
+
+def test_flow_templates_state_and_compute(tmp_path):
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    page = play(run)
+    assert page["question_name"] == "comments"
+    assert page["answers"]["double"] == 840
+    assert page["question"]["question_text"].startswith("1 plays; latest Ada.")
+    assert page["optional"] is True
+    assert [o["status"] for o in page["state_outcomes"]] == ["applied"]
+
+    done = run.submit(page["response_uuid"], "comments", None, skip=True)
+    assert done["status"] == "completed"
+    record_ = json.loads(run.responses_path.read_text().splitlines()[0])
+    assert record_["answers"] == {"game": 420, "player": "Ada", "double": 840, "comments": None}
+    assert record_["path"] == ["game", "player", "double", "comments"]
+
+
+def test_shared_state_persists_between_runs_unless_fresh(tmp_path):
+    play(LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path))
+    page = play(LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path), name="Bo")
+    assert page["shared_state"]["board"]["plays"] == 2
+
+    page = play(LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, fresh_state=True), name="Cy")
+    assert page["shared_state"]["board"]["plays"] == 1
+
+
+def test_invalid_answers_and_required_questions(tmp_path):
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    page = run.start()
+    rid = page["response_uuid"]
+    assert run.submit(rid, "game", "lots")["error"].startswith("Please enter a valid answer")
+    assert run.submit(rid, "game", None, skip=True) == {"error": "game isn't optional."}
+    with pytest.raises(LocalRunError, match="isn't the current question"):
+        run.submit(rid, "player", "Ada")
+
+
+def test_option_labels_map_back_to_typed_options(tmp_path):
+    survey = Survey([
+        QuestionMultipleChoice(question_name="pick", question_text="Pick", question_options=[1, 2, 3]),
+        QuestionFreeText(question_name="why", question_text="Why {{ pick.answer + 1 }}?"),
+    ])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    page = run.start()
+    assert page["question"]["question_options"] == ["1", "2", "3"]
+    page = run.submit(page["response_uuid"], "pick", "2")
+    assert page["answers"]["pick"] == 2
+    assert page["question"]["question_text"] == "Why 3?"
+
+
+def test_skip_rules_are_followed(tmp_path):
+    survey = Survey([
+        QuestionMultipleChoice(question_name="likes", question_text="Like it?", question_options=["yes", "no"]),
+        QuestionFreeText(question_name="why_not", question_text="Why not?"),
+        QuestionFreeText(question_name="end", question_text="Anything else?"),
+    ]).add_rule("likes", "{{ likes.answer }} == 'yes'", "end")
+    run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    page = run.start()
+    assert run.submit(page["response_uuid"], "likes", "yes")["question_name"] == "end"
+
+
+def test_log_limits_and_event_shape(tmp_path):
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    page = run.start()
+    rid = page["response_uuid"]
+    result = run.log(rid, "game", [
+        {"event_name": "ok", "payload": {"a": 1}},
+        {"event_name": "x" * 300, "payload": None},
+        {"event_name": "", "payload": 1},
+        {"event_name": "big", "payload": "y" * MAX_PAYLOAD_CHARS},
+    ])
+    assert result["accepted"] == 2 and len(result["dropped"]) == 2
+    events = run.events(rid)
+    assert [e["client_seq"] for e in events] == [0, 1]
+    assert len(events[1]["event_name"]) == 200
+    assert set(events[0]) == {
+        "id", "received_at", "client_ts", "response_uuid", "log_session_uuid", "session_state",
+        "client_seq", "question_name", "event_name", "payload", "hook_event", "event_type", "source",
+    }
+    assert events[0]["session_state"] == "unknown"
+
+    page = run.submit(rid, "game", 10)
+    page = run.submit(rid, "player", "Ada")
+    run.submit(rid, "comments", "fun")
+    saved = [json.loads(line) for line in run.events_path.read_text().splitlines()]
+    assert {e["session_state"] for e in saved} == {"complete"}
+
+
+def test_script_files_are_reread(tmp_path):
+    script = tmp_path / "game.js"
+    script.write_text("ep.log('v1');")
+    run = LocalHumanizeRun(game_survey(), output_dir=tmp_path / "out",
+                           script_files={"game": {"question.ready": script}})
+    assert run.hooks("game") == {"question.ready": "ep.log('v1');"}
+    script.write_text("ep.log('v2');")
+    assert run.hooks("game") == {"question.ready": "ep.log('v2');"}
+
+
+def test_refuses_what_humanize_refuses(tmp_path):
+    with pytest.raises(LocalRunError, match="references a question|not in the survey|nope"):
+        LocalHumanizeRun(game_survey(), {"questions": {"nope": {"optional": True}}}, output_dir=tmp_path)
+
+
+# ---- server -----------------------------------------------------------------------
+
+
+@pytest.fixture
+def server(tmp_path, monkeypatch):
+    from edsl.humanize_local import server as server_module
+
+    monkeypatch.setattr(server_module, "renderer_assets", lambda: ("/* renderer */", "/* styles */"))
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    instance = server_module.serve(run, open_browser=False)
+    yield instance
+    instance.shutdown()
+
+
+def request(server, path, body=None, headers=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(
+        server.origin + path, data=data,
+        headers={"Content-Type": "application/json", **(headers or {})},
+    )
+    with urllib.request.urlopen(req, timeout=10) as response:
+        return response.status, dict(response.headers), response.read().decode()
+
+
+def test_server_serves_pages_hooks_and_api(server):
+    status, headers, html = request(server, server.prefix)
+    assert status == 200 and "renderer.js" in html
+    csp = headers["Content-Security-Policy"]
+    assert "script-src 'self' https://cdnjs.cloudflare.com" in csp and "connect-src 'self'" in csp
+    assert "unsafe-eval" not in csp
+
+    _, _, hook = request(server, server.prefix + "hooks/game.js")
+    assert '"question.ready": function (context, ep) {' in hook and HOOK in hook
+
+    _, _, raw = request(server, server.prefix + "api", {"action": "start"})
+    page = json.loads(raw)
+    assert page["question_name"] == "game" and page["hooks"] == ["question.ready"]
+    assert page["context"] == {"questionName": "game", "questionType": "numerical", "isPreview": False}
+    _, _, raw = request(server, server.prefix + "api", {
+        "action": "log", "response_uuid": page["response_uuid"], "question_name": "game",
+        "events": [{"event_name": "ready", "payload": {"q": "game"}}]})
+    assert json.loads(raw)["accepted"] == 1
+    _, _, raw = request(server, server.prefix + "api", {
+        "action": "submit", "response_uuid": page["response_uuid"], "question_name": "game", "value": 5})
+    assert json.loads(raw)["question_name"] == "player"
+
+
+def test_server_refuses_other_paths_and_origins(server):
+    for path in ("/", "/elsewhere/", server.prefix + "hooks/missing.js"):
+        with pytest.raises(urllib.error.HTTPError) as caught:
+            request(server, path)
+        assert caught.value.code in (403, 404)
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        request(server, server.prefix + "api", {"action": "start"}, headers={"Origin": "https://evil.example"})
+    assert caught.value.code == 403
+
+
+# ---- CLI ----------------------------------------------------------------------------
+
+
+def test_cli_rejects_bad_javascript_specs(tmp_path):
+    from edsl.__main__ import app
+
+    path = tmp_path / "survey.json"
+    path.write_text(json.dumps(game_survey().to_dict()))
+    result = CliRunner().invoke(app, ["humanize", "serve-local", str(path), "--javascript", "game=x.js", "--no-browser"])
+    assert result.exit_code != 0
+    assert "QUESTION:HOOK=FILE" in result.output
+
+
+# ---- opt-in browser run with the real renderer ---------------------------------------
+
+
+def test_browser_run_with_real_renderer(tmp_path):
+    channel = os.environ.get("EDSL_OFFLINE_BROWSER")
+    if not channel:
+        pytest.skip("Set EDSL_OFFLINE_BROWSER=chrome to run the installed browser.")
+    playwright = pytest.importorskip("playwright.sync_api")
+    from edsl.humanize_local.server import serve
+
+    script = tmp_path / "game.js"
+    script.write_text(
+        "const input = this.getQuestionContainer().querySelector('input');\n"
+        "const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;\n"
+        "set.call(input, '42'); input.dispatchEvent(new Event('input', {bubbles: true}));\n"
+        "ep.log('ready', {q: context.questionName});\n"
+        "try { eval('1'); } catch (e) { ep.log('eval_blocked'); }\n"
+    )
+    run = LocalHumanizeRun(game_survey(), {"questions": {"comments": {"optional": True}}},
+                           output_dir=tmp_path / "out", script_files={"game": {"question.ready": script}})
+    instance = serve(run, open_browser=False)
+    try:
+        with playwright.sync_playwright() as p, p.chromium.launch(channel=channel) as browser:
+            page = browser.new_page()
+            page.set_default_timeout(10000)
+            page.goto(instance.url)
+            # The page's CSP forbids eval, so wait with locators, not wait_for_function.
+            page.locator("#event-log", has_text="eval_blocked").wait_for()
+            assert "script-src" in page.inner_text("#problems")
+            page.click(".edsl-next-button")
+            page.get_by_text("You scored 42.").wait_for()
+            page.fill("#respondent textarea", "Robot")
+            page.click(".edsl-next-button")
+            page.get_by_text("latest Robot").wait_for()
+            page.click("#skip")
+            page.wait_for_selector("#done", state="visible")
+        record_ = json.loads(run.responses_path.read_text().splitlines()[-1])
+        assert record_["answers"]["game"] == 42 and record_["answers"]["player"] == "Robot"
+        assert [e["event_name"] for e in run.events()] == ["ready", "eval_blocked"]
+    finally:
+        instance.shutdown()

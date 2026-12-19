@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local Humanize run</title>
+<link rel="stylesheet" href="renderer.css">
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<div id="layout">
+  <main id="survey">
+    <div id="banner" role="status">
+      <strong>Local run.</strong> Answers, events and shared state stay on this computer.
+    </div>
+    <div id="error" role="alert" hidden></div>
+    <div id="controls" hidden>
+      This question is optional. <button id="skip" type="button">Skip it</button>
+    </div>
+    <div id="respondent"></div>
+    <section id="done" hidden>
+      <h2>Response complete</h2>
+      <p>Saved to <code id="done-path"></code>.</p>
+      <button id="again" type="button">Start another respondent</button>
+    </section>
+  </main>
+  <aside id="dev">
+    <header>
+      <h2>Developer</h2>
+      <button id="restart" type="button" title="Abandon this response and start a new respondent">New respondent</button>
+    </header>
+    <dl id="facts">
+      <dt>Response</dt><dd id="fact-response">–</dd>
+      <dt>Question</dt><dd id="fact-question">–</dd>
+      <dt>Hooks</dt><dd id="fact-hooks">–</dd>
+      <dt>Events</dt><dd id="fact-events">0 · 0.0 KB</dd>
+    </dl>
+    <div id="problems" hidden></div>
+    <details open><summary>Event log</summary><ol id="event-log" reversed></ol></details>
+    <details open><summary>Shared state</summary><pre id="state-view">{}</pre></details>
+    <details><summary>State writes</summary><pre id="state-outcomes">[]</pre></details>
+    <details><summary>Answers</summary><pre id="answers-view">{}</pre></details>
+    <p class="note">The page blocks <code>eval</code>-style code and network requests other than
+      cdnjs libraries, as hosted surveys do. The other script rules are checked when a schema is
+      saved, not here.</p>
+  </aside>
+</div>
+<script src="renderer.js"></script>
+<script src="page.js"></script>
+</body>
+</html>
