@@ -395,3 +395,34 @@ def test_show_accepts_qualified_bundle_names_and_returns_canonical_names():
         missing = runner.invoke(skills_command, ["show", name])
         assert missing.exit_code == 3
         assert name in json.loads(missing.output)["error"]["message"]
+
+
+def test_top_level_guide_defaults_to_the_harness_overview():
+    import edsl.__main__ as cli_module
+
+    runner = CliRunner()
+    top = runner.invoke(cli_module.app, ["guide"])
+    nested = runner.invoke(skills_command, ["guide", "edsl-harness"])
+
+    assert top.exit_code == 0, top.output
+    assert json.loads(top.output) == json.loads(nested.output)
+    assert json.loads(top.output)["data"]["name"] == "edsl-harness"
+
+
+def test_top_level_guide_accepts_a_name_and_human_output():
+    import edsl.__main__ as cli_module
+
+    runner = CliRunner()
+    named = json.loads(runner.invoke(cli_module.app, ["guide", "edsl-shared-state"]).output)
+    human = runner.invoke(cli_module.app, ["guide", "--human"])
+
+    assert named["data"]["name"] == "edsl-shared-state"
+    assert human.exit_code == 0
+    assert human.output.startswith("---\nname: edsl-harness")
+
+
+def test_top_level_index_lists_guide():
+    import edsl.__main__ as cli_module
+
+    index = json.loads(CliRunner().invoke(cli_module.app, []).output)
+    assert "guide" in index["data"]["commands"]
