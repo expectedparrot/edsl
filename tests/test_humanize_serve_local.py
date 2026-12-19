@@ -261,7 +261,7 @@ def test_browser_run_with_real_renderer(tmp_path):
         "const input = this.getQuestionContainer().querySelector('input');\n"
         "const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;\n"
         "set.call(input, '42'); input.dispatchEvent(new Event('input', {bubbles: true}));\n"
-        "ep.log('ready', {q: context.questionName});\n"
+        "ep.log('ready', {q: context.questionName, element: this.getQuestionContainer().dataset.questionName});\n"
         "try { eval('1'); } catch (e) { ep.log('eval_blocked'); }\n"
     )
     run = LocalHumanizeRun(game_survey(), {"questions": {"comments": {"optional": True}}},
@@ -285,6 +285,8 @@ def test_browser_run_with_real_renderer(tmp_path):
         record_ = json.loads(run.responses_path.read_text().splitlines()[-1])
         assert record_["answers"]["game"] == 42 and record_["answers"]["player"] == "Robot"
         assert [e["event_name"] for e in run.events()] == ["ready", "eval_blocked"]
+        # Hooks get the question's own element, as hosted surveys do, not the page area.
+        assert run.events()[0]["payload"] == {"q": "game", "element": "game"}
     finally:
         instance.shutdown()
 

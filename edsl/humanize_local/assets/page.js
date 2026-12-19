@@ -111,16 +111,27 @@
     });
   }
 
-  function whenReady(container) {
+  function questionElement(container, name) {
+    // The question's own element, as hosted surveys give this.getQuestionContainer().
+    return container.querySelector(`[data-question-name="${CSS.escape(name)}"]`);
+  }
+
+  function whenReady(container, name) {
     // question.ready: the question has rendered and its inputs are on the page.
     return new Promise(resolve => {
-      const ready = () => container.querySelector("input, textarea, select, button, [role=radio], [role=checkbox]");
-      if (ready()) return requestAnimationFrame(() => resolve());
+      const ready = () => {
+        const question = questionElement(container, name);
+        return question && question.querySelector("input, textarea, select, button, [role=radio], [role=checkbox]")
+          ? question : null;
+      };
+      const found = ready();
+      if (found) return requestAnimationFrame(() => resolve(found));
       const observer = new MutationObserver(() => {
-        if (ready()) { observer.disconnect(); requestAnimationFrame(() => resolve()); }
+        const question = ready();
+        if (question) { observer.disconnect(); requestAnimationFrame(() => resolve(question)); }
       });
       observer.observe(container, {childList: true, subtree: true});
-      setTimeout(() => { observer.disconnect(); resolve(); }, 3000);
+      setTimeout(() => { observer.disconnect(); resolve(questionElement(container, name)); }, 3000);
     });
   }
 
@@ -130,9 +141,11 @@
     const registered = (window.__epHooks || {})[current.question_name] || {};
     const fn = registered["question.ready"];
     if (!fn) return;
-    await whenReady(container);
+    const question = await whenReady(container, current.question_name);
     if (page !== current) return; // the respondent already moved on
-    const self = Object.freeze({getQuestionContainer: () => container});
+    if (!question) problem(`Couldn't find ${current.question_name}'s element; hooks get the page area instead.`);
+    const target = question || container;
+    const self = Object.freeze({getQuestionContainer: () => target});
     try { fn.call(self, Object.freeze({...current.context}), makeEp(current.question_name)); }
     catch (error) { problem(`question.ready hook on ${current.question_name} threw: ${error && error.stack || error}`); }
   }
