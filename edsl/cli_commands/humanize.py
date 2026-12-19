@@ -219,6 +219,9 @@ def _check_expected_pages(layout, page_count, page_specs):
 
 def register(humanize: click.Group) -> None:
     from .humanize_contacts import check_contacts
+    from .paper import PAGE_SIZE, collection_options, paper, set_collection_options
+
+    humanize.add_command(paper)
 
     humanize.add_command(check_contacts)
 
@@ -934,7 +937,40 @@ def register(humanize: click.Group) -> None:
     @click.option("--logo-position", "logo_position", default=None, type=click.Choice(["left", "center", "right"]), help="Where the logo sits in the banner. Omit to use the default.")
     @click.option("--back-button", is_flag=True, default=False, help="Enable Back navigation for respondents.")
     @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question name where Back to earlier questions becomes unavailable. Later questions can still return here.")
+    @collection_options
+    @click.option("--paper/--no-paper", default=None, help="Allow or disable paper collection.")
+    @click.option("--phone-upload/--no-phone-upload", default=None, help="Use a phone upload QR by default.")
+    @click.option("--transcribe-handwriting/--no-transcribe-handwriting", default=None, help="Allow owner-requested AI handwriting drafts and print a disclosure.")
+    @click.option("--page-size", type=PAGE_SIZE, help="Printed sheet or card size.")
+    @click.option("--card-logo", type=click.Path(exists=True, dir_okay=False), help="Embed a small local PNG in the card header.")
+    @click.option("--card-accent", help="Card accent color, e.g. '#005E64'.")
+    @click.option("--card-font", type=click.Choice(["serif", "sans"]), help="Card heading and prompt typeface.")
+    @click.option("--card-instructions", help="Short submission instructions for a paper-only card.")
+    @click.option("--card-label", help="Small heading above the card title.")
+    @click.option("--card-note", help="Short note under the card instructions.")
+    @click.option("--packets", type=click.IntRange(0, 500), help="Default number of unique paper packets.")
+    @click.option("--paper-mode", multiple=True, metavar="QUESTION=MODE", help="Choose auto, paper or online for a question. Repeatable.")
+    @click.option("--allow-online-first/--wait-for-paper", default=None, help="Allow independent online answers before a staff scan.")
+    @click.option("--paper-layout", multiple=True, metavar="QUESTION=LAYOUT", help="Choose x (mark a point), bracket (mark a range), bubbles, lines, grid, boxes, phone or histogram where supported. Repeatable.")
+    @click.option("--writing-lines", multiple=True, metavar="QUESTION=N", help="Set 1 to 20 lines for a free-text question. Repeatable.")
     def humanize_schema_create(
+        paper,
+        collection_mode,
+        collection_instructions,
+        phone_upload,
+        transcribe_handwriting,
+        page_size,
+        card_accent,
+        card_logo,
+        card_font,
+        card_instructions,
+        card_label,
+        card_note,
+        packets,
+        writing_lines,
+        paper_layout,
+        paper_mode,
+        allow_online_first,
         survey_path,
         base_path,
         output_path,
@@ -1029,6 +1065,66 @@ def register(humanize: click.Group) -> None:
             )
             if presentation is not None:
                 _schema_section(schema, "survey")["presentation"] = presentation
+            if collection_mode or phone_upload is not None or collection_instructions is not None:
+                set_collection_options(
+                    _schema_section(schema, "survey", "paper"),
+                    collection_mode, phone_upload, collection_instructions,
+                )
+            settings = dict(
+                enabled=paper,
+                packets=packets,
+                transcribe_handwriting=transcribe_handwriting,
+                page_size=page_size,
+                card_accent=card_accent,
+                card_font=card_font,
+                card_instructions=card_instructions,
+                card_label=card_label,
+                card_note=card_note,
+            )
+            if card_logo:
+                import base64
+                from edsl.surveys.paper_card import logo_image
+
+                with open(card_logo, "rb") as stream:
+                    image = stream.read(98305)
+                if len(image) > 98304:
+                    raise ValueError("Use a PNG card logo up to 96 KiB.")
+                encoded = base64.b64encode(image).decode("ascii")
+                logo_image(encoded)
+                settings["card_logo_png"] = encoded
+            for key, value in settings.items():
+                if value is not None:
+                    _schema_section(schema, "survey", "paper")[key] = value
+            if allow_online_first is not None:
+                _schema_section(schema, "survey", "paper")[
+                    "allow_online_first"
+                ] = allow_online_first
+            for spec in paper_mode:
+                name, sep, mode = spec.partition("=")
+                if not name or not sep or mode not in ("paper", "online", "auto"):
+                    raise ValueError(
+                        "--paper-mode expects QUESTION=paper, online or auto."
+                    )
+                _schema_section(schema, "survey", "paper", "modes")[name] = mode
+            for spec in paper_layout:
+                name, sep, layout = spec.partition("=")
+                if not sep or not name or not layout:
+                    raise ValueError("--paper-layout expects QUESTION=LAYOUT.")
+                _schema_section(schema, "questions", name, "paper")["layout"] = layout
+            for spec in writing_lines:
+                name, sep, lines = spec.partition("=")
+                if (
+                    not sep
+                    or not name
+                    or not lines.isdecimal()
+                    or not 1 <= int(lines) <= 20
+                ):
+                    raise ValueError(
+                        "--writing-lines expects QUESTION=N with N between 1 and 20."
+                    )
+                _schema_section(schema, "questions", name, "paper")["writing_lines"] = (
+                    int(lines)
+                )
             warnings = []
             _validate_humanize_schema(survey, schema, survey_path, warnings=warnings)
             data = {"schema": schema, "valid": True}
