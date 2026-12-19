@@ -83,9 +83,14 @@ class LocalHumanizeRun:
         output_dir: str | Path,
         fresh_state: bool = False,
         script_files: dict[str, dict[str, str | Path]] | None = None,
+        state_maps: list | None = None,
     ):
         """``script_files`` maps question -> hook event -> a .js file. Those files
-        are read again for each new respondent, so edits need no restart."""
+        are read again for each new respondent, so edits need no restart.
+
+        ``state_maps`` are SharedStateMap objects (for example loaded from a .ep
+        package at some ref). Each replaces the definition the survey's steps
+        carry for its ``state_id``, to test a survey against another version."""
         from edsl.coop.coop_humanize_schema import (
             HumanizeSchemaValidationError,
             refuse_unsupported_state,
@@ -133,12 +138,19 @@ class LocalHumanizeRun:
                 if line.strip():
                     self._events.append(json.loads(line))
         self._bindings: dict[str, Any] = {}
+        self.state_overrides = {m.state_id: m for m in (state_maps or [])}
+        self._check_overrides()
         if fresh_state:
             for state_id in self.state_ids:
                 for suffix in ("", "-wal", "-shm"):
                     path = self.state_dir / f"{state_id}.sqlite3{suffix}"
                     if path.exists():
                         path.unlink()
+        # Open every store now, so a definition clash fails before anything is served.
+        for phase in self._phases():
+            for steps in phase.values():
+                for step in steps:
+                    self._binding(step)
 
     # ---- survey facts ------------------------------------------------------------
 
@@ -183,6 +195,7 @@ class LocalHumanizeRun:
                 for q in self.survey.questions
             ],
             "state_ids": self.state_ids,
+            "state_replaced": sorted(self.state_overrides),
             "output_dir": str(self.output_dir),
             "responses": str(self.responses_path),
             "events": str(self.events_path),
@@ -190,15 +203,62 @@ class LocalHumanizeRun:
 
     # ---- shared state ---------------------------------------------------------
 
+    def _check_overrides(self) -> None:
+        used = set(self.state_ids)
+        unknown = sorted(set(self.state_overrides) - used)
+        if unknown:
+            raise LocalRunError(
+                f"No step in this survey uses state_id {', '.join(map(repr, unknown))}; "
+                f"its steps use {', '.join(map(repr, sorted(used))) or 'no shared state'}."
+            )
+        problems = []
+        for phase in self._phases():
+            for anchor, steps in phase.items():
+                for step in steps:
+                    override = self.state_overrides.get(step.state_id)
+                    if override is None:
+                        continue
+                    machines = override.definition.machines
+                    if step.target not in machines:
+                        problems.append(f"{anchor}: machine {step.target!r} isn't in the replacement")
+                        continue
+                    command = getattr(step, "command", None)
+                    if command is None:
+                        continue
+                    commands = machines[step.target].commands
+                    if command not in commands:
+                        problems.append(f"{anchor}: command {step.target}.{command} isn't in the replacement")
+                    elif set(commands[command].inputs) != set(step.inputs):
+                        problems.append(
+                            f"{anchor}: {step.target}.{command} takes {sorted(commands[command].inputs)}, "
+                            f"but the survey passes {sorted(step.inputs)}"
+                        )
+        if problems:
+            raise LocalRunError(
+                "The replacement state definition doesn't fit this survey:\n- " + "\n- ".join(problems)
+            )
+
+    def definition_for(self, step):
+        override = self.state_overrides.get(step.state_id)
+        return override.definition if override is not None else step.definition
+
     def _binding(self, step):
         if step.state_id not in self._bindings:
             from edsl.sharedstate.backend import SQLiteStateBackend
             from edsl.sharedstate.model import SharedStateMap
 
-            state_map = SharedStateMap(step.definition, state_id=step.state_id)
-            self._bindings[step.state_id] = SQLiteStateBackend(
-                state_map, self.state_dir / f"{step.state_id}.sqlite3"
-            )
+            state_map = SharedStateMap(self.definition_for(step), state_id=step.state_id)
+            try:
+                self._bindings[step.state_id] = SQLiteStateBackend(
+                    state_map, self.state_dir / f"{step.state_id}.sqlite3"
+                )
+            except Exception as exc:
+                if "definition changed" not in str(exc):
+                    raise
+                raise LocalRunError(
+                    f"The local store for {step.state_id!r} holds state under another definition. "
+                    "Hosted surveys refuse this too. Start over with --fresh-state, or use a new state_id."
+                ) from exc
         return self._bindings[step.state_id]
 
     def _context(self, response: Response):

@@ -354,3 +354,63 @@ def _schema_file(tmp_path):
     path = tmp_path / "humanize.json"
     path.write_text(json.dumps(SCHEMA))
     return str(path)
+
+
+# ---- replacing the state definition --------------------------------------------------
+
+
+def board_v2(commands=True):
+    from edsl.sharedstate import local
+
+    old = board_map().machine
+    view = dict(old.view)
+    view["top"] = field("scores").sorted_by(item="e", key=local("e").get("score"), descending=True).taken(2)
+    machine = Machine(name=old.name, constants=old.constants, fields=old.fields,
+                      commands=old.commands if commands else {}, view=view)
+    return SharedStateMap(SharedState(board=machine), state_id="local-board-test")
+
+
+def test_a_replacement_definition_is_used(tmp_path):
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, state_maps=[board_v2()])
+    assert run.describe()["state_replaced"] == ["local-board-test"]
+    finish(run, "Ada", 10)
+    page = play(run, "Bo", 90)
+    assert [e["name"] for e in page["shared_state"]["board"]["top"]] == ["Bo", "Ada"]
+    assert "top" in json.dumps(run.results().shared_state["bindings"][0]["definition"])
+
+
+def test_a_replacement_must_fit_the_survey(tmp_path):
+    with pytest.raises(LocalRunError, match="command board.submit isn't in the replacement"):
+        LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, state_maps=[board_v2(commands=False)])
+    other = SharedStateMap(board_v2().definition, state_id="someone-else")
+    with pytest.raises(LocalRunError, match="No step in this survey uses state_id 'someone-else'"):
+        LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, state_maps=[other])
+
+
+def test_a_changed_definition_over_existing_state_is_refused(tmp_path):
+    finish(LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path))
+    with pytest.raises(LocalRunError, match="another definition.*--fresh-state"):
+        LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, state_maps=[board_v2()])
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, state_maps=[board_v2()], fresh_state=True)
+    assert play(run)["shared_state"]["board"]["plays"] == 1
+
+
+def test_cli_state_option_reads_a_package_at_a_ref(tmp_path):
+    from edsl.__main__ import app
+
+    package = tmp_path / "board.ep"
+    board_map().git.save(package, sync_coop=False)
+    first = SharedStateMap.git.load(package, sync_coop=False).git.commit
+    board_v2().git.save(package, message="add top", sync_coop=False)
+    survey_path = tmp_path / "survey.json"
+    survey_path.write_text(json.dumps(game_survey().to_dict()))
+    out = tmp_path / "out"
+
+    runner = CliRunner()
+    base = ["humanize", "serve-local", str(survey_path), "--schema", _schema_file(tmp_path), "--output", str(out)]
+    result = runner.invoke(app, base + ["--state", f"{package}@{first}", "--export-results"])
+    assert json.loads(result.output)["error"]["code"] == "NO_RESPONSES"  # loaded fine; nobody played yet
+    result = runner.invoke(app, base + ["--state", str(package), "--export-results"])
+    assert "another definition" in json.loads(result.output)["error"]["message"]
+    result = runner.invoke(app, base + ["--state", str(tmp_path / "missing.ep")])
+    assert json.loads(result.output)["error"]["code"] == "FILE_NOT_FOUND"

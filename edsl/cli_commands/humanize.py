@@ -861,8 +861,9 @@ def register(humanize: click.Group) -> None:
     @click.option("--fresh-state", is_flag=True, help="Delete this survey's local shared state before starting.")
     @click.option("--port", type=click.IntRange(0, 65535), default=0, help="Local port. Default picks a free port.")
     @click.option("--no-browser", is_flag=True, help="Print the URL without opening a browser.")
+    @click.option("--state", "state_specs", multiple=True, metavar="PATH[@REF]", help="SharedStateMap .ep package (optionally at a commit, tag or branch) or JSON. Replaces the definition for the survey's steps with the same state_id. Repeat for more.")
     @click.option("--export-results", is_flag=True, help="Don't serve: build results.ep from the output folder's completed responses and exit.")
-    def humanize_serve_local(survey_path, schema_path, javascript_specs, optional_questions, output_dir, fresh_state, port, no_browser, export_results):
+    def humanize_serve_local(survey_path, schema_path, javascript_specs, optional_questions, output_dir, fresh_state, port, no_browser, state_specs, export_results):
         """Run a human survey on this computer, with its scripts and shared state.
 
         Opens the survey in a local browser page that uses Expected Parrot's
@@ -880,6 +881,7 @@ def register(humanize: click.Group) -> None:
           ep humanize serve-local survey.ep --javascript game:question.ready=game.js --optional comments
           ep humanize serve-local survey.ep --schema humanize.json --fresh-state --output runs/pilot
           ep humanize serve-local survey.ep --output runs/pilot --export-results
+          ep humanize serve-local survey.ep --schema humanize.json --state board.ep@v2 --fresh-state
 
         On Ctrl-C, completed responses are saved as Results in results.ep in the
         output folder, with agent.response_uuid and the local shared-state
@@ -905,11 +907,29 @@ def register(humanize: click.Group) -> None:
             script_files.setdefault(question, {})[event] = file_name
         for name in optional_questions:
             schema.setdefault("questions", {}).setdefault(name, {})["optional"] = True
+        state_maps = []
+        for spec in state_specs:
+            from edsl.sharedstate import SharedStateMap
+
+            path_text, ref = spec, None
+            if "@" in spec and spec.rsplit("@", 1)[0].endswith(".ep"):
+                path_text, ref = spec.rsplit("@", 1)
+            if not Path(path_text).exists():
+                error("FILE_NOT_FOUND", f"No state file {path_text}.", exit_code=EXIT_NOT_FOUND)
+            try:
+                if path_text.endswith(".ep"):
+                    state_maps.append(SharedStateMap.git.load(path_text, ref=ref or "HEAD", sync_coop=False))
+                else:
+                    state_maps.append(SharedStateMap.from_dict(_read_json_or_gzip(path_text)))
+            except Exception as exc:
+                error("VALIDATION_ERROR", f"Could not load a SharedStateMap from {spec}: {exc}",
+                      suggestion="Make one with 'ep state create --machine <machine.json> --state-id <id> --save <path>.ep'.",
+                      exit_code=EXIT_VALIDATION)
         survey_file = Path(survey_path)
         folder = Path(output_dir) if output_dir else survey_file.with_name(survey_file.name.split(".")[0] + "-local")
         try:
             run = LocalHumanizeRun(survey, schema, output_dir=folder, fresh_state=fresh_state,
-                                   script_files=script_files)
+                                   script_files=script_files, state_maps=state_maps)
         except (LocalRunError, ValueError) as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
         if export_results:
