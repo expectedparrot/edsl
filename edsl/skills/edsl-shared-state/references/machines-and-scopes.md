@@ -70,6 +70,8 @@ print(board.git.diff(first["commit"], "HEAD"))
 ```
 
 `ep inspect blockfall-board.ep` summarizes the machine and `ep log
-blockfall-board.ep` lists its commits. Shared-state packages can't be pushed to
+blockfall-board.ep` lists its commits. `ep state create` makes a package from
+Machine JSON, and `ep state diff blockfall-board.ep --from launch` summarizes
+what changed (see `cli.md`). Shared-state packages can't be pushed to
 Expected Parrot yet; keep them local. Surveys built from a loaded package attach
 state exactly as before: steps carry the `state_id` and the definition.

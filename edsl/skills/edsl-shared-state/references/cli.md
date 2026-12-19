@@ -84,6 +84,30 @@ The response includes each event, resulting state, rendered view, and completion
 status. Simulation is local and does not create a backend or mutate a saved
 Results object.
 
+## Versioned packages
+
+`validate`, `inspect` and `simulate` also accept SharedStateMap JSON or a
+SharedStateMap `.ep` package. With a package, `--ref` selects a commit, tag or
+branch, and the output adds `state_id`, `description`, `machine_name`, the
+`definition_hash` that backends pin, and the commit.
+
+```bash
+ep state create --machine board.json --state-id blockfall-v1 --description "High scores" --save board.ep
+ep state validate --file board.ep
+ep state simulate --file board.ep --ref launch --transitions transitions.json
+ep state diff board.ep                          # HEAD~1 vs HEAD
+ep state diff board.ep --from launch --to HEAD
+ep state diff old-machine.json board.ep
+```
+
+`create` wraps Machine JSON in a new package and won't overwrite an existing
+one. `--name` sets the survey handle (`shared_state.<name>`); the default is the
+machine name in snake_case. `diff` lists added, removed and changed constants,
+fields, commands and views, which field keys changed, metadata and capability
+changes, and whether the definition changed. If the definition changed but the
+`state_id` didn't, it adds a note: a backend already holding that state will
+refuse the new definition, so use a new `state_id`.
+
 `ep results state` reads the `shared_state` provenance stored with Results. It
 returns all bindings by default; `--binding` selects one zero-based binding
 index. It does not filter by scope or snapshot type yet. CLI stdout uses the
