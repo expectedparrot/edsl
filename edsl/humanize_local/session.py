@@ -1,0 +1,471 @@
+"""Run a Humanize survey locally: flow, templates, shared state, scripts and events.
+
+This is the engine behind ``ep humanize serve-local``. It holds no HTTP or
+browser code, so tests drive it directly. One ``LocalHumanizeRun`` serves any
+number of local respondents. Shared state lives in SQLite files that survive
+restarts, so a leaderboard keeps its entries between runs.
+
+What it reproduces from hosted Humanize:
+
+* question order, including skip and jump rules (``Survey.next_question``);
+* Jinja wording over earlier answers and ``shared_state.<name>``;
+* shared-state reads before a question, and writes after its answer;
+* ``question.ready`` hooks, with ``context`` and ``ep.log``;
+* ``ep.log`` limits, and events in the shape ``ep humanize events`` downloads.
+
+What it doesn't: respondent identity, quotas, links, timing limits, assistants,
+page grouping, and checks of the script rules, which the server makes when a
+schema is saved.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+MAX_EVENT_NAME_CHARS = 200
+MAX_PAYLOAD_CHARS = 4000
+MAX_EVENTS_PER_RESPONSE = 10_000
+HOOK_EVENT = "question.ready"
+
+# Question types the pinned Coopr respondent renderer can show (the offline
+# subset), and types answered without the respondent.
+from edsl.surveys.offline.snapshot import TYPE_FIELDS
+
+RENDERED_TYPES = frozenset(TYPE_FIELDS)
+COMPUTED_TYPES = frozenset({"compute"})
+# The renderer submits option labels for these; map them back to options.
+LABELLED_TYPES = frozenset(
+    {"multiple_choice", "checkbox", "linear_scale", "matrix", "checkbox_matrix"}
+)
+
+
+class LocalRunError(ValueError):
+    """The survey or schema can't run locally."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+@dataclass
+class Response:
+    response_uuid: str
+    log_session_uuid: str
+    started_at: str
+    answers: dict[str, Any] = field(default_factory=dict)
+    shared_state: dict[str, Any] = field(default_factory=dict)
+    current: str | None = None
+    completed_at: str | None = None
+    path: list[str] = field(default_factory=list)
+    state_outcomes: list[dict[str, Any]] = field(default_factory=list)
+    events: int = 0
+    client_seq: int = 0
+
+    @property
+    def completed(self) -> bool:
+        return self.completed_at is not None
+
+
+class LocalHumanizeRun:
+    """A survey, its humanize schema, local shared state, and local output files."""
+
+    def __init__(
+        self,
+        survey,
+        humanize_schema: dict | None = None,
+        *,
+        output_dir: str | Path,
+        fresh_state: bool = False,
+        script_files: dict[str, dict[str, str | Path]] | None = None,
+    ):
+        """``script_files`` maps question -> hook event -> a .js file. Those files
+        are read again for each new respondent, so edits need no restart."""
+        from edsl.coop.coop_humanize_schema import (
+            HumanizeSchemaValidationError,
+            refuse_unsupported_state,
+            validate_humanize_schema,
+        )
+
+        self.survey = survey
+        self.schema = json.loads(json.dumps(humanize_schema or {}))
+        self.script_files = {
+            q: {event: Path(path) for event, path in events.items()}
+            for q, events in (script_files or {}).items()
+        }
+        for q, events in self.script_files.items():
+            entry = self.schema.setdefault("questions", {}).setdefault(q, {})
+            hooks = entry.setdefault("javascript", {}).setdefault("hooks", {})
+            for event, path in events.items():
+                hooks[event] = path.read_text(encoding="utf-8")
+        try:
+            if self.schema:
+                validate_humanize_schema(survey, self.schema)
+            refuse_unsupported_state(survey, self.schema)
+        except HumanizeSchemaValidationError as exc:
+            raise LocalRunError(str(exc)) from exc
+        unsupported = [
+            f"{q.question_name} ({q.question_type})"
+            for q in survey.questions
+            if q.question_type not in RENDERED_TYPES | COMPUTED_TYPES
+        ]
+        if unsupported:
+            raise LocalRunError(
+                "These questions can't run locally yet: " + ", ".join(unsupported)
+                + ". Supported: " + ", ".join(sorted(RENDERED_TYPES | COMPUTED_TYPES)) + "."
+            )
+
+        self.output_dir = Path(output_dir)
+        self.state_dir = self.output_dir / "state"
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.responses_path = self.output_dir / "responses.jsonl"
+        self.events_path = self.output_dir / "events.jsonl"
+        self._lock = threading.RLock()
+        self._responses: dict[str, Response] = {}
+        self._events: list[dict[str, Any]] = []
+        if self.events_path.exists():
+            for line in self.events_path.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    self._events.append(json.loads(line))
+        self._bindings: dict[str, Any] = {}
+        if fresh_state:
+            for state_id in self.state_ids:
+                for suffix in ("", "-wal", "-shm"):
+                    path = self.state_dir / f"{state_id}.sqlite3{suffix}"
+                    if path.exists():
+                        path.unlink()
+
+    # ---- survey facts ------------------------------------------------------------
+
+    @property
+    def state_ids(self) -> list[str]:
+        ids = []
+        for phase in self._phases():
+            for steps in phase.values():
+                for step in steps:
+                    if step.state_id not in ids:
+                        ids.append(step.state_id)
+        return ids
+
+    def _phases(self):
+        s = self.survey
+        return (s._state_reads, s._state_before_writes, s._state_writes)
+
+    def question_schema(self, name: str) -> dict:
+        return (self.schema.get("questions") or {}).get(name) or {}
+
+    def hooks(self, name: str) -> dict[str, str]:
+        hooks = dict((self.question_schema(name).get("javascript") or {}).get("hooks") or {})
+        for event, path in self.script_files.get(name, {}).items():
+            hooks[event] = path.read_text(encoding="utf-8")
+        return hooks
+
+    def is_optional(self, name: str) -> bool:
+        question = self.survey.get(name)
+        return bool(self.question_schema(name).get("optional")) or question.question_type == "survey_message"
+
+    def describe(self) -> dict:
+        return {
+            "questions": [
+                {
+                    "name": q.question_name,
+                    "type": q.question_type,
+                    "optional": self.is_optional(q.question_name),
+                    "hooks": sorted(self.hooks(q.question_name)),
+                    "state_reads": [s.target for s in self.survey._state_reads.get(q.question_name, [])],
+                    "state_writes": [s.target for s in self.survey._state_writes.get(q.question_name, [])],
+                }
+                for q in self.survey.questions
+            ],
+            "state_ids": self.state_ids,
+            "output_dir": str(self.output_dir),
+            "responses": str(self.responses_path),
+            "events": str(self.events_path),
+        }
+
+    # ---- shared state ---------------------------------------------------------
+
+    def _binding(self, step):
+        if step.state_id not in self._bindings:
+            from edsl.sharedstate.backend import SQLiteStateBackend
+            from edsl.sharedstate.model import SharedStateMap
+
+            state_map = SharedStateMap(step.definition, state_id=step.state_id)
+            self._bindings[step.state_id] = SQLiteStateBackend(
+                state_map, self.state_dir / f"{step.state_id}.sqlite3"
+            )
+        return self._bindings[step.state_id]
+
+    def _context(self, response: Response):
+        from edsl.sharedstate.steps import StepContext
+
+        return StepContext(
+            answers=dict(response.answers),
+            interview_id=response.response_uuid,
+            agent_traits={},
+            run_context={"round": 1},
+        )
+
+    def _write(self, response: Response, steps, phase: str) -> None:
+        from edsl.sharedstate.model import resolve_write
+
+        for step in steps:
+            outcome = self._binding(step).apply(resolve_write(step, self._context(response)))
+            status = getattr(outcome, "status", None)
+            response.state_outcomes.append(
+                {
+                    "question_name": response.current,
+                    "phase": phase,
+                    "target": step.target,
+                    "command": getattr(step, "command", None),
+                    "status": status,
+                    "reason": getattr(outcome, "reason_code", None),
+                }
+            )
+
+    def _read_before(self, response: Response, name: str) -> None:
+        from edsl.sharedstate.model import resolve_read
+
+        self._write(response, self.survey._state_before_writes.get(name, []), "before")
+        for step in self.survey._state_reads.get(name, []):
+            observed = self._binding(step).read(resolve_read(step, self._context(response)))
+            response.shared_state[step.target] = observed.value
+
+    def state_views(self) -> dict[str, Any]:
+        """The latest view this run observed for each machine, across respondents."""
+        with self._lock:
+            latest: dict[str, Any] = {}
+            for response in self._responses.values():
+                latest.update(response.shared_state)
+            return latest
+
+    # ---- flow -----------------------------------------------------------------
+
+    def _render_context(self, response: Response) -> dict:
+        return {"shared_state": dict(response.shared_state)} | {
+            name: {"answer": value} for name, value in response.answers.items()
+        }
+
+    def _navigation_answers(self, response: Response) -> dict:
+        return {f"{name}.answer": value for name, value in response.answers.items()}
+
+    def _advance(self, response: Response, after: str | None) -> None:
+        from edsl.surveys.base import EndOfSurveyParent
+
+        nxt = (
+            self.survey.next_question()
+            if after is None
+            else self.survey.next_question(after, self._navigation_answers(response))
+        )
+        while not isinstance(nxt, EndOfSurveyParent):
+            name = nxt.question_name
+            response.current = name
+            response.path.append(name)
+            self._read_before(response, name)
+            if nxt.question_type not in COMPUTED_TYPES:
+                return
+            result = nxt.answer_question_directly(self._render_context(response), agent_traits={})
+            response.answers[name] = result["answer"]
+            self._write(response, self.survey._state_writes.get(name, []), "after")
+            nxt = self.survey.next_question(name, self._navigation_answers(response))
+        response.current = None
+        response.completed_at = _now()
+        self._save_response(response)
+        self._save_events()
+
+    def start(self) -> dict:
+        with self._lock:
+            response = Response(
+                response_uuid=str(uuid.uuid4()),
+                log_session_uuid=str(uuid.uuid4()),
+                started_at=_now(),
+            )
+            self._responses[response.response_uuid] = response
+            self._advance(response, None)
+            return self.page(response.response_uuid)
+
+    def _response(self, response_uuid: str) -> Response:
+        try:
+            return self._responses[response_uuid]
+        except KeyError:
+            raise LocalRunError(f"No local response {response_uuid!r}.") from None
+
+    def page(self, response_uuid: str) -> dict:
+        with self._lock:
+            response = self._response(response_uuid)
+            data = {
+                "response_uuid": response.response_uuid,
+                "status": "completed" if response.completed else "in_progress",
+                "answers": dict(response.answers),
+                "shared_state": dict(response.shared_state),
+                "state_outcomes": list(response.state_outcomes),
+                "events": response.events,
+            }
+            if response.completed:
+                return data
+            name = response.current
+            question = self.survey.get(name)
+            names = self.survey.question_names
+            data.update(
+                question_name=name,
+                question_type=question.question_type,
+                question=self._renderer_question(response, question),
+                optional=self.is_optional(name),
+                hooks=sorted(self.hooks(name)),
+                progress=names.index(name) / len(names),
+                context={
+                    "questionName": name,
+                    "questionType": question.question_type,
+                    "isPreview": False,
+                },
+            )
+            return data
+
+    def _renderer_question(self, response: Response, question) -> dict:
+        rendered = question.render(self._render_context(response))
+        item = rendered.to_dict(add_edsl_version=False)
+        item["edsl_class_name"] = "QuestionBase"
+        item["instructions"] = [
+            instruction.text for instruction in self.survey._relevant_instructions(question)
+        ]
+        if question.question_type in LABELLED_TYPES and "question_options" in item:
+            item["question_options"] = [str(option) for option in item["question_options"]]
+        return item
+
+    def _typed(self, question, value):
+        if question.question_type not in LABELLED_TYPES:
+            return value
+        options = list(getattr(question, "question_options", []) or [])
+        by_label = {str(option): option for option in options}
+
+        def one(label):
+            return by_label.get(label, label) if isinstance(label, str) else label
+
+        if question.question_type == "checkbox":
+            return [one(v) for v in value] if isinstance(value, list) else value
+        if question.question_type in {"matrix", "checkbox_matrix"} and isinstance(value, dict):
+            return {
+                row: [one(v) for v in cell] if isinstance(cell, list) else one(cell)
+                for row, cell in value.items()
+            }
+        return one(value)
+
+    def submit(self, response_uuid: str, question_name: str, value: Any, *, skip: bool = False) -> dict:
+        """Record an answer (or a skip) for the current question and move on."""
+        with self._lock:
+            response = self._response(response_uuid)
+            if response.completed or response.current != question_name:
+                raise LocalRunError(
+                    f"{question_name!r} isn't the current question"
+                    + (f" (that's {response.current!r})." if response.current else "; the response is complete.")
+                )
+            question = self.survey.get(question_name)
+            if skip:
+                if not self.is_optional(question_name):
+                    return {"error": f"{question_name} isn't optional."}
+                answer = None
+            elif question.question_type == "survey_message":
+                answer = None
+            else:
+                answer = self._typed(question, value)
+                try:
+                    validated = question._validate_answer({"answer": answer})
+                    answer = validated["answer"] if isinstance(validated, dict) else answer
+                except Exception as exc:
+                    detail = next(
+                        (line.strip() for line in str(exc).splitlines()[1:] if line.strip() and not line.startswith(" ")),
+                        "",
+                    )
+                    return {"error": "Please enter a valid answer for this question."
+                            + (f" ({detail})" if detail else "")}
+            response.answers[question_name] = answer
+            self._write(response, self.survey._state_writes.get(question_name, []), "after")
+            self._advance(response, question_name)
+            return self.page(response_uuid)
+
+    # ---- events -----------------------------------------------------------------
+
+    def log(self, response_uuid: str, question_name: str, events: list[dict]) -> dict:
+        """Record a batch of ep.log calls. Returns counts of accepted and dropped events."""
+        with self._lock:
+            response = self._response(response_uuid)
+            accepted, dropped = 0, []
+            for event in events:
+                name = event.get("event_name")
+                if not isinstance(name, str) or not name:
+                    dropped.append("event_name must be a non-empty string")
+                    continue
+                payload = event.get("payload")
+                try:
+                    size = len(json.dumps(payload, allow_nan=False))
+                except (TypeError, ValueError):
+                    dropped.append(f"{name}: payload isn't JSON")
+                    continue
+                if size > MAX_PAYLOAD_CHARS:
+                    dropped.append(f"{name}: payload is {size} characters; the limit is {MAX_PAYLOAD_CHARS}")
+                    continue
+                if response.events >= MAX_EVENTS_PER_RESPONSE:
+                    dropped.append(f"{name}: the response already has {MAX_EVENTS_PER_RESPONSE} events")
+                    continue
+                self._events.append(
+                    {
+                        "id": str(uuid.uuid4()),
+                        "received_at": _now(),
+                        "client_ts": event.get("client_ts") or _now(),
+                        "response_uuid": response.response_uuid,
+                        "log_session_uuid": response.log_session_uuid,
+                        "session_state": "unknown",
+                        "client_seq": response.client_seq,
+                        "question_name": question_name,
+                        "event_name": name[:MAX_EVENT_NAME_CHARS],
+                        "payload": payload,
+                        "hook_event": HOOK_EVENT,
+                        "event_type": "ep.log",
+                        "source": "author_script",
+                    }
+                )
+                response.client_seq += 1
+                response.events += 1
+                accepted += 1
+            self._save_events()
+            return {"accepted": accepted, "dropped": dropped, "events": response.events}
+
+    def events(self, response_uuid: str | None = None) -> list[dict]:
+        with self._lock:
+            return [
+                dict(e)
+                for e in self._events
+                if response_uuid is None or e["response_uuid"] == response_uuid
+            ]
+
+    # ---- output -------------------------------------------------------------------
+
+    def _save_events(self) -> None:
+        done = {r.response_uuid for r in self._responses.values() if r.completed}
+        for event in self._events:
+            if event["response_uuid"] in done:
+                event["session_state"] = "complete"
+        temporary = self.events_path.with_suffix(".jsonl.tmp")
+        temporary.write_text(
+            "".join(json.dumps(e, default=str) + "\n" for e in self._events), encoding="utf-8"
+        )
+        temporary.replace(self.events_path)
+
+    def _save_response(self, response: Response) -> None:
+        record = {
+            "response_uuid": response.response_uuid,
+            "started_at": response.started_at,
+            "completed_at": response.completed_at,
+            "answers": response.answers,
+            "path": response.path,
+            "shared_state": response.shared_state,
+            "state_outcomes": response.state_outcomes,
+            "events": response.events,
+        }
+        with self.responses_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, default=str) + "\n")

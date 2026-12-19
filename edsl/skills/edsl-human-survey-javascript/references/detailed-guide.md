@@ -117,8 +117,33 @@ info@expectedparrot.com.
 
 ## 5. Test it
 
+- **Locally first.** `ep humanize serve-local` runs the survey on this computer,
+  nothing sent to Expected Parrot:
+
+  ```bash
+  ep humanize serve-local survey.ep --schema humanize.json
+  ep humanize serve-local survey.ep --javascript game:question.ready=game.js --optional comments
+  ```
+
+  - **What runs.** Pages use Expected Parrot's respondent renderer, so a script must
+    set answers the way it would for respondents: the native value setter, then
+    `input`/`change` events. `question.ready` hooks run with `context` and `ep.log`,
+    and the `ep.log` limits apply.
+  - **Shared state.** Reads and writes go to SQLite files in the output directory and
+    persist between runs. `--fresh-state` resets them.
+  - **Live edits.** Scripts given with `--javascript` are read again for each new
+    respondent, so edits need no restart.
+  - **The side panel** shows each event with the running payload size, shared state,
+    state writes and answers. Thrown errors, and code the page blocks (`eval`-style
+    code, requests other than cdnjs libraries), appear there and in the console. The
+    other rules in section 4 are checked only when the schema is saved.
+  - **Output.** Responses go to `responses.jsonl`, and events to `events.jsonl` in the
+    same fields as `ep humanize events`, so analysis code can be written before
+    fielding.
+  - **Not covered:** question types the offline renderer lacks, grouped pages,
+    timing limits, assistants and respondent links.
 - **Runway previews don't run scripts** (see `edsl:edsl-human-survey-preview`). Check
-  layout there, but test behaviour on the live survey.
+  layout there, and test behaviour locally or on the live survey.
 - After deploying, have the researcher open `info["preview_url"]` with the browser's
   developer console open. Scripts run there exactly as for respondents, script errors
   appear in the console, and logged events are saved marked `is_preview`.
