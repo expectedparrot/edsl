@@ -94,6 +94,12 @@ class Expr:
     def drop_first(self) -> "Expr":
         return Expr("drop_first", (self,))
 
+    def sorted_by(self, *, item: str, key: Any, descending: bool = False) -> "Expr":
+        return sort_items(self, item=item, key=key, descending=descending)
+
+    def taken(self, count: Any) -> "Expr":
+        return take(self, count)
+
     def appended(self, item: Any) -> "Expr":
         return Expr("append_value", (self, item))
 
@@ -169,6 +175,17 @@ def map_items(
 
 def filter_items(collection: Any, *, item: str, predicate: Any) -> Expr:
     return expr("filter_items", collection, item=item, predicate=predicate)
+
+
+def sort_items(collection: Any, *, item: str, key: Any, descending: bool = False) -> Expr:
+    """Stable sort of a sequence by a key computed from each item.
+
+    ``key`` sees the item as ``local(item)`` and must give a number, text, or a
+    list of numbers and text compared position by position. Every item's key
+    must have the same shape. Items with equal keys keep their input order,
+    in both directions.
+    """
+    return expr("sort_items", collection, item=item, key=key, descending=descending)
 
 
 def map_sequence(collection: Any, *, item: str, value_expr: Any) -> Expr:
@@ -565,6 +582,7 @@ class Machine:
             "strip",
             "values",
             "filter_items",
+            "sort_items",
             "map_items",
             "map_sequence",
             "type",
@@ -677,6 +695,7 @@ class Machine:
                         "ref": {"namespace", "name"},
                         "map_items": {"key", "value", "key_expr", "value_expr"},
                         "filter_items": {"item", "predicate"},
+                        "sort_items": {"item", "key"},
                         "map_sequence": {"item", "value_expr"},
                     }.get(item.op, set())
                     if not required <= item.kwargs.keys():
@@ -715,6 +734,13 @@ class Machine:
                             )
                     if item.op in {"take", "exp", "logsumexp"} and item.kwargs:
                         raise ValueError(f"unknown {item.op} options")
+                    if item.op == "sort_items":
+                        if set(item.kwargs) - {"item", "key", "descending"}:
+                            raise ValueError("unknown sort_items options")
+                        if not isinstance(item.kwargs["item"], str) or not item.kwargs["item"].isidentifier():
+                            raise ValueError("sort_items requires an identifier item name")
+                        if not isinstance(item.kwargs.get("descending", False), bool):
+                            raise ValueError("sort_items descending must be true or false")
                     if item.op == "type":
                         _validate_type_expression(item)
                 if isinstance(item, Expr) and item.op == "algorithm_view":
