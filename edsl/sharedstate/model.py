@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from edsl._data_contracts import canonical_data
 from edsl.base import Base
+from ..utilities.object_markdown import MarkdownPreviewMixin
 
 from .dsl import Machine
 from .exceptions import SharedStateAuthoringError
@@ -303,7 +304,7 @@ class ScopedState:
         return MachineHandle(self, name, machine)
 
 
-class SharedStateMap(Base):
+class SharedStateMap(MarkdownPreviewMixin, Base):
     """Names a durable state resource whose entries are selected by scope.
 
     A state space holds exactly one machine plus its identity (``state_id``).

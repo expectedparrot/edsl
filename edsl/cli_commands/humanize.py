@@ -864,9 +864,10 @@ def register(humanize: click.Group) -> None:
     @click.option("--state", "state_specs", multiple=True, metavar="PATH[@REF]", help="SharedStateMap .ep package (optionally at a commit, tag or branch) or JSON. Replaces the definition for the survey's steps with the same state_id. Repeat for more.")
     @click.option("--check", is_flag=True, help="Don't serve interactively: visit every page in headless Chromium, report hook errors, blocked code and ep.log problems, screenshot each page, and exit (non-zero status on problems).")
     @click.option("--respondents", type=click.IntRange(1, 50), default=1, help="With --check: how many respondents, advancing in turns so they share state.")
-    @click.option("--answers", "answers_path", type=click.Path(exists=True, dir_okay=False), help="With --check: JSON {question: value} or {question: [value per respondent]}. Other questions get simulated answers.")
+    @click.option("--answers", "answers_path", type=click.Path(exists=True, dir_okay=False), help="With --check or --compare-hosted: JSON {question: value} or {question: [value per respondent]}. Other questions get simulated answers.")
+    @click.option("--compare-hosted", "hosted_url", metavar="URL", help="Don't serve interactively: walk this survey's hosted preview link and the local page with the same answers, and report how each page differs (layout, ep.log events, console errors). Screenshots both. Non-zero status when they differ.")
     @click.option("--export-results", is_flag=True, help="Don't serve: build results.ep from the output folder's completed responses and exit.")
-    def humanize_serve_local(survey_path, schema_path, javascript_specs, optional_questions, output_dir, fresh_state, port, no_browser, state_specs, check, respondents, answers_path, export_results):
+    def humanize_serve_local(survey_path, schema_path, javascript_specs, optional_questions, output_dir, fresh_state, port, no_browser, state_specs, check, respondents, answers_path, hosted_url, export_results):
         """Run a human survey on this computer, with its scripts and shared state.
 
         Opens the survey in a local browser page that uses Expected Parrot's
@@ -939,14 +940,42 @@ def register(humanize: click.Group) -> None:
                       exit_code=EXIT_VALIDATION)
         survey_file = Path(survey_path)
         folder = Path(output_dir) if output_dir else survey_file.with_name(survey_file.name.split(".")[0] + "-local")
-        if check and not output_dir:
+        if check and hosted_url:
+            error("USAGE_ERROR", "Choose --check or --compare-hosted, not both.", exit_code=EXIT_USAGE)
+        if (check or hosted_url) and not output_dir:
             # Checks get their own fresh state, apart from interactive runs.
-            folder, fresh_state = folder / "check", True
+            folder, fresh_state = folder / ("check" if check else "compare"), True
         try:
             run = LocalHumanizeRun(survey, schema, output_dir=folder, fresh_state=fresh_state,
                                    script_files=script_files, state_maps=state_maps)
         except (LocalRunError, ValueError) as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        if hosted_url:
+            from edsl.humanize_local.check import CheckUnavailable
+            from edsl.humanize_local.compare import compare
+            from edsl.humanize_local.server import serve
+
+            answers = _read_json_or_gzip(answers_path) if answers_path else {}
+            if not isinstance(answers, dict):
+                error("VALIDATION_ERROR", "--answers must contain a JSON object.", exit_code=EXIT_VALIDATION)
+            try:
+                server = serve(run, port=port, open_browser=False)
+            except Exception as exc:
+                error("RENDERER_UNAVAILABLE", f"Could not start the local survey: {exc}", exit_code=EXIT_ERROR)
+            try:
+                report = compare(run.survey, server.url, hosted_url, answers=answers,
+                                 screenshots=folder / "screenshots",
+                                 reads_state=set(run.survey._state_reads))
+            except CheckUnavailable as exc:
+                error("CHECK_UNAVAILABLE", str(exc), exit_code=EXIT_ERROR)
+            finally:
+                server.shutdown()
+            report["output_dir"] = str(folder)
+            (folder / "compare.json").write_text(json.dumps(report, indent=2))
+            output(report, warnings=report.pop("notes"))
+            if not report["same"]:
+                sys.exit(EXIT_VALIDATION)
+            return
         if check:
             from edsl.humanize_local.check import CheckUnavailable, run_check
             from edsl.humanize_local.server import serve

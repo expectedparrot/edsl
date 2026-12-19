@@ -1,7 +1,9 @@
 :root { color-scheme: light; font-family: "Plus Jakarta Sans", system-ui, sans-serif; }
 body { margin: 0; background: #f6f7f9; color: #1f2933; }
 #layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 100vh; }
-#survey { padding: 24px 32px 48px; max-width: 860px; width: 100%; box-sizing: border-box; margin: 0 auto; }
+/* The renderer sizes its own form from the width it gets, as on hosted pages, so the
+   survey column takes all of it: no padding or cap of its own. */
+#survey { width: 100%; min-width: 0; box-sizing: border-box; }
 #banner { font-size: 13px; color: #52606d; background: #e4e7eb; border-radius: 6px; padding: 8px 12px; margin-bottom: 16px; }
 #error { background: #fde8e8; color: #9b1c1c; border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; font-size: 14px; white-space: pre-wrap; }
 #controls { font-size: 13px; color: #52606d; margin-bottom: 12px; display: flex; align-items: center; gap: 10px; }
@@ -42,3 +44,6 @@ body.dev-closed #dev { display: none; }
   #dev { position: fixed; top: 0; right: 0; width: min(380px, 92vw); height: 100vh; z-index: 10;
          box-shadow: -4px 0 16px rgba(0,0,0,.15); padding-bottom: 64px; }
 }
+/* The local notices keep an inset; the renderer's form below them sets its own. */
+#banner, #error, #controls, #done { margin-left: 24px; margin-right: 24px; }
+#banner { margin-top: 12px; }

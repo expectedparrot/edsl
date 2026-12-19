@@ -62,18 +62,34 @@ A hook is the **body** of a function. Write statements; don't wrap them in
 
 | Name | What it is |
 |---|---|
-| `this.getQuestionContainer()` | The question's element. Find its inputs and add elements inside it. |
+| `this.getQuestionContainer()` | The question's `.edsl-question-container`: the question, without its comment field. Find its inputs and add elements inside it. |
 | `context.questionName` / `context.questionType` | Which question the hook is running for. |
 | `context.isPreview` | `true` on a preview link. Its answers don't appear in results. Its `ep.log` events are kept, and returned only when asked for (`include_previews`), marked `is_preview`. |
 | `ep.log(eventName, payload)` | Records an event against the response. |
 
-- The hook runs once each time its question appears. The same script on several
-  questions runs once for each; tell them apart with `context.questionName`.
+- The hook runs once each time its question appears, as soon as the question is on
+  the page. The same script on several questions runs once for each; tell them apart
+  with `context.questionName`.
+- **Return a cleanup function** if the script adds listeners to `window` or
+  `document`, or starts timers or animation frames. The respond page doesn't reload
+  between questions, so these keep running otherwise. The function is called when the
+  respondent leaves the question:
+
+  ```js
+  const onKey = (e) => { /* ... */ };
+  window.addEventListener("keydown", onKey);
+  const timer = setInterval(tick, 1000);
+  return () => { window.removeEventListener("keydown", onKey); clearInterval(timer); };
+  ```
+- An error the hook throws is caught and logged to the browser console; the
+  respondent can still answer and move on.
 - `context` carries nothing that identifies the respondent.
 - `ep.log`: `eventName` is a non-empty string (cut to 200 characters); `payload` is
   optional and must be JSON (no page elements, no objects that refer to themselves),
-  at most 4,000 characters as JSON. At most 10,000 events per response. It returns
-  nothing; events are sent in the background.
+  at most 4,000 characters as compact JSON; a larger event is dropped and the
+  session is marked `truncated`. At most 10,000 events per response. It returns
+  nothing; events are sent in the background, in batches, and when the page closes.
+  On a preview link each call is also printed to the browser console.
 
 ## 4. Rules a script must follow
 
@@ -156,6 +172,21 @@ info@expectedparrot.com.
 
     ```bash
     ep humanize serve-local survey.ep --schema humanize.json --check --respondents 3 --answers answers.json
+    ```
+  - **Compare with hosted.** Local pages imitate hosted ones. After deploying, check
+    the imitation with `--compare-hosted <preview or respondent link>`. It walks the
+    hosted preview (`save_response=false`, so nothing is stored) and the local page
+    with the same answers, typing and clicking through each form. Page by page it
+    reports differences in the script's container, canvases, inputs, `edsl-` classes,
+    content pushed below Next, `ep.log` names and payload keys, and console errors.
+    Unclassed wrapper elements, and the content of pages that show shared state, are
+    listed as minor. Screenshots of both sides go to `compare/screenshots/`; the exit
+    status is non-zero when pages differ. Hosted previews keep their own preview state,
+    apart from the live survey's.
+
+    ```bash
+    ep humanize serve-local survey.ep --schema humanize.json --answers answers.json \
+      --compare-hosted "https://.../respond/human-surveys/<uuid>"
     ```
   - **Not covered:** question types the offline renderer lacks, grouped pages,
     timing limits, assistants and respondent links.

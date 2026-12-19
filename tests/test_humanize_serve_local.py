@@ -153,13 +153,14 @@ def test_log_limits_and_event_shape(tmp_path):
         "id", "received_at", "client_ts", "response_uuid", "log_session_uuid", "session_state",
         "client_seq", "question_name", "event_name", "payload", "hook_event", "event_type", "source",
     }
-    assert events[0]["session_state"] == "unknown"
+    # Events were dropped, so the session is known to be incomplete, as coopr reports it.
+    assert events[0]["session_state"] == "truncated"
 
     page = run.submit(rid, "game", 10)
     page = run.submit(rid, "player", "Ada")
     run.submit(rid, "comments", "fun")
     saved = [json.loads(line) for line in run.events_path.read_text().splitlines()]
-    assert {e["session_state"] for e in saved} == {"complete"}
+    assert {e["session_state"] for e in saved} == {"truncated"}  # still missing the dropped two
 
 
 def test_script_files_are_reread(tmp_path):
@@ -262,7 +263,7 @@ def test_browser_run_with_real_renderer(tmp_path):
         "const input = this.getQuestionContainer().querySelector('input');\n"
         "const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;\n"
         "set.call(input, '42'); input.dispatchEvent(new Event('input', {bubbles: true}));\n"
-        "ep.log('ready', {q: context.questionName, element: this.getQuestionContainer().dataset.questionName});\n"
+        "ep.log('ready', {q: context.questionName, element: this.getQuestionContainer().className, of: this.getQuestionContainer().closest('[data-question-name]').dataset.questionName});\n"
         "try { eval('1'); } catch (e) { ep.log('eval_blocked'); }\n"
     )
     run = LocalHumanizeRun(game_survey(), {"questions": {"comments": {"optional": True}}},
@@ -286,8 +287,8 @@ def test_browser_run_with_real_renderer(tmp_path):
         record_ = json.loads(run.responses_path.read_text().splitlines()[-1])
         assert record_["answers"]["game"] == 42 and record_["answers"]["player"] == "Robot"
         assert [e["event_name"] for e in run.events()] == ["ready", "eval_blocked"]
-        # Hooks get the question's own element, as hosted surveys do, not the page area.
-        assert run.events()[0]["payload"] == {"q": "game", "element": "game"}
+        # Hooks get the question's container, as hosted surveys do, not the page area.
+        assert run.events()[0]["payload"] == {"q": "game", "element": "edsl-question-container", "of": "game"}
     finally:
         instance.shutdown()
 
@@ -462,7 +463,7 @@ def test_page_reports_payload_bytes_and_events_for_resuming(server):
                                             "events": [{"event_name": "a", "payload": {"x": 1}}]})
     _, _, raw = request(server, server.prefix + "api", {"action": "page", "response_uuid": rid})
     page = json.loads(raw)
-    assert (page["events"], page["payload_bytes"]) == (1, len('{"x": 1}'))
+    assert (page["events"], page["payload_bytes"]) == (1, len('{"x":1}'))  # compact, as coopr counts
     _, _, raw = request(server, server.prefix + "api", {"action": "events", "response_uuid": rid})
     assert [e["event_name"] for e in json.loads(raw)["events"]] == ["a"]
     _, _, raw = request(server, server.prefix + "api", {"action": "version"})
@@ -538,3 +539,87 @@ def test_check_mode_reports_and_shares_state(tmp_path):
     assert result.exit_code != 0
     problems = json.loads(result.output)["data"]["pages"][0]["problems"]
     assert any("boom" in p for p in problems) and any("limit is 4000" in p for p in problems)
+
+
+def test_compare_preview_url_and_answers():
+    from edsl.humanize_local.compare import answers_for, preview_url
+
+    assert preview_url("https://x.test/respond/human-surveys/abc?token=t&save_response=true") == \
+        "https://x.test/respond/human-surveys/abc?token=t&save_response=false"
+    given = answers_for(game_survey(), {"player": ["Ada", "Bo"], "game": 7})
+    assert given["player"] == "Ada" and given["game"] == 7 and given["double"] is None
+
+
+def test_compare_differences_separate_renderer_and_state_noise():
+    from edsl.humanize_local.compare import _differences
+
+    def page(**layout):
+        base = {"container_class": "edsl-question-container", "width": 768, "height": 300, "elements": 4,
+                "canvases": 0, "inputs": ["textarea"], "edsl_classes": ["edsl-question"],
+                "elements_below_next": 0, "bottom_below_first_screen": False, "next_top": 400}
+        return {"layout": {**base, **layout}, "events": [], "errors": []}
+
+    diffs, minor = _differences(page(), page(elements=6))
+    assert diffs == [] and "wrapper" in minor[0]
+    diffs, _ = _differences(page(canvases=0, height=80), page(canvases=1, height=548))
+    assert any("canvases" in d for d in diffs) and any("height" in d for d in diffs)
+    diffs, minor = _differences(page(height=250), page(height=460, edsl_classes=["edsl-question", "edsl-table"]),
+                                shows_state=True)
+    assert diffs == [] and len(minor) == 2
+    a, b = page(), page()
+    a["events"] = [{"event_name": "ready", "payload_keys": ["x"]}]
+    b["events"] = [{"event_name": "ready", "payload_keys": ["x", "y"]}]
+    diffs, _ = _differences(a, b)
+    assert "payload keys" in diffs[0]
+
+
+def test_browser_compare_against_another_server(tmp_path):
+    """Two local servers stand in for local and hosted: same script, then a different one."""
+    _browser_or_skip()
+    from edsl.humanize_local.compare import compare
+    from edsl.humanize_local.server import serve
+
+    def start(name, body):
+        script = tmp_path / f"{name}.js"
+        script.write_text(body)
+        run = LocalHumanizeRun(game_survey(), output_dir=tmp_path / name,
+                               script_files={"game": {"question.ready": script}})
+        return run, serve(run, open_browser=False)
+
+    draw = ("const c = document.createElement('canvas'); this.getQuestionContainer().appendChild(c);"
+            "ep.log('ready', {w: 1});")
+    run, here = start("here", draw)
+    _, same = start("same", draw)
+    _, other = start("other", "ep.log('ready', {w: 1, extra: 2});")
+    answers = {"game": 5, "player": "Ada", "comments": "ok"}
+    try:
+        report = compare(run.survey, here.url, same.url, answers=answers, settle=0.5,
+                         screenshots=tmp_path / "shots-same", reads_state=set(run.survey._state_reads))
+        assert report["same"], report["pages"]
+        assert report["path"]["local"] == ["game", "player", "comments"]
+        game = report["pages"][0]
+        assert [e["event_name"] for e in game["local"]["events"]] == ["ready"]
+        assert game["local"]["layout"]["canvases"] == 1
+
+        report = compare(run.survey, here.url, other.url, answers=answers, settle=0.5,
+                         screenshots=tmp_path / "shots-other")
+        assert not report["same"] and report["pages_differing"] == ["game"]
+        diffs = report["pages"][0]["differences"]
+        assert any("canvases: 1 local, 0 hosted" in d for d in diffs)
+        assert any("payload keys" in d for d in diffs)
+    finally:
+        for server in (here, same, other):
+            server.shutdown()
+
+
+def test_session_state_follows_coopr(tmp_path):
+    run = LocalHumanizeRun(game_survey(), output_dir=tmp_path)
+    clean, lossy = run.start()["response_uuid"], run.start()["response_uuid"]
+    run.log(clean, "game", [{"event_name": "ok", "payload": {}}])
+    run.log(lossy, "game", [{"event_name": "ok", "payload": {}}], client_dropped=1)
+    assert {e["session_state"] for e in run.events(clean)} == {"unknown"}  # not ended yet
+    for rid in (clean, lossy):
+        run.submit(rid, "game", 1); run.submit(rid, "player", "A"); run.submit(rid, "comments", "c")
+    saved = {e["response_uuid"]: e["session_state"]
+             for e in map(json.loads, run.events_path.read_text().splitlines())}
+    assert saved == {clean: "complete", lossy: "truncated"}

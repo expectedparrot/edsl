@@ -133,7 +133,8 @@ class Handler(BaseHTTPRequestHandler):
                     skip=bool(data.get("skip")),
                 )
             elif action == "log":
-                result = run.log(data["response_uuid"], data["question_name"], data.get("events") or [])
+                result = run.log(data["response_uuid"], data["question_name"], data.get("events") or [],
+                                 client_dropped=data.get("client_dropped") or 0)
             elif action == "events":
                 result = {"events": run.events(data["response_uuid"])}
             elif action == "version":

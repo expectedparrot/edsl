@@ -66,6 +66,8 @@ class Response:
     state_outcomes: list[dict[str, Any]] = field(default_factory=list)
     events: int = 0
     client_seq: int = 0
+    dropped: int = 0          # events this server refused
+    client_dropped: int = 0   # events the page reported dropping
 
     @property
     def completed(self) -> bool:
@@ -378,7 +380,7 @@ class LocalHumanizeRun:
                 "state_outcomes": list(response.state_outcomes),
                 "events": response.events,
                 "payload_bytes": sum(
-                    len(json.dumps(e["payload"])) for e in self._events
+                    len(json.dumps(e["payload"], separators=(",", ":"), ensure_ascii=False)) for e in self._events
                     if e["response_uuid"] == response.response_uuid
                 ),
             }
@@ -466,27 +468,35 @@ class LocalHumanizeRun:
 
     # ---- events -----------------------------------------------------------------
 
-    def log(self, response_uuid: str, question_name: str, events: list[dict]) -> dict:
-        """Record a batch of ep.log calls. Returns counts of accepted and dropped events."""
+    def log(self, response_uuid: str, question_name: str, events: list[dict], client_dropped: int = 0) -> dict:
+        """Record a batch of ep.log calls. Returns counts of accepted and dropped events.
+
+        Follows coopr's event_log.py: payloads are measured as compact JSON, and a
+        session with any dropped event is reported as ``truncated``."""
         with self._lock:
             response = self._response(response_uuid)
+            response.client_dropped = max(response.client_dropped, int(client_dropped or 0))
             accepted, dropped = 0, []
             for event in events:
                 name = event.get("event_name")
                 if not isinstance(name, str) or not name:
                     dropped.append("event_name must be a non-empty string")
+                    response.dropped += 1
                     continue
                 payload = event.get("payload")
                 try:
-                    size = len(json.dumps(payload, allow_nan=False))
+                    size = len(json.dumps(payload, allow_nan=False, separators=(",", ":"), ensure_ascii=False))
                 except (TypeError, ValueError):
                     dropped.append(f"{name}: payload isn't JSON")
+                    response.dropped += 1
                     continue
                 if size > MAX_PAYLOAD_CHARS:
                     dropped.append(f"{name}: payload is {size} characters; the limit is {MAX_PAYLOAD_CHARS}")
+                    response.dropped += 1
                     continue
                 if response.events >= MAX_EVENTS_PER_RESPONSE:
                     dropped.append(f"{name}: the response already has {MAX_EVENTS_PER_RESPONSE} events")
+                    response.dropped += 1
                     continue
                 self._events.append(
                     {
@@ -604,10 +614,17 @@ class LocalHumanizeRun:
     # ---- output -------------------------------------------------------------------
 
     def _save_events(self) -> None:
-        done = {r.response_uuid for r in self._responses.values() if r.completed}
+        # As coopr reports it: truncated if events are known to be missing,
+        # complete if the session ended cleanly, otherwise unknown.
+        states = {}
+        for r in self._responses.values():
+            if r.dropped or r.client_dropped:
+                states[r.response_uuid] = "truncated"
+            elif r.completed:
+                states[r.response_uuid] = "complete"
         for event in self._events:
-            if event["response_uuid"] in done:
-                event["session_state"] = "complete"
+            if event["response_uuid"] in states:
+                event["session_state"] = states[event["response_uuid"]]
         temporary = self.events_path.with_suffix(".jsonl.tmp")
         temporary.write_text(
             "".join(json.dumps(e, default=str) + "\n" for e in self._events), encoding="utf-8"

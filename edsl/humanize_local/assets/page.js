@@ -5,7 +5,7 @@
   const MAX_NAME = 200, MAX_PAYLOAD = 4000, MAX_EVENTS = 10000;
   const prefix = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
   const $ = id => document.getElementById(id);
-  let page = null, buffer = [], flushTimer = null, payloadBytes = 0, loggedCount = 0;
+  let page = null, buffer = [], flushTimer = null, payloadBytes = 0, loggedCount = 0, clientDropped = 0;
   const loadedHooks = new Set();
   const RESPONSE_KEY = "ep-local-response:" + prefix;   // per tab, survives reloads
   const DRAWER_KEY = "ep-local-dev-open";
@@ -55,6 +55,7 @@
           console.warn("ep.log: eventName must be a non-empty string; event dropped");
           logLine("dropped: eventName must be a non-empty string", "dropped");
           problem(`ep.log on ${questionName}: eventName must be a non-empty string; event dropped`);
+          clientDropped += 1;
           return;
         }
         const name = eventName.slice(0, MAX_NAME);
@@ -64,12 +65,16 @@
           console.warn(`ep.log(${name}): payload isn't JSON (${error.message}); event dropped`);
           logLine(`dropped ${name}: payload isn't JSON`, "dropped");
           problem(`ep.log(${name}) on ${questionName}: payload isn't JSON; event dropped`);
+          clientDropped += 1;
           return;
         }
+        // Hosted previews echo every call like this, before any limit applies.
+        console.info("[ep.log]", name, payload === undefined ? {} : JSON.parse(json));
         if (json.length > MAX_PAYLOAD) {
           console.warn(`ep.log(${name}): payload is ${json.length} characters; the limit is ${MAX_PAYLOAD}. Event dropped`);
           logLine(`dropped ${name}: ${json.length} characters > ${MAX_PAYLOAD}`, "dropped");
           problem(`ep.log(${name}) on ${questionName}: payload is ${json.length} characters; the limit is ${MAX_PAYLOAD}. Event dropped`);
+          clientDropped += 1;
           return;
         }
         if (loggedCount >= MAX_EVENTS) {
@@ -99,7 +104,7 @@
     }
     for (const [question_name, events] of byQuestion) {
       try {
-        const result = await api("log", {response_uuid: page.response_uuid, question_name, events});
+        const result = await api("log", {response_uuid: page.response_uuid, question_name, events, client_dropped: clientDropped});
         for (const reason of result.dropped) problem(`Server dropped an event: ${reason}`);
       } catch (error) { problem(`Could not save events: ${error.message}`); }
     }
@@ -117,19 +122,17 @@
     });
   }
 
+  // Mirrors coopr's surveyScript.tsx: the hook gets the question's
+  // .edsl-question-container (the question without its comment field) and runs as
+  // soon as the question mounts, without waiting for anything else.
   function questionElement(container, name) {
-    // The question's own element, as hosted surveys give this.getQuestionContainer().
-    return container.querySelector(`[data-question-name="${CSS.escape(name)}"]`);
+    const item = container.querySelector(`[data-question-name="${CSS.escape(name)}"]`);
+    return item && (item.querySelector(".edsl-question-container") || item);
   }
 
   function whenReady(container, name) {
-    // question.ready: the question has rendered and its inputs are on the page.
     return new Promise(resolve => {
-      const ready = () => {
-        const question = questionElement(container, name);
-        return question && question.querySelector("input, textarea, select, button, [role=radio], [role=checkbox]")
-          ? question : null;
-      };
+      const ready = () => questionElement(container, name);
       const found = ready();
       if (found) return requestAnimationFrame(() => resolve(found));
       const observer = new MutationObserver(() => {
@@ -152,12 +155,25 @@
     if (!question) problem(`Couldn't find ${current.question_name}'s element; hooks get the page area instead.`);
     const target = question || container;
     const self = Object.freeze({getQuestionContainer: () => target});
-    try { fn.call(self, Object.freeze({...current.context}), makeEp(current.question_name)); }
+    try {
+      const teardown = fn.call(self, Object.freeze({...current.context}), makeEp(current.question_name));
+      // Hosted pages call a returned function when the question unmounts.
+      if (typeof teardown === "function") teardowns.push([current.question_name, teardown]);
+    }
     catch (error) { problem(`question.ready hook on ${current.question_name} threw: ${error && error.stack || error}`); }
   }
 
   // ---- pages -------------------------------------------------------------------------
+  const teardowns = [];
+  function runTeardowns() {
+    while (teardowns.length) {
+      const [name, teardown] = teardowns.pop();
+      try { teardown(); } catch (error) { problem(`Teardown for ${name} threw: ${error && error.stack || error}`); }
+    }
+  }
+
   function freshContainer() {
+    runTeardowns();
     try { EDSLRespondent.close(); } catch (_) {}
     const old = $("respondent");
     const next = document.createElement("div");
@@ -220,7 +236,7 @@
   }
 
   function resetPanel() {
-    loggedCount = 0; payloadBytes = 0; loadedHooks.clear();
+    loggedCount = 0; payloadBytes = 0; clientDropped = 0; loadedHooks.clear();
     $("event-log").textContent = "";
     $("problems").hidden = true; $("problems").textContent = "";
   }
@@ -309,7 +325,7 @@
       for (const e of chunk) (byQuestion.get(e.question_name) || byQuestion.set(e.question_name, []).get(e.question_name)).push(e);
       for (const [question_name, events] of byQuestion) {
         fetch(prefix + "api", {method: "POST", keepalive: true, headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({action: "log", response_uuid: page.response_uuid, question_name, events})});
+          body: JSON.stringify({action: "log", response_uuid: page.response_uuid, question_name, events, client_dropped: clientDropped})});
       }
       chunk = []; size = 0;
     };
