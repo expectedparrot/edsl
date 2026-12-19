@@ -62022,8 +62022,9 @@
   "states": [
     {
       "type": "shared_state_map",
-      "version": 1,
+      "version": 2,
       "state_id": "portable-asset-market",
+      "description": "",
       "definition": {
         "type": "shared_state_definition",
         "version": 1,

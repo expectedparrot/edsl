@@ -30,8 +30,10 @@ than relying on survey wording.
 
 ## State spaces and scope identity
 
-Put one or more named machines into a `SharedState`, then use a
-`SharedStateMap` to assign independent spaces to stable scope keys:
+Name one machine in a `SharedState`, then use a `SharedStateMap` to assign
+independent spaces to stable scope keys. A map holds exactly one machine; use a
+separate map for each machine. Machines never read or change each other's
+state, so tightly coupled values belong in one machine as separate fields.
 
 ```python
 from edsl.sharedstate import SharedState, SharedStateMap
@@ -50,3 +52,24 @@ Machines with custom algorithms require the matching runtime capability. Check
 `machine.required_capabilities()` and use a runtime that registers the declared
 algorithm versions. Do not assume a generic installation can execute an
 extension just because it can deserialize the machine.
+
+## Versioning a state space
+
+A `SharedStateMap` is an EDSL object with a git-backed `.ep` package. The
+package keeps `state.json` (state ID, description, machine name) apart from a
+pretty-printed `machine.json`, so a diff between versions shows exactly which
+fields, commands or views changed:
+
+```python
+board = SharedStateMap(SharedState(board=machine), state_id="blockfall-board",
+                       description="Global high-score board")
+first = board.git.save("blockfall-board.ep", message="initial board")
+board.git.tag("launch")
+launched = SharedStateMap.git.load("blockfall-board.ep", ref="launch")
+print(board.git.diff(first["commit"], "HEAD"))
+```
+
+`ep inspect blockfall-board.ep` summarizes the machine and `ep log
+blockfall-board.ep` lists its commits. Shared-state packages can't be pushed to
+Expected Parrot yet; keep them local. Surveys built from a loaded package attach
+state exactly as before: steps carry the `state_id` and the definition.
