@@ -50,6 +50,29 @@ class CommandResult:
 Algorithm = Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], None]
 
 
+def _sort_scalar(value: Any) -> tuple[str, Any]:
+    if isinstance(value, bool) or value is None:
+        raise DSLValidationError("sort_items keys must be numbers or text")
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            raise DSLValidationError("sort_items keys must be finite numbers")
+        return "number", value
+    if isinstance(value, str):
+        return "text", value
+    raise DSLValidationError("sort_items keys must be numbers or text")
+
+
+def _sort_key(value: Any) -> tuple[Any, Any]:
+    """Return (comparable key, shape) for a sort_items key value."""
+    if isinstance(value, (list, tuple)):
+        if not value:
+            raise DSLValidationError("sort_items key lists must be nonempty")
+        pairs = [_sort_scalar(item) for item in value]
+        return tuple(v for _, v in pairs), tuple(kind for kind, _ in pairs)
+    kind, scalar = _sort_scalar(value)
+    return scalar, kind
+
+
 class Runtime:
     def __init__(
         self,
@@ -416,6 +439,36 @@ class Runtime:
                     self.evaluate(value.kwargs["key_expr"], nested),
                     self.evaluate(value.kwargs["value_expr"], nested),
                 )
+            return result.value
+
+        if value.op == "sort_items":
+            collection = self.evaluate(value.args[0], context)
+            if not isinstance(collection, (list, tuple)):
+                raise DSLValidationError("sort_items requires a sequence")
+            keyed = []
+            signature = None
+            for position, item in enumerate(collection):
+                nested = context | {
+                    "local": context.get("local", {}) | {value.kwargs["item"]: item}
+                }
+                key, shape = _sort_key(self.evaluate(value.kwargs["key"], nested))
+                if signature is None:
+                    signature = shape
+                elif shape != signature:
+                    raise DSLValidationError(
+                        "sort_items keys must all have the same shape; "
+                        f"item {position} has {shape}, earlier items have {signature}"
+                    )
+                keyed.append((key, item))
+            # sorted() is stable in both directions, as the semantics require.
+            ordered = sorted(
+                keyed,
+                key=lambda pair: pair[0],
+                reverse=bool(value.kwargs.get("descending", False)),
+            )
+            result = BoundedCollection()
+            for _, item in ordered:
+                result.append(item)
             return result.value
 
         if value.op in {"filter_items", "map_sequence"}:
