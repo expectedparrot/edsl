@@ -98,6 +98,8 @@ def agent_command(agent, events, scratch, env, args):
             ],
         },
         "permissions": {"allow": allow + list(args.allow)},
+        # Suggested next prompts would appear as gray text in the recording's input box.
+        "promptSuggestionEnabled": False,
     }
     # Servers from .mcp.json files at or above the folder, such as ~/.mcp.json, would ask
     # whether to load them. Decline them; the agent's own plugin servers still run.
