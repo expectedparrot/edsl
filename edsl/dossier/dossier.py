@@ -218,11 +218,26 @@ class Dossier(Base):
     # Writing with names ------------------------------------------------------
 
     def kind(self, kind: str, **kwargs: Any) -> dict[str, Any]:
-        """Define an entity kind, such as ``"Company"`` or ``"Person"``."""
+        """Define an entity kind, such as ``"Company"`` or ``"Person"``.
+
+        Defining a kind that already exists writes nothing, so build scripts can
+        be rerun.
+        """
+        if kind in self._db.kinds():
+            return {"kind": kind, "unchanged": True}
         return self._db.define_kind(kind, **kwargs)
 
     def entity(self, kind: str, name: str, **kwargs: Any) -> dict[str, Any]:
-        """Create an entity of ``kind``. Returns its ``entity_id``."""
+        """Create an entity of ``kind``. Returns its ``entity_id``.
+
+        With an ``entity_id`` that already names an entity of the same kind and
+        name, writes nothing and returns it, so build scripts can be rerun.
+        """
+        entity_id = kwargs.get("entity_id")
+        if entity_id is not None:
+            for existing in self._db.entities(kind=kind):
+                if existing["entity_id"] == entity_id and existing["name"] == name:
+                    return {"entity_id": entity_id, "unchanged": True}
         return self._db.create_entity(kind, name, **kwargs)
 
     def question(
@@ -252,6 +267,19 @@ class Dossier(Base):
             definition["label"] = label
         if cardinality is not None:
             definition["cardinality"] = cardinality
+        # The same definition again writes nothing, so build scripts can be rerun;
+        # a second, different definition of the name is still recorded (and shows
+        # up as a conflict).
+        for existing in self._db.questions(kind=kind):
+            if (
+                existing["name"] == name
+                and kwargs.get("question_id") in (None, existing["question_id"])
+                and existing["value_type"] == value_type
+                and all(
+                    existing["definition"].get(k) == v for k, v in definition.items()
+                )
+            ):
+                return {"question_id": existing["question_id"], "unchanged": True}
         return self._db.define_question(
             name, kind, value_type, definition=definition, **kwargs
         )

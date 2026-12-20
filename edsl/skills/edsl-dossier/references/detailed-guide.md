@@ -130,6 +130,8 @@ d.git.save("acme.ep", "First pass")
 old = Dossier.git.load("acme.ep", ref="HEAD~1")
 ```
 
+Build scripts can be rerun: `kind()`, `question()` with the same definition, and `entity()` with an existing `entity_id` write nothing the second time. For claims and evidence, pass an `idempotency_key` (distinct per write) to `assert_claim`/`capture_evidence`; reusing a key for a different request is an error.
+
 `Dossier()` without `path` works in a temporary directory that is removed with the object. Every ledger operation is also available directly, e.g. `d.supersede_claim(...)`, `d.end_claim_validity(...)`, `d.merge_entities(...)`, and on `d.db`. After `d.merge_entities(duplicate_id, kept_id, reason)`, the duplicate's claims count for the kept entity and its name resolves to it; `d.add_entity_alias(id, alias)` makes another name resolve too. `to_dict()`/`from_dict()` carry the whole ledger; digests are checked when it is rebuilt.
 
 ## Epiq projects

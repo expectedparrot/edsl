@@ -206,3 +206,22 @@ def test_loaded_dossiers_clean_up_after_themselves(people, tmp_path: Path) -> No
     gc.collect()
     assert people._owned_tempdir.exists()
     assert people.counts()["entities"] == 3
+
+
+def test_rerunning_definitions_writes_nothing(tmp_path):
+    from edsl.dossier import Dossier
+
+    def build(d):
+        d.kind("Company")
+        d.entity("Company", "Acme", entity_id="ent_acme")
+        d.question("revenue", "Company", "Int", label="Revenue")
+
+    d = Dossier("Rerun", path=tmp_path / "rerun")
+    build(d)
+    before = len(d._db.repository.ordered())
+    build(d)
+    assert len(d._db.repository.ordered()) == before
+    assert d.question_id("revenue", kind="Company")
+    # A different definition of the same name is still recorded.
+    d.question("revenue", "Company", "Float", label="Revenue")
+    assert len(d._db.repository.ordered()) == before + 1
