@@ -9,6 +9,7 @@ from typing import Any
 
 from .ledger import LedgerRepository
 from .ledger_projection import LedgerProjector
+from .temporal import instant
 
 
 def _decode(value: str | None) -> Any:
@@ -138,14 +139,25 @@ class LedgerView:
         kind: str | None = None,
         question: str | None = None,
         include_closed: bool = False,
+        valid_at: str | None = None,
+        known_at: str | None = None,
     ) -> list[dict[str, Any]]:
-        table = "projected_claims" if include_closed else "projected_active_claims"
-        query = f"""
+        """Claims, optionally as true at ``valid_at`` and as known at ``known_at``.
+
+        ``valid_at`` keeps claims whose ``valid_from`` is on or before it and whose
+        ``valid_to`` (set by ``claim.validity_end``), if any, is after it.
+        ``known_at`` replays only transactions recorded on or before it: later
+        claims, supports, reviews, closures and validity ends are left out, so a
+        claim superseded afterwards is shown as it was then.
+        """
+        valid_cutoff = None if valid_at is None else instant(valid_at)
+        known_cutoff = None if known_at is None else instant(known_at)
+        query = """
             SELECT c.claim_id,c.subject_id,e.name AS subject_name,e.kind,
                    c.question_id,q.name AS question_name,c.value_json,c.valid_from,
                    c.confidence,c.temporal_basis,c.epistemic_status,c.estimate_json,
                    c.transaction_id,t.actor,t.recorded_at
-            FROM {table} c
+            FROM projected_claims c
             JOIN projected_entities e ON e.entity_id=c.subject_id
             JOIN projected_questions q ON q.question_id=c.question_id
             JOIN ledger_transactions t ON t.transaction_id=c.transaction_id
@@ -162,10 +174,29 @@ class LedgerView:
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY e.kind,e.name_key,q.name,c.valid_from,c.claim_id"
         with self._connect() as connection:
-            rows = connection.execute(query, parameters).fetchall()
-            claim_ids = [str(row["claim_id"]) for row in rows]
-            supports = self._supports(connection, claim_ids)
-            reviews = self._reviews(connection, claim_ids)
+            rows = [
+                row
+                for row in connection.execute(query, parameters).fetchall()
+                if known_cutoff is None or instant(row["recorded_at"]) <= known_cutoff
+            ]
+            candidate_ids = [str(row["claim_id"]) for row in rows]
+            closures = self._closures(connection, candidate_ids, known_cutoff)
+            ends = self._validity_ends(connection, candidate_ids, known_cutoff)
+            kept = []
+            for row in rows:
+                claim_id = str(row["claim_id"])
+                if claim_id in closures and not include_closed:
+                    continue
+                valid_to = ends.get(claim_id)
+                if valid_cutoff is not None and (
+                    instant(row["valid_from"]) > valid_cutoff
+                    or (valid_to is not None and instant(valid_to) <= valid_cutoff)
+                ):
+                    continue
+                kept.append(row)
+            claim_ids = [str(row["claim_id"]) for row in kept]
+            supports = self._supports(connection, claim_ids, known_cutoff)
+            reviews = self._reviews(connection, claim_ids, known_cutoff)
         return [
             {
                 "claim_id": row["claim_id"],
@@ -176,6 +207,8 @@ class LedgerView:
                 "question_name": row["question_name"],
                 "value": _decode(row["value_json"]),
                 "valid_from": row["valid_from"],
+                "valid_to": ends.get(str(row["claim_id"])),
+                "closed": closures.get(str(row["claim_id"])),
                 "confidence": row["confidence"],
                 "temporal_basis": row["temporal_basis"],
                 "epistemic_status": row["epistemic_status"],
@@ -186,13 +219,69 @@ class LedgerView:
                 "evidence_ids": supports.get(str(row["claim_id"]), []),
                 "reviews": reviews.get(str(row["claim_id"]), []),
             }
-            for row in rows
+            for row in kept
         ]
 
-    def matrix(self, kind: str) -> dict[str, Any]:
+    @staticmethod
+    def _closures(
+        connection: sqlite3.Connection, claim_ids: list[str], known_cutoff: str | None
+    ) -> dict[str, str]:
+        """claim_id -> 'superseded' or 'retracted', for closures known by the cutoff."""
+        if not claim_ids:
+            return {}
+        placeholders = ",".join("?" for _ in claim_ids)
+        rows = connection.execute(
+            "SELECT closure.claim_id,closure.closure_type,t.recorded_at "
+            "FROM projected_claim_closures closure "
+            "JOIN ledger_transactions t ON t.transaction_id=closure.transaction_id "
+            f"WHERE closure.claim_id IN ({placeholders}) ORDER BY t.ordinal",
+            claim_ids,
+        ).fetchall()
+        result: dict[str, str] = {}
+        for row in rows:
+            if known_cutoff is None or instant(row["recorded_at"]) <= known_cutoff:
+                result.setdefault(str(row["claim_id"]), str(row["closure_type"]))
+        return result
+
+    @staticmethod
+    def _validity_ends(
+        connection: sqlite3.Connection, claim_ids: list[str], known_cutoff: str | None
+    ) -> dict[str, str]:
+        """claim_id -> the earliest valid_to known by the cutoff."""
+        if not claim_ids:
+            return {}
+        placeholders = ",".join("?" for _ in claim_ids)
+        rows = connection.execute(
+            "SELECT ending.claim_id,ending.valid_to,t.recorded_at "
+            "FROM projected_claim_validity_ends ending "
+            "JOIN ledger_transactions t ON t.transaction_id=ending.transaction_id "
+            f"WHERE ending.claim_id IN ({placeholders})",
+            claim_ids,
+        ).fetchall()
+        result: dict[str, str] = {}
+        for row in rows:
+            if known_cutoff is not None and instant(row["recorded_at"]) > known_cutoff:
+                continue
+            claim_id, valid_to = str(row["claim_id"]), str(row["valid_to"])
+            if claim_id not in result or instant(valid_to) < instant(result[claim_id]):
+                result[claim_id] = valid_to
+        return result
+
+    def matrix(
+        self, kind: str, *, valid_at: str | None = None, known_at: str | None = None
+    ) -> dict[str, Any]:
+        """Current claims per entity and question; see :meth:`claims` for the cutoffs.
+
+        With ``known_at``, entities and questions created after it are left out.
+        Names, merges and visibility always reflect the whole ledger.
+        """
         entities = [item for item in self.entities(kind=kind) if item["visible"] is True]
         questions = [item for item in self.questions(kind=kind) if item["visible"] is True]
-        claims = self.claims(kind=kind)
+        if known_at is not None:
+            created = self._created_at(known_at)
+            entities = [item for item in entities if item["entity_id"] in created]
+            questions = [item for item in questions if item["question_id"] in created]
+        claims = self.claims(kind=kind, valid_at=valid_at, known_at=known_at)
         cells: dict[str, dict[str, list[dict[str, Any]]]] = {
             item["entity_id"]: {question["question_id"]: [] for question in questions}
             for item in entities
@@ -206,6 +295,22 @@ class LedgerView:
             "questions": questions,
             "cells": cells,
         }
+
+    def _created_at(self, known_at: str) -> set[str]:
+        """IDs of entities and questions created on or before ``known_at``."""
+        cutoff = instant(known_at)
+        query = """
+            SELECT e.entity_id AS object_id,t.recorded_at FROM projected_entities e
+            JOIN ledger_operations o ON o.operation_id=e.created_operation_id
+            JOIN ledger_transactions t ON t.transaction_id=o.transaction_id
+            UNION ALL
+            SELECT q.question_id,t.recorded_at FROM projected_questions q
+            JOIN ledger_operations o ON o.operation_id=q.created_operation_id
+            JOIN ledger_transactions t ON t.transaction_id=o.transaction_id
+        """
+        with self._connect() as connection:
+            rows = connection.execute(query).fetchall()
+        return {str(row["object_id"]) for row in rows if instant(row["recorded_at"]) <= cutoff}
 
     def conflicts(self, *, conflict_type: str | None = None) -> list[dict[str, Any]]:
         query = """
@@ -451,18 +556,25 @@ class LedgerView:
 
     @staticmethod
     def _supports(
-        connection: sqlite3.Connection, claim_ids: list[str]
+        connection: sqlite3.Connection,
+        claim_ids: list[str],
+        known_cutoff: str | None = None,
     ) -> dict[str, list[str]]:
         if not claim_ids:
             return {}
         placeholders = ",".join("?" for _ in claim_ids)
         rows = connection.execute(
-            "SELECT claim_id,evidence_id FROM projected_claim_supports "
-            f"WHERE claim_id IN ({placeholders}) ORDER BY claim_id,evidence_id",
+            "SELECT support.claim_id,support.evidence_id,t.recorded_at "
+            "FROM projected_claim_supports support "
+            "JOIN ledger_transactions t ON t.transaction_id=support.transaction_id "
+            f"WHERE support.claim_id IN ({placeholders}) "
+            "ORDER BY support.claim_id,support.evidence_id",
             claim_ids,
         ).fetchall()
         result: dict[str, list[str]] = {}
         for row in rows:
+            if known_cutoff is not None and instant(row["recorded_at"]) > known_cutoff:
+                continue
             evidence = result.setdefault(str(row["claim_id"]), [])
             identifier = str(row["evidence_id"])
             if identifier not in evidence:
@@ -471,19 +583,26 @@ class LedgerView:
 
     @staticmethod
     def _reviews(
-        connection: sqlite3.Connection, claim_ids: list[str]
+        connection: sqlite3.Connection,
+        claim_ids: list[str],
+        known_cutoff: str | None = None,
     ) -> dict[str, list[dict[str, Any]]]:
         if not claim_ids:
             return {}
         placeholders = ",".join("?" for _ in claim_ids)
         rows = connection.execute(
-            "SELECT review_id,claim_id,decision,reason,transaction_id "
-            f"FROM projected_claim_reviews WHERE claim_id IN ({placeholders}) "
-            "ORDER BY claim_id,review_id",
+            "SELECT review.review_id,review.claim_id,review.decision,review.reason,"
+            "review.transaction_id,t.recorded_at "
+            "FROM projected_claim_reviews review "
+            "JOIN ledger_transactions t ON t.transaction_id=review.transaction_id "
+            f"WHERE review.claim_id IN ({placeholders}) "
+            "ORDER BY review.claim_id,review.review_id",
             claim_ids,
         ).fetchall()
         result: dict[str, list[dict[str, Any]]] = {}
         for row in rows:
+            if known_cutoff is not None and instant(row["recorded_at"]) > known_cutoff:
+                continue
             result.setdefault(str(row["claim_id"]), []).append(
                 {
                     "review_id": row["review_id"],

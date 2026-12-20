@@ -23,24 +23,32 @@ def export_ledger(
     *,
     kind: str | None = None,
     include_closed: bool = False,
+    valid_at: str | None = None,
+    known_at: str | None = None,
 ) -> Path:
-    """Write one deterministic ledger-backed export."""
+    """Write one deterministic ledger-backed export, optionally at a valid or known time."""
     destination = Path(output).resolve()
     if destination.exists():
         raise DossierError("export_exists", f"Export already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     if export_format == "matrix-json":
         _require_kind(kind)
-        content = canonical_bytes(database.matrix(kind)) + b"\n"
+        content = canonical_bytes(
+            database.matrix(kind, valid_at=valid_at, known_at=known_at)
+        ) + b"\n"
     elif export_format == "matrix-csv":
         _require_kind(kind)
-        content = _matrix_csv(database, kind).encode()
+        content = _matrix_csv(database, kind, valid_at=valid_at, known_at=known_at).encode()
     elif export_format == "claims-jsonl":
-        claims = database.claims(kind=kind, include_closed=include_closed)
+        claims = database.claims(
+            kind=kind, include_closed=include_closed, valid_at=valid_at, known_at=known_at
+        )
         content = b"".join(canonical_bytes(item) + b"\n" for item in claims)
     elif export_format == "claims-csv":
         content = _claims_csv(
-            database.claims(kind=kind, include_closed=include_closed)
+            database.claims(
+                kind=kind, include_closed=include_closed, valid_at=valid_at, known_at=known_at
+            )
         ).encode()
     else:
         raise DossierError("invalid_export_format", f"Unknown ledger export format: {export_format}")
@@ -48,9 +56,15 @@ def export_ledger(
     return destination
 
 
-def legacy_matrix(database: LedgerDatabase, kind: str) -> dict[str, Any]:
+def legacy_matrix(
+    database: LedgerDatabase,
+    kind: str,
+    *,
+    valid_at: str | None = None,
+    known_at: str | None = None,
+) -> dict[str, Any]:
     """Adapt the lossless ledger matrix to EDSL's row-oriented projection contract."""
-    projection = database.matrix(kind)
+    projection = database.matrix(kind, valid_at=valid_at, known_at=known_at)
     names = {item["entity_id"]: item["name"] for item in database.entities()}
     rows = []
     for entity in projection["entities"]:
@@ -75,8 +89,14 @@ def legacy_matrix(database: LedgerDatabase, kind: str) -> dict[str, Any]:
     return {"entity_kind": kind, "questions": projection["questions"], "rows": rows}
 
 
-def _matrix_csv(database: LedgerDatabase, kind: str) -> str:
-    matrix = legacy_matrix(database, kind)
+def _matrix_csv(
+    database: LedgerDatabase,
+    kind: str,
+    *,
+    valid_at: str | None = None,
+    known_at: str | None = None,
+) -> str:
+    matrix = legacy_matrix(database, kind, valid_at=valid_at, known_at=known_at)
     questions = matrix["questions"]
     output = io.StringIO(newline="")
     writer = csv.DictWriter(

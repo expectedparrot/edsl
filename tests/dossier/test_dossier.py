@@ -164,3 +164,29 @@ def test_temporary_dossier_is_removed_with_the_object() -> None:
 
     gc.collect()
     assert not root.exists()
+
+
+def test_records_show_what_is_true_now_and_at_other_times(tmp_path: Path) -> None:
+    dossier = Dossier("People", path=tmp_path / "people")
+    dossier.kind("Person")
+    dossier.entity("Person", "Ada")
+    dossier.question("employer", "Person", "String")
+    evidence = {**EVIDENCE, "excerpt": "Ada works at Acme."}
+    acme = dossier.record("Ada", "employer", "Acme", valid_from="2025-01-01", **evidence)
+    dossier.end_claim_validity(acme["claim_id"], "2026-03-01", "Left Acme")
+    dossier.record(
+        "Ada", "employer", "Beta", valid_from="2026-03-01", **{**evidence, "excerpt": "Ada joined Beta."}
+    )
+    dossier.record(
+        "Ada", "employer", "Gamma", valid_from="2099-01-01", **{**evidence, "excerpt": "Ada will join Gamma."}
+    )
+
+    def employer(**kwargs):
+        return dossier.records("Person", **kwargs)[0]["employer"]
+
+    assert employer() == "Beta"
+    assert employer(valid_at="2025-06-01") == "Acme"
+    assert employer(valid_at="2099-06-01") == ["Beta", "Gamma"]
+    assert employer(valid_at=None) == ["Acme", "Beta", "Gamma"]
+    assert dossier.to_agent_list("Person")[0].traits["employer"] == "Beta"
+    assert dossier.to_scenario_list("Person", valid_at="2025-06-01")[0]["employer"] == "Acme"

@@ -7,6 +7,7 @@
 - [Recording claims](#recording-claims)
 - [Corrections](#corrections)
 - [Reading](#reading)
+- [Dates](#dates)
 - [Versions and the .ep file](#versions-and-the-ep-file)
 - [Python API](#python-api)
 - [Epiq projects](#epiq-projects)
@@ -51,11 +52,12 @@ d.record_not_found(d.entity_id("Acme"), d.question_id("employees"),
 
 | Situation | Command |
 |---|---|
-| A newer or better source gives a different value | `ep dossier supersede CLAIM_ID --value ... --valid-from ... --reason ...` plus evidence options |
-| The fact stopped being true (left a job, shut down) | `ep dossier end CLAIM_ID --valid-to 2026-06-30 --reason ...` (recorded in the history; current views do not filter by date yet, so the claim still appears in `records` and `claims`) |
+| The value changed (new job, new headcount) | `ep dossier end CLAIM_ID --valid-to 2026-03-01 --reason ...`, then `record` the new value with `--valid-from 2026-03-01` |
+| The fact stopped being true, with no replacement (company shut down) | `ep dossier end CLAIM_ID --valid-to 2026-06-30 --reason ...` |
+| The claim was wrong; here is the right value | `ep dossier supersede CLAIM_ID --value ... --valid-from ... --reason ...` plus evidence options |
 | The claim was wrong | `ep dossier retract CLAIM_ID --reason ...` |
 
-Superseded and retracted claims leave the current views and stay in the history: `ep dossier claims --include-closed`. Find claim IDs with `ep dossier claims --kind Company --question employees`.
+`end` keeps the claim: it was true until `valid_to`, so it still shows for earlier dates. Superseded and retracted claims leave every view and stay in the history: `ep dossier claims --include-closed` lists them with `closed` set. Find claim IDs with `ep dossier claims --kind Company --question employees`.
 
 ## Reading
 
@@ -63,13 +65,32 @@ Superseded and retracted claims leave the current views and stay in the history:
 ep dossier status                       # name, counts, projection state
 ep dossier entities --kind Company
 ep dossier questions --kind Company
-ep dossier claims --kind Company        # current claims with evidence IDs
-ep dossier records --kind Company       # one row per entity, current values
+ep dossier claims --kind Company        # all open claims, with evidence IDs and valid_to
+ep dossier records --kind Company       # one row per entity, values true now
 ep dossier conflicts                    # contested values and other conflicts
 ep dossier export --format matrix-csv --kind Company --output companies.csv
 ```
 
-Exports are byte-deterministic: the same ledger always gives the same file.
+Exports are byte-deterministic: the same ledger and options always give the same file.
+
+## Dates
+
+Each claim has a valid time (`valid_from`, and `valid_to` once ended) and a transaction time (when it was recorded). Two options select by them:
+
+| Option | Shows | Default |
+|---|---|---|
+| `--valid-at DATE` | Claims true at DATE: `valid_from` on or before it, `valid_to` after it | "now" for `records` and EDSL exports; no filter for `claims` and file exports |
+| `--known-at DATE` | Only what had been recorded by DATE: later claims, ends and corrections are ignored | Everything recorded |
+| `--any-time` | Every open claim, whatever its dates | Off |
+
+```bash
+ep dossier records --kind Person                                   # true now
+ep dossier records --kind Person --valid-at 2025-06-01             # true in June 2025
+ep dossier records --kind Person --known-at 2026-01-01             # as the dossier stood on 1 January
+ep dossier export --format agent-list --kind Person --valid-at 2025-06-01 --output people-2025.ep
+```
+
+`--known-at` answers audit questions such as "what did we believe when we selected these people". It replays claims, ends and corrections; entity names, merges and visibility come from the whole ledger.
 
 ## Versions and the .ep file
 
@@ -95,7 +116,8 @@ d.record("Acme", "employees", 12, valid_from="2026-01-01",
          source_title="Acme profile", source_type="web", url="https://example.com/acme",
          retrieved_at="2026-01-02", excerpt="Acme has 12 employees.")
 
-d.records("Company")            # list of dicts
+d.records("Company")            # list of dicts, values true now
+d.records("Company", valid_at="2025-06-01", known_at="2026-01-01")
 d.to_agent_list("Company")      # AgentList: one agent per entity, values as traits
 d.to_scenario_list("Company")
 d.claims(kind="Company")

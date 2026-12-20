@@ -30,6 +30,7 @@ from .ledger.ledger_diagnostics import diagnose
 from .ledger.ledger_exports import export_ledger, legacy_matrix, projection_records
 
 CONFIG_FILE = "dossier.toml"
+NOW = "now"
 EPIQ_CONFIG_FILE = "epiq.toml"
 
 # LedgerDatabase methods reachable directly on a Dossier.
@@ -328,34 +329,69 @@ class Dossier(Base):
         *,
         kind: str | None = None,
         include_closed: bool = False,
+        valid_at: str | None = None,
+        known_at: str | None = None,
     ) -> Path:
-        """Write matrix-json, matrix-csv, claims-jsonl or claims-csv to ``output``."""
+        """Write matrix-json, matrix-csv, claims-jsonl or claims-csv to ``output``.
+
+        ``valid_at`` and ``known_at`` (ISO dates, timestamps or "now") are as for
+        :meth:`records`; by default nothing is filtered by date.
+        """
         return export_ledger(
-            self._db, output, export_format, kind=kind, include_closed=include_closed
+            self._db,
+            output,
+            export_format,
+            kind=kind,
+            include_closed=include_closed,
+            valid_at=_resolve_time(valid_at),
+            known_at=_resolve_time(known_at),
         )
 
-    def records(self, kind: str) -> list[dict[str, Any]]:
-        """One plain dict per entity of ``kind``, with its current value for each field.
+    def records(
+        self,
+        kind: str,
+        *,
+        valid_at: str | None = NOW,
+        known_at: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """One plain dict per entity of ``kind``, with its value for each field.
 
-        A contested field (several current claims) gives the list of values.
+        Args:
+            valid_at: Show what was true at this date or timestamp. Defaults to
+                "now", so a claim that has ended, or starts later, is left out.
+                None shows every current claim regardless of its dates.
+            known_at: Show what the dossier recorded by this date: later claims
+                and corrections are ignored. Defaults to everything recorded.
+
+        A contested field (several claims valid at once) gives the list of values.
         """
-        return projection_records(legacy_matrix(self._db, kind))[0]
+        return projection_records(self._matrix(kind, valid_at, known_at))[0]
 
-    def to_scenario_list(self, kind: str):
-        """Current values for each entity of ``kind``, one Scenario per entity."""
+    def to_scenario_list(
+        self, kind: str, *, valid_at: str | None = NOW, known_at: str | None = None
+    ):
+        """Values for each entity of ``kind``, one Scenario per entity.
+
+        ``valid_at`` and ``known_at`` are as for :meth:`records`.
+        """
         from edsl.scenarios import Scenario, ScenarioList
 
-        records, codebook = projection_records(legacy_matrix(self._db, kind))
+        records, codebook = projection_records(self._matrix(kind, valid_at, known_at))
         return ScenarioList(
             [Scenario(record, name=record["entity_name"]) for record in records],
             codebook=codebook,
         )
 
-    def to_agent_list(self, kind: str):
-        """Current values for each entity of ``kind``, one Agent per entity, as traits."""
+    def to_agent_list(
+        self, kind: str, *, valid_at: str | None = NOW, known_at: str | None = None
+    ):
+        """Values for each entity of ``kind``, one Agent per entity, as traits.
+
+        ``valid_at`` and ``known_at`` are as for :meth:`records`.
+        """
         from edsl.agents import Agent, AgentList
 
-        records, codebook = projection_records(legacy_matrix(self._db, kind))
+        records, codebook = projection_records(self._matrix(kind, valid_at, known_at))
         codebook = {key: value for key, value in codebook.items() if key != "entity_name"}
         return AgentList(
             [
@@ -367,6 +403,11 @@ class Dossier(Base):
                 for record in records
             ],
             codebook=codebook,
+        )
+
+    def _matrix(self, kind: str, valid_at: str | None, known_at: str | None) -> dict[str, Any]:
+        return legacy_matrix(
+            self._db, kind, valid_at=_resolve_time(valid_at), known_at=_resolve_time(known_at)
         )
 
     # Serialization --------------------------------------------------------------
@@ -469,3 +510,8 @@ class Dossier(Base):
 
     def __str__(self) -> str:
         return self._summary_repr()
+
+
+def _resolve_time(value: str | None) -> str | None:
+    """Turn "now" into the current UTC timestamp; pass other values through."""
+    return _now() if value == NOW else value

@@ -192,10 +192,10 @@ example.
 
 A dossier is an evidence-backed, versioned record of facts about entities. Each
 fact is a typed claim that cites its evidence (source, verbatim excerpt,
-retrieval date) and says when it was true. Nothing is overwritten: `supersede`,
-`retract` and `end` record corrections, so earlier beliefs stay in the history.
-(`end` records when a fact stopped being true; current views do not filter by
-date yet.)
+retrieval date) and says when it was true. Nothing is overwritten: when a value
+changes, `end` the old claim and `record` the new one; `supersede` corrects a
+wrong claim and `retract` withdraws one. Earlier values and beliefs stay in the
+history, and `records` can show any date.
 The dossier lives in a directory of immutable JSON transactions; `pack` commits
 it as a new version of a single `.ep` file. The ledger format is Epiq's, so
 `from-epiq` copies an Epiq project unchanged.
@@ -211,9 +211,11 @@ ep dossier record --subject Acme --question employees --value 12 --valid-from 20
   --retrieved-at 2026-01-02 --excerpt "Acme has 12 employees." --idempotency-key acme-employees-1
 ep dossier records --kind Company
 ep dossier pack acme.ep -m "First pass"
-ep dossier supersede "$CLAIM_ID" --value 15 --valid-from 2026-06-01 --reason "Hired three" \
+ep dossier end "$CLAIM_ID" --valid-to 2026-06-01 --reason "Headcount changed"
+ep dossier record --subject Acme --question employees --value 15 --valid-from 2026-06-01 \
   --source-title "Hiring post" --source-type web --url https://example.com/jobs \
   --retrieved-at 2026-06-02 --excerpt "We are now 15 people."
+ep dossier records --kind Company --valid-at 2026-03-01
 ep dossier pack acme.ep -m "Acme grew"
 ep dossier log acme.ep
 ep dossier unpack acme.ep acme-before --ref HEAD~1
@@ -222,9 +224,12 @@ ep dossier doctor
 ```
 
 Commands take `--path`, or read `EP_DOSSIER`, or use the current directory.
-Retried writes with the same `--idempotency-key` write nothing new. Two current
-claims for the same field show as a list in `records` and appear in `conflicts`
-until one is superseded or ended. Set `CLAIM_ID` from `ep dossier claims`.
+Retried writes with the same `--idempotency-key` write nothing new. `records`
+and EDSL exports show what is true now: `--valid-at DATE` shows another date,
+`--known-at DATE` shows only what had been recorded by then, and `--any-time`
+ignores claim dates. Two claims valid at the same time show as a list and appear
+in `conflicts` until one is ended or superseded. Set `CLAIM_ID` from
+`ep dossier claims`.
 Pushing dossiers to Expected Parrot is not supported yet.
 
 In Python:
@@ -240,6 +245,7 @@ d.record("Acme", "employees", 12, valid_from="2026-01-01", source_title="Acme pr
          source_type="web", url="https://example.com/acme", retrieved_at="2026-01-02",
          excerpt="Acme has 12 employees.")
 d.records("Company")          # [{'entity_id': ..., 'entity_name': 'Acme', 'employees': 12}]
+d.records("Company", valid_at="2026-03-01", known_at="2026-03-15")
 d.git.save("acme.ep", "First pass")
 Dossier.git.load("acme.ep", ref="HEAD~1")
 ```

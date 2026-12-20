@@ -45,6 +45,35 @@ def _evidence_options(command: Callable) -> Callable:
     return command
 
 
+def _time_options(command: Callable) -> Callable:
+    command = click.option(
+        "--known-at",
+        default=None,
+        help="Show what was recorded by this date: later claims and corrections are ignored.",
+    )(command)
+    return click.option(
+        "--valid-at",
+        default=None,
+        help="Show what was true at this date or timestamp (or 'now').",
+    )(command)
+
+
+def _current_options(command: Callable) -> Callable:
+    """--valid-at defaulting to now, --any-time to turn the date filter off, --known-at."""
+    command = _time_options(command)
+    return click.option(
+        "--any-time",
+        is_flag=True,
+        help="Ignore claim dates: show every current claim, including ended and future ones.",
+    )(command)
+
+
+def _valid_at(valid_at: str | None, any_time: bool) -> str | None:
+    if any_time and valid_at:
+        raise ValueError("--any-time and --valid-at cannot be combined")
+    return None if any_time else (valid_at or "now")
+
+
 def _dossier_path(path: str | None) -> Path:
     if path:
         return Path(path)
@@ -317,24 +346,48 @@ def register(dossier_group: click.Group) -> None:
     @dossier_group.command("claims")
     @click.option("--kind", default=None)
     @click.option("--question", default=None, help="Question name.")
-    @click.option("--include-closed", is_flag=True, help="Include superseded, retracted and ended claims.")
+    @click.option("--include-closed", is_flag=True, help="Include superseded and retracted claims.")
+    @_time_options
     @path_option
-    def dossier_claims(kind, question, include_closed, path):
-        """List claims with their evidence IDs."""
+    def dossier_claims(kind, question, include_closed, valid_at, known_at, path):
+        """List claims with their evidence IDs, valid_to and closure.
+
+        Unfiltered by date unless --valid-at or --known-at is given.
+        """
+        from edsl.dossier.dossier import _resolve_time
+
         _run(
             lambda: {
                 "claims": _open(path).claims(
-                    kind=kind, question=question, include_closed=include_closed
+                    kind=kind,
+                    question=question,
+                    include_closed=include_closed,
+                    valid_at=_resolve_time(valid_at),
+                    known_at=_resolve_time(known_at),
                 )
             }
         )
 
     @dossier_group.command("records")
     @click.option("--kind", required=True)
+    @_current_options
     @path_option
-    def dossier_records(kind, path):
-        """One row per entity of a kind with its current values. Contested fields give lists."""
-        _run(lambda: {"kind": kind, "records": _open(path).records(kind)})
+    def dossier_records(kind, valid_at, known_at, any_time, path):
+        """One row per entity of a kind with the values true now (or at --valid-at).
+
+        Contested fields (several claims valid at once) give lists.
+        """
+
+        def action():
+            when = _valid_at(valid_at, any_time)
+            return {
+                "kind": kind,
+                "valid_at": when,
+                "known_at": known_at,
+                "records": _open(path).records(kind, valid_at=when, known_at=known_at),
+            }
+
+        _run(action)
 
     @dossier_group.command("conflicts")
     @path_option
@@ -359,9 +412,14 @@ def register(dossier_group: click.Group) -> None:
     @click.option("--output", "-o", "output_path", required=True, help="File to write.")
     @click.option("--kind", default=None, help="Entity kind (required for matrix and EDSL exports).")
     @click.option("--include-closed", is_flag=True)
+    @_current_options
     @path_option
-    def dossier_export(export_format, output_path, kind, include_closed, path):
-        """Write a deterministic export, or an EDSL ScenarioList/AgentList .ep package."""
+    def dossier_export(export_format, output_path, kind, include_closed, valid_at, known_at, any_time, path):
+        """Write a deterministic export, or an EDSL ScenarioList/AgentList .ep package.
+
+        EDSL exports hold the values true now unless --valid-at or --any-time is
+        given. Matrix and claims exports are unfiltered by date unless --valid-at is.
+        """
 
         def action():
             dossier = _open(path)
@@ -371,16 +429,22 @@ def register(dossier_group: click.Group) -> None:
                 target = Path(output_path)
                 if target.exists():
                     raise ValueError(f"Export already exists: {target}")
+                when = _valid_at(valid_at, any_time)
                 exported = (
-                    dossier.to_scenario_list(kind)
+                    dossier.to_scenario_list(kind, valid_at=when, known_at=known_at)
                     if export_format == "scenario-list"
-                    else dossier.to_agent_list(kind)
+                    else dossier.to_agent_list(kind, valid_at=when, known_at=known_at)
                 )
                 exported.git.save(target)
                 written = target
             else:
                 written = dossier.export(
-                    output_path, export_format, kind=kind, include_closed=include_closed
+                    output_path,
+                    export_format,
+                    kind=kind,
+                    include_closed=include_closed,
+                    valid_at=None if any_time else valid_at,
+                    known_at=known_at,
                 )
             return {"format": export_format, "output": str(written)}
 

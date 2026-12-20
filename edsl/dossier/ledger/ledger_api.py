@@ -1046,15 +1046,21 @@ class LedgerDatabase:
         kind: str | None = None,
         question: str | None = None,
         include_closed: bool = False,
+        valid_at: str | None = None,
+        known_at: str | None = None,
     ) -> list[dict[str, Any]]:
         return self.view.claims(
             kind=kind,
             question=question,
             include_closed=include_closed,
+            valid_at=valid_at,
+            known_at=known_at,
         )
 
-    def matrix(self, kind: str) -> dict[str, Any]:
-        return self.view.matrix(kind)
+    def matrix(
+        self, kind: str, *, valid_at: str | None = None, known_at: str | None = None
+    ) -> dict[str, Any]:
+        return self.view.matrix(kind, valid_at=valid_at, known_at=known_at)
 
     def conflicts(self, *, conflict_type: str | None = None) -> list[dict[str, Any]]:
         return self.view.conflicts(conflict_type=conflict_type)

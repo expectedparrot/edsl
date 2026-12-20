@@ -5,6 +5,14 @@ format, canonical JSON and digests are unchanged, so ledgers written by either r
 the other; only the project file (``dossier.toml``) and the projection directory
 (``.dossier/``) are named differently. Module names follow Epiq's to keep later syncs
 simple.
+
+Changes from Epiq, to carry over when syncing:
+
+- ``_compat.py``: Python 3.10 and Windows support (TOML, UTC, fractional seconds, locks).
+- ``ledger_view.claims``/``matrix`` take ``valid_at`` and ``known_at``, and claims
+  report ``valid_to`` and ``closed``.
+- ``ledger_exports``: no HTML or EDSL writers (``Dossier`` builds EDSL objects), plus
+  ``projection_records``.
 """
 
 from .errors import DossierError
