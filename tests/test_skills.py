@@ -395,3 +395,65 @@ def test_show_accepts_qualified_bundle_names_and_returns_canonical_names():
         missing = runner.invoke(skills_command, ["show", name])
         assert missing.exit_code == 3
         assert name in json.loads(missing.output)["error"]["message"]
+
+
+def _install(*args):
+    result = CliRunner().invoke(skills_command, ["install", *map(str, args)])
+    assert result.exit_code == 0, result.output
+    return json.loads(result.output)["data"]
+
+
+def test_router_description_states_when_to_use_it():
+    from edsl.skills.cli import ROUTER, _skills
+
+    router = next(skill for skill in _skills() if skill["name"] == ROUTER)
+    assert "Use whenever" in router["description"]
+    for topic in ("survey", "label", "classify", "respondents"):
+        assert topic in router["description"]
+
+
+def test_legacy_router_name_still_shows_the_router():
+    result = CliRunner().invoke(skills_command, ["show", "edsl-harness", "--reference", "SKILL.md"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["name"] == "expectedparrot"
+
+
+def test_router_copy_replaces_an_earlier_linked_install(tmp_path):
+    from edsl.skills.cli import SKILLS_ROOT
+
+    (tmp_path / "edsl-surveys").symlink_to(SKILLS_ROOT / "edsl-surveys", target_is_directory=True)
+    (tmp_path / "edsl-harness").symlink_to(SKILLS_ROOT / "edsl-harness", target_is_directory=True)
+    (tmp_path / "unrelated").mkdir()
+    (tmp_path / "elsewhere").symlink_to(tmp_path / "unrelated", target_is_directory=True)
+
+    data = _install("--target", tmp_path, "--skill", "edsl-harness", "--executable", "/opt/ep/bin/ep")
+
+    assert data["installed"] == [str(tmp_path / "expectedparrot")]
+    assert sorted(Path(path).name for path in data["removed"]) == ["edsl-harness", "edsl-surveys"]
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["elsewhere", "expectedparrot", "unrelated"]
+    skill_text = (tmp_path / "expectedparrot" / "SKILL.md").read_text(encoding="utf-8")
+    assert skill_text.count("`/opt/ep/bin/ep`") == 1
+
+    _install("--target", tmp_path, "--skill", "expectedparrot", "--executable", "/opt/ep/bin/ep")
+    assert (tmp_path / "expectedparrot" / "SKILL.md").read_text(encoding="utf-8") == skill_text
+
+
+def test_router_copy_removes_only_an_earlier_router_copy(tmp_path):
+    old = tmp_path / "edsl-harness"
+    old.mkdir()
+    (old / "SKILL.md").write_text("---\nname: edsl-harness\n---\n", encoding="utf-8")
+    kept = tmp_path / "edsl-harness-notes"
+    kept.mkdir()
+
+    data = _install("--target", tmp_path, "--skill", "expectedparrot")
+
+    assert data["removed"] == [str(old)]
+    assert kept.is_dir()
+
+
+def test_executable_cannot_be_recorded_in_links(tmp_path):
+    result = CliRunner().invoke(skills_command, ["install", "--target", str(tmp_path), "--link", "--executable", "/x/ep"])
+
+    assert result.exit_code != 0
+    assert not any(tmp_path.iterdir())

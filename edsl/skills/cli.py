@@ -240,7 +240,7 @@ def skills(ctx: click.Context):
     """Discover and install version-matched EDSL skills."""
     if ctx.invoked_subcommand is None:
         # The router's Task | Skill table is shared with agents that load it directly.
-        router = (SKILLS_ROOT / "edsl-harness" / "SKILL.md").read_text(encoding="utf-8")
+        router = (SKILLS_ROOT / ROUTER / "SKILL.md").read_text(encoding="utf-8")
         routes = re.findall(r"^\|[ \t]*([^|\n]+?)\s*\|[ \t]*`(edsl-[\w-]+)`[ \t]*\|$", router, re.M)
         output({
             "tasks": [
@@ -498,8 +498,18 @@ def _catalog_package(name: str) -> dict | None:
     return next((p for p in _package_catalog() if p["name"].casefold() == name.casefold()), None)
 
 
+# Earlier names still resolve, so saved prompts and installed copies keep working.
+LEGACY_NAMES = {"edsl-harness": "expectedparrot"}
+ROUTER = "expectedparrot"
+
+
+def _canonical_name(name: str) -> str:
+    name = name.removeprefix("edsl:")
+    return LEGACY_NAMES.get(name, name)
+
+
 def _bundled_skill(name: str) -> dict | None:
-    canonical = name.removeprefix("edsl:")
+    canonical = _canonical_name(name)
     return next((s for s in _skills() if s["name"] == canonical), None)
 
 
@@ -652,12 +662,17 @@ def show_skill(name: str, reference_path: str | None, script_path: str | None, h
 @click.option("--target", required=True, type=click.Path(path_type=Path, file_okay=False), help="Directory in which to install each skill bundle.")
 @click.option("--skill", "skill_names", multiple=True, help="Install only this skill; repeat to install more than one. Defaults to all bundled skills.")
 @click.option("--link", is_flag=True, help="Link skill directories to this EDSL installation.")
+@click.option("--executable", type=click.Path(path_type=Path, dir_okay=False),
+              help="Record this ep executable in copied skills, for agents whose shell PATH lacks it.")
 @click.option("--human", is_flag=True, help="Print readable text instead of JSON.")
-def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, human: bool):
+def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, executable: Path | None, human: bool):
     """Install or update selected bundled skill files under TARGET."""
+    if link and executable is not None:
+        error("USAGE_ERROR", "--executable applies only to copied skills.",
+              "Omit --link to copy the skills, or omit --executable.", EXIT_USAGE)
     available = _skills()
     by_name = {skill["name"]: skill for skill in available}
-    selected_names = list(dict.fromkeys(skill_names))
+    selected_names = list(dict.fromkeys(_canonical_name(name) for name in skill_names))
     unknown = [name for name in selected_names if name not in by_name]
     if unknown:
         error(
@@ -670,6 +685,13 @@ def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, human
     selected = [by_name[name] for name in selected_names] if selected_names else available
 
     target.mkdir(parents=True, exist_ok=True)
+    removed = _remove_legacy_entries(target) if any(s["name"] in LEGACY_NAMES.values() for s in selected) else []
+    if not link:
+        # Copying replaces an earlier linked install from this EDSL, so its other skills stop loading.
+        for dest in sorted(target.iterdir()):
+            if dest.is_symlink() and dest.readlink().parent == SKILLS_ROOT:
+                dest.unlink()
+                removed.append(str(dest))
     for skill in selected:
         dest = target / skill["name"]
         if dest.is_symlink() and dest.readlink() == skill["path"] and link:
@@ -691,6 +713,8 @@ def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, human
             shutil.copytree(skill["path"], destination, dirs_exist_ok=True)
         else:
             shutil.copytree(skill["path"], destination)
+        if executable is not None:
+            _record_executable(destination / "SKILL.md", executable)
         installed.append(str(destination))
     if link and not selected_names:
         # Clean up only links into this installation whose bundle was removed.
@@ -704,7 +728,39 @@ def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, human
                 dest.unlink()
     if human:
         click.echo(f"Installed {len(installed)} skills into {target.resolve()}")
+        for path in removed:
+            click.echo(f"Removed earlier skill {path}")
         for path in installed:
             click.echo(f"- {path}")
     else:
-        output({"target": str(target.resolve()), "installed": installed})
+        output({"target": str(target.resolve()), "installed": installed, "removed": removed})
+
+
+def _remove_legacy_entries(target: Path) -> list[str]:
+    """Remove earlier EDSL installs of a renamed skill, leaving anything else in place."""
+    removed = []
+    for old_name in LEGACY_NAMES:
+        entry = target / old_name
+        if entry.is_symlink():
+            # A link is ours if it pointed into some EDSL skills directory.
+            if entry.readlink().parent.name == "skills" and entry.readlink().name == old_name:
+                entry.unlink()
+                removed.append(str(entry))
+        elif entry.is_dir():
+            skill_file = entry / "SKILL.md"
+            if skill_file.is_file() and re.search(
+                rf"^name:\s*{re.escape(old_name)}\s*$", skill_file.read_text(encoding="utf-8"), re.M
+            ):
+                shutil.rmtree(entry)
+                removed.append(str(entry))
+    return removed
+
+
+def _record_executable(skill_file: Path, executable: Path) -> None:
+    path = executable.expanduser().absolute()
+    note = (
+        f"\n## This installation\n\nThis installation's `ep` is `{path}`. "
+        "If `ep` is not on your PATH, or `ep info` reports a different executable, "
+        "run that path in place of `ep`.\n"
+    )
+    skill_file.write_text(skill_file.read_text(encoding="utf-8").rstrip("\n") + "\n" + note, encoding="utf-8")

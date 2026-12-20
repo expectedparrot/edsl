@@ -27,7 +27,7 @@ class PanelTest(unittest.TestCase):
                         dict(
                             tool_call_id="a",
                             function_name="bash",
-                            arguments=dict(command="ep skills show edsl-harness"),
+                            arguments=dict(command="ep skills show expectedparrot"),
                         ),
                         dict(
                             tool_call_id="b",
@@ -45,7 +45,7 @@ class PanelTest(unittest.TestCase):
                             dict(
                                 source_call_id="a",
                                 content=json.dumps(
-                                    dict(status="ok", data=dict(name="edsl-harness"))
+                                    dict(status="ok", data=dict(name="expectedparrot"))
                                 ),
                             ),
                         ]

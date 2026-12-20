@@ -10,7 +10,7 @@ def router_first(folder):
     lookup = [
         c["id"]
         for c in shell
-        if "ep skills show edsl-harness" in c["args"].get("command", "")
+        if "ep skills show expectedparrot" in c["args"].get("command", "")
     ]
     successes = set()
     for line in (folder / "transcript.jsonl").read_text().splitlines():
@@ -30,7 +30,7 @@ def router_first(folder):
                     if (
                         isinstance(result, dict)
                         and result.get("status") == "ok"
-                        and result.get("data", {}).get("name") == "edsl-harness"
+                        and result.get("data", {}).get("name") == "expectedparrot"
                     ):
                         successes.add(step["id"])
                         break
@@ -67,7 +67,7 @@ def report(ev, work):
         "",
         f"{plan.get('candidate', 'codex')} ({plan['model']}) earned **{earned}/{total}** points. {perfect} of {len(rows)} cases earned full credit.",
         "",
-        f"The first shell command successfully loaded edsl-harness in {first} of {len(rows)} cases. Each case ran once. The original local checks supplied evidence to {judge['model']}, which made one independent decision per rubric criterion. Scores measure the delivered artifacts and the final reply.",
+        f"The first shell command successfully loaded expectedparrot in {first} of {len(rows)} cases. Each case ran once. The original local checks supplied evidence to {judge['model']}, which made one independent decision per rubric criterion. Scores measure the delivered artifacts and the final reply.",
         "",
         "| Request | Points | Criteria losing points | Evidence |",
         "|---|---:|---|---|",

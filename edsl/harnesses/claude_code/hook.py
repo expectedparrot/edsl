@@ -34,7 +34,7 @@ def handle(data, ep, root):
             "alone in its shell invocation and tool batch. A hook renders the saved Survey through native forms, "
             "waits for actual user input, validates it, and returns a receipt. Never fabricate or submit answers "
             "yourself. Dismissing a form pauses the turn. A new user message resumes pending questions. "
-            "Use existing Surveys unchanged when requested. Use ep skills show edsl-harness for EDSL guidance "
+            "Use existing Surveys unchanged when requested. Use ep skills show expectedparrot for EDSL guidance "
             "and ep inspect for packages; do not read .ep files as text."}}
     # No per-tool CLI startup cost until this session has adapter state.
     if not state.exists():

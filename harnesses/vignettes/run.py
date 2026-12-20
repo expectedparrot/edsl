@@ -116,7 +116,7 @@ timeout_sec = 90
 def mount_guidance(work, names, revision):
     """Vary only the router and Results guide in otherwise identical containers."""
     hashes = {}
-    for skill in ("edsl-harness", "edsl-results"):
+    for skill in ("expectedparrot", "edsl-results"):
         path = f"edsl/skills/{skill}/SKILL.md"
         content = (
             (ROOT / path).read_bytes()

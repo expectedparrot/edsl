@@ -112,8 +112,8 @@ ep skills show edsl-human-survey --reference references/humanize-schema.md
 ep skills show <skill-name> --script scripts/<script-file>
 ep skills show edsl-surveys --html
 ep skills install --target ./skills
-ep skills install --target ./.agents/skills --skill edsl-harness
-ep skills install --target ./skills --skill edsl-harness --skill edsl-surveys
+ep skills install --target ./.agents/skills --skill expectedparrot
+ep skills install --target ./skills --skill expectedparrot --skill edsl-surveys
 ```
 
 `ep skills show --html` uses Pandoc to render the skill and its linked local
@@ -124,6 +124,10 @@ search also searches bundled script text. Repeat `--skill <name>` to install
 selected skills; without it, `ep skills install` copies every bundled skill.
 Use `ep skills show <name> --script <path>` to retrieve script source through
 the CLI. Installation copies complete selected bundles; it does not run scripts.
+`--executable <path>` records an `ep` path in each copied `SKILL.md`, for agents
+whose shell PATH lacks it. A copy replaces links in the target that point into
+the same EDSL installation, and installing `expectedparrot` removes an earlier
+`edsl-harness` copy or link. `edsl-harness` still works as a name for the router.
 
 ## Playbooks
 
