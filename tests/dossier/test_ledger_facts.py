@@ -9,7 +9,7 @@ from edsl.dossier.ledger.ledger import LedgerRepository, Operation, Transaction
 from edsl.dossier.ledger.ledger_projection import LedgerProjector
 
 
-def setup(tmp_path: Path) -> tuple[LedgerRepository, LedgerProjector]:
+def make_ledger(tmp_path: Path) -> tuple[LedgerRepository, LedgerProjector]:
     repository = LedgerRepository.initialize(
         tmp_path / "facts",
         "Facts",
@@ -103,7 +103,7 @@ def rows(projector: LedgerProjector, query: str) -> list[tuple]:
 
 
 def test_evidence_claim_support_and_retraction_are_add_only(tmp_path: Path) -> None:
-    repository, projector = setup(tmp_path)
+    repository, projector = make_ledger(tmp_path)
     commit(
         repository,
         "txn_01ARZ3NDEKTSV4RRFFQ69G5FAW",
@@ -141,7 +141,7 @@ def test_evidence_claim_support_and_retraction_are_add_only(tmp_path: Path) -> N
 
 
 def test_missing_evidence_rejects_rebuild_without_replacing_projection(tmp_path: Path) -> None:
-    repository, projector = setup(tmp_path)
+    repository, projector = make_ledger(tmp_path)
     projector.build()
     before = projector.path.read_bytes()
     commit(
@@ -157,7 +157,7 @@ def test_missing_evidence_rejects_rebuild_without_replacing_projection(tmp_path:
 
 
 def test_duplicate_capture_and_competing_reviews_are_explicit_conflicts(tmp_path: Path) -> None:
-    repository, projector = setup(tmp_path)
+    repository, projector = make_ledger(tmp_path)
     first = commit(
         repository,
         "txn_01ARZ3NDEKTSV4RRFFQ69G5FAW",
@@ -205,7 +205,7 @@ def test_duplicate_capture_and_competing_reviews_are_explicit_conflicts(tmp_path
 
 
 def test_supersession_references_exact_replacement_claim(tmp_path: Path) -> None:
-    repository, projector = setup(tmp_path)
+    repository, projector = make_ledger(tmp_path)
     commit(
         repository,
         "txn_01ARZ3NDEKTSV4RRFFQ69G5FAW",
