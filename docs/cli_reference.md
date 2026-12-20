@@ -70,6 +70,7 @@ edsl models
 edsl docs
 edsl skills
 edsl collections
+edsl dossier
 edsl playbooks
 edsl search
 edsl clone
@@ -186,6 +187,60 @@ before running the clone example. Collection visibility does not change member
 visibility.
 See [Collections](/en/latest/collections) for a complete guide and a search
 example.
+
+## Dossiers
+
+A dossier is an evidence-backed, versioned record of facts about entities. Each
+fact is a typed claim that cites its evidence (source, verbatim excerpt,
+retrieval date) and says when it was true. Nothing is overwritten: `supersede`,
+`retract` and `end` record corrections, so earlier beliefs stay in the history.
+The dossier lives in a directory of immutable JSON transactions; `pack` commits
+it as a new version of a single `.ep` file. The ledger format is Epiq's, so
+`from-epiq` copies an Epiq project unchanged.
+
+```bash
+ep dossier init acme --name "Acme research"
+export EP_DOSSIER=acme
+ep dossier kind Company
+ep dossier entity Company Acme
+ep dossier question employees --for Company --type Int --label Employees
+ep dossier record --subject Acme --question employees --value 12 --valid-from 2026-01-01 \
+  --source-title "Acme profile" --source-type web --url https://example.com/acme \
+  --retrieved-at 2026-01-02 --excerpt "Acme has 12 employees." --idempotency-key acme-employees-1
+ep dossier records --kind Company
+ep dossier pack acme.ep -m "First pass"
+ep dossier supersede "$CLAIM_ID" --value 15 --valid-from 2026-06-01 --reason "Hired three" \
+  --source-title "Hiring post" --source-type web --url https://example.com/jobs \
+  --retrieved-at 2026-06-02 --excerpt "We are now 15 people."
+ep dossier pack acme.ep -m "Acme grew"
+ep dossier log acme.ep
+ep dossier unpack acme.ep acme-before --ref HEAD~1
+ep dossier export --format agent-list --kind Company --output acme-agents.ep
+ep dossier doctor
+```
+
+Commands take `--path`, or read `EP_DOSSIER`, or use the current directory.
+Retried writes with the same `--idempotency-key` write nothing new. Two current
+claims for the same field show as a list in `records` and appear in `conflicts`
+until one is superseded or ended. Set `CLAIM_ID` from `ep dossier claims`.
+Pushing dossiers to Expected Parrot is not supported yet.
+
+In Python:
+
+```python
+from edsl import Dossier
+
+d = Dossier("Acme research", path="acme")
+d.kind("Company")
+d.entity("Company", "Acme")
+d.question("employees", "Company", "Int")
+d.record("Acme", "employees", 12, valid_from="2026-01-01", source_title="Acme profile",
+         source_type="web", url="https://example.com/acme", retrieved_at="2026-01-02",
+         excerpt="Acme has 12 employees.")
+d.records("Company")          # [{'entity_id': ..., 'entity_name': 'Acme', 'employees': 12}]
+d.git.save("acme.ep", "First pass")
+Dossier.git.load("acme.ep", ref="HEAD~1")
+```
 
 ## Documentation Search
 
