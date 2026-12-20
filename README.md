@@ -99,6 +99,9 @@ New Cursor sessions load the skill on their own.
 </details>
 
 <details>
+<summary>More agents: OpenCode, Pi, Google Antigravity CLI, Vercel fx, Meta Muse Code, Mistral Vibe</summary>
+
+<details>
 <summary><img src="docs/assets/harness-icons/opencode.svg" width="22" height="22" alt=""> OpenCode</summary>
 
 Run once in a terminal:
@@ -224,7 +227,11 @@ New Mistral Vibe sessions load the skill on their own.
 
 </details>
 
-The installer sets up EDSL once for use across your projects. [Setup options](harnesses/README.md#installing-the-agent-from-a-terminal) · [Amp, Kiro CLI, and Cline setup](harnesses/README.md#amp-kiro-cli-and-cline)
+Amp, Kiro CLI and Cline: see the [harness setup guide](harnesses/README.md#amp-kiro-cli-and-cline).
+
+</details>
+
+The installer sets up EDSL once for use across your projects. [Setup options](harnesses/README.md#installing-the-agent-from-a-terminal)
 
 ## Answer Survey Questions Inside Your Agent
 
