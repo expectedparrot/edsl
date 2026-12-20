@@ -70,7 +70,7 @@ case "$harness" in
     command_name=claude
     install_kind=claude-code
     project_skill_dir="$PWD/.claude/skills"
-    skill_dir="$HOME/.claude/skills"
+    skill_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
     ;;
   opencode)
     command_name=opencode
@@ -351,7 +351,7 @@ PYTHON
 fi
 if [[ "$setup" != project ]]; then
   # Give new shells a stable entry point without replacing an existing command.
-  user_bin="$HOME/.local/bin"
+  user_bin="${XDG_BIN_HOME:-$HOME/.local/bin}"
   mkdir -p "$user_bin"
   if [[ ! -e "$user_bin/ep" && ! -L "$user_bin/ep" ]]; then
     ln -s "$edsl_cli" "$user_bin/ep"

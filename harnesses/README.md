@@ -89,7 +89,7 @@ When setup succeeds, tell the user EDSL is ready and that new sessions will load
 
 ## Installing the agent from a terminal
 
-Run the installer once for your agent. By default, the installer manages one copy of EDSL for your account and installs the `expectedparrot` skill for all projects. The installed skill records the path of that copy's `ep`, for agents whose shell does not have `~/.local/bin` on PATH. It creates a launcher at `~/.local/bin/ep` if that name is free. Include `~/.local/bin` on your shell’s PATH to run `ep` from any folder. Rerun the installer to update the shared copy.
+Run the installer once for your agent. By default, the installer manages one copy of EDSL for your account and installs the `expectedparrot` skill for all projects. The installed skill records the path of that copy's `ep`, for agents whose shell does not have `~/.local/bin` on PATH. It creates a launcher at `~/.local/bin/ep` (or `$XDG_BIN_HOME/ep`) if that name is free. For Claude Code it honors `CLAUDE_CONFIG_DIR`, installing the skill in that directory's `skills` folder. Include `~/.local/bin` on your shell’s PATH to run `ep` from any folder. Rerun the installer to update the shared copy.
 
 Use `--setup` if you want to choose the installation scope explicitly.
 
