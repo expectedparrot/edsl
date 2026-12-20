@@ -7,6 +7,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 
@@ -82,8 +83,8 @@ def test_every_page_keeps_the_filters():
     assert [c.kwargs["params"]["page"] for c in send.call_args_list] == [1, 2]
 
 
-# The Standard Webhooks reference secret.
-SECRET = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+# A throwaway signing secret in the route's format, made per test run.
+SECRET = "whsec_" + base64.b64encode(os.urandom(32)).decode()
 SENT_AT = 1_780_000_000
 
 
