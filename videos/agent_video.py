@@ -2,12 +2,14 @@
 # requires-python = ">=3.10"
 # dependencies = ["playwright==1.55.0", "pexpect==4.9.0", "imageio-ffmpeg>=0.6,<1"]
 # ///
-"""Record scripted conversations in the real Pi terminal and process them locally."""
+"""Record scripted conversations in a real coding-agent terminal and process them locally."""
 
 import argparse
 import asyncio
 import codecs
+import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -17,6 +19,78 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 MOVIES = Path.home() / "Movies" / "edsl-demos"
 XTERM = ROOT / "node_modules" / "@xterm" / "xterm"
+ROWS, COLS = 32, 94
+
+# Screen text of first-run setup that needs a person: theme choice and sign-in.
+ONBOARDING = {
+    "pi": (),
+    "claude-code": ("Choose the text style", "Select login method"),
+}
+
+# Screen text each agent shows when a folder has not been trusted yet.
+TRUST_PROMPTS = {
+    "pi": ("Trust project folder?",),
+    "claude-code": ("trust this folder", "trust the files in this folder"),
+}
+
+
+def agent_environment(home):
+    """Return the caller's environment, or a clean demo account rooted at HOME."""
+    env = dict(os.environ)
+    env["PATH"] = env.pop("AGENT_VIDEO_CALLER_PATH", env["PATH"])
+    caller_venv = env.pop("AGENT_VIDEO_CALLER_VENV", env.get("VIRTUAL_ENV"))
+    env.pop("VIRTUAL_ENV", None)
+    if home:
+        # The demo account's own launcher wins over any ep in the caller's PATH or venv.
+        env["HOME"] = str(home)
+        env["PATH"] = os.pathsep.join([str(home / ".local" / "bin"), env["PATH"]])
+        for name in ("CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
+            env.pop(name, None)
+    elif caller_venv:
+        env["VIRTUAL_ENV"] = caller_venv
+    env.update(TERM="xterm-256color", COLORTERM="truecolor")
+    return env
+
+
+def ep_executables(env, home):
+    found = {shutil.which("ep", path=env["PATH"])}
+    shared = Path(env["HOME"]) / ".local/share/edsl/harness-venv/bin/ep"
+    if shared.exists():
+        found.add(str(shared))
+    return sorted(path for path in found if path)
+
+
+def agent_command(agent, events, scratch, env, home, args):
+    """Return the executable and arguments that start AGENT with turn events in EVENTS."""
+    if agent == "pi":
+        if args.cont or args.allow or args.skip_permissions:
+            raise ValueError("--continue, --allow and --skip-permissions apply to claude-code.")
+        env["PI_SCREENCAST_EVENTS"] = str(events)
+        return "pi", ["--no-session", "-e", str(ROOT / "pi-progress.ts")]
+
+    def note(event):
+        return f"printf '%s\\n' {event} >> {shlex.quote(str(events))}"
+
+    allow = [f"Bash({path}:*)" for path in ["ep", *ep_executables(env, home)]]
+    settings = {
+        "hooks": {
+            "SessionStart": [{"hooks": [{"type": "command", "command": note("ready")}]}],
+            "Stop": [{"hooks": [{"type": "command", "command": note("done")}]}],
+            "Notification": [
+                {"matcher": "permission_prompt",
+                 "hooks": [{"type": "command", "command": note("blocked")}]}
+            ],
+        },
+        "permissions": {"allow": allow + list(args.allow)},
+    }
+    path = scratch / "claude-settings.json"
+    path.write_text(json.dumps(settings, indent=2))
+    # Only the recorder's rules apply, whatever the account's own settings allow.
+    command = ["--settings", str(path), "--setting-sources", "project,local"]
+    command += ["--permission-mode", "bypassPermissions" if args.skip_permissions else "acceptEdits"]
+    if args.cont:
+        command.append("--continue")
+    return "claude", command
 
 
 def ffmpeg(*args):
@@ -38,7 +112,20 @@ def make_gif(source, target, args):
     ffmpeg(*input_flags, "-i", source, "-vf", filters, "-loop", "0", target)
 
 
-async def terminal_session(page, prompts, workdir, scratch, timeout):
+SCREEN_TEXT = """() => {
+    // Join soft-wrapped rows so long values such as URLs stay whole.
+    const buf = term.buffer.active, out = [];
+    for (let i = 0; i < buf.length; i++) {
+        const line = buf.getLine(i);
+        if (!line) continue;
+        const text = line.translateToString(true);
+        if (line.isWrapped && out.length) out[out.length - 1] += text; else out.push(text);
+    }
+    return out.join('\\n');
+}"""
+
+
+async def terminal_session(page, prompts, workdir, scratch, args):
     import pexpect
 
     events = scratch / "events"
@@ -49,33 +136,21 @@ async def terminal_session(page, prompts, workdir, scratch, timeout):
     await page.add_style_tag(path=XTERM / "css/xterm.css")
     await page.add_script_tag(path=XTERM / "lib/xterm.js")
     await page.evaluate(
-        """() => {
-        window.term = new Terminal({cols:94,rows:32,fontSize:18,fontFamily:'Menlo,monospace',
-            cursorBlink:false,theme:{background:'#151719',foreground:'#eeefea'}});
+        f"""() => {{
+        window.term = new Terminal({{cols:{COLS},rows:{ROWS},fontSize:18,fontFamily:'Menlo,monospace',
+            cursorBlink:false,scrollback:100000,theme:{{background:'#151719',foreground:'#eeefea'}}}});
         term.open(document.getElementById('term'));
-    }"""
+    }}"""
     )
-    pi_env = dict(os.environ)
-    pi_env["PATH"] = pi_env.pop("PI_SCREENCAST_CALLER_PATH", pi_env["PATH"])
-    caller_venv = pi_env.pop("PI_SCREENCAST_CALLER_VENV", pi_env.get("VIRTUAL_ENV"))
-    if caller_venv:
-        pi_env["VIRTUAL_ENV"] = caller_venv
-    else:
-        pi_env.pop("VIRTUAL_ENV", None)
-    pi_env.update(
-        TERM="xterm-256color", COLORTERM="truecolor", PI_SCREENCAST_EVENTS=str(events)
-    )
-    pi = shutil.which("pi", path=pi_env["PATH"])
-    if not pi:
-        raise ValueError("The pi executable must be on PATH.")
+    env = agent_environment(args.home)
+    name, argv = agent_command(args.agent, events, scratch, env, args.home, args)
+    executable = shutil.which(name, path=env["PATH"])
+    if not executable:
+        raise ValueError(f"The {name} executable must be on PATH.")
     child = pexpect.spawn(
-        pi,
-        ["--no-session", "-e", str(ROOT / "progress.ts")],
-        cwd=str(workdir),
-        dimensions=(32, 94),
-        echo=False,
-        env=pi_env,
+        executable, argv, cwd=str(workdir), dimensions=(ROWS, COLS), echo=False, env=env
     )
+    transcript = ""
     try:
         await page.expose_function(
             "reply", lambda s: os.write(child.child_fd, s.encode())
@@ -101,37 +176,51 @@ async def terminal_session(page, prompts, workdir, scratch, timeout):
                 )
 
         output = asyncio.create_task(pump())
+        trusted = False
 
         async def wait_for(event, count):
-            deadline = asyncio.get_running_loop().time() + timeout
+            nonlocal trusted
+            deadline = asyncio.get_running_loop().time() + args.timeout
             while asyncio.get_running_loop().time() < deadline:
                 if output.done():
                     await output
-                    raise RuntimeError("Pi exited before completing the recording.")
+                    raise RuntimeError(f"{name} exited before completing the recording.")
                 lines = events.read_text().splitlines()
                 if "failed" in lines:
+                    raise RuntimeError(f"{name} reported a failed or aborted turn. Check its provider login.")
+                if "blocked" in lines:
                     raise RuntimeError(
-                        "Pi reported a failed or aborted turn. Check the provider in Pi."
+                        f"{name} asked for permission. Add the tool with --allow "
+                        "(for example --allow 'Bash(python3:*)') and record again."
                     )
                 if lines.count(event) >= count:
                     return
                 if event == "ready":
-                    screen = await page.evaluate(
-                        """() => Array.from({length:term.rows}, (_,i) =>
-                        term.buffer.active.getLine(i)?.translateToString(true)).join(' ')"""
-                    )
-                    if "Trust project folder?" in screen:
+                    screen = (await page.evaluate(SCREEN_TEXT)).casefold()
+                    if any(text.casefold() in screen for text in ONBOARDING[args.agent]):
+                        prefix = f"HOME={shlex.quote(str(args.home))} " if args.home else ""
                         raise RuntimeError(
-                            f"Open Pi in {workdir} and answer the project trust question first."
+                            f"{name} needs first-run setup. Run `cd {shlex.quote(str(workdir))} && "
+                            f"{prefix}{name}` once, finish signing in, then record again."
                         )
+                    if any(text.casefold() in screen for text in TRUST_PROMPTS[args.agent]):
+                        if not args.created_workdir:
+                            raise RuntimeError(
+                                f"Open {name} in {workdir} once and answer the folder trust question first."
+                            )
+                        if not trusted:
+                            # Only the empty folder this recorder created is trusted automatically.
+                            trusted = True
+                            await asyncio.sleep(0.5)
+                            os.write(child.child_fd, b"\r")
                 await asyncio.sleep(0.15)
             raise RuntimeError(
-                f"Timed out waiting for Pi ({event}). Check login or interactive prompts in the project."
+                f"Timed out waiting for {name} ({event}). Check login or interactive prompts in the project."
             )
 
         try:
             await wait_for("ready", 1)
-            await asyncio.sleep(0.8)
+            await asyncio.sleep(1.2)
             for number, prompt in enumerate(prompts, 1):
                 print(
                     f"Recording prompt {number} of {len(prompts)}",
@@ -147,13 +236,15 @@ async def terminal_session(page, prompts, workdir, scratch, timeout):
                 await asyncio.sleep(1.5)
             await asyncio.sleep(4)
         finally:
+            transcript = await page.evaluate(SCREEN_TEXT)
             output.cancel()
             await asyncio.gather(output, return_exceptions=True)
     finally:
         child.close(force=True)
+        (scratch / "transcript.txt").write_text(transcript.rstrip() + "\n", encoding="utf-8")
 
 
-async def record(prompts, workdir, scratch, timeout):
+async def record(prompts, workdir, scratch, args):
     from playwright.async_api import async_playwright
 
     if not (XTERM / "lib/xterm.js").is_file():
@@ -169,7 +260,7 @@ async def record(prompts, workdir, scratch, timeout):
             )
             page = await ctx.new_page()
             try:
-                await terminal_session(page, prompts, workdir, scratch, timeout)
+                await terminal_session(page, prompts, workdir, scratch, args)
             finally:
                 await ctx.close()
             return await page.video.path()
@@ -185,16 +276,36 @@ def positive(value):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="pi-video", description=__doc__)
+    parser = argparse.ArgumentParser(prog="agent-video", description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     rec = commands.add_parser(
-        "record", help="run one Pi turn per nonblank line and save an MP4"
+        "record", help="run one agent turn per nonblank line and save an MP4 and transcript"
     )
     rec.add_argument("source", type=Path, metavar="PROMPTS.txt")
     rec.add_argument(
+        "--agent", choices=sorted(TRUST_PROMPTS), default="claude-code",
+        help="coding agent to record (default claude-code)",
+    )
+    rec.add_argument(
         "--workdir",
         type=Path,
-        help="existing Pi project (default: temporary empty folder)",
+        help="existing project folder (default: temporary empty folder)",
+    )
+    rec.add_argument(
+        "--home", type=Path,
+        help="run the agent as a demo account with this HOME, set up by harnesses/install.sh",
+    )
+    rec.add_argument(
+        "--continue", dest="cont", action="store_true",
+        help="claude-code: continue the folder's most recent conversation",
+    )
+    rec.add_argument(
+        "--allow", action="append", default=[], metavar="RULE",
+        help="claude-code: another permission rule to allow, e.g. 'Bash(python3:*)'; repeatable",
+    )
+    rec.add_argument(
+        "--skip-permissions", action="store_true",
+        help="claude-code: bypass all permission prompts; use only with a throwaway --home",
     )
     rec.add_argument(
         "--timeout", type=positive, default=240, help="seconds per turn (default 240)"
@@ -237,8 +348,10 @@ def main():
     dest = (args.output or MOVIES / (stem + suffix)).expanduser().absolute()
     if dest.suffix.lower() != suffix:
         parser.error(f"output must end in {suffix}")
-    if dest.exists():
-        parser.error(f"{dest} already exists. Choose a new output with -o.")
+    transcript_dest = dest.with_name(dest.stem + ".transcript.txt")
+    for path in (dest, transcript_dest) if args.action == "record" else (dest,):
+        if path.exists():
+            parser.error(f"{path} already exists. Choose a new output with -o.")
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
         scratch = Path(temp)
@@ -255,6 +368,11 @@ def main():
                 parser.error(
                     "use one plain-language prompt per line in a nonempty UTF-8 file"
                 )
+            if args.home:
+                args.home = args.home.expanduser().resolve(strict=True)
+            if args.skip_permissions and not args.home:
+                parser.error("--skip-permissions requires a demo --home")
+            args.created_workdir = not args.workdir
             workdir = (
                 args.workdir.resolve(strict=True) if args.workdir else scratch / "study"
             )
@@ -262,7 +380,14 @@ def main():
                 workdir.mkdir()
             if not workdir.is_dir():
                 parser.error("--workdir must be a directory")
-            raw = asyncio.run(record(prompts, workdir, scratch, args.timeout))
+            try:
+                raw = asyncio.run(record(prompts, workdir, scratch, args))
+            except BaseException:
+                # Keep the screen text of a failed take; it shows what the agent was waiting on.
+                if (scratch / "transcript.txt").exists():
+                    shutil.copyfile(scratch / "transcript.txt", transcript_dest)
+                    print(f"Transcript of the failed take: {transcript_dest}", file=sys.stderr)
+                raise
             ffmpeg(
                 "-i",
                 raw,
@@ -293,6 +418,9 @@ def main():
                     file=sys.stderr,
                 )
         os.link(target, dest)
+        transcript = scratch / "transcript.txt"
+        if transcript.exists():
+            shutil.copyfile(transcript, transcript_dest)
     print(f"{dest} ({dest.stat().st_size:,} bytes)")
 
 

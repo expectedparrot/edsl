@@ -1,59 +1,69 @@
 # Record the EDSL demos
 
-The three GIFs in [gifs/](gifs/) follow the same coffee survey from design to data collection. Use these scripts from the `videos/` directory to record another take or edit the [plain-language prompts](prompts/) to try a different study.
+The three GIFs in [gifs/](gifs/) follow the same coffee survey from design to data collection. Each one shows what a new user sees: they install EDSL once, open a coding agent in an empty folder and ask in plain words. The agent loads the `expectedparrot` skill and runs `ep` on its own. There is no project brief or `AGENTS.md`. The [plain-language prompts](prompts/) are the only script.
 
-## Set up
+`agent-video` opens the agent in a real terminal, types one prompt per nonblank line and waits for each turn to finish. Then it saves an MP4 and a `.transcript.txt` of the screen. It records Claude Code by default. `--agent pi` records Pi.
 
-Install [Pi for EDSL](../harnesses/README.md), uv, and npm on macOS or Linux. Start Pi once in the study directory to complete any login or project trust prompts. Use an active Python environment that contains EDSL.
+## Set up a demo account once
+
+Record with a separate HOME that holds only what the [installer](../harnesses/README.md) puts there. Your own plugins, MCP servers, skills and settings then stay out of the recording.
 
 ```sh
 npm ci
 uvx --from playwright==1.55.0 playwright install chromium
-mkdir -p "$HOME/Movies/edsl-demos"
-study=$(mktemp -d "$HOME/Movies/edsl-demos/coffee-study.XXXXXX")
-cp study-guide.md "$study/AGENTS.md"
+demo="$HOME/edsl-demo-home"
+mkdir -p "$demo/study"
+cd "$demo"
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | HOME="$demo" bash -s -- claude-code
+cd "$demo/study" && HOME="$demo" claude
 ```
 
-The recorder opens Pi in a real terminal, types one prompt per nonblank line, and waits for Pi to finish each turn. The `--workdir` option keeps the survey and results across sessions. Recordings default to `~/Movies/edsl-demos`. Use `-o` to choose a new filename for another take.
+The installer signs the demo account in to Expected Parrot. It saves the key in `$demo/.env`, which `ep` finds from the study folder. In the last command, sign in to Claude Code, accept the folder trust question and type `/exit`. To record an unmerged branch, add `EDSL_REQUIREMENT=/path/to/edsl/checkout` in front of `bash`.
+
+Run the remaining commands from this `videos/` directory, with `demo` still set. Recordings default to `~/Movies/edsl-demos`. Use `-o` to choose a new filename for another take.
+
+## Permissions
+
+The recorder ignores the account's own Claude Code settings. It allows file edits and `ep` commands, including the absolute `ep` path the skill records. If the agent asks for anything else, the recorder stops, names the flag to add and keeps the transcript of the failed take. Add rules with `--allow 'Bash(python3:*)'`. With a throwaway demo account you can pass `--skip-permissions` instead.
 
 ## Build and edit the survey
 
 ```sh
-./pi-video record prompts/build.txt --workdir "$study"
-./pi-video gif ~/Movies/edsl-demos/build.mp4
-./pi-video compress ~/Movies/edsl-demos/build.gif
+./agent-video record prompts/build.txt --home "$demo" --workdir "$demo/study"
+./agent-video gif ~/Movies/edsl-demos/build.mp4
+./agent-video compress ~/Movies/edsl-demos/build.gif
 ```
 
-The third command writes `build-small.gif`. Use `--width`, `--fps`, and `--colors` on either GIF command to tune file size and readability.
+The third command writes `build-small.gif`. Use `--width`, `--fps` and `--colors` on either GIF command to tune file size and readability.
 
 ## Run the simulated interviews
 
-Use an Expected Parrot API key and sufficient credits for hosted inference. Pi runs the saved questionnaire across three personas and three models. The GIF in this repository uses GPT-6.2 Astra, Claude Opus 5.5, and Gemini 3.1 Pro Preview. [Model access and API keys](../docs/en/latest/api_keys.mdx)
+`--continue` resumes the folder's last conversation, so the agent already knows the survey. Hosted inference needs Expected Parrot credits. [Model access and API keys](../docs/en/latest/api_keys.mdx)
 
 ```sh
-./pi-video record prompts/personas.txt --workdir "$study" --timeout 900
-./pi-video gif ~/Movies/edsl-demos/personas.mp4
+./agent-video record prompts/personas.txt --home "$demo" --workdir "$demo/study" --continue --timeout 900
+./agent-video gif ~/Movies/edsl-demos/personas.mp4
 ```
 
 ## Record a browser response and retrieve it
 
-First record Pi creating the respondent link. The browser script opens that link and submits **one live test response**. It answers Yes, chooses Espresso, and types a morning drink. If your survey has different brew options, pass the exact label with `--brew`. Then record Pi retrieving the completed responses.
+First record the agent creating the respondent link. The link is taken from that take's transcript. The browser script opens the link and submits **one live test response**: it answers Yes, chooses Espresso and types a morning drink. If your survey has different brew options, pass the exact label with `--brew`. Then record the agent retrieving the completed responses.
 
 ```sh
 out="$HOME/Movies/edsl-demos"
-./pi-video record prompts/share.txt --workdir "$study"
-url=$(python3 -c 'import json, sys; d=json.load(open(sys.argv[1])); assert d["status"] == "ok"; print(d["data"]["respondent_url"])' "$study/deployment.json")
+./agent-video record prompts/share.txt --home "$demo" --workdir "$demo/study" --continue
+url=$(grep -Eo 'https://[^[:space:]]+/respond/human-surveys/[0-9a-f-]+' "$out/share.transcript.txt" | tail -1)
 uv run --script record_coffee_response.py "$url" "$out/browser.webm"
-./pi-video record prompts/results.txt --workdir "$study"
+./agent-video record prompts/results.txt --home "$demo" --workdir "$demo/study" --continue
 ```
 
-To join the terminal and browser clips, use FFmpeg and then convert the resulting video to a GIF. For a shorter README cut, trim idle time in the MP4 and hold the frames that show routing, the respondent URL, or the final results.
+To join the terminal and browser clips, use FFmpeg and then convert the result to a GIF. For a shorter README cut, trim idle time while models run. Hold the frames that show the skill loading, the respondent URL or the final results.
 
 ```sh
 ffmpeg -n -i "$out/share.mp4" -i "$out/browser.webm" -i "$out/results.mp4" \
   -filter_complex '[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]' -map '[v]' \
   -r 24 -pix_fmt yuv420p "$out/human-responses.mp4"
-./pi-video gif "$out/human-responses.mp4"
+./agent-video gif "$out/human-responses.mp4"
 ```
 
-To publish a new take, copy the selected GIF into `gifs/` and check the matching section of the [repository README](../README.md).
+To start over, delete `$demo/study` and recreate it. Claude Code asks the trust question again for the new folder. To publish a new take, copy the selected GIF into `gifs/` and update the matching section and alt text in the [repository README](../README.md).
