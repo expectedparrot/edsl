@@ -26,7 +26,12 @@ _NOT_FOUND_CODES = {"dossier_not_found", "entity_not_found", "question_not_found
 
 _EVIDENCE_OPTIONS = [
     click.option("--source-title", required=True, help="Title of the source."),
-    click.option("--source-type", required=True, help="Source type, e.g. web, report, survey, document."),
+    click.option(
+        "--source-type",
+        required=True,
+        type=click.Choice(["web", "report", "interview", "personal", "model", "other"]),
+        help="Kind of source.",
+    ),
     click.option("--url", required=True, help="Where the source is, e.g. a web URL or ep://results/<uuid>."),
     click.option("--retrieved-at", required=True, help="When the source was read (YYYY-MM-DD or ISO timestamp)."),
     click.option("--excerpt", required=True, help="The passage that supports the claim, verbatim."),

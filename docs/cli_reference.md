@@ -194,6 +194,8 @@ A dossier is an evidence-backed, versioned record of facts about entities. Each
 fact is a typed claim that cites its evidence (source, verbatim excerpt,
 retrieval date) and says when it was true. Nothing is overwritten: `supersede`,
 `retract` and `end` record corrections, so earlier beliefs stay in the history.
+(`end` records when a fact stopped being true; current views do not filter by
+date yet.)
 The dossier lives in a directory of immutable JSON transactions; `pack` commits
 it as a new version of a single `.ep` file. The ledger format is Epiq's, so
 `from-epiq` copies an Epiq project unchanged.
