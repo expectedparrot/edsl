@@ -37,16 +37,9 @@ def collection_options(fn):
     )(fn)
 
 
-def set_collection_options(paper, mode, phone_upload, instructions):
-    """Replace inherited aliases together, validating explicit combinations."""
+def set_collection_options(paper, mode, instructions):
     if mode is not None:
-        if phone_upload is not None and phone_upload != (mode != "proctor"):
-            raise ValueError("--collection-mode conflicts with the phone upload flag.")
-        paper.pop("phone_upload", None)
         paper["collection_mode"] = mode
-    elif phone_upload is not None:
-        paper.pop("collection_mode", None)
-        paper["phone_upload"] = phone_upload
     if instructions is not None:
         paper["collection_instructions"] = instructions
 
@@ -86,11 +79,6 @@ def _different(destination, *sources):
 @click.argument("survey", type=click.Path(exists=True))
 @click.option("--schema", type=FILE, help="Optional Humanize JSON or JSON.gz.")
 @click.option("--page-size", type=PAGE_SIZE)
-@click.option(
-    "--phone-upload/--no-phone-upload",
-    default=None,
-    help="Preview the upload notice with a non-working QR.",
-)
 @click.option("--title", default="Survey", show_default=True)
 @click.option(
     "--fillable", is_flag=True, help="Add interactive PDF fields for manual testing."
@@ -104,7 +92,6 @@ def export_pdf(
     fillable,
     destination,
     page_size,
-    phone_upload,
     collection_mode,
     collection_instructions,
 ):
@@ -122,7 +109,6 @@ def export_pdf(
     settings = _read_json_or_gzip(schema) if schema else {}
     if (
         page_size
-        or phone_upload is not None
         or collection_mode
         or collection_instructions is not None
     ):
@@ -130,9 +116,7 @@ def export_pdf(
         opts = survey_settings["paper"] = survey_settings.get("paper") or {}
         if page_size:
             opts["page_size"] = page_size
-        set_collection_options(
-            opts, collection_mode, phone_upload, collection_instructions
-        )
+        set_collection_options(opts, collection_mode, collection_instructions)
     if settings:
         _validate_humanize_schema(study, settings, survey)
     pdf, layout = render_paper(
@@ -208,7 +192,6 @@ paper.add_command(fill_pdf_command)
 )
 @click.option("--page-size", type=PAGE_SIZE)
 @click.option("--variants", type=FILE, help="JSON list of named question subsets and packet counts for one mixed print run.")
-@click.option("--phone-upload/--no-phone-upload", default=None)
 @click.option(
     "--transcribe-handwriting/--no-transcribe-handwriting",
     default=None,
@@ -220,7 +203,6 @@ def create(
     uuid,
     packets,
     variants,
-    phone_upload,
     transcribe_handwriting,
     destination,
     page_size,
@@ -236,7 +218,6 @@ def create(
         details = _client().create_paper_form(
             str(uuid),
             str(target),
-            phone_upload=phone_upload,
             collection_mode=collection_mode,
             collection_instructions=collection_instructions,
             packets=packets,

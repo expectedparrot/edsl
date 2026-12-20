@@ -6373,7 +6373,6 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
         human_survey_uuid: str,
         filename: Optional[str] = None,
         *,
-        phone_upload: Optional[bool] = None,
         collection_mode: Optional[str] = None,
         collection_instructions: Optional[str] = None,
         packets: Optional[int] = None,
@@ -6398,15 +6397,9 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
 
         from ..surveys.paper import pdf_file
 
-        if collection_mode is not None:
-            if collection_mode not in ("proctor", "self_upload", "either"):
-                raise ValueError("Choose proctor, self_upload or either.")
-            if phone_upload is not None and phone_upload != (
-                collection_mode != "proctor"
-            ):
-                raise ValueError("phone_upload conflicts with collection_mode")
+        if collection_mode not in (None, "proctor", "self_upload", "either"):
+            raise ValueError("Choose proctor, self_upload or either.")
         options = dict(
-            phone_upload=phone_upload,
             collection_mode=collection_mode,
             collection_instructions=collection_instructions,
             packets=packets,

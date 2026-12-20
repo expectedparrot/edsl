@@ -94,11 +94,15 @@ def test_coop_paper_methods(monkeypatch, tmp_path):
     monkeypatch.setattr(client, "_resolve_server_response", Mock())
     target = tmp_path / "live.pdf"
     result = client.create_paper_form(
-        "survey", target, phone_upload=True, packets=5, transcribe_handwriting=True
+        "survey",
+        target,
+        collection_mode="self_upload",
+        packets=5,
+        transcribe_handwriting=True,
     )
     assert result["uuid"] == "form" and target.read_bytes() == pdf
     assert send.call_args.kwargs["payload"] == {
-        "phone_upload": True,
+        "collection_mode": "self_upload",
         "packets": 5,
         "transcribe_handwriting": True,
     }
@@ -168,7 +172,7 @@ def test_feedback_cards(size, dimensions):
         "survey": {
             "paper": {
                 "page_size": size,
-                "phone_upload": True,
+                "collection_mode": "self_upload",
                 "card_label": "Your feedback",
                 "card_note": "No name needed.",
             }
@@ -190,6 +194,7 @@ def test_feedback_cards(size, dimensions):
     assert set(doc.get_fields()) == set(study.question_names)
     assert layout["fields"][0]["bubbles"][2][0] == layout["fields"][2]["bubbles"][2][0]
     assert layout["qr_box"][1] > layout["fields"][-1]["box"][-1]
+    settings["survey"]["paper"]["collection_mode"] = "proctor"
     pdf, _ = render_paper(study, code="EP1:mock", humanize_schema=settings)
     text = pdf_reader(io.BytesIO(pdf)).pages[0].extract_text()
     assert "Return your card" in text and "Scan to upload" not in text
@@ -198,15 +203,17 @@ def test_feedback_cards(size, dimensions):
         render_paper(study, humanize_schema=settings)
 
 
-def test_scan_notice_requires_phone_upload():
+def test_scan_notice_requires_self_upload():
     import io
 
     reader = pytest.importorskip("PyPDF2").PdfReader
     for size in ("letter", "a4", "4x6"):
-        settings = {"survey": {"paper": {"page_size": size}}}
         for phone in (True, False):
+            paper = {"page_size": size}
+            if phone:
+                paper["collection_mode"] = "self_upload"
             pdf, _ = render_paper(
-                survey(), code="mock", phone_upload=phone, humanize_schema=settings
+                survey(), code="mock", humanize_schema={"survey": {"paper": paper}}
             )
             assert all(
                 ("Scan to upload" in page.extract_text()) == phone
@@ -217,7 +224,7 @@ def test_scan_notice_requires_phone_upload():
 def test_direct_card_size_leaves_schema_unchanged(tmp_path):
     import copy
 
-    schema = {"survey": {"paper": {"page_size": "letter", "phone_upload": True}}}
+    schema = {"survey": {"paper": {"page_size": "letter", "collection_mode": "either"}}}
     original = copy.deepcopy(schema)
     dest = tmp_path / "card.pdf"
     survey().to_pdf(dest, page_size="4x6", humanize_schema=schema)
@@ -259,17 +266,13 @@ def test_collection_mode_printing(tmp_path, size, mode, copy):
     assert settings["survey"]["paper"]["collection_mode"] == mode
 
 
-def test_collection_mode_compatibility_and_hybrid():
+def test_collection_mode_default_and_hybrid():
     import io
 
     from edsl.coop.coop_humanize_schema import PaperSurveySettings
 
     reader = pytest.importorskip("PyPDF2").PdfReader
     assert PaperSurveySettings().collection_mode == "proctor"
-    assert PaperSurveySettings(phone_upload=True).collection_mode == "self_upload"
-    assert PaperSurveySettings(collection_mode="either").phone_upload
-    with pytest.raises(ValueError, match="conflicts"):
-        PaperSurveySettings(collection_mode="proctor", phone_upload=True)
     for size in ("4x6", "letter"):
         settings = {
             "survey": {

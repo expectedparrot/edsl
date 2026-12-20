@@ -225,7 +225,6 @@ def render_paper(
     title="Survey",
     *,
     code=None,
-    phone_upload=None,
     packets=0,
     transcription_notice=None,
     humanize_schema=None,
@@ -253,14 +252,7 @@ def render_paper(
         except HumanizeSchemaValidationError as exc:
             raise ValueError(str(exc)) from exc
     settings = (schema.get("survey") or {}).get("paper") or {}
-    mode = settings.get("collection_mode")
-    if mode is None:
-        # Legacy live renders use the permission of the registered form.
-        if not code and phone_upload is None:
-            phone_upload = settings.get("phone_upload", False)
-        mode = "self_upload" if phone_upload else "proctor"
-    elif phone_upload is not None and phone_upload != (mode != "proctor"):
-        raise ValueError("phone_upload conflicts with collection_mode")
+    mode = settings.get("collection_mode") or "proctor"
     if not code and settings.get("transcribe_handwriting"):
         transcription_notice = "AI may read handwriting and proofreading marks. The organizer checks all drafts."
     online = paper_split(survey, schema)

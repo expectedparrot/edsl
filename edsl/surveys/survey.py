@@ -4984,7 +4984,6 @@ class Survey(Base):
             if page_size is not None:
                 paper["page_size"] = page_size
             if collection_mode is not None:
-                paper.pop("phone_upload", None)
                 paper["collection_mode"] = collection_mode
             if collection_instructions is not None:
                 paper["collection_instructions"] = collection_instructions

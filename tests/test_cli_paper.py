@@ -49,7 +49,8 @@ def test_schema_and_pdf(tmp_path):
         *cmd,
         "--packets",
         300,
-        "--phone-upload",
+        "--collection-mode",
+        "self_upload",
         "--page-size",
         "a4",
         "--paper-mode",
@@ -109,7 +110,7 @@ def test_interview_and_online_constraints():
             QuestionInterview.example(),
         ]
     )
-    _, layout = render_paper(survey, code="https://example.org/test", phone_upload=True)
+    _, layout = render_paper(survey, code="https://example.org/test")
     assert (
         layout["online"] == ["customer_experience"]
         and len(layout["packet_tokens"]) == 1
@@ -135,7 +136,9 @@ def test_registered_commands(tmp_path, monkeypatch):
 
     def create(uid, filename, **kwargs):
         assert (
-            uid == survey and kwargs["packets"] == 3 and kwargs["phone_upload"] is None
+            uid == survey
+            and kwargs["packets"] == 3
+            and kwargs["collection_mode"] is None
         )
         Path(filename).write_bytes(b"%PDF")
         return {"uuid": form, "pdf": object(), "warnings": []}
@@ -239,7 +242,8 @@ def test_card_cli(tmp_path):
         conf,
         "--page-size",
         "5x7",
-        "--phone-upload",
+        "--collection-mode",
+        "self_upload",
         "-o",
         dest,
     )
@@ -262,7 +266,8 @@ def test_branded_cards_and_cut_sheets(tmp_path):
         *cmd,
         "--page-size",
         "4x6",
-        "--phone-upload",
+        "--collection-mode",
+        "self_upload",
         "--card-label",
         "Seminar",
         "-o",
@@ -323,18 +328,15 @@ def test_collection_modes_and_overrides(tmp_path, monkeypatch):
     study = Survey([QuestionYesNo(question_name="stay", question_text="Did you stay?")])
     src = tmp_path / "survey.json"
     src.write_text(json.dumps(study.to_dict()))
-    old = tmp_path / "legacy.json"
-    old.write_text(json.dumps({"survey": {"paper": {"phone_upload": False}}}))
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps({"survey": {"paper": {"collection_mode": "proctor"}}}))
     conf = tmp_path / "either.json"
     cmd = ["humanize", "schema", "create", "--survey", src]
-    run(*cmd, "--base-schema", old, "--collection-mode", "either", "-o", conf)
+    run(*cmd, "--base-schema", base, "--collection-mode", "either", "-o", conf)
     assert json.loads(conf.read_text())["survey"]["paper"] == {
         "collection_mode": "either"
     }
-    run(*cmd, "--collection-mode", "proctor", "--phone-upload", fail=True)
     run(*cmd, "--collection-instructions", "a" * 101, fail=True)
-    legacy = run(*cmd, "--base-schema", conf, "--no-phone-upload")
-    assert legacy["schema"]["survey"]["paper"] == {"phone_upload": False}
     proof = tmp_path / "test.pdf"
     opts = [
         "--collection-mode",

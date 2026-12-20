@@ -394,7 +394,6 @@ class PaperSurveySettings(HumanizeSchemaBase):
     enabled: bool = Field(default=True, strict=True)
     collection_mode: PaperCollectionMode = "proctor"
     collection_instructions: str = Field(default="", max_length=100)
-    phone_upload: bool = Field(default=False, strict=True)
     transcribe_handwriting: bool = Field(default=False, strict=True)
     # Prints a write-in line in the header of every page, such as "Student name".
     name_label: str = Field(default="", max_length=30)
@@ -408,18 +407,6 @@ class PaperSurveySettings(HumanizeSchemaBase):
     modes: dict[str, Literal["auto", "paper", "online"]] = Field(default_factory=dict)
     allow_online_first: bool = Field(default=False, strict=True)
     packets: int = Field(default=0, ge=0, le=500, strict=True)
-
-    @model_validator(mode="after")
-    def resolve_collection_mode(self):
-        """Keep older phone_upload schemas and new mode-based schemas interoperable."""
-        if "collection_mode" not in self.model_fields_set:
-            self.collection_mode = "self_upload" if self.phone_upload else "proctor"
-        else:
-            enabled = self.collection_mode != "proctor"
-            if "phone_upload" in self.model_fields_set and self.phone_upload != enabled:
-                raise ValueError("phone_upload conflicts with collection_mode")
-            self.phone_upload = enabled
-        return self
 
 
 class PaperNumberSettings(HumanizeSchemaBase):

@@ -36,7 +36,7 @@ ep surveys export-pdf survey.ep --collection-mode proctor --collection-instructi
 ep humanize paper create UUID --collection-mode either --packets 30 -o forms.pdf
 ```
 
-Use `survey.paper.collection_instructions` for up to 100 characters of custom return text. Check the fit and wording on a proof. This overrides the body on cards and sheets, while preserving the heading and any required continuation directions. The legacy `phone_upload` alone selects `self_upload` when true and `proctor` when false. Conflicting settings are rejected. Prefer just the mode for new forms.
+Use `survey.paper.collection_instructions` for up to 100 characters of custom return text. Check the fit and wording on a proof. This overrides the body on cards and sheets, while preserving the heading and any required continuation directions.
 
 ## Print and read scans locally from a Job
 

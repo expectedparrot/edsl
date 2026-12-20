@@ -70,7 +70,7 @@ Use one QR per page. Set `survey.paper.collection_mode` with `--collection-mode`
 
 To specify a drop box, use `--collection-mode proctor --collection-instructions "Leave your card in the box by the exit."`. This overrides the instruction text on cards and sheets. Keep it within 100 characters and check fit. The heading, QR behavior and online continuation directions still follow the mode. Legacy `card_instructions` is a fallback for paper-only cards. Check existing custom text whenever switching modes.
 
-The legacy `phone_upload` boolean still works. True maps to `self_upload` and false maps to `proctor`. Avoid supplying both settings. Use numbered packets when duplicate submission is possible. The same QR can also open the online section even when phone uploads are disabled.
+Use numbered packets when duplicate submission is possible. The same QR can also open the online section even when phone uploads are disabled.
 
 ## Continue online
 

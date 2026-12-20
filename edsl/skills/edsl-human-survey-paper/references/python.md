@@ -35,7 +35,7 @@ form = coop.create_paper_form(uid, "registered.pdf", collection_mode="self_uploa
 fid = form["uuid"]
 ```
 
-`create_paper_form` returns the registered PDF as `form["pdf"]`, a FileStore, plus the UUID and layout summary. Use `collection_mode="either"` to offer both routes or `"proctor"` to turn off participant photo uploads. Both `survey.to_pdf` and `coop.create_paper_form` accept `collection_mode` and `collection_instructions`. Other registration options include the legacy `phone_upload`, `packets`, `page_size` and `transcribe_handwriting`. Preserve the form UUID and file. Each call registers a new form.
+`create_paper_form` returns the registered PDF as `form["pdf"]`, a FileStore, plus the UUID and layout summary. Use `collection_mode="either"` to offer both routes or `"proctor"` to turn off participant photo uploads. Both `survey.to_pdf` and `coop.create_paper_form` accept `collection_mode` and `collection_instructions`. Other registration options include `packets`, `page_size` and `transcribe_handwriting`. Preserve the form UUID and file. Each call registers a new form.
 
 ```python
 from uuid import uuid4

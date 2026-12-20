@@ -939,7 +939,6 @@ def register(humanize: click.Group) -> None:
     @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question name where Back to earlier questions becomes unavailable. Later questions can still return here.")
     @collection_options
     @click.option("--paper/--no-paper", default=None, help="Allow or disable paper collection.")
-    @click.option("--phone-upload/--no-phone-upload", default=None, help="Use a phone upload QR by default.")
     @click.option("--transcribe-handwriting/--no-transcribe-handwriting", default=None, help="Allow owner-requested AI handwriting drafts and print a disclosure.")
     @click.option("--page-size", type=PAGE_SIZE, help="Printed sheet or card size.")
     @click.option("--card-logo", type=click.Path(exists=True, dir_okay=False), help="Embed a small local PNG in the card header.")
@@ -957,7 +956,6 @@ def register(humanize: click.Group) -> None:
         paper,
         collection_mode,
         collection_instructions,
-        phone_upload,
         transcribe_handwriting,
         page_size,
         card_accent,
@@ -1065,10 +1063,10 @@ def register(humanize: click.Group) -> None:
             )
             if presentation is not None:
                 _schema_section(schema, "survey")["presentation"] = presentation
-            if collection_mode or phone_upload is not None or collection_instructions is not None:
+            if collection_mode or collection_instructions is not None:
                 set_collection_options(
                     _schema_section(schema, "survey", "paper"),
-                    collection_mode, phone_upload, collection_instructions,
+                    collection_mode, collection_instructions,
                 )
             settings = dict(
                 enabled=paper,
