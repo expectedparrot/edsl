@@ -571,6 +571,34 @@ class HumanSurveyNotificationHandler:
             updated_since=updated_since,
         )
 
+    def expire_respondent_links(
+        self,
+        *,
+        respondent_uuids: Optional[List[str]] = None,
+        agent_indexes: Optional[List[int]] = None,
+    ) -> dict:
+        """Expire these respondents' personal links; see
+        :meth:`Coop.expire_human_survey_respondent_links`."""
+        return self._coop.expire_human_survey_respondent_links(
+            self.human_survey_uuid,
+            respondent_uuids=respondent_uuids,
+            agent_indexes=agent_indexes,
+        )
+
+    def reopen_respondent_links(
+        self,
+        *,
+        respondent_uuids: Optional[List[str]] = None,
+        agent_indexes: Optional[List[int]] = None,
+    ) -> dict:
+        """Reopen these respondents' expired links; see
+        :meth:`Coop.reopen_human_survey_respondent_links`."""
+        return self._coop.reopen_human_survey_respondent_links(
+            self.human_survey_uuid,
+            respondent_uuids=respondent_uuids,
+            agent_indexes=agent_indexes,
+        )
+
     def get_respondent_links(
         self,
         *,

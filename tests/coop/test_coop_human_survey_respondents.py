@@ -144,3 +144,21 @@ def test_verify_webhook_refuses_old_requests_and_other_secrets():
     other = "whsec_" + base64.b64encode(b"another key of thirty-two bytes!").decode()
     with pytest.raises(WebhookVerificationError):
         verify_webhook(BODY, signed(BODY, secret=other), SECRET, now=SENT_AT)
+
+
+@pytest.mark.parametrize("action", ["expire", "reopen"])
+def test_link_changes_name_respondents_by_uuid_or_index(action):
+    coop = Coop(api_key="b")
+    result = {"changed": [], "unchanged": []}
+    with patch.object(
+        coop, "_send_server_request", return_value=server_response(result)
+    ) as send:
+        returned = getattr(coop, f"{action}_human_survey_respondent_links")(
+            "survey-uuid", respondent_uuids=["resp-1"], agent_indexes=[0, 4]
+        )
+    send.assert_called_once_with(
+        uri=f"{URI}/{action}",
+        method="POST",
+        payload={"respondent_uuids": ["resp-1"], "agent_indexes": [0, 4]},
+    )
+    assert returned == result

@@ -698,6 +698,8 @@ edsl humanize email-access
 edsl humanize respondents <human_survey_uuid> --page 1 --page_size 50
 edsl humanize respondents <human_survey_uuid> --all --status in_progress,completed
 edsl humanize respondents <human_survey_uuid> --updated-since 2026-06-01T12:00:00Z
+edsl humanize expire-links <human_survey_uuid> --agent-index 3 --agent-index 5
+edsl humanize reopen-links <human_survey_uuid> --respondent <respondent_uuid>
 edsl humanize events <human_survey_uuid> --limit 50
 edsl humanize events <human_survey_uuid> --all --output events.jsonl
 edsl humanize events <human_survey_uuid> --all --after <next_cursor> --output new.jsonl

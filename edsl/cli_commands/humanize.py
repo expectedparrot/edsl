@@ -1167,6 +1167,51 @@ def register(humanize: click.Group) -> None:
             error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
 
 
+    def _respondent_link_change(action, human_survey_uuid, respondent_uuids, agent_indexes):
+        if not respondent_uuids and not agent_indexes:
+            _humanize_usage_error("Supply --respondent or --agent-index at least once.")
+        try:
+            from edsl.coop import Coop
+
+            method = getattr(Coop(), f"{action}_human_survey_respondent_links")
+            output(jsonable(method(
+                human_survey_uuid,
+                respondent_uuids=list(respondent_uuids),
+                agent_indexes=list(agent_indexes),
+            )))
+        except SystemExit:
+            raise
+        except Exception as e:
+            error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
+
+
+    @humanize.command("expire-links")
+    @click.argument("human_survey_uuid")
+    @click.option("--respondent", "respondent_uuids", multiple=True, help="Respondent uuid. Repeat for several.")
+    @click.option("--agent-index", "agent_indexes", multiple=True, type=int, help="Agent-list index. Repeat for several.")
+    def humanize_expire_links(human_survey_uuid, respondent_uuids, agent_indexes):
+        """Expire respondents' personal links.
+
+        A visit to an expired link shows the survey as closed; someone already
+        partway through can still finish. Completed respondents are unchanged.
+        Nothing changes unless every named respondent belongs to the survey.
+        """
+        _respondent_link_change("expire", human_survey_uuid, respondent_uuids, agent_indexes)
+
+
+    @humanize.command("reopen-links")
+    @click.argument("human_survey_uuid")
+    @click.option("--respondent", "respondent_uuids", multiple=True, help="Respondent uuid. Repeat for several.")
+    @click.option("--agent-index", "agent_indexes", multiple=True, type=int, help="Agent-list index. Repeat for several.")
+    def humanize_reopen_links(human_survey_uuid, respondent_uuids, agent_indexes):
+        """Reopen expired personal links.
+
+        A respondent with an attempt underway returns to in_progress, anyone else
+        to not_started.
+        """
+        _respondent_link_change("reopen", human_survey_uuid, respondent_uuids, agent_indexes)
+
+
     @humanize.command("links")
     @click.argument("human_survey_uuid")
     @click.option("--output", "-o", "output_path", required=True, type=click.Path(dir_okay=False), help="CSV output path. Required because respondent links are sensitive.")
