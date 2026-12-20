@@ -34,44 +34,56 @@ TRUST_PROMPTS = {
 }
 
 
-def agent_environment(home):
-    """Return the caller's environment, or a clean demo account rooted at HOME."""
+def demo_variables(demo):
+    """Environment that keeps a demo account's agent config and EDSL install under DEMO.
+
+    HOME stays unchanged: on macOS the agent's sign-in lives in the login keychain,
+    which the system finds through the real home folder.
+    """
+    return {
+        "CLAUDE_CONFIG_DIR": str(demo / "claude"),
+        "XDG_DATA_HOME": str(demo / "share"),
+        "XDG_BIN_HOME": str(demo / "bin"),
+    }
+
+
+def agent_environment(demo):
+    """Return the caller's environment, or one for a demo account rooted at DEMO."""
     env = dict(os.environ)
     env["PATH"] = env.pop("AGENT_VIDEO_CALLER_PATH", env["PATH"])
     caller_venv = env.pop("AGENT_VIDEO_CALLER_VENV", env.get("VIRTUAL_ENV"))
     env.pop("VIRTUAL_ENV", None)
-    if home:
+    if demo:
         # The demo account's own launcher wins over any ep in the caller's PATH or venv.
-        env["HOME"] = str(home)
-        env["PATH"] = os.pathsep.join([str(home / ".local" / "bin"), env["PATH"]])
-        for name in ("CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
-            env.pop(name, None)
+        env.update(demo_variables(demo))
+        env["PATH"] = os.pathsep.join([str(demo / "bin"), env["PATH"]])
     elif caller_venv:
         env["VIRTUAL_ENV"] = caller_venv
     env.update(TERM="xterm-256color", COLORTERM="truecolor")
     return env
 
 
-def ep_executables(env, home):
+def ep_executables(env):
     found = {shutil.which("ep", path=env["PATH"])}
-    shared = Path(env["HOME"]) / ".local/share/edsl/harness-venv/bin/ep"
+    data = Path(env.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    shared = data / "edsl/harness-venv/bin/ep"
     if shared.exists():
         found.add(str(shared))
     return sorted(path for path in found if path)
 
 
-def agent_command(agent, events, scratch, env, home, args):
+def agent_command(agent, events, scratch, env, args):
     """Return the executable and arguments that start AGENT with turn events in EVENTS."""
     if agent == "pi":
-        if args.cont or args.allow or args.skip_permissions:
-            raise ValueError("--continue, --allow and --skip-permissions apply to claude-code.")
+        if args.cont or args.allow or args.skip_permissions or args.demo:
+            raise ValueError("--demo, --continue, --allow and --skip-permissions apply to claude-code.")
         env["PI_SCREENCAST_EVENTS"] = str(events)
         return "pi", ["--no-session", "-e", str(ROOT / "pi-progress.ts")]
 
     def note(event):
         return f"printf '%s\\n' {event} >> {shlex.quote(str(events))}"
 
-    allow = [f"Bash({path}:*)" for path in ["ep", *ep_executables(env, home)]]
+    allow = [f"Bash({path}:*)" for path in ["ep", *ep_executables(env)]]
     settings = {
         "hooks": {
             "SessionStart": [{"hooks": [{"type": "command", "command": note("ready")}]}],
@@ -142,8 +154,8 @@ async def terminal_session(page, prompts, workdir, scratch, args):
         term.open(document.getElementById('term'));
     }}"""
     )
-    env = agent_environment(args.home)
-    name, argv = agent_command(args.agent, events, scratch, env, args.home, args)
+    env = agent_environment(args.demo)
+    name, argv = agent_command(args.agent, events, scratch, env, args)
     executable = shutil.which(name, path=env["PATH"])
     if not executable:
         raise ValueError(f"The {name} executable must be on PATH.")
@@ -198,7 +210,10 @@ async def terminal_session(page, prompts, workdir, scratch, args):
                 if event == "ready":
                     screen = (await page.evaluate(SCREEN_TEXT)).casefold()
                     if any(text.casefold() in screen for text in ONBOARDING[args.agent]):
-                        prefix = f"HOME={shlex.quote(str(args.home))} " if args.home else ""
+                        prefix = "".join(
+                            f"{key}={shlex.quote(value)} "
+                            for key, value in (demo_variables(args.demo) if args.demo else {}).items()
+                        )
                         raise RuntimeError(
                             f"{name} needs first-run setup. Run `cd {shlex.quote(str(workdir))} && "
                             f"{prefix}{name}` once, finish signing in, then record again."
@@ -292,8 +307,8 @@ def main():
         help="existing project folder (default: temporary empty folder)",
     )
     rec.add_argument(
-        "--home", type=Path,
-        help="run the agent as a demo account with this HOME, set up by harnesses/install.sh",
+        "--demo", type=Path, metavar="DIR",
+        help="claude-code: use the demo account in DIR (Claude Code config, EDSL install), set up by harnesses/install.sh",
     )
     rec.add_argument(
         "--continue", dest="cont", action="store_true",
@@ -305,7 +320,7 @@ def main():
     )
     rec.add_argument(
         "--skip-permissions", action="store_true",
-        help="claude-code: bypass all permission prompts; use only with a throwaway --home",
+        help="claude-code: bypass all permission prompts; requires --demo",
     )
     rec.add_argument(
         "--timeout", type=positive, default=240, help="seconds per turn (default 240)"
@@ -368,10 +383,10 @@ def main():
                 parser.error(
                     "use one plain-language prompt per line in a nonempty UTF-8 file"
                 )
-            if args.home:
-                args.home = args.home.expanduser().resolve(strict=True)
-            if args.skip_permissions and not args.home:
-                parser.error("--skip-permissions requires a demo --home")
+            if args.demo:
+                args.demo = args.demo.expanduser().resolve(strict=True)
+            if args.skip_permissions and not args.demo:
+                parser.error("--skip-permissions requires --demo")
             args.created_workdir = not args.workdir
             workdir = (
                 args.workdir.resolve(strict=True) if args.workdir else scratch / "study"

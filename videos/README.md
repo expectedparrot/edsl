@@ -6,30 +6,31 @@ The three GIFs in [gifs/](gifs/) follow the same coffee survey from design to da
 
 ## Set up a demo account once
 
-Record with a separate HOME that holds only what the [installer](../harnesses/README.md) puts there. Your own plugins, MCP servers, skills and settings then stay out of the recording.
+Record with a separate demo account that holds only what the [installer](../harnesses/README.md) puts there. Your own plugins, MCP servers, skills and settings then stay out of the recording. The account lives in one folder. It has its own Claude Code configuration (`CLAUDE_CONFIG_DIR`) and its own EDSL install (`XDG_DATA_HOME`, `XDG_BIN_HOME`). HOME stays unchanged, because on macOS Claude Code keeps its sign-in in your login keychain.
 
 ```sh
 npm ci
 uvx --from playwright==1.55.0 playwright install chromium
-demo="$HOME/edsl-demo-home"
+demo="$HOME/edsl-demo"
 mkdir -p "$demo/study"
 cd "$demo"
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | HOME="$demo" bash -s -- claude-code
-cd "$demo/study" && HOME="$demo" claude
+export CLAUDE_CONFIG_DIR="$demo/claude" XDG_DATA_HOME="$demo/share" XDG_BIN_HOME="$demo/bin"
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- claude-code
+cd "$demo/study" && claude
 ```
 
-The installer signs the demo account in to Expected Parrot. It saves the key in `$demo/.env`, which `ep` finds from the study folder. In the last command, sign in to Claude Code, accept the folder trust question and type `/exit`. To record an unmerged branch, add `EDSL_REQUIREMENT=/path/to/edsl/checkout` in front of `bash`.
+The installer signs the demo account in to Expected Parrot. It saves the key in `$demo/.env`, which `ep` finds from the study folder. In the last command, sign in to Claude Code, accept the folder trust question and type `/exit`. Then close that shell, or unset the three variables, so your own sessions use your normal setup. To record an unmerged branch, add `EDSL_REQUIREMENT=/path/to/edsl/checkout` in front of `bash`.
 
-Run the remaining commands from this `videos/` directory, with `demo` still set. Recordings default to `~/Movies/edsl-demos`. Use `-o` to choose a new filename for another take.
+Run the remaining commands from this `videos/` directory, with `demo` set. `--demo "$demo"` gives the agent the same three variables, with `$demo/bin` first on PATH. Recordings default to `~/Movies/edsl-demos`. Use `-o` to choose a new filename for another take.
 
 ## Permissions
 
-The recorder ignores the account's own Claude Code settings. It allows file edits and `ep` commands, including the absolute `ep` path the skill records. If the agent asks for anything else, the recorder stops, names the flag to add and keeps the transcript of the failed take. Add rules with `--allow 'Bash(python3:*)'`. With a throwaway demo account you can pass `--skip-permissions` instead.
+The recorder ignores the account's own Claude Code settings. It allows file edits and `ep` commands, including the absolute `ep` path the skill records. If the agent asks for anything else, the recorder stops, names the flag to add and keeps the transcript of the failed take. Add rules with `--allow 'Bash(python3:*)'`. With a demo account you can pass `--skip-permissions` instead.
 
 ## Build and edit the survey
 
 ```sh
-./agent-video record prompts/build.txt --home "$demo" --workdir "$demo/study"
+./agent-video record prompts/build.txt --demo "$demo" --workdir "$demo/study"
 ./agent-video gif ~/Movies/edsl-demos/build.mp4
 ./agent-video compress ~/Movies/edsl-demos/build.gif
 ```
@@ -41,7 +42,7 @@ The third command writes `build-small.gif`. Use `--width`, `--fps` and `--colors
 `--continue` resumes the folder's last conversation, so the agent already knows the survey. Hosted inference needs Expected Parrot credits. [Model access and API keys](../docs/en/latest/api_keys.mdx)
 
 ```sh
-./agent-video record prompts/personas.txt --home "$demo" --workdir "$demo/study" --continue --timeout 900
+./agent-video record prompts/personas.txt --demo "$demo" --workdir "$demo/study" --continue --timeout 900
 ./agent-video gif ~/Movies/edsl-demos/personas.mp4
 ```
 
@@ -51,10 +52,10 @@ First record the agent creating the respondent link. The link is taken from that
 
 ```sh
 out="$HOME/Movies/edsl-demos"
-./agent-video record prompts/share.txt --home "$demo" --workdir "$demo/study" --continue
+./agent-video record prompts/share.txt --demo "$demo" --workdir "$demo/study" --continue
 url=$(grep -Eo 'https://[^[:space:]]+/respond/human-surveys/[0-9a-f-]+' "$out/share.transcript.txt" | tail -1)
 uv run --script record_coffee_response.py "$url" "$out/browser.webm"
-./agent-video record prompts/results.txt --home "$demo" --workdir "$demo/study" --continue
+./agent-video record prompts/results.txt --demo "$demo" --workdir "$demo/study" --continue
 ```
 
 To join the terminal and browser clips, use FFmpeg and then convert the result to a GIF. For a shorter README cut, trim idle time while models run. Hold the frames that show the skill loading, the respondent URL or the final results.
