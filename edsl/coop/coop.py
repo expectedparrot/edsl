@@ -6388,7 +6388,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
         supplies its own label, packet count and ordered questions, so omit
         the top-level packets argument. All share one PDF and upload endpoint.
         Pass packets=N for N unique sets. By default one-page sheets can be
-        photocopied and longer forms generate a single unique set. Opting into
+        photocopied. Longer forms, and forms that continue online, need one
+        set per person, so packets is required for them. Opting into
         transcription prints a disclosure. An explicit upload or draft request
         can then use the survey owner's EP credits for transcription.
         """

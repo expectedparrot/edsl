@@ -173,7 +173,7 @@ Print the PDF once. Give one numbered set to each participant. Sheets can arrive
 
 For a group uploading together, issue one numbered packet per person. Have participants open the QR link on their own sheet. Each numbered link has room for the pages in its packet. Reusable forms allow 60 phone photos per minute. A busy form asks the participant to keep the photo and retry.
 
-With the default `packets=0`, a single-page form is reusable and a longer form gets one unique set. Generate a new run for additional sets. Keep sheets from different runs in separate uploads.
+With the default `packets=0`, a single-page form is reusable. A longer form, or one that continues online, needs a numbered packet for each person, so pass how many people will fill it in. Generate a new run for additional sets. Keep sheets from different runs in separate uploads.
 
 ### Automatic handwriting and proofreading drafts
 
