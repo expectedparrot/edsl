@@ -25,11 +25,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 
 This installs EDSL for your account, signs you in to Expected Parrot and adds the `expectedparrot` skill to Codex, installing Codex too if needed. Then start a new Codex session in any project. Add `--launch` to open Codex in the current folder when setup finishes. The experimental native question adapter requires the [separate launcher](edsl/harnesses/codex/README.md).
 
-Already in a Codex session? Paste:
+Prefer to set up from inside a Codex session? Paste:
 
 ```text
-Run `ep skills show expectedparrot` and follow its guidance. If the command or skill is missing, set up EDSL for Codex using https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md.
+Set up EDSL for Codex: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- codex` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
+
+New Codex sessions load the skill on their own.
 
 </details>
 
@@ -44,11 +46,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 
 This installs EDSL for your account, signs you in to Expected Parrot and adds the `expectedparrot` skill to Claude Code, installing Claude Code too if needed. Then start a new Claude Code session in any project. Add `--launch` to open Claude Code in the current folder when setup finishes.
 
-Already in a Claude Code session? Paste:
+Prefer to set up from inside a Claude Code session? Paste:
 
 ```text
-Run `ep skills show expectedparrot` and follow its guidance. If the command or skill is missing, set up EDSL for Claude Code using https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md.
+Set up EDSL for Claude Code: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- claude-code` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
+
+New Claude Code sessions load the skill on their own.
 
 </details>
 
@@ -63,11 +67,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 
 This installs EDSL for your account, signs you in to Expected Parrot and adds the `expectedparrot` skill to GitHub Copilot CLI, installing GitHub Copilot CLI too if needed. Then start a new GitHub Copilot CLI session in any project. Add `--launch` to open GitHub Copilot CLI in the current folder when setup finishes.
 
-Already in a GitHub Copilot CLI session? Paste:
+Prefer to set up from inside a GitHub Copilot CLI session? Paste:
 
 ```text
-Run `ep skills show expectedparrot` and follow its guidance. If the command or skill is missing, set up EDSL for GitHub Copilot CLI using https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md.
+Set up EDSL for GitHub Copilot CLI: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- copilot` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
+
+New GitHub Copilot CLI sessions load the skill on their own.
 
 </details>
 
@@ -82,11 +88,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 
 This installs EDSL for your account, signs you in to Expected Parrot and adds the `expectedparrot` skill to Cursor, installing Cursor too if needed. Then start a new Cursor session in any project. Add `--launch` to open Cursor in the current folder when setup finishes.
 
-Already in a Cursor session? Paste:
+Prefer to set up from inside a Cursor session? Paste:
 
 ```text
-Run `ep skills show expectedparrot` and follow its guidance. If the command or skill is missing, set up EDSL for Cursor using https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md.
+Set up EDSL for Cursor: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- cursor` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
+
+New Cursor sessions load the skill on their own.
 
 </details>
 
@@ -101,11 +109,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 
 This installs EDSL for your account, signs you in to Expected Parrot and adds the `expectedparrot` skill to OpenCode, installing OpenCode too if needed. Then start a new OpenCode session in any project. Add `--launch` to open OpenCode in the current folder when setup finishes.
 
-Already in a OpenCode session? Paste:
+Prefer to set up from inside a OpenCode session? Paste:
 
 ```text
-Run `ep skills show expectedparrot` and follow its guidance. If the command or skill is missing, set up EDSL for OpenCode using https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md.
+Set up EDSL for OpenCode: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- opencode` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
+
+New OpenCode sessions load the skill on their own.
 
 </details>
 
@@ -120,11 +130,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 
 This installs EDSL for your account, signs you in to Expected Parrot and adds the `expectedparrot` skill to Pi, installing Pi too if needed. Then start a new Pi session in any project. Add `--launch` to open Pi in the current folder when setup finishes.
 
-Already in a Pi session? Paste:
+Prefer to set up from inside a Pi session? Paste:
 
 ```text
-Run `ep skills show expectedparrot` and follow its guidance. If the command or skill is missing, set up EDSL for Pi using https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md.
+Set up EDSL for Pi: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- pi` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
+
+New Pi sessions load the skill on their own.
 
 </details>
 
@@ -139,11 +151,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 
 This installs EDSL for your account, signs you in to Expected Parrot and adds the `expectedparrot` skill to Google Antigravity CLI, installing Google Antigravity CLI too if needed. Then start a new Google Antigravity CLI session in any project. Add `--launch` to open Google Antigravity CLI in the current folder when setup finishes.
 
-Already in a Google Antigravity CLI session? Paste:
+Prefer to set up from inside a Google Antigravity CLI session? Paste:
 
 ```text
-Run `ep skills show expectedparrot` and follow its guidance. If the command or skill is missing, set up EDSL for Google Antigravity CLI using https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md.
+Set up EDSL for Google Antigravity CLI: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- antigravity` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
+
+New Google Antigravity CLI sessions load the skill on their own.
 
 </details>
 
@@ -158,11 +172,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 
 This installs EDSL for your account, signs you in to Expected Parrot and adds the `expectedparrot` skill to Vercel fx, installing Vercel fx too if needed. Then start a new Vercel fx session in any project. Add `--launch` to open Vercel fx in the current folder when setup finishes.
 
-Already in a Vercel fx session? Paste:
+Prefer to set up from inside a Vercel fx session? Paste:
 
 ```text
-Run `ep skills show expectedparrot` and follow its guidance. If the command or skill is missing, set up EDSL for Vercel fx using https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md.
+Set up EDSL for Vercel fx: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- fx` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
+
+New Vercel fx sessions load the skill on their own.
 
 </details>
 
@@ -177,11 +193,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 
 This installs EDSL for your account, signs you in to Expected Parrot and adds the `expectedparrot` skill to Meta Muse Code, installing Meta Muse Code too if needed. Then start a new Meta Muse Code session in any project. Add `--launch` to open Meta Muse Code in the current folder when setup finishes.
 
-Already in a Meta Muse Code session? Paste:
+Prefer to set up from inside a Meta Muse Code session? Paste:
 
 ```text
-Run `ep skills show expectedparrot` and follow its guidance. If the command or skill is missing, set up EDSL for Meta Muse Code using https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md.
+Set up EDSL for Meta Muse Code: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- muse` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
+
+New Meta Muse Code sessions load the skill on their own.
 
 </details>
 
@@ -196,11 +214,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 
 This installs EDSL for your account, signs you in to Expected Parrot and adds the `expectedparrot` skill to Mistral Vibe, installing Mistral Vibe too if needed. Then start a new Mistral Vibe session in any project. Add `--launch` to open Mistral Vibe in the current folder when setup finishes.
 
-Already in a Mistral Vibe session? Paste:
+Prefer to set up from inside a Mistral Vibe session? Paste:
 
 ```text
-Run `ep skills show expectedparrot` and follow its guidance. If the command or skill is missing, set up EDSL for Mistral Vibe using https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md.
+Set up EDSL for Mistral Vibe: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- vibe` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
+
+New Mistral Vibe sessions load the skill on their own.
 
 </details>
 

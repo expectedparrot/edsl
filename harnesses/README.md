@@ -81,11 +81,11 @@ the retrieved results count in `data.meta.remote_job.wait.result_count`.
 
 ## When someone pastes the README prompt into a running agent
 
-Start with `ep skills show expectedparrot`. If it returns `status: ok`, use the guidance in that response and proceed to the user's task. After a terminal install, the launched agent already has the skill and the matching `ep` on its path.
+Run the installer command from the prompt as given, without `--launch`, since the session is already running. It installs EDSL or updates an existing installation, so it is safe to run either way. If it starts `ep auth login`, let the user complete the browser sign-in.
 
-If `ep` or its skill is missing, check the shared launcher at `"${XDG_DATA_HOME:-$HOME/.local/share}/edsl/harness-venv/bin/ep"`. If setup is needed, run the installer below for the named agent with `--setup user` and omit `--launch` inside an existing session. Use the shared executable for the rest of the session.
+Then use the shared executable, `"${XDG_DATA_HOME:-$HOME/.local/share}/edsl/harness-venv/bin/ep"`, for the rest of the session unless `ep` on PATH is the same file. Run `ep skills show expectedparrot` and follow its guidance. The harness discovers the newly installed skill only in new sessions.
 
-When setup succeeds, tell the user EDSL is ready. If they included a research task, continue with that task.
+When setup succeeds, tell the user EDSL is ready and that new sessions will load the `expectedparrot` skill on their own. If they included a research task, continue with that task.
 
 ## Installing the agent from a terminal
 
@@ -233,7 +233,7 @@ With the default setup, rerun the installer to refresh the `expectedparrot` skil
 Paste into Amp:
 
 ```text
-Run `ep skills show expectedparrot` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Amp.
+Set up EDSL for Amp: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- amp` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
 
 To install and launch from your terminal:
@@ -247,7 +247,7 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 Paste into Kiro CLI:
 
 ```text
-Run `ep skills show expectedparrot` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Kiro CLI.
+Set up EDSL for Kiro CLI: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- kiro` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
 
 To install and launch from your terminal:
@@ -261,7 +261,7 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 Paste into Cline:
 
 ```text
-Run `ep skills show expectedparrot` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Cline.
+Set up EDSL for Cline: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- cline` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
 
 To install and launch from your terminal, with npm installed:
