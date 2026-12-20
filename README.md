@@ -99,9 +99,6 @@ New Cursor sessions load the skill on their own.
 </details>
 
 <details>
-<summary>More agents: OpenCode, Pi, Google Antigravity CLI, Vercel fx, Meta Muse Code, Mistral Vibe</summary>
-
-<details>
 <summary><img src="docs/assets/harness-icons/opencode.svg" width="22" height="22" alt=""> OpenCode</summary>
 
 Run once in a terminal:
@@ -163,6 +160,9 @@ Set up EDSL for Google Antigravity CLI: run `curl -fsSL https://raw.githubuserco
 New Google Antigravity CLI sessions load the skill on their own.
 
 </details>
+
+<details>
+<summary>More agents: Vercel fx, Meta Muse Code, Mistral Vibe</summary>
 
 <details>
 <summary><img src="docs/assets/harness-icons/vercel-fx.svg" width="22" height="22" alt=""> Vercel fx</summary>
