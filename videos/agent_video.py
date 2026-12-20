@@ -99,6 +99,21 @@ def agent_command(agent, events, scratch, env, args):
         },
         "permissions": {"allow": allow + list(args.allow)},
     }
+    # Servers from .mcp.json files at or above the folder, such as ~/.mcp.json, would ask
+    # whether to load them. Decline them; the agent's own plugin servers still run.
+    project_servers = []
+    for folder in [args.workdir_path, *args.workdir_path.parents]:
+        config = folder / ".mcp.json"
+        if config.is_file():
+            try:
+                project_servers += list(json.loads(config.read_text()).get("mcpServers", {}))
+            except (OSError, ValueError, AttributeError):
+                pass
+    if project_servers:
+        settings["disabledMcpjsonServers"] = sorted(set(project_servers))
+    if args.skip_permissions:
+        # Otherwise Claude Code asks once to confirm bypass mode, before the first prompt.
+        settings["skipDangerousModePermissionPrompt"] = True
     key_file = args.demo / "anthropic-key" if args.demo else None
     if key_file and key_file.exists():
         # A helper keeps the key out of the environment the agent's commands inherit.
@@ -109,6 +124,7 @@ def agent_command(agent, events, scratch, env, args):
     # recorder's rules apply, whatever the caller's own settings allow.
     sources = "user,project,local" if args.demo else "project,local"
     command = ["--settings", str(path), "--setting-sources", sources]
+
     command += ["--permission-mode", "bypassPermissions" if args.skip_permissions else "acceptEdits"]
     if args.cont:
         command.append("--continue")
@@ -243,7 +259,9 @@ async def terminal_session(page, prompts, workdir, scratch, args):
 
         async def wait_for(event, count):
             nonlocal trusted
-            deadline = asyncio.get_running_loop().time() + args.timeout
+            # Startup needs no model work, so a stuck start fails quickly.
+            limit = min(args.timeout, 90) if event == "ready" else args.timeout
+            deadline = asyncio.get_running_loop().time() + limit
             while asyncio.get_running_loop().time() < deadline:
                 if output.done():
                     await output
@@ -458,6 +476,7 @@ def main():
                 workdir.mkdir()
             if not workdir.is_dir():
                 parser.error("--workdir must be a directory")
+            args.workdir_path = workdir
             try:
                 raw = asyncio.run(record(prompts, workdir, scratch, args))
             except BaseException:
