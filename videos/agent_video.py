@@ -57,6 +57,8 @@ def agent_environment(demo):
         # The demo account's own launcher wins over any ep in the caller's PATH or venv.
         env.update(demo_variables(demo))
         env["PATH"] = os.pathsep.join([str(demo / "bin"), env["PATH"]])
+        # The demo account has no claude.ai connectors; without this Claude Code shows a notice.
+        env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
         # ep reads the demo's own .env; provider keys would bypass Expected Parrot's hosted models.
         for name in list(env):
             if name.endswith(("_API_KEY", "_API_TOKEN", "_AUTH_TOKEN")):
@@ -79,8 +81,8 @@ def ep_executables(env):
 def agent_command(agent, events, scratch, env, args):
     """Return the executable and arguments that start AGENT with turn events in EVENTS."""
     if agent == "pi":
-        if args.cont or args.allow or args.skip_permissions or args.demo:
-            raise ValueError("--demo, --continue, --allow and --skip-permissions apply to claude-code.")
+        if args.cont or args.resume or args.allow or args.skip_permissions or args.demo:
+            raise ValueError("--demo, --continue, --resume, --allow and --skip-permissions apply to claude-code.")
         env["PI_SCREENCAST_EVENTS"] = str(events)
         return "pi", ["--no-session", "-e", str(ROOT / "pi-progress.ts")]
 
@@ -88,9 +90,14 @@ def agent_command(agent, events, scratch, env, args):
         return f"printf '%s\\n' {event} >> {shlex.quote(str(events))}"
 
     allow = [f"Bash({path}:*)" for path in ["ep", *ep_executables(env)]]
+    if args.demo:
+        # Agents often pipe ep's JSON through these; a demo account holds nothing else to reach.
+        allow += ["Bash(python3:*)", "Bash(python:*)", "Bash(jq:*)"]
     settings = {
         "hooks": {
-            "SessionStart": [{"hooks": [{"type": "command", "command": note("ready")}]}],
+            # The hook's input names the session, so a later take can resume it.
+            "SessionStart": [{"hooks": [{"type": "command", "command":
+                f"(cat; echo) >> {shlex.quote(str(scratch / 'sessions.jsonl'))}; " + note("ready")}]}],
             "Stop": [{"hooks": [{"type": "command", "command": note("done")}]}],
             "Notification": [
                 {"matcher": "permission_prompt",
@@ -100,6 +107,7 @@ def agent_command(agent, events, scratch, env, args):
         "permissions": {"allow": allow + list(args.allow)},
         # Suggested next prompts would appear as gray text in the recording's input box.
         "promptSuggestionEnabled": False,
+        "spinnerTipsEnabled": False,
     }
     # Servers from .mcp.json files at or above the folder, such as ~/.mcp.json, would ask
     # whether to load them. Decline them; the agent's own plugin servers still run.
@@ -127,9 +135,12 @@ def agent_command(agent, events, scratch, env, args):
     sources = "user,project,local" if args.demo else "project,local"
     command = ["--settings", str(path), "--setting-sources", sources]
 
-    command += ["--permission-mode", "bypassPermissions" if args.skip_permissions else "acceptEdits"]
+    command += ["--permission-mode", "bypassPermissions" if args.skip_permissions
+                    else args.permission_mode or ("auto" if args.demo else "acceptEdits")]
     if args.cont:
         command.append("--continue")
+    if args.resume:
+        command += ["--resume", args.resume]
     return "claude", command
 
 
@@ -185,7 +196,7 @@ def ffmpeg(*args):
 def make_gif(source, target, args):
     # Never upscale. One palette for the entire clip keeps terminal colors stable.
     filters = (
-        f"fps={args.fps},scale='min(iw,{args.width})':-1:flags=lanczos,"
+        f"setpts=PTS/{args.speed},fps={args.fps},scale='min(iw,{args.width})':-1:flags=lanczos,"
         f"split[a][b];[a]palettegen=max_colors={args.colors}:stats_mode=diff[p];"
         "[b][p]paletteuse=dither=none:diff_mode=rectangle"
     )
@@ -386,8 +397,16 @@ def main():
         help="claude-code: continue the folder's most recent conversation",
     )
     rec.add_argument(
+        "--resume", metavar="SESSION",
+        help="claude-code: resume this conversation, e.g. the one a take's .session file names",
+    )
+    rec.add_argument(
         "--allow", action="append", default=[], metavar="RULE",
         help="claude-code: another permission rule to allow, e.g. 'Bash(python3:*)'; repeatable",
+    )
+    rec.add_argument(
+        "--permission-mode", metavar="MODE",
+        help="claude-code: permission mode (default auto with --demo, otherwise acceptEdits)",
     )
     rec.add_argument(
         "--skip-permissions", action="store_true",
@@ -427,6 +446,10 @@ def main():
             type=int,
             default=colors,
             help=f"palette size, 4–256 (default {colors})",
+        )
+        cmd.add_argument(
+            "--speed", type=float, default=1.0,
+            help="playback speed; 2 halves the length (default 1)",
         )
     for cmd in (rec, gif, compress):
         cmd.add_argument(
@@ -502,6 +525,8 @@ def main():
                 target,
             )
         else:
+            if args.speed <= 0:
+                parser.error("--speed must be positive")
             if not 4 <= args.colors <= 256:
                 parser.error("--colors must be between 4 and 256")
             if args.action == "compress" and source.suffix.lower() != ".gif":
@@ -520,6 +545,12 @@ def main():
         transcript = scratch / "transcript.txt"
         if transcript.exists():
             shutil.copyfile(transcript, transcript_dest)
+        sessions = scratch / "sessions.jsonl"
+        if sessions.exists():
+            ids = [json.loads(line).get("session_id") for line in sessions.read_text().splitlines() if line.strip()]
+            if ids and ids[-1]:
+                dest.with_name(dest.stem + ".session").write_text(ids[-1] + "\n")
+                print(f"Resume this conversation with --resume {ids[-1]}", file=sys.stderr)
     print(f"{dest} ({dest.stat().st_size:,} bytes)")
 
 
