@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["playwright==1.55.0", "pexpect==4.9.0", "imageio-ffmpeg>=0.6,<1"]
+# dependencies = ["playwright==1.55.0", "pexpect==4.9.0", "imageio-ffmpeg>=0.6,<1", "python-dotenv>=1,<2"]
 # ///
 """Record scripted conversations in a real coding-agent terminal and process them locally."""
 
@@ -57,6 +57,10 @@ def agent_environment(demo):
         # The demo account's own launcher wins over any ep in the caller's PATH or venv.
         env.update(demo_variables(demo))
         env["PATH"] = os.pathsep.join([str(demo / "bin"), env["PATH"]])
+        # ep reads the demo's own .env; provider keys would bypass Expected Parrot's hosted models.
+        for name in list(env):
+            if name.endswith(("_API_KEY", "_API_TOKEN", "_AUTH_TOKEN")):
+                del env[name]
     elif caller_venv:
         env["VIRTUAL_ENV"] = caller_venv
     env.update(TERM="xterm-256color", COLORTERM="truecolor")
@@ -95,14 +99,61 @@ def agent_command(agent, events, scratch, env, args):
         },
         "permissions": {"allow": allow + list(args.allow)},
     }
+    key_file = args.demo / "anthropic-key" if args.demo else None
+    if key_file and key_file.exists():
+        # A helper keeps the key out of the environment the agent's commands inherit.
+        settings["apiKeyHelper"] = f"cat {shlex.quote(str(key_file))}"
     path = scratch / "claude-settings.json"
     path.write_text(json.dumps(settings, indent=2))
-    # Only the recorder's rules apply, whatever the account's own settings allow.
-    command = ["--settings", str(path), "--setting-sources", "project,local"]
+    # A demo account's user settings are clean and carry its skills. Otherwise only the
+    # recorder's rules apply, whatever the caller's own settings allow.
+    sources = "user,project,local" if args.demo else "project,local"
+    command = ["--settings", str(path), "--setting-sources", sources]
     command += ["--permission-mode", "bypassPermissions" if args.skip_permissions else "acceptEdits"]
     if args.cont:
         command.append("--continue")
     return "claude", command
+
+
+def write_private(path, text):
+    path.touch(mode=0o600, exist_ok=True)
+    path.chmod(0o600)
+    path.write_text(text, encoding="utf-8")
+
+
+def setup_demo(demo, env_file, requirement):
+    """Create a demo account in DEMO from keys in ENV_FILE, with no browser or sign-in."""
+    from dotenv import dotenv_values
+
+    keys = dotenv_values(env_file)
+    if not keys.get("EXPECTED_PARROT_API_KEY"):
+        raise ValueError(f"{env_file} has no EXPECTED_PARROT_API_KEY.")
+    study = demo / "study"
+    study.mkdir(parents=True, exist_ok=True)
+    # Only the Expected Parrot key: provider keys would bypass its hosted models.
+    write_private(demo / ".env", f"EXPECTED_PARROT_API_KEY={keys['EXPECTED_PARROT_API_KEY']}\n")
+    if keys.get("ANTHROPIC_API_KEY"):
+        write_private(demo / "anthropic-key", keys["ANTHROPIC_API_KEY"] + "\n")
+    else:
+        print(f"{env_file} has no ANTHROPIC_API_KEY; sign in to Claude Code in the demo account yourself.",
+              file=sys.stderr)
+
+    env = agent_environment(demo)
+    env["EDSL_REQUIREMENT"] = requirement
+    installer = ROOT.parent / "harnesses" / "install.sh"
+    print(f"Installing EDSL from {requirement} into {demo}...", file=sys.stderr, flush=True)
+    subprocess.run(["bash", str(installer), "claude-code"], cwd=demo, env=env, check=True,
+                   stdout=subprocess.DEVNULL)
+
+    # The demo account's own Claude Code state: first-run setup done, study folder trusted.
+    state_path = demo / "claude" / ".claude.json"
+    state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    state.update(hasCompletedOnboarding=True, theme=state.get("theme", "dark"))
+    state.setdefault("projects", {}).setdefault(str(study.resolve()), {})["hasTrustDialogAccepted"] = True
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps(state, indent=2))
+    print(f"Demo account ready. Record with: --demo {shlex.quote(str(demo))} "
+          f"--workdir {shlex.quote(str(study))}")
 
 
 def ffmpeg(*args):
@@ -325,6 +376,14 @@ def main():
     rec.add_argument(
         "--timeout", type=positive, default=240, help="seconds per turn (default 240)"
     )
+    demo = commands.add_parser(
+        "setup-demo", help="create a demo account from a .env file, with no browser or sign-in"
+    )
+    demo.add_argument("demo_dir", type=Path, metavar="DIR")
+    demo.add_argument("--env-file", type=Path, required=True,
+                      help="file with EXPECTED_PARROT_API_KEY and optionally ANTHROPIC_API_KEY")
+    demo.add_argument("--edsl", default=str(ROOT.parent),
+                      help="EDSL requirement to install (default: this checkout)")
     gif = commands.add_parser("gif", help="convert a video to a looping GIF")
     compress = commands.add_parser(
         "compress", help="make a smaller copy of an animated GIF"
@@ -357,6 +416,10 @@ def main():
             help="output file (default: ~/Movies/edsl-demos)",
         )
     args = parser.parse_args()
+    if args.action == "setup-demo":
+        setup_demo(args.demo_dir.expanduser().absolute(), args.env_file.expanduser().resolve(strict=True),
+                   args.edsl)
+        return
     source = args.source.resolve(strict=True)
     suffix = ".mp4" if args.action == "record" else ".gif"
     stem = source.stem + ("-small" if args.action == "compress" else "")
