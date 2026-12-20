@@ -346,9 +346,7 @@ def _render(
     heading, collection_text, continuation = collection_copy(paper, mode, online)
     qr_size = 60 if mode == "proctor" and not online else 84
     qr_x, qr_y = 514 - qr_size / 2, 64 - qr_size / 2
-    layout.update(
-        collection_mode=mode, qr_box=[qr_x, qr_y, qr_x + qr_size, qr_y + qr_size]
-    )
+    layout.update(qr_box=[qr_x, qr_y, qr_x + qr_size, qr_y + qr_size])
     scale = min(dimensions[0] / 612, dimensions[1] / 792)
     if online:
         layout.update(

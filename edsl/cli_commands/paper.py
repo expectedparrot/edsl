@@ -141,7 +141,10 @@ def export_pdf(
             saved=str(destination),
             page_count=layout["page_count"],
             page_size=layout["page_size"],
-            collection_mode=layout["collection_mode"],
+            collection_mode=settings.get("survey", {})
+            .get("paper", {})
+            .get("print_defaults", {})
+            .get("collection_mode", "proctor"),
             fillable=fillable,
             registered=False,
             online=layout.get("online", []),

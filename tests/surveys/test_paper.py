@@ -253,7 +253,7 @@ def test_collection_mode_printing(tmp_path, size, mode, copy):
     data, layout = render_paper(survey(), humanize_schema=settings)
     text = " ".join(reader(io.BytesIO(data)).pages[0].extract_text().split())
     assert copy in text
-    assert layout["collection_mode"] == mode
+    assert "collection_mode" not in layout
     x1, _, x2, _ = layout["qr_box"]
     assert (x2 - x1 < 70) == (mode == "proctor")
     if mode == "proctor":

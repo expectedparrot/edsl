@@ -129,7 +129,6 @@ def render_card(
         markers=centers,
         canvas_size=[width, HEIGHT],
         page_size=size,
-        collection_mode=mode,
         qr_box=[qr_left, qr_top, qr_left + qr_size, qr_top + qr_size],
         page_count=1,
         warnings=warnings,

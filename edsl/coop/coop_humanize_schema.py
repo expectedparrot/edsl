@@ -472,7 +472,8 @@ class PaperDistributionSettings(HumanizeSchemaBase):
 class SurveyHumanizeSchema(HumanizeSchemaBase):
     """Humanize options for the survey (e.g. custom styling)."""
 
-    paper: Optional[PaperSurveySettings] = None
+    # Always there: a survey without paper settings prints with the defaults.
+    paper: PaperSurveySettings = Field(default_factory=PaperSurveySettings)
 
     custom_css: Optional[str] = None
     # Require an Expected Parrot account for browser respondents.
@@ -2074,7 +2075,8 @@ def validate_humanize_schema(
             "Drawing questions require a Humanize deployment with the drawing "
             "widget. Preview before fielding."
         )
-    if validated_schema.survey and validated_schema.survey.paper:
+    # Only a schema with paper settings can make a survey unprintable.
+    if (humanize_schema.get("survey") or {}).get("paper"):
         from ..surveys.paper import paper_split
 
         try:
