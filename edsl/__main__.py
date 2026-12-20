@@ -451,7 +451,7 @@ def humanize(ctx):
             "commands": [
                 "list", "create", "status", "pause", "resume", "responses", "qr",
                 "preview", "check-contacts",
-                "respondents", "links", "events", "interactions", "assistant",
+                "respondents", "links", "expire-links", "reopen-links", "events", "interactions", "assistant",
                 "background", "schedules", "deliveries", "callbacks",
                 "agent-list", "persona-list", "agent-access", "schema", "css", "custom-js-access",
                 "email-access",

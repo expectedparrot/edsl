@@ -4170,6 +4170,8 @@ class TestHumanizeCli:
             "check-contacts",
             "respondents",
             "links",
+            "expire-links",
+            "reopen-links",
             "events",
             "interactions",
             "assistant",
