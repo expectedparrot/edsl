@@ -759,8 +759,8 @@ def _remove_legacy_entries(target: Path) -> list[str]:
 def _record_executable(skill_file: Path, executable: Path) -> None:
     path = executable.expanduser().absolute()
     note = (
-        f"\n## This installation\n\nThis installation's `ep` is `{path}`. "
-        "If `ep` is not on your PATH, or `ep info` reports a different executable, "
-        "run that path in place of `ep`.\n"
+        f"\n## This installation\n\nRun `ep` as shown above. Only if the `ep` command is not found, "
+        f"use this installation's full path, `{path}`, in its place. Write the path into each "
+        "command directly rather than through a shell variable.\n"
     )
     skill_file.write_text(skill_file.read_text(encoding="utf-8").rstrip("\n") + "\n" + note, encoding="utf-8")
