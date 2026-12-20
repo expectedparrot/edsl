@@ -31,8 +31,12 @@ def _is_ledger_id(value: str, prefix: str) -> bool:
     """True for ``prefix_`` followed by 26 ULID characters, the only IDs used in paths."""
     token = value.removeprefix(f"{prefix}_")
     return (
-        value.startswith(f"{prefix}_") and len(token) == 26 and set(token) <= _TOKEN_CHARACTERS
+        value.startswith(f"{prefix}_")
+        and len(token) == 26
+        and set(token) <= _TOKEN_CHARACTERS
     )
+
+
 _OPERATION_TYPES = frozenset(
     {
         "project.initialize",
@@ -69,7 +73,9 @@ _OPERATION_TYPES = frozenset(
 )
 
 
-_SEEDED_IDS: ContextVar[list[Any] | None] = ContextVar("dossier_seeded_ids", default=None)
+_SEEDED_IDS: ContextVar[list[Any] | None] = ContextVar(
+    "dossier_seeded_ids", default=None
+)
 
 
 @contextmanager
@@ -97,14 +103,18 @@ def _ulid(timestamp_ms: int | None = None, randomness: bytes | None = None) -> s
     stamp = int(time.time() * 1000) if timestamp_ms is None else timestamp_ms
     random_bytes = secrets.token_bytes(10) if randomness is None else randomness
     if stamp < 0 or stamp >= 2**48 or len(random_bytes) != 10:
-        raise DossierError("invalid_id_material", "ULID time or randomness is out of range")
+        raise DossierError(
+            "invalid_id_material", "ULID time or randomness is out of range"
+        )
     value = int.from_bytes(stamp.to_bytes(6, "big") + random_bytes, "big")
     return "".join(_ALPHABET[(value >> shift) & 31] for shift in range(125, -1, -5))
 
 
 def new_id(prefix: str) -> str:
     if prefix not in {"txn", "op"}:
-        raise DossierError("invalid_id_prefix", f"Unsupported ledger ID prefix: {prefix}")
+        raise DossierError(
+            "invalid_id_prefix", f"Unsupported ledger ID prefix: {prefix}"
+        )
     return f"{prefix}_{_ulid()}"
 
 
@@ -119,7 +129,9 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise DossierError("duplicate_json_key", f"Duplicate JSON object key: {key}")
+            raise DossierError(
+                "duplicate_json_key", f"Duplicate JSON object key: {key}"
+            )
         result[key] = value
     return result
 
@@ -137,7 +149,9 @@ def strict_loads(content: str | bytes) -> Any:
     except DossierError:
         raise
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise DossierError("invalid_ledger_json", f"Invalid ledger JSON: {error}") from error
+        raise DossierError(
+            "invalid_ledger_json", f"Invalid ledger JSON: {error}"
+        ) from error
 
 
 def _validate_json(value: Any, path: str = "$") -> None:
@@ -154,11 +168,14 @@ def _validate_json(value: Any, path: str = "$") -> None:
     if isinstance(value, dict):
         for key, item in value.items():
             if not isinstance(key, str):
-                raise DossierError("invalid_json_key", f"JSON key at {path} is not a string")
+                raise DossierError(
+                    "invalid_json_key", f"JSON key at {path} is not a string"
+                )
             _validate_json(item, f"{path}.{key}")
         return
     raise DossierError(
-        "invalid_json_value", f"Unsupported JSON value at {path}: {type(value).__name__}"
+        "invalid_json_value",
+        f"Unsupported JSON value at {path}: {type(value).__name__}",
     )
 
 
@@ -167,7 +184,9 @@ def canonical_bytes(document: Any, *, omit_digest: bool = False) -> bytes:
     value = dict(document) if isinstance(document, dict) else document
     if omit_digest:
         if not isinstance(value, dict):
-            raise DossierError("invalid_ledger_json", "Only JSON objects can omit a digest")
+            raise DossierError(
+                "invalid_ledger_json", "Only JSON objects can omit a digest"
+            )
         value.pop("digest", None)
     _validate_json(value)
     try:
@@ -180,20 +199,31 @@ def canonical_bytes(document: Any, *, omit_digest: bool = False) -> bytes:
         )
         return encoded.encode("utf-8")
     except (UnicodeEncodeError, ValueError) as error:
-        raise DossierError("invalid_ledger_json", f"Cannot encode ledger JSON: {error}") from error
+        raise DossierError(
+            "invalid_ledger_json", f"Cannot encode ledger JSON: {error}"
+        ) from error
 
 
 def document_digest(document: dict[str, Any]) -> str:
-    return "sha256:" + hashlib.sha256(canonical_bytes(document, omit_digest=True)).hexdigest()
+    return (
+        "sha256:"
+        + hashlib.sha256(canonical_bytes(document, omit_digest=True)).hexdigest()
+    )
 
 
-def _require_keys(document: dict[str, Any], expected: set[str], optional: set[str]) -> None:
+def _require_keys(
+    document: dict[str, Any], expected: set[str], optional: set[str]
+) -> None:
     missing = expected - set(document)
     unknown = set(document) - expected - optional
     if missing:
-        raise DossierError("invalid_ledger_document", f"Missing ledger keys: {sorted(missing)}")
+        raise DossierError(
+            "invalid_ledger_document", f"Missing ledger keys: {sorted(missing)}"
+        )
     if unknown:
-        raise DossierError("invalid_ledger_document", f"Unknown ledger keys: {sorted(unknown)}")
+        raise DossierError(
+            "invalid_ledger_document", f"Unknown ledger keys: {sorted(unknown)}"
+        )
 
 
 @dataclass(frozen=True)
@@ -226,7 +256,9 @@ class Operation:
     @classmethod
     def from_dict(cls, document: dict[str, Any]) -> Operation:
         if not isinstance(document, dict):
-            raise DossierError("invalid_ledger_operation", "Ledger operation must be an object")
+            raise DossierError(
+                "invalid_ledger_operation", "Ledger operation must be an object"
+            )
         _require_keys(
             document,
             {"operation_id", "type", "version", "requires", "payload", "metadata"},
@@ -249,18 +281,26 @@ class Operation:
         from .ledger_workflows import validate_payload as validate_workflow_payload
 
         if not _is_ledger_id(self.operation_id, "op"):
-            raise DossierError("invalid_operation_id", f"Invalid operation ID: {self.operation_id}")
+            raise DossierError(
+                "invalid_operation_id", f"Invalid operation ID: {self.operation_id}"
+            )
         if self.type not in _OPERATION_TYPES:
-            raise DossierError("unknown_operation_type", f"Unknown operation type: {self.type}")
+            raise DossierError(
+                "unknown_operation_type", f"Unknown operation type: {self.type}"
+            )
         if self.version != OPERATION_VERSION:
             raise DossierError(
                 "unsupported_operation_version",
                 f"Unsupported {self.type} version: {self.version}",
             )
         if len(self.requires) != len(set(self.requires)):
-            raise DossierError("duplicate_requirement", "Operation requirements must be unique")
+            raise DossierError(
+                "duplicate_requirement", "Operation requirements must be unique"
+            )
         if tuple(sorted(self.requires)) != self.requires:
-            raise DossierError("noncanonical_requirements", "Operation requirements must be sorted")
+            raise DossierError(
+                "noncanonical_requirements", "Operation requirements must be sorted"
+            )
         _validate_json(self.payload, "$.payload")
         _validate_json(self.metadata, "$.metadata")
         validate_payload(self.type, self.payload)
@@ -326,7 +366,9 @@ class Transaction:
     @classmethod
     def from_dict(cls, document: dict[str, Any], *, verify: bool = True) -> Transaction:
         if not isinstance(document, dict):
-            raise DossierError("invalid_ledger_transaction", "Ledger transaction must be an object")
+            raise DossierError(
+                "invalid_ledger_transaction", "Ledger transaction must be an object"
+            )
         _require_keys(
             document,
             {
@@ -352,7 +394,9 @@ class Transaction:
                     f"Transaction digest does not match content: {document['transaction_id']}",
                 )
         try:
-            operations = tuple(Operation.from_dict(item) for item in document["operations"])
+            operations = tuple(
+                Operation.from_dict(item) for item in document["operations"]
+            )
             transaction = cls(
                 str(document["project_id"]),
                 str(document["transaction_id"]),
@@ -388,31 +432,47 @@ class Transaction:
     def validate(self, *, verify: bool = True) -> None:
         if self.schema_version != SCHEMA_VERSION:
             raise DossierError(
-                "unsupported_ledger_version", f"Unsupported ledger version: {self.schema_version}"
+                "unsupported_ledger_version",
+                f"Unsupported ledger version: {self.schema_version}",
             )
         if not self.project_id.startswith("prj_"):
-            raise DossierError("invalid_project_id", f"Invalid project ID: {self.project_id}")
+            raise DossierError(
+                "invalid_project_id", f"Invalid project ID: {self.project_id}"
+            )
         if not _is_ledger_id(self.transaction_id, "txn"):
             raise DossierError(
-                "invalid_transaction_id", f"Invalid transaction ID: {self.transaction_id}"
+                "invalid_transaction_id",
+                f"Invalid transaction ID: {self.transaction_id}",
             )
         if not self.replica_id.startswith("rep_"):
-            raise DossierError("invalid_replica_id", f"Invalid replica ID: {self.replica_id}")
+            raise DossierError(
+                "invalid_replica_id", f"Invalid replica ID: {self.replica_id}"
+            )
         if not self.actor:
             raise DossierError("invalid_actor", "Ledger actor cannot be empty")
         if instant(self.recorded_at) != self.recorded_at:
-            raise DossierError("noncanonical_timestamp", "recorded_at must be normalized UTC")
+            raise DossierError(
+                "noncanonical_timestamp", "recorded_at must be normalized UTC"
+            )
         if not self.operations:
-            raise DossierError("empty_transaction", "Ledger transaction requires an operation")
+            raise DossierError(
+                "empty_transaction", "Ledger transaction requires an operation"
+            )
         if len(self.parents) != len(set(self.parents)):
             raise DossierError("duplicate_parent", "Transaction parents must be unique")
         if tuple(sorted(self.parents)) != self.parents:
-            raise DossierError("noncanonical_parents", "Transaction parents must be sorted")
+            raise DossierError(
+                "noncanonical_parents", "Transaction parents must be sorted"
+            )
         if self.transaction_id in self.parents:
-            raise DossierError("self_parent", "Transaction cannot name itself as a parent")
+            raise DossierError(
+                "self_parent", "Transaction cannot name itself as a parent"
+            )
         operation_ids = [operation.operation_id for operation in self.operations]
         if len(operation_ids) != len(set(operation_ids)):
-            raise DossierError("duplicate_operation", "Operation IDs must be unique in a transaction")
+            raise DossierError(
+                "duplicate_operation", "Operation IDs must be unique in a transaction"
+            )
         for operation in self.operations:
             operation.validate()
         _validate_json(self.metadata, "$.metadata")
@@ -448,7 +508,9 @@ class Transaction:
 
     def relative_path(self) -> Path:
         token = self.transaction_id.removeprefix("txn_")
-        return Path("ledger") / "transactions" / token[:2] / f"{self.transaction_id}.json"
+        return (
+            Path("ledger") / "transactions" / token[:2] / f"{self.transaction_id}.json"
+        )
 
 
 @dataclass(frozen=True)
@@ -494,9 +556,13 @@ class ProjectConfig:
                 f"Unsupported project format: {self.format_version}",
             )
         if not self.project_id.startswith("prj_"):
-            raise DossierError("invalid_project_id", f"Invalid project ID: {self.project_id}")
+            raise DossierError(
+                "invalid_project_id", f"Invalid project ID: {self.project_id}"
+            )
         if not self.replica_id.startswith("rep_"):
-            raise DossierError("invalid_replica_id", f"Invalid replica ID: {self.replica_id}")
+            raise DossierError(
+                "invalid_replica_id", f"Invalid replica ID: {self.replica_id}"
+            )
         if not self.name.strip():
             raise DossierError("invalid_project_name", "Project name cannot be empty")
 
@@ -516,6 +582,12 @@ class LedgerRepository:
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root)
         self.config = ProjectConfig.load(self.root / "dossier.toml")
+        # Transaction files are immutable and named by their ID, so each is parsed
+        # and verified once per process; later reads only list the directory.
+        # Without this, every write re-read the whole ledger several times.
+        # validate() clears the cache and re-verifies every file from disk.
+        self._parsed: dict[tuple[str, str], Transaction] = {}
+        self._ordered: tuple[tuple[str, ...], list[Transaction]] | None = None
 
     @classmethod
     def initialize(
@@ -531,7 +603,9 @@ class LedgerRepository:
         project_root = Path(root)
         config_path = project_root / "dossier.toml"
         if config_path.exists():
-            raise DossierError("project_exists", f"Ledger project already exists: {project_root}")
+            raise DossierError(
+                "project_exists", f"Ledger project already exists: {project_root}"
+            )
         config = ProjectConfig(
             project_id or f"prj_{_ulid()}",
             name,
@@ -543,7 +617,10 @@ class LedgerRepository:
         schemas = project_root / "ledger" / "schemas"
         schemas.mkdir(parents=True, exist_ok=True)
         package_schemas = Path(__file__).parent / "schemas"
-        for filename in ("ledger-operation-1.schema.json", "ledger-transaction-1.schema.json"):
+        for filename in (
+            "ledger-operation-1.schema.json",
+            "ledger-transaction-1.schema.json",
+        ):
             (schemas / filename).write_bytes((package_schemas / filename).read_bytes())
         _atomic_write(config_path, config.content().encode())
         _ensure_projection_ignored(project_root / ".gitignore")
@@ -582,7 +659,9 @@ class LedgerRepository:
         known = {item.transaction_id for item in self.transactions()}
         missing = set(transaction.parents) - known
         if missing:
-            raise DossierError("missing_parent", f"Missing transaction parents: {sorted(missing)}")
+            raise DossierError(
+                "missing_parent", f"Missing transaction parents: {sorted(missing)}"
+            )
         destination = self.root / transaction.relative_path()
         if destination.exists():
             existing = Transaction.load(destination)
@@ -596,25 +675,61 @@ class LedgerRepository:
         _atomic_write(destination, transaction.canonical())
         return True
 
-    def transaction_paths(self) -> list[Path]:
-        if not self.transactions_path.exists():
+    def _listing(self) -> list[tuple[str, str]]:
+        """(shard, filename) for every transaction file, sorted, without stat calls."""
+        root = self.transactions_path
+        if not root.exists():
             return []
-        return sorted(self.transactions_path.glob("*/*.json"))
+        names: list[tuple[str, str]] = []
+        with os.scandir(root) as shards:
+            for shard in shards:
+                if shard.name.startswith(".") or not shard.is_dir():
+                    continue
+                with os.scandir(shard.path) as entries:
+                    names.extend(
+                        (shard.name, entry.name)
+                        for entry in entries
+                        if entry.name.endswith(".json")
+                        and not entry.name.startswith(".")
+                        and entry.is_file()
+                    )
+        names.sort()
+        return names
+
+    def transaction_paths(self) -> list[Path]:
+        root = self.transactions_path
+        return [root / shard / name for shard, name in self._listing()]
+
+    def _load_new(self, path: Path) -> Transaction:
+        transaction = Transaction.load(path)
+        expected = self.root / transaction.relative_path()
+        if path != expected:
+            raise DossierError(
+                "invalid_transaction_path",
+                f"{transaction.transaction_id} must be stored at {expected}",
+            )
+        return transaction
+
+    def clear_cache(self) -> None:
+        """Forget parsed transactions, so the next read re-verifies every file."""
+        self._parsed.clear()
+        self._ordered = None
 
     def transactions(self) -> list[Transaction]:
+        names = self._listing()
+        for stale in set(self._parsed) - set(names):
+            del self._parsed[stale]
         transactions: list[Transaction] = []
         seen: set[str] = set()
-        for path in self.transaction_paths():
-            transaction = Transaction.load(path)
-            expected = self.root / transaction.relative_path()
-            if path != expected:
-                raise DossierError(
-                    "invalid_transaction_path",
-                    f"{transaction.transaction_id} must be stored at {expected}",
-                )
+        for shard, name in names:
+            transaction = self._parsed.get((shard, name))
+            if transaction is None:
+                transaction = self._load_new(self.transactions_path / shard / name)
+                self._parsed[(shard, name)] = transaction
             if transaction.transaction_id in seen:
                 raise DossierError(
-                    "duplicate_transaction", f"Duplicate transaction: {transaction.transaction_id}"
+                    "duplicate_transaction",
+                    f"Duplicate transaction: {transaction.transaction_id}",
                 )
             seen.add(transaction.transaction_id)
             transactions.append(transaction)
@@ -622,14 +737,25 @@ class LedgerRepository:
 
     def ordered(self) -> list[Transaction]:
         """Return stable causal order, rejecting missing parents and cycles."""
-        transactions = {item.transaction_id: item for item in self.transactions()}
+        parsed = self.transactions()
+        identity = tuple(item.digest for item in parsed)
+        if self._ordered is not None and self._ordered[0] == identity:
+            return list(self._ordered[1])
+        result = self._causal_order(parsed)
+        self._ordered = (identity, result)
+        return list(result)
+
+    @staticmethod
+    def _causal_order(parsed: list[Transaction]) -> list[Transaction]:
+        transactions = {item.transaction_id: item for item in parsed}
         children: dict[str, list[str]] = {identifier: [] for identifier in transactions}
         indegree: dict[str, int] = {}
         for identifier, transaction in transactions.items():
             missing = set(transaction.parents) - set(transactions)
             if missing:
                 raise DossierError(
-                    "missing_parent", f"{identifier} has missing parents: {sorted(missing)}"
+                    "missing_parent",
+                    f"{identifier} has missing parents: {sorted(missing)}",
                 )
             indegree[identifier] = len(transaction.parents)
             for parent in transaction.parents:
@@ -645,11 +771,15 @@ class LedgerRepository:
                 if indegree[child] == 0:
                     heapq.heappush(ready, child)
         if len(result) != len(transactions):
-            cyclic = sorted(identifier for identifier, degree in indegree.items() if degree > 0)
+            cyclic = sorted(
+                identifier for identifier, degree in indegree.items() if degree > 0
+            )
             raise DossierError("causal_cycle", f"Transaction parent cycle: {cyclic}")
         return result
 
-    def frontier(self, transactions: list[Transaction] | None = None) -> tuple[str, ...]:
+    def frontier(
+        self, transactions: list[Transaction] | None = None
+    ) -> tuple[str, ...]:
         """Return maximal transaction IDs, reusing an ordered set when supplied."""
         ordered = self.ordered() if transactions is None else transactions
         parents = {parent for transaction in ordered for parent in transaction.parents}
@@ -661,7 +791,9 @@ class LedgerRepository:
             )
         )
 
-    def transaction_set_digest(self, transactions: list[Transaction] | None = None) -> str:
+    def transaction_set_digest(
+        self, transactions: list[Transaction] | None = None
+    ) -> str:
         """Hash transaction identities and content, reusing parsed transactions when supplied."""
         parsed = self.transactions() if transactions is None else transactions
         material = "\n".join(
@@ -673,6 +805,7 @@ class LedgerRepository:
         return "sha256:" + hashlib.sha256(material.encode()).hexdigest()
 
     def validate(self) -> dict[str, Any]:
+        self.clear_cache()
         transactions = self.ordered()
         for transaction in transactions:
             if transaction.project_id != self.config.project_id:
@@ -692,7 +825,9 @@ class LedgerRepository:
 
 def _atomic_write(path: Path, content: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", dir=path.parent
+    )
     temporary = Path(temporary_name)
     try:
         with os.fdopen(descriptor, "wb") as handle:
@@ -710,4 +845,3 @@ def _ensure_projection_ignored(path: Path) -> None:
     if ".dossier/" not in existing:
         content = "\n".join([*existing, ".dossier/"]).lstrip("\n") + "\n"
         _atomic_write(path, content.encode())
-

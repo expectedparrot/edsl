@@ -12,6 +12,9 @@ Changes from Epiq, to carry over when syncing:
   locks, directory fsync).
 - ``ledger``: ``seeded_ids`` for reproducible example IDs; transaction and operation
   IDs must use the ULID alphabet, since they become file names.
+- ``LedgerRepository`` caches parsed transactions per process (files are immutable),
+  so a write reads only new files instead of the whole ledger several times;
+  ``validate()`` and a forced projection rebuild clear the cache and re-verify all.
 - ``ledger_values`` (from Epiq's original store): claim values are checked against the
   question's type, cardinality and reference targets when written
   (``LedgerDatabase._checked_claims``), never when the projection is rebuilt.

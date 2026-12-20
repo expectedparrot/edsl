@@ -210,7 +210,7 @@ def test_invalid_ledger_does_not_replace_good_projection(tmp_path: Path) -> None
 def test_projection_is_independent_of_transaction_discovery_order(tmp_path: Path) -> None:
     repository, projector = project(tmp_path)
     append_concurrent_history(repository)
-    paths = repository.transaction_paths()
+    paths = repository._listing()
     expected_ids = [item.transaction_id for item in repository.ordered()]
     expected_snapshot: dict[str, object] | None = None
     expected_fingerprint: str | None = None
@@ -218,7 +218,8 @@ def test_projection_is_independent_of_transaction_discovery_order(tmp_path: Path
     for seed in range(12):
         shuffled = paths.copy()
         random.Random(seed).shuffle(shuffled)
-        repository.transaction_paths = lambda shuffled=shuffled: shuffled  # type: ignore[method-assign]
+        repository._listing = lambda shuffled=shuffled: shuffled  # type: ignore[method-assign]
+        repository.clear_cache()
 
         assert [item.transaction_id for item in repository.ordered()] == expected_ids
         projector.build(force=True)

@@ -79,6 +79,8 @@ class LedgerProjector:
 
     def build(self, *, force: bool = False) -> dict[str, Any]:
         with self._lock():
+            if force:
+                self.repository.clear_cache()  # a forced rebuild re-verifies every file
             transactions = self.repository.ordered()
             if not force and self.path.exists() and self._can_increment(transactions):
                 applied = self._increment(transactions)
