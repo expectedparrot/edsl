@@ -1,4 +1,4 @@
-"""Deterministic tabular exports from ledger projections.
+"""Deterministic exports from ledger projections: tables, claims and an HTML explorer.
 
 EDSL exports (ScenarioList, AgentList) are built by :class:`edsl.dossier.Dossier`
 from :func:`projection_records`.
@@ -14,6 +14,8 @@ from typing import Any
 from .errors import DossierError
 from .ledger import canonical_bytes
 from .ledger_api import LedgerDatabase
+from .ledger_html import render_ledger_html
+from .temporal import instant
 
 
 def export_ledger(
@@ -49,6 +51,10 @@ def export_ledger(
             database.claims(
                 kind=kind, include_closed=include_closed, valid_at=valid_at, known_at=known_at
             )
+        ).encode()
+    elif export_format == "html":
+        content = render_ledger_html(
+            html_snapshot(database, kind, valid_at=valid_at, known_at=known_at)
         ).encode()
     else:
         raise DossierError("invalid_export_format", f"Unknown ledger export format: {export_format}")
@@ -235,3 +241,125 @@ def projection_records(matrix: dict[str, Any]) -> tuple[list[dict[str, Any]], di
                 record[question["name"]] = None
         records.append(record)
     return records, codebook
+
+
+
+def html_snapshot(
+    database: LedgerDatabase,
+    kind: str | None = None,
+    *,
+    valid_at: str | None = None,
+    known_at: str | None = None,
+) -> dict[str, Any]:
+    """The data embedded in the HTML explorer: one table per kind, with claim lineage.
+
+    Each cell carries its claims and the evidence behind them (excerpt, source),
+    so clicking a value in the explorer shows where it came from. ``valid_at`` and
+    ``known_at`` select claims as for :meth:`LedgerDatabase.claims`; with
+    ``known_at``, the history tab stops at that time too.
+    """
+    kinds = database.kinds()
+    if kind is not None and kind not in kinds:
+        raise DossierError(
+            "entity_kind_not_found",
+            f"Unknown entity kind {kind!r}; choose from: {', '.join(kinds) or 'none'}",
+        )
+    selected = [kind] if kind else kinds
+    evidence = {item["evidence_id"]: item for item in database.evidence()}
+    outcome_cells: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for outcome in database.research_outcomes(kind=kind):
+        outcome_cells.setdefault(
+            (str(outcome["subject_id"]), str(outcome["question_id"])), []
+        ).append(outcome)
+    tables = [
+        _html_table(database, item, evidence, outcome_cells, valid_at, known_at)
+        for item in selected
+    ]
+    transactions = database.repository.ordered()
+    if known_at is not None:
+        cutoff = instant(known_at)
+        transactions = [t for t in transactions if instant(t.recorded_at) <= cutoff]
+    events = []
+    for transaction in transactions:
+        for operation in transaction.operations:
+            events.append(
+                {
+                    "seq": len(events) + 1,
+                    "event_type": operation.type,
+                    "actor": transaction.actor,
+                    "recorded_at": transaction.recorded_at,
+                    "transaction_id": transaction.transaction_id,
+                    "operation_id": operation.operation_id,
+                    "payload": operation.payload,
+                }
+            )
+    conflicts = database.conflicts()
+    return {
+        "snapshot_version": "ledger-1.0",
+        "generated_at": transactions[-1].recorded_at if transactions else None,
+        "overview": {
+            "project": database.project(),
+            "as_of": {"valid_at": valid_at, "known_at": known_at},
+            "entity_kinds": [
+                {
+                    "kind": item,
+                    "entities": len(database.entities(kind=item)),
+                    "questions": len(database.questions(kind=item)),
+                }
+                for item in selected
+            ],
+        },
+        "tables": tables,
+        "events": events,
+        "review": {
+            "claim_proposals": database.proposals(),
+            "question_challenges": database.question_challenges(status=None),
+            "agent_jobs": [],
+        },
+        "integrity": {
+            "ok": not conflicts,
+            "findings": conflicts,
+            "transaction_set_digest": database.repository.transaction_set_digest(transactions),
+        },
+    }
+
+
+def _html_table(
+    database: LedgerDatabase,
+    kind: str,
+    evidence: dict[str, dict[str, Any]],
+    outcome_cells: dict[tuple[str, str], list[dict[str, Any]]],
+    valid_at: str | None,
+    known_at: str | None,
+) -> dict[str, Any]:
+    projection = database.matrix(kind, valid_at=valid_at, known_at=known_at)
+    _check_column_names(projection["questions"])
+    table = legacy_matrix(database, kind, valid_at=valid_at, known_at=known_at)
+    rows = {item["entity_id"]: item for item in table["rows"]}
+    questions = {item["question_id"]: item for item in projection["questions"]}
+    for entity_id, cells in projection["cells"].items():
+        for question_id, claims in cells.items():
+            question = questions[question_id]
+            cell = rows[entity_id]["cells"][question["name"]]
+            cell["lineage"] = [
+                _html_lineage(claim, evidence.get(evidence_id) if evidence_id else None)
+                for claim in claims
+                for evidence_id in claim["evidence_ids"] or [None]
+            ]
+            outcomes = outcome_cells.get((entity_id, question_id), [])
+            if not claims and outcomes:
+                cell["state"] = "NotFound"
+                cell["research"] = outcomes
+    return table
+
+
+def _html_lineage(claim: dict[str, Any], evidence: dict[str, Any] | None) -> dict[str, Any]:
+    return {
+        **claim,
+        "evidence_id": evidence["evidence_id"] if evidence else None,
+        "excerpt": evidence["excerpt"] if evidence else None,
+        "source": {"title": evidence["title"], "url": evidence["url"]} if evidence else None,
+        "provenance": evidence.get("capture", {}) if evidence else {},
+        "support": claim["evidence_ids"],
+        "review": {"status": "reviewed" if claim["reviews"] else "unreviewed"},
+    }

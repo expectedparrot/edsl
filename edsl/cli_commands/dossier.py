@@ -407,18 +407,25 @@ def register(dossier_group: click.Group) -> None:
         "--format",
         "export_format",
         required=True,
-        type=click.Choice(["matrix-json", "matrix-csv", "claims-jsonl", "claims-csv", "scenario-list", "agent-list"]),
+        type=click.Choice(
+            ["matrix-json", "matrix-csv", "claims-jsonl", "claims-csv", "scenario-list", "agent-list", "html"]
+        ),
     )
     @click.option("--output", "-o", "output_path", required=True, help="File to write.")
-    @click.option("--kind", default=None, help="Entity kind (required for matrix and EDSL exports).")
+    @click.option(
+        "--kind", default=None, help="Entity kind (required for matrix and EDSL exports; html shows all kinds if omitted)."
+    )
     @click.option("--include-closed", is_flag=True)
     @_current_options
     @path_option
     def dossier_export(export_format, output_path, kind, include_closed, valid_at, known_at, any_time, path):
-        """Write a deterministic export, or an EDSL ScenarioList/AgentList .ep package.
+        """Write a deterministic export, an EDSL ScenarioList/AgentList .ep package,
+        or a self-contained HTML explorer.
 
-        EDSL exports hold the values true now unless --valid-at or --any-time is
-        given. Matrix and claims exports are unfiltered by date unless --valid-at is.
+        EDSL and html exports hold the values true now unless --valid-at or
+        --any-time is given. Matrix and claims exports are unfiltered by date unless
+        --valid-at is. The html file needs no server: open it in a browser and click
+        a value to see the claims and quoted evidence behind it.
         """
 
         def action():
@@ -443,7 +450,11 @@ def register(dossier_group: click.Group) -> None:
                     export_format,
                     kind=kind,
                     include_closed=include_closed,
-                    valid_at=None if any_time else valid_at,
+                    valid_at=(
+                        _valid_at(valid_at, any_time)
+                        if export_format == "html"
+                        else None if any_time else valid_at
+                    ),
                     known_at=known_at,
                 )
             return {"format": export_format, "output": str(written)}

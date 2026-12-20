@@ -220,6 +220,7 @@ ep dossier pack acme.ep -m "Acme grew"
 ep dossier log acme.ep
 ep dossier unpack acme.ep acme-before --ref HEAD~1
 ep dossier export --format agent-list --kind Company --output acme-agents.ep
+ep dossier export --format html --output acme.html   # self-contained explorer; click a value for its evidence
 ep dossier doctor
 ```
 

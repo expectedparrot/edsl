@@ -69,9 +69,12 @@ ep dossier claims --kind Company        # all open claims, with evidence IDs and
 ep dossier records --kind Company       # one row per entity, values true now
 ep dossier conflicts                    # competing values (different values valid at once) and other conflicts
 ep dossier export --format matrix-csv --kind Company --output companies.csv
+ep dossier export --format html --output acme.html   # explorer of every kind
 ```
 
-Exports are byte-deterministic: the same ledger and options always give the same file.
+Exports are byte-deterministic: the same ledger and options always give the same file. (The html export defaults to "now", so give `--valid-at` for a repeatable file.)
+
+The html export is a single read-only page with the data embedded; it needs no server and makes no network requests. Its tabs are Data (one searchable table per kind; click a value for its claims, quoted excerpts and source links; contested values are highlighted), Evidence, Review, History and About (counts and integrity findings, including competing values). It takes `--kind`, `--valid-at`, `--known-at` and `--any-time` like `records`; in Python, `d.to_html("acme.html")`.
 
 ## Dates
 

@@ -19,9 +19,11 @@ Changes from Epiq, to carry over when syncing:
   report ``valid_to`` and ``closed``; entities report ``aliases`` and ``merged_into``;
   ``matrix`` folds merged entities into their destination; ``conflicts`` (and the
   diagnostics) include computed ``competing_values``.
-- ``ledger_exports``: no HTML or EDSL writers (``Dossier`` builds EDSL objects), plus
+- ``ledger_exports``: no EDSL writer (``Dossier`` builds EDSL objects), plus
   ``projection_records``; competing references stay separate and ambiguous column
-  names are refused.
+  names are refused. The html export (``ledger_html``) takes ``valid_at`` and
+  ``known_at``, shows the date view in its subtitle, and labels empty cells as having
+  no claim valid at that date.
 """
 
 from .errors import DossierError

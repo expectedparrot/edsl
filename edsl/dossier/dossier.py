@@ -374,7 +374,7 @@ class Dossier(Base):
         valid_at: str | None = None,
         known_at: str | None = None,
     ) -> Path:
-        """Write matrix-json, matrix-csv, claims-jsonl or claims-csv to ``output``.
+        """Write matrix-json, matrix-csv, claims-jsonl, claims-csv or html to ``output``.
 
         ``valid_at`` and ``known_at`` (ISO dates, timestamps or "now") are as for
         :meth:`records`; by default nothing is filtered by date.
@@ -387,6 +387,24 @@ class Dossier(Base):
             include_closed=include_closed,
             valid_at=_resolve_time(valid_at),
             known_at=_resolve_time(known_at),
+        )
+
+    def to_html(
+        self,
+        output: str | Path,
+        *,
+        kind: str | None = None,
+        valid_at: str | None = NOW,
+        known_at: str | None = None,
+    ) -> Path:
+        """Write a self-contained HTML explorer of the dossier to ``output``.
+
+        One table per kind (or just ``kind``); clicking a value shows the claims and
+        quoted evidence behind it. The page needs no server. ``valid_at`` and
+        ``known_at`` are as for :meth:`records`: by default it shows what is true now.
+        """
+        return self.export(
+            output, "html", kind=kind, valid_at=valid_at, known_at=known_at
         )
 
     def records(
