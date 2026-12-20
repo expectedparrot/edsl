@@ -116,7 +116,7 @@ ep skills install --target ./.agents/skills --skill expectedparrot
 ep skills install --target ./skills --skill expectedparrot --skill edsl-surveys
 ```
 
-`ep skills show --html` uses Pandoc to render the skill and its linked local
+`ep skills show` prints the skill or reference as Markdown, with the commands for its linked references at the end; add `--json` for the JSON envelope. Unlike most `ep` commands, it defaults to Markdown because its output is guidance to read. `--human` is still accepted and changes nothing. `ep skills show --html` uses Pandoc to render the skill and its linked local
 references into one temporary page, then opens that page in the default browser.
 `ep skills list --routing` returns each skill's name, description, tags, linked
 reference paths, bundled script paths, and exact commands to fetch them. Skill

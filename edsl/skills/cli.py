@@ -559,10 +559,17 @@ def _show_package_guide(package: dict, human: bool):
 @click.argument("name")
 @click.option("--reference", "reference_path", help="Return one linked reference by its bundle-relative path.")
 @click.option("--script", "script_path", help="Return one bundled script by its bundle-relative path.")
-@click.option("--human", is_flag=True, help="Print fetched content as readable text instead of JSON.")
+@click.option("--json", "json_output", is_flag=True, help="Return the JSON envelope instead of Markdown.")
+@click.option("--human", is_flag=True, hidden=True, help="Markdown is the default; accepted for older prompts.")
 @click.option("--html", "html_output", is_flag=True, help="Render linked skill Markdown to a temporary HTML file and open it.")
-def show_skill(name: str, reference_path: str | None, script_path: str | None, human: bool, html_output: bool):
-    """Read a bundled skill or resource, or a public package’s workflow guide."""
+def show_skill(name: str, reference_path: str | None, script_path: str | None, json_output: bool, human: bool, html_output: bool):
+    """Read a bundled skill or resource, or a public package’s workflow guide.
+
+    Prints Markdown, the form agents read guidance in; --json returns the envelope.
+    """
+    if sum((json_output, human, html_output)) > 1:
+        error("USAGE_ERROR", "--json, --human and --html cannot be combined.", "Choose one output format.", EXIT_USAGE)
+    human = not (json_output or html_output)
     skill = _bundled_skill(name)
     if skill is None:
         package = _catalog_package(name)
@@ -575,8 +582,6 @@ def show_skill(name: str, reference_path: str | None, script_path: str | None, h
         _show_package_guide(package, human)
         return
     name = skill["name"]
-    if human and html_output:
-        error("USAGE_ERROR", "--human and --html cannot be used together.", "Choose one output format.", EXIT_USAGE)
     selected_options = [reference_path, script_path]
     if sum(value is not None for value in selected_options) > 1:
         error("USAGE_ERROR", "--reference and --script cannot be combined.", "Choose one skill resource.", EXIT_USAGE)

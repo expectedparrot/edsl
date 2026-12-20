@@ -21,6 +21,10 @@ def router_first(folder):
             and not step.get("error")
         ):
             text = step["text"]
+            # ep skills show prints Markdown by default and the envelope with --json.
+            if any(line.strip() == "# expectedparrot" for line in text.splitlines()[:5]):
+                successes.add(step["id"])
+                continue
             for pos, char in enumerate(text):
                 if char == "{":
                     try:
