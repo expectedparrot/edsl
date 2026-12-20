@@ -22,7 +22,7 @@ Before printing, ask the user two things if they have not said:
 - Should a vision model read handwriting (`--transcribe-model`)? Crops of answers then go to that provider, each request is charged, and the form prints a notice that AI may read it. Without a model, handwriting needs a person.
 
 ```bash
-echo '{"survey": {"paper": {"name_label": "Student name"}}}' > paper.json
+echo '{"survey": {"paper": {"style": {"name_label": "Student name"}}}}' > paper.json
 ep jobs export-pdf quiz.ep --title "Unit 3 quiz" --schema paper.json --transcribe-model gpt-4o -o quiz.pdf
 ```
 

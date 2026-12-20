@@ -37,11 +37,15 @@ def collection_options(fn):
     )(fn)
 
 
-def set_collection_options(paper, mode, instructions):
-    if mode is not None:
-        paper["collection_mode"] = mode
-    if instructions is not None:
-        paper["collection_instructions"] = instructions
+def set_print_defaults(schema, **values):
+    """Set these under ``survey.paper.print_defaults``, leaving out any that are None."""
+    values = {name: value for name, value in values.items() if value is not None}
+    if values:
+        section = schema
+        for key in ("survey", "paper", "print_defaults"):
+            section[key] = section.get(key) or {}
+            section = section[key]
+        section.update(values)
 
 
 def _client():
@@ -78,6 +82,12 @@ def _different(destination, *sources):
 @collection_options
 @click.argument("survey", type=click.Path(exists=True))
 @click.option("--schema", type=FILE, help="Optional Humanize JSON or JSON.gz.")
+@click.option(
+    "--card-logo",
+    type=FILE,
+    help="Image file for a card's logo. Without it, the schema's card logo is "
+    "fetched from your asset library.",
+)
 @click.option("--page-size", type=PAGE_SIZE)
 @click.option("--title", default="Survey", show_default=True)
 @click.option(
@@ -94,9 +104,11 @@ def export_pdf(
     page_size,
     collection_mode,
     collection_instructions,
+    card_logo,
 ):
     """Render a local proof without registering a live collection."""
     from edsl.surveys.paper import render_paper
+    from edsl.surveys.paper_card import load_card_logo
 
     from .humanize import (
         _load_survey_object,
@@ -107,20 +119,20 @@ def export_pdf(
     _different(destination, survey, schema)
     study = _load_survey_object(survey, local=True)
     settings = _read_json_or_gzip(schema) if schema else {}
-    if (
-        page_size
-        or collection_mode
-        or collection_instructions is not None
-    ):
-        survey_settings = settings["survey"] = settings.get("survey") or {}
-        opts = survey_settings["paper"] = survey_settings.get("paper") or {}
-        if page_size:
-            opts["page_size"] = page_size
-        set_collection_options(opts, collection_mode, collection_instructions)
+    set_print_defaults(
+        settings,
+        page_size=page_size,
+        collection_mode=collection_mode,
+        collection_instructions=collection_instructions,
+    )
     if settings:
         _validate_humanize_schema(study, settings, survey)
     pdf, layout = render_paper(
-        study, title, humanize_schema=settings, fillable=fillable
+        study,
+        title,
+        humanize_schema=settings,
+        fillable=fillable,
+        card_logo=load_card_logo(settings, card_logo),
     )
     with private_output(destination) as target:
         target.write_bytes(pdf)
@@ -435,10 +447,7 @@ def _job_settings(schema, page_size):
     from .humanize import _read_json_or_gzip
 
     settings = _read_json_or_gzip(schema) if schema else {}
-    if page_size:
-        survey_settings = settings["survey"] = settings.get("survey") or {}
-        opts = survey_settings["paper"] = survey_settings.get("paper") or {}
-        opts["page_size"] = page_size
+    set_print_defaults(settings, page_size=page_size)
     return settings
 
 
@@ -460,24 +469,35 @@ def _load_job(path):
 @click.option("--schema", type=FILE, help="Optional Humanize JSON with paper settings.")
 @click.option("--page-size", type=PAGE_SIZE)
 @click.option(
+    "--card-logo",
+    type=FILE,
+    help="Image file for a card's logo. Without it, the schema's card logo is "
+    "fetched from your asset library.",
+)
+@click.option(
     "--transcribe-model",
     help="Vision model that will read handwriting and unclear marks, such as gpt-4o. "
     "Prints an AI notice; read-scans --form uses it by default.",
 )
 @click.option("-o", "--output", "destination", type=DEST, required=True)
 @_guard
-def export_job_pdf(job, title, schema, page_size, transcribe_model, destination):
+def export_job_pdf(job, title, schema, page_size, card_logo, transcribe_model, destination):
     """Print one scannable version per scenario, to photocopy and read locally.
 
     JOB is a Jobs or Survey file without agents. Read the scans with
     ep jobs read-scans JOB SCANS --form PDF, passing this blank PDF.
     """
+    from edsl.surveys.paper_card import load_card_logo
     from edsl.surveys.paper_local import build_forms
 
     _different(destination, job, schema)
     settings = _job_settings(schema, page_size)
     pdf, form = build_forms(
-        _load_job(job), title, humanize_schema=settings, transcribe_model=transcribe_model
+        _load_job(job),
+        title,
+        humanize_schema=settings,
+        transcribe_model=transcribe_model,
+        card_logo=load_card_logo(settings, card_logo),
     )
     with private_output(destination) as target:
         target.write_bytes(pdf)

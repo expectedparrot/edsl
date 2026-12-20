@@ -111,7 +111,7 @@ def test_complete_question_roundtrip(kind, tmp_path):
     marked = tmp_path / "marked.pdf"
     assert fill_pdf(path, [{q.question_name: answer}, {}], marked)["sheets"] == 2
     pdf, _ = render_paper(
-        study, fillable=True, humanize_schema={"survey": {"paper": {"page_size": "a4"}}}
+        study, fillable=True, humanize_schema={"survey": {"paper": {"print_defaults": {"page_size": "a4"}}}}
     )
     path.write_bytes(pdf)
     proof = reader(str(path))
@@ -189,7 +189,7 @@ def test_card_and_packet(tmp_path):
     pdf, layout = render_paper(
         survey,
         code="EP1:mock",
-        humanize_schema={"survey": {"paper": {"page_size": "a5"}}},
+        humanize_schema={"survey": {"paper": {"print_defaults": {"page_size": "a5"}}}},
     )
     assert layout["page_count"] == 1
     source = tmp_path / "proof.pdf"
@@ -198,7 +198,7 @@ def test_card_and_packet(tmp_path):
     with pytest.raises(ValueError, match="exceeds"):
         render_paper(
             Survey([example("list"), example("rank"), example("budget")]),
-            humanize_schema={"survey": {"paper": {"page_size": "4x6"}}},
+            humanize_schema={"survey": {"paper": {"print_defaults": {"page_size": "4x6"}}}},
         )
 
 

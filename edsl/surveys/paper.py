@@ -200,9 +200,7 @@ def collection_copy(paper, mode, online, *, card=False):
             f"Scan to upload a photo or give this {item} to the organizer. Choose one.",
         ),
     }[mode]
-    custom = paper.get("collection_instructions", "").strip()
-    if card and not online and not custom:
-        custom = paper.get("card_instructions", "").strip()
+    custom = (paper.get("print_defaults", {}).get("collection_instructions") or "").strip()
     if online:
         heading = "Continue online"
         body = {
@@ -229,9 +227,12 @@ def render_paper(
     transcription_notice=None,
     humanize_schema=None,
     fillable=False,
+    card_logo=None,
 ):
     """Generate a proof, reusable single sheet, or a series of uniquely coded packets.
 
+    card_logo is the card logo's image bytes. This never fetches the schema's
+    logo itself: see paper_card.load_card_logo.
     With packets=0 a multi-page survey gets one unique packet automatically.
     The URL fragment identifies each sheet to the scanner without changing the
     phone upload endpoint. A printed packet must only be handed to one person.
@@ -251,7 +252,8 @@ def render_paper(
             validate_humanize_schema(survey, schema)
         except HumanizeSchemaValidationError as exc:
             raise ValueError(str(exc)) from exc
-    settings = (schema.get("survey") or {}).get("paper") or {}
+    paper = (schema.get("survey") or {}).get("paper") or {}
+    settings = paper.get("print_defaults", {})
     mode = settings.get("collection_mode") or "proctor"
     if not code and settings.get("transcribe_handwriting"):
         transcription_notice = "AI may read handwriting and proofreading marks. The organizer checks all drafts."
@@ -276,9 +278,11 @@ def render_paper(
     )
     renderer = _render
     if settings.get("page_size", "letter") not in ("letter", "a4"):
+        from functools import partial
+
         from .paper_card import render_card
 
-        renderer = render_card
+        renderer = partial(render_card, logo=card_logo)
     pdf, layout = renderer(*args)
     count = layout["page_count"]
     if not code or (count == 1 and not packets):
@@ -329,12 +333,12 @@ def _render(
     from reportlab.lib.pagesizes import A4, letter
 
     paper = (schema.get("survey") or {}).get("paper") or {}
-    size = paper.get("page_size", "letter")
+    size = paper.get("print_defaults", {}).get("page_size", "letter")
     dimensions = A4 if size == "a4" else letter
     pdf = Canvas(out, pagesize=dimensions)
     pdf.setTitle(title)
     ink, accent = "#162A38", "#006B63"
-    name_label = paper.get("name_label") or ""
+    name_label = paper.get("style", {}).get("name_label")
     LOGO = _logo()
     layout = dict(
         page_size=size, version=1, markers=CENTERS, fields=[], warnings=warnings

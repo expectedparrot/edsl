@@ -347,7 +347,7 @@ def test_header_name_line_is_read_into_a_trait(tmp_path):
     from edsl.jobs import Jobs
 
     survey = Survey([QuestionMultipleChoice(question_name="a", question_text="Pick", question_options=["x", "y"])])
-    schema = {"survey": {"paper": {"name_label": "Student name"}}}
+    schema = {"survey": {"paper": {"style": {"name_label": "Student name"}}}}
     pdf, form = build_forms(survey, "Quiz", humanize_schema=schema)
     assert form["layouts"][0]["name_box"]
     blank = tmp_path / "blank.pdf"

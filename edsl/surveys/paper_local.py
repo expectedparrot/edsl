@@ -94,14 +94,16 @@ def _fingerprint(survey, scenarios, title, schema, layouts) -> str:
     return hashlib.sha256(blob.encode()).hexdigest()[:10]
 
 
-def _renderer(schema):
+def _renderer(schema, card_logo=None):
     from .paper import _render
 
-    settings = ((schema or {}).get("survey") or {}).get("paper") or {}
-    if settings.get("page_size", "letter") not in ("letter", "a4"):
+    paper = ((schema or {}).get("survey") or {}).get("paper") or {}
+    if paper.get("print_defaults", {}).get("page_size", "letter") not in ("letter", "a4"):
+        from functools import partial
+
         from .paper_card import render_card
 
-        return render_card
+        return partial(render_card, logo=card_logo)
     return _render
 
 
@@ -113,16 +115,16 @@ AI_NOTICE = "AI may read handwriting and drawings on this form. Unclear answers 
 NAME_FIELD = "_name"
 
 
-def _render_versions(survey, scenarios, title, schema, code, notice=None):
+def _render_versions(survey, scenarios, title, schema, code, notice=None, card_logo=None):
     """Render every version with the given form code. Returns (pdfs, layouts, warnings)."""
     from .paper import collection_copy, paper_split
     from .paper_draw import print_text
 
-    settings = ((schema or {}).get("survey") or {}).get("paper") or {}
-    mode = settings.get("collection_mode") or "proctor"
+    paper = ((schema or {}).get("survey") or {}).get("paper") or {}
+    mode = paper.get("print_defaults", {}).get("collection_mode") or "proctor"
     if mode != "proctor":
         raise ValueError("Locally read forms are collected by the organizer. Use collection_mode='proctor'.")
-    renderer = _renderer(schema)
+    renderer = _renderer(schema, card_logo)
     pdfs, layouts, warnings = [], [], []
     label = print_text(title, "the survey title")
     for index, scenario in enumerate(scenarios):
@@ -148,7 +150,7 @@ def _render_versions(survey, scenarios, title, schema, code, notice=None):
     return pdfs, layouts, warnings
 
 
-def build_forms(job, title="Survey", *, humanize_schema=None, transcribe_model=None):
+def build_forms(job, title="Survey", *, humanize_schema=None, transcribe_model=None, card_logo=None):
     """Return (pdf_bytes, form) for a Job or Survey. form describes how to read scans.
 
     transcribe_model names the vision model that will read handwriting and
@@ -176,11 +178,13 @@ def build_forms(job, title="Survey", *, humanize_schema=None, transcribe_model=N
     # The identifier covers the printed layout, so a different EDSL release that
     # moves a bubble cannot silently misread sheets printed by this one.
     notice = AI_NOTICE if transcribe_model else None
-    _, layouts, _ = _render_versions(survey, scenarios, title, humanize_schema, PREPRESS, notice)
+    _, layouts, _ = _render_versions(
+        survey, scenarios, title, humanize_schema, PREPRESS, notice, card_logo
+    )
     form_id = _fingerprint(survey, scenarios, title, humanize_schema, layouts)
     code = PREFIX + form_id
     pdfs, layouts, warnings = _render_versions(
-        survey, scenarios, title, humanize_schema, code, notice
+        survey, scenarios, title, humanize_schema, code, notice, card_logo
     )
     writer = PdfWriter()
     manifests = []

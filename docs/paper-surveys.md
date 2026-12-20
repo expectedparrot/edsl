@@ -21,7 +21,7 @@ Read any warnings and check the printed instructions. Simple skip, jump and stop
 
 ## Decide how to collect the paper
 
-Set `survey.paper.collection_mode` in the Humanize schema or pass `--collection-mode` to `ep humanize schema create`, `ep surveys export-pdf` or `ep humanize paper create`. Both `Survey.to_pdf` and `Coop.create_paper_form` accept the same keyword. One QR serves the scanner and, where applicable, the participant's phone.
+Set `survey.paper.print_defaults.collection_mode` in the Humanize schema or pass `--collection-mode` to `ep humanize schema create`, `ep surveys export-pdf` or `ep humanize paper create`. Both `Survey.to_pdf` and `Coop.create_paper_form` accept the same keyword. One QR serves the scanner and, where applicable, the participant's phone.
 
 | Mode | What the participant sees | Phone uploads |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ ep surveys export-pdf survey.ep --collection-mode proctor --collection-instructi
 ep humanize paper create UUID --collection-mode either --packets 30 -o forms.pdf
 ```
 
-Use `survey.paper.collection_instructions` for up to 100 characters of custom return text. Check the fit and wording on a proof. This overrides the body on cards and sheets, while preserving the heading and any required continuation directions.
+Use `survey.paper.print_defaults.collection_instructions` for up to 100 characters of custom return text. Check the fit and wording on a proof. This overrides the body on cards and sheets, while preserving the heading and any required continuation directions.
 
 ## Print and read scans locally from a Job
 
@@ -47,7 +47,7 @@ ep jobs export-pdf quiz.ep --title "Unit 3 quiz" --schema paper.json --transcrib
 ep jobs read-scans quiz.ep scans.pdf --form quiz.pdf --review-survey review-survey.ep -o results.ep
 ```
 
-Set `survey.paper.name_label` (such as "Student name") in `paper.json` to print a name line on every page. Circles, X marks on scales and brackets are read automatically, and drawings are digitized into strokes. Clear but imperfect marks are decided and explained in each answer's comment. With `--transcribe-model`, which prints an AI notice on the form, a vision model reads handwriting and the name (`agent.paper_name`). Only real conflicts stay `None` and are counted in `data.needs_people`; `--review-survey` saves a Job that people can take in Humanize, and its responses go back in with `--readings`. `--corrections` overrides everything. In Python use `job.to_pdf(...)` and `job.read_scans(...)`. See `ep skills show edsl-paper-scans`.
+Set `survey.paper.style.name_label` (such as "Student name") in `paper.json` to print a name line on every page. Circles, X marks on scales and brackets are read automatically, and drawings are digitized into strokes. Clear but imperfect marks are decided and explained in each answer's comment. With `--transcribe-model`, which prints an AI notice on the form, a vision model reads handwriting and the name (`agent.paper_name`). Only real conflicts stay `None` and are counted in `data.needs_people`; `--review-survey` saves a Job that people can take in Humanize, and its responses go back in with `--readings`. `--corrections` overrides everything. In Python use `job.to_pdf(...)` and `job.read_scans(...)`. See `ep skills show edsl-paper-scans`.
 
 ## Collect paper and web responses together
 
@@ -110,7 +110,7 @@ A grid supports up to 12 columns, a list up to 20 lines and a distribution up to
 For a math question named `work`, keep the answer as free text and print square grid paper. The number of writing lines sets the height of the space. Use `lines` to switch back to ruled paper.
 
 ```bash
-ep humanize schema create --survey survey.ep --paper --paper-layout work=grid --writing-lines work=6 -o settings.json
+ep humanize schema create --survey survey.ep --paper-layout work=grid --writing-lines work=6 -o settings.json
 ep surveys export-pdf survey.ep --schema settings.json -o proof.pdf
 ```
 
@@ -122,7 +122,7 @@ The Python and HTTP interfaces use the same Humanize schema. Include only names 
     "work": {"paper": {"layout": "grid", "writing_lines": 6}},
     "contact": {"paper": {"layout": "phone"}},
     "score": {"format": {"type": "slider", "min": 0, "max": 100, "step": 5}},
-    "interval": {"paper": {"type": "slider", "min": 0, "max": 10, "step": 1}},
+    "interval": {"paper": {"min": 0, "max": 10, "step": 1}},
     "priorities": {"paper": {"layout": "boxes"}},
     "forecast": {"paper": {"layout": "histogram"}}
   }
@@ -173,7 +173,7 @@ Print the PDF once. Give one numbered set to each participant. Sheets can arrive
 
 For a group uploading together, issue one numbered packet per person. Have participants open the QR link on their own sheet. Each numbered link has room for the pages in its packet. Reusable forms allow 60 phone photos per minute. A busy form asks the participant to keep the photo and retry.
 
-With the default `packets=0`, a single-page form is reusable. A longer form, or one that continues online, needs a numbered packet for each person, so pass how many people will fill it in. Generate a new run for additional sets. Keep sheets from different runs in separate uploads.
+With the default `packets=0`, a single-page form is reusable. A longer form, or one that continues online, needs a numbered packet for each person, so pass how many people will fill it in. To start every run with the same number, such as a class of 30, set `survey.paper.print_defaults.packets`. Generate a new run for additional sets. Keep sheets from different runs in separate uploads.
 
 ### Automatic handwriting and proofreading drafts
 
@@ -221,7 +221,7 @@ A fillable proof is for testing in a PDF viewer. The filler makes a separate mar
 Use `survey.to_pdf("card.pdf", page_size="4x6", humanize_schema=settings)` for a local card proof. The four portrait sizes are `4x6`, `5x7`, `half-letter` and `a5`. Letter and A4 use the longer survey layout. Select the size under **Collect → Add Collection Method → Printable form** or set it from the CLI. Use **Collect → View PDF** to inspect an existing registered run. The same page lists forms created by an agent. Upload stacks from **Responses → Upload scans**.
 
 ```bash
-ep humanize schema create --survey talk.ep --paper --page-size 4x6 --collection-mode self_upload \
+ep humanize schema create --survey talk.ep --page-size 4x6 --collection-mode self_upload \
   --card-label "A note to the speaker" --card-note "No name needed." -o settings.json
 ep surveys export-pdf talk.ep --schema settings.json --title "Post-talk feedback" -o proof.pdf
 ep humanize paper create UUID --page-size 4x6 --collection-mode self_upload -o cards.pdf
@@ -236,15 +236,16 @@ The card footer shows the selected collection instructions and the QR. A mixed s
 Save the card style in a Humanize schema. Reuse it with `--base-schema`. A schema can also contain survey-specific settings, so check question names when reusing it for another survey.
 
 ```bash
+ep humanize assets upload mark.png
 ep humanize schema create --survey talk.ep --base-schema settings.json \
-  --card-font sans --card-accent '#8E3346' --card-logo mark.png \
-  --card-instructions "Photograph the whole card with all four corner marks visible." \
+  --card-font sans --card-accent '#8E3346' --card-logo-asset <asset-uuid> \
+  --collection-instructions "Photograph the whole card with all four corner marks visible." \
   -o seminar.json
 ep surveys export-pdf talk.ep --schema seminar.json --title "Post-talk feedback" -o proof.pdf
 ep surveys print-sheets proof.pdf --stock letter --copies 4 -o print-test.pdf
 ep humanize paper print-sheets cards.pdf --stock a4 -o print-run.pdf
 ```
 
-The logo is optional. Use a PNG up to 96 KiB, 1,600 pixels per side and 1.2 megapixels. The schema embeds the image. The font can be `serif` or `sans`. Custom instructions apply only to paper-only cards. Mixed surveys keep the directions for the online portion.
+The logo is optional. It comes from your asset library, like the survey's logo: a PNG, JPEG, WebP or GIF up to 2 MB and 4,096 pixels per side. Printing it locally needs a Coop login. To print a proof offline, pass the image with `--card-logo mark.png` on `export-pdf`, or `card_logo=` on `to_pdf`. The font can be `serif` or `sans`. Mixed surveys keep the directions for the online portion.
 
 Use the original flat card PDF. Both Letter and A4 fit two 4×6 or 5×7 cards. Half Letter fits twice on Letter and A5 fits twice on A4. Other combinations print one centered card. Print single-sided at 100%, turn off scaling, and check the first sheet with a ruler. Cut along the guides before scanning. One reusable card fills one sheet by default. Use `--copies` for additional reusable cards. Each numbered packet appears exactly once. Request more packets if needed. Keep the original PDF for test filling. Making a print sheet from a proof leaves the codes inactive.

@@ -3,7 +3,7 @@
 For a printable survey, use the `paper` extra and render a local proof. Set the page size, use saved question names and inspect the warnings and printed skip directions.
 
 ```bash
-ep humanize schema create --survey survey.ep --paper --page-size letter --collection-mode self_upload -o settings.json
+ep humanize schema create --survey survey.ep --page-size letter --collection-mode self_upload -o settings.json
 ep surveys export-pdf survey.ep --schema settings.json --title "Session feedback" -o proof.pdf
 ```
 

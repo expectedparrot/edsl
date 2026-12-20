@@ -3315,6 +3315,7 @@ class Jobs(MarkdownPreviewMixin, Base):
         title: str = "Survey",
         humanize_schema: Optional[dict] = None,
         transcribe_model: Optional[str] = None,
+        card_logo=None,
     ):
         """Print one scannable paper version per scenario (requires edsl[paper]).
 
@@ -3323,16 +3324,23 @@ class Jobs(MarkdownPreviewMixin, Base):
         and schema. The Job must not contain agents. Nothing is uploaded.
         transcribe_model names the vision model that will read handwriting; the
         form then prints a notice that AI may read it.
+        card_logo is an image file or bytes for a card's logo. Without it, a
+        schema's card logo is fetched from your asset library.
 
         Returns a FileStore holding the PDF.
         """
         import warnings
 
         from ..surveys.paper import pdf_file
+        from ..surveys.paper_card import load_card_logo
         from ..surveys.paper_local import build_forms
 
         data, form = build_forms(
-            self, title, humanize_schema=humanize_schema, transcribe_model=transcribe_model
+            self,
+            title,
+            humanize_schema=humanize_schema,
+            transcribe_model=transcribe_model,
+            card_logo=load_card_logo(humanize_schema, card_logo),
         )
         for warning in form["warnings"]:
             warnings.warn(warning, UserWarning, stacklevel=2)

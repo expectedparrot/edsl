@@ -171,10 +171,13 @@ def test_feedback_cards(size, dimensions):
     settings = {
         "survey": {
             "paper": {
-                "page_size": size,
-                "collection_mode": "self_upload",
-                "card_label": "Your feedback",
-                "card_note": "No name needed.",
+                "print_defaults": {
+                    "page_size": size,
+                    "collection_mode": "self_upload",
+                },
+                "style": {
+                    "card": {"label": "Your feedback", "note": "No name needed."}
+                },
             }
         }
     }
@@ -194,7 +197,7 @@ def test_feedback_cards(size, dimensions):
     assert set(doc.get_fields()) == set(study.question_names)
     assert layout["fields"][0]["bubbles"][2][0] == layout["fields"][2]["bubbles"][2][0]
     assert layout["qr_box"][1] > layout["fields"][-1]["box"][-1]
-    settings["survey"]["paper"]["collection_mode"] = "proctor"
+    settings["survey"]["paper"]["print_defaults"]["collection_mode"] = "proctor"
     pdf, _ = render_paper(study, code="EP1:mock", humanize_schema=settings)
     text = pdf_reader(io.BytesIO(pdf)).pages[0].extract_text()
     assert "Return your card" in text and "Scan to upload" not in text
@@ -213,7 +216,7 @@ def test_scan_notice_requires_self_upload():
             if phone:
                 paper["collection_mode"] = "self_upload"
             pdf, _ = render_paper(
-                survey(), code="mock", humanize_schema={"survey": {"paper": paper}}
+                survey(), code="mock", humanize_schema={"survey": {"paper": {"print_defaults": paper}}}
             )
             assert all(
                 ("Scan to upload" in page.extract_text()) == phone
@@ -224,7 +227,7 @@ def test_scan_notice_requires_self_upload():
 def test_direct_card_size_leaves_schema_unchanged(tmp_path):
     import copy
 
-    schema = {"survey": {"paper": {"page_size": "letter", "collection_mode": "either"}}}
+    schema = {"survey": {"paper": {"print_defaults": {"page_size": "letter", "collection_mode": "either"}}}}
     original = copy.deepcopy(schema)
     dest = tmp_path / "card.pdf"
     survey().to_pdf(dest, page_size="4x6", humanize_schema=schema)
@@ -246,7 +249,7 @@ def test_collection_mode_printing(tmp_path, size, mode, copy):
     import io
 
     reader = pytest.importorskip("PyPDF2").PdfReader
-    settings = {"survey": {"paper": {"collection_mode": mode, "page_size": size}}}
+    settings = {"survey": {"paper": {"print_defaults": {"collection_mode": mode, "page_size": size}}}}
     data, layout = render_paper(survey(), humanize_schema=settings)
     text = " ".join(reader(io.BytesIO(data)).pages[0].extract_text().split())
     assert copy in text
@@ -263,7 +266,7 @@ def test_collection_mode_printing(tmp_path, size, mode, copy):
         collection_instructions="Leave in the box.",
     )
     assert "Leave in the box." in reader(str(proof)).pages[0].extract_text()
-    assert settings["survey"]["paper"]["collection_mode"] == mode
+    assert settings["survey"]["paper"]["print_defaults"]["collection_mode"] == mode
 
 
 def test_collection_mode_default_and_hybrid():
@@ -272,14 +275,16 @@ def test_collection_mode_default_and_hybrid():
     from edsl.coop.coop_humanize_schema import PaperSurveySettings
 
     reader = pytest.importorskip("PyPDF2").PdfReader
-    assert PaperSurveySettings().collection_mode == "proctor"
+    assert PaperSurveySettings().print_defaults.collection_mode == "proctor"
     for size in ("4x6", "letter"):
         settings = {
             "survey": {
                 "paper": {
-                    "collection_mode": "proctor",
-                    "page_size": size,
-                    "collection_instructions": "Hand it in at the door.",
+                    "print_defaults": {
+                        "collection_mode": "proctor",
+                        "page_size": size,
+                        "collection_instructions": "Hand it in at the door.",
+                    },
                     "modes": {"again": "online"},
                 }
             }
@@ -318,7 +323,7 @@ def test_legible_print_and_unambiguous_choices(size):
     from edsl import QuestionMultipleChoice
 
     reader = pytest.importorskip("PyPDF2").PdfReader
-    schema = {"survey": {"paper": {"page_size": size}}}
+    schema = {"survey": {"paper": {"print_defaults": {"page_size": size}}}}
 
     def render(text, options):
         question = QuestionMultipleChoice(
@@ -364,7 +369,7 @@ def test_checkbox_instructions_and_collection_aware_stop(size, mode, action):
         study,
         code="https://example.org/paper",
         humanize_schema={
-            "survey": {"paper": {"page_size": size, "collection_mode": mode}},
+            "survey": {"paper": {"print_defaults": {"page_size": size, "collection_mode": mode}}},
             "questions": {
                 "places": {"exclusive_options": ["None"]},
                 "note": {"optional": True},
@@ -404,9 +409,78 @@ def test_card_fits_long_prompt_and_scale_without_smaller_bubbles():
     _, layout = render_paper(
         study,
         code="EP1:mock",
-        humanize_schema={"survey": {"paper": {"page_size": "4x6"}}},
+        humanize_schema={"survey": {"paper": {"print_defaults": {"page_size": "4x6"}}}},
     )
     fields = layout["fields"]
     assert len(fields) == 4 and layout["page_count"] == 1
     assert len({y for _, y in fields[1]["bubbles"]}) == 1
     assert len({y for _, y in fields[2]["bubbles"]}) == 2
+
+
+def test_unset_and_empty_text_settings():
+    from pydantic import ValidationError
+
+    from edsl.coop.coop_humanize_schema import PaperSurveySettings
+    from edsl.surveys.paper import collection_copy
+
+    for blank in ({"name_label": " "}, {"card": {"note": ""}}):
+        with pytest.raises(ValidationError):
+            PaperSurveySettings.model_validate({"style": blank})
+    style = PaperSurveySettings().style
+    assert style.name_label is None and style.card.note is None
+    standard = "Please return this card to the organizer."
+    for unset in (None, ""):
+        paper = {"print_defaults": {"collection_instructions": unset}}
+        assert collection_copy(paper, "proctor", [], card=True)[1] == standard
+    paper = {"print_defaults": {"collection_instructions": "Drop it in the tray."}}
+    assert collection_copy(paper, "proctor", [], card=True)[1] == "Drop it in the tray."
+
+
+def test_card_logo(monkeypatch):
+    import io
+
+    from PIL import Image
+
+    from edsl.surveys import paper_card
+
+    jpeg = io.BytesIO()
+    Image.new("RGB", (2400, 600), "#923345").save(jpeg, "JPEG")
+    logo = paper_card.logo_image(jpeg.getvalue())
+    assert max(logo.getSize()) == 800
+    with pytest.raises(ValueError, match="PNG, JPEG, WebP or GIF"):
+        paper_card.logo_image(b"not an image")
+
+    asset = {"type": "asset", "asset_uuid": "4f1c2a52-8d1e-4c3b-9a07-2b6f0e1d9c11"}
+    schema = {
+        "survey": {
+            "paper": {
+                "print_defaults": {"page_size": "4x6"},
+                "style": {"card": {"logo": asset}},
+            }
+        }
+    }
+    fetched = []
+
+    class Asset:
+        url = "https://storage.example/logo"
+
+    class Response:
+        content = b"from the library"
+
+        def raise_for_status(self):
+            pass
+
+    class Coop:
+        def get_human_survey_asset(self, uuid):
+            fetched.append(uuid)
+            return Asset()
+
+    monkeypatch.setattr("edsl.coop.Coop", Coop)
+    monkeypatch.setattr("requests.get", lambda url, timeout: Response())
+    assert paper_card.load_card_logo(schema, b"given") == b"given"
+    assert fetched == []
+    assert paper_card.load_card_logo(schema) == b"from the library"
+    assert fetched == [asset["asset_uuid"]]
+    # Sheets have no logo, so nothing is fetched for them.
+    schema["survey"]["paper"]["print_defaults"]["page_size"] = "letter"
+    assert paper_card.load_card_logo(schema) is None and len(fetched) == 1

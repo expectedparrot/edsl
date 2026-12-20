@@ -7,7 +7,7 @@ This local example starts from scratch. If a survey already exists, use its save
 ```bash
 ep surveys create --question-type linear_scale --question-name rating --question-text "How clear was the talk?" --option-json 1 --option-json 2 --option-json 3 --option-json 4 --option-json 5 --option-label "1=Unclear" --option-label "5=Very clear" --output talk.ep
 ep surveys add-question talk.ep --question-type free_text --question-name comments --question-text "What could the speaker improve?"
-ep humanize schema create --survey talk.ep --paper --page-size 4x6 --collection-mode self_upload --optional comments --writing-lines comments=3 --card-label "A note to the speaker" --card-accent '#006D70' --card-font serif -o card.json
+ep humanize schema create --survey talk.ep --page-size 4x6 --collection-mode self_upload --optional comments --writing-lines comments=3 --card-label "A note to the speaker" --card-accent '#006D70' --card-font serif -o card.json
 ep humanize schema validate --survey talk.ep --schema card.json
 ep surveys export-pdf talk.ep --schema card.json --title "Post-talk feedback" -o card.pdf
 ep surveys print-sheets card.pdf --stock letter --copies 4 -o proof-sheets.pdf
@@ -20,8 +20,8 @@ This produces a one-card proof and two Letter sheets of two cards each. Both PDF
 Start with the [question decision table](questions.md) when choosing a response format. For example, a math explanation on graph paper uses `free_text`. A curve that must be analyzed as coordinates uses `drawing`.
 
 - Use `letter` or `a4` for a full questionnaire or exam. Use `4x6`, `5x7`, `half-letter` or `a5` for one-sided cards. Short consecutive scales with matching options and labels can share a header. If content overflows, try a sheet before editing the researcher's questions.
-- Put print settings under `survey.paper`. CLI flag names map to snake case, such as `--page-size` to `page_size`. Use `--paper` for `enabled`. Use `--writing-lines comments=3` for `questions.comments.paper.writing_lines` (1–20). Cards default to two lines.
-- Card controls include `--card-label`, `--card-note`, `--card-accent '#8E3346'`, `--card-font serif|sans` and `--card-instructions` (paper-only submissions, up to 100 characters). `--card-logo mark.png` embeds `card_logo_png` as base64. The PNG limit is 96 KiB, 1,600 pixels per side and 1.2 megapixels. Check legibility and contrast. Only promise anonymity when the questions and collection process support it.
+- Put print settings under `survey.paper`. `print_defaults` has what can be changed for each print run: `packets`, `page_size`, `collection_mode`, `collection_instructions` and `transcribe_handwriting`. `style` has how the sheets look: `name_label` and `card`. CLI flag names map to snake case, such as `--page-size` to `print_defaults.page_size`. Set `--packets` to the usual group size, such as a class of 30. Use `--writing-lines comments=3` for `questions.comments.paper.writing_lines` (1–20). Cards default to two lines.
+- Card controls include `--card-label`, `--card-note`, `--card-accent '#8E3346'`, and `--card-font serif|sans`. For a logo, upload the image with `ep humanize assets upload mark.png` and pass `--card-logo-asset <asset-uuid>`. In a schema these are under `survey.paper.style.card`: `label`, `note`, `accent`, `font` and `logo` (`{"type": "asset", "asset_uuid": ...}`). Local printing fetches the logo from the asset library. Pass `--card-logo mark.png` to `export-pdf` to print a proof offline. Check legibility and contrast. Only promise anonymity when the questions and collection process support it.
 - Inspect printed instructions on each skip path. Simple jumps and stop rules have best-effort directions. Read warnings about complex rules and resolve ambiguous instructions before fielding.
 
 ### Choose writing space and scales
@@ -29,7 +29,7 @@ Start with the [question decision table](questions.md) when choosing a response 
 For a math question named `work`, keep the answer as free text and print square grid paper. The number of writing lines sets the height of the space. Use `lines` to switch back to ruled paper.
 
 ```bash
-ep humanize schema create --survey survey.ep --paper --paper-layout work=grid --writing-lines work=6 -o settings.json
+ep humanize schema create --survey survey.ep --paper-layout work=grid --writing-lines work=6 -o settings.json
 ep surveys export-pdf survey.ep --schema settings.json -o proof.pdf
 ```
 
@@ -41,7 +41,7 @@ The Python and HTTP interfaces use the same Humanize schema. Include only names 
     "work": {"paper": {"layout": "grid", "writing_lines": 6}},
     "contact": {"paper": {"layout": "phone"}},
     "score": {"format": {"type": "slider", "min": 0, "max": 100, "step": 5}},
-    "interval": {"paper": {"type": "slider", "min": 0, "max": 10, "step": 1}},
+    "interval": {"paper": {"min": 0, "max": 10, "step": 1}},
     "priorities": {"paper": {"layout": "boxes"}},
     "forecast": {"paper": {"layout": "histogram"}}
   }
@@ -60,7 +60,7 @@ The Python and HTTP interfaces use the same Humanize schema. Include only names 
 
 ## Collection mode
 
-Use one QR per page. Set `survey.paper.collection_mode` with `--collection-mode` on schema creation, local PDF export or registration. The settings below describe what to print and whether participants can send photos. Organizers can scan in every mode.
+Use one QR per page. Set `survey.paper.print_defaults.collection_mode` with `--collection-mode` on schema creation, local PDF export or registration. The settings below describe what to print and whether participants can send photos. Organizers can scan in every mode.
 
 | Request | Mode | Paper-only instructions |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ Use one QR per page. Set `survey.paper.collection_mode` with `--collection-mode`
 | “Let each student send a photo” | `self_upload` | Scan to upload a photo with all four corners visible. |
 | “Students can upload or hand it in” | `either` | Upload or return the form. Choose one route. |
 
-To specify a drop box, use `--collection-mode proctor --collection-instructions "Leave your card in the box by the exit."`. This overrides the instruction text on cards and sheets. Keep it within 100 characters and check fit. The heading, QR behavior and online continuation directions still follow the mode. Legacy `card_instructions` is a fallback for paper-only cards. Check existing custom text whenever switching modes.
+To specify a drop box, use `--collection-mode proctor --collection-instructions "Leave your card in the box by the exit."`. This overrides the instruction text on cards and sheets. Keep it within 100 characters and check fit. The heading, QR behavior and online continuation directions still follow the mode. Check existing custom text whenever switching modes.
 
 Use numbered packets when duplicate submission is possible. The same QR can also open the online section even when phone uploads are disabled.
 
@@ -80,15 +80,15 @@ For a numerical question, set `questions.NAME.paper.digits` to 1–12 for an uns
 
 The first unsupported question or explicit `online` starts the browser section, including all later questions. `paper` requires print support at that position and `auto` restores the default. If the first question requires the browser, use a web survey. A local write-in fallback cannot enable scan collection for that instrument.
 
-For a survey with a printed `rating` and an interview called `followup`, configure a question-by-question presentation. Save the settings with the deployed survey. For example, the following fragment requests 20 distinct packets.
+For a survey with a printed `rating` and an interview called `followup`, configure a question-by-question presentation. Save the settings with the deployed survey. For example, the following fragment prints 20 numbered packets unless a run asks for another number.
 
 ```json
 {
   "survey": {
     "paper": {
-      "enabled": true, "page_size": "a4", "collection_mode": "self_upload",
-      "packets": 20, "modes": {"rating": "paper", "followup": "online"},
-      "allow_online_first": false
+      "modes": {"rating": "paper", "followup": "online"},
+      "allow_online_first": false,
+      "print_defaults": {"packets": 20, "page_size": "a4", "collection_mode": "self_upload"}
     }
   }
 }

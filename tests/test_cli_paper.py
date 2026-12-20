@@ -20,6 +20,9 @@ pytest.importorskip("reportlab")
 pypdf = pytest.importorskip("PyPDF2")
 
 
+ASSET = "4f1c2a52-8d1e-4c3b-9a07-2b6f0e1d9c11"
+
+
 def run(*args, fail=False):
     result = CliRunner().invoke(app, [str(x) for x in args])
     assert (result.exit_code != 0) == fail, (result.output, result.exception)
@@ -44,7 +47,7 @@ def test_schema_and_pdf(tmp_path):
     src = tmp_path / "survey.json"
     src.write_text(json.dumps(study.to_dict()))
     conf = tmp_path / "settings.json"
-    cmd = ["humanize", "schema", "create", "--survey", src, "--paper"]
+    cmd = ["humanize", "schema", "create", "--survey", src]
     run(
         *cmd,
         "--packets",
@@ -63,7 +66,14 @@ def test_schema_and_pdf(tmp_path):
         conf
     )
     settings = json.loads(conf.read_text())
-    assert settings["survey"]["paper"]["packets"] == 300
+    assert settings["survey"]["paper"] == {
+        "modes": {"next_visit": "online"},
+        "print_defaults": {
+            "packets": 300,
+            "page_size": "a4",
+            "collection_mode": "self_upload",
+        },
+    }
     invalid = CliRunner().invoke(app, [*map(str, cmd), "--packets", "501"])
     assert invalid.exit_code == 2 and "500" in invalid.output
     assert settings["questions"]["why"]["paper"]["writing_lines"] == 6
@@ -232,7 +242,7 @@ def test_card_cli(tmp_path):
         "-o",
         conf,
     )
-    assert json.loads(conf.read_text())["survey"]["paper"]["page_size"] == "4x6"
+    assert json.loads(conf.read_text())["survey"]["paper"]["print_defaults"]["page_size"] == "4x6"
     dest = tmp_path / "card.pdf"
     info = run(
         "surveys",
@@ -279,27 +289,29 @@ def test_branded_cards_and_cut_sheets(tmp_path):
         *cmd,
         "--base-schema",
         base,
-        "--card-logo",
-        logo,
+        "--card-logo-asset",
+        ASSET,
         "--card-accent",
         "#923345",
         "--card-font",
         "sans",
-        "--card-instructions",
+        "--collection-instructions",
         "Show all four marks.",
         "-o",
         schema
     )
     settings = json.loads(schema.read_text())
-    card = settings["survey"]["paper"]
-    assert card["card_logo_png"].startswith("iVBOR")
-    assert card["card_accent"] == "#923345" and card["card_label"] == "Seminar"
+    card = settings["survey"]["paper"]["style"]["card"]
+    assert card["logo"] == {"type": "asset", "asset_uuid": ASSET}
+    assert card["accent"] == "#923345" and card["label"] == "Seminar"
+    assert card["font"] == "sans"
+    print_defaults = settings["survey"]["paper"]["print_defaults"]
+    assert print_defaults["collection_instructions"] == "Show all four marks."
     run(*cmd, "--card-accent", "red", fail=True)
-    run(*cmd, "--card-logo", src, fail=True)
-    logo.write_bytes(bytes(98305))
-    run(*cmd, "--card-logo", logo, fail=True)
+    run(*cmd, "--card-logo-asset", "mark.png", fail=True)
     proof = tmp_path / "proof.pdf"
-    run("surveys", "export-pdf", src, "--schema", schema, "-o", proof)
+    # A file given here is printed instead of fetching the schema's asset.
+    run("surveys", "export-pdf", src, "--schema", schema, "--card-logo", logo, "-o", proof)
     page = pypdf.PdfReader(str(proof)).pages[0]
     assert "Show all four marks." in page.extract_text()
     assert "/XObject" in page["/Resources"]
@@ -329,11 +341,11 @@ def test_collection_modes_and_overrides(tmp_path, monkeypatch):
     src = tmp_path / "survey.json"
     src.write_text(json.dumps(study.to_dict()))
     base = tmp_path / "base.json"
-    base.write_text(json.dumps({"survey": {"paper": {"collection_mode": "proctor"}}}))
+    base.write_text(json.dumps({"survey": {"paper": {"print_defaults": {"collection_mode": "proctor"}}}}))
     conf = tmp_path / "either.json"
     cmd = ["humanize", "schema", "create", "--survey", src]
     run(*cmd, "--base-schema", base, "--collection-mode", "either", "-o", conf)
-    assert json.loads(conf.read_text())["survey"]["paper"] == {
+    assert json.loads(conf.read_text())["survey"]["paper"]["print_defaults"] == {
         "collection_mode": "either"
     }
     run(*cmd, "--collection-instructions", "a" * 101, fail=True)
@@ -377,7 +389,7 @@ def test_bracket_layout(tmp_path):
     src=tmp_path/"hours.json"
     src.write_text(json.dumps(Survey([q]).to_dict()))
     conf=tmp_path/"settings.json"
-    run("humanize","schema","create","--survey",src,"--paper","--paper-layout","window=bracket","-o",conf)
+    run("humanize","schema","create","--survey",src,"--paper-layout","window=bracket","-o",conf)
     proof=tmp_path/"bracket.pdf"
     run("surveys","export-pdf",src,"--schema",conf,"--fillable","-o",proof)
     reader=pypdf.PdfReader(str(proof))

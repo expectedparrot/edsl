@@ -4963,33 +4963,42 @@ class Survey(Base):
         collection_mode: Optional[str] = None,
         collection_instructions: Optional[str] = None,
         fillable: bool = False,
+        card_logo=None,
     ) -> FileStore:
         """Print a local proof with best-effort routing hints (requires edsl[paper]).
 
         Choose proctor, self_upload or either for collection_mode. Override
         the printed directions with collection_instructions. Use
         Coop.create_paper_form on a human survey to enable scan collection.
+        card_logo is an image file or bytes for a card's logo. Without it, a
+        schema's card logo is fetched from your asset library.
         """
         import warnings
 
         from .paper import pdf_file, render_paper
+        from .paper_card import load_card_logo
 
-        if any(
-            value is not None
-            for value in (page_size, collection_mode, collection_instructions)
-        ):
+        chosen = {
+            name: value
+            for name, value in (
+                ("page_size", page_size),
+                ("collection_mode", collection_mode),
+                ("collection_instructions", collection_instructions),
+            )
+            if value is not None
+        }
+        if chosen:
             humanize_schema = dict(humanize_schema or {})
             settings = humanize_schema.get("survey") or {}
             paper = dict(settings.get("paper") or {})
-            if page_size is not None:
-                paper["page_size"] = page_size
-            if collection_mode is not None:
-                paper["collection_mode"] = collection_mode
-            if collection_instructions is not None:
-                paper["collection_instructions"] = collection_instructions
+            paper["print_defaults"] = {**(paper.get("print_defaults") or {}), **chosen}
             humanize_schema["survey"] = {**settings, "paper": paper}
         data, layout = render_paper(
-            self, title, humanize_schema=humanize_schema, fillable=fillable
+            self,
+            title,
+            humanize_schema=humanize_schema,
+            fillable=fillable,
+            card_logo=load_card_logo(humanize_schema, card_logo),
         )
         for warning in layout["warnings"]:
             warnings.warn(warning, UserWarning, stacklevel=2)

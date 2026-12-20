@@ -388,25 +388,51 @@ PaperCollectionMode = Literal["proctor", "self_upload", "either"]
 PaperPageSize = Literal["letter", "a4", "4x6", "5x7", "half-letter", "a5"]
 
 
-class PaperSurveySettings(HumanizeSchemaBase):
-    """Defaults for future paper forms. Registration remains an explicit action."""
+class PaperCardSettings(HumanizeSchemaBase):
+    """How cards look: every page size except Letter and A4."""
 
-    enabled: bool = Field(default=True, strict=True)
-    collection_mode: PaperCollectionMode = "proctor"
-    collection_instructions: str = Field(default="", max_length=100)
-    transcribe_handwriting: bool = Field(default=False, strict=True)
+    label: str = Field(default="Feedback", max_length=42)
+    note: Optional[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
+    ] = None
+    accent: str = Field(default="#006D70", pattern=r"^#[0-9A-Fa-f]{6}$")
+    font: Literal["serif", "sans"] = "serif"
+    # An image from the author's asset library, like the survey's logo. None: no logo.
+    logo: Optional[ImageSource] = None
+
+
+class PaperStyleSettings(HumanizeSchemaBase):
+    """How the printed sheets look. It can't be changed for one print run."""
+
     # Prints a write-in line in the header of every page, such as "Student name".
-    name_label: str = Field(default="", max_length=30)
+    name_label: Optional[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30)]
+    ] = None
+    card: PaperCardSettings = Field(default_factory=PaperCardSettings)
+
+
+class PaperPrintDefaults(HumanizeSchemaBase):
+    """What a new print run starts with. Each can be changed when printing."""
+
+    # Numbered packets, one per person. 0 prints one reusable sheet.
+    packets: int = Field(default=0, ge=0, le=500, strict=True)
     page_size: PaperPageSize = "letter"
-    card_label: str = Field(default="Feedback", max_length=42)
-    card_note: str = Field(default="", max_length=50)
-    card_accent: str = Field(default="#006D70", pattern=r"^#[0-9A-Fa-f]{6}$")
-    card_font: Literal["serif", "sans"] = "serif"
-    card_logo_png: Optional[str] = Field(default=None, max_length=131072)
-    card_instructions: str = Field(default="", max_length=100)
+    collection_mode: PaperCollectionMode = "proctor"
+    # A print run that leaves this out, or sends None, uses the survey's. "" prints none.
+    collection_instructions: Optional[
+        Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
+    ] = None
+    transcribe_handwriting: bool = Field(default=False, strict=True)
+
+
+class PaperSurveySettings(HumanizeSchemaBase):
+    """The survey on paper. Printing a form is a separate, explicit action."""
+
+    # Which questions are on paper, by question name.
     modes: dict[str, Literal["auto", "paper", "online"]] = Field(default_factory=dict)
     allow_online_first: bool = Field(default=False, strict=True)
-    packets: int = Field(default=0, ge=0, le=500, strict=True)
+    style: PaperStyleSettings = Field(default_factory=PaperStyleSettings)
+    print_defaults: PaperPrintDefaults = Field(default_factory=PaperPrintDefaults)
 
 
 class PaperNumberSettings(HumanizeSchemaBase):
@@ -1409,7 +1435,6 @@ NumericalRangeFormatSchema = NumericalFormatInputSchema
 class PaperBracketSettings(HumanizeSchemaBase):
     """A single bracket on an axis. Omitted bounds come from the question."""
 
-    type: Literal["slider"] = "slider"
     layout: Literal["bracket"]
     min: Optional[float] = Field(default=None, allow_inf_nan=False)
     max: Optional[float] = Field(default=None, allow_inf_nan=False)
@@ -1422,8 +1447,21 @@ class PaperBracketSettings(HumanizeSchemaBase):
         return self
 
 
-class PaperRangeSettings(NumericalFormatSliderSchema):
+class PaperRangeSettings(HumanizeSchemaBase):
+    """A printed scale to mark the low and the high end on."""
+
     layout: Literal["x", "bubbles"] = "x"
+    min: float = 0.0
+    max: float = 100.0
+    step: float = 1.0
+
+    @model_validator(mode="after")
+    def check_bounds(self) -> "PaperRangeSettings":
+        if self.min >= self.max:
+            raise ValueError("The scale's minimum must be less than its maximum.")
+        if not 0 < self.step <= self.max - self.min:
+            raise ValueError("The scale needs at least one step between its bounds.")
+        return self
 
 
 class NumericalRangeHumanizeSchema(QuestionHumanizeSchemaBase):

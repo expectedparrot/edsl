@@ -1,7 +1,7 @@
 """Single-sided feedback cards. Use a 432-unit height and the stock's aspect ratio."""
 
-import base64
 import io
+from pathlib import Path
 
 from .paper import (
     CHOICES,
@@ -24,22 +24,57 @@ HEIGHT = 432
 LEFT = 22
 
 
-def logo_image(encoded):
-    """Only bounded, embedded PNGs. Never open a path or a URL from a schema."""
+# The asset library's limits, so any logo it accepts prints.
+LOGO_MAX_BYTES = 2 * 1024 * 1024
+LOGO_MAX_SIDE = 4096
+
+
+def logo_image(data):
+    """A card logo from image bytes, shrunk to what a card needs."""
     from PIL import Image
     from reportlab.lib.utils import ImageReader
 
     try:
-        raw = base64.b64decode(encoded, validate=True)
-        with Image.open(io.BytesIO(raw), formats=("PNG",)) as image:
-            if max(image.size) > 1600 or image.width * image.height > 1200000:
+        if len(data) > LOGO_MAX_BYTES:
+            raise ValueError("Use a smaller card logo.")
+        with Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "WEBP", "GIF")) as image:
+            if max(image.size) > LOGO_MAX_SIDE:
                 raise ValueError("Use a smaller card logo.")
             image.load()
-            return ImageReader(image.convert("RGBA"))
+            logo = image.convert("RGBA")
     except (ValueError, OSError, Image.DecompressionBombError) as exc:
         raise ValueError(
-            "Use a valid PNG logo up to 96 KiB, 1600 pixels per side and 1.2 megapixels."
+            "Use a PNG, JPEG, WebP or GIF logo up to 2 MB and 4096 pixels per side."
         ) from exc
+    # Printed at most 65 by 17 points, so this is well over 300 dpi.
+    logo.thumbnail((800, 800))
+    return ImageReader(logo)
+
+
+def load_card_logo(schema, card_logo=None):
+    """The card logo for printing locally, as bytes, or None for no logo.
+
+    A file or bytes given here win. Otherwise the schema's asset is fetched from
+    the asset library, which needs a Coop login. Sheets have no logo, so nothing
+    is fetched for Letter or A4.
+    """
+    if card_logo is not None:
+        return card_logo if isinstance(card_logo, bytes) else Path(card_logo).read_bytes()
+    paper = ((schema or {}).get("survey") or {}).get("paper") or {}
+    if paper.get("print_defaults", {}).get("page_size", "letter") in ("letter", "a4"):
+        return None
+    source = paper.get("style", {}).get("card", {}).get("logo")
+    if not source:
+        return None
+    import requests
+
+    from ..coop import Coop
+
+    asset = Coop().get_human_survey_asset(source["asset_uuid"])
+    # A signed storage URL, so the Coop API key must not be sent with it.
+    response = requests.get(asset.url, timeout=60)
+    response.raise_for_status()
+    return response.content
 
 
 def render_card(
@@ -53,6 +88,7 @@ def render_card(
     online,
     tokens=None,
     count=None,
+    logo=None,
 ):
     try:
         from reportlab.lib.pagesizes import A5
@@ -61,13 +97,14 @@ def render_card(
         raise ImportError("Install edsl[paper] to print cards.") from exc
 
     paper = schema["survey"]["paper"]
-    accent = paper.get("card_accent", ACCENT)
-    logo = logo_image(paper["card_logo_png"]) if paper.get("card_logo_png") else None
-    sans = paper.get("card_font") == "sans"
+    card = paper.get("style", {}).get("card", {})
+    accent = card.get("accent", ACCENT)
+    logo = logo_image(logo) if logo else None
+    sans = card.get("font") == "sans"
     title_font = "Helvetica-Bold" if sans else "Times-Roman"
     prompt_font = "Helvetica-Bold" if sans else "Times-BoldItalic"
     footer_font = "Helvetica-Bold" if sans else "Times-Bold"
-    size = paper["page_size"]
+    size = paper["print_defaults"]["page_size"]
     stock = {"4x6": (288, 432), "5x7": (360, 504), "half-letter": (396, 612), "a5": A5}[
         size
     ]
@@ -166,7 +203,7 @@ def render_card(
         pdf.setFillColor(accent)
         pdf.rect(0, HEIGHT - 4, width, 4, fill=1, stroke=0)
         draw_markers(pdf, centers, HEIGHT, 17)
-        subtitle = print_text(paper.get("card_label", "Feedback"), "card label").upper()
+        subtitle = print_text(card.get("label", "Feedback"), "card label").upper()
         label_text = " ".join(subtitle)
         label_width = pdf.stringWidth(label_text, "Helvetica-Bold", 7.2)
         logo_width = 0
@@ -414,11 +451,11 @@ def render_card(
         end = lines(369, body, qr_left - LEFT - 2, pt=9, leading=10.5)
         if end > 402:
             raise ValueError("Card instructions exceed available space.")
-        if paper.get("card_note"):
+        if card.get("note"):
             label(
                 LEFT,
                 end + 1,
-                paper["card_note"],
+                card["note"],
                 "Helvetica-Oblique",
                 9,
                 "#616565",

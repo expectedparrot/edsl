@@ -57,7 +57,7 @@ Use a bracket for one continuous interval on one day. If someone can attend seve
 
 ```bash
 ep surveys create --question-type numerical_range --question-name window --question-text "When can you attend? Use the 24-hour clock." --min-value 8 --max-value 20 --output meeting.ep
-ep humanize schema create --survey meeting.ep --paper --paper-layout window=bracket -o meeting.json
+ep humanize schema create --survey meeting.ep --paper-layout window=bracket -o meeting.json
 ep surveys export-pdf meeting.ep --schema meeting.json -o meeting.pdf
 printf '%s\n' '{"window":{"min":9,"max":13}}' > example.json
 ep surveys fill-pdf meeting.pdf --answers example.json -o marked.pdf
