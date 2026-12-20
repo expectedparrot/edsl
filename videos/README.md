@@ -8,20 +8,31 @@ The three GIFs in [gifs/](gifs/) follow the same coffee survey from design to da
 
 Record with a separate demo account that holds only what the [installer](../harnesses/README.md) puts there. Your own plugins, MCP servers, skills and settings then stay out of the recording. The account lives in one folder. It has its own Claude Code configuration (`CLAUDE_CONFIG_DIR`) and its own EDSL install (`XDG_DATA_HOME`, `XDG_BIN_HOME`). HOME stays unchanged, because on macOS Claude Code keeps its sign-in in your login keychain.
 
+In this `videos/` directory, install the recorder's dependencies:
+
 ```sh
 npm ci
 uvx --from playwright==1.55.0 playwright install chromium
-demo="$HOME/edsl-demo"
-mkdir -p "$demo/study"
-cd "$demo"
-export CLAUDE_CONFIG_DIR="$demo/claude" XDG_DATA_HOME="$demo/share" XDG_BIN_HOME="$demo/bin"
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- claude-code
-cd "$demo/study" && claude
 ```
 
-The installer signs the demo account in to Expected Parrot. It saves the key in `$demo/.env`, which `ep` finds from the study folder. In the last command, sign in to Claude Code, accept the folder trust question and type `/exit`. Then close that shell, or unset the three variables, so your own sessions use your normal setup. To record an unmerged branch, add `EDSL_REQUIREMENT=/path/to/edsl/checkout` in front of `bash`.
+Install EDSL into the demo account. The installer opens a browser to sign the account in to Expected Parrot and saves the key in `$demo/.env`, which `ep` finds from the study folder. To record an unmerged branch, add `EDSL_REQUIREMENT=/path/to/edsl/checkout` after the `|`.
 
-Run the remaining commands from this `videos/` directory, with `demo` set. `--demo "$demo"` gives the agent the same three variables, with `$demo/bin` first on PATH. Recordings default to `~/Movies/edsl-demos`. Use `-o` to choose a new filename for another take.
+```sh
+demo="$HOME/edsl-demo"
+mkdir -p "$demo/study"
+cd "$demo" && curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh |
+  CLAUDE_CONFIG_DIR="$demo/claude" XDG_DATA_HOME="$demo/share" XDG_BIN_HOME="$demo/bin" bash -s -- claude-code
+```
+
+Then open Claude Code once as the demo account. Sign in, accept the folder trust question and type `/exit`.
+
+```sh
+cd "$demo/study" && CLAUDE_CONFIG_DIR="$demo/claude" claude
+```
+
+The variables apply only to those commands, so your own sessions keep your normal setup.
+
+Go back to this `videos/` directory for the remaining commands, with `demo="$HOME/edsl-demo"` still set. `--demo "$demo"` gives the agent the same three variables, with `$demo/bin` first on PATH. Recordings default to `~/Movies/edsl-demos`. Use `-o` to choose a new filename for another take.
 
 ## Permissions
 
