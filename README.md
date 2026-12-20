@@ -231,32 +231,7 @@ Amp, Kiro CLI and Cline: see the [harness setup guide](harnesses/README.md#amp-k
 
 </details>
 
-The installer sets up EDSL once for use across your projects. [Setup options](harnesses/README.md#installing-the-agent-from-a-terminal)
-
-## Answer Survey Questions Inside Your Agent
-
-Experimental adapters let an agent administer a saved EDSL Survey using its
-host's question controls. EDSL validates and saves your answers; the adapter
-returns the receipt so the agent can continue with your input.
-
-| Harness | Question interface | Setup and status |
-| --- | --- | --- |
-| Pi | Choice lists, checkboxes, multiline editor | Installer enables the extension; tested with 1.8.0 |
-| OpenCode | Terminal dialogs and editor | Installer enables server and TUI plugins; tested with 1.19.6 |
-| Claude Code | Native MCP forms | Installer enables the plugin; requires 2.1.328+, tested with 2.1.337 |
-| Codex | Native MCP choices, text, and True/False fields for checkbox options | [Separate launcher](edsl/harnesses/codex/README.md); tested with 0.169.0 |
-| Antigravity CLI | Prototype only | **Not ready:** external MCP forms cancel before display in 1.5.25; [findings and reproduction](edsl/harnesses/antigravity/README.md) |
-
-Pi, OpenCode, and Claude Code collect answers when the agent invokes `ep ask`.
-Codex uses explicit `ask_user_survey` and `resume_user_survey` tools. Answers
-advance directly in Codex, with one final review; Escape opens navigation
-options. These integrations have been tested in local terminals. Other harnesses
-listed above have CLI and skill setup, but no verified question adapter yet.
-
-See [adapter setup and controls](harnesses/README.md#native-user-question-adapters)
-and the [host-neutral request/response contract](harnesses/user-input.md).
-To try the adapters before this branch is merged, use the
-[checkout installation instructions](harnesses/README.md#trying-the-adapters-from-a-checkout).
+The installer sets up EDSL once for use across your projects. [Setup options](harnesses/README.md#installing-the-agent-from-a-terminal) · [Answering survey questions in your agent’s own UI](harnesses/README.md#native-user-question-adapters)
 
 ## Build and Edit Surveys
 
