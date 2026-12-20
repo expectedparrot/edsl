@@ -58,11 +58,19 @@ class LedgerView:
         query += " ORDER BY e.kind,e.name_key,e.entity_id"
         with self._connect() as connection:
             rows = connection.execute(query, parameters).fetchall()
+            aliases: dict[str, list[str]] = {}
+            for alias in connection.execute(
+                "SELECT entity_id,alias FROM projected_entity_aliases ORDER BY alias_key"
+            ):
+                aliases.setdefault(str(alias["entity_id"]), []).append(str(alias["alias"]))
+            merged_into = self._merge_targets(connection)
         return [
             {
                 "entity_id": row["entity_id"],
                 "kind": row["kind"],
                 "name": row["name"],
+                "aliases": aliases.get(str(row["entity_id"]), []),
+                "merged_into": merged_into.get(str(row["entity_id"])),
                 "attributes": _decode(row["attributes_json"]),
                 "role": row["role"],
                 "identity": _decode(row["identity_json"]),
@@ -71,6 +79,35 @@ class LedgerView:
             }
             for row in rows
         ]
+
+    @staticmethod
+    def _merge_targets(connection: sqlite3.Connection) -> dict[str, str]:
+        """entity_id -> the entity it was finally merged into.
+
+        An entity merged into more than one destination (a recorded conflict) is left
+        unresolved, as is anything merged into it, until the conflict is settled.
+        """
+        edges: dict[str, set[str]] = {}
+        for row in connection.execute(
+            "SELECT source_entity_id,destination_entity_id FROM projected_entity_merge_edges"
+        ):
+            edges.setdefault(str(row[0]), set()).add(str(row[1]))
+        resolved: dict[str, str] = {}
+        for source in edges:
+            current, seen = source, {source}
+            while current in edges:
+                destinations = edges[current]
+                if len(destinations) != 1:
+                    current = ""
+                    break
+                (current,) = destinations
+                if current in seen:  # cycles are rejected on write; be defensive
+                    current = ""
+                    break
+                seen.add(current)
+            if current:
+                resolved[source] = current
+        return resolved
 
     def questions(self, *, kind: str | None = None) -> list[dict[str, Any]]:
         query = """
@@ -273,9 +310,16 @@ class LedgerView:
         """Current claims per entity and question; see :meth:`claims` for the cutoffs.
 
         With ``known_at``, entities and questions created after it are left out.
-        Names, merges and visibility always reflect the whole ledger.
+        Names, merges and visibility always reflect the whole ledger. An entity merged
+        into another is not listed; its claims appear under the entity it was merged into.
         """
-        entities = [item for item in self.entities(kind=kind) if item["visible"] is True]
+        all_entities = self.entities(kind=kind)
+        merged_into = {
+            item["entity_id"]: item["merged_into"] for item in all_entities if item["merged_into"]
+        }
+        entities = [
+            item for item in all_entities if item["visible"] is True and not item["merged_into"]
+        ]
         questions = [item for item in self.questions(kind=kind) if item["visible"] is True]
         if known_at is not None:
             created = self._created_at(known_at)
@@ -287,8 +331,10 @@ class LedgerView:
             for item in entities
         }
         for claim in claims:
-            if claim["subject_id"] in cells and claim["question_id"] in cells[claim["subject_id"]]:
-                cells[claim["subject_id"]][claim["question_id"]].append(claim)
+            # Claims about a merged duplicate count for the entity it was merged into.
+            subject_id = merged_into.get(claim["subject_id"], claim["subject_id"])
+            if subject_id in cells and claim["question_id"] in cells[subject_id]:
+                cells[subject_id][claim["question_id"]].append(claim)
         return {
             "kind": kind,
             "entities": entities,
@@ -324,7 +370,12 @@ class LedgerView:
         query += " ORDER BY conflict_type,conflict_id"
         with self._connect() as connection:
             rows = connection.execute(query, parameters).fetchall()
-        return [
+            competing = (
+                competing_value_conflicts(connection)
+                if conflict_type in (None, "competing_values")
+                else []
+            )
+        stored = [
             {
                 "conflict_id": row["conflict_id"],
                 "conflict_type": row["conflict_type"],
@@ -333,6 +384,9 @@ class LedgerView:
             }
             for row in rows
         ]
+        return sorted(
+            stored + competing, key=lambda item: (item["conflict_type"], item["conflict_id"])
+        )
 
     def question_challenges(
         self, *, question: str | None = None, status: str | None = None
@@ -612,3 +666,57 @@ class LedgerView:
                 }
             )
         return result
+
+
+def competing_value_conflicts(connection: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Open claims on one entity and question whose values differ while both are valid.
+
+    Computed from the current claims on every read rather than stored, so ending,
+    superseding or retracting a claim clears the conflict. Claims about a merged
+    duplicate count for the entity it was merged into. Agreeing claims (the same
+    value from several sources) are not a conflict.
+    """
+    merged_into = LedgerView._merge_targets(connection)
+    ends: dict[str, str] = {}
+    for row in connection.execute("SELECT claim_id,valid_to FROM projected_claim_validity_ends"):
+        claim_id, valid_to = str(row[0]), instant(str(row[1]))
+        if claim_id not in ends or valid_to < ends[claim_id]:
+            ends[claim_id] = valid_to
+    groups: dict[tuple[str, str], list[tuple[str, str, str | None, str]]] = {}
+    for row in connection.execute(
+        "SELECT claim_id,subject_id,question_id,value_json,valid_from "
+        "FROM projected_active_claims ORDER BY claim_id"
+    ):
+        claim_id = str(row[0])
+        subject_id = merged_into.get(str(row[1]), str(row[1]))
+        value = json.loads(str(row[3]))
+        canonical = json.dumps(
+            sorted(value, key=json.dumps) if isinstance(value, list) else value,
+            sort_keys=True,
+        )
+        groups.setdefault((subject_id, str(row[2])), []).append(
+            (claim_id, instant(str(row[4])), ends.get(claim_id), canonical)
+        )
+    conflicts = []
+    for (subject_id, question_id), claims in sorted(groups.items()):
+        if len({claim[3] for claim in claims}) < 2:
+            continue
+        involved: set[str] = set()
+        for index, (first, first_from, first_to, first_value) in enumerate(claims):
+            for second, second_from, second_to, second_value in claims[index + 1 :]:
+                overlaps = (first_to is None or second_from < first_to) and (
+                    second_to is None or first_from < second_to
+                )
+                if overlaps and first_value != second_value:
+                    involved.update((first, second))
+        if involved:
+            object_ids = sorted(involved)
+            conflicts.append(
+                {
+                    "conflict_id": "competing_values:" + ",".join(object_ids),
+                    "conflict_type": "competing_values",
+                    "object_ids": object_ids,
+                    "detail": {"subject_id": subject_id, "question_id": question_id},
+                }
+            )
+    return conflicts

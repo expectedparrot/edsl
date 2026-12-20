@@ -19,6 +19,7 @@ from .ledger import (
     canonical_bytes,
     new_domain_id,
 )
+from .ledger_values import check_claim_value
 from .ledger_view import LedgerView
 from .ledger_writer import LedgerWriter
 
@@ -69,41 +70,8 @@ class LedgerDatabase:
     ) -> dict[str, Any]:
         """Validate and append one atomic transaction to the authoritative ledger."""
         prepared = [self._operation(item) for item in operations]
-        question_types = {
-            str(question["question_id"]): str(question["value_type"])
-            for question in self.questions()
-        }
-        question_types.update(
-            {
-                str(operation.payload["question_id"]): str(operation.payload["value_type"])
-                for operation in prepared
-                if operation.type == "question.define"
-            }
-        )
-        normalized: list[Operation] = []
-        for operation in prepared:
-            if operation.type != "claim.assert":
-                normalized.append(operation)
-                continue
-            payload = dict(operation.payload)
-            question_id = str(payload["question_id"])
-            value_type = question_types.get(question_id)
-            if value_type is not None:
-                payload["value"] = self._normalize_claim_value(
-                    value_type,
-                    payload["value"],
-                )
-            normalized.append(
-                Operation(
-                    operation_id=operation.operation_id,
-                    type=operation.type,
-                    payload=payload,
-                    version=operation.version,
-                    requires=operation.requires,
-                    metadata=operation.metadata,
-                )
-            )
-        prepared = normalized
+        if any(operation.type == "claim.assert" for operation in prepared):
+            prepared = self._checked_claims(prepared)
         result = self.writer.commit(
             prepared,
             actor=actor,
@@ -118,6 +86,50 @@ class LedgerDatabase:
             "created": result["created"],
             "projection": result["projection"],
         }
+
+    def _checked_claims(self, prepared: list[Operation]) -> list[Operation]:
+        """Normalize Quantity values and check every claim value against its question.
+
+        Questions and entities defined earlier in the same transaction count.
+        """
+        questions = {
+            str(question["question_id"]): (
+                str(question["value_type"]),
+                dict(question["definition"] or {}),
+            )
+            for question in self.questions()
+        }
+        entity_kinds = {str(item["entity_id"]): str(item["kind"]) for item in self.entities()}
+        checked: list[Operation] = []
+        for operation in prepared:
+            if operation.type == "question.define":
+                payload = operation.payload
+                questions[str(payload["question_id"])] = (
+                    str(payload["value_type"]),
+                    dict(payload.get("definition") or {}),
+                )
+            elif operation.type == "entity.create":
+                entity_kinds[str(operation.payload["entity_id"])] = str(operation.payload["kind"])
+            if operation.type != "claim.assert":
+                checked.append(operation)
+                continue
+            payload = dict(operation.payload)
+            question = questions.get(str(payload["question_id"]))
+            if question is not None:
+                value_type, definition = question
+                payload["value"] = self._normalize_claim_value(value_type, payload["value"])
+                check_claim_value(value_type, definition, payload["value"], entity_kinds)
+            checked.append(
+                Operation(
+                    operation_id=operation.operation_id,
+                    type=operation.type,
+                    payload=payload,
+                    version=operation.version,
+                    requires=operation.requires,
+                    metadata=operation.metadata,
+                )
+            )
+        return checked
 
     @staticmethod
     def _normalize_claim_value(value_type: str, value: Any) -> Any:

@@ -65,7 +65,15 @@ def legacy_matrix(
 ) -> dict[str, Any]:
     """Adapt the lossless ledger matrix to EDSL's row-oriented projection contract."""
     projection = database.matrix(kind, valid_at=valid_at, known_at=known_at)
-    names = {item["entity_id"]: item["name"] for item in database.entities()}
+    _check_column_names(projection["questions"])
+    everyone = database.entities()
+    names = {item["entity_id"]: item["name"] for item in everyone}
+    merged_into = {item["entity_id"]: item["merged_into"] for item in everyone}
+
+    def reference(identifier: str) -> dict[str, Any]:
+        target = merged_into.get(identifier) or identifier
+        return {"entity_id": target, "name": names.get(target, target)}
+
     rows = []
     for entity in projection["entities"]:
         cells = {}
@@ -79,10 +87,13 @@ def legacy_matrix(
                 "values": values,
             }
             if str(question["value_type"]).startswith("Ref[") and values:
-                identifiers = values[0] if isinstance(values[0], list) else values
+                # One list of referenced entities per claim, so competing claims stay apart.
+                cell["claim_references"] = [
+                    [reference(item) for item in (value if isinstance(value, list) else [value])]
+                    for value in values
+                ]
                 cell["references"] = [
-                    {"entity_id": identifier, "name": names.get(identifier, identifier)}
-                    for identifier in identifiers
+                    item for group in cell["claim_references"] for item in group
                 ]
             cells[question["name"]] = cell
         rows.append({**entity, "cells": cells})
@@ -162,11 +173,35 @@ def _require_kind(kind: str | None) -> None:
         raise DossierError("export_kind_required", "Matrix exports require a kind")
 
 
+RESERVED_COLUMNS = frozenset({"entity_id", "entity_name"})
+
+
+def _check_column_names(questions: list[dict[str, Any]]) -> None:
+    """Refuse exports whose question names would overwrite each other."""
+    seen: set[str] = set()
+    for question in questions:
+        name = str(question["name"])
+        if name in RESERVED_COLUMNS:
+            raise DossierError(
+                "ambiguous_export_column",
+                f"Question {question['question_id']} is named {name!r}, which exports reserve "
+                "for the entity; hide it or define a differently named question",
+            )
+        if name in seen:
+            raise DossierError(
+                "ambiguous_export_column",
+                f"Two visible {question['subject_kind']} questions are named {name!r}; "
+                "hide one before exporting",
+            )
+        seen.add(name)
+
+
 def projection_records(matrix: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """Map a :func:`legacy_matrix` to one record per entity, plus a codebook.
 
     An answered cell gives its value, a contested cell the list of competing values,
-    an unanswered cell None. References give the referenced entity's name.
+    an unanswered cell None. References give the referenced entity's name (a list of
+    names for cardinality "many"), and competing references give one entry per claim.
     """
     questions = matrix["questions"]
     codebook = {
@@ -185,13 +220,13 @@ def projection_records(matrix: dict[str, Any]) -> tuple[list[dict[str, Any]], di
         }
         for question in questions:
             cell = row["cells"][question["name"]]
-            if cell.get("references"):
-                names = [item["name"] for item in cell["references"]]
-                record[question["name"]] = (
-                    names
-                    if question["definition"].get("cardinality", "one") == "many"
-                    else names[0]
-                )
+            if cell.get("claim_references"):
+                many = question["definition"].get("cardinality", "one") == "many"
+                answers = [
+                    [item["name"] for item in group] if many else group[0]["name"]
+                    for group in cell["claim_references"]
+                ]
+                record[question["name"]] = answers[0] if len(answers) == 1 else answers
             elif cell["state"] == "Answered":
                 record[question["name"]] = cell.get("value", cell.get("values"))
             elif cell["state"] == "Contested":

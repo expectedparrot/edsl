@@ -10,6 +10,7 @@ from typing import Any
 from .artifacts import ArtifactStore
 from .ledger import LedgerRepository
 from .ledger_projection import LedgerProjector
+from .ledger_view import competing_value_conflicts
 
 
 def diagnose(root: str | Path, *, rebuild: bool = False) -> dict[str, Any]:
@@ -34,6 +35,8 @@ def diagnose(root: str | Path, *, rebuild: bool = False) -> dict[str, Any]:
                    FROM projected_conflicts ORDER BY conflict_type,conflict_id"""
             )
         ]
+        connection.row_factory = None
+        conflicts += competing_value_conflicts(connection)
         retained_reports = [
             (str(row[0]), json.loads(str(row[1])))
             for row in connection.execute(

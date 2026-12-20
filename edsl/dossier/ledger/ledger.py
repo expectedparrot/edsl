@@ -17,13 +17,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ._compat import TOMLDecodeError, toml_loads
+from ._compat import TOMLDecodeError, fsync_directory, toml_loads
 from .errors import DossierError
 from .temporal import instant
 
 SCHEMA_VERSION = "1"
 OPERATION_VERSION = 1
 _ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+_TOKEN_CHARACTERS = frozenset(_ALPHABET)
+
+
+def _is_ledger_id(value: str, prefix: str) -> bool:
+    """True for ``prefix_`` followed by 26 ULID characters, the only IDs used in paths."""
+    token = value.removeprefix(f"{prefix}_")
+    return (
+        value.startswith(f"{prefix}_") and len(token) == 26 and set(token) <= _TOKEN_CHARACTERS
+    )
 _OPERATION_TYPES = frozenset(
     {
         "project.initialize",
@@ -239,7 +248,7 @@ class Operation:
         from .ledger_facts import validate_payload as validate_fact_payload
         from .ledger_workflows import validate_payload as validate_workflow_payload
 
-        if not self.operation_id.startswith("op_") or len(self.operation_id) != 29:
+        if not _is_ledger_id(self.operation_id, "op"):
             raise DossierError("invalid_operation_id", f"Invalid operation ID: {self.operation_id}")
         if self.type not in _OPERATION_TYPES:
             raise DossierError("unknown_operation_type", f"Unknown operation type: {self.type}")
@@ -383,7 +392,7 @@ class Transaction:
             )
         if not self.project_id.startswith("prj_"):
             raise DossierError("invalid_project_id", f"Invalid project ID: {self.project_id}")
-        if not self.transaction_id.startswith("txn_") or len(self.transaction_id) != 30:
+        if not _is_ledger_id(self.transaction_id, "txn"):
             raise DossierError(
                 "invalid_transaction_id", f"Invalid transaction ID: {self.transaction_id}"
             )
@@ -691,11 +700,7 @@ def _atomic_write(path: Path, content: bytes) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
-        directory = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        fsync_directory(path.parent)
     finally:
         temporary.unlink(missing_ok=True)
 

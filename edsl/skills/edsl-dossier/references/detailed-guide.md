@@ -33,7 +33,7 @@ ep dossier kind Person
 ep dossier question founders --for Company --type "Ref[Person]" --cardinality many
 ```
 
-A `Ref[Kind]` value is a list of entity IDs. In `records` and EDSL exports it shows the referenced names.
+A `Ref[Kind]` value is an entity of that kind, given by name, alias or ID: one entity for cardinality `one`, a list for `many`. Values are checked when written: a wrong type, an unknown entity or an entity of another kind is rejected with `value_type_error`, `entity_not_found` or `cardinality_mismatch`. In `records` and EDSL exports a reference shows the entity's name.
 
 ## Recording claims
 
@@ -67,7 +67,7 @@ ep dossier entities --kind Company
 ep dossier questions --kind Company
 ep dossier claims --kind Company        # all open claims, with evidence IDs and valid_to
 ep dossier records --kind Company       # one row per entity, values true now
-ep dossier conflicts                    # contested values and other conflicts
+ep dossier conflicts                    # competing values (different values valid at once) and other conflicts
 ep dossier export --format matrix-csv --kind Company --output companies.csv
 ```
 
@@ -127,7 +127,7 @@ d.git.save("acme.ep", "First pass")
 old = Dossier.git.load("acme.ep", ref="HEAD~1")
 ```
 
-`Dossier()` without `path` works in a temporary directory that is removed with the object. Every ledger operation is also available directly, e.g. `d.supersede_claim(...)`, `d.end_claim_validity(...)`, `d.merge_entities(...)`, and on `d.db`. `to_dict()`/`from_dict()` carry the whole ledger; digests are checked when it is rebuilt.
+`Dossier()` without `path` works in a temporary directory that is removed with the object. Every ledger operation is also available directly, e.g. `d.supersede_claim(...)`, `d.end_claim_validity(...)`, `d.merge_entities(...)`, and on `d.db`. After `d.merge_entities(duplicate_id, kept_id, reason)`, the duplicate's claims count for the kept entity and its name resolves to it; `d.add_entity_alias(id, alias)` makes another name resolve too. `to_dict()`/`from_dict()` carry the whole ledger; digests are checked when it is rebuilt.
 
 ## Epiq projects
 

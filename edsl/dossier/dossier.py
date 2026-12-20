@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import shutil
 import tempfile
+import unicodedata
 import weakref
 from collections.abc import Callable
 from pathlib import Path
@@ -28,7 +29,13 @@ from .ledger.errors import DossierError
 from .ledger.ledger import seeded_ids
 from .ledger.ledger_api import LedgerDatabase, _now
 from .ledger.ledger_diagnostics import diagnose
-from .ledger.ledger_exports import export_ledger, legacy_matrix, projection_records
+from .ledger.ledger_exports import (
+    RESERVED_COLUMNS,
+    export_ledger,
+    legacy_matrix,
+    projection_records,
+)
+from .ledger.ledger_values import ref_kind
 
 CONFIG_FILE = "dossier.toml"
 NOW = "now"
@@ -138,9 +145,10 @@ class Dossier(Base):
             replica_id=replica_id,
             clock=clock,
         )
-        self._owned_tempdir = owned
+        self._owned_tempdir = None
+        self._tempdir_cleanup = None
         if owned is not None:
-            weakref.finalize(self, shutil.rmtree, owned, True)
+            _own_tempdir(self, owned)
 
     # Opening and creating ---------------------------------------------------
 
@@ -173,8 +181,7 @@ class Dossier(Base):
         (destination / ".gitignore").write_text(".dossier/\n", encoding="utf-8")
         dossier = cls(path=destination)
         if path is None:
-            dossier._owned_tempdir = destination.parent
-            weakref.finalize(dossier, shutil.rmtree, destination.parent, True)
+            _own_tempdir(dossier, destination.parent)
         return dossier
 
     # Identity ----------------------------------------------------------------
@@ -201,7 +208,9 @@ class Dossier(Base):
             db = self.__dict__.get("_db")
             if db is not None:
                 return getattr(db, name)
-        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+        raise AttributeError(
+            f"{type(self).__name__!r} object has no attribute {name!r}"
+        )
 
     def __dir__(self) -> list[str]:
         return sorted(set(super().__dir__()) | _DELEGATED)
@@ -233,12 +242,19 @@ class Dossier(Base):
         Interval[Date], Int, Float, Probability, Bool, Json, Enum[a,b], Quantity[unit],
         Distribution[...] or Ref[Kind]. ``cardinality`` is "one" (default) or "many".
         """
+        if name in RESERVED_COLUMNS:
+            raise DossierError(
+                "reserved_question_name",
+                f"{name!r} is reserved for the entity in records and exports",
+            )
         definition = dict(definition or {})
         if label is not None:
             definition["label"] = label
         if cardinality is not None:
             definition["cardinality"] = cardinality
-        return self._db.define_question(name, kind, value_type, definition=definition, **kwargs)
+        return self._db.define_question(
+            name, kind, value_type, definition=definition, **kwargs
+        )
 
     def record(
         self,
@@ -258,19 +274,44 @@ class Dossier(Base):
         subject_id = self.entity_id(subject, kind=kind)
         subject_kind = self._entity(subject_id)["kind"]
         question_id = self.question_id(question, kind=subject_kind)
+        value = self._resolve_references(question_id, value)
         return self._db.record(subject_id, question_id, value, **kwargs)
 
+    def _resolve_references(self, question_id: str, value: Any) -> Any:
+        """For a Ref[Kind] question, turn entity names in ``value`` into IDs."""
+        question = next(
+            q for q in self._db.questions() if q["question_id"] == question_id
+        )
+        target = ref_kind(str(question["value_type"]))
+        if target is None:
+            return value
+        if isinstance(value, list):
+            return [
+                self.entity_id(item, kind=target) if isinstance(item, str) else item
+                for item in value
+            ]
+        return self.entity_id(value, kind=target) if isinstance(value, str) else value
+
     def entity_id(self, name_or_id: str, *, kind: str | None = None) -> str:
-        """Resolve an entity name or alias to its ID."""
+        """Resolve an entity ID, name or alias to its ID.
+
+        Names and aliases match ignoring case and repeated spaces. An entity that was
+        merged into another resolves to the entity it was merged into.
+        """
         entities = self._db.entities(kind=kind)
-        for entity in entities:
-            if entity["entity_id"] == name_or_id:
-                return name_or_id
+        by_id = {entity["entity_id"]: entity for entity in entities}
+        if name_or_id in by_id:
+            return by_id[name_or_id]["merged_into"] or name_or_id
+        wanted = _name_key(name_or_id)
         matches = [
             entity
             for entity in entities
-            if entity["name"] == name_or_id or name_or_id in entity.get("aliases", [])
+            if _name_key(entity["name"]) == wanted
+            or any(_name_key(alias) == wanted for alias in entity.get("aliases", []))
         ]
+        resolved = {entity["merged_into"] or entity["entity_id"] for entity in matches}
+        if len(resolved) == 1:
+            return resolved.pop()
         return self._one(matches, "entity_id", "entity", name_or_id, kind)
 
     def question_id(self, name_or_id: str, *, kind: str | None = None) -> str:
@@ -393,7 +434,9 @@ class Dossier(Base):
         from edsl.agents import Agent, AgentList
 
         records, codebook = projection_records(self._matrix(kind, valid_at, known_at))
-        codebook = {key: value for key, value in codebook.items() if key != "entity_name"}
+        codebook = {
+            key: value for key, value in codebook.items() if key != "entity_name"
+        }
         return AgentList(
             [
                 Agent(
@@ -406,9 +449,14 @@ class Dossier(Base):
             codebook=codebook,
         )
 
-    def _matrix(self, kind: str, valid_at: str | None, known_at: str | None) -> dict[str, Any]:
+    def _matrix(
+        self, kind: str, valid_at: str | None, known_at: str | None
+    ) -> dict[str, Any]:
         return legacy_matrix(
-            self._db, kind, valid_at=_resolve_time(valid_at), known_at=_resolve_time(known_at)
+            self._db,
+            kind,
+            valid_at=_resolve_time(valid_at),
+            known_at=_resolve_time(known_at),
         )
 
     # Serialization --------------------------------------------------------------
@@ -423,7 +471,11 @@ class Dossier(Base):
                 artifacts[name] = base64.b64encode(content).decode("ascii")
             else:
                 files[name] = content.decode("utf-8")
-        data: dict[str, Any] = {"name": self.name, "files": files, "artifacts": artifacts}
+        data: dict[str, Any] = {
+            "name": self.name,
+            "files": files,
+            "artifacts": artifacts,
+        }
         if add_edsl_version:
             from edsl import __version__
 
@@ -438,19 +490,28 @@ class Dossier(Base):
         Every transaction's digest is checked when the dossier opens.
         """
         owned = path is None
-        root = Path(tempfile.mkdtemp(prefix="edsl-dossier-")) / "dossier" if owned else Path(path)
+        root = (
+            Path(tempfile.mkdtemp(prefix="edsl-dossier-")) / "dossier"
+            if owned
+            else Path(path)
+        )
         if root.exists() and any(root.iterdir()):
             raise DossierError("dossier_exists", f"{root} is not empty")
         entries = [(name, text.encode("utf-8")) for name, text in data["files"].items()]
         entries += [
-            (name, base64.b64decode(content)) for name, content in data.get("artifacts", {}).items()
+            (name, base64.b64decode(content))
+            for name, content in data.get("artifacts", {}).items()
         ]
         for name, content in entries:
             relative = Path(name)
             if relative.is_absolute() or ".." in relative.parts:
-                raise DossierError("invalid_dossier", f"Unsafe path in dossier data: {name}")
+                raise DossierError(
+                    "invalid_dossier", f"Unsafe path in dossier data: {name}"
+                )
             if relative.parts[0] not in {CONFIG_FILE, "ledger", "artifacts"}:
-                raise DossierError("invalid_dossier", f"Unexpected file in dossier data: {name}")
+                raise DossierError(
+                    "invalid_dossier", f"Unexpected file in dossier data: {name}"
+                )
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
@@ -458,8 +519,7 @@ class Dossier(Base):
         dossier = cls(path=root)
         dossier._db.repository.validate()
         if owned:
-            dossier._owned_tempdir = root.parent
-            weakref.finalize(dossier, shutil.rmtree, root.parent, True)
+            _own_tempdir(dossier, root.parent)
         return dossier
 
     @classmethod
@@ -478,7 +538,11 @@ class Dossier(Base):
             dossier.kind("Company")
             acme = dossier.entity("Company", "Acme", entity_id="ent_acme")["entity_id"]
             employees = dossier.question(
-                "employees", "Company", "Int", label="Employees", question_id="q_employees"
+                "employees",
+                "Company",
+                "Int",
+                label="Employees",
+                question_id="q_employees",
             )["question_id"]
             dossier.record(
                 acme,
@@ -520,3 +584,14 @@ class Dossier(Base):
 def _resolve_time(value: str | None) -> str | None:
     """Turn "now" into the current UTC timestamp; pass other values through."""
     return _now() if value == NOW else value
+
+
+def _name_key(value: str) -> str:
+    """Compare names as the ledger does: NFKC, case-folded, single-spaced."""
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def _own_tempdir(dossier: Dossier, directory: Path) -> None:
+    """Remove ``directory`` when ``dossier`` is garbage-collected."""
+    dossier._owned_tempdir = directory
+    dossier._tempdir_cleanup = weakref.finalize(dossier, shutil.rmtree, directory, True)

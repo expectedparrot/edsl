@@ -88,3 +88,18 @@ else:
 
     def unlock_file(descriptor: int) -> None:
         fcntl.flock(descriptor, fcntl.LOCK_UN)
+
+
+def fsync_directory(path: str | os.PathLike[str]) -> None:
+    """Flush a directory entry after a rename, where the platform supports it.
+
+    Windows cannot open a directory with ``os.open``; there the rename itself is
+    the durability point, so this does nothing.
+    """
+    if os.name == "nt":
+        return
+    directory = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)

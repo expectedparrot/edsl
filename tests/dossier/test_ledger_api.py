@@ -36,6 +36,8 @@ def test_open_create_transact_and_read(tmp_path: Path) -> None:
             "entity_id": "ent_one",
             "kind": "Item",
             "name": "One",
+            "aliases": [],
+            "merged_into": None,
             "attributes": {},
             "role": "entity",
             "identity": None,

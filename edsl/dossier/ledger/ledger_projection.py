@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from ._compat import lock_file, unlock_file
+from ._compat import fsync_directory, lock_file, unlock_file
 from .errors import DossierError
 from .ledger import LedgerRepository, Transaction, _atomic_write, canonical_bytes
 from .ledger_domain import DOMAIN_SCHEMA
@@ -321,11 +321,7 @@ class LedgerProjector:
             finally:
                 connection.close()
             os.replace(temporary, self.path)
-            directory = os.open(self.state_dir, os.O_RDONLY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
+            fsync_directory(self.state_dir)
         finally:
             temporary.unlink(missing_ok=True)
         self._write_manifest()

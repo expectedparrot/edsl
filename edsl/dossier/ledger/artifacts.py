@@ -9,6 +9,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from ._compat import fsync_directory
 from .errors import DossierError
 
 _DIGEST = re.compile(r"(?:sha256:)?([0-9a-f]{64})")
@@ -61,11 +62,7 @@ class ArtifactStore:
                     handle.flush()
                     os.fsync(handle.fileno())
                 os.replace(temporary_name, destination)
-                directory = os.open(destination.parent, os.O_RDONLY)
-                try:
-                    os.fsync(directory)
-                finally:
-                    os.close(directory)
+                fsync_directory(destination.parent)
             finally:
                 Path(temporary_name).unlink(missing_ok=True)
         return ArtifactReference(

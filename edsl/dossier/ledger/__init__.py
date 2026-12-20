@@ -8,12 +8,20 @@ simple.
 
 Changes from Epiq, to carry over when syncing:
 
-- ``_compat.py``: Python 3.10 and Windows support (TOML, UTC, fractional seconds, locks).
-- ``ledger.seeded_ids``: reproducible IDs for examples.
-- ``ledger_view.claims``/``matrix`` take ``valid_at`` and ``known_at``, and claims
-  report ``valid_to`` and ``closed``.
+- ``_compat.py``: Python 3.10 and Windows support (TOML, UTC, fractional seconds,
+  locks, directory fsync).
+- ``ledger``: ``seeded_ids`` for reproducible example IDs; transaction and operation
+  IDs must use the ULID alphabet, since they become file names.
+- ``ledger_values`` (from Epiq's original store): claim values are checked against the
+  question's type, cardinality and reference targets when written
+  (``LedgerDatabase._checked_claims``), never when the projection is rebuilt.
+- ``ledger_view``: ``claims``/``matrix`` take ``valid_at`` and ``known_at``; claims
+  report ``valid_to`` and ``closed``; entities report ``aliases`` and ``merged_into``;
+  ``matrix`` folds merged entities into their destination; ``conflicts`` (and the
+  diagnostics) include computed ``competing_values``.
 - ``ledger_exports``: no HTML or EDSL writers (``Dossier`` builds EDSL objects), plus
-  ``projection_records``.
+  ``projection_records``; competing references stay separate and ambiguous column
+  names are refused.
 """
 
 from .errors import DossierError

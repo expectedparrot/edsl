@@ -9,6 +9,7 @@ from the ledger when the dossier is opened.
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import subprocess
 import tarfile
@@ -83,19 +84,31 @@ def _git_spec() -> GitObjectSpec:
 
 
 def ledger_files(root: Path) -> list[str]:
-    """The dossier's ledger files, relative to ``root``, in a stable order."""
+    """The dossier's ledger files, relative to ``root``, in a stable order.
+
+    Symbolic links are refused, so packing never copies a file from outside the
+    dossier (a link under artifacts/ to local credentials, for example).
+    """
     names = []
     for top in LEDGER_PATHS:
         path = root / top
+        if path.is_symlink():
+            raise ValueError(f"Refusing symbolic link in dossier: {top}")
         if path.is_file():
             names.append(top)
         elif path.is_dir():
-            names.extend(
-                item.relative_to(root).as_posix()
-                for item in sorted(path.rglob("*"))
-                if item.is_file()
-            )
-    return names
+            for directory, subdirectories, files in os.walk(path, followlinks=False):
+                for entry in [*subdirectories, *files]:
+                    item = Path(directory) / entry
+                    if item.is_symlink():
+                        raise ValueError(
+                            f"Refusing symbolic link in dossier: {item.relative_to(root).as_posix()}"
+                        )
+                names.extend(
+                    (Path(directory) / name).relative_to(root).as_posix()
+                    for name in files
+                )
+    return sorted(names)
 
 
 def _write_dossier(path: Path, dossier: Dossier, **_kwargs) -> dict:
@@ -134,19 +147,28 @@ def _write_dossier(path: Path, dossier: Dossier, **_kwargs) -> dict:
 
 def _read_dossier(path: Path, ref: str) -> Dossier:
     """Materialize the package at ``ref`` into a fresh working directory."""
-    manifest = gitpkg.read_json_at_ref(path, "manifest.json", ref, error_cls=DossierGitError)
+    manifest = gitpkg.read_json_at_ref(
+        path, "manifest.json", ref, error_cls=DossierGitError
+    )
     if manifest.get("format") != FORMAT_NAME:
         raise ValueError(f"Unsupported Dossier git package format: {manifest!r}")
     if manifest.get("format_version") != FORMAT_VERSION:
         raise ValueError(
             f"Unsupported Dossier git package version: {manifest.get('format_version')!r}"
         )
-    destination = Path(tempfile.mkdtemp(prefix="edsl-dossier-")) / "dossier"
-    destination.mkdir()
-    _extract_ref(path, ref, destination)
-    from .dossier import Dossier
+    from .dossier import Dossier, _own_tempdir
 
-    return Dossier(path=destination)
+    owned = Path(tempfile.mkdtemp(prefix="edsl-dossier-"))
+    try:
+        destination = owned / "dossier"
+        destination.mkdir()
+        _extract_ref(path, ref, destination)
+        dossier = Dossier(path=destination)
+    except BaseException:
+        shutil.rmtree(owned, ignore_errors=True)
+        raise
+    _own_tempdir(dossier, owned)
+    return dossier
 
 
 def _extract_ref(repo: Path, ref: str, destination: Path) -> None:
@@ -166,13 +188,22 @@ def _extract_ref(repo: Path, ref: str, destination: Path) -> None:
             completed.stderr.decode(errors="replace"),
         )
     with tarfile.open(fileobj=io.BytesIO(completed.stdout)) as archive:
+        root = destination.resolve()
         for member in archive.getmembers():
             relative = PurePosixPath(member.name)
-            if relative.is_absolute() or ".." in relative.parts:
-                raise ValueError(f"Unsafe path in Dossier package: {member.name}")
-            if member.name == "pax_global_header" or relative.parts[0] not in LEDGER_PATHS:
+            if member.name == "pax_global_header":
+                continue
+            if (
+                relative.is_absolute()
+                or any(part in {"", ".", ".."} for part in relative.parts)
+                or any(character in member.name for character in "\\:\0")
+            ):
+                raise ValueError(f"Unsafe path in Dossier package: {member.name!r}")
+            if relative.parts[0] not in LEDGER_PATHS:
                 continue
             target = destination.joinpath(*relative.parts)
+            if not target.resolve().is_relative_to(root):
+                raise ValueError(f"Unsafe path in Dossier package: {member.name!r}")
             if member.isdir():
                 target.mkdir(parents=True, exist_ok=True)
             elif member.isfile():
@@ -185,13 +216,25 @@ def _extract_ref(repo: Path, ref: str, destination: Path) -> None:
 
 
 def _refresh_instance_from_loaded(instance: Dossier, loaded: Dossier) -> None:
+    """Make ``instance`` the loaded dossier, moving temp-directory cleanup onto it."""
+    from .dossier import _own_tempdir
+
     accessor = instance.__dict__.get("_dossier_git_accessor")
     previous = instance.__dict__.get("_owned_tempdir")
+    previous_cleanup = instance.__dict__.get("_tempdir_cleanup")
+    loaded_cleanup = loaded.__dict__.get("_tempdir_cleanup")
     instance.__dict__.update(loaded.__dict__)
     if accessor is not None:
         instance.__dict__["_dossier_git_accessor"] = accessor
+    # The loaded object's finalizer would delete the directory instance now uses.
+    instance.__dict__["_tempdir_cleanup"] = None
+    if loaded_cleanup is not None and loaded_cleanup.detach() is not None:
+        _own_tempdir(instance, loaded.__dict__["_owned_tempdir"])
     if previous is not None and previous != instance.__dict__.get("_owned_tempdir"):
-        shutil.rmtree(previous, ignore_errors=True)
+        if previous_cleanup is not None:
+            previous_cleanup()
+        else:
+            shutil.rmtree(previous, ignore_errors=True)
 
 
 def _validate_package(path: Path) -> list[str]:
