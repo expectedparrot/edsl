@@ -10,6 +10,9 @@ import os
 import secrets
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -57,8 +60,31 @@ _OPERATION_TYPES = frozenset(
 )
 
 
+_SEEDED_IDS: ContextVar[list[Any] | None] = ContextVar("dossier_seeded_ids", default=None)
+
+
+@contextmanager
+def seeded_ids(seed: str, start_ms: int) -> Iterator[None]:
+    """Generate reproducible, increasing ULIDs inside the block (for examples and fixtures).
+
+    Each ID uses ``start_ms`` plus a counter as its time and a hash of ``seed`` and the
+    counter as its randomness. The override is local to the current context.
+    """
+    token = _SEEDED_IDS.set([seed, start_ms, 0])
+    try:
+        yield
+    finally:
+        _SEEDED_IDS.reset(token)
+
+
 def _ulid(timestamp_ms: int | None = None, randomness: bytes | None = None) -> str:
     """Return a monotonic-sortable ULID-shaped value without an external dependency."""
+    seeded = _SEEDED_IDS.get()
+    if seeded is not None and timestamp_ms is None and randomness is None:
+        seed, start_ms, counter = seeded
+        seeded[2] = counter + 1
+        timestamp_ms = start_ms + counter
+        randomness = hashlib.sha256(f"{seed}:{counter}".encode()).digest()[:10]
     stamp = int(time.time() * 1000) if timestamp_ms is None else timestamp_ms
     random_bytes = secrets.token_bytes(10) if randomness is None else randomness
     if stamp < 0 or stamp >= 2**48 or len(random_bytes) != 10:

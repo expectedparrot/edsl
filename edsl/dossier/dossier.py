@@ -25,6 +25,7 @@ from edsl.base import Base
 
 from .dossier_git import DossierGitDescriptor, ledger_files
 from .ledger.errors import DossierError
+from .ledger.ledger import seeded_ids
 from .ledger.ledger_api import LedgerDatabase, _now
 from .ledger.ledger_diagnostics import diagnose
 from .ledger.ledger_exports import export_ledger, legacy_matrix, projection_records
@@ -463,32 +464,36 @@ class Dossier(Base):
 
     @classmethod
     def example(cls) -> Dossier:
-        """A dossier with one company and one evidence-backed claim."""
-        dossier = cls(
-            "Example dossier",
-            project_id="prj_example",
-            replica_id="rep_example",
-            clock=lambda: "2026-01-01T00:00:00Z",
-        )
-        dossier.kind("Company")
-        acme = dossier.entity("Company", "Acme", entity_id="ent_acme")["entity_id"]
-        employees = dossier.question(
-            "employees", "Company", "Int", label="Employees", question_id="q_employees"
-        )["question_id"]
-        dossier.record(
-            acme,
-            employees,
-            12,
-            valid_from="2026-01-01",
-            source_title="Acme company profile",
-            source_type="web",
-            url="https://example.com/acme",
-            retrieved_at="2026-01-01",
-            excerpt="Acme has 12 employees.",
-            source_id="src_acme_profile",
-            evidence_id="evd_acme_profile",
-            claim_id="clm_acme_employees",
-        )
+        """A dossier with one company and one evidence-backed claim.
+
+        IDs and timestamps are fixed, so ``to_dict`` gives the same result every time.
+        """
+        with seeded_ids("edsl-dossier-example", 1767225600000):
+            dossier = cls(
+                "Example dossier",
+                project_id="prj_example",
+                replica_id="rep_example",
+                clock=lambda: "2026-01-01T00:00:00Z",
+            )
+            dossier.kind("Company")
+            acme = dossier.entity("Company", "Acme", entity_id="ent_acme")["entity_id"]
+            employees = dossier.question(
+                "employees", "Company", "Int", label="Employees", question_id="q_employees"
+            )["question_id"]
+            dossier.record(
+                acme,
+                employees,
+                12,
+                valid_from="2026-01-01",
+                source_title="Acme company profile",
+                source_type="web",
+                url="https://example.com/acme",
+                retrieved_at="2026-01-01",
+                excerpt="Acme has 12 employees.",
+                source_id="src_acme_profile",
+                evidence_id="evd_acme_profile",
+                claim_id="clm_acme_employees",
+            )
         dossier._db._clock = _now  # later writes get real timestamps
         return dossier
 
