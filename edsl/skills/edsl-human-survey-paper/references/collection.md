@@ -31,12 +31,12 @@ The **second** command returns the form UUID in `data.uuid`. Save it as `FORM_UU
 With phone uploads enabled, a participant scans the printed QR and submits one complete photo at a time, up to 10 MB. An unreadable image can prompt a retake. If review is pending, keep the sheet and wait. For organizer uploads, supply a JPEG, PNG, WebP or PDF, up to 32 MB and 50 pages, with one complete sheet per page. Match each stack to its form. Numbered sheets may arrive out of order.
 
 ```bash
-ep humanize paper upload SURVEY_UUID stack.pdf --form FORM_UUID --upload-id UPLOAD_UUID
+ep humanize paper upload SURVEY_UUID stack.pdf --form FORM_UUID --idempotency-key KEY_UUID
 ep humanize paper status SURVEY_UUID --form FORM_UUID
 ep humanize paper review SURVEY_UUID --form FORM_UUID
 ```
 
-Generate a fresh UUID for each file and save it before sending. Reuse that upload ID only for retries of the exact same file. The upload receipt contains `data.batch.uuid`. Use `data.batches` from status to check processing. A queued upload can have an empty page list. Avoid counting pages as respondents.
+Generate a fresh UUID for each file and save it before sending. Reuse that key only for retries of the exact same file. The upload receipt contains `data.upload.uuid`. Use `data.uploads` from status to check processing. A queued upload can have an empty page list. Avoid counting pages as respondents.
 
 | State | Action |
 | --- | --- |
@@ -49,26 +49,26 @@ Generate a fresh UUID for each file and save it before sending. Reuse that uploa
 
 ## Review and retrieve Results
 
-With explicit authorization to spend the owner’s EP credits, add `--transcribe` and `--form FORM_UUID` to upload or run `ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --batch BATCH_UUID --all` for the remaining fields. Wait until `queued` is false and check `draft_error`. The model receives answer crops and the original passage for proofreading. For one draft, choose a name listed in `handwriting_fields`. Each field is billed at most once. Use the form UUID, batch UUID and zero-based review index. Keep the item pending for a human to check.
+With explicit authorization to spend the owner’s EP credits, add `--transcribe` and `--form FORM_UUID` to upload or run `ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --upload UPLOAD_UUID --all` for the remaining fields. Wait until `queued` is false and check `draft_error`. The model receives answer crops and the original passage for proofreading. For one draft, choose a name listed in `handwriting_fields`. Each field is billed at most once. Use the form UUID, upload UUID and zero-based review index. Keep the item pending for a human to check.
 
 ```bash
-ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --batch BATCH_UUID --index 0 --question discussion
+ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --upload UPLOAD_UUID --index 0 --question discussion
 ```
 
-Prefer **Responses → Review now** for a human decision. For programmatic review, take `batch` and zero-based `index` from the same entry in `data.pending`. Replace `BATCH_UUID` and `INDEX` below. Sheet numbers start at 1. Keep review files private.
+Prefer **Responses → Review now** for a human decision. For programmatic review, take `upload` and zero-based `index` from the same entry in `data.pending`. Replace `UPLOAD_UUID` and `INDEX` below. Sheet numbers start at 1. Keep review files private.
 
 ```bash
-ep humanize paper review SURVEY_UUID --form FORM_UUID --batch BATCH_UUID --index INDEX --sheet 1 -o review.jpg
+ep humanize paper review SURVEY_UUID --form FORM_UUID --upload UPLOAD_UUID --index INDEX --sheet 1 -o review.jpg
 ```
 
 For a range bracket, check both endpoints on the same line. For a drawing, check the path and stroke order in the editor. Check every character in an email, URL or phone number and replace each `[unclear]` marker before accepting a draft.
 
-Use the physical field names from the batch when correcting scans. For example, a bracket may have review fields `window.1` and `window.2`. The [PDF filler](questions.md#worked-example-for-a-meeting-window) and Results use the logical question `window` with `min` and `max`.
+Use the physical field names from the upload when correcting scans. For example, a bracket may have review fields `window.1` and `window.2`. The [PDF filler](questions.md#worked-example-for-a-meeting-window) and Results use the logical question `window` with `min` and `max`.
 
 Compare each flagged field to the image. Leave unresolved ambiguity for the organizer. For an authorized correction, put the complete answer object for all printed names in `corrected.json`, for example `{"rating":4,"comments":"More examples"}`. Preserve types and use null for skipped questions.
 
 ```bash
-ep humanize paper resolve SURVEY_UUID --form FORM_UUID --batch BATCH_UUID --index INDEX --answers corrected.json
+ep humanize paper resolve SURVEY_UUID --form FORM_UUID --upload UPLOAD_UUID --index INDEX --answers corrected.json
 ep humanize responses SURVEY_UUID --output results.ep
 ```
 

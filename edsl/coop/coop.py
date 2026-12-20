@@ -6438,10 +6438,10 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
         form_uuid: str,
         filename: str,
         *,
-        upload_id: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
         transcribe: bool = False,
     ) -> dict:
-        """Submit a stack or photo. Reuse upload_id when retrying the same request.
+        """Submit a stack or photo. Reuse idempotency_key when retrying the same file.
 
         Set transcribe=True to spend the owner's EP credits on pending drafts
         for a form printed with disclosure. All drafts require human review.
@@ -6458,7 +6458,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
                 timeout=120,
                 data={
                     "form_uuid": str(form_uuid),
-                    "upload_id": upload_id or str(uuid4()),
+                    "idempotency_key": idempotency_key or str(uuid4()),
                     **({"transcribe": "true"} if transcribe else {}),
                 },
             )
@@ -6474,25 +6474,25 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
         return response.json()
 
     def get_paper_preview(
-        self, human_survey_uuid, form_uuid, batch_uuid, index, *, sheet=1
+        self, human_survey_uuid, form_uuid, upload_uuid, index, *, sheet=1
     ) -> bytes:
         """Get a JPEG review image for a one-based sheet of a pending submission."""
         response = self._send_server_request(
-            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}/batches/{batch_uuid}/{index}",
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}/uploads/{upload_uuid}/{index}",
             method="GET",
             params={"sheet": sheet},
         )
         self._resolve_server_response(response)
         return response.content
 
-    def request_paper_batch_drafts(
-        self, human_survey_uuid: str, form_uuid: str, batch_uuid: str
+    def request_paper_upload_drafts(
+        self, human_survey_uuid: str, form_uuid: str, upload_uuid: str
     ) -> dict:
-        """Queue remaining drafts using the owner's credits. Check get_paper_batches."""
+        """Queue remaining drafts using the owner's credits. Check get_paper_uploads."""
         response = self._send_server_request(
             uri=(
                 f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/"
-                f"{form_uuid}/batches/{batch_uuid}/transcribe"
+                f"{form_uuid}/uploads/{upload_uuid}/transcribe"
             ),
             method="POST",
         )
@@ -6500,7 +6500,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
         return response.json()
 
     def request_paper_draft(
-        self, human_survey_uuid, form_uuid, batch_uuid, index, *, question_name: str
+        self, human_survey_uuid, form_uuid, upload_uuid, index, *, question_name: str
     ) -> dict:
         """Request a paid handwriting draft for one pending field, without accepting it.
 
@@ -6509,7 +6509,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
         """
         url = (
             f"{self.api_url}/api/v0/human-surveys/{human_survey_uuid}/paper-forms/"
-            f"{form_uuid}/batches/{batch_uuid}/{index}/transcribe"
+            f"{form_uuid}/uploads/{upload_uuid}/{index}/transcribe"
         )
         response = requests.post(
             url, headers=self.headers, timeout=60, json={"question_name": question_name}
@@ -6521,7 +6521,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
         self,
         human_survey_uuid,
         form_uuid,
-        batch_uuid,
+        upload_uuid,
         index,
         *,
         answers=None,
@@ -6531,7 +6531,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
         if discard == (answers is not None):
             raise ValueError("Provide answers or discard the submission.")
         # Keep respondent text out of the generic request payload logger.
-        url = f"{self.api_url}/api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}/batches/{batch_uuid}/{index}"
+        url = f"{self.api_url}/api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}/uploads/{upload_uuid}/{index}"
         response = requests.post(
             url,
             headers=self.headers,
@@ -6541,10 +6541,10 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
         self._resolve_server_response(response)
         return response.json()
 
-    def get_paper_batches(self, human_survey_uuid: str, form_uuid: str) -> "list[dict]":
-        """List scan batches, including page status and any outstanding review issues."""
+    def get_paper_uploads(self, human_survey_uuid: str, form_uuid: str) -> "list[dict]":
+        """List uploads, including page status and any outstanding review issues."""
         response = self._send_server_request(
-            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}/batches",
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}/uploads",
             method="GET",
         )
         self._resolve_server_response(response)

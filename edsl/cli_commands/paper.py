@@ -273,7 +273,7 @@ def _form(client, uuid, form):
 @click.argument("scan", type=FILE)
 @click.option("--form", type=click.UUID)
 @click.option(
-    "--upload-id",
+    "--idempotency-key",
     type=click.UUID,
     help="Preserve this UUID when retrying the same file.",
 )
@@ -282,25 +282,25 @@ def _form(client, uuid, form):
     help="Queue handwriting and proofreading drafts using the owner's EP credits.",
 )
 @_guard
-def upload(uuid, scan, form, upload_id, transcribe):
+def upload(uuid, scan, form, idempotency_key, transcribe):
     """Submit a stack or photo to a registered form for processing."""
     if transcribe and not form:
         raise click.UsageError("Specify --form for paid transcription.")
     client = _client()
     form = _form(client, uuid, form)
-    key = str(upload_id or uuid4())
+    key = str(idempotency_key or uuid4())
     try:
-        batch = client.upload_paper_scan(
-            str(uuid), form, str(scan), upload_id=key, transcribe=transcribe
+        receipt = client.upload_paper_scan(
+            str(uuid), form, str(scan), idempotency_key=key, transcribe=transcribe
         )
     except Exception as exc:
         error(
             "REMOTE_ERROR",
             str(exc),
-            suggestion=f"Retry the same file with --upload-id {key}.",
+            suggestion=f"Retry the same file with --idempotency-key {key}.",
             exit_code=EXIT_REMOTE,
         )
-    output(dict(form_uuid=form, batch=batch))
+    output(dict(form_uuid=form, upload=receipt))
 
 
 @paper.command("status")
@@ -308,22 +308,22 @@ def upload(uuid, scan, form, upload_id, transcribe):
 @click.option("--form", type=click.UUID)
 @_guard
 def status(uuid, form):
-    """List batches, queued work, missing sheets and review counts."""
+    """List uploads, queued work, missing sheets and review counts."""
     client = _client()
     form = _form(client, uuid, form)
-    batches = client.get_paper_batches(str(uuid), form)
-    for batch in batches:
-        batch["pages"] = [
+    uploads = client.get_paper_uploads(str(uuid), form)
+    for upload in uploads:
+        upload["pages"] = [
             {k: v for k, v in p.items() if k not in ("answers", "issues")}
-            for p in batch["pages"]
+            for p in upload["pages"]
         ]
-    output(dict(form_uuid=form, batches=batches))
+    output(dict(form_uuid=form, uploads=uploads))
 
 
 @paper.command("review")
 @click.argument("uuid", type=click.UUID)
 @click.option("--form", type=click.UUID)
-@click.option("--batch", type=click.UUID)
+@click.option("--upload", type=click.UUID)
 @click.option(
     "--index",
     type=click.IntRange(min=0),
@@ -338,27 +338,27 @@ def status(uuid, form):
     help="Save the selected review sheet as a private JPEG.",
 )
 @_guard
-def review(uuid, form, batch, index, sheet, destination):
+def review(uuid, form, upload, index, sheet, destination):
     """List pending answers and issues, or download a selected scan for comparison."""
     if (index is not None or destination or sheet != 1) and not (
-        batch and index is not None and destination
+        upload and index is not None and destination
     ):
         raise click.UsageError(
-            "Use --batch, --index and --output together to save a scan."
+            "Use --upload, --index and --output together to save a scan."
         )
     client = _client()
     form = _form(client, uuid, form)
     if destination:
-        data = client.get_paper_preview(str(uuid), form, str(batch), index, sheet=sheet)
+        data = client.get_paper_preview(str(uuid), form, str(upload), index, sheet=sheet)
         with private_output(destination) as target:
             target.write_bytes(data)
         output(dict(saved=str(destination), sheet=sheet))
         return
     items = [
-        dict(batch=b["uuid"], index=i, **p)
-        for b in client.get_paper_batches(str(uuid), form)
-        if not b.get("queued") and (not batch or b["uuid"] == str(batch))
-        for i, p in enumerate(b["pages"])
+        dict(upload=u["uuid"], index=i, **p)
+        for u in client.get_paper_uploads(str(uuid), form)
+        if not u.get("queued") and (not upload or u["uuid"] == str(upload))
+        for i, p in enumerate(u["pages"])
         if p["status"] == "review"
     ]
     output(dict(form_uuid=form, pending=items))
@@ -367,23 +367,23 @@ def review(uuid, form, batch, index, sheet, destination):
 @paper.command("transcribe")
 @click.argument("uuid", type=click.UUID)
 @click.option("--form", required=True, type=click.UUID)
-@click.option("--batch", required=True, type=click.UUID)
+@click.option("--upload", required=True, type=click.UUID)
 @click.option("--index", type=click.IntRange(min=0))
 @click.option("--question", help="One marked field name from handwriting_fields.")
-@click.option("--all", "all_fields", is_flag=True, help="Queue all remaining drafts in this batch.")
+@click.option("--all", "all_fields", is_flag=True, help="Queue all remaining drafts in this upload.")
 @_guard
-def transcribe(uuid, form, batch, index, question, all_fields):
+def transcribe(uuid, form, upload, index, question, all_fields):
     """Use the survey owner's EP credits for drafts. A human must review them."""
     if all_fields:
         if index is not None or question is not None:
             raise click.UsageError("Use --all without --index or --question.")
-        output(_client().request_paper_batch_drafts(str(uuid), str(form), str(batch)))
+        output(_client().request_paper_upload_drafts(str(uuid), str(form), str(upload)))
         return
     if index is None or not question:
         raise click.UsageError("Specify --all or both --index and --question.")
     output(
         _client().request_paper_draft(
-            str(uuid), str(form), str(batch), index, question_name=question
+            str(uuid), str(form), str(upload), index, question_name=question
         )
     )
 
@@ -391,7 +391,7 @@ def transcribe(uuid, form, batch, index, question, all_fields):
 @paper.command("resolve")
 @click.argument("uuid", type=click.UUID)
 @click.option("--form", type=click.UUID)
-@click.option("--batch", required=True, type=click.UUID)
+@click.option("--upload", required=True, type=click.UUID)
 @click.option("--index", required=True, type=click.IntRange(min=0))
 @click.option(
     "--answers",
@@ -401,7 +401,7 @@ def transcribe(uuid, form, batch, index, question, all_fields):
 @click.option("--discard", is_flag=True)
 @click.option("--yes", is_flag=True, help="Confirm discarding a pending submission.")
 @_guard
-def resolve(uuid, form, batch, index, answers, discard, yes):
+def resolve(uuid, form, upload, index, answers, discard, yes):
     """Confirm corrected answers or explicitly discard one review."""
     if bool(answers) == discard or discard != yes:
         raise click.UsageError("Supply --answers FILE or --discard --yes.")
@@ -413,7 +413,7 @@ def resolve(uuid, form, batch, index, answers, discard, yes):
         client.resolve_paper_review(
             str(uuid),
             _form(client, uuid, form),
-            str(batch),
+            str(upload),
             index,
             answers=values,
             discard=discard,

@@ -129,7 +129,7 @@ def test_interview_and_online_constraints():
 
 
 def test_registered_commands(tmp_path, monkeypatch):
-    survey, form, batch = [str(uuid4()) for _ in range(3)]
+    survey, form, upload = [str(uuid4()) for _ in range(3)]
     client = Mock()
     monkeypatch.setattr("edsl.cli_commands.paper._client", lambda: client)
 
@@ -142,10 +142,10 @@ def test_registered_commands(tmp_path, monkeypatch):
 
     client.create_paper_form.side_effect = create
     client.list_paper_forms.return_value = [{"uuid": form}]
-    client.upload_paper_scan.return_value = {"uuid": batch}
-    client.get_paper_batches.side_effect = lambda *args: [
+    client.upload_paper_scan.return_value = {"uuid": upload}
+    client.get_paper_uploads.side_effect = lambda *args: [
         {
-            "uuid": batch,
+            "uuid": upload,
             "pages": [
                 {
                     "status": "review",
@@ -164,29 +164,29 @@ def test_registered_commands(tmp_path, monkeypatch):
     pdf = tmp_path / "out.pdf"
     assert paper("create", "--packets", 3, "-o", pdf)["uuid"] == form
     assert paper("list")["forms"] == [{"uuid": form}]
-    assert paper("upload", pdf)["batch"]["uuid"] == batch
+    assert paper("upload", pdf)["upload"]["uuid"] == upload
     assert client.upload_paper_scan.call_args.kwargs["transcribe"] is False
     paper("upload", pdf, "--transcribe", fail=True)
     paper("upload", pdf, "--form", form, "--transcribe")
     assert client.upload_paper_scan.call_args.kwargs["transcribe"] is True
-    assert paper("status")["batches"][0]["pages"] == [{"status": "review"}]
+    assert paper("status")["uploads"][0]["pages"] == [{"status": "review"}]
     assert paper("review")["pending"][0]["answers"] == {"stay": "Yes"}
-    selection = ("--batch", batch, "--index", 0)
+    selection = ("--upload", upload, "--index", 0)
     client.request_paper_draft.return_value = {"draft": "Nice", "charged_minicredits": 3}
     missing = CliRunner().invoke(
-        app, ["humanize", "paper", "transcribe", survey, "--batch", batch,
+        app, ["humanize", "paper", "transcribe", survey, "--upload", upload,
               "--index", "0", "--question", "why"]
     )
     assert missing.exit_code != 0 and "--form" in missing.output
     for args in [(), ("--index", 0), ("--question", "why"), ("--all", "--index", 0), ("--all", "--question", "why")]:
-        paper("transcribe", "--form", form, "--batch", batch, *args, fail=True)
-    client.request_paper_batch_drafts.assert_not_called()
-    client.request_paper_batch_drafts.return_value = {"uuid": batch, "queued": True}
-    assert paper("transcribe", "--form", form, "--batch", batch, "--all")["queued"]
-    client.request_paper_batch_drafts.assert_called_once_with(survey, form, batch)
+        paper("transcribe", "--form", form, "--upload", upload, *args, fail=True)
+    client.request_paper_upload_drafts.assert_not_called()
+    client.request_paper_upload_drafts.return_value = {"uuid": upload, "queued": True}
+    assert paper("transcribe", "--form", form, "--upload", upload, "--all")["queued"]
+    client.request_paper_upload_drafts.assert_called_once_with(survey, form, upload)
     client.request_paper_draft.assert_not_called()
     assert paper("transcribe", *selection, "--form", form, "--question", "why")["draft"] == "Nice"
-    client.request_paper_draft.assert_called_once_with(survey, form, batch, 0, question_name="why")
+    client.request_paper_draft.assert_called_once_with(survey, form, upload, 0, question_name="why")
     client.resolve_paper_review.assert_not_called()
     preview = tmp_path / "sheet.jpg"
     paper("review", *selection, "-o", preview)
@@ -195,7 +195,7 @@ def test_registered_commands(tmp_path, monkeypatch):
     answers.write_text('{"stay":"No"}')
     paper("resolve", *selection, "--answers", answers)
     client.resolve_paper_review.assert_called_once_with(
-        survey, form, batch, 0, answers={"stay": "No"}, discard=False
+        survey, form, upload, 0, answers={"stay": "No"}, discard=False
     )
     paper("resolve", *selection, "--discard", fail=True)
     assert client.resolve_paper_review.call_count == 1

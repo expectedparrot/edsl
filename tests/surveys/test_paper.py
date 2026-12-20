@@ -117,24 +117,24 @@ def test_coop_paper_methods(monkeypatch, tmp_path):
         assert data == expected_data
         return Mock(json=lambda: {"queued": True})
 
-    expected_data = dict(upload_id="retry", form_uuid="form")
+    expected_data = dict(idempotency_key="retry", form_uuid="form")
     monkeypatch.setattr("requests.post", post)
-    assert client.upload_paper_scan("survey", "form", target, upload_id="retry")[
+    assert client.upload_paper_scan("survey", "form", target, idempotency_key="retry")[
         "queued"
     ]
     expected_data["transcribe"] = "true"
     assert client.upload_paper_scan(
-        "survey", "form", target, upload_id="retry", transcribe=True
+        "survey", "form", target, idempotency_key="retry", transcribe=True
     )["queued"]
     response.json.return_value = {"queued": True}
-    assert client.request_paper_batch_drafts("survey", "form", "batch")["queued"]
+    assert client.request_paper_upload_drafts("survey", "form", "upload")["queued"]
     assert send.call_args.kwargs["method"] == "POST"
     assert send.call_args.kwargs["uri"].endswith(
-        "/paper-forms/form/batches/batch/transcribe"
+        "/paper-forms/form/uploads/upload/transcribe"
     )
     response.json.return_value = [{"queued": False}]
-    assert client.get_paper_batches("survey", "form") == [{"queued": False}]
-    assert send.call_args.kwargs["uri"].endswith("/paper-forms/form/batches")
+    assert client.get_paper_uploads("survey", "form") == [{"queued": False}]
+    assert send.call_args.kwargs["uri"].endswith("/paper-forms/form/uploads")
 
 
 @pytest.mark.parametrize(

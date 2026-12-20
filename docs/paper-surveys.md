@@ -65,9 +65,9 @@ Enable phone upload only if participants should submit their own sheets. Otherwi
 ```python
 from uuid import uuid4
 
-upload_id = str(uuid4())  # Keep this value for retries of this same upload.
-batch = coop.upload_paper_scan(uid, form["uuid"], "stack.pdf", upload_id=upload_id)
-batches = coop.get_paper_batches(uid, form["uuid"])
+idempotency_key = str(uuid4())  # Keep this value for retries of this same upload.
+upload = coop.upload_paper_scan(uid, form["uuid"], "stack.pdf", idempotency_key=idempotency_key)
+uploads = coop.get_paper_uploads(uid, form["uuid"])
 ```
 
 Open **Responses → Review now** to resolve unclear marks and transcribe handwriting. Each accepted sheet or complete packet becomes one response. Retrieve them with the same call as web responses.
@@ -158,7 +158,7 @@ Survey([books]).to_pdf("books.pdf", humanize_schema=settings)
 
 ### Reviewing combined answers
 
-The marked-copy filler takes the original question name and a logical answer. For example, supply a ranked list, a matrix object keyed by row, an allocation list in printed order, or a dictionary of probabilities. Review works one physical field at a time. For a multi-part question named `cost`, the form lists `cost.1`, `cost.2` and so on in printed order. Keep those exact keys when resolving a batch. Corrections are combined and validated against the original survey before routing. Results retain the original question name.
+The marked-copy filler takes the original question name and a logical answer. For example, supply a ranked list, a matrix object keyed by row, an allocation list in printed order, or a dictionary of probabilities. Review works one physical field at a time. For a multi-part question named `cost`, the form lists `cost.1`, `cost.2` and so on in printed order. Keep those exact keys when resolving a upload. Corrections are combined and validated against the original survey before routing. Results retain the original question name.
 
 ## Multi-page packets and handwriting
 
@@ -173,29 +173,29 @@ Print the PDF once. Give one numbered set to each participant. Sheets can arrive
 
 For a group uploading together, issue one numbered packet per person. Have participants open the QR link on their own sheet. Each numbered link has room for the pages in its packet. Reusable forms allow 60 phone photos per minute. A busy form asks the participant to keep the photo and retry.
 
-With the default `packets=0`, a single-page form is reusable and a longer form gets one unique set. Generate a new run for additional sets. Keep sheets from different runs in separate upload batches.
+With the default `packets=0`, a single-page form is reusable and a longer form gets one unique set. Generate a new run for additional sets. Keep sheets from different runs in separate uploads.
 
 ### Automatic handwriting and proofreading drafts
 
-Enable `transcribe_handwriting=True` or `--transcribe-handwriting` before printing to disclose AI processing. Registration, phone uploads and default organizer uploads spend no transcription credits. In **Upload scans**, the owner can request drafts for the whole batch. Each successful draft costs EP credits. For proofreading, the model receives the printed source and the passage with the respondent’s marks. Other questions send only the relevant answer crop.
+Enable `transcribe_handwriting=True` or `--transcribe-handwriting` before printing to disclose AI processing. Registration, phone uploads and default organizer uploads spend no transcription credits. In **Upload scans**, the owner can request drafts for the whole upload. Each successful draft costs EP credits. For proofreading, the model receives the printed source and the passage with the respondent’s marks. Other questions send only the relevant answer crop.
 
 ```bash
 ep humanize paper upload SURVEY_UUID scans.pdf --form FORM_UUID --transcribe
 ep humanize paper status SURVEY_UUID --form FORM_UUID
 ```
 
-For a previously uploaded batch, or to retry remaining fields, use `ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --batch BATCH_UUID --all`. In Python use `coop.upload_paper_scan(uid, form_uuid, "scans.pdf", transcribe=True)` or `coop.request_paper_batch_drafts(uid, form_uuid, batch_uuid)`. Saved drafts are skipped. For packets arriving across uploads, request drafts on the batch that completes the packet.
+For a previous upload, or to retry remaining fields, use `ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --upload UPLOAD_UUID --all`. In Python use `coop.upload_paper_scan(uid, form_uuid, "scans.pdf", transcribe=True)` or `coop.request_paper_upload_drafts(uid, form_uuid, upload_uuid)`. Saved drafts are skipped. For packets arriving across uploads, request drafts on the upload that completes the packet.
 
 Wait until `queued` is false and check `draft_error`. In **Responses → Review now**, compare drafts with the scans, correct any errors and accept or discard each response. A draft never counts as an accepted response. You can also request one draft at a time or enter answers manually.
 
-For an authenticated agent, choose a pending review and a question from its `handwriting_fields`. Use the batch UUID and zero-based index from that review.
+For an authenticated agent, choose a pending review and a question from its `handwriting_fields`. Use the upload UUID and zero-based index from that review.
 
 ```bash
-ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --batch BATCH_UUID --index 0 --question discussion
+ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --upload UPLOAD_UUID --index 0 --question discussion
 ```
 
 ```python
-receipt = coop.request_paper_draft(uid, form_uuid, batch_uuid, 0, question_name="discussion")
+receipt = coop.request_paper_draft(uid, form_uuid, upload_uuid, 0, question_name="discussion")
 ```
 
 The receipt contains `draft`, `charged_minicredits` and `cached`. A repeat request for the same pending field returns its saved draft at no additional cost. Compare it with the scan and correct any mistakes before resolving the review.

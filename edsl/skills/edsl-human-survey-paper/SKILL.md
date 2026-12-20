@@ -27,7 +27,7 @@ Read the JSON `status`, `warnings` and `data.online`. Inspect the rendered PDF f
 
 Infer `survey.paper.collection_mode` from how the organizer plans to collect the paper. Use `proctor` for hand-in, `self_upload` for phone submission and `either` when both are offered. If the same sheet might arrive twice, register one numbered packet per person. Use `collection_instructions` for specific directions such as a return location. See [collection settings](references/design.md#collection-mode).
 
-Enabling handwriting drafts adds a disclosure. Phone and default organizer uploads spend no transcription credits. Use `upload --transcribe` or `transcribe --all` only for an explicitly requested paid batch. Keep drafts pending for human review.
+Enabling handwriting drafts adds a disclosure. Phone and default organizer uploads spend no transcription credits. Use `upload --transcribe` or `transcribe --all` only for an explicitly requested paid upload. Keep drafts pending for human review.
 
 Use one packet per person for multi-page forms and online continuations. Preserve the survey UUID, form UUID and original file for each run. Check outstanding runs before changing the deployed survey or schema. Even a styling edit can invalidate printed codes. Keep originals, scans and private continuation links out of public examples.
 
