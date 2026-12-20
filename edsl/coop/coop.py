@@ -3859,19 +3859,40 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
         *,
         page: int = 1,
         page_size: int = 50,
+        status: Optional[Union[str, List[str]]] = None,
+        updated_since: Optional[Union[str, datetime]] = None,
     ) -> dict:
         """
         Get the paginated respondent list for a human survey.
 
+        Parameters:
+            status: Keep respondents with these response statuses
+                (``not_started``, ``in_progress``, ``completed``, ``expired``),
+                as a list or a comma-separated string.
+            updated_since: Keep respondents with response activity at or after this
+                time, an aware datetime or ISO 8601 string (naive times are UTC).
+                Pass the time of your previous read to get only what changed.
+
         Returns:
             dict: ``{"respondents": [{"agent_index", "respondent_uuid", "url",
-            "response_status"}, ...], "total", "page", "page_size",
-            "total_pages"}``
+            "response_status", "started_at", "completed_at",
+            "last_activity_at"}, ...], "total", "page", "page_size",
+            "total_pages"}``. The timestamps come from the respondent's
+            responses (previews excluded) and are None until they apply.
         """
+        params: dict = {"page": page, "page_size": page_size}
+        if status:
+            params["status"] = status if isinstance(status, str) else ",".join(status)
+        if updated_since is not None:
+            params["updated_since"] = (
+                updated_since.isoformat()
+                if isinstance(updated_since, datetime)
+                else updated_since
+            )
         response = self._send_server_request(
             uri=f"api/v0/human-surveys/{human_survey_uuid}/respondents",
             method="GET",
-            params={"page": page, "page_size": page_size},
+            params=params,
         )
         self._resolve_server_response(response)
         data = response.json()
@@ -3887,6 +3908,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
         self,
         human_survey_uuid: Union[str, UUID],
         page_size: int = 100,
+        status: Optional[Union[str, List[str]]] = None,
+        updated_since: Optional[Union[str, datetime]] = None,
     ) -> List[dict]:
         """Fetch every respondent record for a human survey, following pagination."""
         respondents: List[dict] = []
@@ -3896,6 +3919,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
                 human_survey_uuid=human_survey_uuid,
                 page=page,
                 page_size=page_size,
+                status=status,
+                updated_since=updated_since,
             )
             batch = content.get("respondents") or []
             respondents.extend(batch)

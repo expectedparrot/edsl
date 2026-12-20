@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Annotated, List, Literal, Optional, Union
 from uuid import UUID
 
 CallbackType = Literal[
+    "human_survey_respondent.started",
     "human_survey_respondent.completed",
     "human_survey_respondent.response_submitted",
     "human_survey.response_submitted",
@@ -548,18 +549,26 @@ class HumanSurveyNotificationHandler:
         *,
         page: int = 1,
         page_size: int = 50,
+        status: Optional[Union[str, List[str]]] = None,
+        updated_since: Optional[Union[str, datetime]] = None,
     ) -> dict:
         """Get the paginated respondent list for this human survey.
 
+        ``status`` and ``updated_since`` filter the list; see
+        :meth:`Coop.get_human_survey_respondents`.
+
         Returns:
             dict: ``{"respondents": [{"agent_index", "respondent_uuid", "url",
-            "response_status"}, ...], "total", "page", "page_size",
+            "response_status", "started_at", "completed_at",
+            "last_activity_at"}, ...], "total", "page", "page_size",
             "total_pages"}``
         """
         return self._coop.get_human_survey_respondents(
             human_survey_uuid=self.human_survey_uuid,
             page=page,
             page_size=page_size,
+            status=status,
+            updated_since=updated_since,
         )
 
     def get_respondent_links(
@@ -692,6 +701,8 @@ class HumanSurveyNotificationHandler:
 
         Supported event types:
 
+        - ``"human_survey_respondent.started"`` — fires once when a respondent
+          first opens their personal link.
         - ``"human_survey_respondent.completed"`` — fires once when a
           respondent's status is set to completed.
         - ``"human_survey_respondent.response_submitted"`` — fires each time a
@@ -702,6 +713,12 @@ class HumanSurveyNotificationHandler:
         - ``"human_survey.answer_matched"`` — fires once per response, the
           first time an answer to the question matches ``answer_condition``
           (required). Later changes don't repeat or retract it.
+
+        A webhook route (``callback_url``) receives a signed JSON body with
+        ``event_id``, ``event_type``, ``callback_uuid``, ``survey_uuid`` and, where
+        they apply, ``response_uuid`` and the respondent's ``respondent_uuid`` and
+        ``agent_index``. Check the signature with
+        :func:`edsl.coop.verify_webhook`.
 
         Returns:
             dict: ``{"callback_uuid", "name", "callback_type", "event_config",

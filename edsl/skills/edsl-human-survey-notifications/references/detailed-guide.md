@@ -172,10 +172,11 @@ handler.activate_schedule(schedule["schedule_uuid"])
 
 Callbacks use the configured subject and delivery template; defaults use invitation framing.
 
-Two respondent event types are supported:
+Three respondent event types are supported:
 
 | Event | When it fires |
 |-------|--------------|
+| `"human_survey_respondent.started"` | Once per respondent, when they first open their personal link |
 | `"human_survey_respondent.completed"` | When a respondent's status is set to completed |
 | `"human_survey_respondent.response_submitted"` | Each time a respondent submits a response |
 
@@ -203,6 +204,31 @@ callback = handler.create_callback(
     subject="Thank you!",
     delivery_template="<p>Thanks for completing {{ survey_name }}.</p>",
 )
+```
+
+### Webhooks
+
+Pass `callback_url` (CLI: `--webhook-url`) to POST each event to your own HTTPS endpoint
+instead of, or as well as, sending email. The body is JSON with `event_id`, `event_type`,
+`text`, `callback_uuid`, `survey_uuid` and, where they apply, `response_uuid` and the
+respondent's `respondent_uuid` and `agent_index` (their row in the agent list). Retries
+resend the same `event_id`, so use it to ignore duplicates.
+
+Each request is signed with the route's `whsec_` secret. Check it with the raw body before
+trusting the event:
+
+```python
+from edsl.coop import verify_webhook, WebhookVerificationError
+
+try:
+    event = verify_webhook(raw_body, request_headers, secret)
+except WebhookVerificationError:
+    ...  # reject the request
+```
+
+```bash
+ep humanize callbacks create <human-survey-uuid> --name "Started" \
+  --type human_survey_respondent.started --webhook-url https://example.org/hooks/survey
 ```
 
 ### Notify the owner on every new response
@@ -268,6 +294,15 @@ handler.send_respondent_email(
     subject="Reminder: survey not yet started",
     delivery_template="<p>Please complete {{ survey_name }}: <a href='{{ url }}'>take survey</a></p>",
     respondent_filter=filt,
+)
+```
+
+A respondent is `in_progress` from the moment they first open their personal link until
+they complete, so this reaches people who started but haven't finished:
+
+```python
+filt = HumanizeRespondentFilter(
+    conditions=[RespondentCondition(response_status=[ResponseStatus.in_progress])]
 )
 ```
 
@@ -356,7 +391,11 @@ handler.patch_callback_respondent_email_route(
 # List all respondents with their response status
 respondents = handler.get_respondents()
 for r in respondents["respondents"]:
-    print(r["respondent_uuid"], r["response_status"])
+    print(r["agent_index"], r["response_status"], r["started_at"], r["completed_at"])
+
+# Only what changed since your last read, or only some statuses
+changed = handler.get_respondents(updated_since="2026-06-01T12:00:00Z")
+finished = handler.get_respondents(status=["completed"])
 
 # View delivery channel configuration
 config = handler.get_agent_list()
@@ -368,6 +407,14 @@ from edsl.coop.coop_humanize_notifications import ChannelConfig, DeliveryMap
 handler.patch_agent_list(
     delivery_map=DeliveryMap(email=ChannelConfig(col_name="email_address"))
 )
+```
+
+The timestamps come from the respondent's responses, previews excluded, and are `None`
+until they apply. From the CLI, `--all` follows every page:
+
+```bash
+ep humanize respondents <human-survey-uuid> --all --status in_progress,completed
+ep humanize respondents <human-survey-uuid> --updated-since 2026-06-01T12:00:00Z
 ```
 
 ## Quick reference
