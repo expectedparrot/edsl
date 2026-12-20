@@ -23,7 +23,7 @@ Run once in a terminal:
 curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- codex
 ```
 
-This installs EDSL for your account, signs you in to Expected Parrot and adds the `expectedparrot` skill to Codex, installing Codex too if needed. Then start a new Codex session in any project. Add `--launch` to open Codex in the current folder when setup finishes. The experimental native question adapter requires the [separate launcher](edsl/harnesses/codex/README.md).
+This installs EDSL for your account, signs you in to Expected Parrot and adds the `expectedparrot` skill to Codex, installing Codex too if needed. Then start a new Codex session in any project. Add `--launch` to open Codex in the current folder when setup finishes.
 
 Prefer to set up from inside a Codex session? Paste:
 
