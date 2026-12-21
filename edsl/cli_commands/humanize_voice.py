@@ -499,7 +499,7 @@ def _calls(
 @click.option(
     "--coopr-validation",
     is_flag=True,
-    help="Send unclear replies and the current question to GPT-5.5 through Coopr. Uses Expected Parrot credits.",
+    help="Send unclear replies and the current question to Claude Haiku 4.5 through Coopr. Uses Expected Parrot credits.",
 )
 @click.option(
     "--extension", help="Require this extension before the first ElevenLabs question."
@@ -613,7 +613,7 @@ def results(survey, database, include_partial, destination):
 @click.option(
     "--coopr-validation",
     is_flag=True,
-    help="Use Expected Parrot credits for GPT-5.5 on unclear replies.",
+    help="Use Expected Parrot credits for Claude Haiku 4.5 on unclear replies.",
 )
 def rehearse(survey, responses, max_clarifications, coopr_validation):
     """Simulate an ElevenLabs call with an automatic 'start' and scripted answers."""

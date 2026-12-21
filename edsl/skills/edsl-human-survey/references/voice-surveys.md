@@ -64,7 +64,7 @@ Check the JSON status and warnings. When enabled and active, call `data.phone_nu
 
 The extension selects a survey. Anyone who knows it can participate, so use a survey suitable for anonymous public responses. Sign-in, personalized links, grouped pages, timers, custom question JavaScript and unsupported questions can prevent phone access. Use text-only prompts and options. Always test the actual path before fielding. A caller can say “repeat question”, “skip” for an optional answer, or “stop survey”. Try an ambiguous number, a clear correction, a skip rule and an early answer during the scale. Confirm that the caller hears the thank-you and that one completed response appears with `agent.collection_interface` equal to `phone`. Inspect partial attempts separately with `--include-partial`.
 
-ElevenLabs handles speech and may process conversation history. Coopr marks each reply using only the current question and transcript. For unclear single-choice, rating and numerical answers, Coopr can send those two pieces to GPT-5.5 using the survey owner's credits. This includes any answers piped into the question. Humanize stores answers, including free-text transcripts. The call cursor stores a hash of the conversation ID and the current turn for retries. The default agent configuration disables audio recording. Check provider transcript retention and the participant notice before inviting anyone.
+ElevenLabs handles speech and may process conversation history. Coopr marks each reply using only the current question and transcript. For unclear single-choice, rating and numerical answers, Coopr can send those two pieces to Claude Haiku 4.5 using the survey owner's credits. This includes any answers piped into the question. Humanize stores answers, including free-text transcripts. The call cursor stores a hash of the conversation ID and the current turn for retries. The default agent configuration disables audio recording. Check provider transcript retention and the participant notice before inviting anyone.
 
 ### Set up one line per deployment
 
@@ -121,7 +121,7 @@ ElevenLabs is the default provider. Forward HTTPS POST requests at `/v1/chat/com
 
 ### Validate unclear speech through Coopr
 
-Add `--coopr-validation` to `serve` or `rehearse` to use the same GPT-5.5 model as Coopr’s Humanize assistant through the authenticated Coopr inference service. This option uses Expected Parrot credits, including in rehearsal. Check `ep auth status` and `ep check` first.
+Add `--coopr-validation` to `serve` or `rehearse` to use Claude Haiku 4.5 through the authenticated Coopr inference service. This option uses Expected Parrot credits, including in rehearsal. Check `ep auth status` and `ep check` first.
 
 ```bash
 ep humanize voice serve --survey work.ep --database calls.db --extension 101 --coopr-validation
@@ -129,7 +129,7 @@ ep humanize voice serve --survey work.ep --database calls.db --extension 101 --c
 
 Clear replies are marked directly. For an unclear single choice, number or rating, the service can send the current rendered prompt and latest transcript to Coopr and OpenAI. This can include earlier answers intentionally piped into the question. No caller number, audio or chat history is included. The request sets `store` to false and omits the cache key. Review your data handling and participant notice before fielding.
 
-GPT-5.5 selects a short quote from the transcript. EDSL checks that the quote occurs in the reply, parses it and validates the answer against the question. Accepted extractions have `validation_model` and `quote` in the attempt history. An invalid or missing quote, timeout or service failure triggers the normal clarification policy. Free text and checkboxes stay on the direct path. A quote can still miss context, so review examples before using this for a study.
+Claude Haiku 4.5 selects a short quote from the transcript. EDSL checks that the quote occurs in the reply, parses it and validates the answer against the question. Accepted extractions have `validation_model` and `quote` in the attempt history. An invalid or missing quote, timeout or service failure triggers the normal clarification policy. Free text and checkboxes stay on the direct path. A quote can still miss context, so review examples before using this for a study.
 
 ### Configure a private agent
 
