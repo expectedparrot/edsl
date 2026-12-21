@@ -716,7 +716,9 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         # fresh clone has, and a push refreshes it.
         if str(remote_updated) == gitpkg.coop_synced_ts(worktree_path):
             return None
-        identifier = self._coop_identifier(coop_info)
+        # Download by what Coop just returned (its uuid, for an alias).
+        merged_info = {**coop_info, **remote_info}
+        identifier = self._coop_identifier(merged_info)
         loaded = type(self._instance).pull(
             identifier, expected_parrot_url=expected_parrot_url
         )
@@ -728,24 +730,28 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         gitpkg.git(
             worktree_path, "add", "-A", "--", ".", error_cls=self._spec.error_cls
         )
-        if gitpkg.has_staged_changes(worktree_path) or any(
-            key in remote_info and remote_info[key] != coop_info.get(key)
-            for key in _COOP_INFO_FIELDS_WORTH_A_COMMIT
+        # A commit is due when Coop's object differs from the package's, or
+        # what coop_info.json says of it does. It carries the new time in
+        # coop_info.json, as before, so the private setting is written only
+        # when there is no commit; and if it cannot be written, the time is
+        # committed after all rather than lost.
+        if (
+            gitpkg.has_staged_changes(worktree_path)
+            or any(
+                key in remote_info and remote_info[key] != coop_info.get(key)
+                for key in _COOP_INFO_FIELDS_WORTH_A_COMMIT
+            )
+            or not gitpkg.record_coop_synced_ts(worktree_path, remote_updated)
         ):
-            # Coop's object differs from the package's, or what coop_info.json
-            # says of it does: commit it, with the refreshed coop_info.json,
-            # as before.
-            coop_info.update(remote_info)
-            self._write_coop_info(coop_info)
+            self._write_coop_info(merged_info)
             gitpkg.record_object_uuid(worktree_path)
-        # Commits only if something is staged.
-        info = self._commit_package_changes(
-            message or f"Coop sync {self._spec.object_type}"
-        )
-        # Recorded with the HEAD it holds for, so after any commit.
-        if gitpkg.record_coop_synced_ts(worktree_path, remote_updated):
-            self._pack_archive()
-        return {**info, **extra_info}
+        # Commits only if something is staged; packs the archive either way.
+        return {
+            **self._commit_package_changes(
+                message or f"Coop sync {self._spec.object_type}"
+            ),
+            **extra_info,
+        }
 
     def _write_coop_info_and_commit(
         self, coop_info: Mapping[str, Any], *, message: str

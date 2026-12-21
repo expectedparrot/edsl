@@ -353,7 +353,6 @@ def test_pull_still_copies_in_an_object_changed_on_coop_only(
     assert gitpkg.git(worktree, "rev-parse", "HEAD~1", capture=True).strip() == _head(repo)
     committed = json.loads(gitpkg.git(worktree, "show", "HEAD:coop_info.json", capture=True))
     assert committed["last_updated_ts"] == coop["last_updated_ts"]
-    assert gitpkg.coop_synced_ts(worktree) == coop["last_updated_ts"]
 
 
 def test_an_older_package_moves_to_the_private_setting_on_its_first_pull(
@@ -456,10 +455,16 @@ def test_a_sync_time_recorded_on_one_branch_does_not_count_on_another(
     _ep("push", package_path)
 
     assert sent == ["first"]
-    # Coop's copy was committed on old, and the time now holds for old.
-    worktree = _worktree(package_path)
-    assert gitpkg.coop_synced_ts(worktree) == "2026-12-15T00:00:00+00:00"
-    assert gitpkg.current_branch(worktree) == "old"
+    assert gitpkg.current_branch(_worktree(package_path)) == "old"
+
+    # Back on main, what was recorded there still holds: an edit is saved
+    # without Coop's unchanged copy being downloaded over it.
+    Survey.git.load(package_path, sync_coop=False).git.switch("main")
+    _coop_download_fails(monkeypatch)
+    survey = Survey.git.load(package_path)
+    survey.name = "mine"
+    survey.git.save(message="my own change")
+    assert Survey.git.load(package_path, sync_coop=False).name == "mine"
 
 
 def test_pull_commits_a_change_of_visibility_but_not_of_time_and_version(
@@ -489,7 +494,51 @@ def test_pull_commits_a_change_of_visibility_but_not_of_time_and_version(
     committed = json.loads(gitpkg.git(worktree, "show", "HEAD:coop_info.json", capture=True))
     assert committed["visibility"] == "public"
     assert committed["last_updated_ts"] == "2026-12-16T00:00:00+00:00"
-    assert gitpkg.coop_synced_ts(worktree) == "2026-12-16T00:00:00+00:00"
     _coop_download_fails(monkeypatch)
     code, out = _ep("pull", package_path)
     assert code == 0 and out["data"]["operation"] == "unchanged", out
+
+
+def test_a_time_that_cannot_be_kept_privately_is_committed_as_before(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    unusual = "2026/12/15 00:00"
+    assert not gitpkg.record_coop_synced_ts(_worktree(package_path), unusual)
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", unusual)
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    worktree = _worktree(package_path)
+    committed = json.loads(gitpkg.git(worktree, "show", "HEAD:coop_info.json", capture=True))
+    assert committed["last_updated_ts"] == unusual
+    # So the next save does not download the same object over an edit.
+    _coop_download_fails(monkeypatch)
+    survey = Survey.git.load(package_path)
+    survey.name = "mine"
+    survey.git.save(message="my own change")
+    assert Survey.git.load(package_path, sync_coop=False).name == "mine"
+
+
+def test_a_package_bound_by_alias_downloads_by_the_uuid_coop_returns(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, object_uuid, _ = _pushed_package(tmp_path, coop, git_host)
+    survey = Survey.git.load(package_path, sync_coop=False)
+    survey.git._write_coop_info({"alias_url": "https://example.invalid/tester/my-survey"})
+    survey.git._commit_package_changes("bound by alias only")
+    coop["metadata"] = {"uuid": object_uuid}
+    coop["last_updated_ts"] = "2026-12-15T00:00:00+00:00"
+    downloaded = []
+
+    def pull(cls, url_or_uuid, expected_parrot_url=None):
+        downloaded.append(url_or_uuid)
+        return Survey.example()
+
+    monkeypatch.setattr(Survey, "pull", classmethod(pull))
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert downloaded == [object_uuid]
