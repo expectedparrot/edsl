@@ -186,7 +186,7 @@ ep humanize paper status SURVEY_UUID --form FORM_UUID
 
 For a previous upload, or to retry remaining fields, use `ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --upload UPLOAD_UUID --all`. In Python use `coop.upload_paper_scan(uid, form_uuid, "scans.pdf", transcribe=True)` or `coop.request_paper_upload_drafts(uid, form_uuid, upload_uuid)`. Saved drafts are skipped. For packets arriving across uploads, request drafts on the upload that completes the packet.
 
-Wait until `queued` is false. Each page waiting for review lists the answers that couldn't be drafted in `failed_drafts`, with the reason. No credits are charged for those, and you can request them again. In **Responses → Review now**, compare drafts with the scans, correct any errors and accept or discard each response. A draft never counts as an accepted response. You can also request one draft at a time or enter answers manually.
+Pages can be reviewed as their drafts finish. `ep humanize paper review` leaves out the ones still being drafted, so check again until `queued` is false in `ep humanize paper status`. Each page waiting for review lists the answers that couldn't be drafted in `failed_drafts`, with the reason. No credits are charged for those, and you can request them again. In **Responses → Review now**, compare drafts with the scans, correct any errors and accept or discard each response. A draft never counts as an accepted response. You can also request one draft at a time or enter answers manually.
 
 For an authenticated agent, choose a pending review and a question from its `handwriting_fields`. Use the upload UUID and zero-based index from that review.
 

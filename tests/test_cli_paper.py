@@ -184,6 +184,17 @@ def test_registered_commands(tmp_path, monkeypatch):
     assert client.upload_paper_scan.call_args.kwargs["transcribe"] is True
     assert paper("status")["uploads"][0]["pages"] == [{"status": "review"}]
     assert paper("review")["pending"][0]["answers"] == {"stay": "Yes"}
+    pages = [
+        {"status": "review", "answers": {}, "issues": {}, "drafting": True},
+        {"status": "accepted"},
+        {"status": "review", "answers": {"stay": "No"}, "issues": {}},
+    ]
+    client.get_paper_uploads.side_effect = lambda *args: [
+        {"uuid": upload, "queued": True, "pages": pages},
+        {"uuid": str(uuid4()), "queued": True, "pages": []},
+    ]
+    # A page that has its drafts is listed while others in the upload wait for theirs.
+    assert [p["index"] for p in paper("review")["pending"]] == [2]
     selection = ("--upload", upload, "--index", 0)
     client.request_paper_draft.return_value = {"draft": "Nice", "charged_minicredits": 3}
     missing = CliRunner().invoke(

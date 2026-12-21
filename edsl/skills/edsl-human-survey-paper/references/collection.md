@@ -40,7 +40,7 @@ Generate a fresh UUID for each file and save it before sending. Reuse that key o
 
 | State | Action |
 | --- | --- |
-| `queued: true` | Check status later. Avoid a second upload. |
+| `queued: true` | Check status later. Avoid a second upload. Pages listed by `review` can be reviewed now. |
 | `received` | Look for missing sheet numbers on the packet. |
 | `review` | Inspect the page and its issues. |
 | `awaiting_online` | The participant can resume with their private QR. |
@@ -49,7 +49,7 @@ Generate a fresh UUID for each file and save it before sending. Reuse that key o
 
 ## Review and retrieve Results
 
-With explicit authorization to spend the owner’s EP credits, add `--transcribe` and `--form FORM_UUID` to upload or run `ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --upload UPLOAD_UUID --all` for the remaining fields. Wait until `queued` is false, then check `failed_drafts` on each page in `review`. It maps each answer that couldn't be drafted to the reason. Failed drafts aren't charged. Request them again only if the reason could have changed, or leave them for manual review. The model receives answer crops and the original passage for proofreading. For one draft, choose a name listed in `handwriting_fields`. Each field is billed at most once. Use the form UUID, upload UUID and zero-based review index. Keep the item pending for a human to check.
+With explicit authorization to spend the owner’s EP credits, add `--transcribe` and `--form FORM_UUID` to upload or run `ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --upload UPLOAD_UUID --all` for the remaining fields. `review` lists each page once its drafts finish and leaves out pages still being drafted, so check again until `queued` is false in `status`. Check `failed_drafts` on each page in `review`. It maps each answer that couldn't be drafted to the reason. Failed drafts aren't charged. Request them again only if the reason could have changed, or leave them for manual review. The model receives answer crops and the original passage for proofreading. For one draft, choose a name listed in `handwriting_fields`. Each field is billed at most once. Use the form UUID, upload UUID and zero-based review index. Keep the item pending for a human to check.
 
 ```bash
 ep humanize paper transcribe SURVEY_UUID --form FORM_UUID --upload UPLOAD_UUID --index 0 --question discussion

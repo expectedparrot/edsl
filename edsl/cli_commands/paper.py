@@ -353,9 +353,10 @@ def review(uuid, form, upload, index, sheet, destination):
     items = [
         dict(upload=u["uuid"], index=i, **p)
         for u in client.get_paper_uploads(str(uuid), form)
-        if not u.get("queued") and (not upload or u["uuid"] == str(upload))
+        if not upload or u["uuid"] == str(upload)
         for i, p in enumerate(u["pages"])
-        if p["status"] == "review"
+        # A page can't be reviewed while its drafts are being made.
+        if p["status"] == "review" and not p.get("drafting")
     ]
     output(dict(form_uuid=form, pending=items))
 
