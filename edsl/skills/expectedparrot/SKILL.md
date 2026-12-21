@@ -22,6 +22,8 @@ Common tasks map directly to a skill:
 | Ask a model or run a saved job | `edsl-run` |
 | Import a respondent CSV | `edsl-agent-lists` |
 | Create a human survey link | `edsl-human-survey` |
+| Print a survey or collect scanned responses | `edsl-human-survey-paper` |
+| Print a quiz from a Job and read scans into local Results | `edsl-paper-scans` |
 | Rake respondent weights to population margins | `ep skills show edsl-results --reference SKILL.md` |
 | Audit assignments, exposure or response denominators | `edsl-results-validation` |
 | Summarize or export saved responses | `edsl-results` |
