@@ -69,6 +69,7 @@ def coop(monkeypatch, git_host):
             metadata = {"uuid": str(url_or_uuid), "owner_username": "tester"}
             if calls["last_updated_ts"]:
                 metadata["last_updated_ts"] = calls["last_updated_ts"]
+            metadata.update(calls.get("metadata", {}))
             return metadata
 
         def get(self, url_or_uuid):
@@ -425,3 +426,70 @@ def test_unpacking_drops_a_sync_time_that_is_not_a_plain_timestamp(tmp_path, val
     config = (_worktree(package_path) / ".git/config").read_text()
 
     assert "edsl" not in config and "helper" not in config
+
+
+def test_a_sync_time_recorded_on_one_branch_does_not_count_on_another(
+    tmp_path, coop, git_host, monkeypatch
+):
+    """A branch cut before an editor save must still get Coop's copy before it
+    is pushed, though the save was already pulled on main."""
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    survey = Survey.git.load(package_path, sync_coop=False)
+    gitpkg.git(survey.git.worktree_path, "branch", "old")
+    survey.git._pack_archive()
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+    code, out = _ep("pull", package_path)
+    assert code == 0, out
+    survey = Survey.git.load(package_path, sync_coop=False)
+    survey.git.switch("old")
+    assert Survey.git.load(package_path, sync_coop=False).name != "first"
+    sent = []
+    import edsl.coop as coop_module
+
+    monkeypatch.setattr(
+        coop_module.Coop,
+        "patch",
+        lambda self, url_or_uuid, **kwargs: sent.append(kwargs["value"].name)
+        or {"uuid": str(url_or_uuid)},
+    )
+
+    _ep("push", package_path)
+
+    assert sent == ["first"]
+    # Coop's copy was committed on old, and the time now holds for old.
+    worktree = _worktree(package_path)
+    assert gitpkg.coop_synced_ts(worktree) == "2026-12-15T00:00:00+00:00"
+    assert gitpkg.current_branch(worktree) == "old"
+
+
+def test_pull_commits_a_change_of_visibility_but_not_of_time_and_version(
+    tmp_path, coop, git_host, monkeypatch
+):
+    coop["last_updated_ts"] = "2026-12-01T00:00:00+00:00"
+    coop["metadata"] = {"visibility": "private", "version": 1}
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+
+    # An editor save: content arrives by git; only time and version move.
+    coop["metadata"] = {"visibility": "private", "version": 2}
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+    code, out = _ep("pull", package_path)
+    assert code == 0, out
+    assert gitpkg.head_commit(_worktree(package_path)) == _head(repo)
+
+    # The owner makes it public: same content, and coop_info.json follows.
+    coop["metadata"] = {"visibility": "public", "version": 3}
+    coop["last_updated_ts"] = "2026-12-16T00:00:00+00:00"
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert out["data"]["operation"] == "updated"
+    assert out["data"]["coop_info"]["visibility"] == "public"
+    worktree = _worktree(package_path)
+    assert gitpkg.git(worktree, "rev-parse", "HEAD~1", capture=True).strip() == _head(repo)
+    committed = json.loads(gitpkg.git(worktree, "show", "HEAD:coop_info.json", capture=True))
+    assert committed["visibility"] == "public"
+    assert committed["last_updated_ts"] == "2026-12-16T00:00:00+00:00"
+    assert gitpkg.coop_synced_ts(worktree) == "2026-12-16T00:00:00+00:00"
+    _coop_download_fails(monkeypatch)
+    code, out = _ep("pull", package_path)
+    assert code == 0 and out["data"]["operation"] == "unchanged", out

@@ -728,21 +728,24 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         gitpkg.git(
             worktree_path, "add", "-A", "--", ".", error_cls=self._spec.error_cls
         )
-        if gitpkg.has_staged_changes(worktree_path):
-            # Coop's object differs from the package's: commit it, with the
-            # refreshed coop_info.json, as before.
+        if gitpkg.has_staged_changes(worktree_path) or any(
+            key in remote_info and remote_info[key] != coop_info.get(key)
+            for key in _COOP_INFO_FIELDS_WORTH_A_COMMIT
+        ):
+            # Coop's object differs from the package's, or what coop_info.json
+            # says of it does: commit it, with the refreshed coop_info.json,
+            # as before.
             coop_info.update(remote_info)
             self._write_coop_info(coop_info)
             gitpkg.record_object_uuid(worktree_path)
-        gitpkg.record_coop_synced_ts(worktree_path, remote_updated)
-        # Commits only what is staged; otherwise just repacks the archive,
-        # which carries the recorded time.
-        return {
-            **self._commit_package_changes(
-                message or f"Coop sync {self._spec.object_type}"
-            ),
-            **extra_info,
-        }
+        # Commits only if something is staged.
+        info = self._commit_package_changes(
+            message or f"Coop sync {self._spec.object_type}"
+        )
+        # Recorded with the HEAD it holds for, so after any commit.
+        if gitpkg.record_coop_synced_ts(worktree_path, remote_updated):
+            self._pack_archive()
+        return {**info, **extra_info}
 
     def _write_coop_info_and_commit(
         self, coop_info: Mapping[str, Any], *, message: str
@@ -833,6 +836,22 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             }:
                 continue
             setattr(self, key, value)
+
+
+# Fields of Coop's metadata that identify the object or that a person sets. A
+# change in one of them is committed to coop_info.json even when the object's
+# content is the same. The update time, version and the rest are not: they move
+# on every save, and a commit for them alone is one origin lacks.
+_COOP_INFO_FIELDS_WORTH_A_COMMIT = (
+    "uuid",
+    "alias",
+    "alias_url",
+    "url",
+    "owner_username",
+    "object_type",
+    "description",
+    "visibility",
+)
 
 
 def _plain_dict(value: Any) -> dict:
