@@ -9,6 +9,7 @@
 - [Reading](#reading)
 - [Dates](#dates)
 - [Versions and the .ep file](#versions-and-the-ep-file)
+- [Source snapshots](#source-snapshots)
 - [Python API](#python-api)
 - [Epiq projects](#epiq-projects)
 
@@ -97,14 +98,20 @@ ep dossier export --format agent-list --kind Person --valid-at 2025-06-01 --outp
 
 ## Versions and the .ep file
 
-The working dossier is a directory. `ep dossier pack acme.ep -m MESSAGE` commits its current state as a new version of `acme.ep`, creating it if needed. Packing the same directory into the same file again keeps one history.
+A dossier is one `.ep` file, a Git history of its ledger. Every command accepts it as `--path acme.ep`: reads load it, and each successful write is saved as a new version named after the command (`ep dossier record`, ...). A failed write leaves the file unchanged. `ep dossier init acme.ep --name NAME` creates one.
 
 ```bash
 ep dossier log acme.ep                          # versions, newest first
 ep dossier unpack acme.ep acme-march --ref HEAD~2
 ```
 
-The `.ep` file holds the ledger and artifacts, never the projection. Share or archive the `.ep` file; keep working in the directory.
+Each write to a `.ep` file reads and rewrites the file, so for a long batch (a script recording hundreds of claims) unpack to a directory, write there with `--path DIR`, and `ep dossier pack acme.ep -m MESSAGE` once at the end. Packing the same directory into the same file again keeps one history. In Python, `Dossier.git.load("acme.ep")` and `d.git.save("acme.ep", message)` do the same.
+
+The `.ep` file holds the ledger and artifacts, never the projection (which is rebuilt on load).
+
+## Source snapshots
+
+`capture_evidence(..., snapshot=bytes, snapshot_media_type="text/html")` (or `record`, or `--snapshot FILE` on `record` and `supersede`) keeps a copy of the source in the dossier's content-addressed artifact store and records its digest, size and media type under the evidence's `capture.snapshot`. The copy travels in the `.ep` file, so the dossier alone shows what each excerpt was quoted from. `d.snapshot(evidence_id)` or `ep dossier snapshot EVIDENCE_ID -o FILE` returns the bytes; `doctor` fails if a recorded snapshot is missing or altered. One copy serves any number of evidence items quoting the same source.
 
 ## Python API
 

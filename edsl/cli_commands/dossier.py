@@ -22,7 +22,14 @@ from edsl.cli_shared import (
 )
 
 DOSSIER_ENV = "EP_DOSSIER"
-_NOT_FOUND_CODES = {"dossier_not_found", "entity_not_found", "question_not_found", "claim_not_found"}
+_NOT_FOUND_CODES = {
+    "dossier_not_found",
+    "entity_not_found",
+    "question_not_found",
+    "claim_not_found",
+    "evidence_not_found",
+    "snapshot_not_found",
+}
 
 _EVIDENCE_OPTIONS = [
     click.option("--source-title", required=True, help="Title of the source."),
@@ -36,7 +43,24 @@ _EVIDENCE_OPTIONS = [
     click.option("--retrieved-at", required=True, help="When the source was read (YYYY-MM-DD or ISO timestamp)."),
     click.option("--excerpt", required=True, help="The passage that supports the claim, verbatim."),
     click.option("--published-at", default=None, help="When the source was published, if known."),
+    click.option(
+        "--snapshot",
+        "snapshot_file",
+        default=None,
+        type=click.Path(exists=True, dir_okay=False),
+        help="A copy of the source (saved page, PDF, API response) to keep in the dossier.",
+    ),
 ]
+
+
+def _snapshot(snapshot_file: str | None) -> dict[str, Any]:
+    """capture_evidence/record keywords for a --snapshot file."""
+    if not snapshot_file:
+        return {}
+    import mimetypes
+
+    media_type, _ = mimetypes.guess_type(snapshot_file)
+    return {"snapshot": Path(snapshot_file).read_bytes(), "snapshot_media_type": media_type}
 
 
 def _evidence_options(command: Callable) -> Callable:
@@ -82,10 +106,45 @@ def _dossier_path(path: str | None) -> Path:
     return Path.cwd()
 
 
+# .ep files opened by the current command, saved back by _run if it wrote.
+_OPEN_ARCHIVES: list[tuple[Any, Path, int]] = []
+
+
+def _is_archive(path: Path) -> bool:
+    return path.suffix == ".ep"
+
+
 def _open(path: str | None):
+    """Open a dossier directory, or a .ep file.
+
+    A .ep file is loaded into a temporary directory; if the command writes, the
+    result is saved back into the file as a new version when the command succeeds.
+    """
     from edsl.dossier import Dossier
 
-    return Dossier.open(_dossier_path(path))
+    target = _dossier_path(path)
+    if _is_archive(target):
+        if not target.is_file():
+            raise ValueError(f"No such dossier file: {target}")
+        dossier = Dossier.git.load(target, sync_coop=False)
+        _OPEN_ARCHIVES.append((dossier, target, _transaction_count(dossier)))
+        return dossier
+    return Dossier.open(target)
+
+
+def _transaction_count(dossier: Any) -> int:
+    return len(dossier.db.repository.transaction_paths())
+
+
+def _save_open_archives() -> list[dict[str, Any]]:
+    command = click.get_current_context(silent=True)
+    message = f"ep dossier {command.info_name}" if command else "ep dossier"
+    saved = []
+    for dossier, target, before in _OPEN_ARCHIVES:
+        if _transaction_count(dossier) != before:
+            result = dossier.git.save(target, message, sync_coop=False)
+            saved.append({"path": str(target), "commit": result.get("commit")})
+    return saved
 
 
 def _value(raw: str) -> Any:
@@ -99,8 +158,13 @@ def _value(raw: str) -> Any:
 def _run(action: Callable[[], Any]) -> None:
     from edsl.dossier import DossierError
 
+    _OPEN_ARCHIVES.clear()
     try:
-        output(jsonable(action()))
+        result = action()
+        saved = _save_open_archives()
+        if saved:
+            result = {"result": result, "saved": saved} if not isinstance(result, dict) else {**result, "saved": saved}
+        output(jsonable(result))
     except SystemExit:
         raise
     except DossierError as e:
@@ -118,7 +182,10 @@ def register(dossier_group: click.Group) -> None:
         "-p",
         "path",
         default=None,
-        help=f"Dossier directory. Defaults to ${DOSSIER_ENV}, then the current directory.",
+        help=(
+            f"Dossier .ep file or directory. Defaults to ${DOSSIER_ENV}, then the current"
+            " directory. Writes to a .ep file are saved as a new version."
+        ),
     )
     actor_option = click.option(
         "--actor", default="agent:cli", show_default=True, help="Who is writing, e.g. human:ana."
@@ -134,10 +201,16 @@ def register(dossier_group: click.Group) -> None:
     @click.option("--name", required=True, help="The dossier's name.")
     @actor_option
     def dossier_init(path, name, actor):
-        """Create a dossier in PATH."""
+        """Create a dossier: a .ep file (e.g. acme.ep), or a directory."""
         from edsl.dossier import Dossier
 
         def action():
+            if _is_archive(Path(path)):
+                if Path(path).exists():
+                    raise ValueError(f"File already exists: {path}")
+                dossier = Dossier(name, actor=actor)
+                dossier.git.save(Path(path), f"Create {name}", sync_coop=False)
+                return {"path": path, "name": dossier.name, "project_id": dossier.project_id}
             dossier = Dossier(name, path=path, actor=actor)
             return {"path": str(dossier.path), "name": dossier.name, "project_id": dossier.project_id}
 
@@ -239,7 +312,7 @@ def register(dossier_group: click.Group) -> None:
     @key_option
     def dossier_record(
         subject, question, value, valid_from, kind, confidence,
-        source_title, source_type, url, retrieved_at, excerpt, published_at,
+        source_title, source_type, url, retrieved_at, excerpt, published_at, snapshot_file,
         path, actor, idempotency_key,
     ):
         """Record evidence and the claim it supports, in one transaction."""
@@ -259,6 +332,7 @@ def register(dossier_group: click.Group) -> None:
                 published_at=published_at,
                 actor=actor,
                 idempotency_key=idempotency_key,
+                **_snapshot(snapshot_file),
             )
         )
 
@@ -274,7 +348,7 @@ def register(dossier_group: click.Group) -> None:
     @key_option
     def dossier_supersede(
         claim_id, value, valid_from, reason, confidence,
-        source_title, source_type, url, retrieved_at, excerpt, published_at,
+        source_title, source_type, url, retrieved_at, excerpt, published_at, snapshot_file,
         path, actor, idempotency_key,
     ):
         """Replace CLAIM_ID with a corrected claim backed by new evidence."""
@@ -290,6 +364,7 @@ def register(dossier_group: click.Group) -> None:
                 published_at=published_at,
                 actor=actor,
                 idempotency_key=f"{idempotency_key}:evidence" if idempotency_key else None,
+                **_snapshot(snapshot_file),
             )
             return dossier.supersede_claim(
                 claim_id,
@@ -301,6 +376,23 @@ def register(dossier_group: click.Group) -> None:
                 actor=actor,
                 idempotency_key=idempotency_key,
             )
+
+        _run(action)
+
+    @dossier_group.command("snapshot")
+    @click.argument("evidence_id")
+    @click.option("--output", "-o", "output_path", required=True, help="File to write.")
+    @path_option
+    def dossier_snapshot(evidence_id, output_path, path):
+        """Write the source copy kept with EVIDENCE_ID (recorded with --snapshot)."""
+
+        def action():
+            target = Path(output_path)
+            if target.exists():
+                raise ValueError(f"File already exists: {target}")
+            content = _open(path).snapshot(evidence_id)
+            target.write_bytes(content)
+            return {"evidence_id": evidence_id, "output": str(target), "bytes": len(content)}
 
         _run(action)
 

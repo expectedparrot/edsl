@@ -22,7 +22,9 @@ def diagnose(root: str | Path, *, rebuild: bool = False) -> dict[str, Any]:
     projection = projector.verify()
     projection["semantic_fingerprint"] = projector.semantic_fingerprint()
     with sqlite3.connect(projector.path) as connection:
-        foreign_keys = [tuple(row) for row in connection.execute("PRAGMA foreign_key_check")]
+        foreign_keys = [
+            tuple(row) for row in connection.execute("PRAGMA foreign_key_check")
+        ]
         conflicts = [
             {
                 "conflict_id": str(row[0]),
@@ -43,11 +45,18 @@ def diagnose(root: str | Path, *, rebuild: bool = False) -> dict[str, Any]:
                 "SELECT content_digest,parameters_json FROM projected_reports"
             )
         ]
+        snapshots = [
+            snapshot["digest"]
+            for row in connection.execute("SELECT capture_json FROM projected_evidence")
+            if (snapshot := json.loads(str(row[0])).get("snapshot"))
+        ]
     artifact_store = ArtifactStore(repository.root)
     artifacts = artifact_store.verify_all()
     for digest, parameters in retained_reports:
         if parameters.get("artifact_retention") in {"git", "git-lfs"}:
             artifact_store.verify(digest)
+    for digest in snapshots:
+        artifact_store.verify(digest)
     ignored = _projection_is_ignored(repository.root)
     checks = [
         {"name": "ledger_integrity", "status": "pass"},
@@ -60,7 +69,11 @@ def diagnose(root: str | Path, *, rebuild: bool = False) -> dict[str, Any]:
         {
             "name": "projection_ignored",
             "status": "pass" if ignored else "warn",
-            "message": ".dossier/ is ignored" if ignored else ".dossier/ is not listed in .gitignore",
+            "message": (
+                ".dossier/ is ignored"
+                if ignored
+                else ".dossier/ is not listed in .gitignore"
+            ),
         },
         {
             "name": "domain_conflicts",

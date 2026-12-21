@@ -49,6 +49,7 @@ _DELEGATED = frozenset(
         "create_entity",
         "define_question",
         "capture_evidence",
+        "snapshot",
         "assert_claim",
         "support_claim",
         "supersede_claim",

@@ -196,41 +196,43 @@ retrieval date) and says when it was true. Nothing is overwritten: when a value
 changes, `end` the old claim and `record` the new one; `supersede` corrects a
 wrong claim and `retract` withdraws one. Earlier values and beliefs stay in the
 history, and `records` can show any date.
-The dossier lives in a directory of immutable JSON transactions; `pack` commits
-it as a new version of a single `.ep` file. The ledger format is Epiq's, so
-`from-epiq` copies an Epiq project unchanged.
+A dossier is one `.ep` file. Every command takes it with `--path` (or
+`EP_DOSSIER`); each write is saved into the file as a new version, and a read
+adds nothing. `--snapshot FILE` keeps a copy of the source (saved page, PDF, API
+response) inside the dossier with its evidence.
 
 ```bash
-ep dossier init acme --name "Acme research"
-export EP_DOSSIER=acme
+ep dossier init acme.ep --name "Acme research"
+export EP_DOSSIER=acme.ep
 ep dossier kind Company
 ep dossier entity Company Acme
 ep dossier question employees --for Company --type Int --label Employees
 ep dossier record --subject Acme --question employees --value 12 --valid-from 2026-01-01 \
   --source-title "Acme profile" --source-type web --url https://example.com/acme \
-  --retrieved-at 2026-01-02 --excerpt "Acme has 12 employees." --idempotency-key acme-employees-1
+  --retrieved-at 2026-01-02 --excerpt "Acme has 12 employees." --snapshot acme-profile.html \
+  --idempotency-key acme-employees-1
 ep dossier records --kind Company
-ep dossier pack acme.ep -m "First pass"
 ep dossier end "$CLAIM_ID" --valid-to 2026-06-01 --reason "Headcount changed"
 ep dossier record --subject Acme --question employees --value 15 --valid-from 2026-06-01 \
   --source-title "Hiring post" --source-type web --url https://example.com/jobs \
   --retrieved-at 2026-06-02 --excerpt "We are now 15 people."
 ep dossier records --kind Company --valid-at 2026-03-01
-ep dossier pack acme.ep -m "Acme grew"
-ep dossier log acme.ep
-ep dossier unpack acme.ep acme-before --ref HEAD~1
+ep dossier snapshot "$EVIDENCE_ID" -o acme-profile.html   # the source copy, byte for byte
+ep dossier log acme.ep                                     # one version per write
 ep dossier export --format agent-list --kind Company --output acme-agents.ep
 ep dossier export --format html --output acme.html   # self-contained explorer; click a value for its evidence
 ep dossier doctor
 ```
 
-Commands take `--path`, or read `EP_DOSSIER`, or use the current directory.
+For many writes in a row, a directory is faster: `ep dossier unpack acme.ep acme`,
+work with `--path acme`, then `ep dossier pack acme.ep -m "message"` to save one
+version. `unpack --ref HEAD~1` restores an older version.
 Retried writes with the same `--idempotency-key` write nothing new. `records`
 and EDSL exports show what is true now: `--valid-at DATE` shows another date,
 `--known-at DATE` shows only what had been recorded by then, and `--any-time`
 ignores claim dates. Two claims valid at the same time show as a list and appear
-in `conflicts` until one is ended or superseded. Set `CLAIM_ID` from
-`ep dossier claims`.
+in `conflicts` until one is ended or superseded. Set `CLAIM_ID` and `EVIDENCE_ID`
+from `ep dossier claims`.
 Pushing dossiers to Expected Parrot is not supported yet.
 
 In Python:

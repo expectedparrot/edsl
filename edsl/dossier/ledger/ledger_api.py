@@ -99,7 +99,9 @@ class LedgerDatabase:
             )
             for question in self.questions()
         }
-        entity_kinds = {str(item["entity_id"]): str(item["kind"]) for item in self.entities()}
+        entity_kinds = {
+            str(item["entity_id"]): str(item["kind"]) for item in self.entities()
+        }
         checked: list[Operation] = []
         for operation in prepared:
             if operation.type == "question.define":
@@ -109,7 +111,9 @@ class LedgerDatabase:
                     dict(payload.get("definition") or {}),
                 )
             elif operation.type == "entity.create":
-                entity_kinds[str(operation.payload["entity_id"])] = str(operation.payload["kind"])
+                entity_kinds[str(operation.payload["entity_id"])] = str(
+                    operation.payload["kind"]
+                )
             if operation.type != "claim.assert":
                 checked.append(operation)
                 continue
@@ -117,8 +121,12 @@ class LedgerDatabase:
             question = questions.get(str(payload["question_id"]))
             if question is not None:
                 value_type, definition = question
-                payload["value"] = self._normalize_claim_value(value_type, payload["value"])
-                check_claim_value(value_type, definition, payload["value"], entity_kinds)
+                payload["value"] = self._normalize_claim_value(
+                    value_type, payload["value"]
+                )
+                check_claim_value(
+                    value_type, definition, payload["value"], entity_kinds
+                )
             checked.append(
                 Operation(
                     operation_id=operation.operation_id,
@@ -222,7 +230,9 @@ class LedgerDatabase:
         recorded_at: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        identifier = self._domain_id("q", question_id, actor, idempotency_key, "question")
+        identifier = self._domain_id(
+            "q", question_id, actor, idempotency_key, "question"
+        )
         result = self.transact(
             [
                 {
@@ -254,12 +264,23 @@ class LedgerDatabase:
         evidence_id: str | None = None,
         published_at: str | None = None,
         locator: dict[str, Any] | None = None,
+        snapshot: bytes | None = None,
+        snapshot_media_type: str | None = None,
         actor: str = "agent:python",
         recorded_at: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
+        """Record a quoted passage from a source.
+
+        ``snapshot`` keeps a copy of the source itself (the page, file or API
+        response the excerpt came from) in the dossier's artifact store, so it
+        travels with the .ep file; its digest is recorded under
+        ``capture.snapshot``. Read it back with :meth:`snapshot`.
+        """
         source = self._domain_id("src", source_id, actor, idempotency_key, "source")
-        evidence = self._domain_id("evd", evidence_id, actor, idempotency_key, "evidence")
+        evidence = self._domain_id(
+            "evd", evidence_id, actor, idempotency_key, "evidence"
+        )
         payload: dict[str, Any] = {
             "evidence_id": evidence,
             "source_id": source,
@@ -273,6 +294,8 @@ class LedgerDatabase:
         }
         if published_at is not None:
             payload["published_at"] = published_at
+        if snapshot is not None:
+            payload["capture"] = self._retain_snapshot(snapshot, snapshot_media_type)
         result = self.transact(
             [{"type": "evidence.capture", "payload": payload}],
             actor=actor,
@@ -367,7 +390,9 @@ class LedgerDatabase:
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         matches = [
-            item for item in self.claims(include_closed=True) if item["claim_id"] == claim_id
+            item
+            for item in self.claims(include_closed=True)
+            if item["claim_id"] == claim_id
         ]
         if not matches:
             raise DossierError("missing_domain_object", f"Missing claim_id: {claim_id}")
@@ -429,6 +454,8 @@ class LedgerDatabase:
         claim_id: str | None = None,
         published_at: str | None = None,
         locator: dict[str, Any] | None = None,
+        snapshot: bytes | None = None,
+        snapshot_media_type: str | None = None,
         confidence: str = "medium",
         temporal_basis: str = "observed",
         epistemic_status: str = "reported",
@@ -438,7 +465,9 @@ class LedgerDatabase:
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         source = self._domain_id("src", source_id, actor, idempotency_key, "source")
-        evidence = self._domain_id("evd", evidence_id, actor, idempotency_key, "evidence")
+        evidence = self._domain_id(
+            "evd", evidence_id, actor, idempotency_key, "evidence"
+        )
         claim = self._domain_id("clm", claim_id, actor, idempotency_key, "claim")
         evidence_payload: dict[str, Any] = {
             "evidence_id": evidence,
@@ -453,6 +482,10 @@ class LedgerDatabase:
         }
         if published_at is not None:
             evidence_payload["published_at"] = published_at
+        if snapshot is not None:
+            evidence_payload["capture"] = self._retain_snapshot(
+                snapshot, snapshot_media_type
+            )
         result = self.transact(
             [
                 {"type": "evidence.capture", "payload": evidence_payload},
@@ -516,7 +549,12 @@ class LedgerDatabase:
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         result = self.transact(
-            [{"type": "entity.alias", "payload": {"entity_id": entity_id, "alias": alias}}],
+            [
+                {
+                    "type": "entity.alias",
+                    "payload": {"entity_id": entity_id, "alias": alias},
+                }
+            ],
             actor=actor,
             recorded_at=recorded_at,
             idempotency_key=idempotency_key,
@@ -632,7 +670,10 @@ class LedgerDatabase:
             operations.append(
                 {
                     "type": "question.retire",
-                    "payload": {"question_id": predecessor_question_id, "reason": reason},
+                    "payload": {
+                        "question_id": predecessor_question_id,
+                        "reason": reason,
+                    },
                 }
             )
         result = self.transact(
@@ -715,7 +756,12 @@ class LedgerDatabase:
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         result = self.transact(
-            [{"type": "claim.retract", "payload": {"claim_id": claim_id, "reason": reason}}],
+            [
+                {
+                    "type": "claim.retract",
+                    "payload": {"claim_id": claim_id, "reason": reason},
+                }
+            ],
             actor=actor,
             recorded_at=recorded_at,
             idempotency_key=idempotency_key,
@@ -736,7 +782,11 @@ class LedgerDatabase:
             [
                 {
                     "type": "claim.validity_end",
-                    "payload": {"claim_id": claim_id, "valid_to": valid_to, "reason": reason},
+                    "payload": {
+                        "claim_id": claim_id,
+                        "valid_to": valid_to,
+                        "reason": reason,
+                    },
                 }
             ],
             actor=actor,
@@ -867,7 +917,9 @@ class LedgerDatabase:
         recorded_at: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        claim = self._domain_id("clm", claim_id, actor, idempotency_key, "derived-claim")
+        claim = self._domain_id(
+            "clm", claim_id, actor, idempotency_key, "derived-claim"
+        )
         derivation = self._domain_id(
             "drv", derivation_id, actor, idempotency_key, "derivation"
         )
@@ -915,8 +967,12 @@ class LedgerDatabase:
         recorded_at: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        identifier = self._domain_id("prp", proposal_id, actor, idempotency_key, "proposal")
-        request_digest = "sha256:" + hashlib.sha256(canonical_bytes(document)).hexdigest()
+        identifier = self._domain_id(
+            "prp", proposal_id, actor, idempotency_key, "proposal"
+        )
+        request_digest = (
+            "sha256:" + hashlib.sha256(canonical_bytes(document)).hexdigest()
+        )
         result = self.transact(
             [
                 {
@@ -980,7 +1036,9 @@ class LedgerDatabase:
         recorded_at: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        identifier = self._domain_id("bnd", bundle_id, actor, idempotency_key, "source-bundle")
+        identifier = self._domain_id(
+            "bnd", bundle_id, actor, idempotency_key, "source-bundle"
+        )
         result = self.transact(
             [
                 {
@@ -998,6 +1056,29 @@ class LedgerDatabase:
             idempotency_key=idempotency_key,
         )
         return {"bundle_id": identifier, **result}
+
+    def _retain_snapshot(
+        self, content: bytes, media_type: str | None
+    ) -> dict[str, Any]:
+        if not isinstance(content, bytes):
+            raise TypeError("snapshot must be bytes")
+        artifact = ArtifactStore(self.path).retain(content)
+        snapshot: dict[str, Any] = {"digest": artifact.digest, "size": artifact.size}
+        if media_type:
+            snapshot["media_type"] = media_type
+        return {"snapshot": snapshot}
+
+    def snapshot(self, evidence_id: str) -> bytes:
+        """The source copy kept with ``evidence_id`` (see :meth:`capture_evidence`)."""
+        matches = self.evidence(evidence_ids=[evidence_id])
+        if not matches:
+            raise DossierError("evidence_not_found", f"Unknown evidence: {evidence_id}")
+        snapshot = (matches[0].get("capture") or {}).get("snapshot")
+        if not snapshot:
+            raise DossierError(
+                "snapshot_not_found", f"Evidence {evidence_id} has no source snapshot"
+            )
+        return ArtifactStore(self.path).read(snapshot["digest"])
 
     def record_report(
         self,
@@ -1049,7 +1130,9 @@ class LedgerDatabase:
     def questions(self, *, kind: str | None = None) -> list[dict[str, Any]]:
         return self.view.questions(kind=kind)
 
-    def evidence(self, *, evidence_ids: list[str] | None = None) -> list[dict[str, Any]]:
+    def evidence(
+        self, *, evidence_ids: list[str] | None = None
+    ) -> list[dict[str, Any]]:
         return self.view.evidence(evidence_ids=evidence_ids)
 
     def claims(
@@ -1104,12 +1187,23 @@ class LedgerDatabase:
         recorded_at: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        identifier = self._domain_id("nbk", session_id, actor, idempotency_key, "notebook")
+        identifier = self._domain_id(
+            "nbk", session_id, actor, idempotency_key, "notebook"
+        )
         result = self.transact(
-            [{"type": "notebook.session_start", "payload": {
-                "session_id": identifier, "objective": objective, "scope": scope or {},
-            }}],
-            actor=actor, recorded_at=recorded_at, idempotency_key=idempotency_key,
+            [
+                {
+                    "type": "notebook.session_start",
+                    "payload": {
+                        "session_id": identifier,
+                        "objective": objective,
+                        "scope": scope or {},
+                    },
+                }
+            ],
+            actor=actor,
+            recorded_at=recorded_at,
+            idempotency_key=idempotency_key,
         )
         return {"session_id": identifier, **result}
 
@@ -1124,13 +1218,24 @@ class LedgerDatabase:
         recorded_at: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        identifier = self._domain_id("nte", entry_id, actor, idempotency_key, "notebook-entry")
+        identifier = self._domain_id(
+            "nte", entry_id, actor, idempotency_key, "notebook-entry"
+        )
         result = self.transact(
-            [{"type": "notebook.entry_append", "payload": {
-                "entry_id": identifier, "session_id": session_id,
-                "entry_type": entry_type, "content": content,
-            }}],
-            actor=actor, recorded_at=recorded_at, idempotency_key=idempotency_key,
+            [
+                {
+                    "type": "notebook.entry_append",
+                    "payload": {
+                        "entry_id": identifier,
+                        "session_id": session_id,
+                        "entry_type": entry_type,
+                        "content": content,
+                    },
+                }
+            ],
+            actor=actor,
+            recorded_at=recorded_at,
+            idempotency_key=idempotency_key,
         )
         return {"entry_id": identifier, **result}
 
@@ -1145,10 +1250,19 @@ class LedgerDatabase:
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         return self.transact(
-            [{"type": "notebook.session_close", "payload": {
-                "session_id": session_id, "status": status, "summary": summary,
-            }}],
-            actor=actor, recorded_at=recorded_at, idempotency_key=idempotency_key,
+            [
+                {
+                    "type": "notebook.session_close",
+                    "payload": {
+                        "session_id": session_id,
+                        "status": status,
+                        "summary": summary,
+                    },
+                }
+            ],
+            actor=actor,
+            recorded_at=recorded_at,
+            idempotency_key=idempotency_key,
         )
 
     def notebooks(self, *, session_id: str | None = None) -> list[dict[str, Any]]:
@@ -1172,7 +1286,9 @@ class LedgerDatabase:
             return supplied
         if idempotency_key is None:
             return new_domain_id(prefix)
-        material = f"{self.repository.config.project_id}\n{actor}\n{idempotency_key}\n{role}"
+        material = (
+            f"{self.repository.config.project_id}\n{actor}\n{idempotency_key}\n{role}"
+        )
         return f"{prefix}_{hashlib.sha256(material.encode()).hexdigest()[:24]}"
 
     @staticmethod
