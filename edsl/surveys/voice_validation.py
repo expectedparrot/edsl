@@ -105,7 +105,11 @@ class TranscriptValidator:
             mark = self.check_quote(question, transcript, quote)
             if mark is None:
                 return None
-            q = QuestionBase.from_dict(dict(question))
+            # Spoken answers use labels even when the model prompt uses codes.
+            data = dict(question)
+            data.pop("enumeration", None)
+            data.pop("use_code", None)
+            q = QuestionBase.from_dict(data)
             checked = q._validate_answer({"answer": mark.answer})
             if checked["answer"] == mark.answer:
                 return mark, quote

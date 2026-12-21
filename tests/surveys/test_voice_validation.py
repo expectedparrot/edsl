@@ -110,3 +110,13 @@ def test_transport_failure_clarifies(validator, monkeypatch):
     monkeypatch.setattr(httpx, "post", timeout)
     q = QuestionNumerical(question_name="hours", question_text="How many?")
     assert validator.validate(q.to_dict(), "Probably three.") is None
+
+
+def test_validate_quoted_label_for_enumerated_choice(validator, monkeypatch):
+    from edsl import QuestionMultipleChoice
+
+    q = QuestionMultipleChoice(question_name="drink", question_text="Which?",
+                               question_options=["Tea", "Coffee"], enumeration="letters")
+    monkeypatch.setattr(validator, "_quote", lambda *args: "coffee")
+    mark, quote = validator.validate(q.to_dict(), "I drink coffee daily")
+    assert mark.answer == "Coffee" and quote == "coffee"

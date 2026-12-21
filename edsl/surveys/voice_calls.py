@@ -150,13 +150,38 @@ class VoiceCalls:
         if name in entries:
             raise ValueError("Voice calls require forward-only survey routing.")
         # Render once per visit. Never re-draw choices on clarification.
+        size = getattr(item, "option_sample_size", None)
+        if isinstance(getattr(item, "question_options", None), dict):
+            from ..runner.service import JobService
+
+            # Resolve the combined list before render tries to rebuild a
+            # template descriptor with a list in its "from" field.
+            data = item.to_dict(add_edsl_version=False)
+            data["question_options"] = JobService._resolve_question_options(
+                item.question_options,
+                {key: entry["answer"] for key, entry in entries.items()},
+                None,
+                require_base=size is not None,
+            )
+            item = type(item).from_dict(data)
         rendered = item.render(
             {key: {"answer": value["answer"]} for key, value in entries.items()},
             max_nesting=1,
         )
-        if name in self.survey.questions_to_randomize:
-            rendered = rendered.draw(pin_options=self.survey.options_to_pin.get(name))
         q = rendered.to_dict(add_edsl_version=False)
+        if "question_options" in q:
+            from .option_draw import draw_deferred_options, replay_option_draw
+
+            options = q["question_options"]
+            if size is not None:
+                draw = draw_deferred_options([item], [], {name: size})[name]
+                options = replay_option_draw(name, options, draw)
+            elif name in self.survey.questions_to_randomize:
+                from .option_draw import shuffle_pinned
+                import random
+
+                options = shuffle_pinned(options, self.survey.options_to_pin.get(name, []), random)
+            q["question_options"] = options
         state.update(question=q, retries=0, prompt=voice_prompt(q), started=_now())
         return prefix + state["prompt"]
 

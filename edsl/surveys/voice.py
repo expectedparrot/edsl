@@ -226,12 +226,26 @@ def mark_voice(q: Question, transcript: str, *, exclusive_options=()) -> VoiceMa
         n = _number(phrase)
         found = [o for o in options if _scale_match(phrase, n, o, _label(q, o))]
     elif kind == "checkbox":
-        choices = [
-            matches(part) for part in re.split(r",\s*(?:and )?|\s+and\s+", phrase)
-        ]
-        if any(len(c) != 1 for c in choices):
-            return unclear
-        return selections([c[0] for c in choices])
+        # A comma or "and" may belong to a label. Keep at most two parses
+        # of each suffix, since a second interpretation makes it ambiguous.
+        labels = [(_normalize(_plain(option)), option) for option in options]
+        separator = re.compile(r",\s*(?:and )?|\s+and\s+")
+        parses = {}
+        starts = [0, *(match.end() for match in separator.finditer(phrase))]
+        for start in reversed(starts):
+            paths = []
+            for label, option in labels:
+                if not label or not phrase.startswith(label, start):
+                    continue
+                end = start + len(label)
+                if end == len(phrase):
+                    paths.append([option])
+                elif match := separator.match(phrase, end):
+                    paths.extend([option, *tail] for tail in parses.get(match.end(), []))
+                if len(paths) > 1:
+                    break
+            parses[start] = paths[:2]
+        return selections(parses[0][0]) if len(parses[0]) == 1 else unclear
     else:
         if kind == "yes_no":
             if phrase in {"yep", "yeah", "yes i do", "yes, i do"}:

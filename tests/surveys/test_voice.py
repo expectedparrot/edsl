@@ -365,3 +365,28 @@ def test_unsupported_inputs_fail_before_call(tmp_path):
     )
     with pytest.raises(ValueError, match="external fields"):
         VoiceCalls(Survey([q]), tmp_path / "calls.db")
+
+
+def test_compound_checkbox_labels():
+    q = {"question_type": "checkbox", "question_options": ["Salt and pepper", "Sugar"]}
+    phrase = "Salt and pepper and sugar"
+    assert mark_voice(q, phrase).answer == q["question_options"]
+    q["question_options"].extend(["Salt", "Pepper"])
+    assert mark_voice(q, phrase).status == "unclear"
+
+
+def test_voice_draw_resolves_combined_options_once(tmp_path):
+    survey = Survey([
+        QuestionCheckBox(question_name="drinks", question_text="Which?",
+                         question_options=["Tea", "Coffee", "Water"]),
+        QuestionMultipleChoice(question_name="best", question_text="Best?",
+                               question_options={"from": "{{ drinks.answer }}", "add": ["Other"]},
+                               option_sample_size=2),
+    ])
+    calls = VoiceCalls(survey, tmp_path / "calls.db")
+    calls.exchange("one", 0, channel="phone", speech="")
+    prompt = calls.exchange("one", 1, channel="phone", speech="tea and coffee").text
+    shown = [s for s in ("Tea", "Coffee", "Other") if s in prompt]
+    assert "Water" not in prompt and len(shown) == 2
+    assert calls.exchange("one", 2, channel="phone", speech="repeat question").text == prompt
+    assert calls.exchange("one", 3, channel="phone", speech=shown[0]).status == "completed"
