@@ -698,6 +698,15 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         expected_parrot_url: Optional[str] = None,
         message: str = "",
     ) -> dict | None:
+        """Copy in Coop's version when Coop's update time has moved.
+
+        The time of the last sync is kept in the package's own git config
+        (``gitpkg.COOP_SYNCED_TS_KEY``), outside its history; a package without
+        it falls back to the time in ``coop_info.json``. A commit is made only
+        when Coop's object differs from the package's. A commit that recorded
+        nothing but the new time would be one the package's git remote lacks,
+        and the next pull could no longer fast-forward.
+        """
         coop_info = self._read_coop_info()
         if coop_info is None:
             return None
@@ -707,17 +716,68 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         )
         if not self._coop_remote_is_newer(remote_info, coop_info):
             return None
-        coop_info.update(remote_info)
+        worktree_path = self._bound_worktree_path()
+        remote_updated = remote_info["last_updated_ts"]
+        if str(remote_updated) == gitpkg.read_coop_synced_ts(worktree_path):
+            return None
         identifier = self._coop_identifier(coop_info)
         loaded = type(self._instance).pull(
             identifier, expected_parrot_url=expected_parrot_url
         )
+        # Both versions are written by this EDSL, so the trees differ only if
+        # the objects do, whichever EDSL wrote the package's last commit. A
+        # checkout with uncommitted files is committed as before.
+        local_tree = None
+        if not gitpkg.status_lines(worktree_path, error_cls=self._spec.error_cls):
+            _, local_tree = self._write_and_stage_instance()
         self._spec.refresh(self._instance, loaded)
-        return self._save_overwriting_package(
-            self.path,
-            message=message or f"Coop sync {self._spec.object_type}",
-            coop_info=coop_info,
+        extra_info, coop_tree = self._write_and_stage_instance()
+        if coop_tree == local_tree:
+            # Same object: put the files back as committed, and commit nothing.
+            gitpkg.git(
+                worktree_path, "reset", "-q", "--hard", error_cls=self._spec.error_cls
+            )
+            gitpkg.write_coop_synced_ts(
+                worktree_path, remote_updated, error_cls=self._spec.error_cls
+            )
+            self._pack_archive()
+            return {
+                "status": "unchanged",
+                "path": str(self.path),
+                "commit": gitpkg.head_commit(
+                    worktree_path, error_cls=self._spec.error_cls
+                ),
+                "branch": self.current_branch,
+                "message": "no changes",
+            }
+        coop_info.update(remote_info)
+        self._write_coop_info(coop_info)
+        gitpkg.record_object_uuid(worktree_path)
+        gitpkg.write_coop_synced_ts(
+            worktree_path, remote_updated, error_cls=self._spec.error_cls
         )
+        for key, value in extra_info.items():
+            if key.isidentifier():
+                setattr(self, key, value)
+        return {
+            **self._commit_package_changes(
+                message or f"Coop sync {self._spec.object_type}"
+            ),
+            **extra_info,
+        }
+
+    def _write_and_stage_instance(self) -> tuple[dict, str]:
+        """Write the object into the checkout and stage everything; returns what
+        the write reported and the id of the staged tree."""
+        worktree_path = self._bound_worktree_path()
+        extra_info = self._spec.write(worktree_path, self._instance)
+        gitpkg.git(
+            worktree_path, "add", "-A", "--", ".", error_cls=self._spec.error_cls
+        )
+        tree = gitpkg.git(
+            worktree_path, "write-tree", capture=True, error_cls=self._spec.error_cls
+        ).strip()
+        return extra_info, tree
 
     def _write_coop_info_and_commit(
         self, coop_info: Mapping[str, Any], *, message: str

@@ -276,3 +276,189 @@ def test_delete_a_pushed_package_deletes_its_coop_object(tmp_path, coop, git_hos
 
     assert code == 0, out
     assert coop["deleted"] == [object_uuid]
+
+
+def _editor_saves(tmp_path, repo, coop, monkeypatch, name, updated):
+    """What the collaborative editor does when someone saves in it: a commit on
+    the object's repo that leaves ``coop_info.json`` alone, and a new update
+    time on Coop."""
+    editor_copy = tmp_path / f"editor-{name}.ep"
+    _ep("clone", f"file://{repo}", "--path", editor_copy)
+    survey = Survey.git.load(editor_copy, sync_coop=False)
+    survey.name = name
+    survey.git.save(message=f"editor: {name}", sync_coop=False)
+    survey.git.push(remote=gitpkg.REMOTE_NAME)
+    _coop_has(monkeypatch, coop, survey, updated)
+
+
+def _coop_has(monkeypatch, coop, survey, updated):
+    """Coop holds ``survey`` with update time ``updated``; returns the list of
+    downloads made from then on."""
+    downloads = []
+
+    def pull(cls, url_or_uuid, expected_parrot_url=None):
+        downloads.append(url_or_uuid)
+        return survey
+
+    coop["last_updated_ts"] = updated
+    monkeypatch.setattr(Survey, "pull", classmethod(pull))
+    return downloads
+
+
+def _worktree(package_path: Path) -> Path:
+    return gitpkg.unpack_package_archive(package_path, package_suffix=".ep")
+
+
+def _commit_count(package_path: Path) -> int:
+    worktree = _worktree(package_path)
+    return int(gitpkg.git(worktree, "rev-list", "--count", "HEAD", capture=True))
+
+
+def _synced_ts(package_path: Path):
+    return gitpkg.read_coop_synced_ts(_worktree(package_path))
+
+
+def test_pull_keeps_working_after_each_editor_save(tmp_path, coop, git_host, monkeypatch):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+
+    for number, name in enumerate(["first", "second", "third"]):
+        updated = f"2026-12-15T0{number}:00:00+00:00"
+        _editor_saves(tmp_path, repo, coop, monkeypatch, name, updated)
+
+        code, out = _ep("pull", package_path)
+
+        assert code == 0, out
+        assert out["data"]["operation"] == "updated"
+        assert out["data"]["git"]["commit"] == _head(repo)
+        assert Survey.git.load(package_path, sync_coop=False).name == name
+        # No commit of the package's own: nothing the remote lacks.
+        assert _head(_worktree(package_path)) == _head(repo)
+        assert gitpkg.status_lines(_worktree(package_path)) == []
+        assert _synced_ts(package_path) == updated
+
+
+def test_pull_adds_no_commit_when_another_edsl_version_wrote_the_editors_commit(
+    tmp_path, coop, git_host, monkeypatch
+):
+    """Rewriting the same object with this EDSL changes the manifest's
+    ``edsl_version``; that alone is not a change to commit."""
+    import edsl
+
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    with monkeypatch.context() as other_version:
+        other_version.setattr(edsl, "__version__", "0.0.1")
+        _editor_saves(
+            tmp_path, repo, coop, monkeypatch, "renamed", "2026-12-15T00:00:00+00:00"
+        )
+    manifest = gitpkg.git(repo, "show", "HEAD:manifest.json", capture=True)
+    assert json.loads(manifest)["edsl_version"] == "0.0.1"
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert _head(_worktree(package_path)) == _head(repo)
+    assert gitpkg.status_lines(_worktree(package_path)) == []
+
+
+def test_pull_copies_in_an_object_changed_on_coop_with_no_git_commit(
+    tmp_path, coop, git_host, monkeypatch
+):
+    """An edit that writes no git history, as the old Builder's does."""
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    before = _commit_count(package_path)
+    renamed = Survey.example()
+    renamed.name = "renamed on coop"
+    _coop_has(monkeypatch, coop, renamed, "2026-12-15T00:00:00+00:00")
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert out["data"]["operation"] == "updated"
+    assert out["data"]["result"]["status"] == "ok"
+    assert Survey.git.load(package_path, sync_coop=False).name == "renamed on coop"
+    assert _commit_count(package_path) == before + 1
+    assert _head(_worktree(package_path)) != _head(repo)
+    assert _synced_ts(package_path) == "2026-12-15T00:00:00+00:00"
+
+
+def test_a_package_without_the_setting_moves_over_on_its_first_pull(
+    tmp_path, coop, git_host, monkeypatch
+):
+    """An old package has its sync time only in ``coop_info.json``. A pull when
+    Coop's time has moved records the new time in the setting, without a commit
+    when the object is the same; a pull when it has not moved downloads nothing."""
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    survey = Survey.git.load(package_path, sync_coop=False)
+    info = survey.git._read_coop_info()
+    survey.git._write_coop_info_and_commit(
+        {**info, "last_updated_ts": "2026-12-14T00:00:00+00:00"}, message="old sync"
+    )
+    survey.git.push(remote=gitpkg.REMOTE_NAME)
+    assert _synced_ts(package_path) is None
+    before = _head(_worktree(package_path))
+    downloads = _coop_has(monkeypatch, coop, survey, "2026-12-14T00:00:00+00:00")
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert downloads == [] and out["data"]["operation"] == "unchanged"
+    assert _synced_ts(package_path) is None
+
+    coop["last_updated_ts"] = "2026-12-15T00:00:00+00:00"
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert len(downloads) == 1
+    assert out["data"]["operation"] == "unchanged"
+    assert _head(_worktree(package_path)) == before == _head(repo)
+    assert _synced_ts(package_path) == "2026-12-15T00:00:00+00:00"
+    coop_info = json.loads((_worktree(package_path) / "coop_info.json").read_text())
+    assert coop_info["last_updated_ts"] == "2026-12-14T00:00:00+00:00"
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert len(downloads) == 1 and out["data"]["operation"] == "unchanged"
+
+
+def test_the_sync_time_survives_saving_and_reopening_the_package(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    updated = "2026-12-15T00:00:00+00:00"
+    downloads = _coop_has(monkeypatch, coop, Survey.example(), updated)
+    _ep("pull", package_path)
+    assert len(downloads) == 1
+
+    survey = Survey.git.load(package_path)
+    survey.name = "edited locally"
+    survey.git.save(message="local edit")
+    reopened = Survey.git.load(package_path)
+
+    assert reopened.name == "edited locally"
+    assert len(downloads) == 1
+    assert _synced_ts(package_path) == updated
+    # The time is in the package's git config only, never in its history.
+    history = gitpkg.git(_worktree(package_path), "log", "-p", "--all", capture=True)
+    assert updated not in history
+
+
+@pytest.mark.parametrize(
+    "value, kept",
+    [
+        ("2026-12-15T00:00:00.123456+00:00", True),
+        ("2026-12-15 00:00:00", True),
+        ("1765756800", True),
+        ("x\" \n[core]\n\tfsmonitor = touch /tmp/pwned", False),
+        ("$(touch /tmp/pwned)", False),
+        ("9" * 65, False),
+    ],
+)
+def test_only_a_timestamp_survives_as_the_sync_time(tmp_path, value, kept):
+    structure = gitpkg._read_safe_config_structure(
+        f"[edsl]\n\tcoop-synced-ts = {value}\n\tother = 1\n"
+    )
+    config = gitpkg._build_safe_config(structure)
+
+    assert ("coop-synced-ts" in config) is kept
+    assert "fsmonitor" not in config and "other" not in config and "pwned" not in config

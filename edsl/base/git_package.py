@@ -11,7 +11,7 @@ import tempfile
 import warnings
 import zipfile
 from pathlib import Path
-from typing import Optional, Type
+from typing import Any, Optional, Type
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -597,6 +597,14 @@ _ALLOWED_EXTENSIONS: dict[str, frozenset[str]] = {
 _SAFE_CONFIG_NAME = re.compile(r"^[A-Za-z0-9_./-]+$")
 _SAFE_REFSPEC = re.compile(r"^[A-Za-z0-9_./*:+-]+$")
 
+# Coop's update time at this package's last sync with Coop, kept as
+# ``edsl.coop-synced-ts`` in ``.git/config``: it travels inside the ``.ep`` but
+# is never committed, pushed or pulled, so recording it adds no history. Git
+# itself never reads the key. The value is a timestamp; only such data survives
+# the config rewrite.
+COOP_SYNCED_TS_KEY = "edsl.coop-synced-ts"
+_SAFE_TIMESTAMP = re.compile(r"^[A-Za-z0-9:.+-]+( [A-Za-z0-9:.+-]+)*$")
+
 
 def _config_value(raw: str) -> str:
     """Normalize a git config value the way git itself reads it.
@@ -660,12 +668,14 @@ def _is_safe_remote_url(url: str) -> bool:
 def _read_safe_config_structure(text: str) -> dict:
     """Extract only the non-executable, structural parts of a git config.
 
-    Returns ``{"rfv", "extensions", "remotes", "branches"}``. Never executes
-    anything and never follows ``[include]`` — a plain line scan that keeps:
+    Returns ``{"rfv", "extensions", "remotes", "branches", "coop_synced_ts"}``.
+    Never executes anything and never follows ``[include]`` — a plain line scan
+    that keeps:
       - ``core.repositoryformatversion`` (a digit),
       - allow-listed ``[extensions]`` (``_ALLOWED_EXTENSIONS``),
-      - ``[remote]`` ``url`` (safe transport only) and ``fetch`` refspecs, and
-      - ``[branch]`` ``remote``/``merge`` tracking info,
+      - ``[remote]`` ``url`` (safe transport only) and ``fetch`` refspecs,
+      - ``[branch]`` ``remote``/``merge`` tracking info, and
+      - ``edsl.coop-synced-ts`` (a timestamp; see ``COOP_SYNCED_TS_KEY``),
     so a cloned package can still ``pull``. Everything else — filters,
     fsmonitor, hooksPath, aliases, includes, credential helpers, worktreeconfig,
     remote ``uploadpack``/``receivepack``/proxy, ``ext::`` URLs — is dropped.
@@ -674,6 +684,7 @@ def _read_safe_config_structure(text: str) -> dict:
     extensions: list[tuple[str, str]] = []
     remotes: dict[str, dict] = {}
     branches: dict[str, dict] = {}
+    coop_synced_ts = None
     section = None
     sub = None
     for raw in text.splitlines():
@@ -709,11 +720,19 @@ def _read_safe_config_structure(text: str) -> dict:
                 b["remote"] = val
             elif key == "merge" and _SAFE_REFSPEC.match(val):
                 b["merge"] = val
+        elif (
+            section == "edsl"
+            and sub is None
+            and key == "coop-synced-ts"
+            and _is_safe_timestamp(val)
+        ):
+            coop_synced_ts = val
     return {
         "rfv": rfv,
         "extensions": extensions,
         "remotes": remotes,
         "branches": branches,
+        "coop_synced_ts": coop_synced_ts,
     }
 
 
@@ -737,7 +756,37 @@ def _build_safe_config(structure: dict) -> str:
         )
         if lines:
             out.append(f'[branch "{name}"]\n{lines}')
+    if structure.get("coop_synced_ts"):
+        out.append(f"[edsl]\n\tcoop-synced-ts = {structure['coop_synced_ts']}\n")
     return "".join(out)
+
+
+def _is_safe_timestamp(value: str) -> bool:
+    return len(value) <= 64 and bool(_SAFE_TIMESTAMP.match(value))
+
+
+def read_coop_synced_ts(path: Path) -> Optional[str]:
+    """Coop's update time at the package's last Coop sync, or None if the
+    package has never recorded one (see ``COOP_SYNCED_TS_KEY``)."""
+    result = subprocess.run(
+        ["git", "-C", str(path), "config", "--local", "--get", COOP_SYNCED_TS_KEY],
+        text=True,
+        capture_output=True,
+    )
+    return result.stdout.strip() or None if result.returncode == 0 else None
+
+
+def write_coop_synced_ts(
+    path: Path, value: Any, *, error_cls: Type[Exception] = GitPackageError
+) -> bool:
+    """Record Coop's update time in the package's own git config, outside its
+    history. Returns False, recording nothing, for a value that would not
+    survive reopening the package."""
+    value = str(value)
+    if not _is_safe_timestamp(value):
+        return False
+    git(path, "config", "--local", COOP_SYNCED_TS_KEY, value, error_cls=error_cls)
+    return True
 
 
 def _sanitize_package_git(worktree: Path) -> None:
