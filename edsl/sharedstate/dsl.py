@@ -809,7 +809,9 @@ def _definition_key(machine: "Machine") -> str | None:
     """Hash the serialized definition; None when it cannot be serialized."""
     try:
         # Initializers can refer to earlier fields. Preserve insertion order.
-        encoded = json.dumps(machine.to_dict(), separators=(",", ":"), allow_nan=False)
+        data = machine.to_dict()
+        validate_data(data)  # JSON would silently coerce integer keys to strings.
+        encoded = json.dumps(data, separators=(",", ":"), allow_nan=False)
     except Exception:
         # Unserializable definitions fail validation; let the full check report it.
         return None
