@@ -59,7 +59,12 @@ class HTMLQuestion:
             )
             rendered_question = self.question
         question_text = rendered_question.question_text
-        question_content = getattr(rendered_question, "question_html_content", "")
+        if rendered_question.question_type == "drawing":
+            question_content = rendered_question.drawing_preview(
+                (answers or {}).get(self.question.question_name)
+            )
+        else:
+            question_content = getattr(rendered_question, "question_html_content", "")
 
         try:
             params = {

@@ -49,7 +49,7 @@ change; see `edsl:edsl-human-survey-preview`.
 The `.edsl-radio` and `.edsl-checkbox` inputs are hidden; style the `-control`
 spans instead. Style a selected row with `.edsl-option:has(.edsl-radio:checked)`.
 
-Question-type-specific containers: `.edsl-free-text-question`, `.edsl-multiple-choice-question`, `.edsl-multiple-choice-with-other-question`, `.edsl-linear-scale-question`, `.edsl-numerical-question`, `.edsl-checkbox-question`, `.edsl-checkbox-with-other-question`, `.edsl-budget-question`, `.edsl-distribution-question`, `.edsl-rank-question`, `.edsl-matrix-question`, `.edsl-likert-question`, `.edsl-yes-no-question`, `.edsl-top-k-question`, `.edsl-list-question`, `.edsl-file-upload-question`, `.edsl-demand-question`, `.edsl-dict-question`, `.edsl-dropdown-question`, `.edsl-edit-question`, `.edsl-email-question`, `.edsl-url-question`, `.edsl-object-question`, `.edsl-survey-message-question`.
+Question-type-specific containers: `.edsl-free-text-question`, `.edsl-multiple-choice-question`, `.edsl-multiple-choice-with-other-question`, `.edsl-linear-scale-question`, `.edsl-numerical-question`, `.edsl-checkbox-question`, `.edsl-checkbox-with-other-question`, `.edsl-budget-question`, `.edsl-distribution-question`, `.edsl-rank-question`, `.edsl-matrix-question`, `.edsl-side-by-side-question`, `.edsl-likert-question`, `.edsl-yes-no-question`, `.edsl-top-k-question`, `.edsl-list-question`, `.edsl-file-upload-question`, `.edsl-demand-question`, `.edsl-dict-question`, `.edsl-dropdown-question`, `.edsl-edit-question`, `.edsl-email-question`, `.edsl-url-question`, `.edsl-object-question`, `.edsl-survey-message-question`.
 
 ## Targeting one question or page
 

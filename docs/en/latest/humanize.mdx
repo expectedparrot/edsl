@@ -9,6 +9,8 @@ description: "EDSL comes with built-in methods for generating web versions of yo
 This page covers code methods for launching surveys, gathering human responses, and analyzing results. For interactive survey building, see [Survey Builder](/en/latest/survey_builder). For Prolific recruitment, see [Prolific studies](/en/latest/prolific). For email notifications and scheduled reminders, see [Survey notifications](/en/latest/humanize_notifications). To let AI agents take a survey, see [AI agent access](/en/latest/humanize_agent_access).
 </Note>
 
+For fieldworkers who may lose coverage, choose **Create link** under **Participants > Offline access** on the survey dashboard, or run `ep humanize field-link HUMAN_SURVEY_UUID`. Completed interviews appear in the same **Responses** tab after sync. Retrieve them with `ep humanize responses HUMAN_SURVEY_UUID --output responses.ep`. [Follow the illustrated fieldworker tutorial](/en/latest/guides/first_offline_survey#publish-a-fieldworker-link)
+
 ## How it works
 
 <Steps>
@@ -48,6 +50,23 @@ may still need provider-side cancellation or access control.
 
 Use [shared state](/en/latest/shared_state) when those tasks also read or update
 typed common data.
+
+### Shared state within one human survey
+
+A survey with [shared state](/en/latest/shared_state) steps can also be launched
+with `survey.humanize()`, so respondents to the same survey share quotas,
+balanced assignments, or other common data. These combinations are not supported
+yet, and are refused before anything is uploaded:
+
+| Not supported with shared state | What to do instead |
+|---|---|
+| More than one state map | Put the machines in one `SharedState`. |
+| Interview questions | Leave them out of the survey. |
+| Thinking, image generation, AI detection, or random questions | Leave them out of the survey. `QuestionCompute` is supported. |
+| Question time limits (`time_limit` in the humanize schema) | Remove the limits. |
+| State steps on grouped pages (`"presentation": "group"`) | Use `"question"`, or put each step on a `QuestionCompute` in a group of its own. |
+
+To get the state's data back, see [Retrieving shared state](#retrieving-shared-state).
 
 ---
 
@@ -483,6 +502,82 @@ One run in full adds what the model was sent and returned: `system_prompt` and `
 
 `credits` appears on each run for the survey's owner only. Runs from preview links are left out unless `include_previews=True` (`--include-previews`); include them when testing through a preview link. To see the same runs in the browser, open `coop.get_human_survey_background_runs_url("your-human-survey-uuid")`.
 
+### Retrieving shared state
+
+If your survey uses [shared state](/en/latest/shared_state), you can retrieve what it holds now, and every read and write that led there:
+
+```python
+from edsl import Coop
+
+coop = Coop()
+
+state = coop.get_human_survey_state("your-human-survey-uuid")
+for machine in state["machines"]:
+    print(machine["name"], machine["is_complete"], machine["values"])
+
+rejected = coop.get_all_human_survey_state_events(
+    "your-human-survey-uuid", result="rejected"
+)
+```
+
+```bash
+ep humanize state current your-human-survey-uuid
+ep humanize state events your-human-survey-uuid --result rejected
+ep humanize state events your-human-survey-uuid --all --output state-events.jsonl
+```
+
+The current state also has a `summary`: how many writes were `applied`, changed nothing (`noop`) or were `rejected`, how many responses changed something, and when the last change was made.
+
+Events are oldest first. Each has these fields:
+
+| Field | Description |
+|---|---|
+| `id` | Identifies the event; pass the last one you have as `after` to get only newer events |
+| `at` | When it happened (ISO 8601, UTC) |
+| `response_uuid` | The response it ran for; matches `agent.response_uuid` in the survey's results |
+| `question`, `position` | The question it ran `before` or `after` |
+| `machine`, `scope` | The machine, and the scope's value |
+| `result` | `read`, or for a write `applied`, `noop` or `rejected` |
+| `command`, `inputs` | What a write asked for |
+| `reason_code` | Why a write was rejected, as your machine defines it |
+| `changes` | Each value a write changed, by `path`, with the value `before` and `after`. An added value has no `before`, and a removed one no `after` |
+| `value` | What a read gave the survey page |
+
+Filter events by `response_uuid`, `machine`, `scope` or `result`. `get_human_survey_state_events()` returns one batch: while `has_more` is true, pass `next_cursor` as `after` to continue.
+
+To add what each respondent was shown to their answers, match reads on `response_uuid`. For example, with a machine named `balance` whose view has an `arm`:
+
+```python
+reads = coop.get_all_human_survey_state_events(
+    "your-human-survey-uuid", machine="balance", result="read"
+)
+# Events are oldest first, so a later read replaces an earlier one.
+arms = {event["response_uuid"]: event["value"]["arm"] for event in reads}
+
+results = coop.get_human_survey_responses("your-human-survey-uuid")
+for response_uuid, answer in results.select(
+    "agent.response_uuid", "answer.fair_price"
+).to_list():
+    print(arms.get(response_uuid), answer)
+```
+
+A **scope** is a group of respondents who share one copy of the state: all of them, or for example those from one country. The current state covers one scope, by default the one used last. To choose another, list the scopes and pass the `key` of the one you want:
+
+```python
+for scope in coop.get_all_human_survey_state_scopes("your-human-survey-uuid"):
+    state = coop.get_human_survey_state("your-human-survey-uuid", scope=scope["key"])
+    print(scope["value"], state["summary"]["results"])
+```
+
+```bash
+ep humanize state scopes your-human-survey-uuid
+ep humanize state current your-human-survey-uuid --scope '"US"'
+```
+
+A text scope's key includes its double quotes, so wrap it in single quotes on the command line.
+
+A survey's previews share a state of their own, apart from respondents'. Pass `preview=True` (`--preview`) to any of these to get it. A survey without shared state returns an error.
+
 ### Working with file upload responses
 
 If your survey includes a `QuestionFileUpload` question, each response's answer for that question is a list of file-info dicts. Use `FileStore.from_file_upload_answer` (single file) or `FileStoreList.from_file_upload_answers` (all files at once) to download and wrap them:
@@ -534,6 +629,8 @@ ep humanize resume HUMAN_SURVEY_UUID
 ```
 
 Pausing the survey doesn't pause a [Prolific study](#prolific-integration) that recruits for it: Prolific keeps sending participants, who see that the survey is closed. To stop participation, pause the study too with `coop.pause_prolific_study()`.
+
+Pausing doesn't stop [offline interviews](/en/latest/offline_surveys) either. Fieldworkers with a link can still collect and sync them.
 
 ---
 

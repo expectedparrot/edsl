@@ -20,9 +20,12 @@ Run `ep skills show NAME --reference SKILL.md` for the matching task.
 | Ask a model or run a saved job | `edsl-run` |
 | Import a respondent CSV | `edsl-agent-lists` |
 | Create a human survey link | `edsl-human-survey` |
+| Print a survey or collect scanned responses | `edsl-human-survey-paper` |
+| Print a quiz from a Job and read scans into local Results | `edsl-paper-scans` |
 | Rake respondent weights to population margins | `ep skills show edsl-results --reference SKILL.md` |
 | Audit assignments, exposure or response denominators | `edsl-results-validation` |
 | Summarize or export saved responses | `edsl-results` |
+| Count fieldworker backups or recover their interviews | `ep surveys offline-inventory BACKUP.json`, then `edsl-offline-surveys` |
 
 For saved responses, generate every report from the source files with `ep results sql` or a script. Never put observed rows or computed totals into the script as literals.
 
