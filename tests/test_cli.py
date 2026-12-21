@@ -4168,6 +4168,7 @@ class TestHumanizeCli:
             "qr",
             "preview",
             "check-contacts",
+            "paper",
             "respondents",
             "links",
             "expire-links",
@@ -5954,14 +5955,14 @@ class TestHumanizeCli:
         )
         everything = CliRunner().invoke(
             cli_module.app,
-            ["humanize", "respondents", "human-survey-uuid", "--all", "--status", "completed"],
+            ["humanize", "respondents", "human-survey-uuid", "--all", "--page_size", "10", "--status", "completed"],
         )
 
         assert filtered.exit_code == 0, filtered.output
         assert everything.exit_code == 0, everything.output
         assert calls == [
             ("page", {"page": 1, "page_size": 50, "status": "in_progress,completed", "updated_since": since}),
-            ("all", {"status": "completed", "updated_since": None}),
+            ("all", {"page_size": 10, "status": "completed", "updated_since": None}),
         ]
         assert json.loads(everything.output)["data"] == {
             "respondents": [{"agent_index": 1}, {"agent_index": 2}],
