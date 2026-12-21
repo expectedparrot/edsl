@@ -3498,7 +3498,7 @@ class TestRemoteObjectCommands:
         assert sharing_coop == [(
             "push",
             "FileStore",
-            {"share_with": {"bob@example.com": "editor", "eve": "viewer"}, "org_role": "commenter", "owner_email": None},
+            {"share_with": {"bob@example.com": "editor", "eve": "viewer"}, "org_role": "commenter"},
         )]
 
 

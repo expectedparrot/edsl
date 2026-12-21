@@ -38,6 +38,8 @@ def coop(monkeypatch):
         owner={"username": "alice", "email": "alice@x.com"},
         missing_routes=False,
         transfers_on_confirm=True,
+        # The new owner is outside the owner's org, so they are only offered it.
+        offers_only=False,
     )
 
     def permissions():
@@ -63,9 +65,16 @@ def coop(monkeypatch):
             return FakeResponse(
                 {"uuid": OBJECT_UUID, "alias": "study", "owner_username": server.owner["username"]}
             )
+        if uri == OWNER_URI and server.offers_only:
+            return FakeResponse(
+                {"status": "pending", "owner": server.owner, "alias": "study",
+                 "pending_owner": {"username": "carol", "email": payload["new_owner_email"]}}
+            )
         if uri == OWNER_URI:
             server.owner = {"username": "carol", "email": payload["new_owner_email"]}
-            return FakeResponse({"owner": server.owner, "alias": None})
+            return FakeResponse({"status": "transferred", "owner": server.owner, "alias": None})
+        if uri == "api/v0/object/transfers":
+            return FakeResponse([{"object_uuid": OBJECT_UUID, "from_user": server.owner}])
         if uri == "api/v0/object/confirm-upload" and (payload or {}).get("owner_email"):
             if server.transfers_on_confirm:
                 server.owner = {"username": "carol", "email": payload["owner_email"]}
@@ -173,6 +182,33 @@ def test_transfer_names_the_new_owner(coop):
     ]
 
 
+def test_someone_outside_the_org_is_only_offered_it(coop):
+    client, _, server = coop
+    server.offers_only = True
+
+    result = client.transfer_ownership(OBJECT_UUID, "carol@x.com")
+
+    assert result["status"] == "pending"
+    assert result["owner"]["email"] == "alice@x.com"
+    assert result["pending_owner"]["email"] == "carol@x.com"
+
+
+def test_offers_are_listed_accepted_declined_and_withdrawn(coop):
+    client, sent, _ = coop
+
+    assert client.ownership_offers()[0]["object_uuid"] == OBJECT_UUID
+    client.accept_ownership(OBJECT_UUID, drop_alias=True)
+    client.decline_ownership(OBJECT_UUID)
+    client.withdraw_ownership_offer(OBJECT_UUID)
+
+    assert [(method, uri, payload) for method, uri, payload in sent] == [
+        ("GET", "api/v0/object/transfers", None),
+        ("POST", f"{OWNER_URI}/accept", {"drop_alias": True}),
+        ("POST", f"{OWNER_URI}/decline", None),
+        ("DELETE", f"{OWNER_URI}/offer", None),
+    ]
+
+
 def test_push_shares_before_confirming_and_hands_over_on_confirm(coop):
     client, sent, _ = coop
 
@@ -226,6 +262,25 @@ def test_an_object_remembers_its_coop_copy_after_push(coop):
     assert len(_calls(sent, OWNER_URI)) == 1
 
 
+def test_a_kept_accessor_follows_the_server_of_the_latest_push(coop, monkeypatch):
+    staging = "https://chick.expectedparrot.com"
+    servers = []
+    send = Coop._send_server_request
+    monkeypatch.setattr(
+        Coop,
+        "_send_server_request",
+        lambda self, *args, **kwargs: servers.append(self.url) or send(self, *args, **kwargs),
+    )
+    survey = Survey.example()
+    access = survey.coop
+
+    survey.push(expected_parrot_url=staging)
+    servers.clear()
+    access.permissions()
+
+    assert servers == [staging]
+
+
 def test_a_plain_push_also_remembers_the_copy(coop):
     survey = Survey.example()
 
@@ -254,13 +309,31 @@ def test_a_package_push_shares_hands_over_and_commits_the_new_owner(tmp_path, co
     survey = Survey.example()
     survey.git.save(package_path)
 
-    survey.coop.push(share_with={"bob@x.com": "edit"}, owner_email="carol@x.com")
+    result = survey.coop.push(share_with={"bob@x.com": "edit"}, owner_email="carol@x.com")
 
     with zipfile.ZipFile(package_path) as archive:
         coop_info = json.loads(archive.read("coop_info.json"))
     assert coop_info["alias_url"].endswith("/content/carol/study")
+    assert result["coop_info"] == coop_info
+    assert result["commit"] == survey.git.commit
     assert Survey.git.load(package_path, sync_coop=False).coop.uuid == OBJECT_UUID
     assert [method for method, _ in _calls(sent, PERMISSIONS_URI)] == ["PATCH"]
     assert _calls(sent, OWNER_URI) == [
         ("POST", {"new_owner_email": "carol@x.com", "drop_alias": True})
     ]
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="package tests require git")
+def test_a_package_offered_to_someone_keeps_its_owner_until_they_accept(tmp_path, coop):
+    _, _, server = coop
+    server.offers_only = True
+    package_path = tmp_path / "survey.ep"
+    survey = Survey.example()
+    survey.git.save(package_path)
+
+    result = survey.coop.push(owner_email="carol@x.com")
+
+    assert result["transfer"]["status"] == "pending"
+    with zipfile.ZipFile(package_path) as archive:
+        coop_info = json.loads(archive.read("coop_info.json"))
+    assert coop_info["alias_url"].endswith("/content/alice/study")

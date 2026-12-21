@@ -95,8 +95,11 @@ class BoundCoopAccessor:
     def _target(self) -> Union[str, UUID]:
         return self._url_or_uuid
 
+    def _server(self) -> Optional[str]:
+        return self._expected_parrot_url
+
     def _client(self):
-        return _coop_client(self._expected_parrot_url)
+        return _coop_client(self._server())
 
     def permissions(self) -> dict:
         """Who can access it and with which role; see ``Coop.get_permissions``."""
@@ -136,7 +139,8 @@ class BoundCoopAccessor:
         return self.share_with_org(None)
 
     def transfer_owner(self, new_owner_email: str, drop_alias: bool = False) -> dict:
-        """Make another Expected Parrot user the owner; you keep editor access."""
+        """Make another Expected Parrot user the owner; you keep editor access.
+        Someone outside your org has to accept first."""
         return self._client().transfer_ownership(
             self._target(), new_owner_email, drop_alias=drop_alias
         )
@@ -179,11 +183,14 @@ class InstanceCoopAccessor(BoundCoopAccessor):
     """``obj.coop``: acts on ``obj``'s own Coop copy."""
 
     def __init__(self, obj) -> None:
-        remembered = remembered_coop_object(obj)
-        super().__init__(
-            expected_parrot_url=remembered.expected_parrot_url if remembered else None
-        )
+        super().__init__()
         self._obj = obj
+
+    def _server(self) -> Optional[str]:
+        """The server of the remembered copy, read with its uuid on every call,
+        so an accessor kept across pushes follows the latest one."""
+        remembered = remembered_coop_object(self._obj)
+        return remembered.expected_parrot_url if remembered else None
 
     @property
     def uuid(self) -> Optional[str]:
@@ -230,33 +237,38 @@ class InstanceCoopAccessor(BoundCoopAccessor):
             share_with: ``{username_or_email: role}``; roles are viewer,
                 commenter and editor (or view, comment, edit).
             org_role: The role everyone in your org gets.
-            owner_email: Make this user the owner; you keep editor access.
+            owner_email: Make this user, who has to be in your org, the owner;
+                you keep editor access. An ``.ep`` package is offered to
+                anyone else, who becomes the owner once they accept.
             visibility: private (the default for a new object), unlisted or public.
 
         An ``.ep`` package goes through ``obj.git.coop_push`` (``message`` is
         its commit message) and returns its result, with the new
-        ``permissions`` when it shared; anything else returns ``Coop.push``'s.
+        ``permissions`` when it shared and the ``transfer`` when it named an
+        owner; anything else returns ``Coop.push``'s.
         """
-        self._expected_parrot_url = expected_parrot_url
         git = _git_package(self._obj)
         if git is not None:
             return self._push_package(
-                git, description, alias, visibility, share_with, org_role, owner_email, force, message
+                git, description, alias, visibility, share_with, org_role, owner_email,
+                expected_parrot_url, force, message,
             )
-        result = self._client().push(
+        sharing = {"share_with": share_with, "org_role": org_role, "owner_email": owner_email}
+        result = _coop_client(expected_parrot_url).push(
             self._obj,
-            description,
-            alias,
-            "private" if visibility is None else visibility,
-            force,
-            share_with=share_with,
-            org_role=org_role,
-            owner_email=owner_email,
+            description=description,
+            alias=alias,
+            visibility="private" if visibility is None else visibility,
+            force=force,
+            **{key: value for key, value in sharing.items() if value},
         )
         remember_coop_object(self._obj, result.get("uuid"), expected_parrot_url)
         return result
 
-    def _push_package(self, git, description, alias, visibility, share_with, org_role, owner_email, force, message):
+    def _push_package(
+        self, git, description, alias, visibility, share_with, org_role, owner_email,
+        expected_parrot_url, force, message,
+    ):
         from edsl.coop.coop_sharing import check_push_roles
 
         check_push_roles(share_with, org_role)
@@ -264,31 +276,45 @@ class InstanceCoopAccessor(BoundCoopAccessor):
             description=description,
             alias=alias,
             visibility=visibility,
-            expected_parrot_url=self._expected_parrot_url,
+            expected_parrot_url=expected_parrot_url,
             force=force,
             message=message,
         )
         object_uuid = result["coop_info"]["uuid"]
-        remember_coop_object(self._obj, object_uuid, self._expected_parrot_url)
+        remember_coop_object(self._obj, object_uuid, expected_parrot_url)
         if share_with or org_role:
             result["permissions"] = self._client()._share_on_push(
                 object_uuid, share_with, org_role
             )
         if owner_email:
-            self.transfer_owner(owner_email, drop_alias=True)
+            result["transfer"], package_update = self._transfer_and_commit(
+                owner_email, drop_alias=True
+            )
+            result.update(package_update)
         return result
 
     def transfer_owner(self, new_owner_email: str, drop_alias: bool = False) -> dict:
         """Make another Expected Parrot user the owner; you keep editor access.
+        Someone outside your org is offered it and has to accept (``status``
+        is "pending" until then).
 
-        An ``.ep`` package commits its refreshed Coop info (owner, alias URL).
+        An ``.ep`` package commits its refreshed Coop info (owner, alias URL)
+        once the owner has changed.
         """
+        return self._transfer_and_commit(new_owner_email, drop_alias)[0]
+
+    def _transfer_and_commit(self, new_owner_email: str, drop_alias: bool) -> tuple[dict, dict]:
+        """The transfer, and for an ``.ep`` package whose owner changed, its new
+        ``coop_info`` and commit, shaped like ``coop_push``'s result."""
         result = super().transfer_owner(new_owner_email, drop_alias)
+        if result.get("status") == "pending":
+            return result, {}
         git = _git_package(self._obj)
         coop_info = git._read_coop_info() if git is not None else None
-        if coop_info:
-            coop_info.update(git._remote_coop_info(self._expected_parrot_url, coop_info=coop_info))
-            git._write_coop_info_and_commit(
-                coop_info, message=f"Transfer ownership to {new_owner_email}"
-            )
-        return result
+        if not coop_info:
+            return result, {}
+        coop_info.update(git._remote_coop_info(self._server(), coop_info=coop_info))
+        commit_info = git._write_coop_info_and_commit(
+            coop_info, message=f"Transfer ownership to {new_owner_email}"
+        )
+        return result, {"coop_info": coop_info, **commit_info}

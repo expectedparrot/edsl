@@ -3,7 +3,8 @@ handing the object to a new owner.
 
 Roles are ``viewer``, ``commenter`` and ``editor``; ``view``, ``comment`` and
 ``edit`` work too. A person's direct role overrides what their org gives them.
-Only the owner changes access or transfers the object.
+Only the owner changes access or transfers the object. Someone outside the
+owner's org has to accept an object before they own it.
 """
 
 from typing import Any, Mapping, Optional, Union
@@ -74,13 +75,13 @@ def _find_person(permissions: Mapping[str, Any], username_or_email: str) -> dict
 class CoopSharingMixin:
     """Object permissions and ownership, mixed into ``Coop``."""
 
-    def _object_request(
+    def _object_response(
         self,
         url_or_uuid: Union[str, UUID],
         method: str,
         action: str,
         payload: Optional[dict] = None,
-    ) -> dict:
+    ):
         object_uuid = self._resolve_to_uuid(url_or_uuid)
         response = self._send_server_request(
             uri=f"api/v0/object/{object_uuid}/{action}",
@@ -94,7 +95,21 @@ class CoopSharingMixin:
                 status_code=404,
             )
         self._resolve_server_response(response)
-        return response.json()
+        return response
+
+    def _object_request(
+        self,
+        url_or_uuid: Union[str, UUID],
+        method: str,
+        action: str,
+        payload: Optional[dict] = None,
+    ) -> dict:
+        return self._object_response(url_or_uuid, method, action, payload).json()
+
+    def _object_request_no_content(
+        self, url_or_uuid: Union[str, UUID], method: str, action: str
+    ) -> None:
+        self._object_response(url_or_uuid, method, action)
 
     def get_permissions(self, url_or_uuid: Union[str, UUID]) -> dict:
         """Who can access an object, and with which role.
@@ -199,7 +214,9 @@ class CoopSharingMixin:
     ) -> dict:
         """Make another Expected Parrot user the owner.
 
-        The new owner decides who has access; you keep editor access.
+        Someone in your org becomes the owner at once. Anyone else is offered
+        the object and becomes its owner only when they accept. The new owner
+        decides who has access; you keep editor access.
 
         Parameters:
             new_owner_email: Their email or username. They need an account.
@@ -207,8 +224,9 @@ class CoopSharingMixin:
                 it, instead of failing.
 
         Returns:
-            dict: ``owner`` (username, email) and the object's ``alias`` after
-            the transfer.
+            dict: ``status`` ("transferred", or "pending" until they accept),
+            ``owner`` (username, email) now, ``pending_owner`` when pending,
+            and the object's ``alias``.
         """
         return self._object_request(
             url_or_uuid,
@@ -216,6 +234,40 @@ class CoopSharingMixin:
             "owner",
             {"new_owner_email": new_owner_email, "drop_alias": drop_alias},
         )
+
+    def ownership_offers(self) -> list:
+        """Objects offered to you, waiting for you to accept or decline.
+
+        Returns:
+            list: dicts with ``object_uuid``, ``object_type``, ``description``,
+            ``alias``, ``from_user`` (username, email) and ``created_ts``.
+        """
+        response = self._send_server_request(
+            uri="api/v0/object/transfers", method="GET"
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def accept_ownership(
+        self, url_or_uuid: Union[str, UUID], drop_alias: bool = False
+    ) -> dict:
+        """Become the owner of an object offered to you.
+
+        Parameters:
+            drop_alias: Clear the object's alias if you already use it,
+                instead of failing.
+        """
+        return self._object_request(
+            url_or_uuid, "POST", "owner/accept", {"drop_alias": drop_alias}
+        )
+
+    def decline_ownership(self, url_or_uuid: Union[str, UUID]) -> None:
+        """Turn down an object offered to you."""
+        self._object_request_no_content(url_or_uuid, "POST", "owner/decline")
+
+    def withdraw_ownership_offer(self, url_or_uuid: Union[str, UUID]) -> None:
+        """Withdraw your offer of an object you own."""
+        self._object_request_no_content(url_or_uuid, "DELETE", "owner/offer")
 
     def _share_on_push(
         self,

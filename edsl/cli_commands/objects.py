@@ -736,7 +736,9 @@ objects that have no package format, such as prompts. Other regular files
     @click.option("--drop-alias", is_flag=True, default=False, help="Clear the alias if the new owner already uses it.")
     def transfer(target, new_owner, drop_alias):
         """Make another Expected Parrot user the owner of a remote object or
-        pushed .ep package. You keep editor access."""
+        pushed .ep package. You keep editor access. Someone outside your org
+        is offered it and becomes the owner once they accept ("status":
+        "pending" until then)."""
         _sharing_command(
             "TRANSFER_ERROR",
             "Check the object identifier and the new owner's email; pass --drop-alias if they already use the alias.",
