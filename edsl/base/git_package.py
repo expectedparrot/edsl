@@ -601,9 +601,10 @@ _SAFE_REFSPEC = re.compile(r"^[A-Za-z0-9_./*:+-]+$")
 # ``edsl.coop-synced-ts`` in ``.git/config``: it travels inside the ``.ep`` but
 # is never committed, pushed or pulled, so recording it adds no history. Git
 # itself never reads the key. The value is a timestamp; only such data survives
-# the config rewrite.
+# the config rewrite. It starts with a letter or digit, so ``git config`` never
+# takes it for an option.
 COOP_SYNCED_TS_KEY = "edsl.coop-synced-ts"
-_SAFE_TIMESTAMP = re.compile(r"^[A-Za-z0-9:.+-]+( [A-Za-z0-9:.+-]+)*$")
+_SAFE_TIMESTAMP = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:.+-]*( [A-Za-z0-9:.+-]+)*$")
 
 
 def _config_value(raw: str) -> str:

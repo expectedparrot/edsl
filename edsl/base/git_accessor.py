@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import tempfile
 import weakref
 from dataclasses import dataclass
 from pathlib import Path
@@ -724,23 +725,14 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         loaded = type(self._instance).pull(
             identifier, expected_parrot_url=expected_parrot_url
         )
-        # Both versions are written by this EDSL, so the trees differ only if
-        # the objects do, whichever EDSL wrote the package's last commit. A
-        # checkout with uncommitted files is committed as before.
-        local_tree = None
-        if not gitpkg.status_lines(worktree_path, error_cls=self._spec.error_cls):
-            _, local_tree = self._write_and_stage_instance()
-        self._spec.refresh(self._instance, loaded)
-        extra_info, coop_tree = self._write_and_stage_instance()
-        if coop_tree == local_tree:
-            # Same object: put the files back as committed, and commit nothing.
-            gitpkg.git(
-                worktree_path, "reset", "-q", "--hard", error_cls=self._spec.error_cls
-            )
-            gitpkg.write_coop_synced_ts(
-                worktree_path, remote_updated, error_cls=self._spec.error_cls
-            )
-            self._pack_archive()
+        same = self._writes_the_same_package(loaded)
+        recorded = gitpkg.write_coop_synced_ts(
+            worktree_path, remote_updated, error_cls=self._spec.error_cls
+        )
+        if same:
+            # Nothing to copy in: the checkout and its history stay as they are.
+            if recorded:
+                self._pack_archive()
             return {
                 "status": "unchanged",
                 "path": str(self.path),
@@ -751,33 +743,33 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                 "message": "no changes",
             }
         coop_info.update(remote_info)
-        self._write_coop_info(coop_info)
-        gitpkg.record_object_uuid(worktree_path)
-        gitpkg.write_coop_synced_ts(
-            worktree_path, remote_updated, error_cls=self._spec.error_cls
+        self._spec.refresh(self._instance, loaded)
+        return self._save_overwriting_package(
+            self.path,
+            message=message or f"Coop sync {self._spec.object_type}",
+            coop_info=coop_info,
         )
-        for key, value in extra_info.items():
-            if key.isidentifier():
-                setattr(self, key, value)
-        return {
-            **self._commit_package_changes(
-                message or f"Coop sync {self._spec.object_type}"
-            ),
-            **extra_info,
-        }
 
-    def _write_and_stage_instance(self) -> tuple[dict, str]:
-        """Write the object into the checkout and stage everything; returns what
-        the write reported and the id of the staged tree."""
-        worktree_path = self._bound_worktree_path()
-        extra_info = self._spec.write(worktree_path, self._instance)
-        gitpkg.git(
-            worktree_path, "add", "-A", "--", ".", error_cls=self._spec.error_cls
-        )
-        tree = gitpkg.git(
-            worktree_path, "write-tree", capture=True, error_cls=self._spec.error_cls
-        ).strip()
-        return extra_info, tree
+    def _writes_the_same_package(self, other) -> bool:
+        """Whether this object and ``other`` are written as the same files.
+
+        Each is written to an empty scratch package by this EDSL, so the answer
+        does not depend on which EDSL wrote the package's last commit, and the
+        package's own checkout is not touched. If the comparison cannot be
+        made, the objects count as different and Coop's is committed as before.
+        """
+        try:
+            with tempfile.TemporaryDirectory(prefix="edsl-coop-compare-") as scratch:
+                trees = []
+                for name, obj in (("local", self._instance), ("coop", other)):
+                    path = Path(scratch) / name
+                    gitpkg.init_package(path, error_cls=self._spec.error_cls)
+                    self._spec.write(path, obj)
+                    gitpkg.git(path, "add", "-A", "--", ".")
+                    trees.append(gitpkg.git(path, "write-tree", capture=True).strip())
+                return trees[0] == trees[1]
+        except Exception:
+            return False
 
     def _write_coop_info_and_commit(
         self, coop_info: Mapping[str, Any], *, message: str

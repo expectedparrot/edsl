@@ -451,6 +451,7 @@ def test_the_sync_time_survives_saving_and_reopening_the_package(
         ("1765756800", True),
         ("x\" \n[core]\n\tfsmonitor = touch /tmp/pwned", False),
         ("$(touch /tmp/pwned)", False),
+        ("--unset-all", False),
         ("9" * 65, False),
     ],
 )
@@ -461,4 +462,5 @@ def test_only_a_timestamp_survives_as_the_sync_time(tmp_path, value, kept):
     config = gitpkg._build_safe_config(structure)
 
     assert ("coop-synced-ts" in config) is kept
+    assert gitpkg._is_safe_timestamp(value) is kept
     assert "fsmonitor" not in config and "other" not in config and "pwned" not in config
