@@ -148,6 +148,10 @@ class HumanResponsesBuilder:
             question_names = list(question_attributes)
             entries = row.entries()
             scenario = row.scenario()
+            traits = row.agent_traits()
+            wording = (scenario or {}).get("paper_question_texts")
+            if traits.get("collection_interface") != "paper" or not isinstance(wording, dict):
+                wording = {}
 
             answers: dict[str, "AnswerValue"] = {}
             comments: dict[str, Optional[str]] = {}
@@ -174,6 +178,9 @@ class HumanResponsesBuilder:
                     **question_attributes[qn],
                     "question_options": None if entry.question_presented is False else entry.question_options,
                 }
+                # One shared paper bank can have different printed wording per packet.
+                if isinstance(wording.get(qn), str) and entry.question_presented is True:
+                    attributes[qn]["question_text"] = wording[qn]
                 # The drawing as served, recorded by the collector: geometry can be
                 # piped, so the survey's own attributes may still hold templates.
                 # Recorded as given, answered or not; collection checked the answer.
@@ -203,7 +210,7 @@ class HumanResponsesBuilder:
                     agent=Agent(
                         name=row.response_uuid,
                         instruction="",
-                        traits=row.agent_traits(),
+                        traits=traits,
                     ),
                     scenario=HumanResponsesBuilder._scenario(scenario, decode_files),
                     model=model,

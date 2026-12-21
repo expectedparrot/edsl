@@ -17,6 +17,10 @@ version = "1.0.8.dev1"
 packages = [{ include = "edsl" }]
 
 [tool.poetry.dependencies]
+reportlab = {version = "^4.2", optional = true}
+opencv-python-headless = {version = ">=4.8", optional = true}
+pypdfium2 = {version = ">=4.20", optional = true}
+zxing-cpp = {version = ">=2.2", optional = true}
 python = ">=3.10,<3.14"
 aiohttp = "^3.9.1"
 click = "^8.0.0"
@@ -39,6 +43,7 @@ tenacity = "^8.2.3"
 psutil = "^6.1.0"
 
 [tool.poetry.extras]
+paper = ["reportlab", "pypdf2", "opencv-python-headless", "pypdfium2", "zxing-cpp"]
 hf = [ "datasets", "huggingface-hub", "pyarrow",]
 inference = [ "openai", "groq", "boto3", "anthropic", "azure-ai-inference", "google-genai", "mistralai", "sqlalchemy",]
 file-formats = [ "python-docx", "openpyxl", "pypdf2", "python-pptx", "pandas",]
