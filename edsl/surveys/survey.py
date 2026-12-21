@@ -1269,7 +1269,11 @@ class Survey(Base):
 
         def register_step(step):
             previous = state_definitions.setdefault(step.state_id, step.definition)
-            if previous.to_dict() != step.definition.to_dict():
+            # Steps usually share one definition object (authored once, or decoded
+            # once by SharedState.from_dict); only distinct objects need comparing.
+            if previous is not step.definition and (
+                previous.to_dict() != step.definition.to_dict()
+            ):
                 raise SharedStateAuthoringError(
                     f"state_id {step.state_id!r} is used with conflicting definitions"
                 )

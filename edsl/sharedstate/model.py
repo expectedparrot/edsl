@@ -6,8 +6,11 @@ database connections, locks, or transaction machinery.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass, field
 import hashlib
+import json
+import threading
 from typing import Any, Mapping
 from uuid import uuid4
 
@@ -72,14 +75,73 @@ class SharedState:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "SharedState":
+        """Decode a definition; identical serialized definitions share one object.
+
+        A serialized survey repeats its definition in every state step, so a survey
+        with many steps would otherwise rebuild and check the same machines many
+        times on every load. A SharedState is immutable, so sharing is safe.
+        """
+        key = _serialized_key(data)
+        if key is not None:
+            cached = _decoded_definitions.get(key)
+            if cached is not None:
+                return cached
         if data.get("type") != "shared_state_definition" or data.get("version") != 1:
             raise SharedStateAuthoringError("unsupported SharedState serialization")
-        return cls(
+        decoded = cls(
             **{
                 name: Machine.from_dict(machine)
                 for name, machine in data["machines"].items()
             }
         )
+        if key is not None:
+            _decoded_definitions.put(key, decoded)
+        return decoded
+
+
+class _DecodedDefinitions:
+    """A bounded, thread-safe map from serialized definitions to decoded ones."""
+
+    def __init__(self, limit: int = 128) -> None:
+        self._items: OrderedDict[str, SharedState] = OrderedDict()
+        self._limit = limit
+        self._lock = threading.Lock()
+
+    def get(self, key: str) -> SharedState | None:
+        with self._lock:
+            value = self._items.get(key)
+            if value is not None:
+                self._items.move_to_end(key)
+            return value
+
+    def put(self, key: str, value: SharedState) -> None:
+        with self._lock:
+            self._items[key] = value
+            self._items.move_to_end(key)
+            while len(self._items) > self._limit:
+                self._items.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+
+_decoded_definitions = _DecodedDefinitions()
+
+
+def _serialized_key(data: Any) -> str | None:
+    """A key for plain JSON data, or None (no caching) for anything else.
+
+    The round trip rejects data that JSON would change, such as integer map keys
+    or tuples, so two different inputs can never share a key.
+    """
+    try:
+        encoded = json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        if json.loads(encoded) != data:
+            return None
+    except (TypeError, ValueError):
+        return None
+    return hashlib.sha256(encoded.encode()).hexdigest()
 
 
 def _stable_id(payload: Mapping[str, Any]) -> str:
