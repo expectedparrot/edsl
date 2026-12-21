@@ -28,7 +28,7 @@ The **second** command returns the form UUID in `data.uuid`. Save it as `FORM_UU
 
 ## Upload and check progress
 
-With phone uploads enabled, a participant scans the printed QR and submits one complete photo at a time, up to 10 MB. An unreadable image can prompt a retake. If review is pending, keep the sheet and wait. For organizer uploads, supply a JPEG, PNG, WebP or PDF, up to 32 MB and 50 pages, with one complete sheet per page. Match each stack to its form. Numbered sheets may arrive out of order.
+With phone uploads enabled, a participant scans the printed QR and submits one complete photo at a time, up to 10 MB. An unreadable image can prompt a retake. If review is pending, keep the sheet and wait. For organizer uploads, supply a JPEG, PNG, WebP or PDF, up to 32 MB and 50 pages, with one complete sheet per page. Match each stack to its form. Numbered sheets may arrive out of order. Keep the survey active until every sheet is in. A paused survey refuses scans and phone photos, so ask the owner to resume it before uploading.
 
 ```bash
 ep humanize paper upload SURVEY_UUID stack.pdf --form FORM_UUID --idempotency-key KEY_UUID

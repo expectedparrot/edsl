@@ -2,6 +2,8 @@
 
 Choose the EDSL type from the value you want in Results. Then choose how the respondent should mark the page. For an existing survey, keep its question names, wording and answer domains. Put layout choices in `questions.NAME.paper` in the Humanize schema. The CLI accepts `--paper-layout NAME=LAYOUT` for the named layouts below.
 
+Live Humanize forms don't accept `extract`, `markdown`, `matrix_with_text` or `pydantic`. The tables mark them **local only**: use them for proofs and forms read with `ep jobs read-scans`.
+
 ## Numbers, intervals and ratings
 
 | Research goal | EDSL type | Python class | What to print |
@@ -30,7 +32,7 @@ Choose a numerical slider when 73 and 75 are different possible answers. Set `qu
 | Put selections in order | `rank` | `QuestionRank` | Use a rank grid or `boxes` for handwritten ranks. Use each rank once. Leave unranked items blank. |
 | Give one rating per row | `matrix` | `QuestionMatrix` | Print the same choice columns for each row. |
 | Choose several time slots per day | `checkbox_matrix` | `QuestionCheckboxMatrix` | Use days as rows and discrete slots as columns. Mark each available slot. |
-| Rate rows and explain selected items | `matrix_with_text` | `QuestionMatrixWithText` | Add comment lines to the rows designated by the survey author. |
+| Rate rows and explain selected items | `matrix_with_text` | `QuestionMatrixWithText` | **Local only.** Add comment lines to the rows designated by the survey author. For a live form, use `matrix` with a separate `free_text` question. |
 | Mix choices, numbers and text in one row | `side_by_side` | `QuestionSideBySide` | Print one column group per response domain. Check that the headers and cells fit. Results keep row and column keys. |
 
 ## Writing, dates and drawings
@@ -44,11 +46,11 @@ Choose a numerical slider when 73 and 75 are different possible answers. Set `qu
 | Record an instant | `date_time` | `QuestionDateTime` | Ask for a date, local time and UTC offset. A time of day alone is insufficient. |
 | Collect a sketch or forecast curve | `drawing` | `QuestionDrawing` | Print a frame or coordinate plot. Named curves get separate plots. Review estimated strokes and their order. Locked reference lines need online collection. |
 | Collect an ordered list of written items | `list` | `QuestionList` | Write one item per numbered line, up to 20 items. |
-| Preserve formatting syntax | `markdown` | `QuestionMarkdown` | Write the Markdown source with its symbols. |
+| Preserve formatting syntax | `markdown` | `QuestionMarkdown` | **Local only.** Write the Markdown source with its symbols. For a live form, use `free_text`. |
 | Correct a passage | `edit` | `QuestionEdit` | Leave space for proofreading marks. Review and save the full revised text. |
 | Collect named fields | `dict` | `QuestionDict` | Use a flat record with printable field labels. |
-| Fill a fixed extraction template | `extract` | `QuestionExtract` | Print each flat field. Template examples do not become answers. |
-| Validate a structured record | `pydantic` | `QuestionPydantic` | Use supported flat fields. Route nested models online. |
+| Fill a fixed extraction template | `extract` | `QuestionExtract` | **Local only.** Print each flat field. Template examples do not become answers. For a live form, use `dict`. |
+| Validate a structured record | `pydantic` | `QuestionPydantic` | **Local only.** Use supported flat fields. For a live form, use `dict`. |
 | Display instructions within the survey | `survey_message` | `SurveyMessage` | No response mark. A reached message records `continued`. |
 
 ## Worked example for a meeting window

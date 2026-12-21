@@ -60,6 +60,8 @@ uid = live["uuid"]
 form = coop.create_paper_form(uid, "handout.pdf", collection_mode="self_upload")
 ```
 
+Keep the survey active until every sheet is in. A paused survey refuses scans and phone photos, so resume it before uploading.
+
 Enable phone upload only if participants should submit their own sheets. Otherwise leave it off and scan the stack yourself. The printed identifier tells Coop which template to read. A second photo of a reusable single page can be counted again.
 
 ```python
@@ -103,6 +105,8 @@ For a print-and-scan exercise, run `python examples/paper_library_test.py paper-
 | `dict`, `extract`, `pydantic` | Use a flat record of strings, numbers, booleans or simple lists. Nested objects and unsupported schemas need another collection method. |
 | `survey_message` | Read the message and continue. A reached message records `continued` without a mark. |
 
+Live forms don't accept `extract`, `markdown`, `matrix_with_text` or `pydantic`. Use those only for local proofs and forms read with `ep jobs read-scans`. For a live form, choose `dict` for named fields, `free_text` for Markdown, or a `matrix` with a separate `free_text` question.
+
 A grid supports up to 12 columns, a list up to 20 lines and a distribution up to 20 outcomes. Each question must also fit the chosen page. Use Letter or A4 for long prompts or wide grids. Resolve dynamic content before printing. Inspect the proof and check which questions move online. A paper layout does not add a web widget for types that lack one.
 
 ### Choose writing space and scales
@@ -131,13 +135,13 @@ The Python and HTTP interfaces use the same Humanize schema. Include only names 
 
 - Free text supports `grid`, `lines`, `boxes` for one character per box, and `phone` for an international number with a leading plus. Phone numbers remain text. Reviewers transcribe math and handwriting from the scan.
 - Email, URL, date and budget default to boxes. Choose `lines` for long amounts or addresses. Email and URL use two rows by default. Increase `writing_lines` for more characters. Review punctuation and replace any `[unclear]` markers in requested AI drafts.
-- Numerical sliders print a line by default. Draw one X with its center at the answer. Locally read forms use the nearest allowed step, starting at the minimum. The last tick is the largest selectable value. The Coopr scanner does not yet read X marks on scales (expectedparrot/coopr#4908). For very fine steps, choose `--paper-layout score=lines` to write the exact value. Use `--paper-layout score=bubbles` for up to 120 selectable circles when space permits. A digit grid takes precedence.
+- Numerical sliders print a line by default. Draw one X with its center at the answer. The answer is the nearest allowed step, starting at the minimum. The last tick is the largest selectable value. An unclear mark, or one too close to halfway between two steps, goes to review. For very fine steps, choose `--paper-layout score=lines` to write the exact value. Use `--paper-layout score=bubbles` for up to 120 selectable circles when space permits. A digit grid takes precedence.
 - To collect a range with one mark, use `--paper-layout window=bracket` on a bounded `QuestionNumericalRange`. Draw a bracket above the scale with each leg touching an endpoint. A single X means equal endpoints. The two review fields are minimum and maximum. The answer remains `{"min": 9.5, "max": 12.5}`. For half-hour steps on a 24-hour clock, set `questions.window.paper` to `{"layout":"bracket","min":8,"max":20,"step":0.5}`. Both bounds must be provided by the question or paper settings. Use a single-day window in increasing order.
 - A numerical range with a slider under `paper` prints separate minimum and maximum lines. Add `"layout": "bubbles"` within that object for two bubble scales. Linear scales and five-point Likert questions retain bubbles by default. Choose `--paper-layout rating=x` to use the nearest labeled rating instead.
 - Rank uses bubbles by default. With `boxes`, write the rank beside each selected item. Each rank must appear once.
 - Distribution uses written percentages by default. The optional histogram uses one bubble per column in 10 percentage point steps. Include zeros. The total must be 100%. The filler and Results use fractions totaling 1.
 - A side-by-side table mixes choice groups with text and number cells. Wide tables may need a larger page or online collection.
-- Use a drawing question for coordinates. Each named curve gets its own plot. Locked reference lines (`initial_lines`) print as dashed lines on forms read with `ep jobs read-scans`, which subtracts the printed form; Coopr forms still require online collection for them (expectedparrot/coopr#4910). The local reader digitizes drawings into strokes in plot units, ordered left to right. Coopr sends drawings for review (expectedparrot/coopr#4911). Give a plotting question `background="cartesian"` with ranges and labels so the axes are printed.
+- Use a drawing question for coordinates. Each named curve gets its own plot. Locked reference lines (`initial_lines`) print as dashed lines on forms read with `ep jobs read-scans`, which subtracts the printed form; Coopr forms still require online collection for them. The local reader digitizes drawings into strokes in plot units, ordered left to right. Coopr sends drawings for review. Give a plotting question `background="cartesian"` with ranges and labels so the axes are printed.
 
 ### Proofreading a passage
 
