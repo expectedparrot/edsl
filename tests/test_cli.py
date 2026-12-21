@@ -4168,6 +4168,7 @@ class TestHumanizeCli:
             "qr",
             "preview",
             "check-contacts",
+            "paper",
             "respondents",
             "links",
             "events",

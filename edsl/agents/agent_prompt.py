@@ -128,7 +128,11 @@ class AgentPrompt:
         replacement_dict = (
             self.agent.visible_traits
             | {"traits": self.agent.visible_traits}
-            | {"codebook": self.agent.codebook}
+            # A plain dict, not the agent's Codebook: the template sandbox
+            # allows read-only dict methods such as .items() only on an exact
+            # dict, so `codebook.items()` in a template was refused. A copy
+            # also keeps templates from reaching the agent's own codebook.
+            | {"codebook": dict(self.agent.codebook)}
         )
 
         # Get the agent persona

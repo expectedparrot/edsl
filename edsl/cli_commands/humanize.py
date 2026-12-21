@@ -220,6 +220,9 @@ def _check_expected_pages(layout, page_count, page_specs):
 def register(humanize: click.Group) -> None:
     from .humanize_contacts import check_contacts
     from .humanize_voice import voice
+    from .paper import PAGE_SIZE, collection_options, paper, set_print_defaults
+
+    humanize.add_command(paper)
 
     humanize.add_command(check_contacts)
     humanize.add_command(voice)
@@ -939,7 +942,34 @@ def register(humanize: click.Group) -> None:
     @click.option("--logo-position", "logo_position", default=None, type=click.Choice(["left", "center", "right"]), help="Where the logo sits in the banner. Omit to use the default.")
     @click.option("--back-button", is_flag=True, default=False, help="Enable Back navigation for respondents.")
     @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question name where Back to earlier questions becomes unavailable. Later questions can still return here.")
+    @collection_options
+    @click.option("--transcribe-handwriting/--no-transcribe-handwriting", default=None, help="Allow owner-requested AI handwriting drafts and print a disclosure.")
+    @click.option("--page-size", type=PAGE_SIZE, help="Printed sheet or card size.")
+    @click.option("--card-logo-asset", "card_logo_asset", default=None, help="Asset UUID to print in the card header. Upload one with 'ep humanize assets upload'.")
+    @click.option("--card-accent", help="Card accent color, e.g. '#005E64'.")
+    @click.option("--card-font", type=click.Choice(["serif", "sans"]), help="Card heading and prompt typeface.")
+    @click.option("--card-label", help="Small heading above the card title.")
+    @click.option("--card-note", help="Short note under the card instructions.")
+    @click.option("--packets", type=click.IntRange(0, 500), help="Default number of numbered packets, one per person.")
+    @click.option("--paper-mode", multiple=True, metavar="QUESTION=MODE", help="Choose auto, paper or online for a question. Repeatable.")
+    @click.option("--allow-online-first/--wait-for-paper", default=None, help="Allow independent online answers before a staff scan.")
+    @click.option("--paper-layout", multiple=True, metavar="QUESTION=LAYOUT", help="Choose x (mark a point), bracket (mark a range), bubbles, lines, grid, boxes, phone or histogram where supported. Repeatable.")
+    @click.option("--writing-lines", multiple=True, metavar="QUESTION=N", help="Set 1 to 20 lines for a free-text question. Repeatable.")
     def humanize_schema_create(
+        collection_mode,
+        collection_instructions,
+        transcribe_handwriting,
+        page_size,
+        card_accent,
+        card_logo_asset,
+        card_font,
+        card_label,
+        card_note,
+        packets,
+        writing_lines,
+        paper_layout,
+        paper_mode,
+        allow_online_first,
         survey_path,
         base_path,
         output_path,
@@ -1049,6 +1079,57 @@ def register(humanize: click.Group) -> None:
                         config["max_clarifications"] = max_clarifications
                     if read_options is not None:
                         config["read_options"] = read_options
+            set_print_defaults(
+                schema,
+                packets=packets,
+                page_size=page_size,
+                collection_mode=collection_mode,
+                collection_instructions=collection_instructions,
+                transcribe_handwriting=transcribe_handwriting,
+            )
+            card = dict(
+                accent=card_accent,
+                font=card_font,
+                label=card_label,
+                note=card_note,
+            )
+            if card_logo_asset:
+                card["logo"] = {"type": "asset", "asset_uuid": card_logo_asset}
+            for key, value in card.items():
+                if value is not None:
+                    _schema_section(schema, "survey", "paper", "style", "card")[
+                        key
+                    ] = value
+            if allow_online_first is not None:
+                _schema_section(schema, "survey", "paper")[
+                    "allow_online_first"
+                ] = allow_online_first
+            for spec in paper_mode:
+                name, sep, mode = spec.partition("=")
+                if not name or not sep or mode not in ("paper", "online", "auto"):
+                    raise ValueError(
+                        "--paper-mode expects QUESTION=paper, online or auto."
+                    )
+                _schema_section(schema, "survey", "paper", "modes")[name] = mode
+            for spec in paper_layout:
+                name, sep, layout = spec.partition("=")
+                if not sep or not name or not layout:
+                    raise ValueError("--paper-layout expects QUESTION=LAYOUT.")
+                _schema_section(schema, "questions", name, "paper")["layout"] = layout
+            for spec in writing_lines:
+                name, sep, lines = spec.partition("=")
+                if (
+                    not sep
+                    or not name
+                    or not lines.isdecimal()
+                    or not 1 <= int(lines) <= 20
+                ):
+                    raise ValueError(
+                        "--writing-lines expects QUESTION=N with N between 1 and 20."
+                    )
+                _schema_section(schema, "questions", name, "paper")["writing_lines"] = (
+                    int(lines)
+                )
             warnings = []
             _validate_humanize_schema(survey, schema, survey_path, warnings=warnings)
             data = {"schema": schema, "valid": True}
@@ -1772,6 +1853,126 @@ def register(humanize: click.Group) -> None:
                 suggestion="Check the human survey UUID, output path, and Expected Parrot API key.",
                 exit_code=EXIT_REMOTE,
             )
+
+    @humanize.group("state", invoke_without_command=True)
+    @click.pass_context
+    def humanize_state(ctx):
+        """Get the data of a survey's shared state: its values now, and every read and
+        write that led to them.
+
+        \b
+        Examples:
+          ep humanize state current <uuid>
+          ep humanize state scopes <uuid>
+          ep humanize state events <uuid> --all --output state-events.jsonl
+        """
+        if ctx.invoked_subcommand is None:
+            output({
+                "commands": ["current", "scopes", "events"],
+                "help": "Use 'ep humanize state <command> --help' for details.",
+            })
+
+    @humanize_state.command("current")
+    @click.argument("human_survey_uuid")
+    @click.option("--scope", default=None, help="The key of the scope to show, from 'ep humanize state scopes'. Default: the one used last.")
+    @click.option("--preview", is_flag=True, default=False, help="Show the state that previews share, instead of respondents'.")
+    def humanize_state_current(human_survey_uuid, scope, preview):
+        """Get each machine's values now and whether it's complete, in one scope:
+        a group of respondents who share a copy of the state.
+
+        summary counts the writes that were applied, changed nothing (noop) or were
+        rejected. Before the first response, scope is null and the values are the
+        starting ones.
+        """
+        try:
+            from edsl.coop import Coop
+
+            output(
+                jsonable(
+                    Coop().get_human_survey_state(
+                        human_survey_uuid, scope=scope, preview=preview
+                    )
+                )
+            )
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check the human survey UUID, scope key, and Expected Parrot API key.",
+                exit_code=EXIT_REMOTE,
+            )
+
+    @humanize_state.command("scopes")
+    @click.argument("human_survey_uuid")
+    @click.option("--after", default=None, help="Only scopes after this one's key, e.g. the next_cursor from an earlier run.")
+    @click.option("--limit", default=200, type=int, help="Scopes per request, at most 200.")
+    @click.option("--all", "fetch_all", is_flag=True, default=False, help="Fetch every scope, not one batch. Requires --output.")
+    @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save scopes to a .json or .jsonl file.")
+    @click.option("--preview", is_flag=True, default=False, help="Get the scopes previews have used, instead of respondents'.")
+    def humanize_state_scopes(human_survey_uuid, after, limit, fetch_all, output_path, preview):
+        """Get the scopes respondents have used, in the order each was first used.
+
+        A scope's value is what its respondents have in common, such as a country.
+        Pass its key as --scope to 'current' or 'events'. A text key includes its
+        double quotes, so wrap it in single quotes: --scope '"US"'.
+        """
+        _humanize_rows(
+            human_survey_uuid,
+            key="scopes",
+            fetch_name="get_human_survey_state_scopes",
+            iterate_name="_iter_human_survey_state_scope_batches",
+            after=after,
+            limit=limit,
+            fetch_all=fetch_all,
+            output_path=output_path,
+            filters={"preview": preview},
+        )
+
+    @humanize_state.command("events")
+    @click.argument("human_survey_uuid")
+    @click.option("--after", default=None, help="Only events after this one's id, e.g. the next_cursor from an earlier run.")
+    @click.option("--limit", default=200, type=int, help="Events per request, at most 200.")
+    @click.option("--response", "response_uuid", default=None, help="Only this response's events.")
+    @click.option("--machine", default=None, help="Only this machine's events.")
+    @click.option("--scope", default=None, help="Only events in the scope with this key, from 'ep humanize state scopes'.")
+    @click.option("--result", default=None, type=click.Choice(["applied", "noop", "rejected", "read"]), help="Only reads, or only writes that changed something, changed nothing or were rejected.")
+    @click.option("--all", "fetch_all", is_flag=True, default=False, help="Fetch every event, not one batch. Requires --output.")
+    @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save events to a .json or .jsonl file.")
+    @click.option("--preview", is_flag=True, default=False, help="Get the previews' events, instead of respondents'.")
+    def humanize_state_events(human_survey_uuid, after, limit, response_uuid, machine, scope, result, fetch_all, output_path, preview):
+        """Get every read and write of a survey's shared state, oldest first: the
+        response and question, the machine, and what a write changed or a read gave
+        the survey page.
+
+        response_uuid matches agent.response_uuid in the survey's results. Each
+        result carries next_cursor: pass it back as --after, with the same filters,
+        to get only newer events.
+
+        \b
+        Examples:
+          ep humanize state events <uuid> --result rejected
+          ep humanize state events <uuid> --machine balance --result read
+          ep humanize state events <uuid> --all --output state-events.jsonl
+        """
+        _humanize_rows(
+            human_survey_uuid,
+            key="events",
+            fetch_name="get_human_survey_state_events",
+            iterate_name="_iter_human_survey_state_event_batches",
+            after=after,
+            limit=limit,
+            fetch_all=fetch_all,
+            output_path=output_path,
+            filters={
+                "response_uuid": response_uuid,
+                "machine": machine,
+                "scope": scope,
+                "result": result,
+                "preview": preview,
+            },
+        )
 
     @humanize.group("background", invoke_without_command=True)
     @click.pass_context
