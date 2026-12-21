@@ -1149,6 +1149,7 @@ def register(humanize: click.Group) -> None:
             if all_pages:
                 respondents = coop._get_all_human_survey_respondents(
                     human_survey_uuid,
+                    page_size=page_size,
                     status=status,
                     updated_since=updated_since,
                 )
