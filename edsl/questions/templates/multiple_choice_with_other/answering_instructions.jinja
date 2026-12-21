@@ -5,11 +5,18 @@ Respond with the code corresponding to one of the options.
 Respond with a string corresponding to one of the options.
 {% endif %}
 
+{% if write_in_options %}
+For the following options, enter text after the exact option label and a colon followed by a space.
+{% for label, mode in write_in_options.items() %}
+{{ label }}: [your text] (text is {{ mode }})
+{% endfor %}
+{% else %}
 If none of the options match, respond with:
 {{other_option_text}}: [your specific response]
 
 For example: "{{other_option_text}}: Paris" if your answer is Paris.
 
+{% endif %}
 {% if include_comment %}
 After the answer, you can put a comment explaining why you chose that option on the next line.
 {% endif %}

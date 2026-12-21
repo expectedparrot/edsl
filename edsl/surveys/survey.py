@@ -285,9 +285,9 @@ class Survey(Base):
         self._editor = EditSurvey(self)
 
         if not _internal_copy:
-            # Validate survey structure (e.g., check for forward piping references)
-            # This will raise SurveyPipingReferenceError if questions are in wrong order
-            self.dag()
+            from .dag import ConstructDAG
+
+            ConstructDAG(self).validate()
 
     def to_meta_survey(
         self,
@@ -1834,10 +1834,39 @@ class Survey(Base):
         *,
         strict: bool = False,
         allocation_scope: Optional[str] = None,
+        graphics: Optional[dict] = None,
+        library_blocks: Optional[dict] = None,
+        choice_layouts: Optional[dict] = None,
+        order_evidence=None,
+        apply_order_evidence: bool = False,
+        scale_totals: Optional[dict] = None,
+        scale_total_evidence=None,
+        apply_scale_total_evidence: bool = False,
+        country_code_replacements: Optional[dict] = None,
+        admission_displays: Optional[dict] = None,
+        arm_formula_repairs: Optional[dict] = None,
+        restored_screens: Optional[dict] = None,
+        empty_branch_conditions: Optional[dict] = None,
+        quota_exit_priority: Optional[list[str]] = None,
+        completion_model: Optional[str] = None,
     ) -> Survey:
         """Import a Qualtrics instrument in survey-flow order.
 
         Accepts a path, HTTP(S) URL, FileStore or decoded QSF dictionary.
+        Supply Heat Map images as a graphics mapping from GraphicID to FileStore.
+        Map missing local IDs to (source QSF, block ID) with library_blocks.
+        Use choice_layouts for author-confirmed orders missing from the QSF.
+        To draft from a local order export, pass order_evidence and
+        apply_order_evidence=True. Use import_qsf to inspect the evidence.
+        Pass confirmed independent controls or a listed budget in scale_totals.
+        Use scale_total_evidence and apply_scale_total_evidence=True for
+        a reviewable draft when observed sums contradict the listed limits.
+        Use country_code_replacements for confirmed corrections to unreachable exits.
+        Use admission_displays to bind verified external question display flags.
+        Pass confirmed corrections to broken feedback formulas in arm_formula_repairs.
+        Use restored_screens for a confirmed archived radio item and its exit operator.
+        Pass confirmed take_branch values in empty_branch_conditions from the draft.
+        List simultaneous automatic exits in quota_exit_priority, highest first.
         Partial translations emit a QSFImportWarning with source locations.
         Set strict=True to raise on reported limitations. For the question
         crosswalk and the complete list of findings use edsl.interop.qsf.import_qsf.
@@ -1848,7 +1877,26 @@ class Survey(Base):
         from ..interop.qsf import import_qsf
 
         return import_qsf(
-            source, encoding=encoding, survey_class=cls, allocation_scope=allocation_scope
+            source,
+            encoding=encoding,
+            survey_class=cls,
+            allocation_scope=allocation_scope,
+            attach_random_rows=False,
+            graphics=graphics,
+            library_blocks=library_blocks,
+            choice_layouts=choice_layouts,
+            order_evidence=order_evidence,
+            apply_order_evidence=apply_order_evidence,
+            scale_totals=scale_totals,
+            scale_total_evidence=scale_total_evidence,
+            apply_scale_total_evidence=apply_scale_total_evidence,
+            country_code_replacements=country_code_replacements,
+            admission_displays=admission_displays,
+            arm_formula_repairs=arm_formula_repairs,
+            restored_screens=restored_screens,
+            empty_branch_conditions=empty_branch_conditions,
+            quota_exit_priority=quota_exit_priority,
+            completion_model=completion_model,
         ).as_survey(strict=strict)
 
     @classmethod
@@ -2001,6 +2049,28 @@ class Survey(Base):
         return set.union(*[q.parameters for q in self.questions])
 
     @property
+    def routing_scenario_fields(self) -> set[str]:
+        """Scenario columns read directly by Jinja rules, including before the first prompt."""
+        from jinja2 import nodes
+        from ..utilities.jinja import make_environment
+
+        fields = set()
+        environment = None
+        for rule in self.rule_collection.non_default_rules:
+            if "scenario" not in rule.expression or "{{" not in rule.expression:
+                continue
+            if environment is None:
+                environment = make_environment()
+            tree = environment.parse(rule.expression)
+            for ref in tree.find_all((nodes.Getattr, nodes.Getitem)):
+                if isinstance(ref.node, nodes.Name) and ref.node.name == "scenario":
+                    if isinstance(ref, nodes.Getattr):
+                        fields.add(ref.attr)
+                    elif isinstance(ref.arg, nodes.Const) and isinstance(ref.arg.value, str):
+                        fields.add(ref.arg.value)
+        return fields
+
+    @property
     def parameters_by_question(self) -> dict[str, set]:
         """Return a dictionary of parameters by question in the survey.
         >>> from edsl import QuestionFreeText
@@ -2037,12 +2107,15 @@ class Survey(Base):
             scale_names = [name for policy in scale_policies for name in policy["questions"]]
             if len(set(scale_names)) != len(scale_names):
                 raise SurveyCreationError("Cannot combine surveys with overlapping scale-direction targets.")
+            if len({policy["method"] for policy in scale_policies}) != 1:
+                raise SurveyCreationError("Cannot combine independent and shared scale-direction policies.")
             scale_policy = {**scale_policies[0], "questions": scale_names}
         sampling_policies = [policy for policy in (self.question_sampling, other.question_sampling) if policy]
         if len(sampling_policies) > 1:
             raise SurveyCreationError("Cannot combine surveys that both define question sampling.")
         combined = Survey(questions=self.questions + other.questions,
                           scale_direction_randomization=scale_policy,
+                          options_to_pin={**self.options_to_pin, **other.options_to_pin},
                           question_sampling=sampling_policies[0] if sampling_policies else None)
         blocks = self.question_order["blocks"] + other.question_order["blocks"]
         if blocks:
@@ -2176,9 +2249,13 @@ class Survey(Base):
         index_by_name = {name: index for index, name in names_by_index.items()}
         for group_name, (start, end) in self.question_groups.items():
             grouped = set(self.question_names[start : end + 1])
-            if grouped.intersection(eligible_set):
+            if (
+                len(grouped) > 1
+                and grouped.intersection(eligible_set)
+                and not eligible_set.issubset(grouped)
+            ):
                 raise SurveyError(
-                    f"Question sampling does not yet support display group {group_name!r}."
+                    f"The sampling pool crosses the boundary of display group {group_name!r}."
                 )
 
         from .dag.execution import content_dependencies
@@ -2279,14 +2356,26 @@ class Survey(Base):
 
         sequence = self._recombined_questions_and_instructions()
         sequence_names = [getattr(item, "question_name", None) for item in sequence]
-        all_names = [name for name in sequence_names if name is not None]
+        # Large loops have a block and often a page per row. Index them once
+        # per validation, while keeping instruction slots in sequence positions.
+        position = {name: i for i, name in enumerate(sequence_names) if name is not None}
+        question_names = self.question_names
+        groups = {}
+        groups_by_question = {}
+        for group_name, (start, end) in self.question_groups.items():
+            groups[group_name] = set(question_names[start : end + 1])
+            for question in groups[group_name]:
+                groups_by_question.setdefault(question, []).append(group_name)
         blocks_seen: set[str] = set()
+        within_page = {}
+        page_slot_blocks = []
+        independent_slots = {}
         for block in plan["blocks"]:
-            if not isinstance(block, dict) or set(block) != {
-                "name",
-                "questions",
-                "method",
-            }:
+            if not isinstance(block, dict) or set(block) not in (
+                {"name", "questions", "method"},
+                {"name", "questions", "method", "fixed_page_slots"},
+                {"name", "questions", "method", "fixed_page_slots", "follow_order_of"},
+            ):
                 raise SurveyError(
                     "Each question-order block needs name, questions, and method."
                 )
@@ -2310,13 +2399,29 @@ class Survey(Base):
                 )
             if len(set(members)) != len(members):
                 raise SurveyError(f"Question-order block {name!r} repeats a question name.")
-            missing = set(members) - set(all_names)
+            missing = {q for q in members if q not in position}
             if missing:
                 raise SurveyError(
                     f"Question-order block {name!r} names unknown questions: "
                     f"{sorted(missing)}."
                 )
-            positions = [sequence_names.index(q) for q in members]
+            positions = [position[q] for q in members]
+            if "fixed_page_slots" in block:
+                if (
+                    block["fixed_page_slots"] is not True
+                    or block["method"] != "permute"
+                ):
+                    raise SurveyError("fixed_page_slots requires a permuted block.")
+                if "follow_order_of" in block:
+                    source = block["follow_order_of"]
+                    if not isinstance(source, str) or independent_slots.get(source) != len(members):
+                        raise SurveyError(
+                            "follow_order_of requires an earlier independent page-slot shuffle of equal size."
+                        )
+                else:
+                    independent_slots[name] = len(members)
+                page_slot_blocks.append((block, positions))
+                continue
             if positions != list(range(min(positions), max(positions) + 1)):
                 raise SurveyError(
                     f"Question-order block {name!r} must be contiguous in the declared survey."
@@ -2332,12 +2437,18 @@ class Survey(Base):
                     "declared survey order."
                 )
 
-            for group_name, (start, end) in self.question_groups.items():
-                grouped = set(self.question_names[start : end + 1])
-                intersection = grouped.intersection(members)
-                if block["method"] == "fixed" and grouped.issubset(members):
+            member_set = set(members)
+            touched = dict.fromkeys(
+                group for q in members for group in groups_by_question.get(q, ())
+            )
+            for group_name in touched:
+                grouped = groups[group_name]
+                if block["method"] == "fixed" and grouped <= member_set:
                     continue
-                if intersection and grouped != set(members):
+                if member_set < grouped:
+                    within_page.setdefault(name, set()).add(group_name)
+                    continue
+                if len(grouped) > 1 and grouped != member_set:
                     raise SurveyError(
                         f"Question-order block {name!r} intersects display group "
                         f"{group_name!r}; the group must contain exactly the block members."
@@ -2346,15 +2457,28 @@ class Survey(Base):
         self._validate_block_nesting(plan)
         if version == 2:
             validate_block_order(plan, sequence_names)
-            self._validate_block_order_sampling(plan, self.question_sampling)
+            for policy in plan["block_order"]:
+                # Moving adjacent blocks inside a single page keeps its boundary
+                # intact. A block crossing that boundary would split the page.
+                pages = [within_page.get(name, set()) for name in policy["blocks"]]
+                if any(page != pages[0] for page in pages[1:]):
+                    raise SurveyError(
+                        f"Moving blocks in {policy['name']!r} would split display groups."
+                    )
+        self._validate_block_order_sampling(plan, self.question_sampling)
 
         if plan["blocks"]:
+            if page_slot_blocks:
+                dependencies = execution_dependencies(self, written_order=False)
+            for block, positions in page_slot_blocks:
+                self._validate_fixed_page_slots(
+                    plan, block, sequence_names, positions, dependencies
+                )
             validate_order_rules(
                 plan, sequence_names, self.rule_collection, self.question_names
             )
-            validate_order_dependencies(
-                plan, sequence_names, execution_dependencies(self, written_order=False)
-            )
+            required = execution_dependencies(self, written_order=False, include_skip_rules=False)
+            validate_order_dependencies(plan, sequence_names, required)
 
     def add_block_exit_rule(
         self,
@@ -2386,23 +2510,135 @@ class Survey(Base):
             f"Unknown question-order block {block!r}. Declare it with randomize_question_order first."
         )
 
-    def randomize_question_order(self, block: str, questions: list[str]) -> Survey:
-        """Add a named contiguous block whose questions may be permuted per interview."""
+    def randomize_question_order(
+        self, block: str, questions: list[str], *, fixed_page_slots: bool = False,
+        follow_order_of: Optional[str] = None,
+    ) -> Survey:
+        """Shuffle the named questions per interview.
+
+        With fixed_page_slots, permute only their authored slots. Intervening
+        questions stay put and each slot retains its original display group.
+        Use follow_order_of to repeat an earlier page-slot shuffle by position.
+        """
+        if follow_order_of is not None and (not fixed_page_slots or not isinstance(follow_order_of, str)):
+            from .exceptions import SurveyError
+            raise SurveyError("follow_order_of needs a named source and fixed_page_slots=True.")
+        order = (block, questions, fixed_page_slots)
+        self._add_question_orders([order if follow_order_of is None else (*order, follow_order_of)])
+        return self
+
+    def _add_question_orders(self, orders):
+        """Validate all new within-block shuffles before installing any of them."""
         from .exceptions import SurveyError
 
         candidate = self.question_order
-        existing = next((b for b in candidate["blocks"] if b["name"] == block), None)
-        if existing is None:
-            candidate["blocks"].append(
-                {"name": block, "questions": list(questions), "method": "permute"}
-            )
-        elif existing["method"] == "fixed" and existing["questions"] == list(questions):
-            existing["method"] = "permute"
-        else:
-            raise SurveyError(f"Question-order block {block!r} already exists.")
+        by_name = {b["name"]: b for b in candidate["blocks"]}
+        for name, questions, fixed_slots, *leader in orders:
+            if not isinstance(name, str):
+                raise SurveyError("Question-order block names must be strings.")
+            existing = by_name.get(name)
+            if existing is None:
+                existing = {"name": name, "questions": list(questions), "method": "permute"}
+                candidate["blocks"].append(existing)
+                by_name[name] = existing
+            elif existing["method"] == "fixed" and existing["questions"] == list(questions):
+                existing["method"] = "permute"
+            else:
+                raise SurveyError(f"Question-order block {name!r} already exists.")
+            if fixed_slots:
+                existing["fixed_page_slots"] = True
+                if leader:
+                    existing["follow_order_of"], = leader
         self._validate_question_order(candidate)
         self._question_order = candidate
-        return self
+
+    def _validate_fixed_page_slots(
+        self, plan, block, sequence, positions, dependencies
+    ):
+        from .block_order import skips_only_itself
+        from .exceptions import SurveyError
+
+        if (
+            positions != sorted(positions)
+            or None in sequence[positions[0] : positions[-1] + 1]
+        ):
+            raise SurveyError(
+                "Page slots must follow survey order without intervening instructions."
+            )
+        members = set(block["questions"])
+        region = set(sequence[positions[0] : positions[-1] + 1])
+        names = self.question_names
+        pages = [
+            set(names[start : end + 1])
+            for start, end in self.question_groups.values()
+            if members.intersection(names[start : end + 1])
+        ]
+        if any(sum(q in page for page in pages) != 1 for q in members):
+            raise SurveyError(
+                "Each shuffled page slot must belong to exactly one group."
+            )
+        moves_as_unit = any(
+            block["name"] in policy["blocks"] for policy in plan.get("block_order", [])
+        )
+        if moves_as_unit and any(page - members for page in pages):
+            raise SurveyError("Moving a page-slot block would split a display group.")
+        for other in plan["blocks"]:
+            if other is block:
+                continue
+            # The inner draw is arranged first. A fixed enclosing block then
+            # carries the entire slot region, including its stationary prompts.
+            if other["method"] == "fixed" and region <= set(other["questions"]):
+                continue
+            spots = [sequence.index(q) for q in other["questions"]]
+            if spots and min(spots) <= positions[-1] and max(spots) >= positions[0]:
+                raise SurveyError(
+                    "A page-slot shuffle requires an independent order region."
+                )
+        # A fixed prompt between slots can appear before or after any pool
+        # member. Even a prerequisite just outside the pool can share its page.
+        affected = region.union(*pages)
+        for child, parents in dependencies.items():
+            for parent in parents:
+                if (child in members and parent in affected) or (
+                    parent in members and child in affected
+                ):
+                    raise SurveyError(
+                        f"Page-slot shuffle can invalidate the dependency {parent!r} -> {child!r}."
+                    )
+        for rule in self.rule_collection.non_default_rules:
+            if skips_only_itself(rule):
+                continue
+            # A stationary page between shuffled slots can stop on its
+            # own answer (e.g. an incomplete shared-state reservation).
+            # Its position and inputs are invariant under this permutation.
+            if (
+                not rule.before_rule and rule.next_q is EndOfSurvey
+                and names[rule.current_q] not in members
+                and not any(names[rule.current_q] in page for page in pages)
+                and set(rule.named_questions_by_index) == {rule.current_q}
+            ):
+                continue
+            target = (
+                names[rule.next_q]
+                if isinstance(rule.next_q, int) and 0 <= rule.next_q < len(names)
+                else None
+            )
+            if names[rule.current_q] in affected or target in affected:
+                raise SurveyError(
+                    "A jump or stop at a shuffled page needs a fixed route."
+                )
+
+    def question_page_indices(self, order=None):
+        """Declared page-slot index for each question served in this order."""
+        indices = dict(self.question_name_to_index)
+        if order is not None:
+            for block in self._question_order["blocks"]:
+                if block.get("fixed_page_slots"):
+                    members = set(block["questions"])
+                    shown = [q for q in order if q in members]
+                    slots = sorted(indices[q] for q in shown)
+                    indices.update(zip(shown, slots))
+        return indices
 
     @staticmethod
     def _validate_block_nesting(plan: dict) -> None:
@@ -2418,11 +2654,16 @@ class Survey(Base):
             for name in policy["blocks"]
         }
         blocks = plan["blocks"]
+        by_question = {}
+        members = [set(block["questions"]) for block in blocks]
+        for index, names in enumerate(members):
+            for question in names:
+                by_question.setdefault(question, []).append(index)
         for index, first in enumerate(blocks):
-            for second in blocks[index + 1 :]:
-                a, b = set(first["questions"]), set(second["questions"])
-                if not a & b:
-                    continue
+            a = members[index]
+            overlaps = {j for q in a for j in by_question[q] if j > index}
+            for j in sorted(overlaps):
+                second, b = blocks[j], members[j]
                 if not (a <= b or b <= a):
                     raise SurveyError(
                         f"Blocks {first['name']!r} and {second['name']!r} partly "
@@ -2520,12 +2761,15 @@ class Survey(Base):
         blocks: dict[str, list[str]],
         *,
         allowed_orders: Optional[list[list[str]]] = None,
+        sample_size: Optional[int] = None,
     ) -> Survey:
         """Move adjacent named blocks as units, once per agent/scenario/iteration.
 
         Name the order, then list its blocks and their members in questionnaire
         order. By default all permutations are equally likely. Supply
         allowed_orders to draw uniformly from a specific set of sequences.
+        With sample_size, uniformly select that many complete blocks without
+        replacement before shuffling them. Each named order has its own pool.
         Questions keep their within-block order unless the same block also uses
         randomize_question_order().
 
@@ -2536,13 +2780,20 @@ class Survey(Base):
             survey.randomize_block_order("sections", {"a": [...], "b": [...]})
             survey.randomize_block_order("pages", {"p1": [...], "p2": [...]})  # inside "a"
         """
+        candidate = self._without_block_order(name)
+        self._append_block_order(candidate, name, blocks, allowed_orders, sample_size)
+        self._validate_question_order(candidate)
+        self._question_order = candidate
+        return self
+
+    @staticmethod
+    def _append_block_order(candidate, name, blocks, allowed_orders, sample_size):
         from .exceptions import SurveyError
 
         if not isinstance(name, str) or not name.strip():
             raise SurveyError("Name the block order with a non-empty string.")
         if not isinstance(blocks, dict):
             raise SurveyError("blocks must map block names to lists of question names.")
-        candidate = self._without_block_order(name)
         existing = {b["name"]: b for b in candidate["blocks"]}
         order_of = {
             block: o["name"]
@@ -2573,16 +2824,56 @@ class Survey(Base):
                 "name": name,
                 "blocks": list(blocks),
                 "allowed_orders": copy.deepcopy(allowed_orders),
+                **({"sample_size": sample_size} if sample_size is not None else {}),
             },
         ]
+
+    def _add_block_orders(self, orders):
+        """Validate a set of new block orders together and install it atomically."""
+        from .exceptions import SurveyError
+
+        candidate = self.question_order
+        names = {o["name"] for o in candidate.get("block_order", [])}
+        for name, blocks, sample_size in orders:
+            if name in names:
+                raise SurveyError(f"Duplicate block order {name!r}.")
+            names.add(name)
+            self._append_block_order(candidate, name, blocks, None, sample_size)
         self._validate_question_order(candidate)
         self._question_order = candidate
-        return self
 
     @staticmethod
     def _validate_block_order_sampling(plan, sampling):
-        """Every moving block must remain intact in every interview."""
+        """A question sample may shrink a moving block, but must stay inside it."""
         from .exceptions import SurveyError
+
+        from .block_order import sampled_block_orders
+
+        # Matched slots require the same positional bank on both pages.
+        # Skip rules can hide rows after ordering. Pre-order samples cannot.
+        linked = {b["follow_order_of"] for b in plan["blocks"] if "follow_order_of" in b}
+        if linked:
+            paired = {q for b in plan["blocks"] if b["name"] in linked or "follow_order_of" in b
+                      for q in b["questions"]}
+            if sampling and sampling["sample_size"] < len(sampling["eligible_questions"]):
+                optional = set(sampling["eligible_questions"]) - set(sampling["required_questions"])
+                if paired.intersection(optional):
+                    raise SurveyError("Question sampling cannot remove matched page slots.")
+            sampled = {name for p in sampled_block_orders(plan) for name in p["blocks"]}
+            if any(b["name"] in sampled and paired.intersection(b["questions"]) for b in plan["blocks"]):
+                raise SurveyError("Block sampling cannot remove matched page slots.")
+
+        if sampling:
+            members = {b["name"]: b["questions"] for b in plan["blocks"]}
+            eligible = set(sampling["eligible_questions"])
+            if any(
+                eligible.intersection(members[b])
+                for p in sampled_block_orders(plan)
+                for b in p["blocks"]
+            ):
+                raise SurveyError(
+                    "A question cannot be sampled both individually and as a whole block."
+                )
 
         if (
             not sampling
@@ -2595,11 +2886,16 @@ class Survey(Base):
         )
         moving = {name for policy in plan["block_order"] for name in policy["blocks"]}
         for block in plan["blocks"]:
-            if block["name"] in moving and optional.intersection(
-                block["questions"]
+            # Sampling precedes ordering. A positive-size pool contained in
+            # the block always leaves at least one member for the permutation.
+            # Check every enclosing order, including nested permutations.
+            if (
+                block["name"] in moving
+                and optional.intersection(block["questions"])
+                and not eligible.issubset(block["questions"])
             ):
                 raise SurveyError(
-                    f"Question sampling can omit members of whole block {block['name']!r}."
+                    f"Question sampling crosses moving block {block['name']!r}."
                 )
 
     def _inherit_question_order(self, new_survey: Survey) -> None:
@@ -2923,9 +3219,9 @@ class Survey(Base):
             raise SurveyError(
                 "Unsupported scale-direction policy version; supported version is 1."
             )
-        if policy["method"] != "uniform_forward_reverse":
+        if policy["method"] not in ("uniform_forward_reverse", "shared_forward_reverse"):
             raise SurveyError(
-                "Scale-direction method must be 'uniform_forward_reverse'."
+                "Scale-direction method must be 'uniform_forward_reverse' or 'shared_forward_reverse'."
             )
         if policy["assignment_unit"] != "agent_scenario_iteration":
             raise SurveyError(
@@ -2952,12 +3248,16 @@ class Survey(Base):
         non_scales = [
             name
             for name in names
-            if getattr(question_by_name[name], "question_type", None)
-            != "linear_scale"
+            if (
+                getattr(question_by_name[name], "question_type", None) not in ("linear_scale", "matrix", "multiple_choice")
+                and not (question_by_name[name].question_type == "checkbox" and question_by_name[name].option_groups)
+            )
+            or getattr(question_by_name[name], "cell_labels", None) is not None
+            or getattr(question_by_name[name], "option_sample_size", None) is not None
         ]
         if non_scales:
             raise SurveyError(
-                "Scale-direction randomization only supports QuestionLinearScale; "
+                "Scale-direction randomization only supports QuestionLinearScale, unsampled QuestionMultipleChoice, grouped QuestionCheckBox or QuestionMatrix without cell labels; "
                 f"unsupported question(s): {non_scales}."
             )
         conflicts = set(names).intersection(self.questions_to_randomize or [])
@@ -2973,20 +3273,31 @@ class Survey(Base):
                     f"Scale-direction question {name!r} must have at least two options."
                 )
 
-    def randomize_scale_direction(self, *question_names) -> "Survey":
-        """Randomize a linear scale between its declared and reversed order.
+            pins = self.options_to_pin.get(name, [])
+            groups = getattr(question_by_name[name], "option_groups", None)
+            if groups and (pins or len(set(groups.values())) < 2):
+                raise SurveyError("Group reversal needs two or more groups and no pinned options.")
+            if any(options.count(p) != 1 for p in pins) or sum(o not in pins for o in options) < 2:
+                raise SurveyError("A reversible scale needs valid pins and two or more movable choices.")
+
+    def randomize_scale_direction(self, *question_names, consistent: bool = False) -> "Survey":
+        """Flip fixed choices, checkbox groups, linear scales or matrix answer columns.
 
         One direction is assigned per agent/scenario/iteration and shared across
-        model variants. V1 uses independent draws and promises no exact balance.
+        model variants. Set consistent=True for one direction across all
+        named questions and opted-in matrix rows. No exact balance is promised.
         Pass question names as arguments or as one list.
         """
         if len(question_names) == 1 and not isinstance(question_names[0], str):
             question_names = tuple(question_names[0])
+        if not isinstance(consistent, bool):
+            from .exceptions import SurveyError
+            raise SurveyError("consistent must be boolean")
         questions = list(question_names)
         policy = {
             "version": 1,
             "questions": questions,
-            "method": "uniform_forward_reverse",
+            "method": "shared_forward_reverse" if consistent else "uniform_forward_reverse",
             "assignment_unit": "agent_scenario_iteration",
             "balance": "none",
         }
@@ -3568,7 +3879,8 @@ class Survey(Base):
         return s
 
     def add_skip_rule(
-        self, question: Union["QuestionBase", str], expression: str
+        self, question: Union["QuestionBase", str], expression: str,
+        *, prior_answers: tuple[str, ...] = (),
     ) -> Survey:
         """Add a rule to skip a question based on a conditional expression.
 
@@ -3583,6 +3895,9 @@ class Survey(Base):
             expression: A string expression that will be evaluated to determine if the
                 question should be skipped. Can reference previous questions' answers
                 using the template syntax, e.g., "{{ q0.answer }} == 'yes'".
+            prior_answers: Names of earlier questions whose answers are available
+                only if their blocks have already appeared in the respondent's order.
+                Guard each read with "{{ q0.answer if q0 else None }}".
 
         Returns:
             Survey: The modified survey instance (allows for method chaining).
@@ -3612,7 +3927,7 @@ class Survey(Base):
         if isinstance(question_index, int):
             next_index = question_index + 1
             return RuleManager(self).add_rule(
-                question, expression, next_index, before_rule=True
+                question, expression, next_index, before_rule=True, prior_answers=prior_answers
             )
         else:
             raise SurveyCreationError("Cannot add skip rule to EndOfSurvey")

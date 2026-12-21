@@ -9,6 +9,7 @@ so the two cannot drift apart.
 
 from typing import Any, Optional
 
+from .presentation import served_option_content
 from .service import JobService
 
 
@@ -18,6 +19,58 @@ def _is_template(value: Any) -> bool:
     if isinstance(value, list):
         return any(isinstance(item, str) and "{{" in item for item in value)
     return isinstance(value, dict) and "from" in value
+
+
+def _has_piped_headings(data):
+    # Legacy matrix rows can already contain literal respondent text.
+    if data.get("question_type") != "side_by_side" and not (
+        data.get("question_type") == "matrix" and data.get("column_labels")
+    ):
+        return False
+    return any(
+        token in text
+        for text in [
+            *(c["label"] for c in data.get("question_columns", ())),
+            *(data.get("item_labels") or {}).values(),
+            *(data.get("column_labels") or {}).values(),
+        ]
+        for token in ("{{", "{%", "{#")
+    )
+
+
+def _has_templates(data):
+    numbers = any(
+        isinstance(part, dict) and "numeric_answer" in part
+        for parts in (data.get("option_content") or {}).values() for part in parts
+    )
+    return numbers or _has_piped_headings(data) or any(_is_template(value) for value in data.values())
+
+
+def _table_renderer(answers, scenario):
+    """Render the display labels as text, preserving the column IDs and scales."""
+    from ..questions.question_base_gen_mixin import TemplateRenderer
+
+    row = dict(scenario or {})
+    context = {
+        **row,
+        **{key: {"answer": value} for key, value in answers.items()},
+        "scenario": {k: v for k, v in row.items() if not str(k).startswith("_")},
+    }
+    renderer = TemplateRenderer()
+    return lambda text: renderer.render_string(text, context)
+
+
+def resolve_table_labels(labels, answers, scenario):
+    render = _table_renderer(answers, scenario)
+    return {key: render(value) for key, value in labels.items()}
+
+
+def resolve_table_headings(columns, answers, scenario):
+    render = _table_renderer(answers, scenario)
+    return [
+        {**column, "label": render(column["label"])}
+        for column in columns
+    ]
 
 
 def _as_prices(prices: Any) -> list:
@@ -46,6 +99,10 @@ def resolve_question_data(
     Returns question_data itself when nothing needs resolving, else a copy.
     """
     resolved = dict(question_data)
+    if resolved.get("option_content"):
+        from ..questions.option_content import resolve_numeric_parts
+
+        resolved["option_content"] = resolve_numeric_parts(resolved["option_content"], answer_dict)
     if option_permutation is not None:
         resolved["question_options"] = option_permutation
 
@@ -54,6 +111,18 @@ def resolve_question_data(
             resolved["question_options"], answer_dict, scenario
         )
 
+    if resolved.get("question_type") == "matrix" and resolved.get("column_labels"):
+        from ..questions.question_matrix import visible_column_labels
+
+        resolved["column_labels"] = visible_column_labels(
+            resolved["question_options"], resolved["column_labels"]
+        )
+
+    if resolved.get("question_type") == "checkbox_matrix" and resolved.get("column_labels"):
+        from ..questions.question_checkbox_matrix import resolve_column_bank
+
+        resolve_column_bank(resolved)
+
     # Matrix rows are shuffled per interview whether piped or static.
     if "question_items" in resolved and (
         _is_template(resolved["question_items"]) or resolved.get("randomize_items")
@@ -61,6 +130,27 @@ def resolve_question_data(
         resolved["question_items"] = JobService._resolve_question_items(
             resolved, answer_dict, scenario, item_randomization_seed
         )
+
+        if resolved.get("item_labels") and isinstance(resolved["question_items"], list):
+            from ..questions.question_matrix import visible_item_labels
+
+            resolved["item_labels"] = visible_item_labels(
+                resolved["question_items"], resolved["item_labels"]
+            )
+
+    if _has_piped_headings(resolved):
+        if resolved.get("item_labels"):
+            resolved["item_labels"] = resolve_table_labels(
+                resolved["item_labels"], answer_dict, scenario
+            )
+        if resolved.get("column_labels"):
+            resolved["column_labels"] = resolve_table_labels(
+                resolved["column_labels"], answer_dict, scenario
+            )
+        if resolved.get("question_columns"):
+            resolved["question_columns"] = resolve_table_headings(
+                resolved["question_columns"], answer_dict, scenario
+            )
 
     if _is_template(resolved.get("prices")):
         resolved["prices"] = _as_prices(
@@ -93,7 +183,7 @@ def _needs_resolution(question_data: dict, option_permutation: Any) -> bool:
         return True
     if question_data.get("randomize_items") and "question_items" in question_data:
         return True
-    return any(_is_template(value) for value in question_data.values())
+    return _has_templates(question_data)
 
 
 def resolve_question_for_validation(
@@ -116,9 +206,7 @@ def resolve_question_for_validation(
 
     answer_dict: dict = {}
     scenario = None
-    if has_deferred_draw or _is_template(option_permutation) or any(
-        _is_template(value) for value in question_data.values()
-    ):
+    if has_deferred_draw or _is_template(option_permutation) or _has_templates(question_data):
         answers = job_service._answers.get_all_for_interview(job_id, interview_id)
         answer_dict = {a.question_name: a.answer for a in answers}
         if interview_def:
@@ -136,4 +224,4 @@ def resolve_question_for_validation(
         resolved["question_options"] = job_service._resolve_interview_options(
             question_data, interview_def, answer_dict, scenario
         )
-    return resolved
+    return served_option_content(resolved)

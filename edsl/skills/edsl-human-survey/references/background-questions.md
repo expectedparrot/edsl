@@ -353,3 +353,32 @@ limit, so set it well above the length of the answer you expect.
 - `edsl:edsl-surveys` — the `thinking_question()` wrapper API and `QuestionImageGeneration`.
 - `edsl:edsl-surveys-cost` — how background inference is priced and billed.
 - `ep-agent:workflow-model-selection` — choosing a current model when one can't be run.
+
+## Moderate generated text before showing it
+
+For a human survey that responds to an earlier free-text answer, use one
+literal pipe in the background prompt and moderate the result. Review
+consent to send the answer to OpenAI before running this example.
+
+```python
+from edsl import Model, QuestionFreeText, Survey
+from edsl.questions.question_thinking import thinking_question
+
+opinion = QuestionFreeText(question_name="opinion", question_text="What do you think?")
+reply = thinking_question(
+    QuestionFreeText(question_name="reply",
+                     question_text="Give another view of {{ opinion.answer | verbatim }}"),
+    model=Model("gpt-4o-mini", service_name="openai", max_tokens=120),
+    moderation={"source": "opinion", "fallback": "Consider another perspective."},
+)
+followup = QuestionFreeText(question_name="reaction",
+                            question_text="{{ reply.answer | verbatim }} What do you think now?")
+survey = Survey([opinion, reply, followup])
+```
+
+Use Humanize on Coopr. The batch runner rejects this policy. Coopr records
+generation usage and stores the fallback if OpenAI flags the reply or the
+reply is empty. Missing moderation results stop the step. Set
+`empty_source` inside `moderation` only if the empty check should read a
+different prior answer. In that case a blank reply can stay blank. Test
+approved, flagged, blank and edited responses before launching.

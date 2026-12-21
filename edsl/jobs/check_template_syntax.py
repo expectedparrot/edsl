@@ -33,11 +33,18 @@ class CheckTemplateSyntax:
             # Find all matches of {{variable.field}} pattern
             matches = pattern.findall(text_to_check)
 
+            context_parameters = None
             for var_name, field_name in matches:
                 if (
                     var_name not in {"scenario", "agent", "persona", "run", "shared_state"}
                     and var_name not in question_names
                 ):
+                    # Names bound by the template itself (such as loop.index) do
+                    # not require a matching question, scenario or agent field.
+                    if context_parameters is None:
+                        context_parameters = question.parameters
+                    if var_name not in context_parameters:
+                        continue
                     # Try to find a similar question name (likely misspelled)
                     closest_question = self._find_closest_question_name(
                         var_name, question_names

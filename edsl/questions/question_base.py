@@ -662,6 +662,9 @@ class QuestionBase(
 
         # Extract thinking_question wrapper data before constructing
         thinking_model_data = local_data.pop("thinking_model", None)
+        moderation = local_data.pop("thinking_moderation", None)
+        if moderation is not None and thinking_model_data is None:
+            raise QuestionSerializationError("Moderation requires a thinking model")
         thinking_system_prompt = local_data.pop("thinking_system_prompt", "")
 
         if "model_instructions" in local_data:
@@ -676,7 +679,8 @@ class QuestionBase(
             from .question_thinking import thinking_question
 
             new_q = thinking_question(
-                new_q, model=thinking_model_data, system_prompt=thinking_system_prompt
+                new_q, model=thinking_model_data, system_prompt=thinking_system_prompt,
+                moderation=moderation,
             )
 
         return new_q

@@ -41,6 +41,7 @@ def test_matrix_row_randomization_configuration_roundtrip():
 def test_default_matrix_serialization_is_unchanged():
     q = QuestionMatrix(**valid_question)
 
+    assert "allow_partial" not in q.to_dict()
     assert "randomize_items" not in q.to_dict()
     assert "items_to_pin" not in q.to_dict()
 
@@ -240,5 +241,207 @@ def test_QuestionMatrix_numeric_key_fix():
         assert False, f"Failed to fix a response with numeric keys: {e}"
 
 
+@pytest.mark.parametrize(
+    "answer", [{}, {"X": "Low"}, {"Y": "High"}, {"X": "High", "Y": "Low"}]
+)
+def test_optional_matrix_keeps_only_submitted_rows(answer):
+    q = QuestionMatrix(
+        "m", "Rate each row.", ["X", "Y"], ["Low", "High"], allow_partial=True
+    )
+    assert q._validate_answer({"answer": answer})["answer"] == answer
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"2": 0},
+        {"0": 2},
+        {"0": 1, "2": 1},
+        {"X": "Low", "Y": "invalid"},
+        {"X": "Low", "unknown": "High"},
+        {"0": False},
+        None,
+    ],
+)
+def test_optional_matrix_rejects_invalid_entries(answer):
+    q = QuestionMatrix(
+        "m", "Rate each row.", ["X", "Y"], ["Low", "High"], allow_partial=True
+    )
+    with pytest.raises(QuestionAnswerValidationError):
+        q._validate_answer({"answer": answer})
+
+
+@pytest.mark.parametrize("reply,expected", [('{"1":0}', {"Y": "Low"}), ("{}", {})])
+def test_optional_matrix_interview_and_package(tmp_path, reply, expected):
+    from edsl import Model, Results, Survey
+
+    q = QuestionMatrix(
+        "m", "Rate each row.", ["X", "Y"], ["Low", "High"], allow_partial=True
+    )
+    survey_path = str(tmp_path / "matrix.ep")
+    Survey([q]).save(survey_path)
+    survey = Survey.load(survey_path)
+    assert survey.questions[0].allow_partial
+    results = survey.by(Model("test", canned_response={"m": reply})).run(
+        disable_remote_cache=True,
+        disable_remote_inference=True,
+        cache=False,
+        progress_bar=False,
+    )
+    assert "Omit unanswered rows" in results[0]["prompt"]["m_user_prompt"].text
+    path = str(tmp_path / "answers.ep")
+    results.save(path)
+    assert Results.load(path)[0].answer["m"] == expected
+
+
+def test_optional_matrix_numeric_labels_are_distinct_from_displayed_codes():
+    q = QuestionMatrix("m", "Rate each row.", ["1", "0"], [1, 0], allow_partial=True)
+    # Stored labels and a model answering the coded prompt describe different cells.
+    assert q._validate_answer({"answer": {"1": 0}})["answer"] == {"1": 0}
+    assert q._validate_answer({"answer": {"1": 0}, "generated_tokens": '{"1":0}'})[
+        "answer"
+    ] == {"0": 1}
+
+
+def test_optional_matrix_human_results_preserve_answer_and_presentation(tmp_path):
+    import json
+    from edsl import Results, Survey
+
+    survey = Survey(
+        [
+            QuestionMatrix(
+                "m",
+                "Rate each row.",
+                ["X", "Y"],
+                ["Low", "High"],
+                allow_partial=True,
+            )
+        ]
+    )
+    submissions = [({"Y": "Low"}, True), ({}, True), (None, True), (None, False)]
+    rows = [
+        {
+            "response_uuid": f"respondent-{i}",
+            "response_json_string": json.dumps(
+                {"m": {"answer": answer, "question_presented": presented}}
+            ),
+        }
+        for i, (answer, presented) in enumerate(submissions)
+    ]
+    path = str(tmp_path / "human.ep")
+    Results.from_human_responses(survey, rows).save(path)
+    assert [
+        (r.answer["m"], r["raw_model_response"]["m_question_presented"])
+        for r in Results.load(path)
+    ] == submissions
+
+
 if __name__ == "__main__":
     pytest.main([__file__])
+
+
+@pytest.mark.parametrize("labels", [{"a": "A"}, {"a": "A", "b": 2}, ["A", "B"]])
+def test_matrix_item_labels_require_one_string_per_key(labels):
+    with pytest.raises(QuestionCreationValidationError, match="item_labels"):
+        QuestionMatrix("m", "Rate each.", ["a", "b"], ["Low", "High"], item_labels=labels)
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_identical_rendered_matrix_labels_keep_distinct_answers(partial, tmp_path):
+    from edsl import Model, Survey, Scenario
+
+    q = QuestionMatrix(
+        "m", "Rate each.", ["first", "second"], ["Low", "High"],
+        item_labels={"first": "{{ scenario.place | verbatim }}", "second": "Paris"},
+        allow_partial=partial,
+    )
+    path = str(tmp_path / "matrix.ep")
+    Survey([q]).save(path)
+    survey = Survey.load(path)
+    assert survey["m"].item_labels == q.item_labels
+    results = survey.by(Scenario({"place": "Paris"})).by(
+        Model("test", canned_response={"m": '{"0":0,"1":1}'})
+    ).run(
+        disable_remote_cache=True, disable_remote_inference=True,
+        cache=False, progress_bar=False, stop_on_exceptions=True,
+    )
+    prompt = results[0]["prompt"]["m_user_prompt"].text
+    assert "0: Paris" in prompt and "1: Paris" in prompt
+    assert results[0].answer["m"] == {"first": "Low", "second": "High"}
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_unique_columns_are_checked_after_save_and_code_translation(partial):
+    from edsl import Survey
+
+    grid = QuestionMatrix(
+        "order", "Rank the projects.", ["canal", "road", "park"], ["1", "2", "3"],
+        unique_columns=True, allow_partial=partial, randomize_items=True,
+    )
+    saved = Survey.from_dict(Survey([grid]).to_dict())["order"]
+    assert saved.unique_columns and saved.allow_partial == partial
+    assert "each column at most once" in str(saved.question_presentation)
+    valid = {"canal": "3", "park": "1", "road": "2"}
+    assert saved._validate_answer({"answer": valid})["answer"] == valid
+    assert saved._validate_answer(saved._simulate_answer())["answer"].keys() == valid.keys()
+    for invalid in (dict(valid, road="3"), dict(valid, extra="1")):
+        with pytest.raises(QuestionAnswerValidationError):
+            saved._validate_answer({"answer": invalid})
+    if partial:
+        assert saved._validate_answer({"answer": {"1": 2}})["answer"] == {"road": "3"}
+        with pytest.raises(QuestionAnswerValidationError):
+            saved._validate_answer({"answer": {"1": 2, "0": 2}})
+    else:
+        with pytest.raises(QuestionAnswerValidationError):
+            saved._validate_answer({"answer": {"road": "3"}})
+
+
+def test_unique_columns_cannot_require_more_rows_than_options():
+    with pytest.raises(QuestionCreationValidationError):
+        QuestionMatrix("rank_grid", "Rank these.", ["a", "b", "c"], [1, 2], unique_columns=True)
+    ordinary = QuestionMatrix("regular", "Rate each.", ["a", "b", "c"], [1, 2])
+    assert "unique_columns" not in ordinary.to_dict()
+    assert ordinary._validate_answer({"answer": dict.fromkeys("abc", 2)})["answer"]["c"] == 2
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_rank_grid_model_uses_zero_based_codes_and_one_based_column_values(partial):
+    from edsl import Model, Survey
+
+    q = QuestionMatrix(
+        "rank_grid", "Rank the projects.", ["r7", "r4", "r1"], ["1", "2", "3"],
+        item_labels={"r7": "Library", "r4": "School", "r1": "Park"},
+        unique_columns=True, allow_partial=partial,
+    )
+    response = '{"1":2}' if partial else '{"0":1,"1":2,"2":0}'
+    results = Survey([q]).by(Model("test", canned_response={"rank_grid": response})).run(
+        disable_remote_cache=True, disable_remote_inference=True, cache=False,
+        progress_bar=False, stop_on_exceptions=True,
+    )
+    prompt = results[0]["prompt"]["rank_grid_user_prompt"].text
+    assert "each column at most once" in prompt and "1: School" in prompt
+    assert results[0].answer["rank_grid"] == (
+        {"r4": "3"} if partial else {"r7": "2", "r4": "3", "r1": "1"}
+    )
+
+
+def test_every_column_needs_its_own_row():
+    from edsl import Survey
+
+    kwargs = dict(unique_columns=True, allow_partial=True, require_all_columns=True)
+    grid = QuestionMatrix("pair", "Pick two.", ["red", "green", "blue"], ["Best", "Worst"], **kwargs)
+    saved = Survey.from_dict(Survey([grid]).to_dict())["pair"]
+    assert "one different row" in str(saved.question_presentation)
+    assert saved._validate_answer({"answer": {"0": 1, "2": 0}})["answer"] == {
+        "red": "Worst", "blue": "Best",
+    }
+    assert len(saved._validate_answer(saved._simulate_answer())["answer"]) == 2
+    for answer in ({}, {"red": "Best"}, {"red": "Best", "blue": "Best"}):
+        with pytest.raises(QuestionAnswerValidationError):
+            saved._validate_answer({"answer": answer})
+    for missing in ("unique_columns", "allow_partial"):
+        with pytest.raises(QuestionCreationValidationError):
+            QuestionMatrix("pair", "Pick two.", ["a", "b"], ["Best", "Worst"],
+                           **{**kwargs, missing: False})
+    with pytest.raises(QuestionCreationValidationError):
+        QuestionMatrix("pair", "Pick two.", ["a", "b"], [1, 2, 3], **kwargs)

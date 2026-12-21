@@ -78,3 +78,27 @@ path around it. Include messages in group coverage when using grouped pages.
 Upstream references: `docs/en/latest/humanize_groups.mdx`,
 `docs/en/latest/survey_messages.mdx`, and group validation in
 `edsl/coop/coop_humanize_schema.py`.
+
+### Participant completion codes
+
+For a study that uses TurkPrime DynamicKey, place the message on the
+eligible completion route. Supply the matching Humanize settings when
+publishing the survey.
+
+```python
+from edsl import SurveyMessage
+
+receipt = SurveyMessage(
+    question_name="receipt",
+    question_text="Enter the code below on your task page.",
+)
+humanize_settings = {
+    "questions": {"receipt": {"completion_code_provider": "turkprime"}}
+}
+```
+
+Coopr loads the fixed CloudResearch frame beneath the instructions. It
+does not send survey answers or add a response field for the code.
+The browser contacts the provider when the message appears. Confirm
+that refusals bypass the message and a participant can retrieve their
+code in a real provider session. An AI run records only `continued`.

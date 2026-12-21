@@ -32,6 +32,34 @@ preview_url
 
 Previewing requires [Expected Parrot access](/en/latest/api_keys). Pass the same `humanize_schema` to `survey.humanize(...)` when you publish. The rating and optional feedback remain answer columns; the accompanying explanation is recorded as `comment.rating_comment`. Use the field reference below for additional settings, or [Custom CSS](/en/latest/custom_css) for colors and spacing.
 
+## Show linked dropdowns for one multiple-choice answer
+
+Use a drill-down when choosing one value narrows the choices in the next menu. Give the question one option per allowed path, joining labels with ` ~ ` (a tilde with a space on each side). The order of `levels` sets the menu order.
+
+```python
+from edsl import QuestionMultipleChoice, Survey
+
+survey = Survey([
+    QuestionMultipleChoice(
+        question_name="town",
+        question_text="Where do you live?",
+        question_options=["East ~ Center", "East ~ Harbor", "West ~ Center"],
+    )
+])
+humanize_schema = {
+    "questions": {
+        "town": {"format": {"type": "drill_down", "levels": ["Region", "Town"]}}
+    }
+}
+preview_url = survey.preview(humanize_schema=humanize_schema)
+```
+
+A respondent who chooses **East** sees **Center** and **Harbor** in the Town menu. Choosing **West** offers only **Center**. The answer is the full path, such as `West ~ Center`. A later question can display it with `{{ town.answer }}`.
+
+When importing a Qualtrics drill-down, EDSL fills in two optional export settings. `format.source.columns` lists the original column names in level order. `format.source.codes` maps each path prefix, such as `East` or `East ~ Center`, to its original answer code. For an optional drill-down, the importer includes partial paths among the allowed answers. A respondent who stops at **East** supplies only the region code, and the town column stays empty.
+
+If a one-menu export has a blank heading, the importer can reuse the question text. A final menu with just one explicitly coded empty choice shows **(blank)**. Selecting that choice exports its code. Leaving the menu unanswered supplies no code. Check the question's import notes for these label changes.
+
 ## Revise a local settings file
 
 Use the saved survey to validate changes to an existing Humanize schema. For example, to make the final comment optional while keeping the survey's approved styling, login requirement, and other question settings:
@@ -58,8 +86,92 @@ ep humanize schema create --survey survey.ep --base-schema pilot.json.gz \
 <ParamField path="survey" type="dict" required={false}>
   Optional survey-level options (e.g. custom CSS).
   <Expandable title="properties">
+    <ParamField path="survey.discard_on_exit" type="list of strings" required={false}>
+      List the compute markers that end an attempt without saving a human response.
+      Each must occupy its own page, return the literal `Screened` or `QuotaMet`
+      and have an explicit matching stop rule. When the server submits that marker,
+      Coopr removes the current attempt and dependent answer rows without firing
+      submission callbacks. Skipped markers have no effect. Leave this list empty
+      to keep screened responses. A discarded attempt cannot store a completion
+      message or be resumed. Existing shared-state writes and external records
+      survive. Test both paths with `ep skills show edsl-human-survey --reference references/discard-on-exit.md`.
+    </ParamField>
+    <ParamField path="survey.completion_redirects" type="object" required={false}>
+      Set `default_url` to an absolute HTTPS address for completed browser attempts. To choose a destination by route, use `by_question` to map a compute question's name to a URL. The compute question must return the text `end` or a literal disposition of `Screened` or `QuotaMet` on the selected route. A skipped question has no effect. A null destination selects Coopr's usual completion page. Configure at most one reached marker per route. Coopr saves the selected destination when the attempt finishes, so a repeated submission receives the same destination.
+    </ParamField>
+    <ParamField path="survey.country_name_checks" type="array" required={false}>
+      Each entry needs a distinct Boolean scenario `field` and a literal
+      `contains` fragment. For example, `{"field":"in_area","contains":"United States"}`
+      matches the label `United States of America`. Matching is case-sensitive.
+      Coopr records the result on first open and reuses it on resume.
+      A preview without a provider satisfies neither a positive nor a negative
+      check. Configure the [trusted provider](https://github.com/expectedparrot/coopr/blob/qsf/docs/aws-env-vars.md#country-name-checks)
+      before starting a live survey.
+    </ParamField>
+
+    <ParamField path="survey.location_maps" type="array" required={false}>
+      Each map needs a distinct Boolean scenario `field`, `country` set to `US` and at least one uppercase state or region code in `regions` or three-digit metro code in `metro_codes`. Matching either list selects the area. For example, `{"field":"in_area","country":"US","regions":["OR"],"metro_codes":["511"]}` includes Oregon and the Washington, D.C. metro area. Coopr pins the decision at first open. Live attempts require enough trusted location data to determine membership. An unconfigured preview has unknown membership. See [browser configuration](https://github.com/expectedparrot/coopr/blob/qsf/docs/aws-env-vars.md#browser-country-routing).
+    </ParamField>
+
+    <ParamField path="survey.country_code_field" type="string" required={false}>
+      Reserve a distinct scenario field for the two-letter country code at the start of a browser attempt. Coopr saves this value on the response and reuses it on resume. Enable `APP_TRUST_CF_IPCOUNTRY=1` only behind an ingress that overwrites the [Cloudflare country header](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-ipcountry) and prevents direct access to the origin. A live attempt requires a configured provider. Preview without a provider and unknown countries use an empty string. Use this estimate for survey routing only.
+    </ParamField>
+
+    <ParamField path="survey.device_types_field" type="string" required={false}>
+      Name of the scenario field in which Coopr records the browser's device categories at the start of an attempt. A mobile browser receives `mobile` and one or more of `android`, `blackberry`, `ipad`, `iphone`, `ipod`, `opera`, `palm`, `windows`, or `generic`. Desktop browsers receive an empty list. The classification uses browser-reported information and stays fixed across resumes. Choose a field reserved for this purpose.
+    </ParamField>
     <ParamField path="survey.presentation" type="string" default="question">
       `"question"` requests question-by-question presentation (the default); `"group"` requests one question group per page. Define groups on the survey with `add_question_group()` and include every question you want displayed. See [Grouped surveys](/en/latest/humanize_groups) for setup and branching between pages. Question time limits (`time_limit`) are ignored under `"group"`.
+    </ParamField>
+    <ParamField path="survey.page_timers" type="list" required={false}>
+      When importing QSF with `--include-archived-questions`, deleted and unplaced timers stay in the report. Never paste a template with `display_condition` directly into this list. Use `edsl.interop.qsf.restore_timer_page` to create a separate survey with skip rules and a matching Humanize schema. Run `ep skills show edsl-human-survey --reference references/archived-timers.md` to rehearse both routes.
+
+
+      Each entry names a rendered page with `page.question` under question presentation or `page.group` under group presentation. Give the timer a unique identifier in `key`.
+      Use `when_served` to measure a group visit only when Coopr serves a particular question on that page. For example, `{"key": "instructions", "page": {"group": "task"}, "when_served": "hint", "show_timer": true}` shows an elapsed clock only on routes that include `hint` when the page opens. An unanswered hint still counts. A visit without it leaves this timer's measurements empty. A second, unconditional timer can measure every visit to the group. Compatible timers share the same start time. Choose a foreground item whose inclusion is decided before the page opens. Omit `slot_question` and `page_submit_field`.
+      To move a passive measurement with a fixed-page permutation, set `slot_question` to a member of that pool and `page.group` to its original group. Coopr follows the slot using the saved order. Only a page actually served can record a visit. Keep all possible destination pages free of other timers and question time limits. Omit clocks, deadlines, early stops and `page_submit_field`. Run `ep skills show edsl-surveys --reference references/shuffled-timer-slots.md` to rehearse a two-page example.
+
+      By default Coopr records `first_click`, `last_click`, `page_submit` (seconds since the page opened), and `click_count`. Select a subset with `metrics`.
+      Use `min_seconds` to delay Next, `auto_advance_seconds` to submit automatically, and `show_timer` to display the clock. When the automatic deadline comes first, the page advances while Next is still disabled. An omitted or zero auto-advance deadline leaves Next under respondent control.
+
+      Set `show_timer` to `{"direction": "up"}` for elapsed time or `{"direction": "down", "start_seconds": 30}` for a countdown from 30 seconds. A countdown stops at zero. Its starting value has no effect on navigation or the elapsed times recorded in exports. With `show_timer: true`, an automatic deadline supplies the countdown starting value and a page without a deadline shows elapsed time.
+      With `end_if_submit_before_seconds`, a submission strictly below the cutoff ends the human attempt. At the cutoff normal routing continues.
+      Set `page_submit_field` to a distinct scenario field name to use the submitted duration in later routing rules. Include `page_submit` in `metrics`. Coopr supplies this value to rule evaluation only after the browser submits the timed page. It rebuilds the input from the saved visit on refresh. For example, to skip a follow-up only when the respondent submitted the reading page in under five seconds, set `page_submit_field` to `reading_seconds` and use this rule.
+
+      ```python
+      survey.add_skip_rule(
+          "follow_up",
+          "'{{ scenario is defined and scenario.reading_seconds is number "
+          "and scenario.reading_seconds < 5 }}' == 'True'",
+      )
+      ```
+
+      Skipping the reading page leaves the field absent. Reserve the field for this timer. Use a separate field for the elapsed time since the attempt began.
+
+      For imported studies, `source` can retain a Qualtrics `qid`, `export_tag`, and a `choice_ids` mapping from metric names to source IDs. If distinct timers share a tag, response tables use the Qualtrics ImportId, such as `timing.QID21_PAGE_SUBMIT`, for each source column. A unique tag keeps its readable alias, such as `timing.ReadTime_Page Submit`.
+
+      When the flow shows the same timed block more than once, give each page its own timer key and put its flow ID in `source.placement`. Timers sharing a source question must have distinct placement IDs and matching metrics and choice IDs. Each placement retains its own timing columns. The shared source columns use the latest submitted placement in respondent order, including for partial responses. They are empty until a placement is submitted.
+
+      ```python
+      from edsl import QuestionFreeText, Survey
+
+      survey = Survey([QuestionFreeText(question_name="reading", question_text="What stood out?")])
+      schema = {"survey": {"page_timers": [{
+          "key": "reading_time",
+          "page": {"question": "reading"},
+          "min_seconds": 2,
+          "auto_advance_seconds": 20,
+          "show_timer": True,
+      }]}}
+      info = survey.humanize(humanize_schema=schema)
+      ```
+
+      For a separately submitted follow-up, bind its timer to its own group.
+      A skipped follow-up has no visit or timing measurements. When checking
+      a QSF import, use the saved timer groups to distinguish pages that
+      share one exported page number.
+
+      Page timers require a Coopr instance with Humanize page-timing support. EDSL model runs use the original survey questions.
     </ParamField>
     <ParamField path="survey.navigation" type="dict" required={false}>
       Navigation controls introduced in PR #2577. `back_button` is a strict boolean, defaulting to `false`. Set it to `true` to enable Back. See [Back navigation](/en/latest/humanize_navigation) for setup and hosted availability requirements.
@@ -152,6 +264,14 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
   Note: `optional` currently has no effect for `interview` and `rank`.
 </ParamField>
 
+<ParamField path="request_response" type="boolean" default={false}>
+  Set both `optional` and `request_response` to `True` to remind a respondent when
+  they try to leave a question unanswered. They may return to the question or continue
+  with the answer they have entered, including a blank. On a grouped page, Coopr
+  shows one reminder for all incomplete requested responses. A submitted zero counts
+  as an answer. For example, use `{"questions": {"rating": {"optional": True, "request_response": True}}}`.
+</ParamField>
+
 <ParamField path="time_limit" type="dict" required={false}>
   A limit on how long the respondent may spend answering the question. Omit or set to `null` for no limit.
 
@@ -159,7 +279,7 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
 
   A time limit applies only while the question is alone on its page. When `survey.presentation` is `"group"`, every question's `time_limit` is ignored, including a question that is the only one in its group. The countdown runs in the respondent's browser, so reloading the page starts it again.
 
-  **Supported question types:** `free_text`, `budget`, `checkbox`, `checkbox_matrix`, `checkbox_with_other`, `date`, `date_time`, `demand`, `dict`, `dropdown`, `edit`, `email`, `file_upload`, `likert_five`, `linear_scale`, `list`, `matrix`, `multiple_choice`, `multiple_choice_with_other`, `numerical`, `numerical_range`, `rank`, `side_by_side`, `top_k`, `url`, `yes_no`.
+  **Supported question types:** `free_text`, `budget`, `checkbox`, `checkbox_matrix`, `checkbox_with_other`, `date`, `date_time`, `demand`, `dict`, `dropdown`, `edit`, `email`, `file_upload`, `image_click`, `likert_five`, `linear_scale`, `list`, `matrix`, `multiple_choice`, `multiple_choice_with_other`, `numerical`, `numerical_range`, `rank`, `side_by_side`, `top_k`, `url`, `yes_no`.
 
   <Expandable title="properties">
     <ParamField path="duration" type="dict" required={true}>
@@ -172,11 +292,104 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
   Display format. Varies by question type:
 
   - **MC-style** (`likert_five`, `linear_scale`, `multiple_choice`, `yes_no`): `"radio"` (list of radio buttons) or `"dropdown"` (single `<select>`). Default is `"radio"`. Use `{"type": "radio"}` or `{"type": "dropdown"}`.
-  - **Numerical** (`numerical`): `"input"` (number input field) or `"slider"` (range slider). Default is `"input"`. Use `{"type": "input"}` or `{"type": "slider", "min": 0, "max": 100, "step": 1}`. For slider, `min` must be less than `max`, `step` must be positive and not exceed `(max - min)`.
+  - **Multiple choice** (`multiple_choice`) also supports `{"type": "drill_down", "levels": ["Region", "Town"]}`. Each level is a menu on the same page. [See the linked dropdown example.](#show-linked-dropdowns-for-one-multiple-choice-answer)
+  - **Numerical** (`numerical`): `"input"` (number input field), `"numeric_row"` (one labeled input in a shared form) or `"slider"` (range slider). Default is `"input"`. Use `{"type": "input"}` or `{"type": "slider", "min": 0, "max": 100, "step": 1}`. For slider, `min` must be less than `max`, `step` must be positive and not exceed `(max - min)`.
   - **Numerical range** (`numerical_range`): `"input"` (two number input fields) is the only format and the default. Use `{"type": "input"}`.
-  - **Matrix** (`matrix`): `"table"` (the whole grid at once) or `"carousel"` (one item at a time). Default is `"table"`. Use `{"type": "table"}` or `{"type": "carousel"}`.
+  - **Matrix** (`matrix`): `"table"` (the whole grid at once) or `"carousel"` (one item at a time) or `"drag_drop"` (sort statements into options). Default is `"table"`.
 
   `dropdown` questions always use their searchable option picker and do not support `format`. Other question types do not support `format`.
+
+  <Expandable title="Slider presentation">
+    For a [form with several numeric inputs](/en/latest/surveys#shuffle-numeric-inputs-on-a-moving-page),
+    use group presentation and adjacent numerical questions on a single page.
+    For each question, set a format such as
+    `{"type":"numeric_row","group":"travel","label":"Bus","heading":"Travel yesterday","suffix":"minutes","layout":"vertical","show_total":true}`.
+    Change the label for each row. Keep the group, heading, layout and total
+    setting the same. Use `prefix` for a leading unit. The layout defaults to
+    `vertical` and also accepts `horizontal`. The optional total is off by
+    default and imposes no constraint on the sum. Use numbers only in these rows.
+
+    To require at least one answer of 0.1 or more, put
+    `"at_least_one_min": 0.1` in every row format in a group of two or more
+    fields. Mark each question optional if the other fields can be blank.
+    Coopr evaluates the group on submission. An explicit zero can meet a
+    zero threshold. A blank cannot. Two entries of 0.09 fail a threshold
+    of 0.1 even with the running total enabled.
+
+    Use `tick_values` when evenly spaced positions submit uneven numbers.
+    For example, set `QuestionNumerical("level", "Level?", min_value=0, max_value=5, allowed_values=[0, 2, 3, 5])`
+    and use `{"type":"slider","min":0,"max":5,"step":1,"grid_intervals":3,"tick_values":[0,2,3,5]}`.
+    Supply one value per position in increasing order. Adjacent positions
+    may submit the same value. List each distinct value once in `allowed_values`.
+    The position index stays in the browser. The survey records the number.
+    On reload, a repeated answer displays at the first matching position.
+
+    A numerical slider can show scale labels, tick marks, and an initial thumb position.
+    The example below marks five intervals from 0 to 100. Respondents can select any
+    whole number in that range. The thumb starts at 50 and the answer stays empty
+    until the respondent moves it.
+
+    ```python
+    schema = {"questions": {"confidence": {"format": {
+        "type": "slider", "min": 0, "max": 100, "step": 1,
+        "initial_position": 50, "grid_intervals": 5,
+        "labels": ["Uncertain", "Certain"], "center_labels": True, "show_value": False,
+    }}}}
+    ```
+
+    With `center_labels=True`, the first and last captions are centered over the
+    endpoints and additional captions are spaced evenly between them. A newline
+    within a plain-text caption starts a new line. A formatted caption is a list of
+    text and passive elements. For example, `"labels": [[{"tag": "strong", "children":
+    ["Low"]}], "High"]` displays **Low** in bold. QSF imports preserve supported font,
+    color, and alignment rules in the survey’s custom CSS, scoped to the caption.
+    For legacy slider labels, the importer converts paragraph and division alignment,
+    six-digit hex font colors, and HTML font sizes 1 through 7 into CSS. Inline styles
+    take precedence. For example, font size 3 becomes `medium`. Check the
+    [HTML rendering rules](https://html.spec.whatwg.org/multipage/rendering.html)
+    for the size mapping. The same style number can refer to different styles on
+    opposite ends of a scale.
+
+    Set `show_value` to `True` to display the selected number. Endpoints stay
+    visible in either mode. Set `default_value` to preselect a numeric answer. For example,
+    with `"default_value": 0`, continuing without moving the slider submits zero.
+    The default must fall on a selectable step within the bounds. Without a default,
+    the thumb starts at `initial_position` (or the minimum) and the answer starts empty.
+    When a Qualtrics horizontal slider supplies both, the selected answer
+    takes precedence. A 0 start fraction on a −100 to 100 scale places an
+    unanswered thumb at −100. An explicit default of 0 selects the center.
+
+    Some imported sliders have a custom position table with missing rows.
+    For those rows, `"keyboard_start": "midpoint"` leaves the visible handle at
+    the minimum and starts the native range at its midpoint. On a 1–5 scale,
+    Right Arrow records 4. Leaving the control untouched records no answer.
+    The midpoint must be selectable. Use this setting only for a slider or
+    bar without `initial_position` or `default_value`. Open
+    `ep skills show edsl-human-survey --reference references/slider-starts.md`
+    for a comparison you can build and test.
+
+    For a “No opinion” checkbox, set `not_applicable_label="No opinion"` on
+    the numerical question itself. This adds the string `"NA"` to the allowed
+    answers. The checkbox disables the slider when selected and counts as a
+    response even on a required question. Clearing it leaves the question
+    unanswered until the respondent picks a value. Use `optional` to allow
+    a blank as well.
+  </Expandable>
+
+  <Expandable title="matrix drag and drop properties">
+    Use `{"type": "drag_drop", "columns": 2, "stack": true}` for the matrix format.
+    Respondents can drag a statement, or select it and then choose its destination.
+    Each statement has one option at most. Several statements can share an option.
+    The answer remains a map from statement to option. Placement order is never scored.
+
+    <ParamField path="columns" type="integer" default={2}>
+      Maximum number of destination columns, from 1 to 4. Narrow screens show fewer columns.
+    </ParamField>
+    <ParamField path="stack" type="boolean" default={false}>
+      Show only the next unassigned statement in the served row order.
+      Assigned statements remain available for correction.
+    </ParamField>
+  </Expandable>
 
   <Expandable title="matrix carousel properties">
     <ParamField path="advance_on_select" type="boolean" default={true}>
@@ -185,6 +398,18 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
       Every answer advances, corrections included — the same rule respondents will have met in Qualtrics. Set to `false` when respondents are expected to revise as they go, since under `true` a correction costs the way back as well.
     </ParamField>
   </Expandable>
+</ParamField>
+
+<ParamField path="preselect_from" type="list of question names" required={false}>
+  Let a respondent review an earlier multiple-choice answer. Give each attempt a distinct question name and the same fixed string options in the same authored order. The display order can be shuffled. List earlier questions in priority order, usually newest first.
+
+  ```json
+  {"questions":{"third_try":{"preselect_from":["second_try","first_try"]}}}
+  ```
+
+  Coopr uses the first submitted answer in this list. If the respondent skipped the second try, the first try supplies the starting choice. With no submission the question starts empty. The respondent may change the answer or submit it unchanged. Each attempt keeps its own answer. Do not combine this setting with a fixed `preselected_option`.
+
+  Use `ep humanize schema validate --survey quiz.ep --schema web.json --answers '{"first_try":"East"}'` to inspect `data.review_answers`. Check the route separately with `ep surveys check-paths`. This setting applies to human respondents.
 </ParamField>
 
 <ParamField path="preselection" type="dict" required={false}>
@@ -591,3 +816,64 @@ Ensure your humanize schema matches the parameters above for each question type 
 ### Check numerical slider answers
 
 Run `ep humanize schema validate --survey survey.ep --schema web.json` and read the JSON `warnings`. A slider can be configured correctly yet offer values outside the saved numerical question’s answer bounds. Each warning names the question and a selectable value to check. For example, a slider from 0 to 52 by fives offers 50, which a question capped at 45 rejects. A narrower slider can be intentional. The check uses fixed answer bounds and also runs during local schema creation.
+
+### Select regions of an image
+
+Use a checkbox for named areas and `QuestionImageClick` for free coordinates.
+For a checkbox named `areas` with options `["West", "East"]`, end the prompt in
+`![]({{ scenario.map }})` and supply the image as a scenario file. A Humanize
+schema for two adjacent triangles on a 200 by 100 canvas looks like this.
+
+```python
+schema = {"questions": {"areas": {
+    "select_all": None,
+    "preselected_options": ["West"],
+    "hot_spot": {
+        "width": 200, "height": 100, "show_outlines": True,
+        "regions": {
+            "West": [[0, 0], [100, 0], [50, 100]],
+            "East": [[100, 0], [200, 0], [150, 100]],
+        },
+    },
+}}}
+```
+
+Each polygon uses image coordinates from the top left. Include exactly
+one polygon per option. With `show_outlines=False`, outlines appear on
+hover, keyboard focus or selection. The response is the usual list of
+selected checkbox values. The question's minimum and maximum still apply.
+
+Use `preselected_options` on a checkbox to start with exact option labels
+checked. Omit it to start empty. Each label must match one option, the list
+must fit the selection limit and an exclusive option must appear alone.
+Only labels in the served sample start checked. A saved answer takes
+precedence, including an empty list when the respondent cleared every box.
+
+### Show a formatted caption above a scenario image
+
+For a `SurveyMessage` ending in `![Map]({{ scenario.map }})`, attach a scenario
+with a raster `FileStore` in `map`. Set the message's Humanize options to
+`{"prompt_content": ["Locate the city."], "show_prompt_image": True}`.
+Coopr displays this caption and the final image with its alternative text.
+With a structured prompt the image is opt-in. Without a structured prompt the
+message uses its usual text and file blocks.
+
+### Require human verification on a survey page
+
+Attach Cloudflare Turnstile to a named `SurveyMessage` in the Humanize schema.
+Put the message where participants should verify. If a group contains the
+message, verification happens when the participant submits that page.
+
+```python
+from edsl import Survey, SurveyMessage, QuestionFreeText
+
+survey = Survey([
+    SurveyMessage(question_name="verify", question_text="Please verify to continue."),
+    QuestionFreeText(question_name="feedback", question_text="What did you think?"),
+])
+schema = {"questions": {"verify": {"human_verification": "turnstile"}}}
+survey.humanize(humanize_schema=schema)
+```
+
+The Coopr deployment supplies its widget credentials. The token is used only
+for the page submission. A model interview produces no human-verification result.

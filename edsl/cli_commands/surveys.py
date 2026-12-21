@@ -10,6 +10,8 @@ import webbrowser
 
 import click
 
+from edsl.skills.randomization import guide_command as _guide_command, guides_for_brief
+
 from .local_edit import LocalEditCommand
 from .matrix_rows import matrix_row_warnings
 from .schema import question_constructor_parameters
@@ -257,9 +259,10 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--value-type", "value_types", multiple=True, help="Value type for dict answer keys. Repeat in answer-key order.")
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
     @click.option("--answer-template", default=None, help="Answer template JSON string or path for extract questions.")
-    @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix.")
-    @click.option("--min-value", default=None, type=float, help="Lower bound for a numerical question. For linear_scale, repeat --option-json for the scale points.")
-    @click.option("--max-value", default=None, type=float, help="Upper bound for a numerical question.")
+    @click.option("--option-sample-size", type=int, help="Draw this many multiple_choice or checkbox options without replacement when the question is reached.")
+    @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix or every fixed multiple-choice or budget key.")
+    @click.option("--min-value", default=None, type=float, help="Lower bound for a numerical answer or per-option budget amount. For linear_scale, repeat --option-json for the scale points.")
+    @click.option("--max-value", default=None, type=float, help="Upper bound for a numerical answer or per-option budget amount.")
     @click.option("--num-selections", default=None, type=int, help="Exact number of ranked selections.")
     @click.option("--min-selections", default=None, type=int, help="Minimum checkbox/top-k selections.")
     @click.option("--max-selections", default=None, type=int, help="Maximum checkbox/top-k selections.")
@@ -275,7 +278,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--param", "params", multiple=True, help="Escape hatch: extra constructor param as KEY=JSON.")
     @click.option("--question-json", default=None, help="Question spec JSON string or path. Merged after direct flags.")
     @click.option("--output", "-o", "output_path", required=True, help="Output .ep package, serialized file, or '-' for raw JSON stdout.")
-    def create_survey(question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], interview_guide_file: Path | None, max_turns: int | None, question_json: str | None, output_path: str):
+    def create_survey(question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], option_sample_size: int | None, min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], interview_guide_file: Path | None, max_turns: int | None, question_json: str | None, output_path: str):
         """Create a Survey with one question.
 
         \b
@@ -301,6 +304,7 @@ def register(surveys_group: click.Group) -> None:
                 value_descriptions=value_descriptions,
                 answer_template=answer_template,
                 option_labels=option_labels,
+                option_sample_size=option_sample_size,
                 min_value=min_value,
                 max_value=max_value,
                 num_selections=num_selections,
@@ -348,9 +352,10 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--value-type", "value_types", multiple=True, help="Value type for dict answer keys. Repeat in answer-key order.")
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
     @click.option("--answer-template", default=None, help="Answer template JSON string or path for extract questions.")
-    @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix.")
-    @click.option("--min-value", default=None, type=float, help="Lower bound for a numerical question. For linear_scale, repeat --option-json for the scale points.")
-    @click.option("--max-value", default=None, type=float, help="Upper bound for a numerical question.")
+    @click.option("--option-sample-size", type=int, help="Draw this many multiple_choice or checkbox options without replacement when the question is reached.")
+    @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix or every fixed multiple-choice or budget key.")
+    @click.option("--min-value", default=None, type=float, help="Lower bound for a numerical answer or per-option budget amount. For linear_scale, repeat --option-json for the scale points.")
+    @click.option("--max-value", default=None, type=float, help="Upper bound for a numerical answer or per-option budget amount.")
     @click.option("--num-selections", default=None, type=int, help="Exact number of ranked selections.")
     @click.option("--min-selections", default=None, type=int, help="Minimum checkbox/top-k selections.")
     @click.option("--max-selections", default=None, type=int, help="Maximum checkbox/top-k selections.")
@@ -368,7 +373,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--index", default=None, type=int, help="Insert question at this zero-based index. Defaults to append.")
     @click.option("--replace", is_flag=True, default=False, help="Replace an existing question with the same --question-name.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
-    def add_question(survey_path: str, question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], interview_guide_file: Path | None, max_turns: int | None, question_json: str | None, index: int | None, replace: bool, output_path: str | None):
+    def add_question(survey_path: str, question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], option_sample_size: int | None, min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], interview_guide_file: Path | None, max_turns: int | None, question_json: str | None, index: int | None, replace: bool, output_path: str | None):
         """Add one question to an existing Survey.
 
         \b
@@ -397,6 +402,7 @@ def register(surveys_group: click.Group) -> None:
                 value_descriptions=value_descriptions,
                 answer_template=answer_template,
                 option_labels=option_labels,
+                option_sample_size=option_sample_size,
                 min_value=min_value,
                 max_value=max_value,
                 num_selections=num_selections,
@@ -826,16 +832,37 @@ def register(surveys_group: click.Group) -> None:
         default=None,
         help="Output package or file; defaults to SURVEY_PATH.",
     )
+    @click.option(
+        "--fixed-page-slots", is_flag=True,
+        help="Shuffle only the listed slots inside existing page groups. Other prompts stay fixed.",
+    )
+    @click.option(
+        "--follow-order-of", default=None,
+        help="Match the positions of an earlier equal-sized --fixed-page-slots shuffle.",
+    )
     def add_question_order_block(
         survey_path: str,
+        follow_order_of: str | None,
+        fixed_page_slots: bool,
         block_name: str,
         questions: tuple[str, ...],
         output_path: str | None,
     ):
-        """Declare a contiguous block of independent questions to permute per interview."""
+        """Shuffle independent questions per interview.
+
+        By default the questions are contiguous. For nonadjacent slots, define
+        page groups first and use --fixed-page-slots. Give repeated prompts
+        distinct question names. See ep skills show edsl-surveys --reference
+        references/page-slots.md to sample one prompt between shuffled ratings
+        with equal odds or balanced reservations. Keep the sampled alternatives
+        outside the shuffle and use a separate draw to choose one.
+        """
         try:
             survey = _load_survey(survey_path, preview=True)
-            survey.randomize_question_order(block_name, list(questions))
+            survey.randomize_question_order(
+                block_name, list(questions), fixed_page_slots=fixed_page_slots,
+                follow_order_of=follow_order_of,
+            )
             saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
@@ -865,6 +892,10 @@ def register(surveys_group: click.Group) -> None:
         help="JSON object mapping block names to questions in authored order.",
     )
     @click.option(
+        "--sample-size", type=click.IntRange(min=1),
+        help="Draw this many whole blocks uniformly without replacement. Omit to show all.",
+    )
+    @click.option(
         "--allowed-orders",
         help="JSON list of permitted block sequences. Defaults to all permutations.",
     )
@@ -877,24 +908,37 @@ def register(surveys_group: click.Group) -> None:
         "--clear", is_flag=True, help="Restore the authored order of whole blocks."
     )
     def set_block_order(
-        survey_path, order_name, blocks, allowed_orders, output_path, clear
+        survey_path, order_name, blocks, allowed_orders, sample_size, output_path, clear
     ):
-        """Shuffle whole blocks while keeping all of their questions in one interview.
+        """Shuffle whole blocks or sample a fixed number of blocks.
 
         A survey can have several named block orders. A second order must sit
-        inside one block of the first, or apart from it:
+        inside one block of the first or apart from it. An inner sample runs
+        only when its parent block is selected. Use --allowed-orders only
+        when showing every block. For balanced QSF draws, use import-qsf
+        with --allocation-scope. For examples built from scratch, see
+        ep skills show edsl-surveys --reference references/nested-shuffles.md
+        ep skills show edsl-surveys --reference references/nested-randomizers.md
+        ep skills show edsl-surveys --reference references/shuffled-follow-ups.md
+        and ep skills show edsl-shared-state --reference references/balanced-randomizers.md.
 
         
         ep surveys set-block-order survey.ep --name sections --blocks '{"a":["a1","a2"],"b":["b1"]}'
-        ep surveys set-block-order survey.ep --name pages --blocks '{"p1":["a1"],"p2":["a2"]}'
+        ep surveys set-block-order survey.ep --name pages --sample-size 1 --blocks '{"p1":["a1"],"p2":["a2"]}'
         ep surveys set-block-order survey.ep --clear --name pages
         """
+        if sample_size is not None and (clear or allowed_orders is not None):
+            error(
+                "USAGE_ERROR",
+                "--sample-size cannot be combined with --clear or --allowed-orders.",
+                exit_code=EXIT_USAGE,
+            )
         if (clear and (blocks is not None or allowed_orders is not None)) or (
             not clear and (blocks is None or order_name is None)
         ):
             error(
                 "USAGE_ERROR",
-                "Supply --name and --blocks with optional --allowed-orders, or "
+                "Supply --name and --blocks with optional --sample-size or --allowed-orders, or "
                 "--clear with optional --name.",
                 exit_code=EXIT_USAGE,
             )
@@ -906,6 +950,7 @@ def register(surveys_group: click.Group) -> None:
                 survey.randomize_block_order(
                     order_name,
                     load_json_object(blocks),
+                    sample_size=sample_size,
                     allowed_orders=(
                         json.loads(read_text_or_value(allowed_orders))
                         if allowed_orders
@@ -919,9 +964,35 @@ def register(surveys_group: click.Group) -> None:
             error(
                 "SURVEYS_BLOCK_ORDER_ERROR",
                 str(e),
-                suggestion="List adjacent blocks in declared survey order and include every block once in each allowed order.",
+                suggestion=(
+                    "List adjacent blocks in authored order. The sample size cannot exceed the block count."
+                    if sample_size is not None else
+                    "List adjacent blocks in declared survey order and include every block once in each allowed order."
+                ),
                 exit_code=EXIT_VALIDATION,
             )
+
+    @surveys_group.command("randomization-guides")
+    @click.option("--brief", help="Rank matching examples by design terms in a survey description.")
+    def randomization_guides(brief):
+        """Find a randomization design from a brief before creating a survey.
+
+        Run the matching show_command for the construction and rehearsal
+        instructions. For a saved survey, use ep surveys show instead.
+
+        In the brief, specify who qualifies for the draw, what can move
+        within each arm, and whether counts must balance across people.
+        For example, try --brief "Screen first, then randomly assign one arm".
+
+        Specify which counts are shared and where a fixed question belongs.
+        Try --brief "Balance treatment assignments by age group" or
+        --brief "Shuffle pages and the questions on each page but keep the last question fixed".
+
+        Without --brief, list all examples. Matches are keyword suggestions
+        and may cover only part of a design.
+        """
+        guides = guides_for_brief(brief)
+        output({"guides": guides})
 
     @surveys_group.command("show")
     @click.argument("survey_path")
@@ -964,6 +1035,16 @@ def register(surveys_group: click.Group) -> None:
         page_size: int | None,
     ):
         """Read questions and routing from a local Survey, Jobs, or Results object, or a shared owner/alias.
+
+        For nested draws, block_order_parents maps inner orders to their
+        enclosing blocks. Inspect question_order for sampling and presentation
+        and balanced_allocations for built-in shared-state reservations.
+        For distinct draws, compare round_id and uniform across reservations
+        on the same state_id and machine.
+        For a draw filtered by a question answer, eligible_question names
+        the source of the candidate list. Use Results for actual assignments.
+        Run the commands in randomization_guides for matching build and
+        rehearsal examples.
 
         \b
         Examples:
@@ -1043,8 +1124,9 @@ def register(surveys_group: click.Group) -> None:
         "--question",
         "question_names",
         multiple=True,
-        help="Linear-scale question name. Repeat for multiple scales.",
+        help="Linear scale, fixed multiple choice, checkbox groups or matrix columns. Repeat for multiple questions.",
     )
+    @click.option("--consistent", is_flag=True, help="Share one direction across the named questions.")
     @click.option(
         "--clear", "clear_policy", is_flag=True, help="Remove scale-direction randomization."
     )
@@ -1057,16 +1139,17 @@ def register(surveys_group: click.Group) -> None:
     def set_scale_direction_randomization(
         survey_path: str,
         question_names: tuple[str, ...],
+        consistent: bool,
         clear_policy: bool,
         output_path: str | None,
     ):
-        """Randomly present linear scales forward or in reverse, keeping their labels.
+        """Present choices, checkbox groups or matrix columns forward or in reverse.
 
         In Humanize each web response gets its own draw. In model jobs the draw
         is shared across models for each agent, scenario, and iteration.
         """
         try:
-            if clear_policy == bool(question_names):
+            if clear_policy == bool(question_names) or (clear_policy and consistent):
                 error(
                     "USAGE_ERROR",
                     "Provide one or more --question options, or use --clear.",
@@ -1076,7 +1159,7 @@ def register(surveys_group: click.Group) -> None:
             if clear_policy:
                 survey.clear_scale_direction_randomization()
             else:
-                survey.randomize_scale_direction(*question_names)
+                survey.randomize_scale_direction(*question_names, consistent=consistent)
             saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
@@ -1167,7 +1250,10 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--expression", required=True, help="Expression that triggers the rule.")
     @click.option("--next", "next_question", default=None, help="Destination question name or index. Defaults to the next question.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
-    def add_skip_rule(survey_path: str, question_name: str, expression: str, next_question: str | None, output_path: str | None):
+    @click.option("--prior-answer", "prior_answers", multiple=True,
+                  help="Treat a guarded answer as missing if its block comes later. Repeat for each name.")
+    def add_skip_rule(survey_path: str, question_name: str, expression: str, next_question: str | None,
+                      output_path: str | None, prior_answers: tuple[str, ...]):
         """Add a pre-question skip rule.
 
         Example:
@@ -1185,7 +1271,9 @@ def register(surveys_group: click.Group) -> None:
         try:
             survey = _load_survey(survey_path, preview=True)
             if next_question is None:
-                survey = survey.add_skip_rule(question_name, expression)
+                survey = survey.add_skip_rule(question_name, expression, prior_answers=prior_answers)
+            elif prior_answers:
+                raise ValueError("--prior-answer applies only to a skip without --next.")
             else:
                 survey = survey.add_rule(
                     question_name,
@@ -1364,6 +1452,7 @@ def _build_question_from_fields(
     value_descriptions: tuple[str, ...] = (),
     answer_template: str | None = None,
     option_labels: tuple[str, ...] = (),
+    option_sample_size: int | None = None,
     min_value: float | None = None,
     max_value: float | None = None,
     num_selections: int | None = None,
@@ -1391,6 +1480,8 @@ def _build_question_from_fields(
     question_options = list(options) + [_parse_json_value(value) for value in json_options]
     if question_options:
         spec["question_options"] = question_options
+    if option_sample_size is not None:
+        spec["option_sample_size"] = option_sample_size
     _apply_direct_question_flags(
         spec,
         question_items=question_items,
@@ -1418,6 +1509,8 @@ def _build_question_from_fields(
     if question_json:
         spec.update(load_json_object(question_json))
     apply_interview_options(spec, spec.get("type") or spec["question_type"], interview_guide_file, max_turns)
+    if option_sample_size is not None and (spec.get("type") or spec["question_type"]) not in ("multiple_choice", "checkbox"):
+        error("USAGE_ERROR", "--option-sample-size requires a multiple_choice or checkbox question.", exit_code=EXIT_USAGE)
     return _build_question(spec)
 
 
@@ -1479,6 +1572,722 @@ def _load_survey(path: str, *, preview=False):
     return survey
 
 
+def _completion_quotas(survey):
+    """List the saved write anchors for built-in completion counters."""
+    from edsl.sharedstate import completion_quota
+
+    counters = {}
+    for question, writes in survey._state_before_writes.items():
+        for write in writes:
+            if write.command != "record":
+                continue
+            machine = write.definition.machines.get(write.target)
+            if machine is None or machine.name != "CompletionQuota":
+                continue
+            limit = machine.constants.get("limit")
+            if type(limit) is not int or limit < 0:
+                continue
+            if machine.to_dict() != completion_quota(limit).to_dict():
+                continue
+            key = (write.state_id, write.scope, write.target)
+            row = counters.setdefault(key, dict(
+                state_id=write.state_id, scope=write.scope, machine=write.target,
+                limit=limit, record_questions=[],
+            ))
+            row["record_questions"].append(question)
+    return list(counters.values())
+
+
+QUOTA_GUIDE = "ep skills show edsl-shared-state --reference references/completion-quotas.md"
+
+
+def _balanced_allocations(survey):
+    """Describe built-in reservations without exposing seeds or participant data."""
+    from edsl.sharedstate import balanced_allocator
+    from edsl.sharedstate.model import ScopeKey, step_to_dict
+    from edsl.sharedstate.refs import AnswerRef
+
+    scopes = {}
+    for question, writes in survey._state_before_writes.items():
+        for write in writes:
+            if write.command != "allocate":
+                continue
+            machine = write.definition.machines.get(write.target)
+            if machine is None or machine.name != "BalancedAllocator":
+                continue
+            # A custom machine may use the same command and name.
+            config = machine.constants
+            eligible = "eligible" in write.inputs
+            if not config.get("seed"):
+                continue
+            try:
+                expected = balanced_allocator(**config, with_eligibility=eligible)
+            except (TypeError, ValueError):
+                continue
+            if expected.to_dict() != machine.to_dict():
+                continue
+            # Compare configured scope expressions without printing their values.
+            # Runtime references can resolve to the same scope for some interviews.
+            scope = ScopeKey(step_to_dict(write)["scope"]).canonical
+            step = {
+                "question": question,
+                "scope_group": scopes.setdefault(scope, len(scopes) + 1),
+                "machine": write.target,
+                "state_id": write.state_id,
+                "alternatives": config["alternatives"],
+                "sample_size": config.get("sample_size", 1),
+                "with_eligibility": eligible,
+            }
+            if config.get("allow_shortfall"):
+                step["allow_shortfall"] = True
+            pool = write.inputs.get("eligible")
+            if isinstance(pool, AnswerRef):
+                step["eligible_question"] = pool.question_name
+            if "rounds" in config:
+                round_id = write.inputs.get("round_id")
+                if isinstance(round_id, str):
+                    step["round_id"] = round_id
+                    step["uniform"] = round_id in config["uniform_rounds"]
+            yield step
+
+
+def _has_cross_block_ratings(survey):
+    """Suggest an example when a later skip reads ratings from every shuffled block."""
+    order = survey.question_order
+    indices = survey.question_name_to_index
+    numeric = {i for i, q in enumerate(survey.questions) if q.question_type == "numerical"}
+    if len(numeric) < 2:
+        return False
+    blocks = {b["name"]: {indices[q] for q in b["questions"]} for b in order["blocks"]}
+    for draw in order["block_order"]:
+        if draw.get("sample_size") or len(draw["blocks"]) < 2:
+            continue
+        members = [blocks[name] for name in draw["blocks"]]
+        last = max(set.union(*members), default=-1)
+        for rule in _non_default_rules(survey):
+            if rule.before_rule and rule.current_q > last:
+                sources = numeric.intersection(rule.named_questions_by_index)
+                if all(sources & block for block in members):
+                    return True
+    return False
+
+
+def _has_block_follow_up(survey, allocations):
+    """Find a skip based on an earlier answer in the same moving block."""
+    order = survey.question_order
+    moving = {name for draw in order["block_order"] for name in draw["blocks"]}
+    scopes = [
+        set(block["questions"])
+        for block in order["blocks"]
+        if block["name"] in moving and len(block["questions"]) > 1
+    ]
+    # A nested reservation also guards downstream questions in its block.
+    # Point those rules to the allocation guides instead.
+    reservations = {a["question"] for a in allocations or ()}
+    names = survey.question_names
+    for rule in _non_default_rules(survey):
+        if not rule.before_rule or rule.current_q not in range(len(names)):
+            continue
+        sources = {
+            names[i] for i in rule.named_questions_by_index if 0 <= i < rule.current_q
+        } - reservations
+        if any(names[rule.current_q] in scope and sources & scope for scope in scopes):
+            return True
+    return False
+
+
+def _answer_piping_guidance(survey):
+    """Offer examples for structured filters and direct option piping."""
+    import re
+    structured = re.compile(
+        r"\{\{(?:(?!\}\}).)*?\|\s*(?:matrix_rows_for|matrix_row_options|table_entry|matrix_answer|first_ranked_choice|"
+        r"single_ranked_choice|ranked_selection|selected_choices?|write_in_text|answer_sum|answer_scale)\b", re.S,
+    )
+    questions = [
+        q.question_name for q in survey.questions
+        if any(
+            isinstance(text, str) and structured.search(text)
+            for text in (q.question_text, *(getattr(q, "item_labels", None) or {}).values())
+        ) or (
+            q.question_type in ("rank", "checkbox", "multiple_choice")
+            and isinstance(q.question_options, str)
+            and (
+                re.fullmatch(r"\{\{\s*(?:\w+\.answer|\[\s*\w+\.answer\s*\])\s*\}\}", q.question_options)
+                or structured.search(q.question_options)
+                or re.search(r"""\.answer\s*\|\s*map\(['"]selected_choice['"],""", q.question_options)
+            )
+        )
+    ]
+    guidance = {}
+    if questions:
+        guidance["answer_piping_questions"] = questions
+        guidance["answer_piping_guide"] = "ep skills show edsl-surveys --reference references/answer-piping.md"
+    budgets = [
+        q.question_name for q in survey.questions
+        if q.question_type == "budget" and getattr(q, "option_labels", None)
+    ]
+    clicks = [
+        dict(question=q.question_name, min_clicks=q.min_clicks, max_clicks=q.max_clicks,
+             required_region_groups=q.required_region_groups)
+        for q in survey.questions if q.question_type == "image_click"
+    ]
+    drawings = [q.question_name for q in survey.questions if q.question_type == "drawing"]
+    if drawings:
+        guidance["drawing_questions"] = drawings
+        guidance["drawing_guide"] = "ep skills show edsl-surveys --reference references/drawing.md"
+    if clicks:
+        guidance["image_click_questions"] = clicks
+        guidance["image_click_guide"] = "ep skills show edsl-surveys --reference references/image-regions.md"
+    if budgets:
+        guidance["labelled_budgets"] = budgets
+        guidance["budget_label_guide"] = "ep skills show edsl-surveys --reference references/budget-labels.md"
+    return guidance
+
+
+def _has_randomized_ending(survey, allocations):
+    """Find a stop marker inside a moving block or guarded by a draw."""
+    from edsl.surveys import EndOfSurvey
+
+    markers = {
+        i for i, q in enumerate(survey.questions)
+        if q.question_type == "compute" and q.question_text == "end"
+    }
+    if not markers:
+        return False
+    rules = _non_default_rules(survey)
+    stops = markers & {
+        r.current_q for r in rules if not r.before_rule and r.next_q == EndOfSurvey
+    }
+    names = survey.question_names
+    moving = {b for order in survey.question_order.get("block_order", ()) for b in order["blocks"]}
+    if any(names[i] in block["questions"] for block in survey.question_order.get("blocks", ())
+           if block["name"] in moving for i in stops):
+        return True
+    draws = {a["question"] for a in allocations or ()}
+    draws.update(q.question_name for q in survey.questions if q.question_type == "random")
+    return any(
+        names[i] in draws for rule in rules if rule.before_rule and rule.current_q in stops
+        for i in rule.named_questions_by_index if 0 <= i < rule.current_q
+    )
+
+
+def _balanced_child_guides(survey, allocations):
+    """Suggest recipes for nested block orders guarded by a reservation."""
+    from edsl.surveys.block_order import OrderLayout
+
+    order = survey.question_order
+    draws = order.get("block_order", ())
+    if len(draws) < 2:
+        return []
+    names = survey.question_names
+    parents = OrderLayout(order, names).nested_orders()
+    blocks = {block["name"]: block["questions"] for block in order["blocks"]}
+    guarded = {}
+    reservations = {a["question"] for a in allocations}
+    for rule in _non_default_rules(survey):
+        if rule.before_rule and rule.current_q in range(len(names)):
+            for i in rule.named_questions_by_index:
+                if 0 <= i < rule.current_q and names[i] in reservations:
+                    guarded.setdefault(names[i], set()).add(names[rule.current_q])
+    guides = []
+    for draw in draws:
+        if draw["name"] not in parents:
+            continue
+        members = {q for block in draw["blocks"] for q in blocks[block]}
+        # A reservation inside the enclosing block chooses the child
+        # sample. Only an earlier reservation can choose the parent.
+        parent = blocks[parents[draw["name"]]["parent_block"]]
+        guards = {name for name, targets in guarded.items() if targets & members}
+        if not any(members <= guarded[name] for name in guards.difference(parent)):
+            continue
+        if draw.get("sample_size") and draw["sample_size"] < len(draw["blocks"]):
+            recipe = "mixed-nested-draws"
+        elif not draw.get("allowed_orders") and len(guards) == 1 and not members & reservations:
+            # A second allocator can select only some of the children
+            # even when their order itself is a full permutation.
+            recipe = "balanced-section-shuffles"
+        else:
+            continue
+        command = _guide_command(recipe)
+        if command not in guides:
+            guides.append(command)
+    return guides
+
+
+def _balanced_question_sample(survey, allocations):
+    """A reservation controls every member of a fully permuted bank."""
+    guards = {}
+    for rule in _non_default_rules(survey):
+        if rule.before_rule:
+            for index in rule.named_questions_by_index:
+                if 0 <= index < rule.current_q:
+                    guards.setdefault(survey.question_names[index], set()).add(
+                        survey.question_names[rule.current_q]
+                    )
+    for draw in allocations:
+        pool = draw.get("alternatives") or ()
+        if not 1 < draw.get("sample_size", 1) < len(pool):
+            continue
+        guarded = guards.get(draw["question"], set())
+        if any(
+            block["method"] == "permute" and len(block["questions"]) == len(pool)
+            and guarded.issuperset(block["questions"])
+            for block in survey.question_order["blocks"]
+        ):
+            return True
+    return False
+
+
+def _independent_sample_order(survey, allocations):
+    """Look for a full shuffle of separate reservations and their computed flags."""
+    samples = {
+        a["question"]: a["state_id"] for a in allocations
+        if (a.get("sample_size") or 0) > 1
+    }
+    if len(samples) < 2:
+        return False
+    blocks = {b["name"]: b["questions"] for b in survey.question_order["blocks"]}
+    computed = {q.question_name for q in survey.questions if q.question_type == "compute"}
+    for order in survey.question_order.get("block_order", ()):
+        groups = [blocks[b] for b in order["blocks"]]
+        if order.get("allowed_orders") or order.get("sample_size") not in (None, len(groups)):
+            continue
+        if len(groups) >= 2 and all(
+            len(group) > 1 and group[0] in samples and computed.issuperset(group)
+            and not samples.keys() & set(group[1:]) for group in groups
+        ) and len({samples[group[0]] for group in groups}) == len(groups):
+            return True
+    return False
+
+
+def _has_conditional_arm_shuffle(survey, allocations, layout, parents, full):
+    """Recognize both nested block orders and an assignment gating a shuffle."""
+    names = survey.question_names
+    assignments = {q.question_name for q in survey.questions if q.question_type == "random"}
+    assignments.update(a["question"] for a in allocations if (a.get("sample_size") or 1) == 1)
+    single = {o["name"] for o in layout.orders if o.get("sample_size") == 1}
+    if not assignments and not single:
+        return False
+    guards = {}
+    for rule in _non_default_rules(survey):
+        if rule.before_rule and rule.current_q in range(len(names)):
+            guards.setdefault(names[rule.current_q], set()).update(
+                names[i] for i in rule.named_questions_by_index if 0 <= i < rule.current_q
+            )
+    for child in full:
+        members = layout.block_by_question[child]
+        # At least one page also depends on an earlier screener.
+        if not any(guards.get(q, set()) - assignments - members.keys() for q in members):
+            continue
+        if parents.get(child, {}).get("parent_order") in single:
+            return True
+        # An imported QSF can use a random question or shared allocation
+        # instead of an explicit parent block order. It must gate every page.
+        common = assignments.difference(members)
+        for q in members:
+            common.intersection_update(guards.get(q, ()))
+        if common:
+            return True
+    return False
+
+
+def _quota_draw_guide(survey, allocations):
+    """Distinguish eligibility before reservation from rerouting after it."""
+    pools = {a.get("eligible_question") for a in allocations}
+    sources = {
+        name for name, reads in survey._state_reads.items()
+        if name not in survey._state_before_writes
+        and any(getattr(r.definition.machines.get(r.target), "name", None) == "CompletionQuota"
+                for r in reads)
+    }
+    if not sources:
+        return None
+    guards = {}
+    for rule in _non_default_rules(survey):
+        if rule.before_rule:
+            guards.setdefault(rule.current_q, set()).update(
+                survey.question_names[i] for i in rule.named_questions_by_index
+                if 0 <= i < rule.current_q
+            )
+    draws = {a["question"] for a in allocations}
+    records = {name for quota in _completion_quotas(survey) for name in quota["record_questions"]}
+    assigned, later_reads, destinations = set(), set(), set()
+    for i, q in enumerate(survey.questions):
+        if q.question_type != "compute":
+            continue
+        name = q.question_name
+        deps = {ref[0] for ref in q.extract_parameters(q.question_text) if ref} | guards.get(i, set())
+        if (assigned and name in sources) or deps & later_reads:
+            later_reads.add(name)
+        if deps & sources:
+            if name in pools:
+                return "quota-filtered-draws"
+            sources.add(name)
+        if name in records and deps & destinations:
+            return "quota-fallback"
+        if name in draws or deps & assigned:
+            assigned.add(name)
+        if name in assigned and name in later_reads and name not in records:
+            destinations.add(name)
+    return None
+
+
+def _has_stratified_image(survey, draws):
+    """Find an image indexed by a computation combining guarded draws."""
+    import re
+
+    sources = {(name, "answer"): {name} for name in draws}
+    for question in survey.questions:
+        text = question.question_text
+        if question.question_name in draws or "{{" not in text:
+            continue
+        if question.question_type == "compute":
+            refs = question.extract_parameters(text)
+            sources[(question.question_name, "answer")] = set().union(
+                *(sources[ref] for ref in refs if ref in sources)
+            )
+        else:
+            for image in re.findall(r"!\[.*?\]\((\{\{[^{}]+\}\})\)", text):
+                refs = question.extract_parameters(image)
+                if any(len(sources.get(ref, ())) > 1 for ref in refs):
+                    return True
+    return False
+
+
+def _has_treatment_scale(survey, assignment):
+    """Trace the saved arm through computed fields to a matrix column."""
+    sources = {(assignment, "answer")}
+    for q in survey.questions:
+        if q.question_type == "compute" and "{{" in q.question_text:
+            if sources.intersection(q.extract_parameters(q.question_text)):
+                sources.add((q.question_name, "answer"))
+        elif q.question_type == "matrix":
+            for label in q.question_options:
+                if isinstance(label, str) and "{{" in label and sources.intersection(q.extract_parameters(label)):
+                    return True
+    return False
+
+
+def _has_skip_before_shuffle(survey, orders):
+    """Find a common guard on the last two questions before a block draw."""
+    starts = {b["name"]: b["questions"][0] for b in survey.question_order["blocks"]}
+    guards = {}
+    for rule in _non_default_rules(survey):
+        # A shared allocation or integer threshold can gate an entire
+        # preceding arm. Look for an exit based on a respondent action.
+        if rule.before_rule and any(
+            survey.questions[i].question_type not in ("compute", "random")
+            for i in rule.named_questions_by_index if 0 <= i < rule.current_q
+        ):
+            guards.setdefault(rule.current_q, set()).add(rule.expression)
+    indices = survey.question_name_to_index
+    for order in orders:
+        start = min(indices[starts[name]] for name in order["blocks"])
+        if guards.get(start - 1, set()) & guards.get(start - 2, set()):
+            return True
+    return False
+
+
+def _has_sampled_threshold(survey, allocations):
+    """Look for an ordered comparison between a draw and a numerical response."""
+    draws = {a["question"] for a in allocations}
+    draws.update(q.question_name for q in survey.questions if q.question_type == "random")
+    if not draws:
+        return False
+    sources = {name: {"draw"} for name in draws}
+    for q in survey.questions:
+        if q.question_type == "numerical":
+            sources[q.question_name] = {"answer"}
+        elif q.question_type == "compute" and q.question_name not in draws:
+            refs = q.extract_parameters(q.question_text)
+            sources[q.question_name] = set().union(*(
+                sources.get(ref[0], set()) for ref in refs if ref and ref[-1] == "answer"
+            ))
+    for rule in _non_default_rules(survey):
+        if not rule.before_rule or not any(op in rule.expression for op in ("<", ">")):
+            continue
+        controls = [
+            sources.get(survey.question_names[i]) for i in rule.named_questions_by_index
+            if 0 <= i < rule.current_q
+        ]
+        if {"answer"} in controls and {"draw"} in controls:
+            return True
+    return False
+
+
+def _has_integer_route(survey):
+    """Find a rule on an integer computed from a saved random draw."""
+    draws = {q.question_name for q in survey.questions if q.question_type == "random"}
+    if not draws:
+        return False
+    controls = {
+        index for rule in _non_default_rules(survey) if rule.before_rule
+        for index in rule.named_questions_by_index
+    }
+    for i in controls:
+        q = survey.questions[i]
+        if q.question_type == "compute" and "| int" in q.question_text:
+            refs = q.extract_parameters(q.question_text)
+            if any((draw, "answer") in refs for draw in draws):
+                return True
+    return False
+
+
+def _has_visit_pipe(survey, orders):
+    """Look for an earlier text input in the same shuffled block on another page."""
+    moving = {name for order in orders for name in order["blocks"]}
+    pages = {
+        survey.question_names[i]: page
+        for page, (start, end) in survey.question_groups.items()
+        for i in range(start, end + 1)
+    }
+    for block in survey.question_order["blocks"]:
+        if block["name"] not in moving:
+            continue
+        submitted = {}
+        for name in block["questions"]:
+            if name not in pages:
+                continue
+            question = survey[name]
+            if submitted and "verbatim" in question.question_text:
+                refs = question.extract_parameters(question.question_text)
+                if any(page != pages[name] and (source, "answer") in refs
+                       for source, page in submitted.items()):
+                    return True
+            if question.question_type == "free_text":
+                submitted[name] = pages[name]
+    return False
+
+
+def _randomization_guides(survey, allocations, *, field_shuffles=()):
+    """Return runnable help commands for the design features we can identify."""
+    guides = []
+    slot_names = {
+        name for pool in survey.question_order["blocks"] if pool.get("fixed_page_slots")
+        for name in pool["questions"]
+    }
+    if any(
+        q.question_name in slot_names and q.question_type == "survey_message"
+        and not q.question_text and any(
+            rule.current_q == index and rule.before_rule and rule.expression == "True"
+            for rule in _non_default_rules(survey)
+        )
+        for index, q in enumerate(survey.questions)
+    ):
+        guides.append(_guide_command("shuffled-timer-slots"))
+    # A skip before the uniform draw screens the entire lottery. A page
+    # skipped after assignment can only affect that page.
+    screened = {
+        rule.current_q for rule in _non_default_rules(survey)
+        if rule.before_rule and rule.current_q in range(len(survey.questions))
+        and survey.questions[rule.current_q].question_type == "random"
+    }
+    if screened and any(
+        rule.before_rule and screened.intersection(rule.named_questions_by_index)
+        for rule in _non_default_rules(survey)
+    ):
+        guides.append(_guide_command("screened-draws"))
+    messages = {i for i, q in enumerate(survey.questions) if q.question_type == "survey_message"}
+    if len(messages) >= 2 and any(
+        rule.before_rule and "continued" in rule.expression
+        and len(messages.intersection(rule.named_questions_by_index)) >= 2
+        for rule in _non_default_rules(survey)
+    ):
+        guides.append(_guide_command("message-exposure"))
+    if _has_randomized_ending(survey, allocations):
+        guides.append(_guide_command("randomized-endings"))
+    shuffled = set(survey.questions_to_randomize or ())
+    if any(q.question_name in shuffled and q.question_type == "budget" for q in survey.questions):
+        guides.append(_guide_command("shuffled-budgets"))
+    if shuffled and any(
+        q.question_name in shuffled
+        and q.question_type == "multiple_choice"
+        and getattr(q, "option_labels", None)
+        for q in survey.questions
+    ):
+        guides.append(_guide_command("shuffled-choice-labels"))
+    if any(getattr(q, "option_sample_size", None) is not None for q in survey.questions):
+        guides.append(_guide_command("sampled-options"))
+    if survey.question_order.get("block_order"):
+        orders = survey.question_order["block_order"]
+        # In a response-dependent Loop & Merge sample the order contains
+        # every candidate. A separate computation limits the eligible IDs.
+        if any(
+            q.question_type == "compute"
+            and "run.block_positions" in q.question_text
+            and ".answer" in q.question_text
+            and "|select|sort|map(attribute=1)|list)[:" in "".join(q.question_text.split())
+            for q in survey.questions
+        ):
+            guides.append(_guide_command("eligible-loop-sample"))
+        if any(
+            q.question_type == "compute"
+            and q.question_text.count("run.block_positions") >= 2
+            and (" < " in q.question_text or " > " in q.question_text)
+            for q in survey.questions
+        ):
+            guides.append(_guide_command("between-blocks"))
+        if any(
+            q.question_type == "compute" and "run.block_positions" in q.question_text
+            and ("|min|last" in "".join(q.question_text.split())
+                 or q.question_name.startswith("qsf_eligible_position"))
+            for q in survey.questions
+        ):
+            guides.append(_guide_command("first-eligible-section"))
+        if any(
+            q.question_type == "compute" and "run.block_positions" in q.question_text
+            and "| max | last" in q.question_text
+            for q in survey.questions
+        ):
+            guides.append(_guide_command("last-eligible-page"))
+        from edsl.surveys.block_order import OrderLayout
+
+        layout = OrderLayout(survey.question_order, survey.question_names)
+        parents = layout.nested_orders()
+        full = {
+            order["name"] for order in orders
+            if not order.get("allowed_orders")
+            and order.get("sample_size") in (None, len(order["blocks"]))
+        }
+        if _has_skip_before_shuffle(survey, orders):
+            guides.append(_guide_command("shuffle-exits"))
+        if _has_integer_route(survey):
+            guides.append(_guide_command("integer-routes"))
+        if survey.question_groups and _has_visit_pipe(survey, orders):
+            guides.append(_guide_command("visit-pipes"))
+        if full and _has_conditional_arm_shuffle(survey, allocations or (), layout, parents, full):
+            guides.append(_guide_command("conditional-arm-shuffles"))
+        # A page moves with its section while a smaller pool inside
+        # that page leaves the closing prompt in place.
+        groups = survey.question_order["blocks"]
+        moving_names = {name for order in orders if order["name"] in full for name in order["blocks"]}
+        if any(
+            section["name"] in moving_names and pool.get("fixed_page_slots")
+            and set(pool["questions"]) <= set(section["questions"][:-1])
+            for section in groups for pool in groups
+        ):
+            guides.append(_guide_command("fixed-section-endings"))
+        if parents and not allocations and len(full) == len(orders):
+            guides.append(_guide_command("nested-shuffles"))
+        guides.append(_guide_command("nested-randomizers"))
+        moving = {block for order in survey.question_order["block_order"] for block in order["blocks"]}
+        if any(
+            getattr(read.definition.machines.get(read.target), "name", None) == "CompletionQuota"
+            for block in survey.question_order["blocks"] if block["name"] in moving
+            for name in block["questions"]
+            for read in survey._state_reads.get(name, ())
+            if name not in survey._state_before_writes
+        ):
+            guides.append(_guide_command("moving-quotas"))
+        if _has_cross_block_ratings(survey):
+            guides.append(_guide_command("all-loop-ratings"))
+        if _has_block_follow_up(survey, allocations):
+            guides.append(_guide_command("shuffled-follow-ups"))
+            # A package stores groups and skip rules. The live form
+            # settings are separate, so suggest a recipe without inferring
+            # that it was deployed with group presentation.
+            if survey.question_groups:
+                guides.append(_guide_command("live-loop-rows"))
+    if any(b.get("fixed_page_slots") for b in survey.question_order["blocks"]):
+        guides.append(_guide_command("page-slots"))
+    if any("follow_order_of" in b for b in survey.question_order["blocks"]):
+        guides.append(_guide_command("matched-rows"))
+    # The Humanize file is separate. Suggest the recipe only for a
+    # within-page permutation of multiple numerical answers.
+    numerical = {q.question_name for q in survey.questions if q.question_type == "numerical"}
+    if any(
+        block.get("fixed_page_slots") and len(block["questions"]) > 1
+        and numerical.issuperset(block["questions"])
+        for block in survey.question_order["blocks"]
+    ):
+        guides.append(_guide_command("numeric-rows"))
+    if any(getattr(q, "option_content", None) for q in survey.questions):
+        guides.append(_guide_command("picture-options"))
+    if any(q.question_type == "group_rank" and q.choice_images for q in survey.questions):
+        guides.append(_guide_command("image-cards"))
+    if any(q.question_type == "group_rank" for q in survey.questions):
+        guides.append(_guide_command("group-rank"))
+    if any(getattr(q, "randomize_items", False) or getattr(q, "item_content", None) for q in survey.questions):
+        guides.append(_guide_command("matrix-rows"))
+    choice_names = {
+        q.question_name for q in survey.questions
+        if q.question_type in ("checkbox", "multiple_choice", "matrix", "checkbox_matrix")
+    }
+    if any(
+        q.question_type in ("matrix", "checkbox_matrix") and q.column_labels and isinstance(q.question_options, str)
+        for q in survey.questions
+    ):
+        guides.append(_guide_command("conditional-matrix-rows"))
+    for grid in survey.questions:
+        if grid.question_type != "matrix" or not isinstance(grid.question_items, str) or not grid.item_labels:
+            continue
+        references = grid.extract_parameters(grid.question_items)
+        selected = any((name, "answer") in references for name in choice_names)
+        command = _guide_command("selected-matrix-rows" if selected else "conditional-matrix-rows")
+        if command not in guides:
+            guides.append(command)
+    if field_shuffles:
+        guides.append(_guide_command("field-shuffles"))
+    if allocations:
+        # QSF reports can omit the sample size. Read it from the allocator
+        # so that import and inspection give the same recommendation.
+        single = allocations[0] if len(allocations) == 1 else {}
+        if single and "sample_size" not in single:
+            single = next(_balanced_allocations(survey), {})
+        if (single.get("sample_size") == 1 and "round_id" not in single
+                and not single.get("with_eligibility") and not single.get("eligible_question")):
+            if single.get("question") and _has_treatment_scale(survey, single["question"]):
+                guides.append(_guide_command("treatment-scales"))
+            guides.append(_guide_command("balanced-arms"))
+        elif _independent_sample_order(survey, allocations):
+            guides.insert(0, _guide_command("independent-samples"))
+        else:
+            guides.append(_guide_command("balanced-randomizers"))
+        guides.extend(_balanced_child_guides(survey, allocations))
+        if any(a.get("with_eligibility") or a.get("eligible_question") for a in allocations):
+            guides.append(_guide_command("eligible-randomizers"))
+            if any(a.get("allow_shortfall") for a in allocations):
+                guides.insert(0, _guide_command("eligible-block-samples"))
+        if _balanced_question_sample(survey, allocations):
+            guides.insert(0, _guide_command("balanced-question-samples"))
+        if quota_guide := _quota_draw_guide(survey, allocations):
+            guides.insert(0, _guide_command(quota_guide))
+        round_pools = {
+            (a["state_id"], a["machine"], a.get("scope_group"))
+            for a in allocations if "round_id" in a
+        }
+        if len(round_pools) > 1:
+            guides.insert(0, _guide_command("interleaved-rounds"))
+        if round_pools:
+            guides.append(_guide_command("distinct-rounds"))
+        # Separate guarded draws can balance within strata. The predicates
+        # need not be mutually exclusive, so suggest a guide without labeling the design.
+        guarded = {
+            survey.question_names[rule.current_q]
+            for rule in _non_default_rules(survey)
+            if rule.before_rule and rule.current_q in range(len(survey.question_names))
+        }
+        counters, filtered = set(), set()
+        for draw in allocations:
+            if draw["question"] not in guarded:
+                continue
+            # QSF imports share the requested allocation scope. Saved surveys
+            # can use multiple scopes of the same named machine.
+            key = (draw["state_id"], draw["machine"], draw.get("scope_group"))
+            counters.add(key)
+            if draw.get("with_eligibility") or draw.get("eligible_question"):
+                filtered.add(key)
+        if len(counters) > 1:
+            guides.append(_guide_command("stratified-randomizers"))
+            if _has_stratified_image(survey, {a["question"] for a in allocations} & guarded):
+                guides.insert(0, _guide_command("stratified-images"))
+        if len(filtered) > 1:
+            guides.append(_guide_command("eligible-by-group"))
+    if _has_sampled_threshold(survey, allocations or ()):
+        guides.insert(0, _guide_command("sampled-thresholds"))
+    return guides
+
+
 def _survey_summary(survey, saved: dict | None = None) -> dict:
     from edsl.surveys.revision_diff import sampling_assignment
 
@@ -1502,6 +2311,22 @@ def _survey_summary(survey, saved: dict | None = None) -> dict:
         "memory_plan": _memory_plan_summary(survey),
         "instructions": _instruction_summary(survey),
     }
+    if len(survey.question_order.get("block_order") or []) > 1:
+        from edsl.surveys.block_order import OrderLayout
+
+        parents = OrderLayout(survey.question_order, survey.question_names).nested_orders()
+        if parents:
+            data["block_order_parents"] = parents
+    if survey._state_before_writes:
+        if quotas := _completion_quotas(survey):
+            data.update(completion_quotas=quotas, quota_guide=QUOTA_GUIDE)
+        allocations = list(_balanced_allocations(survey))
+        if allocations:
+            data["balanced_allocations"] = allocations
+    data.update(_answer_piping_guidance(survey))
+    guides = _randomization_guides(survey, data.get("balanced_allocations"))
+    if guides:
+        data["randomization_guides"] = guides
     if data["scale_direction_randomization"]:
         data["scale_direction_results"] = {
             "model_assignment_unit": "agent_scenario_iteration",
@@ -1538,6 +2363,25 @@ def _question_summary(question) -> dict:
         data["question_options"] = getattr(question, "question_options")
     if getattr(question, "option_labels", None):
         data["option_labels"] = question.option_labels
+    if getattr(question, "option_sample_size", None) is not None:
+        data["option_sample_size"] = question.option_sample_size
+    if getattr(question, "option_content", None):
+        data["option_content"] = question.option_content
+    if question.question_type == "numerical" and question.not_applicable_label:
+        data["not_applicable_label"] = question.not_applicable_label
+    if question.question_type == "matrix" and question.item_content:
+        data["item_content"] = question.item_content
+    if question.question_type in ("matrix", "checkbox_matrix") and question.column_labels:
+        data["column_labels"] = question.column_labels
+    if question.question_type == "matrix" and question.item_labels:
+        data["item_labels"] = question.item_labels
+    if getattr(question, "randomize_items", False):
+        data.update(randomize_items=True, items_to_pin=question.items_to_pin)
+        if getattr(question, "items_to_reverse", None):
+            data.update(
+                items_to_reverse=question.items_to_reverse,
+                consistent_item_reversal=question.consistent_item_reversal,
+            )
     for attr in (
         "min_value", "max_value", "question_items",
         "num_selections", "min_selections", "max_selections",
@@ -1567,6 +2411,8 @@ def _rule_summary(rule, question_names) -> dict:
     }
     if rule.block_exit:
         summary["block_exit"] = True
+    if rule.prior_answers:
+        summary["prior_answers"] = list(rule.prior_answers)
     if rule.before_rule and question is not None:
         fallback = f"Present {question}."
         if rule.current_q + 1 < len(question_names):

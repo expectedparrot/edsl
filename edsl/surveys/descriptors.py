@@ -174,6 +174,10 @@ class QuestionsToRandomizeDescriptor(BaseDescriptor):
             question_names_in_survey = {q.question_name for q in instance._questions}
 
             for question in instance._questions:
+                if question.question_name in value and getattr(question, "option_groups", None):
+                    raise SurveyQuestionsToRandomizeError(
+                        "Grouped choices use randomize_scale_direction instead of individual option shuffling."
+                    )
                 if (
                     question.question_name in value
                     and question.question_type == "distribution"

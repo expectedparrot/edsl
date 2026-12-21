@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from typing import TYPE_CHECKING, Annotated, Any, Dict, Literal, Optional, Type, Union
 from uuid import UUID
+
+from edsl.coop.location_map import CountryNameCheck, LocationMap
+from edsl.coop.response_quality import ResponseQualityField
 
 from pydantic import (
     BaseModel,
@@ -17,11 +21,13 @@ from pydantic import (
     model_validator,
 )
 
+from edsl.surveys.in_page_conditions import ChoiceCondition, validate_in_page_conditions
 from ..questions import (
     QuestionBase,
     QuestionCompute,
     QuestionDetectAI,
     QuestionImageGeneration,
+    QuestionRandom,
 )
 
 from .exceptions import HumanizeSchemaValidationError
@@ -33,6 +39,15 @@ from .voice_interview_languages import (
 if TYPE_CHECKING:
     from ..surveys import Survey
     from ..surveys.survey import QuestionType
+
+
+from .browser_metadata import BrowserMetadataCapture, validate_capture_names
+
+
+from .completion_messages import CompletionMessages
+from .entry_quota import EntryQuota
+from .start_date import StartDate
+from .completion_redirects import CompletionRedirects, StaticHttpsUrl
 
 
 class HumanizeSchemaBase(BaseModel):
@@ -57,6 +72,19 @@ class QuestionHumanizeSchemaBase(HumanizeSchemaBase):
     """Common controls supported by every humanized question type."""
 
     navigation: Optional[QuestionNavigationConfig] = None
+
+
+class OptionalQuestionHumanizeSchema(QuestionHumanizeSchemaBase):
+    """An optional question can remind a respondent before accepting a blank."""
+
+    optional: bool = False
+    request_response: bool = False
+
+    @model_validator(mode="after")
+    def check_response_reminder(self):
+        if self.request_response and not self.optional:
+            raise ValueError("A response reminder requires an optional question.")
+        return self
 
 
 class CalloutSubmittingIndicator(HumanizeSchemaBase):
@@ -384,6 +412,154 @@ class SurveyAssistantSchema(HumanizeSchemaBase):
     question_overrides: Dict[str, AssistantQuestionOverride] = {}
 
 
+class TimingModel(HumanizeSchemaBase):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+
+TimingMetric = Literal["first_click", "last_click", "page_submit", "click_count"]
+PAGE_TIMING_METRICS = ("first_click", "last_click", "page_submit", "click_count")
+TimingSeconds = Annotated[float, Field(ge=0, strict=True)]
+TimingName = Annotated[str, Field(min_length=1)]
+TimerKey = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", max_length=80)]
+
+
+class QuestionPage(TimingModel):
+    question: TimingName
+
+
+class GroupPage(TimingModel):
+    group: TimingName
+
+
+class TimerSource(TimingModel):
+    qid: TimingName
+    placement: TimingName | None = None
+    loop_row: TimingName | None = None
+    export_tag: str
+    choice_ids: dict[TimingMetric, str] = Field(default_factory=dict)
+
+    @property
+    def import_id(self) -> str:
+        """A Loop & Merge row identifies a distinct source measurement."""
+        return f"{self.loop_row}_{self.qid}" if self.loop_row is not None else self.qid
+
+    @model_validator(mode="after")
+    def validate_loop_tag(self):
+        if self.loop_row is not None and not self.export_tag.startswith(self.loop_row + "_"):
+            raise ValueError("The timer export tag must start with its loop row.")
+        return self
+
+
+class ElapsedClock(TimingModel):
+    direction: Literal["up"]
+
+
+class CountdownClock(TimingModel):
+    direction: Literal["down"]
+    start_seconds: TimingSeconds
+
+
+class PageTimer(TimingModel):
+    key: TimerKey
+    page: QuestionPage | GroupPage
+    slot_question: TimingName | None = None
+    when_served: TimingName | None = None
+    when_none_served: list[TimingName] | None = Field(default=None, min_length=1)
+    metrics: list[TimingMetric] = Field(
+        default_factory=lambda: list(PAGE_TIMING_METRICS)
+    )
+    min_seconds: TimingSeconds = 0
+    auto_advance_seconds: TimingSeconds | None = None
+    end_if_submit_before_seconds: TimingSeconds | None = None
+    show_timer: bool | ElapsedClock | CountdownClock = False
+    source: TimerSource | None = None
+    # Optional rule input in seconds, populated only on page submission.
+    page_submit_field: TimerKey | None = None
+
+    @model_validator(mode="after")
+    def valid_controls(self):
+        if self.when_none_served and (
+            self.when_served or len(set(self.when_none_served)) != len(self.when_none_served)
+        ):
+            raise ValueError("Use one timer condition with distinct page members.")
+        if (self.when_served or self.when_none_served) and (
+            not isinstance(self.page, GroupPage) or self.slot_question or self.page_submit_field
+        ):
+            raise ValueError("A conditional timer requires a fixed group and no submit field.")
+        if self.slot_question and (
+            not isinstance(self.page, GroupPage) or self.page_submit_field
+            or self.min_seconds or self.auto_advance_seconds
+            or self.end_if_submit_before_seconds is not None or self.show_timer
+        ):
+            raise ValueError("A timer following a shuffled slot must be passive and grouped.")
+        if len(set(self.metrics)) != len(self.metrics):
+            raise ValueError("Each timing metric can be declared once.")
+        if self.page_submit_field and "page_submit" not in self.metrics:
+            raise ValueError("page_submit_field requires the page_submit metric.")
+        if self.auto_advance_seconds == 0:
+            self.auto_advance_seconds = None
+        return self
+
+
+def validate_page_bindings(timers: list[PageTimer]) -> None:
+    """One visit may supply several distinct source records with compatible controls."""
+    if len({t.key for t in timers}) != len(timers):
+        raise ValueError("Page timer keys must be unique.")
+    pages = defaultdict(list)
+    for timer in timers:
+        pages[tuple(timer.page.model_dump().items())].append(timer)
+    for group in pages.values():
+        if len(group) == 1:
+            continue
+        if len({t.source.qid for t in group if t.source}) != len(group):
+            raise ValueError("Shared page bindings require unique source QIDs.")
+        # Manual submission must satisfy every minimum, so the largest wins.
+        for field in ("auto_advance_seconds", "end_if_submit_before_seconds"):
+            if len({getattr(t, field) for t in group if getattr(t, field)}) > 1:
+                raise ValueError(f"Conflicting page timer settings for {field}.")
+        # A legacy True uses its own deadline, or an elapsed clock without one.
+        clocks = set()
+        for timer in group:
+            clock = timer.show_timer
+            if clock is True:
+                clocks.add(timer.auto_advance_seconds)
+            elif clock:
+                clocks.add(getattr(clock, "start_seconds", None))
+        if len(clocks) > 1:
+            raise ValueError("Conflicting page timer displays.")
+
+
+def timers_with_repeated_tags(timers: list[PageTimer]) -> set[str]:
+    """Validate placements and find the timer keys that need a QID-qualified export."""
+    by_source = defaultdict(list)
+    for timer in timers:
+        if timer.source:
+            by_source[(timer.source.export_tag, timer.source.qid)].append(timer)
+    tag_counts = Counter(tag for tag, _ in by_source)
+    qualified_qids = set()
+    qualified = set()
+    for (tag, qid), placements in by_source.items():
+        if len(placements) > 1:
+            if len({t.source.loop_row for t in placements}) != 1:
+                raise ValueError("Repeated placements must use the same loop row.")
+            ids = {t.source.placement for t in placements}
+            if None in ids or len(ids) != len(placements):
+                raise ValueError("Repeated source QIDs require unique placement IDs.")
+            first = placements[0]
+            if any(
+                set(t.metrics) != set(first.metrics) or t.source.choice_ids != first.source.choice_ids
+                for t in placements[1:]
+            ):
+                raise ValueError("Repeated placements must use the same source metrics and choice IDs.")
+        # A blank Qualtrics tag cannot identify a result column, even when
+        # this is the only timer in the survey. Keep its original QID.
+        if not tag.strip() or tag_counts[tag] > 1:
+            import_id = placements[0].source.import_id
+            if import_id in qualified_qids:
+                raise ValueError("QIDs used for distinct repeated export tags must be unique.")
+            qualified_qids.add(import_id)
+            qualified.update(t.key for t in placements)
+    return qualified
 PaperCollectionMode = Literal["proctor", "self_upload", "either"]
 PaperPageSize = Literal["letter", "a4", "4x6", "5x7", "half-letter", "a5"]
 
@@ -472,13 +648,86 @@ class PaperDistributionSettings(HumanizeSchemaBase):
 class SurveyHumanizeSchema(HumanizeSchemaBase):
     """Humanize options for the survey (e.g. custom styling)."""
 
+    in_page_conditions: dict[str, ChoiceCondition] = Field(default_factory=dict)
+    discard_on_exit: list[str] = Field(default_factory=list)
+    completion_redirects: Optional[CompletionRedirects] = None
+    completion_messages: Optional[CompletionMessages] = None
+    show_response_summary: StrictBool = False
+    response_summary_on_exit: list[str] = Field(default_factory=list)
+    response_reviews: dict[str, StrictBool] = Field(default_factory=dict)
+    entry_quota: Optional[EntryQuota] = None
+    device_types_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    response_quality_fields: list[ResponseQualityField] = Field(default_factory=list)
+    entry_selection_fields: list[
+        Annotated[str, Field(pattern=r"^entry_[A-Za-z][A-Za-z0-9_]{0,95}$")]
+    ] = Field(default_factory=list)
+    start_date: Optional[StartDate] = None
+    country_code_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    location_maps: list[LocationMap] = Field(default_factory=list)
+    country_name_checks: list[CountryNameCheck] = Field(default_factory=list)
+    # Whole seconds since the server created the attempt, including time away.
+    elapsed_seconds_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+    @model_validator(mode="after")
+    def distinct_routing_fields(self):
+        if self.country_code_field and self.country_code_field in (
+            self.device_types_field, self.elapsed_seconds_field
+        ):
+            raise ValueError("Country routing needs its own scenario field")
+        reserved = {self.device_types_field, self.country_code_field, self.elapsed_seconds_field}
+        for area in (*self.location_maps, *self.country_name_checks):
+            if area.field in reserved:
+                raise ValueError("Each location map needs its own scenario field")
+            reserved.add(area.field)
+        if self.start_date:
+            if self.start_date.field in reserved:
+                raise ValueError("Start date needs its own scenario field")
+            reserved.add(self.start_date.field)
+        for key in self.entry_selection_fields:
+            if key in reserved:
+                raise ValueError("Each entry selection needs its own scenario field")
+            reserved.add(key)
+        for key in self.response_quality_fields:
+            if key in reserved:
+                raise ValueError("Each response-quality input needs its own scenario field")
+            reserved.add(key)
+        for capture in self.browser_metadata:
+            if capture.user_agent_field:
+                if capture.user_agent_field in reserved:
+                    raise ValueError("Each browser capture needs its own routing field.")
+                reserved.add(capture.user_agent_field)
+        for timer in self.page_timers:
+            name = timer.page_submit_field
+            if name:
+                if name in reserved:
+                    raise ValueError("Each page timer needs its own routing field.")
+                reserved.add(name)
+        return self
+
+    browser_metadata: list[BrowserMetadataCapture] = Field(default_factory=list)
+
+    @field_validator("browser_metadata")
+    @classmethod
+    def distinct_browser_captures(cls, captures):
+        return validate_capture_names(captures)
     # Always there: a survey without paper settings prints with the defaults.
     paper: PaperSurveySettings = Field(default_factory=PaperSurveySettings)
 
     custom_css: Optional[str] = None
     # Require an Expected Parrot account for browser respondents.
     login_required: bool = False
+
+    # Anonymous public browser links cannot also require attribution to an account.
+    anonymous_link_only: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def check_anonymous_link(self):
+        if self.anonymous_link_only and self.login_required:
+            raise ValueError("Anonymous links cannot require sign-in.")
+        return self
+
     presentation: Literal["question", "group"] = "question"
+    page_timers: list[PageTimer] = Field(default_factory=list)
     navigation: Optional[SurveyNavigationConfig] = None
     # How the respondent is shown their position in the survey. Defaults to the
     # bar that shipped before this field existed, so stored configs render
@@ -489,6 +738,13 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     branding: Optional[SurveyBranding] = None
     # None: no assistant.
     assistant: Optional[SurveyAssistantSchema] = None
+
+    @field_validator("page_timers")
+    @classmethod
+    def distinct_timers(cls, timers: list[PageTimer]) -> list[PageTimer]:
+        validate_page_bindings(timers)
+        timers_with_repeated_tags(timers)
+        return timers
 
 
 class CommentConfig(HumanizeSchemaBase):
@@ -599,22 +855,28 @@ class QuestionJavaScript(HumanizeSchemaBase):
         return hooks
 
 
-class FreeTextHumanizeSchema(QuestionHumanizeSchemaBase):
+class TextPrefill(HumanizeSchemaBase):
+    """An editable start, read literally or looked up by exact key."""
+
+    source: Literal["literal", "answer", "scenario"]
+    value: Annotated[str, StringConstraints(min_length=1)]
+
+
+class FreeTextHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the free text question type."""
 
+    initial_text: Optional[TextPrefill] = None
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
     paper: Optional[PaperFreeTextSettings] = None
-
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class DropdownHumanizeSchema(QuestionHumanizeSchemaBase):
+class DropdownHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for searchable EDSL dropdown questions."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
@@ -639,57 +901,54 @@ class DictHumanizeSchema(QuestionHumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class DateHumanizeSchema(QuestionHumanizeSchemaBase):
+class DateHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the date question type."""
 
     paper: Optional[PaperCharacterSettings] = None
-
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class DateTimeHumanizeSchema(QuestionHumanizeSchemaBase):
+class DateTimeHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the date and time question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class EditHumanizeSchema(QuestionHumanizeSchemaBase):
+class EditHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the edit question type."""
 
     paper: Optional[PaperWritingSettings] = None
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class EmailHumanizeSchema(QuestionHumanizeSchemaBase):
+class EmailHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the email question type."""
 
     paper: Optional[PaperCharacterSettings] = None
-
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class BudgetHumanizeSchema(QuestionHumanizeSchemaBase):
+class BudgetHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the budget question type."""
 
-    paper: Optional[PaperCharacterSettings] = None
+    # Starting thumb values, in whole allocation units, keyed by option.
+    # They are display state until the respondent makes an allocation.
+    budget_slider_positions: Optional[dict[str, Annotated[int, Field(strict=True, ge=0)]]] = None
+    row_text_questions: Optional[dict[str, str]] = None
 
-    optional: bool = False
+    paper: Optional[PaperCharacterSettings] = None
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
@@ -776,6 +1035,8 @@ class DrawingHumanizeSchema(QuestionHumanizeSchemaBase):
     finish it after time is up.
     """
 
+    drawing_size: Literal["small", "medium", "large"] = "large"
+    show_background_text: bool = Field(default=False, strict=True)
     optional: bool = False
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
@@ -814,10 +1075,88 @@ class SelectAllControl(HumanizeSchemaBase):
     label: Optional[Literal["Select all"]] = None
 
 
-class CheckboxHumanizeSchema(QuestionHumanizeSchemaBase):
+class PromptElement(HumanizeSchemaBase):
+    """A passive prompt element. Numbered styles are defined in survey custom_css."""
+
+    tag: Literal["p", "div", "span", "br", "strong", "b", "em", "i", "u", "s", "ul", "li", "img", "a"]
+    href: Optional[str] = None
+    field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z][A-Za-z0-9_]*$")
+    width: Optional[int] = Field(default=None, gt=0, strict=True)
+    height: Optional[int] = Field(default=None, gt=0, strict=True)
+    alt: Optional[str] = None
+    children: list[Union[str, "PromptElement"]] = Field(default_factory=list)
+    lang: Optional[str] = Field(default=None, pattern=r"^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$")
+    style_id: Optional[int] = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def check_content(self):
+        from edsl.coop.prompt_links import check_link_element
+
+        check_link_element(self)
+        if self.tag == "img":
+            if self.children or not self.field:
+                raise ValueError("A picture needs a scenario field and no children.")
+        elif any(v is not None for v in (self.field, self.width, self.height, self.alt)):
+            raise ValueError("Picture bindings require an img element.")
+        if self.tag == "br" and self.children:
+            raise ValueError("A line break cannot contain prompt content.")
+        return self
+
+
+class SideBySideHumanizeSchema(OptionalQuestionHumanizeSchema):
+    """Display passive content above the table and on exact column keys.
+
+    ``optional`` applies only to a table with no required column; each column
+    otherwise says whether it is required (checked in validate_humanize_schema).
+    """
+
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
+    column_content: Optional[dict[str, list[Union[str, PromptElement]]]] = None
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class HotSpot(HumanizeSchemaBase):
+    """Draw a polygon for each checkbox option or rating row on the final prompt image."""
+
+    width: int = Field(gt=0, strict=True)
+    height: int = Field(gt=0, strict=True)
+    regions: dict[str, list[tuple[float, float]]] = Field(min_length=1)
+    show_outlines: bool = False
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
+
+    @model_validator(mode="after")
+    def check_polygons(self):
+        for name, points in self.regions.items():
+            if not name.strip() or len(set(points)) < 3:
+                raise ValueError("Each hot spot needs a name and three distinct vertices.")
+            if any(not (0 <= x <= self.width and 0 <= y <= self.height) for x, y in points):
+                raise ValueError("Hot spot vertices must fall within the image.")
+            if not sum(x * points[i - 1][1] - y * points[i - 1][0] for i, (x, y) in enumerate(points)):
+                raise ValueError("A hot spot polygon must have nonzero area.")
+        return self
+
+    def validate_ratings(self, items, options, neutral, config):
+        if (not isinstance(items, list) or len(items) != len(self.regions)
+                or set(items) != set(self.regions) or options != ["Dislike", "Neutral", "Like"]
+                or neutral != "Neutral"):
+            raise ValueError("Hot spot ratings need matching rows and the Dislike, Neutral, Like scale.")
+        if config.format.type != "table" or config.row_text_questions or config.preselection:
+            raise ValueError("Hot spot ratings cannot use other matrix controls or preselection.")
+
+    def validate_options(self, options):
+        if not isinstance(options, list) or len(options) != len(self.regions) or set(options) != set(self.regions):
+            raise ValueError("Hot spot regions must match the checkbox options exactly.")
+
+
+class CheckboxHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the checkbox question type."""
 
-    optional: bool = False
+    hot_spot: Optional[HotSpot] = None
+    # Static labels. Only options actually served to the respondent start checked.
+    preselected_options: list[Annotated[str, StringConstraints(min_length=1)]] = []
     time_limit: Optional[TimeLimit] = None
     # The Select all box beneath the options; None removes it. Present by
     # default, because that is what every checkbox question rendered before this
@@ -842,29 +1181,34 @@ class CheckboxHumanizeSchema(QuestionHumanizeSchemaBase):
 
     @model_validator(mode="after")
     def _unique_exclusive_options(self) -> "CheckboxHumanizeSchema":
+        selected = self.preselected_options
+        if len(selected) != len(set(selected)):
+            raise ValueError("preselected_options must not contain duplicates.")
+        if len(selected) > 1 and set(selected).intersection(self.exclusive_options):
+            raise ValueError("An exclusive option must be preselected alone.")
         if len(self.exclusive_options) != len(set(self.exclusive_options)):
             raise ValueError("exclusive_options must not contain duplicates.")
         return self
 
 
-class CheckboxMatrixHumanizeSchema(QuestionHumanizeSchemaBase):
+class CheckboxMatrixHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the checkbox matrix question type.
 
     A table only for now: matrix's one-row-at-a-time carousel moves on when a row
     is answered, and a checkbox row has no single click that finishes it.
     """
 
-    optional: bool = False
+    # Exact matrix row key -> a free-text question on this page.
+    row_text_questions: Optional[dict[str, str]] = None
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class CheckboxWithOtherHumanizeSchema(QuestionHumanizeSchemaBase):
+class CheckboxWithOtherHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the checkbox with other question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     # Options that stand alone: checking one clears every other selection —
     # including the respondent's "other" entries and any other exclusive
@@ -896,6 +1240,16 @@ class ComputeHumanizeSchema(QuestionHumanizeSchemaBase):
     pass
 
 
+class ImageClickHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Browser settings for selecting positions on a raster image."""
+
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
 class ImageGenerationHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the image generation question type (none).
 
@@ -912,11 +1266,15 @@ class DetectAIHumanizeSchema(HumanizeSchemaBase):
     pass
 
 
-class FileUploadHumanizeSchema(QuestionHumanizeSchemaBase):
+class FileUploadHumanizeSchema(OptionalQuestionHumanizeSchema):
 
     """Humanize options for the file upload question type."""
 
-    optional: bool = False
+    max_files: int = Field(default=10, strict=True, ge=1, le=10)
+    max_file_size_bytes: int = Field(default=1024**3, strict=True, ge=1, le=1024**3)
+    blocked_extensions: list[
+        Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+$")]
+    ] = Field(default_factory=list)
     time_limit: Optional[TimeLimit] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
@@ -1203,10 +1561,9 @@ class DefaultIntroScreen(HumanizeSchemaBase):
     ]
 
 
-class InterviewHumanizeSchema(QuestionHumanizeSchemaBase):
+class InterviewHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the interview question type."""
 
-    optional: bool = False
     interview_mode: Literal["text", "voice", "both"] = "text"
     # The intro screen shown before the interview starts. The intro screen is
     # always shown; None falls back to the default text ("This will be a
@@ -1218,11 +1575,10 @@ class InterviewHumanizeSchema(QuestionHumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class LikertHumanizeSchema(QuestionHumanizeSchemaBase):
+class LikertHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the likert question type."""
 
     paper: Optional[PaperScaleSettings] = None
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: MCSubclassFormatSchema = Field(default_factory=MCSubclassFormatSchema)
     comment: Optional[CommentConfig] = None
@@ -1230,11 +1586,10 @@ class LikertHumanizeSchema(QuestionHumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class LinearScaleHumanizeSchema(QuestionHumanizeSchemaBase):
+class LinearScaleHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the linear scale question type."""
 
     paper: Optional[PaperScaleSettings] = None
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: MCSubclassFormatSchema = Field(default_factory=MCSubclassFormatSchema)
     comment: Optional[CommentConfig] = None
@@ -1242,10 +1597,9 @@ class LinearScaleHumanizeSchema(QuestionHumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class ListHumanizeSchema(QuestionHumanizeSchemaBase):
+class ListHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the list question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
@@ -1256,6 +1610,20 @@ class MatrixFormatTableSchema(HumanizeSchemaBase):
     """The whole grid at once: one row per item, one column per option."""
 
     type: Literal["table"] = "table"
+
+
+class MatrixFormatBipolarSchema(HumanizeSchemaBase):
+    """Use the first and last cell labels as opposite ends of each row."""
+
+    type: Literal["bipolar"] = "bipolar"
+
+
+class MatrixFormatDragDropSchema(HumanizeSchemaBase):
+    """Sort statements into scale points while retaining one value per row."""
+
+    type: Literal["drag_drop"] = "drag_drop"
+    columns: int = Field(default=2, ge=1, le=4, strict=True)
+    stack: bool = Field(default=False, strict=True)
 
 
 class MatrixFormatCarouselSchema(HumanizeSchemaBase):
@@ -1285,7 +1653,7 @@ class MatrixFormatCarouselSchema(HumanizeSchemaBase):
 # "table" is the default, which is what every matrix rendered before this field
 # existed, so stored configs are unaffected.
 MatrixFormatSchema = Annotated[
-    Union[MatrixFormatTableSchema, MatrixFormatCarouselSchema],
+    Union[MatrixFormatTableSchema, MatrixFormatCarouselSchema, MatrixFormatDragDropSchema, MatrixFormatBipolarSchema],
     Field(discriminator="type"),
 ]
 
@@ -1342,10 +1710,48 @@ class MatrixPreselection(HumanizeSchemaBase):
         return self
 
 
-class MatrixHumanizeSchema(QuestionHumanizeSchemaBase):
+class HighlightSpan(HumanizeSchemaBase):
+    """One selectable word or phrase, identified by a stable matrix row."""
+    row: str = Field(min_length=1)
+    text: str = Field(min_length=1)
+
+
+class HighlightColor(HumanizeSchemaBase):
+    background: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+    foreground: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+
+
+class TextHighlight(HumanizeSchemaBase):
+    """Keep literal separators and selectable spans in reading order."""
+    parts: list[Union[str, HighlightSpan]] = Field(min_length=1)
+    colors: dict[str, HighlightColor] = Field(min_length=1)
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
+
+    def validate_matrix(self, items, options, neutral, config):
+        spans = [p for p in self.parts if isinstance(p, HighlightSpan)]
+        if not spans or [s.row for s in spans] != items or len(items) != len(set(items)):
+            raise ValueError("Highlight spans must match the matrix rows once each in order.")
+        if any(not s.text.strip() or not s.row.strip() for s in spans):
+            raise ValueError("Highlight labels and words cannot be blank.")
+        if (not isinstance(neutral, str) or not isinstance(options, list)
+                or not all(isinstance(o, str) and o.strip() for o in options)
+                or len(options) != len(self.colors) + 1 or neutral in self.colors
+                or set(options) != {*self.colors, neutral}):
+            raise ValueError("Supply a highlight color for every option except the neutral option.")
+        if (config.format.type != "table" or config.hot_spot or config.row_text_questions
+                or config.preselection):
+            raise ValueError("Text highlights cannot use other matrix controls or preselection.")
+
+
+class MatrixHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the matrix question type."""
 
-    optional: bool = False
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
+    text_highlight: Optional[TextHighlight] = None
+    hot_spot: Optional[HotSpot] = None
+
+    # Exact matrix row key -> a free-text question on this page.
+    row_text_questions: Optional[dict[str, str]] = None
     time_limit: Optional[TimeLimit] = None
     format: MatrixFormatSchema = Field(default_factory=MatrixFormatTableSchema)
     # Cells filled in before the respondent arrives. None means an empty grid —
@@ -1363,22 +1769,106 @@ class MultipleChoiceCustomValidation(HumanizeSchemaBase):
     select_exact_answer: Optional[str] = None
 
 
-class MultipleChoiceHumanizeSchema(QuestionHumanizeSchemaBase):
+class DrillDownSource(HumanizeSchemaBase):
+    """Qualtrics export columns and the original answer ID for each path."""
+    columns: list[str] = Field(min_length=1)
+    codes: dict[str, str]
+
+
+class DrillDownFormat(HumanizeSchemaBase):
+    """Render paths separated by ' ~ ' as linked dropdowns on one page."""
+    type: Literal["drill_down"]
+    levels: list[str] = Field(min_length=1)
+    source: Optional[DrillDownSource] = None
+
+    @model_validator(mode="after")
+    def check_levels(self):
+        if any(not level.strip() for level in self.levels):
+            raise ValueError("Drill-down levels need visible labels")
+        if self.source is not None:
+            columns = self.source.columns
+            if len(columns) != len(self.levels) or len(set(columns)) != len(columns) or not all(columns):
+                raise ValueError("Each drill-down level needs a distinct export column")
+        return self
+
+    def validate_options(self, options):
+        if not isinstance(options, list) or not options:
+            raise ValueError("Drill-down options must be literal paths")
+        paths = set()
+        for option in options:
+            parts = option.split(" ~ ") if isinstance(option, str) else []
+            if not parts or len(parts) > len(self.levels) or any(not part.strip() for part in parts):
+                raise ValueError("Invalid drill-down option path")
+            paths.update(" ~ ".join(parts[:i]) for i in range(1, len(parts) + 1))
+        if self.source and (self.source.codes.keys() != paths or
+                            len(set(self.source.codes.values())) != len(paths) or
+                            not all(self.source.codes.values())):
+            raise ValueError("Each selectable drill-down prefix needs its own source code")
+
+    def export_values(self, answer):
+        if self.source is None:
+            return {}
+        parts = answer.split(" ~ ") if isinstance(answer, str) and answer in self.source.codes else []
+        return {
+            column: self.source.codes.get(" ~ ".join(parts[:i])) if i <= len(parts) else None
+            for i, column in enumerate(self.source.columns, start=1)
+        }
+
+
+class MediaPlayer(HumanizeSchemaBase):
+    """Replace one exact audio or video reference in the served prompt."""
+
+    kind: Literal["audio", "video"]
+    src: StaticHttpsUrl
+    autoplay: StrictBool = False
+    controls: StrictBool = True
+    disable_pointer: StrictBool = False
+    responsive: StrictBool = False
+    preload: Literal["none", "metadata", "auto"] = "metadata"
+    width: Optional[int] = Field(default=None, strict=True, ge=1, le=8192)
+    height: Optional[int] = Field(default=None, strict=True, ge=1, le=8192)
+
+    @model_validator(mode="after")
+    def require_playback(self):
+        if self.responsive and (self.kind != "video" or self.width or self.height):
+            raise ValueError("Responsive video requires automatic dimensions")
+        if self.disable_pointer and (self.kind != "video" or not self.autoplay):
+            raise ValueError("Disabling pointer input requires an autoplay video")
+        if not self.controls and not self.autoplay:
+            raise ValueError("Media needs controls or autoplay")
+        return self
+
+
+class MultipleChoiceHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the multiple choice question type."""
 
-    optional: bool = False
+    media_player: Optional[MediaPlayer] = None
+
+    preselected_option: Optional[str] = Field(
+        default=None, description="Answer label initially selected for the respondent."
+    )
+    preselect_from: Optional[list[str]] = Field(
+        default=None, min_length=1,
+        description="Earlier multiple-choice answers to offer for review, most recent first.",
+    )
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
     time_limit: Optional[TimeLimit] = None
-    format: MCSubclassFormatSchema = Field(default_factory=MCSubclassFormatSchema)
+    format: Union[MCSubclassFormatSchema, DrillDownFormat] = Field(default_factory=MCSubclassFormatSchema)
     custom_validation: Optional[MultipleChoiceCustomValidation] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
+    @model_validator(mode="after")
+    def one_preselection_source(self):
+        if self.preselect_from is not None and self.preselected_option is not None:
+            raise ValueError("Choose preselect_from or preselected_option, not both")
+        return self
 
-class MultipleChoiceWithOtherHumanizeSchema(QuestionHumanizeSchemaBase):
+
+class MultipleChoiceWithOtherHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the multiple choice with other question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
@@ -1391,6 +1881,58 @@ class NumericalFormatInputSchema(HumanizeSchemaBase):
     type: Literal["input"] = "input"
 
 
+class NumericalRowSchema(HumanizeSchemaBase):
+    """One labeled number in a shared form. The total is informational."""
+
+    type: Literal["numeric_row"]
+    group: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    heading: str = ""
+    prefix: str = ""
+    suffix: str = ""
+    layout: Literal["vertical", "horizontal"] = "vertical"
+    show_total: bool = False
+    at_least_one_min: Optional[float] = Field(default=None, strict=True, allow_inf_nan=False)
+
+
+def validate_slider_ticks(slider):
+    """Check the answer for each equally spaced thumb position."""
+    from math import isfinite
+
+    if slider.use_value_labels and (
+        slider.appearance != "slider" or not slider.show_value or slider.center_labels
+        or slider.tick_values is not None or slider.keyboard_start is not None
+        or slider.step != 1 or not slider.min.is_integer() or not slider.max.is_integer()
+        or max(abs(slider.min), abs(slider.max)) >= 2**53
+        or (slider.initial_position is not None and not slider.initial_position.is_integer())
+        or len(slider.labels) != slider.max - slider.min + 1
+        or any(not isinstance(label, str) or not label.strip() for label in slider.labels)
+        or len(set(slider.labels)) != len(slider.labels)
+    ):
+        raise ValueError("Value labels require a distinct text label per integer on a unit-step slider.")
+    ticks = slider.tick_values
+    if ticks is None:
+        return
+    if (
+        slider.appearance != "slider" or slider.keyboard_start is not None
+        or len(ticks) < 2 or len(ticks) != slider.grid_intervals + 1
+        or ticks[0] != slider.min or ticks[-1] != slider.max
+        or not all(isfinite(v) for v in ticks)
+        or any(a > b for a, b in zip(ticks, ticks[1:]))
+    ):
+        raise ValueError("Slider tick_values must increase from min to max with one value per grid position. Ties are allowed.")
+    if any(v is not None and v not in ticks for v in (slider.initial_position, slider.default_value)):
+        raise ValueError("Slider start and default must be selectable tick values.")
+
+
+def validate_slider_answers(slider, allowed_values):
+    """A numerical scale and its renderer must offer the same choices."""
+    ticks = slider.tick_values
+    if ticks is not None or allowed_values is not None:
+        if ticks is None or list(dict.fromkeys(ticks)) != allowed_values:
+            raise ValueError("Distinct slider tick_values must match the numerical question's allowed_values.")
+
+
 class NumericalFormatSliderSchema(HumanizeSchemaBase):
     """Display as a slider with min, max, and step."""
 
@@ -1399,33 +1941,96 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
     max: float = 100.0
     step: float = 1.0
 
+    appearance: Literal["slider", "bar", "vertical_bar", "stacked_bar", "thermometer", "gauge", "stars"] = "slider"
+    initial_position: Optional[float] = None
+    keyboard_start: Optional[Literal["midpoint"]] = None
+    default_value: Optional[float] = Field(default=None, allow_inf_nan=False)
+    show_value: bool = True
+    show_prompt: bool = True
+    grid_intervals: int = Field(default=0, ge=0)
+    tick_values: Optional[list[float]] = None
+    use_value_labels: bool = False
+    center_labels: bool = False
+    labels: list[Union[str, list[Union[str, PromptElement]]]] = Field(default_factory=list)
+
     @model_validator(mode="after")
     def check_slider_bounds(self) -> "NumericalFormatSliderSchema":
+        validate_slider_ticks(self)
+        if self.appearance in ("vertical_bar", "stacked_bar") and (
+            not self.min.is_integer() or not self.max.is_integer()
+            or not 1 <= self.max - self.min <= 12 or self.step != 1
+            or self.grid_intervals not in (0, self.max - self.min)
+            or self.initial_position is not None or self.labels
+        ):
+            raise ValueError(
+                "Vertical bars require 2–13 integer ticks, unit steps, a matching "
+                "or omitted grid and no custom labels or thumb position."
+            )
+        if self.appearance == "stars" and (
+            self.min != 0 or not self.max.is_integer() or not 1 <= self.max <= 100
+            or self.step != 1 or self.initial_position is not None or self.grid_intervals
+        ):
+            raise ValueError("Stars require a whole number of stars (1–100), a zero minimum, unit steps and no grid or thumb.")
         if self.min >= self.max:
             raise ValueError("Slider minimum must be less than maximum.")
         if self.step <= 0:
             raise ValueError("Slider step must be positive.")
         if self.step > (self.max - self.min):
             raise ValueError("Slider step must not exceed (max - min).")
+        if self.initial_position is not None and not self.min <= self.initial_position <= self.max:
+            raise ValueError("Slider starting position must lie within its bounds.")
+        if self.keyboard_start == "midpoint":
+            from fractions import Fraction
+
+            if (
+                self.appearance not in ("slider", "bar")
+                or self.initial_position is not None or self.default_value is not None
+            ):
+                raise ValueError("A midpoint keyboard start requires an unanswered slider or bar without a custom position.")
+            low, high, step = (Fraction(str(n)) for n in (self.min, self.max, self.step))
+            if (high - low) % (2 * step):
+                raise ValueError("The slider midpoint must be a selectable step.")
+        if self.default_value is not None:
+            from fractions import Fraction
+
+            if not self.min <= self.default_value <= self.max:
+                raise ValueError("Slider default value must lie within its bounds.")
+            minimum, value, step = (Fraction(str(n)) for n in (self.min, self.default_value, self.step))
+            if (value - minimum) % step:
+                raise ValueError("Slider default value must be selectable at the configured step.")
         return self
 
 
 NumericalFormatSchema = Union[
     NumericalFormatInputSchema,
+    NumericalRowSchema,
     NumericalFormatSliderSchema,
 ]
 
 
-class NumericalHumanizeSchema(QuestionHumanizeSchemaBase):
+class NumericalHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the numerical question type."""
 
+    initial_text: Optional[TextPrefill] = None
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
     paper: Optional[Union[PaperNumberSettings, PaperNumberLayoutSettings]] = None
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: NumericalFormatSchema = Field(default_factory=NumericalFormatInputSchema)
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
+
+    @model_validator(mode="after")
+    def validate_initial_text(self):
+        if self.initial_text is not None:
+            import re
+
+            if (
+                self.format.type != "input" or self.initial_text.source != "literal"
+                or not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", self.initial_text.value)
+            ):
+                raise ValueError("Numerical initial_text requires a literal decimal in an input field")
+        return self
 
 
 # Input only for now. A union with a two-thumb slider can join later, as
@@ -1465,12 +2070,10 @@ class PaperRangeSettings(HumanizeSchemaBase):
         return self
 
 
-class NumericalRangeHumanizeSchema(QuestionHumanizeSchemaBase):
+class NumericalRangeHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the numerical range question type."""
 
     paper: Optional[Union[PaperRangeSettings, PaperBracketSettings]] = None
-
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: NumericalRangeFormatSchema = Field(
         default_factory=NumericalFormatInputSchema
@@ -1491,61 +2094,66 @@ class RandomHumanizeSchema(QuestionHumanizeSchemaBase):
     pass
 
 
-class RankHumanizeSchema(QuestionHumanizeSchemaBase):
+class GroupRankHumanizeSchema(OptionalQuestionHumanizeSchema):
+    """Presentation of the unassigned pool and named groups."""
+
+    columns: Literal[1, 2] = 1
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
+    choice_content: Optional[dict[str, list[Union[str, PromptElement]]]] = None
+    group_content: Optional[dict[str, list[Union[str, PromptElement]]]] = None
+
+
+class RankHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the rank question type."""
 
+    initial_ranking: Literal["display_order", "empty"] = "display_order"
     paper: Optional[PaperRankSettings] = None
-
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class SideBySideHumanizeSchema(QuestionHumanizeSchemaBase):
-    """Humanize options for the side by side question type.
-
-    No ``optional``: each column says whether it is required.
-    """
-
-    time_limit: Optional[TimeLimit] = None
-    comment: Optional[CommentConfig] = None
-    submitting_indicator: Optional[SubmittingIndicator] = None
-    javascript: Optional[QuestionJavaScript] = None
-
-
-class TopKHumanizeSchema(QuestionHumanizeSchemaBase):
+class TopKHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the top k question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class URLHumanizeSchema(QuestionHumanizeSchemaBase):
+class URLHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the URL question type."""
 
     paper: Optional[PaperCharacterSettings] = None
-
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class YesNoHumanizeSchema(QuestionHumanizeSchemaBase):
+class YesNoHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the yes/no question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: MCSubclassFormatSchema = Field(default_factory=MCSubclassFormatSchema)
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
+
+
+class YouTubePlayer(HumanizeSchemaBase):
+    """Render a single YouTube embed URL from the resolved message text."""
+
+    autoplay: StrictBool = False
+    controls: StrictBool = True
+    rel: StrictBool = True
+    allow_fullscreen: StrictBool = True
+    disable_pointer: StrictBool = False
+    disable_keyboard: StrictBool = False
+    hide_annotations: StrictBool = False
+    modest_branding: StrictBool = False
 
 
 class SurveyMessageHumanizeSchema(QuestionHumanizeSchemaBase):
@@ -1555,14 +2163,21 @@ class SurveyMessageHumanizeSchema(QuestionHumanizeSchemaBase):
     ``optional``, no comment field, no submitting indicator. The client chooses
     Continue or Finish from the message's position in the survey.
 
-    ``javascript`` is the exception. A message is rendered to the respondent like any
-    other item, so a hook has a real question to run against.
+    A message may run a JavaScript hook or require Turnstile verification
+    before a human respondent can continue past its page.
     """
 
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
+    show_prompt_image: Optional[bool] = None
+    completion_code_provider: Optional[Literal["turkprime"]] = None
+    youtube_video: Optional[YouTubePlayer] = None
+    media_player: Optional[MediaPlayer] = None
+    human_verification: Optional[Literal["turnstile"]] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
 HumanizeQuestionSchema = Union[
+    SideBySideHumanizeSchema,
     FreeTextHumanizeSchema,
     BudgetHumanizeSchema,
     DistributionHumanizeSchema,
@@ -1580,6 +2195,7 @@ HumanizeQuestionSchema = Union[
     EditHumanizeSchema,
     EmailHumanizeSchema,
     FileUploadHumanizeSchema,
+    ImageClickHumanizeSchema,
     ImageGenerationHumanizeSchema,
     InterviewHumanizeSchema,
     LikertHumanizeSchema,
@@ -1592,7 +2208,7 @@ HumanizeQuestionSchema = Union[
     NumericalRangeHumanizeSchema,
     RandomHumanizeSchema,
     RankHumanizeSchema,
-    SideBySideHumanizeSchema,
+    GroupRankHumanizeSchema,
     TopKHumanizeSchema,
     URLHumanizeSchema,
     YesNoHumanizeSchema,
@@ -1605,6 +2221,18 @@ class HumanizeSchema(HumanizeSchemaBase):
 
     questions: dict[str, HumanizeQuestionSchema] = {}
     survey: Optional[SurveyHumanizeSchema] = None
+
+    @model_validator(mode="after")
+    def unique_drill_down_export_columns(self):
+        columns = set()
+        for settings in self.questions.values():
+            fmt = getattr(settings, "format", None)
+            if isinstance(fmt, DrillDownFormat) and fmt.source:
+                if columns.intersection(fmt.source.columns):
+                    raise ValueError("Drill-down export columns must be distinct across questions")
+                columns.update(fmt.source.columns)
+        return self
+
 
 
 # Map each EDSL question_type to the humanize schema class that must be used
@@ -1628,19 +2256,21 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "edit": EditHumanizeSchema,
     "email": EmailHumanizeSchema,
     "file_upload": FileUploadHumanizeSchema,
+    "image_click": ImageClickHumanizeSchema,
     "image_generation": ImageGenerationHumanizeSchema,
     "interview": InterviewHumanizeSchema,
     "likert_five": LikertHumanizeSchema,
     "linear_scale": LinearScaleHumanizeSchema,
     "list": ListHumanizeSchema,
     "matrix": MatrixHumanizeSchema,
+    "side_by_side": SideBySideHumanizeSchema,
     "multiple_choice": MultipleChoiceHumanizeSchema,
     "multiple_choice_with_other": MultipleChoiceWithOtherHumanizeSchema,
     "numerical": NumericalHumanizeSchema,
     "numerical_range": NumericalRangeHumanizeSchema,
     "random": RandomHumanizeSchema,
     "rank": RankHumanizeSchema,
-    "side_by_side": SideBySideHumanizeSchema,
+    "group_rank": GroupRankHumanizeSchema,
     "top_k": TopKHumanizeSchema,
     "url": URLHumanizeSchema,
     "yes_no": YesNoHumanizeSchema,
@@ -1677,6 +2307,188 @@ def _validate_attention_check_sampling(
         )
 
 
+def resolve_review_answer(sources, answers, options):
+    """Find the most recent submitted answer, even if a later visit was skipped."""
+    answer = next((answers[name] for name in sources if name in answers), None)
+    if isinstance(answer, str) and isinstance(options, list) and options.count(answer) == 1:
+        return answer
+    return None
+
+
+def validate_budget_sliders(questions, configs):
+    """Every handle names one option, even if the served options shuffle."""
+    for question in questions:
+        if not isinstance(question, dict) or question.get("question_type") != "budget":
+            continue
+        name = question.get("question_name")
+        entry = configs.get(name)
+        if not isinstance(entry, dict) or entry.get("budget_slider_positions") is None:
+            continue
+        positions = entry["budget_slider_positions"]
+        options = question.get("question_options")
+        total = question.get("budget_sum")
+        if (
+            not isinstance(options, list) or not options
+            or not all(isinstance(o, str) for o in options)
+            or len(set(options)) != len(options) or not isinstance(positions, dict)
+            or set(positions) != set(options)
+        ):
+            raise ValueError(f"Budget sliders for {name!r} need one position per option.")
+        if (
+            type(total) not in (int, float) or not 0 < total <= 2**53 - 1 or int(total) != total
+            or any(type(v) is not int or not 0 <= v <= total for v in positions.values())
+        ):
+            raise ValueError(f"Budget sliders for {name!r} need whole values from zero to a positive whole total.")
+        low = question.get("min_value") or 0
+        high = question.get("max_value")
+        if any(v < low or (high is not None and v > high) for v in positions.values()):
+            raise ValueError(f"Budget sliders for {name!r} must start within the per-option limits.")
+
+
+def validate_numeric_rows(questions, groups, configs, presentation):
+    """Numerical inputs sharing a heading must be contiguous on one page."""
+    rows = defaultdict(list)
+    for name, config in configs.items():
+        fmt = config.get("format") if isinstance(config, dict) else None
+        if isinstance(fmt, dict) and fmt.get("type") == "numeric_row":
+            row = NumericalRowSchema.model_validate(fmt)
+            if not row.group.strip() or not row.label.strip():
+                raise ValueError(f"Numeric row {name!r} needs a group and label.")
+            rows[row.group].append((name, row))
+    if not rows:
+        return
+    items = {q["question_name"]: (i, q) for i, q in enumerate(questions)
+             if isinstance(q, dict) and q.get("question_name")}
+    for group, members in rows.items():
+        if presentation != "group":
+            raise ValueError(f"Numeric rows in {group!r} need group presentation.")
+        indices = []
+        settings = set()
+        for name, row in members:
+            i, q = items.get(name, (-1, {}))
+            if q.get("question_type") != "numerical":
+                raise ValueError(f"Expected a numerical question for row {name!r}.")
+            if q.get("not_applicable_label"):
+                raise ValueError(f"Numeric row {name!r} cannot include a nonnumeric option.")
+            indices.append(i)
+            settings.add((row.heading, row.layout, row.show_total, row.at_least_one_min))
+        if len(settings) != 1:
+            raise ValueError(f"Numeric rows in {group!r} need the same heading, layout, total setting and minimum.")
+        minimum = members[0][1].at_least_one_min
+        if minimum is not None and (len(indices) < 2 or all(
+            items[name][1].get("max_value") is not None and items[name][1]["max_value"] < minimum
+            for name, _ in members
+        )):
+            raise ValueError(f"Numeric group {group!r} needs multiple rows and a reachable minimum.")
+        first, last = min(indices), max(indices)
+        if last - first + 1 != len(members) or not any(
+            a <= first and last <= b for a, b in groups.values()
+        ):
+            raise ValueError(f"Numeric rows in {group!r} must be adjacent on one page.")
+
+
+def validate_matrix_row_text_questions(questions, groups, configs, presentation):
+    """Check paired questions against the complete survey in EDSL and Coopr."""
+    items = {q["question_name"]: (i, q) for i, q in enumerate(questions)
+             if isinstance(q, dict) and q.get("question_name")}
+    paired = set()
+    for name, config in configs.items():
+        if not isinstance(config, dict) or config.get("row_text_questions") is None:
+            continue
+        rows = config["row_text_questions"]
+        if name not in items or not rows or presentation != "group":
+            raise ValueError(f"Question {name!r} needs row inputs and group presentation.")
+        index, matrix = items[name]
+        if (
+            matrix.get("question_type") not in ("matrix", "checkbox_matrix", "budget")
+            or (config.get("format") or {}).get("type", "table") != "table"
+        ):
+            raise ValueError(f"Question {name!r} needs a matrix table or budget for row text questions.")
+        budget = matrix.get("question_type") == "budget"
+        keys = matrix.get("question_options" if budget else "question_items")
+        if isinstance(keys, str) and not budget:
+            keys = matrix.get("item_labels")
+        pages = [bounds for bounds in groups.values() if bounds[0] <= index <= bounds[1]]
+        if len(pages) != 1 or not isinstance(keys, (list, dict)):
+            raise ValueError(f"Question {name!r} needs a single page and stable row keys.")
+        for key, target in rows.items():
+            if key not in keys or isinstance(keys, list) and keys.count(key) != 1:
+                raise ValueError(f"Unknown or ambiguous row {key!r} in question {name!r}.")
+            other, question = items.get(target, (-1, {}))
+            if (
+                target in paired or question.get("question_type") != "free_text"
+                or not index < other <= pages[0][1]
+            ):
+                raise ValueError(
+                    f"Row {key!r} needs its own free_text question after {name!r} on the same page."
+                )
+            settings = configs.get(target) or {}
+            if any(settings.get(k) for k in ("comment", "javascript", "time_limit", "submitting_indicator")):
+                raise ValueError(f"Row text question {target!r} has standalone-only settings.")
+            paired.add(target)
+
+
+def validate_text_prefill(name, prefill, questions):
+    """Only earlier free text or computed scalar values can supply an editable start."""
+    if prefill.source != "answer":
+        return
+    for item in questions:
+        if item.get("question_name") == name:
+            break
+        if item.get("question_name") == prefill.value and (
+            item.get("question_type") == "free_text"
+            or (item.get("question_type") == "compute" and item.get("result_type", "auto") in ("text", "auto"))
+        ):
+            return
+    raise ValueError(f"{name}: initial_text requires an earlier free-text answer or scalar compute")
+
+
+def validate_preselection_sources(name, sources, questions):
+    """Check the declared order and choice inventories before enabling answer review."""
+    if len(set(sources)) != len(sources):
+        raise ValueError(f"{name}: preselect_from repeats a question")
+    earlier = {}
+    for question in questions:
+        if question.get("question_name") == name:
+            options = question.get("question_options")
+            if (not isinstance(options, list) or not options
+                    or not all(isinstance(key, str) and "{" not in key and "}" not in key
+                               for key in options)
+                    or question.get("option_sample_size")):
+                raise ValueError(f"{name}: preselect_from requires fixed choices")
+            for source in sources:
+                prior = earlier.get(source, {})
+                if (prior.get("question_type") != "multiple_choice"
+                        or prior.get("question_options") != options
+                        or prior.get("option_labels") != question.get("option_labels")
+                        or prior.get("option_sample_size")):
+                    raise ValueError(f"{name}: {source!r} must be an earlier multiple-choice question with matching options")
+            return
+        earlier[question.get("question_name")] = question
+    raise ValueError(f"Missing preselection target {name!r}")
+
+
+def validate_bipolar_matrix(question, config):
+    """Check static row identities, endpoint captions and incompatible controls."""
+    def get(key):
+        return question.get(key) if isinstance(question, dict) else getattr(question, key, None)
+
+    rows, options, cells = get("question_items"), get("question_options"), get("cell_labels")
+    if (not isinstance(rows, list) or not rows or not isinstance(options, list) or len(options) < 2
+            or not all(isinstance(r, str) and r.strip() for r in rows)
+            or len(set(rows)) != len(rows) or not isinstance(cells, dict) or set(cells) != set(rows)):
+        raise ValueError("A bipolar matrix needs static rows and cell_labels for every row.")
+    for labels in cells.values():
+        if (not isinstance(labels, list) or len(labels) != len(options)
+                or not all(isinstance(label, str) for label in labels)
+                or not labels[0].strip() or not labels[-1].strip() or any(labels[1:-1])):
+            raise ValueError("A bipolar row needs two endpoint labels and empty intermediate cells.")
+    if (get("item_content") or get("require_all_columns")
+            or get("unique_columns") or get("neutral_option") is not None
+            or config.hot_spot or config.text_highlight or config.row_text_questions):
+        raise ValueError("Bipolar endpoints cannot replace other matrix controls or row media.")
+
+
 def _validate_preselection_targets(
     question_name: str,
     question: QuestionBase,
@@ -1694,6 +2506,63 @@ def _validate_preselection_targets(
     literal, a typo would otherwise be a silent no-op that previews fine and
     preselects nothing in the field.
     """
+    if isinstance(question_schema, MatrixHumanizeSchema) and question_schema.format.type == "bipolar":
+        try:
+            validate_bipolar_matrix(question, question_schema)
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
+    if isinstance(question_schema, MatrixHumanizeSchema) and question_schema.text_highlight is not None:
+        try:
+            question_schema.text_highlight.validate_matrix(
+                getattr(question, "question_items", None), getattr(question, "question_options", None),
+                getattr(question, "neutral_option", None), question_schema,
+            )
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
+    if isinstance(question_schema, MatrixHumanizeSchema) and question_schema.hot_spot is not None:
+        try:
+            question_schema.hot_spot.validate_ratings(
+                getattr(question, "question_items", None), getattr(question, "question_options", None),
+                getattr(question, "neutral_option", None), question_schema,
+            )
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
+    if isinstance(question_schema, CheckboxHumanizeSchema):
+        options = question.question_options
+        if question_schema.hot_spot is not None:
+            try:
+                question_schema.hot_spot.validate_options(options)
+            except ValueError as exc:
+                raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
+        selected = question_schema.preselected_options
+        if getattr(question, "option_sample_size", None) is not None and (selected or question_schema.hot_spot):
+            raise HumanizeSchemaValidationError(
+                f"{question_name}: checkbox sampling cannot guarantee preselected options or hot spot regions."
+            )
+        if selected:
+            if not isinstance(options, list) or any(options.count(label) != 1 for label in selected):
+                raise HumanizeSchemaValidationError(
+                    f"{question_name}: preselected_options must match unique checkbox labels."
+                )
+            maximum = getattr(question, "max_selections", None)
+            if isinstance(maximum, int) and len(selected) > maximum:
+                raise HumanizeSchemaValidationError(
+                    f"{question_name}: preselected_options exceeds max_selections."
+                )
+        return
+    if isinstance(question_schema, MultipleChoiceHumanizeSchema):
+        selected = question_schema.preselected_option
+        options = getattr(question, "question_options", None)
+        if isinstance(question_schema.format, DrillDownFormat):
+            try:
+                question_schema.format.validate_options(options)
+            except ValueError as exc:
+                raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
+        if selected is not None and isinstance(options, list) and options.count(selected) != 1:
+            raise HumanizeSchemaValidationError(
+                f"Preselected option {selected!r} must match one option in question {question_name!r}."
+            )
+        return
     preselection = getattr(question_schema, "preselection", None)
     if preselection is None:
         return
@@ -1713,16 +2582,115 @@ def _validate_preselection_targets(
 def _is_background_question(question: Any) -> bool:
     """Whether a question is answered by the server rather than the respondent.
 
-    Thinking, compute, image generation and detect AI questions all run without
+    Thinking, compute, random, image generation and detect AI questions run without
     the respondent and are never rendered to one, so a group made up entirely of
     them is never shown as a page.
     """
     return isinstance(question, QuestionBase) and (
         getattr(question, "_is_thinking_question", False)
         or isinstance(
-            question, (QuestionCompute, QuestionDetectAI, QuestionImageGeneration)
+            question,
+            (
+                QuestionCompute,
+                QuestionDetectAI,
+                QuestionImageGeneration,
+                QuestionRandom,
+            ),
         )
     )
+
+
+def timer_slot_pages(slot, group, order, pages, reserved):
+    """Validate all possible bindings, including collisions after permutation.
+
+    Called by EDSL and Coopr before a draw exists. Each slot timer owns its
+    pool's pages exclusively. A visit on a skipped page records nothing.
+    """
+    pools = [
+        block["questions"] for block in (order or {}).get("blocks", [])
+        if block.get("fixed_page_slots") is True and block.get("method") == "permute"
+        and slot in block.get("questions", [])
+    ]
+    if len(pools) != 1 or slot not in pages.get(group, ()):
+        raise ValueError("A timer slot must belong to its declared group and one fixed-page shuffle.")
+    pool = pools[0]
+    targets = set()
+    for name in pool:
+        matches = [key for key, members in pages.items() if name in members]
+        if len(matches) != 1:
+            raise ValueError("Each possible timer slot must belong to one named group.")
+        targets.add(matches[0])
+    if targets & reserved:
+        raise ValueError("Another timer can land on the same shuffled page.")
+    reserved.update(targets)
+    return targets
+
+
+def _validate_page_timers(survey: Survey, schema: HumanizeSchema) -> None:
+    settings = schema.survey
+    if not settings or not settings.page_timers:
+        return
+    grouped = settings.presentation == "group"
+    questions = survey.question_names_to_questions()
+    item_names = {item.name for item in survey.recombined_questions_and_instructions()}
+    reserved = {
+        t.page.group for t in settings.page_timers
+        if isinstance(t.page, GroupPage) and not t.slot_question
+    }
+    for timer in settings.page_timers:
+        if isinstance(timer.page, GroupPage):
+            if not grouped or timer.page.group not in survey.question_groups:
+                raise HumanizeSchemaValidationError(
+                    f"Timer {timer.key!r} requires a rendered group page named {timer.page.group!r}."
+                )
+            start, end = survey.question_groups[timer.page.group]
+            members = survey.questions[start : end + 1]
+            if timer.slot_question:
+                pages = {
+                    key: survey.question_names[a:b+1]
+                    for key, (a, b) in survey.question_groups.items()
+                }
+                try:
+                    targets = timer_slot_pages(
+                        timer.slot_question, timer.page.group, survey.question_order, pages, reserved,
+                    )
+                except ValueError as exc:
+                    raise HumanizeSchemaValidationError(str(exc)) from exc
+                members = [questions[name] for key in targets for name in pages[key]]
+        else:
+            item = questions.get(timer.page.question)
+            if grouped or not isinstance(item, QuestionBase):
+                raise HumanizeSchemaValidationError(
+                    f"Timer {timer.key!r} requires a rendered question page named {timer.page.question!r}."
+                )
+            members = [item]
+        conditions = [timer.when_served] if timer.when_served else timer.when_none_served or []
+        if any(
+            name in settings.in_page_conditions
+            or not any(q.question_name == name and not _is_background_question(q) for q in members)
+            for name in conditions
+        ):
+            raise HumanizeSchemaValidationError(
+                f"Timer {timer.key!r} requires a foreground member determined at page load."
+            )
+        if all(_is_background_question(q) for q in members):
+            raise HumanizeSchemaValidationError(
+                f"Timer {timer.key!r} requires a page shown to a respondent."
+            )
+        for question in members:
+            config = schema.questions.get(question.question_name)
+            if question.question_type == "interview" or getattr(
+                config, "time_limit", None
+            ):
+                raise HumanizeSchemaValidationError(
+                    f"Timer {timer.key!r} conflicts with an interview or a question time limit."
+                )
+        for metric in [*timer.metrics, "visit"]:
+            field = f"timing_{timer.key}_{metric}"
+            if field in item_names:
+                raise HumanizeSchemaValidationError(
+                    f"Timer {timer.key!r} would overwrite survey item {field!r}."
+                )
 
 
 def _validate_group_presentation(survey: Survey) -> None:
@@ -1926,6 +2894,9 @@ def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> li
     from fractions import Fraction
     from math import isfinite
 
+    if slider.tick_values is not None:
+        # Every value has already passed the numerical question's constraints.
+        return []
     if question.permissive:
         return []
     if not all(isfinite(value) for value in (slider.min, slider.max, slider.step)):
@@ -1954,13 +2925,30 @@ def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> li
     return messages
 
 
-def refuse_rank_choice_fields(survey):
-    """Refuse a survey with per-choice rank values, which Humanize can't collect."""
+def with_native_question_defaults(survey, schema):
+    """Supply native settings that the human runner reads from its question config."""
+    defaults = {}
     for question in survey.questions:
         if question.question_type == "rank" and question.choice_fields:
             raise HumanizeSchemaValidationError(
                 f"{question.question_name}: Humanize cannot collect per-choice rank values"
             )
+        if (
+            question.question_type in ("checkbox", "checkbox_with_other")
+            and question.exclusive_options
+        ):
+            defaults[question.question_name] = {
+                "exclusive_options": question.exclusive_options
+            }
+        elif question.question_type == "matrix" and question.allow_partial and not question.require_all_columns:
+            defaults[question.question_name] = {"optional": True}
+    if not defaults:
+        return schema
+    schema = schema or {}
+    questions = dict(schema.get("questions") or {})
+    for name, fields in defaults.items():
+        questions[name] = {**fields, **questions.get(name, {})}
+    return {**schema, "questions": questions}
 
 
 # Answered without the respondent. Compute questions are too, but support shared state.
@@ -2097,6 +3085,47 @@ def validate_humanize_schema(
             if matches:
                 message += f" Did you mean {matches[0]!r}?"
             warnings.append(message)
+    settings = validated_schema.survey
+    if settings and (settings.response_reviews or settings.response_summary_on_exit):
+        from .response_reviews import validate_response_reviews
+
+        try:
+            validate_response_reviews(survey, settings)
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(str(exc)) from exc
+    if settings and settings.discard_on_exit:
+        from .discard_on_exit import discard_markers
+
+        try:
+            discard_markers(survey, settings)
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(str(exc)) from exc
+    if settings and settings.entry_quota:
+        try:
+            settings.entry_quota.read_steps(survey)
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(str(exc)) from exc
+    if settings and settings.in_page_conditions:
+        try:
+            validate_in_page_conditions(survey, settings.in_page_conditions, settings.presentation)
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(str(exc)) from exc
+    for policy in (settings.completion_messages, settings.completion_redirects) if settings else ():
+        if policy is None:
+            continue
+        for marker in policy.by_question:
+            if not isinstance(questions.get(marker), QuestionCompute):
+                raise HumanizeSchemaValidationError(f"Completion marker {marker!r} must be a compute question.")
+    for capture in settings.browser_metadata if settings else ():
+        if settings.presentation == "group":
+            window = survey.question_groups.get(capture.page)
+            members = survey.questions[window[0] : window[1] + 1] if window else []
+        else:
+            members = [questions[capture.page]] if capture.page in questions else []
+        if not any(isinstance(q, QuestionBase) and not _is_background_question(q) for q in members):
+            raise HumanizeSchemaValidationError(f"Browser metadata needs a visible page: {capture.page!r}")
+        if capture.storage_name in questions:
+            raise HumanizeSchemaValidationError(f"Browser metadata collides with question {capture.storage_name!r}")
     raw_questions = humanize_schema.get("questions") or {}
 
     # For each question in the schema, validate the raw entry against the
@@ -2135,12 +3164,65 @@ def validate_humanize_schema(
         # an option exists is a fact about the question, and only this function has
         # both halves.
         _validate_preselection_targets(question_name, q, validated_entry)
+        if question_type == "side_by_side" and validated_entry.column_content:
+            keys = {column["key"] for column in q.question_columns}
+            if any(key not in keys or not nodes for key, nodes in validated_entry.column_content.items()):
+                raise HumanizeSchemaValidationError(
+                    f"Table {question_name!r} requires nonempty content on existing column keys."
+                )
+        if question_type == "side_by_side" and validated_entry.optional and any(
+            column.get("required") for column in q.question_columns
+        ):
+            raise HumanizeSchemaValidationError(
+                f"Table {question_name!r} has required columns and cannot be optional."
+            )
+        if isinstance(validated_entry, FreeTextHumanizeSchema) and validated_entry.initial_text:
+            try:
+                validate_text_prefill(
+                    question_name, validated_entry.initial_text,
+                    (item.to_dict() for item in survey.questions),
+                )
+            except ValueError as exc:
+                raise HumanizeSchemaValidationError(str(exc)) from exc
+        if isinstance(validated_entry, MultipleChoiceHumanizeSchema) and validated_entry.preselect_from:
+            try:
+                validate_preselection_sources(
+                    question_name, validated_entry.preselect_from,
+                    (item.to_dict() for item in survey.questions),
+                )
+            except ValueError as exc:
+                raise HumanizeSchemaValidationError(str(exc)) from exc
         _validate_attention_check_sampling(question_name, q, validated_entry)
-        if warnings is not None and isinstance(validated_entry, NumericalHumanizeSchema):
-            if isinstance(validated_entry.format, NumericalFormatSliderSchema):
+        if isinstance(validated_entry, NumericalHumanizeSchema) and isinstance(
+            validated_entry.format, NumericalFormatSliderSchema
+        ):
+            try:
+                validate_slider_answers(validated_entry.format, q.allowed_values)
+            except ValueError as exc:
+                raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
+            if warnings is not None:
                 warnings.extend(_slider_answer_warnings(q, validated_entry.format))
+
+    try:
+        validate_budget_sliders((q.to_dict() for q in survey.questions), raw_questions)
+        validate_numeric_rows(
+            (q.to_dict() for q in survey.questions), survey.question_groups, raw_questions,
+            settings.presentation if settings else None,
+        )
+    except ValueError as exc:
+        raise HumanizeSchemaValidationError(str(exc)) from exc
+
+    if any(isinstance(v, dict) and v.get("row_text_questions") is not None for v in raw_questions.values()):
+        try:
+            validate_matrix_row_text_questions(
+                (q.to_dict() for q in survey.questions), survey.question_groups, raw_questions,
+                settings.presentation if settings else None,
+            )
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(str(exc)) from exc
 
     # Paging by group is a claim about the survey's structure, not about any one
     # question, so it is checked once at the end with the whole survey in hand.
     if validated_schema.survey and validated_schema.survey.presentation == "group":
         _validate_group_presentation(survey)
+    _validate_page_timers(survey, validated_schema)

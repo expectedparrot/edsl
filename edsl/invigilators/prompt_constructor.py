@@ -879,6 +879,8 @@ class PromptConstructor:
             model = getattr(self.question, "_model", None) or self.model
             validate_file_tree_inputs(model, question_instructions.file_references)
             prompts["files_list"] = list(question_instructions.file_references.values())
+        if self.question.question_type == "image_click":
+            prompts.setdefault("files_list", []).append(self.question.stimulus_file())
         _t6 = _time.time()
 
         # Accumulate timings (thread-safe)

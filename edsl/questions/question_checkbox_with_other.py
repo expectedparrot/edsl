@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from jinja2 import Template
 from pydantic import BaseModel, Field, model_validator
 
 from .decorators import inject_exception
+from .write_in_options import primary_write_in, split_write_in
 from .descriptors import OtherOptionTextDescriptor
 from .question_check_box import CheckBoxResponseValidator, QuestionCheckBox
 
@@ -16,6 +17,11 @@ def create_checkbox_with_other_response_model(
     min_selections: Optional[int] = None,
     max_selections: Optional[int] = None,
     permissive: bool = False,
+    exclusive_choices: Optional[list[Any]] = None,
+    exclusive_other: bool = False,
+    inline_other: Optional[str] = None,
+    other_code: Optional[int] = None,
+    write_in_options: Optional[dict[str, str]] = None,
 ):
     """Create a response model accepting choices and ``Other: value`` entries."""
 
@@ -26,31 +32,79 @@ def create_checkbox_with_other_response_model(
 
         @model_validator(mode="after")
         def validate_answer(self):
-            if not permissive:
-                if (
-                    min_selections is not None
-                    and len(self.answer) < min_selections
-                ):
-                    raise ValueError(
-                        f"Must select at least {min_selections} option(s)"
-                    )
-                if (
-                    max_selections is not None
-                    and len(self.answer) > max_selections
-                ):
-                    raise ValueError(
-                        f"Must select at most {max_selections} option(s)"
-                    )
+            prefix = other_option_text + ":"
 
+            def written(value):
+                return (
+                    isinstance(value, str)
+                    and value.startswith(prefix)
+                    and value not in choices
+                )
+
+            selected_labels = self.answer
+            if write_in_options:
+                selected_labels = [
+                    split_write_in(value, choices, write_in_options)[0]
+                    for value in self.answer
+                ]
+                if len(set(selected_labels)) != len(selected_labels):
+                    raise ValueError("Each choice can be selected only once")
+            elif inline_other:
+                if any(value in self.answer[:i] for i, value in enumerate(self.answer)):
+                    raise ValueError("Each choice can be selected only once")
+                selected = [
+                    v
+                    for v in self.answer
+                    if v == other_option_text
+                    or (other_code is not None and v == other_code)
+                    or written(v)
+                ]
+                if len(selected) > 1:
+                    raise ValueError(
+                        "The inline write-in choice can be selected only once"
+                    )
+                if selected and inline_other == "required" and not written(selected[0]):
+                    raise ValueError(
+                        "Text is required for the selected write-in choice"
+                    )
+            has_exclusive_choice = any(
+                choice in (exclusive_choices or [])
+                or (
+                    not write_in_options
+                    and exclusive_other
+                    and isinstance(choice, str)
+                    and (
+                        (choice == other_option_text or written(choice))
+                        if inline_other
+                        else choice.partition(":")[0].strip().casefold()
+                        == other_option_text.casefold()
+                    )
+                )
+                for choice in selected_labels
+            )
+            if has_exclusive_choice:
+                if len(self.answer) != 1:
+                    raise ValueError("Exclusive options must be selected by themselves")
+            if not permissive and not has_exclusive_choice:
+                if min_selections is not None and len(self.answer) < min_selections:
+                    raise ValueError(f"Must select at least {min_selections} option(s)")
+                if max_selections is not None and len(self.answer) > max_selections:
+                    raise ValueError(f"Must select at most {max_selections} option(s)")
+
+            if write_in_options:
+                return self
             for choice in self.answer:
                 if choice in choices or choice == other_option_text:
                     continue
+                if inline_other:
+                    if written(choice) and choice[len(prefix) :].strip():
+                        continue
+                    raise ValueError(f"Invalid inline write-in answer: {choice!r}")
                 if isinstance(choice, str):
-                    prefix, separator, custom_value = choice.partition(":")
+                    label, separator, custom_value = choice.partition(":")
                     if (
                         separator
-                        and prefix.strip().casefold()
-                        == other_option_text.casefold()
+                        and label.strip().casefold() == other_option_text.casefold()
                         and custom_value.strip()
                     ):
                         continue
@@ -67,8 +121,15 @@ class CheckboxWithOtherResponseValidator(CheckBoxResponseValidator):
     """Validate checkbox responses that may contain custom ``Other`` values."""
 
     required_params = CheckBoxResponseValidator.required_params + [
-        "other_option_text"
+        "other_option_text", "write_in_options"
     ]
+
+    def validate(self, raw_edsl_answer_dict, *args, **kwargs):
+        if self.write_in_options:
+            # A text repair could turn an invalid write-in into a different choice.
+            parsed = self._base_validate(self._preprocess(raw_edsl_answer_dict))
+            return self._post_process(self._extract_answer(parsed))
+        return super().validate(raw_edsl_answer_dict, *args, **kwargs)
 
     valid_examples = [
         (
@@ -77,6 +138,8 @@ class CheckboxWithOtherResponseValidator(CheckBoxResponseValidator):
                 "question_options": ["Good", "Great", "OK", "Bad"],
                 "use_code": False,
                 "other_option_text": "Other",
+                "write_in_options": None,
+                "exclusive_options": [],
             },
         )
     ]
@@ -87,6 +150,8 @@ class CheckboxWithOtherResponseValidator(CheckBoxResponseValidator):
                 "question_options": ["Good", "Great", "OK", "Bad"],
                 "use_code": False,
                 "other_option_text": "Other",
+                "write_in_options": None,
+                "exclusive_options": [],
             },
             "Invalid choice",
         )
@@ -97,13 +162,13 @@ class QuestionCheckBoxWithOther(QuestionCheckBox):
     """A checkbox question that also accepts one or more custom responses.
 
     Custom responses use the form ``"Other: response text"`` and may appear
-    in the same answer list as predefined options.
+    in the same answer list as predefined options. To attach one text box
+    per choice, set ``write_in_options`` to a mapping from listed labels to
+    ``"optional"`` or ``"required"``. A choice counts once with or without text.
     """
 
     question_type = "checkbox_with_other"
-    purpose = (
-        "When multiple options can be selected and custom responses are allowed"
-    )
+    purpose = "When multiple options can be selected and custom responses are allowed"
     other_option_text = OtherOptionTextDescriptor()
     _response_model = None
     response_validator_class = CheckboxWithOtherResponseValidator
@@ -112,7 +177,7 @@ class QuestionCheckBoxWithOther(QuestionCheckBox):
         self,
         question_name: str,
         question_text: str,
-        question_options: list[str],
+        question_options: list[str] | str,
         min_selections: Optional[int] = None,
         max_selections: Optional[int] = None,
         include_comment: bool = True,
@@ -121,6 +186,10 @@ class QuestionCheckBoxWithOther(QuestionCheckBox):
         answering_instructions: Optional[str] = None,
         permissive: bool = False,
         other_option_text: str = "Other",
+        exclusive_options: Optional[list[str]] = None,
+        inline_other: Optional[Literal["optional", "required"]] = None,
+        write_in_options: Optional[dict[str, Literal["optional", "required"]]] = None,
+        option_content: Optional[dict[str, list[str | dict]]] = None,
     ):
         super().__init__(
             question_name=question_name,
@@ -133,8 +202,40 @@ class QuestionCheckBoxWithOther(QuestionCheckBox):
             question_presentation=question_presentation,
             answering_instructions=answering_instructions,
             permissive=permissive,
+            exclusive_options=exclusive_options,
+            option_content=option_content,
         )
+        if option_content is not None and not (inline_other or write_in_options):
+            raise ValueError("A picture write-in needs a listed option key.")
+        if write_in_options is not None:
+            if inline_other is not None:
+                raise ValueError("Set either write_in_options or inline_other")
+            other_option_text = primary_write_in(
+                question_options, write_in_options, other_option_text, use_code
+            )
+            self._write_in_options = dict(write_in_options)
         self.other_option_text = other_option_text
+        if inline_other is not None:
+            if (
+                inline_other not in ("optional", "required")
+                # Rendering constructs a fresh question with the resolved
+                # list. Validate the write-in position at that point.
+                or not isinstance(question_options, (list, str))
+                or (isinstance(question_options, list) and other_option_text not in question_options)
+            ):
+                raise ValueError(
+                    "inline_other requires an optional or required write-in at a named option"
+                )
+            self._inline_other = inline_other
+
+    @property
+    def write_in_options(self):
+        return getattr(self, "_write_in_options", None)
+
+    @property
+    def inline_other(self):
+        """Text requirement for one write-in attached to an option in place."""
+        return getattr(self, "_inline_other", None)
 
     def create_response_model(self):
         choices: list[Any]
@@ -144,11 +245,50 @@ class QuestionCheckBoxWithOther(QuestionCheckBox):
             choices = list(self.question_options)
         return create_checkbox_with_other_response_model(
             choices=choices,
+            inline_other=self.inline_other,
+            write_in_options=self.write_in_options,
+            other_code=(
+                self.question_options.index(self.other_option_text)
+                if self.inline_other and self.use_code
+                else None
+            ),
             other_option_text=self.other_option_text,
             min_selections=self.min_selections,
             max_selections=self.max_selections,
             permissive=self.permissive,
+            exclusive_other=self.other_option_text in self.exclusive_options,
+            exclusive_choices=(
+                [
+                    self.question_options.index(option)
+                    for option in self.exclusive_options
+                ]
+                if self._use_code
+                else self.exclusive_options
+            ),
         )
+
+    def _simulate_answer(self, human_readable=True):
+        result = super()._simulate_answer(human_readable=human_readable or bool(self.write_in_options))
+        if self.write_in_options:
+            result["answer"] = [
+                f"{label}: sample" if self.write_in_options.get(label) == "required" else label
+                for label in result["answer"]
+            ]
+        elif self.inline_other == "required":
+            code = (
+                self.question_options.index(self.other_option_text)
+                if not human_readable
+                else None
+            )
+            result["answer"] = [
+                (
+                    f"{self.other_option_text}: sample"
+                    if v in (self.other_option_text, code)
+                    else v
+                )
+                for v in result["answer"]
+            ]
+        return result
 
     def _translate_answer_code_to_answer(self, answer_codes, scenario=None):
         if not self._use_code:
@@ -168,15 +308,20 @@ class QuestionCheckBoxWithOther(QuestionCheckBox):
     @property
     def question_html_content(self) -> str:
         """Return checkbox inputs plus a text field for a custom response."""
-        return Template(
-            """
+        return Template("""
         {% for option in question_options %}
         <div>
         <input type="checkbox" id="{{ question_name }}_{{ loop.index0 }}"
-               name="{{ question_name }}" value="{{ option }}">
-        <label for="{{ question_name }}_{{ loop.index0 }}">{{ option }}</label>
+               name="{{ question_name }}" value="{{ option|e }}">
+        <label for="{{ question_name }}_{{ loop.index0 }}">{{ option|e }}</label>
+        {% if write_in_options and option in write_in_options %}
+        <input type="text" name="{{ question_name }}_other_text_{{ loop.index0 }}" aria-label="{{ option|e }}">
+        {% elif inline_other and option == other_option_text %}
+        <input type="text" name="{{ question_name }}_other_text" aria-label="{{ other_option_text }}">
+        {% endif %}
         </div>
         {% endfor %}
+        {% if not inline_other and not write_in_options %}
         <div>
         <input type="checkbox" id="{{ question_name }}_other"
                name="{{ question_name }}" value="{{ other_option_text }}">
@@ -184,9 +329,11 @@ class QuestionCheckBoxWithOther(QuestionCheckBox):
         <input type="text" id="{{ question_name }}_other_text"
                name="{{ question_name }}_other_text" placeholder="Please specify">
         </div>
-        """
-        ).render(
+        {% endif %}
+        """).render(
             question_name=self.question_name,
+            inline_other=self.inline_other,
+            write_in_options=self.write_in_options,
             question_options=self.question_options,
             other_option_text=self.other_option_text,
         )

@@ -59,8 +59,13 @@ def test_scale_direction_rejects_non_scales_duplicate_targets_and_conflicts():
         question_text="Pick one.",
         question_options=["A", "B"],
     )
+    assert Survey([choice]).randomize_scale_direction("choice").scale_direction_randomization
+    from edsl import QuestionCheckBox
     with pytest.raises(SurveyError, match="only supports QuestionLinearScale"):
-        Survey([choice]).randomize_scale_direction("choice")
+        Survey([QuestionCheckBox("multi", "Pick any", ["A", "B"])]).randomize_scale_direction("multi")
+    with pytest.raises(SurveyError, match="unsampled"):
+        survey = Survey([QuestionMultipleChoice("sample", "Pick", ["A", "B"], option_sample_size=1)])
+        survey.randomize_scale_direction("sample")
 
     scale = QuestionLinearScale(
         question_name="rating",
@@ -270,3 +275,57 @@ def test_cli_sets_and_clears_scale_direction_policy(tmp_path):
         ).scale_direction_randomization
         is None
     )
+
+
+def test_reverse_matrix_columns_preserves_row_answers(monkeypatch):
+    from edsl import QuestionMatrix
+
+    monkeypatch.setattr(random, "getrandbits", lambda bits: 0)
+    prompts = []
+
+    def answer(user_prompt, system_prompt, files_list):
+        prompts.append(user_prompt)
+        return json.dumps({"Tea": "Low", "Coffee": "High"})
+
+    attrs = dict(question_name="rating", question_text="Rate both drinks.",
+                 question_items=["Tea", "Coffee"], question_options=["Low", "Medium", "High"])
+    survey = Survey([QuestionMatrix(**attrs, randomize_items=True)]).randomize_scale_direction("rating")
+    result = Survey.from_dict(survey.to_dict()).by(Model("test", func=answer)).run(
+        disable_remote_inference=True, disable_remote_cache=True, cache=False, stop_on_exception=True,
+    )
+    assert prompts[0].index("High") < prompts[0].index("Medium") < prompts[0].index("Low")
+    assert result.select("question_options.rating").to_list() == [["High", "Medium", "Low"]]
+    assert result.select("answer.rating").to_list() == [{"Tea": "Low", "Coffee": "High"}]
+    labels = {"Tea": ["a", "b", "c"], "Coffee": ["d", "e", "f"]}
+    with pytest.raises(SurveyError, match="cell labels"):
+        Survey([QuestionMatrix(**attrs, cell_labels=labels)]).randomize_scale_direction("rating")
+
+
+def test_shared_reversal_question_and_matrix_results_match_model_prompt(monkeypatch):
+    from edsl import QuestionMatrix
+    monkeypatch.setattr(random, "getrandbits", lambda bits: 0)
+    prompts = []
+
+    def answer(user_prompt, system_prompt, files_list):
+        prompts.append(user_prompt)
+        if "Taste" in user_prompt:
+            return json.dumps({"Tea": "Low", "Coffee": "High"})
+        return "West"
+
+    grid = QuestionMatrix(
+        "taste", "Taste", ["Tea", "Coffee"], ["Low", "High"],
+        randomize_items=True, items_to_reverse=["Tea", "Coffee"], consistent_item_reversal=True,
+    )
+    choice = QuestionMultipleChoice("area", "Area?", ["East", "West", "Other"], use_code=False)
+    survey = Survey([choice, grid], options_to_pin={"area": ["Other"]})
+    survey.randomize_scale_direction("area", "taste", consistent=True)
+    result = Survey.from_dict(survey.to_dict()).by(Model("test", func=answer)).run(
+        disable_remote_inference=True, disable_remote_cache=True, cache=False, stop_on_exception=True,
+    )
+    assert result.select("question_options.area").to_list() == [["West", "East", "Other"]]
+    assert result.select("answer.area").to_list() == ["West"]
+    prompt = next(v for v in prompts if "Taste" in v)
+    assert prompt.index("Coffee") < prompt.index("Tea")
+    assert prompt.index("High") < prompt.index("Low")
+    assert result.select("randomization.matrix_row_orders").to_list() == [{"taste": ["Coffee", "Tea"]}]
+    assert result.select("randomization.scale_directions").to_list() == [{"area": "reverse", "taste": "reverse"}]

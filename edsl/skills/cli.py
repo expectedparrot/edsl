@@ -449,11 +449,45 @@ def matching_skills(search: _SearchQuery, limit: int, *, snippets: bool = False)
                 row = {"name": skill["name"], "description": skill["description"],
                        "match": "section", "show_command": command}
                 if snippets:
-                    row["snippet"] = section
+                    row["snippet"] = {**section, "show_command": command}
                 results.append(row)
                 if len(results) == limit:
                     break
+    # A sentence in a skill overview can match the entire brief. Keep
+    # the runnable design reachable even when that happens. Preserve
+    # direct name, description, section and unrelated content matches.
+    content_only = bool(results) and all(row["match"] == "content" for row in results)
+    if not results or content_only:
+        suggestion = _randomization_match(search, bundles, snippets, require_policy=content_only)
+        if suggestion:
+            others = [row for row in results if row["name"] != suggestion["name"]]
+            return [suggestion, *others][:limit]
     return results
+
+
+def _randomization_match(search, bundles, snippets, *, require_policy=False):
+    """Offer a runnable reference for a recognized design brief."""
+    from .randomization import guide_skill, suggested_guide
+
+    best = suggested_guide(search, require_policy=require_policy)
+    if not best:
+        return None
+    name = guide_skill(best["design"])
+    skill = next((s for s in bundles if s["name"] == name), None)
+    if not skill:
+        return None
+    resource = f"references/{best['design']}.md"
+    path = skill["path"] / resource
+    if not path.is_file():
+        return None
+    row = {"name": name, "description": skill["description"], "match": "partial",
+           "matched_terms": best["matched_terms"], "show_command": best["show_command"]}
+    if snippets:
+        row["snippet"] = _find_snippet(
+            skill, {path: path.read_text(encoding="utf-8")},
+            _SearchQuery(best["brief"]), literal=True,
+        )
+    return row
 
 
 @skills.command("search")
@@ -463,7 +497,11 @@ def matching_skills(search: _SearchQuery, limit: int, *, snippets: bool = False)
 @click.option("--human", is_flag=True, help="Print readable text instead of JSON.")
 @click.option("--snippets", is_flag=True, help="Include a matching passage with source file and line number.")
 def search_skills(terms: tuple[str, ...], limit: int, human: bool, snippets: bool):
-    """Search bundled skills and public research packages by name or method."""
+    """Search bundled skills and public research packages by name or method.
+
+    A recognized randomization brief may return a partial
+    example. Check matched_terms and compare the recipe with the brief.
+    """
     query = " ".join(terms)
     if not query.strip():
         error("USAGE_ERROR", "Enter a search term.", "For example: ep skills search survey piping", EXIT_USAGE)

@@ -118,17 +118,29 @@ class SideBySideResponseValidator(ResponseValidatorABC):
         return {**response, "answer": answer, "comment": rest or None}
 
 
+class TableItemsDescriptor(MatrixItemsDescriptor):
+    def validate(self, value, instance):
+        if isinstance(value, str) and value.startswith("{{") and value.endswith("}}"):
+            return
+        super().validate(value, instance)
+
+
 class QuestionSideBySide(QuestionBase):
     """Ask several questions about each row using a separate scale or entry field per column.
 
     Answers map each row label to its cells by column key. Choice cells contain
     an option (or list for checkboxes). Entry cells map field keys to values.
     Optional cells may be omitted. Each required column needs an answer on every row.
+    Set randomize_items=True to draw one row order across all columns per
+    interview. Specify items_to_pin by exact row label for fixed references.
+    With item_labels, use stable keys as question_items and answer by key.
+    A template can select a nonempty subset of these keys after an earlier
+    answer. Skip the table when no rows are eligible.
     """
 
     question_type = "side_by_side"
     question_text = QuestionTextDescriptor()
-    question_items = MatrixItemsDescriptor()
+    question_items = TableItemsDescriptor()
     response_validator_class = SideBySideResponseValidator
     _response_model = None
 
@@ -136,19 +148,61 @@ class QuestionSideBySide(QuestionBase):
         self,
         question_name: str,
         question_text: str,
-        question_items: list[str],
+        question_items: list[str] | str,
         question_columns: list[dict],
         include_comment: bool = True,
         answering_instructions: str | None = None,
         question_presentation: str | None = None,
+        randomize_items: bool = False,
+        items_to_pin: list[str] | None = None,
+        item_labels: dict[str, str] | None = None,
     ):
         self.question_name = question_name
         self.question_text = question_text
         self.question_items = question_items
+        if isinstance(question_items, str) and not item_labels:
+            raise QuestionCreationValidationError("Dynamic table rows require item_labels")
+        if item_labels is not None:
+            if (
+                not isinstance(item_labels, dict) or not item_labels
+                or not all(
+                    isinstance(k, str) and k and not any(t in k for t in ("{{", "{%", "{#"))
+                    and isinstance(v, str) and v for k, v in item_labels.items()
+                )
+                or isinstance(question_items, list) and set(item_labels) != set(question_items)
+            ):
+                raise QuestionCreationValidationError("Provide one label for every table row key")
+            self._item_labels = dict(item_labels)
         self.question_columns = question_columns
         self.include_comment = include_comment
         self.answering_instructions = answering_instructions
         self.question_presentation = question_presentation
+        if not isinstance(randomize_items, bool):
+            raise QuestionCreationValidationError("randomize_items must be a boolean")
+        if randomize_items:
+            self._randomize_items = True
+        if items_to_pin is not None:
+            if (
+                not isinstance(items_to_pin, list)
+                or not isinstance(question_items, list)
+                or any(not isinstance(item, str) or item not in question_items for item in items_to_pin)
+                or len(set(items_to_pin)) != len(items_to_pin)
+            ):
+                raise QuestionCreationValidationError("Pin each table row by its unique label")
+            if items_to_pin:
+                self._items_to_pin = list(items_to_pin)
+
+    @property
+    def item_labels(self):
+        return getattr(self, "_item_labels", None)
+
+    @property
+    def randomize_items(self) -> bool:
+        return getattr(self, "_randomize_items", False)
+
+    @property
+    def items_to_pin(self) -> list[str]:
+        return getattr(self, "_items_to_pin", [])
 
     @property
     def question_columns(self):
@@ -199,7 +253,7 @@ class QuestionSideBySide(QuestionBase):
         return d
 
     def create_response_model(self):
-        rows = set(self.question_items)
+        rows = None if isinstance(self.question_items, str) else set(self.question_items)
         columns = {
             column["key"]: TableColumn.model_validate(column)
             for column in self.question_columns
@@ -214,6 +268,8 @@ class QuestionSideBySide(QuestionBase):
 
             @model_validator(mode="after")
             def check_cells(self):
+                if rows is None:
+                    raise ValueError("Resolve table rows before validating an answer")
                 if self.answer.keys() - rows or (
                     required and self.answer.keys() != rows
                 ):
@@ -233,6 +289,8 @@ class QuestionSideBySide(QuestionBase):
         return TableResponse
 
     def _simulate_answer(self, human_readable=False):
+        if isinstance(self.question_items, str):
+            raise ValueError("Resolve table rows before simulating an answer")
         def example_cell(column):
             if column["kind"] == "checkbox":
                 return column["options"][:1]
@@ -268,7 +326,7 @@ class QuestionSideBySide(QuestionBase):
         template = Environment(autoescape=True).from_string(
             """
         <table><thead><tr><th></th>{% for c in columns %}<th scope="col">{{ c.label }}</th>{% endfor %}</tr></thead>
-        <tbody>{% for row in rows %}{% set ri = loop.index %}<tr><th scope="row">{{ row }}</th>
+        <tbody>{% for row in rows %}{% set ri = loop.index %}<tr><th scope="row">{{ labels.get(row, row) }}</th>
         {% for c in columns %}{% set name = question_name ~ '_' ~ ri ~ '_' ~ loop.index %}<td>
         {% if c.kind == 'dropdown' %}<select name="{{ name }}" aria-label="{{ row }} {{ c.label }}">
         <option value=""></option>{% for opt in c.options %}<option>{{ opt }}</option>{% endfor %}</select>
@@ -280,7 +338,8 @@ class QuestionSideBySide(QuestionBase):
         )
         return template.render(
             question_name=self.question_name,
-            rows=self.question_items,
+            rows=self.question_items if isinstance(self.question_items, list) else list(self.item_labels),
+            labels=self.item_labels or {},
             columns=self.question_columns,
         )
 

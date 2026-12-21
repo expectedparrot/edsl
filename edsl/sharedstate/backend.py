@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -357,6 +358,33 @@ class SQLiteStateBackend:
         connection = self._connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
+            # A distributed worker can repeat a read after another worker
+            # advanced the state. Pin its observation without retaining the
+            # respondent's full runtime context in the event log.
+            request = {
+                "state_id": operation.state_id,
+                "scope": operation.scope.value,
+                "target": operation.target,
+                "step_id": operation.step_id,
+                "execution_id": operation.execution_id,
+                "runtime_context": dict(operation.runtime_context),
+                "at_sequence": at_sequence,
+            }
+            digest = hashlib.sha256(canonical_data(request).encode()).hexdigest()
+            previous = connection.execute(
+                "SELECT payload FROM state_events WHERE event_id = ?",
+                (operation.read_id,),
+            ).fetchone()
+            if previous is not None:
+                event = json.loads(previous["payload"])
+                if event["kind"] != "read" or event.get("request_hash") != digest:
+                    raise SharedStateRuntimeError(
+                        "state read ID was reused with different content or runtime context"
+                    )
+                return ObservedState(
+                    operation.read_id, operation.state_id, operation.scope.value,
+                    operation.target, event["version"], event["value"],
+                )
             state, version = self._materialized(
                 connection,
                 operation.state_id,
@@ -387,6 +415,7 @@ class SQLiteStateBackend:
                 "kind": "read",
                 "event_id": operation.read_id,
                 "read_id": operation.read_id,
+                "request_hash": digest,
                 "state_id": operation.state_id,
                 "scope": operation.scope.value,
                 "scope_canonical": operation.scope.canonical,

@@ -213,9 +213,23 @@ class QuestionInstructionPromptBuilder:
         """
         from ..prompts import Prompt
 
+        question = self.question
+        if question.question_type == "free_text" and getattr(question, "numeric_range", None):
+            # Resolve only the switch here. Prompt text, prior answers and
+            # FileStores must still go through the normal rendering path.
+            switch = question.numeric_range.get("enabled", "True")
+            if switch.startswith("{{"):
+                from ..questions.question_base_gen_mixin import TemplateRenderer
+
+                replacements = self.qtrb.build_replacement_dict(question.data)
+                enabled = TemplateRenderer().render_string(switch, replacements)
+                if enabled not in ("True", "False"):
+                    raise ValueError("Numeric text range must resolve to True or False")
+                question = copy(question)
+                question._numeric_range = dict(question.numeric_range, enabled=enabled)
         return {
-            "prompt": Prompt(self.question.get_instructions(model=self.model.model)),
-            "data": self.question.data.copy(),
+            "prompt": Prompt(question.get_instructions(model=self.model.model)),
+            "data": question.data.copy(),
         }
 
     @staticmethod

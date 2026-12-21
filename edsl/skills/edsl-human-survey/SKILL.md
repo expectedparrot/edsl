@@ -26,4 +26,6 @@ To share quotas, balanced assignments or other state across respondents, read th
 
 [Schema](references/humanize-schema.md) · [Grouped pages and messages](references/grouped-pages-and-messages.md) · [Background questions](references/background-questions.md) · [Interview questions](references/question-interview.md) · [Interview languages](references/interview-languages.md) · [Partial responses](references/in-progress-responses.md) · [Live edits](references/editing-live-surveys.md)
 
+For Humanize controls used by imported Qualtrics surveys (sliders, timers, in-page conditions, tables, receipts and exits), see the [Humanize recipes for imported surveys](references/qsf-humanize-recipes.md).
+
 Use `edsl:edsl-human-survey-paper` for print layouts, registered forms, scan review and a QR handoff to an online interview. The [paper quick start](references/paper-surveys.md) covers the first proof and registration.

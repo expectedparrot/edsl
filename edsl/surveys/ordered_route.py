@@ -17,6 +17,7 @@ A rule that reads an answer not given yet doesn't fire. Any other error in a
 rule is raised, as in the survey's own navigation, unless ``strict=False``.
 """
 
+from functools import cached_property
 from typing import Any, Iterable, Optional
 
 from .base import EndOfSurvey
@@ -84,6 +85,13 @@ class OrderedRoute:
 
     def _fires(self, rule, env) -> bool:
         """Whether a rule's condition holds. A missing answer means it doesn't."""
+        if rule.prior_answers:
+            # Replays and Back can supply a complete response, including answers
+            # which did not exist when the respondent first reached this rule.
+            current = self.position[self.names[rule.current_q]]
+            hidden = {n for n in rule.prior_answers if self.position.get(n, current) >= current}
+            if hidden:
+                env = {k: v for k, v in env.items() if k.partition(".")[0] not in hidden}
         try:
             return bool(rule.evaluate(env))
         except SurveyRuleCannotEvaluateError as exc:
@@ -106,12 +114,14 @@ class OrderedRoute:
                 return self.position[name]
         return None
 
-    def _settle(self, position: Optional[int], env) -> Optional[str]:
+    def _settle(self, position: Optional[int], env, *, within=None) -> Optional[str]:
         """The first question at or after ``position`` whose before-rules let it be asked."""
         for _ in range(self._limit):
             if position is None or position >= len(self.order):
                 return None
             name = self.order[position]
+            if within is not None and name not in within:
+                return None
             index = self.written[name]
             target = None
             for rule in self.rules.applicable_rules(index, before_rule=True):
@@ -182,12 +192,14 @@ class RespondentSequence:
 
         unselected = list(unselected or ())
         names = survey.question_names
-        unknown = [name for name in unselected if name not in names]
+        known = set(names)
+        omitted = set(unselected)
+        unknown = [name for name in unselected if name not in known]
         if unknown:
             raise SurveyError(f"unselected names unknown questions: {unknown}.")
         if order is not None:
-            asked = [name for name in order if name not in unselected]
-            expected = [name for name in names if name not in unselected]
+            asked = [name for name in order if name not in omitted]
+            expected = [name for name in names if name not in omitted]
             if sorted(asked) != sorted(expected):
                 raise SurveyError(
                     "order must list every question once, in the order this "
@@ -275,27 +287,61 @@ class RespondentSequence:
         env = self.route._env(answers)
         return self.route._settle(self.route.position[name_or_none], env)
 
-    def next_page(self, current_group, answers, include_instructions=True):
-        """The next page, as ``Survey.next_group`` returns it."""
-        from .exceptions import SurveyError
-
-        answers = answers or {}
+    @cached_property
+    def _page_layout(self):
+        """Group membership belongs to the saved order and never reads answers."""
         survey = self.survey
         groups = survey.question_groups
+        indices = survey.question_page_indices(self.route.order)
         members = {
-            group: [n for n in self.route.order if start <= survey.question_name_to_index[n] <= end]
+            group: [n for n in self.route.order if start <= indices[n] <= end]
             for group, (start, end) in groups.items()
         }
         group_of = {n: group for group, page in members.items() for n in page}
 
+        return members, group_of
+
+    def _must_reach_last(self, page):
+        """From any entry on this page, does the route run through its last item?"""
+        route = self.route
+        for left, right in zip(page, page[1:]):
+            if route.position[right] != route.position[left] + 1:
+                return False
+            if route.rules.applicable_rules(route.written[right], before_rule=True):
+                return False
+            if any(
+                rule.priority > -1 or rule.expression != "True"
+                for rule in route.rules.applicable_rules(route.written[left])
+            ):
+                return False
+        return bool(page)
+
+    def next_page(
+        self, current_group, answers, include_instructions=True, *, current_group_reached=False
+    ):
+        """Return the next page in this attempt's order.
+
+        A forward walk can set current_group_reached when this sequence
+        just returned that page with the same answers. A page without
+        internal branches must reach its last question regardless of where
+        it was entered. Still evaluate the exit from that question. An
+        arbitrary resume or a change of answers needs the ordinary check.
+        """
+        from .exceptions import SurveyError
+
+        answers = answers or {}
+        members, group_of = self._page_layout
         if current_group is None:
             start = 0
             target = self.route.first(answers)
         else:
-            if current_group not in groups:
+            if current_group not in members:
                 raise SurveyError(f"Group name {current_group!r} not found in survey.")
             page = members[current_group]
-            reached = [n for n in page if self.route.reaches(n, answers)]
+            reached = (
+                page if current_group_reached and self._must_reach_last(page)
+                else [n for n in page if self.route.reaches(n, answers)]
+            )
             last = reached[-1] if reached else (page[-1] if page else None)
             if last is None:
                 start, target = 0, self.route.first(answers)
@@ -311,14 +357,15 @@ class RespondentSequence:
                 continue
             page = members[group]
             visible = []
+            page_names = set(page)
+            env = self.route._env(answers)
             question = target
             while question is not None and group_of.get(question) == group:
                 visible.append(question)
                 position = self.route.position[question] + 1
-                question = (
-                    self.route.order[position] if position < len(self.route.order) else None
-                )
-                question = self._settle_from(question, answers)
+                # The current page may still need to compute an assignment
+                # before any condition on the next page can be evaluated.
+                question = self.route._settle(position, env, within=page_names)
             if visible:
                 end = self.slot[page[-1]]
                 items = []

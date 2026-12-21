@@ -1,6 +1,6 @@
 ---
 name: edsl-shared-state
-description: Design, validate, run, and inspect EDSL shared-state machines for durable state shared across interviews. Use when responses update common state, adaptive mechanisms, quotas, or scoped group state are required, including in surveys published to human respondents, and to retrieve a human survey's state.
+description: Design, validate, run, and inspect EDSL shared-state machines for durable state shared across interviews. Use when responses update common state, adaptive mechanisms, balanced randomizers, quotas, or scoped group state are required, including in surveys published to human respondents, and to retrieve a human survey's state.
 tags: [edsl, shared-state, state-machine]
 ---
 
@@ -13,3 +13,5 @@ Attach state reads, questions and writes in execution order. Pass a typed answer
 For human respondents, publish the survey with `ep humanize create` and read its state with `ep humanize state current UUID` or `ep humanize state events UUID`. Some question types and settings can't be combined with shared state. See [human surveys](references/human-surveys.md) first.
 
 [Machine definitions and scopes](references/machines-and-scopes.md) · [Survey execution and provenance](references/survey-execution.md) · [Human surveys](references/human-surveys.md) · [Worked examples](references/examples.md) · [CLI validation and simulation](references/cli.md). For respondent-level branching and recovery see `edsl:edsl-orchestration`.
+
+For balanced samples, quotas and nested allocations such as Qualtrics “Evenly Present Elements”, see the [balanced allocation and quota recipes](references/qsf-allocation-recipes.md).

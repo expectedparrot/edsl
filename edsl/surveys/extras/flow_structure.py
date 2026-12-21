@@ -40,6 +40,8 @@ def add_containers(graph, survey):
             if allowed is None
             else f"\n{len(allowed)} allowed orders"
         )
+        if "sample_size" in order:
+            label += f"\nChoose {order['sample_size']} of {len(order['blocks'])} blocks"
         regions.append(
             dict(
                 id=f"order_{i}",

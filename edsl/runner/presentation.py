@@ -4,6 +4,15 @@ from copy import deepcopy
 from typing import Any
 
 
+def served_option_content(question: dict) -> dict:
+    """Restrict the content map to the actual draw before rebuilding or recording it."""
+    if question.get("option_content") and all(k in question["option_content"] for k in question["question_options"]):
+        question = dict(question, option_content={
+            key: question["option_content"][key] for key in question["question_options"]
+        })
+    return question
+
+
 def capture_presentation(
     question: dict[str, Any] | None,
     *,
@@ -17,6 +26,7 @@ def capture_presentation(
     """
     if question is None:
         return None
+    question = served_option_content(question)
     drawing = (
         {"drawing_definition": deepcopy(question)}
         if question.get("question_type") == "drawing"
@@ -34,6 +44,11 @@ def capture_presentation(
                     "question_options",
                     "question_items",
                     "option_labels",
+                    "option_content",
+                    "item_content",
+                    "item_labels",
+                    "column_labels",
+                    "cell_labels",
                 )
                 if key in question
             }

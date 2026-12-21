@@ -1,5 +1,10 @@
 {{question_text}}
-{% if use_code %}
+{% if option_labels is defined and option_labels %}
+{% for option in question_options %}
+{{ option }}: {{ option_labels[option] }}
+{% endfor %}
+Answer with option keys.
+{% elif use_code %}
 The options are
 {% for option in question_options %}
 {{ loop.index0 }}: {{option}}
