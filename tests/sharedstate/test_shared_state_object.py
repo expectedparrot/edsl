@@ -109,8 +109,8 @@ def test_git_package_layout_is_one_file_per_part(tmp_path):
 
     machine_text = (worktree / "machine.json").read_text()
     assert json.loads(machine_text) == state_map.machine.to_dict()
-    # Pretty-printed and key-sorted, so diffs are line-oriented and stable.
-    assert machine_text == json.dumps(state_map.machine.to_dict(), indent=2, sort_keys=True) + "\n"
+    # Pretty-printed in declaration order so field dependencies survive.
+    assert machine_text == json.dumps(state_map.machine.to_dict(), indent=2) + "\n"
 
 
 def test_git_round_trip(tmp_path):
@@ -269,3 +269,22 @@ def test_a_command_input_may_be_called_name():
     assert via_attribute.command == via_command.command == "join"
     assert via_attribute.inputs == {"name": "Ada"}
     assert via_command.inputs == {"name": "Bo"}
+
+
+def test_field_order_survives_package_and_json_inspection(tmp_path):
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+    from edsl.sharedstate import StateType, state_field
+
+    machine = SharedStateMap.example().machine
+    machine.fields["alias"] = state_field(StateType.number(), field("count"))
+    state = SharedStateMap(SharedState(counter=machine), state_id="ordered")
+    package, exported = tmp_path / "ordered.ep", tmp_path / "ordered.json"
+    state.git.save(package, sync_coop=False)
+    loaded = SharedStateMap.git.load(package, sync_coop=False)
+    assert list(loaded.machine.fields) == ["count", "alias"]
+    runner = CliRunner()
+    for args in ([str(package), "--save", str(exported)], [str(exported)]):
+        result = runner.invoke(app, ["inspect", *args])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["state_id"] == "ordered"

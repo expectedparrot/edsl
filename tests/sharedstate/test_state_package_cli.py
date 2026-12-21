@@ -171,3 +171,19 @@ def test_diff_of_revisions_needs_a_package(tmp_path):
     result, envelope = run("state", "diff", str(machine_path))
     assert result.exit_code != 0
     assert envelope["error"]["code"] == "USAGE_ERROR"
+
+
+def test_diff_preserves_numeric_types_and_package_identity(tmp_path, package):
+    path, created = package
+    _, envelope = run("state", "diff", str(tmp_path / "machine.json"), str(path))
+    assert envelope["data"]["after"]["definition_hash"] == created["definition_hash"]
+    assert not envelope["data"]["definition_changed"]
+
+    for initial in (1, 1.0):
+        machine = counter()
+        machine.fields["count"] = state_field(StateType.number(), initial)
+        save_revision(path, machine)
+    _, envelope = run("state", "diff", str(path))
+    data = envelope["data"]
+    assert data["definition_changed"] and "state_id" in data["note"]
+    assert data["field_changes"] == {"count": ["initial"]}

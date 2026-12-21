@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import click
 
+from edsl._data_contracts import canonical_data
+
 from edsl.cli_shared import (
     EXIT_ERROR,
     EXIT_NOT_FOUND,
@@ -109,7 +111,7 @@ def _diff_named(before: dict, after: dict) -> dict:
     return {
         "added": sorted(after.keys() - before.keys()),
         "removed": sorted(before.keys() - after.keys()),
-        "changed": sorted(k for k in before.keys() & after.keys() if before[k] != after[k]),
+        "changed": sorted(k for k in before.keys() & after.keys() if canonical_data(before[k]) != canonical_data(after[k])),
     }
 
 
@@ -125,11 +127,11 @@ def diff_sources(before: _Source, after: _Source) -> dict:
     field_details = {}
     for name in sections["fields"]["changed"]:
         a, b = old["fields"][name], new["fields"][name]
-        field_details[name] = [key for key in sorted(a.keys() | b.keys()) if a.get(key) != b.get(key)]
+        field_details[name] = [key for key in sorted(a.keys() | b.keys()) if key not in a or key not in b or canonical_data(a[key]) != canonical_data(b[key])]
     other = [
         name
         for name in ("complete_when", "close_effects", "algorithms")
-        if old[name] != new[name]
+        if canonical_data(old[name]) != canonical_data(new[name])
     ]
     old_caps = set(before.machine.required_capabilities()["requires"])
     new_caps = set(after.machine.required_capabilities()["requires"])
@@ -137,8 +139,8 @@ def diff_sources(before: _Source, after: _Source) -> dict:
     new_def = (after.state_map.definition.to_dict() if after.state_map else None)
     old_machine, new_machine = before.machine.to_dict(), after.machine.to_dict()
     definition_changed = (
-        old_def != new_def if old_def is not None and new_def is not None
-        else old_machine != new_machine
+        canonical_data(old_def) != canonical_data(new_def) if old_def is not None and new_def is not None
+        else canonical_data(old_machine) != canonical_data(new_machine)
     )
     metadata = {}
     if before.state_map is not None and after.state_map is not None:
@@ -162,8 +164,9 @@ def diff_sources(before: _Source, after: _Source) -> dict:
             "removed": sorted(old_caps - new_caps),
         },
     }
-    if old_def is None or new_def is None:
+    if old_def is None:
         result["before"]["definition_hash"] = definition_fingerprint(old_machine)
+    if new_def is None:
         result["after"]["definition_hash"] = definition_fingerprint(new_machine)
     same_state_id = (
         before.state_map is not None
