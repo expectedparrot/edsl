@@ -437,6 +437,33 @@ def test_blank_answer_a_rule_cannot_use_holds_only_its_copy(tmp_path):
     assert "skip logic" in report["review"][0]["issues"]["conf"]
 
 
+def test_rules_use_the_printed_versions_scenario():
+    from edsl.surveys.paper_local import evaluate, resolve_version
+
+    survey = (
+        Survey(
+            [QuestionYesNo(question_name=name, question_text=f"{name}?") for name in "abcd"]
+        )
+        .add_skip_rule("a", "'{{ scenario.country }}' == 'Peru'")
+        .add_rule("b", "'{{ scenario.country }}' == 'France'", "d")
+    )
+    layout = {"fields": [{"name": name} for name in "abcd"]}
+    answers = dict.fromkeys("abcd", "Yes")
+
+    def presented(country):
+        scenario = Scenario({"country": country})
+        entries, issues, _ = evaluate(
+            resolve_version(survey, scenario), layout, answers, scenario
+        )
+        assert not issues
+        return [name for name, entry in entries.items() if entry["question_presented"]]
+
+    assert presented("Spain") == ["a", "b", "c", "d"]
+    assert presented("France") == ["a", "b", "d"]
+    # A skip rule on the first question.
+    assert presented("Peru") == ["b", "c", "d"]
+
+
 def test_combined_answer_errors_reach_the_review_survey(tmp_path):
     from edsl import QuestionRank
     from edsl.surveys.paper_local import add_review_crops, build_results, read_scans, review_survey
@@ -483,6 +510,111 @@ def test_coded_choices_keep_their_printed_labels(tmp_path):
     )
     assert results.select("answer.color", "answer.tags").to_list() == [("blue", ["a", "c"])]
     assert report["review"] == []
+
+
+@pytest.mark.parametrize("page_size", ["letter", "4x6"])
+def test_number_options_keep_their_type(tmp_path, page_size):
+    from edsl.jobs import Jobs
+
+    schema = {"survey": {"paper": {"print_defaults": {"page_size": page_size}}}}
+    survey = Survey(
+        [
+            QuestionCheckBox(question_name="days", question_text="Days?", question_options=[1, 2, 3]),
+            QuestionMultipleChoice(
+                question_name="size", question_text="Size?", question_options=[10, 2.5], use_code=True
+            ),
+        ]
+    )
+    pdf, _ = build_forms(survey, "Numbers", humanize_schema=schema)
+    blank = tmp_path / "blank.pdf"
+    blank.write_bytes(pdf)
+    fill_pdf(blank, {"days": ["1", "3"], "size": "2.5"}, tmp_path / "f.pdf")
+    report = {}
+    results = Jobs(survey).read_scans(
+        [scan(tmp_path / "f.pdf", tmp_path / "s.pdf")],
+        title="Numbers",
+        humanize_schema=schema,
+        report=report,
+    )
+    assert results.select("answer.days", "answer.size").to_list() == [([1, 3], 2.5)]
+    assert report["review"] == []
+
+
+@pytest.mark.parametrize("options", [[3, 5, 8], ["a", "b", "c"]])
+def test_multipart_choices_keep_their_options(options):
+    from edsl import QuestionDropdown, QuestionMultipleChoiceWithOther, QuestionRank, QuestionTopK
+    from edsl.surveys.paper import render_paper
+    from edsl.surveys.paper_fields import split_answer
+    from edsl.surveys.paper_local import evaluate
+
+    first, _, last = options
+    for question, answer in [
+        (QuestionDropdown(question_name="q", question_text="Q", question_options=options), [str(first)]),
+        (QuestionMultipleChoiceWithOther(question_name="q", question_text="Q", question_options=options), first),
+        (QuestionRank(question_name="q", question_text="Q", question_options=options, num_selections=2), [last, first]),
+        (QuestionTopK(question_name="q", question_text="Q", question_options=options, min_selections=2, max_selections=2), [first, last]),
+    ]:
+        survey = Survey([question])
+        _, layout = render_paper(survey, code=None)
+        (field,) = layout["fields"]
+        printed = list(map(str, answer)) if isinstance(answer, list) else str(answer)
+        marks = dict(zip([p["name"] for p in field["parts"]], split_answer(field, printed)))
+        entries, issues, _ = evaluate(survey, layout, marks, {})
+        assert (entries["q"]["answer"], issues) == (answer, {})
+
+
+@pytest.mark.parametrize("kind", ["multiple_choice", "checkbox"])
+@pytest.mark.parametrize("options", [["Yes", "No"], ["None", "Can't tell", "left blank"], [1, 2]])
+def test_review_choices_stay_apart_from_printed_options(kind, options):
+    from edsl.surveys.paper_local import _person_reply, _review_question, reading_value
+
+    field = dict(name="q", kind=kind, options=options, bubbles=[(0, 0)] * len(options))
+    printed = QuestionFreeText(question_name="q", question_text="Q")
+    asked = _review_question("r", field, printed, "x", "crop", "copy").question_options
+    many = kind == "checkbox"
+
+    def read(choice):
+        return reading_value(field, _person_reply([choice] if many else choice, options))
+
+    for shown, option in zip(asked, options):
+        assert read(shown) == ([option] if many else option)
+    blank, unsure = asked[len(options) :]
+    assert read(blank) == ([] if many else None)
+    with pytest.raises(ValueError, match="could not tell"):
+        read(unsure)
+    if many:
+        # Ticking nothing is a skipped question. Blank with a circle settles nothing.
+        assert _person_reply([], options) is None
+        with pytest.raises(ValueError, match="could not tell"):
+            reading_value(field, _person_reply([asked[0], blank], options))
+
+
+def test_a_reviewer_can_say_no_circles_are_filled(tmp_path):
+    from edsl.surveys.paper_local import (
+        build_results,
+        read_scans,
+        readings_from_results,
+        review_survey,
+        add_review_crops,
+    )
+
+    survey = Survey(
+        [QuestionCheckBox(question_name="c", question_text="Pick", question_options=["x", "y"], max_selections=1)]
+    )
+    pdf, form = build_forms(survey, "Smudge", humanize_schema={})
+    blank = tmp_path / "blank.pdf"
+    blank.write_bytes(pdf)
+    copies, _ = read_scans([scan(blank, tmp_path / "s.pdf")], form)
+    copies[0]["sheets"][0]["answers"]["c"] = ["x", "y"]
+    _, review = build_results(form, copies)
+    add_review_crops(form, copies, review)
+    people = review_survey(form, copies, tmp_path / "crops", only={"copy-0001": review[0]["issues"]})
+    scenario = people.scenarios[0]
+    answered = [{"scenario": scenario, "answer": {"review_001": ["Left blank"]}}]
+    readings = readings_from_results(answered, form, copies)
+    results, review = build_results(form, copies, readings=readings)
+    assert results.select("answer.c").to_list() == [[]]
+    assert not any(item["issues"] for item in review)
 
 
 def test_uncertain_transcriptions_stay_open():

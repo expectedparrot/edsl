@@ -838,6 +838,13 @@ def _submitted(q, field, answers):
     if kind == "budget" and isinstance(answer, list):
         answer = {str(k): amount for k, amount in zip(q.question_options, answer)}
     coded = kind in CODED_KINDS and getattr(q, "use_code", False)
+    if kind in TEXT_CHOICE_KINDS or coded:
+        # The layout holds printed text. Give back the options themselves, such as 1 for "1".
+        by_text = {str(option): option for option in q.question_options}
+        if isinstance(answer, list):
+            answer = [by_text.get(str(choice), choice) for choice in answer]
+        else:
+            answer = by_text.get(str(answer), answer)
     if coded:
         # These validate option codes; Results hold the option text, as in a model run.
         options = list(q.question_options)
@@ -854,11 +861,26 @@ def _submitted(q, field, answers):
 
 
 # Question types that validate option codes when use_code is set.
-CODED_KINDS = {"multiple_choice", "checkbox", "dropdown", "rank"}
+CODED_KINDS = {"multiple_choice", "checkbox", "dropdown", "rank", "top_k"}
+# Question types whose options are printed, and read back, as text. A dropdown's
+# answers are text in any case, unless it uses codes.
+TEXT_CHOICE_KINDS = {
+    "multiple_choice",
+    "checkbox",
+    "likert_five",
+    "yes_no",
+    "rank",
+    "top_k",
+    "multiple_choice_with_other",
+    "checkbox_with_other",
+}
 
 
-def evaluate(survey, layout, answers):
+def evaluate(survey, layout, answers, scenario):
     """Replay skip, stop and jump rules. Returns (entries, issues, notes).
+
+    ``scenario`` is the printed version's, since resolve_version leaves rules as they
+    are and a rule can use ``{{ scenario.field }}``.
 
     Unlike Humanize, an unanswered question is recorded as None rather than blocking
     the whole copy: on a quiz, a blank is a legitimate response.
@@ -870,8 +892,9 @@ def evaluate(survey, layout, answers):
     def blank(name):
         return all(answers.get(key) in (None, "", []) for key in groups.get(name, [name]))
 
+    scenario_values = {f"scenario.{key}": value for key, value in scenario.items()}
     stuck = None
-    q = survey.next_question()
+    q = survey.next_question(None, scenario_values)
     while q != EndOfSurvey:
         name = q.question_name
         if name in values:
@@ -890,7 +913,7 @@ def evaluate(survey, layout, answers):
         )
         values[name] = answer
         try:
-            q = survey.next_question(q, values)
+            q = survey.next_question(q, {**scenario_values, **values})
         except Exception:
             # A rule that cannot use this answer (often a blank) holds only this copy.
             # The rule's own error quotes its template, which must not reach review text.
@@ -994,6 +1017,9 @@ def _instructions(field, question):
 
 def _match_option(field, text):
     for option in field["options"]:
+        if str(option) == str(text):
+            return option
+    for option in field["options"]:
         if str(option).strip().lower() == str(text).strip().lower():
             return option
     raise ValueError(f"{text!r} is not one of the printed options.")
@@ -1006,6 +1032,9 @@ def reading_value(field, text):
     t = str(text if text is not None else "").strip()
     if t.startswith("```"):
         t = t.strip("`").removeprefix("json").strip()
+    if t and not field.get("axis") and t in map(str, field.get("options") or []):
+        # A printed option such as "None" is an answer, not a blank.
+        return [_match_option(field, t)] if field["kind"] == "checkbox" else _match_option(field, t)
     if t.upper() in ("", "BLANK", "NONE"):
         return [] if field.get("kind") == "checkbox" and field.get("bubbles") else None
     # UNCLEAR is the model's reply; ? is what the review survey asks a person to type.
@@ -1106,6 +1135,18 @@ UNSURE_CHOICE = "Can't tell"
 MAX_SCALE_CHOICES = 30
 
 
+def _review_choices(options):
+    """The reviewer's own choices, reworded when a printed option says the same."""
+    taken = {str(option).strip().casefold() for option in options or []}
+
+    def distinct(choice):
+        while choice.casefold() in taken:
+            choice = f"Reviewer: {choice}"
+        return choice
+
+    return distinct(BLANK_CHOICE), distinct(UNSURE_CHOICE)
+
+
 def _flagged(form, copies, only=None):
     """Yield (copy_id, copy, field, question, issue, crop) for every flagged field with a crop.
 
@@ -1141,14 +1182,14 @@ def _review_question(qname, field, question, issue, image_key, position):
         f"**{position}** · The respondent was asked: *{question.question_text}*{label}\n\n"
         f"Flagged because: {issue}\n\n{{{{ scenario.{image_key} }}}}\n\n"
     )
-    extras = [BLANK_CHOICE, UNSURE_CHOICE]
+    extras = list(_review_choices(field.get("options")))
     if field.get("bubbles"):
         options = [str(o) for o in field["options"]]
         if field["kind"] == "checkbox":
             return QuestionCheckBox(
                 question_name=qname,
                 question_text=head + "Which circles are clearly filled?",
-                question_options=options + [UNSURE_CHOICE],
+                question_options=options + extras,
             )
         return QuestionMultipleChoice(
             question_name=qname,
@@ -1240,13 +1281,24 @@ def review_survey(form, copies, folder, only=None):
     return Jobs(Survey(questions)).by(ScenarioList([Scenario(data)]))
 
 
-def _person_reply(answer):
-    """Express a reviewer's typed answer in the reply format reading_value parses."""
+def _person_reply(answer, options=None):
+    """Express a reviewer's typed answer in the reply format reading_value parses.
+
+    None means the reviewer skipped the question. An empty reply means the field is blank.
+    """
     if answer in (None, "", []):
         return None
-    if answer == BLANK_CHOICE:
-        return "BLANK"
-    if answer == UNSURE_CHOICE or (isinstance(answer, list) and UNSURE_CHOICE in answer):
+    if options:
+        blank, unsure = _review_choices(options)
+        chosen = answer if isinstance(answer, list) else [answer]
+        if chosen == [blank]:
+            return ""
+        # Blank along with a circle contradicts itself, so it stays open too.
+        if unsure in chosen or blank in chosen:
+            return "UNCLEAR"
+    elif answer == BLANK_CHOICE:
+        return ""
+    elif answer == UNSURE_CHOICE:
         return "UNCLEAR"
     if isinstance(answer, (list, dict)):
         if isinstance(answer, dict) and not answer.get("strokes"):
@@ -1261,6 +1313,8 @@ def readings_from_results(results, form, copies) -> dict:
     Accepts the Results of running review_job with a model, or the Humanize
     responses to review_survey. With several reviewer responses the last wins.
     """
+
+    from .paper_fields import physical_fields
 
     def check(copy_id, sheets):
         n = int(copy_id.split("-")[1])
@@ -1278,7 +1332,10 @@ def readings_from_results(results, form, copies) -> dict:
             mapping = json.loads(scenario["paper_review_map"])
             for qname, item in mapping.items():
                 check(item["copy"], item["sheets"])
-                reply = _person_reply(result["answer"].get(qname))
+                copy = copies[int(item["copy"].split("-")[1]) - 1]
+                fields = physical_fields(form["layouts"][copy["version"]]["fields"])
+                options = next(f.get("options") for f in fields if f["name"] == item["field"])
+                reply = _person_reply(result["answer"].get(qname), options)
                 if reply is not None:
                     out.setdefault(item["copy"], {})[item["field"]] = (reply, "reviewer", True)
             continue
@@ -1368,7 +1425,9 @@ def build_results(form, copies, *, corrections=None, readings=None):
             answers[name] = value
             issues.pop(name, None)
             notes.pop(name, None)
-        entries, logic_issues, logic_notes = evaluate(survey, layout, answers)
+        entries, logic_issues, logic_notes = evaluate(
+            survey, layout, answers, form["scenarios"][version]
+        )
         notes.update(logic_notes)
         for name, entry in entries.items():
             if not entry["question_presented"]:
