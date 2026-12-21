@@ -112,7 +112,8 @@ def _git_spec() -> GitObjectSpec:
 
 
 def _dump(data: Any) -> str:
-    return json.dumps(data, indent=2, sort_keys=True) + "\n"
+    # Later field initializers may depend on earlier fields.
+    return json.dumps(data, indent=2) + "\n"
 
 
 def _assemble(state: dict, machine: dict) -> dict:
