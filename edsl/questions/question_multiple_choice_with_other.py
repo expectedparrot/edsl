@@ -580,10 +580,7 @@ class QuestionMultipleChoiceWithOther(OptionContentMixin, QuestionBase):
             {% endfor %}
             """).render(name=self.question_name, options=self.question_options, modes=self.write_in_options,
                         labels=self.option_labels or {})
-        if hasattr(self, "option_labels"):
-            option_labels = self.option_labels
-        else:
-            option_labels = {}
+        option_labels = self.option_labels or {}
 
         question_html_content = Template(
             """

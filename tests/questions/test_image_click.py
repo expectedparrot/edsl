@@ -65,6 +65,10 @@ def test_region_membership_is_independent_and_optional():
     for invalid in (
         [{"x": 0, "y": 1}] * 2,
         [{"x": False, "y": 1}],
+        [{"x": -1, "y": 0}],
+        [{"x": 0, "y": -1}],
+        [{"x": 20, "y": 0}],
+        [{"x": 0, "y": 20}],
         [{"x": float("inf"), "y": 0}],
         [{"x": 0}],
         [{"x": 0, "y": 0, "r": 1}],

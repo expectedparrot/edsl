@@ -217,6 +217,9 @@ class QuestionImageClick(QuestionBase):
             @field_validator("answer")
             @classmethod
             def validate_regions(cls, points):
+                for point in points:
+                    if not (0 <= point.x < self.image_width and 0 <= point.y < self.image_height):
+                        raise ValueError("Select a point inside the image.")
                 if self.required_region_groups:
                     hits = self.region_hits(points)
                     if any(
