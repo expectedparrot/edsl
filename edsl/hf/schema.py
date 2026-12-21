@@ -34,6 +34,7 @@ def restore_file(fields):
     # have changed since export. Materialize embedded bytes when path is used.
     result._path = None
     result._temp_path = None
+    result._from_serialization = True
     for key in (
         "base64_string",
         "mime_type",

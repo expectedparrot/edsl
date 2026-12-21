@@ -1,5 +1,62 @@
 # Shared-state worked examples
 
+## Balanced one-of-N allocation
+
+Use the reusable `balanced_allocator` when only total assignment counts need
+balancing. It produces a serializable Machine; it does not balance covariates.
+
+```python
+from edsl import QuestionCompute, Survey
+from edsl.sharedstate import SharedState, SharedStateMap, balanced_allocator, current
+
+states = SharedStateMap(SharedState(allocator=balanced_allocator(["A", "B", "C"])))
+allocator = states.by("study-1").allocator
+assigned = QuestionCompute(
+    question_name="assigned",
+    question_text="{{ shared_state.allocator.alternative }}",
+    result_type="text",
+)
+survey = Survey([
+    allocator.allocate(respondent_id=current.agent.respondent_id),
+    allocator.read(),
+    assigned,
+])
+```
+
+Each agent needs a stable, nonempty text `respondent_id` trait. The before-question
+command atomically reserves a least-assigned alternative with seeded random
+ties. Retrying the same respondent ID preserves the choice and counts it once.
+The private view exposes only that respondent's alternative. The generated seed
+is saved in the definition; pass `seed="rehearsal"` for a reproducible fixture.
+Counts measure reservations, not confirmed presentation or completion. With
+zero initial counts, their range stays at most one under concurrent writes.
+Individual choices depend on transaction order. Reuse the saved state identity,
+scope, and backend on resume; the Survey package alone does not carry the live
+allocation ledger. See `ep results state` for events and snapshots.
+
+## Use a list from state in later questions
+
+A compute question records text by default. With `result_type="json"` it records the
+value itself, so later questions can index or loop over a list. Render the value with
+`tojson`:
+
+```python
+open_slots = QuestionCompute(
+    question_name="open_slots",
+    question_text="{{ shared_state.calendar.open | tojson }}",
+    result_type="json",
+)
+first_slot = QuestionCompute(
+    question_name="first_slot",
+    question_text="{{ open_slots.answer[0] }}",
+    result_type="text",
+)
+```
+
+This assumes a machine named `calendar`, read earlier in the survey, whose view has a
+list named `open`. If the text isn't valid JSON, the answer is the unrendered
+`question_text` and the comment has the error.
+
 ## A typed running ledger
 
 This Machine folds a sequence of amounts into a balance and history. The

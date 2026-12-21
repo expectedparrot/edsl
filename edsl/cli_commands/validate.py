@@ -73,7 +73,7 @@ def register(app: click.Group) -> None:
     @click.option("--allow-scenario-field", multiple=True,
                   help="For Evaluation, restrict compiled scenario context to these field names. Repeat for each permitted field.")
     def validate(file_path, json_data, force_type, allow_scenario_field, warnings_csv, warning_column, warning_code):
-        """Validate a question, survey, job, or judgment evaluation without executing."""
+        """Validate a question, survey, job, Results, or evaluation without executing."""
         if warning_code and not warnings_csv:
             error("USAGE_ERROR", "--warning-code requires --warnings-csv.", exit_code=EXIT_USAGE)
         if warning_column and not warnings_csv:
@@ -132,6 +132,10 @@ def register(app: click.Group) -> None:
                    suggestion="Use --file, --json_data, or pipe JSON via stdin.",
                    exit_code=EXIT_USAGE)
 
+        if not isinstance(raw, dict):
+            error("VALIDATION_ERROR", "Expected a serialized EDSL object (a JSON object).",
+                  exit_code=EXIT_VALIDATION)
+
         warnings_list = []
 
         def report(data):
@@ -160,6 +164,7 @@ def register(app: click.Group) -> None:
                 "FileTree": "file_tree",
                 "Jobs": "job",
                 "Agent": "agent",
+                "Results": "results",
                 "AgentList": "agent_list",
                 "ScenarioList": "scenario_list",
             }
@@ -167,6 +172,8 @@ def register(app: click.Group) -> None:
                 obj_type = serialized_types[class_name]
             elif is_serialized_prompt(raw):
                 obj_type = "prompt"
+            elif "survey" in raw and "data" in raw:
+                obj_type = "results"
             elif "survey" in raw and isinstance(raw.get("survey"), dict):
                 obj_type = "job"
             elif "questions" in raw and isinstance(raw.get("questions"), list):
@@ -213,6 +220,19 @@ def register(app: click.Group) -> None:
             elif obj_type == "question":
                 normalized = _validate_question(raw, warnings_list)
                 report({"valid": True, "object_type": "question", "normalized": normalized})
+            elif obj_type == "results":
+                from edsl.results import Results
+
+                actual = loaded_type or raw.get("edsl_class_name")
+                if actual is not None and actual != "Results":
+                    raise ValueError(f"Expected Results, found {actual}.")
+                if not isinstance(raw.get("data"), list):
+                    raise ValueError("Results.data must be a list of result records.")
+                results = Results.from_dict(raw)
+                report({"valid": True, "object_type": "results",
+                        "validation_scope": "deserialization",
+                        "result_count": len(results),
+                        "question_names": results.survey.question_names})
             elif obj_type == "job":
                 from edsl.jobs import Jobs
                 from .routing_labels import review_routing_labels
@@ -256,7 +276,7 @@ def register(app: click.Group) -> None:
                 report(_validate_prompt(raw, warnings_list))
             else:
                 error("VALIDATION_ERROR", "Could not determine object type from input.",
-                       suggestion="Use --type to specify: question, survey, job, evaluation, file_tree, agent (persona), agent_list (persona_list), scenario_list, prompt.",
+                       suggestion="Use --type to specify: question, survey, job, results, evaluation, file_tree, agent (persona), agent_list (persona_list), scenario_list, prompt.",
                        exit_code=EXIT_VALIDATION)
         except SystemExit:
             raise

@@ -74,3 +74,20 @@ def presentation_order(events, questions):
         "presentation_unknown": unknown,
         "without_usable_start": untimed,
     }
+
+
+def recorded_menu(record, question):
+    """Read either a human display record or a captured model prompt menu."""
+
+    shown = recorded_exposure(record, question)["presented"]
+    attributes = (record.get("question_to_attributes") or {}).get(question) or {}
+    captured = (attributes.get("presentation") or {}).get("version") == 1
+    if shown is False or (shown is not True and not captured):
+        return None
+    provenance = record.get("randomization") or {}
+    menus = provenance.get("presented_options") or {}
+    if question in menus:
+        return menus[question]
+    if captured:
+        return attributes.get("question_options")
+    return None

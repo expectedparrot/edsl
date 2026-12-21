@@ -5,6 +5,8 @@ from __future__ import annotations
 import gzip
 import json
 import re
+import sys
+from contextlib import redirect_stdout
 from itertools import zip_longest
 import shlex
 from pathlib import Path
@@ -19,7 +21,9 @@ from edsl.cli_humanize_helpers import (
     wait_for_delivery as wait_for_delivery_helper,
 )
 from edsl.cli_shared import (
+    EXIT_AUTH,
     EXIT_ERROR,
+    EXIT_NOT_FOUND,
     EXIT_REMOTE,
     EXIT_USAGE,
     EXIT_VALIDATION,
@@ -106,7 +110,7 @@ def validate_local_schema(survey_path, schema_path, *, answers=None, expect_page
         from .humanize_interviews import describe_survey_context
 
         survey = _load_survey_object(survey_path, local=True)
-        humanize_schema_data = _read_json_or_gzip(schema_path)
+        humanize_schema_data = _read_json_or_gzip(schema_path) if schema_path is not None else {}
         schema_warnings = []
         _validate_humanize_schema(survey, humanize_schema_data, survey_path, warnings=schema_warnings)
         if wording_cases is not None and answers is not None:
@@ -123,7 +127,8 @@ def validate_local_schema(survey_path, schema_path, *, answers=None, expect_page
             from .humanize_wording import check_wording
 
             context["wording"] = check_wording(
-                survey, humanize_schema_data, wording_cases, wording_csv, [survey_path, schema_path]
+                survey, humanize_schema_data, wording_cases, wording_csv,
+                [survey_path, schema_path] if schema_path is not None else [survey_path]
             )
         output({"valid": True, **context, "layout": layout}, warnings=[*schema_warnings, *warnings])
     except SystemExit:
@@ -214,6 +219,9 @@ def _check_expected_pages(layout, page_count, page_specs):
 
 def register(humanize: click.Group) -> None:
     from .humanize_contacts import check_contacts
+    from .paper import PAGE_SIZE, collection_options, paper, set_print_defaults
+
+    humanize.add_command(paper)
 
     humanize.add_command(check_contacts)
 
@@ -786,6 +794,29 @@ def register(humanize: click.Group) -> None:
             )
 
 
+    @humanize.command("field-link")
+    @click.argument("human_survey_uuid", type=click.UUID)
+    def humanize_field_link(human_survey_uuid):
+        """Get an offline fieldworker link for an existing Humanize survey."""
+        from edsl.coop import Coop
+        from edsl.coop.exceptions import CoopServerResponseError
+
+        try:
+            data = Coop(interactive=False).create_human_survey_field_link(human_survey_uuid)
+        except CoopServerResponseError as exc:
+            code, exit_code = {
+                401: ("AUTH_ERROR", EXIT_AUTH),
+                403: ("AUTH_ERROR", EXIT_AUTH),
+                404: ("NOT_FOUND", EXIT_NOT_FOUND),
+                422: ("VALIDATION_ERROR", EXIT_VALIDATION),
+            }.get(exc.status_code, ("REMOTE_ERROR", EXIT_REMOTE))
+            error(code, str(exc), exit_code=exit_code)
+        except Exception as exc:
+            error("REMOTE_ERROR", str(exc), exit_code=EXIT_REMOTE)
+        data["commands"] = {"results": f"ep humanize responses {human_survey_uuid} --output responses.ep"}
+        output(data)
+
+
     @humanize.command("pause")
     @click.argument("human_survey_uuid")
     def humanize_pause(human_survey_uuid):
@@ -906,7 +937,34 @@ def register(humanize: click.Group) -> None:
     @click.option("--logo-position", "logo_position", default=None, type=click.Choice(["left", "center", "right"]), help="Where the logo sits in the banner. Omit to use the default.")
     @click.option("--back-button", is_flag=True, default=False, help="Enable Back navigation for respondents.")
     @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question name where Back to earlier questions becomes unavailable. Later questions can still return here.")
+    @collection_options
+    @click.option("--transcribe-handwriting/--no-transcribe-handwriting", default=None, help="Allow owner-requested AI handwriting drafts and print a disclosure.")
+    @click.option("--page-size", type=PAGE_SIZE, help="Printed sheet or card size.")
+    @click.option("--card-logo-asset", "card_logo_asset", default=None, help="Asset UUID to print in the card header. Upload one with 'ep humanize assets upload'.")
+    @click.option("--card-accent", help="Card accent color, e.g. '#005E64'.")
+    @click.option("--card-font", type=click.Choice(["serif", "sans"]), help="Card heading and prompt typeface.")
+    @click.option("--card-label", help="Small heading above the card title.")
+    @click.option("--card-note", help="Short note under the card instructions.")
+    @click.option("--packets", type=click.IntRange(0, 500), help="Default number of numbered packets, one per person.")
+    @click.option("--paper-mode", multiple=True, metavar="QUESTION=MODE", help="Choose auto, paper or online for a question. Repeatable.")
+    @click.option("--allow-online-first/--wait-for-paper", default=None, help="Allow independent online answers before a staff scan.")
+    @click.option("--paper-layout", multiple=True, metavar="QUESTION=LAYOUT", help="Choose x (mark a point), bracket (mark a range), bubbles, lines, grid, boxes, phone or histogram where supported. Repeatable.")
+    @click.option("--writing-lines", multiple=True, metavar="QUESTION=N", help="Set 1 to 20 lines for a free-text question. Repeatable.")
     def humanize_schema_create(
+        collection_mode,
+        collection_instructions,
+        transcribe_handwriting,
+        page_size,
+        card_accent,
+        card_logo_asset,
+        card_font,
+        card_label,
+        card_note,
+        packets,
+        writing_lines,
+        paper_layout,
+        paper_mode,
+        allow_online_first,
         survey_path,
         base_path,
         output_path,
@@ -1001,6 +1059,57 @@ def register(humanize: click.Group) -> None:
             )
             if presentation is not None:
                 _schema_section(schema, "survey")["presentation"] = presentation
+            set_print_defaults(
+                schema,
+                packets=packets,
+                page_size=page_size,
+                collection_mode=collection_mode,
+                collection_instructions=collection_instructions,
+                transcribe_handwriting=transcribe_handwriting,
+            )
+            card = dict(
+                accent=card_accent,
+                font=card_font,
+                label=card_label,
+                note=card_note,
+            )
+            if card_logo_asset:
+                card["logo"] = {"type": "asset", "asset_uuid": card_logo_asset}
+            for key, value in card.items():
+                if value is not None:
+                    _schema_section(schema, "survey", "paper", "style", "card")[
+                        key
+                    ] = value
+            if allow_online_first is not None:
+                _schema_section(schema, "survey", "paper")[
+                    "allow_online_first"
+                ] = allow_online_first
+            for spec in paper_mode:
+                name, sep, mode = spec.partition("=")
+                if not name or not sep or mode not in ("paper", "online", "auto"):
+                    raise ValueError(
+                        "--paper-mode expects QUESTION=paper, online or auto."
+                    )
+                _schema_section(schema, "survey", "paper", "modes")[name] = mode
+            for spec in paper_layout:
+                name, sep, layout = spec.partition("=")
+                if not sep or not name or not layout:
+                    raise ValueError("--paper-layout expects QUESTION=LAYOUT.")
+                _schema_section(schema, "questions", name, "paper")["layout"] = layout
+            for spec in writing_lines:
+                name, sep, lines = spec.partition("=")
+                if (
+                    not sep
+                    or not name
+                    or not lines.isdecimal()
+                    or not 1 <= int(lines) <= 20
+                ):
+                    raise ValueError(
+                        "--writing-lines expects QUESTION=N with N between 1 and 20."
+                    )
+                _schema_section(schema, "questions", name, "paper")["writing_lines"] = (
+                    int(lines)
+                )
             warnings = []
             _validate_humanize_schema(survey, schema, survey_path, warnings=warnings)
             data = {"schema": schema, "valid": True}
@@ -1725,6 +1834,126 @@ def register(humanize: click.Group) -> None:
                 exit_code=EXIT_REMOTE,
             )
 
+    @humanize.group("state", invoke_without_command=True)
+    @click.pass_context
+    def humanize_state(ctx):
+        """Get the data of a survey's shared state: its values now, and every read and
+        write that led to them.
+
+        \b
+        Examples:
+          ep humanize state current <uuid>
+          ep humanize state scopes <uuid>
+          ep humanize state events <uuid> --all --output state-events.jsonl
+        """
+        if ctx.invoked_subcommand is None:
+            output({
+                "commands": ["current", "scopes", "events"],
+                "help": "Use 'ep humanize state <command> --help' for details.",
+            })
+
+    @humanize_state.command("current")
+    @click.argument("human_survey_uuid")
+    @click.option("--scope", default=None, help="The key of the scope to show, from 'ep humanize state scopes'. Default: the one used last.")
+    @click.option("--preview", is_flag=True, default=False, help="Show the state that previews share, instead of respondents'.")
+    def humanize_state_current(human_survey_uuid, scope, preview):
+        """Get each machine's values now and whether it's complete, in one scope:
+        a group of respondents who share a copy of the state.
+
+        summary counts the writes that were applied, changed nothing (noop) or were
+        rejected. Before the first response, scope is null and the values are the
+        starting ones.
+        """
+        try:
+            from edsl.coop import Coop
+
+            output(
+                jsonable(
+                    Coop().get_human_survey_state(
+                        human_survey_uuid, scope=scope, preview=preview
+                    )
+                )
+            )
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check the human survey UUID, scope key, and Expected Parrot API key.",
+                exit_code=EXIT_REMOTE,
+            )
+
+    @humanize_state.command("scopes")
+    @click.argument("human_survey_uuid")
+    @click.option("--after", default=None, help="Only scopes after this one's key, e.g. the next_cursor from an earlier run.")
+    @click.option("--limit", default=200, type=int, help="Scopes per request, at most 200.")
+    @click.option("--all", "fetch_all", is_flag=True, default=False, help="Fetch every scope, not one batch. Requires --output.")
+    @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save scopes to a .json or .jsonl file.")
+    @click.option("--preview", is_flag=True, default=False, help="Get the scopes previews have used, instead of respondents'.")
+    def humanize_state_scopes(human_survey_uuid, after, limit, fetch_all, output_path, preview):
+        """Get the scopes respondents have used, in the order each was first used.
+
+        A scope's value is what its respondents have in common, such as a country.
+        Pass its key as --scope to 'current' or 'events'. A text key includes its
+        double quotes, so wrap it in single quotes: --scope '"US"'.
+        """
+        _humanize_rows(
+            human_survey_uuid,
+            key="scopes",
+            fetch_name="get_human_survey_state_scopes",
+            iterate_name="_iter_human_survey_state_scope_batches",
+            after=after,
+            limit=limit,
+            fetch_all=fetch_all,
+            output_path=output_path,
+            filters={"preview": preview},
+        )
+
+    @humanize_state.command("events")
+    @click.argument("human_survey_uuid")
+    @click.option("--after", default=None, help="Only events after this one's id, e.g. the next_cursor from an earlier run.")
+    @click.option("--limit", default=200, type=int, help="Events per request, at most 200.")
+    @click.option("--response", "response_uuid", default=None, help="Only this response's events.")
+    @click.option("--machine", default=None, help="Only this machine's events.")
+    @click.option("--scope", default=None, help="Only events in the scope with this key, from 'ep humanize state scopes'.")
+    @click.option("--result", default=None, type=click.Choice(["applied", "noop", "rejected", "read"]), help="Only reads, or only writes that changed something, changed nothing or were rejected.")
+    @click.option("--all", "fetch_all", is_flag=True, default=False, help="Fetch every event, not one batch. Requires --output.")
+    @click.option("--output", "-o", "output_path", default=None, type=click.Path(dir_okay=False), help="Save events to a .json or .jsonl file.")
+    @click.option("--preview", is_flag=True, default=False, help="Get the previews' events, instead of respondents'.")
+    def humanize_state_events(human_survey_uuid, after, limit, response_uuid, machine, scope, result, fetch_all, output_path, preview):
+        """Get every read and write of a survey's shared state, oldest first: the
+        response and question, the machine, and what a write changed or a read gave
+        the survey page.
+
+        response_uuid matches agent.response_uuid in the survey's results. Each
+        result carries next_cursor: pass it back as --after, with the same filters,
+        to get only newer events.
+
+        \b
+        Examples:
+          ep humanize state events <uuid> --result rejected
+          ep humanize state events <uuid> --machine balance --result read
+          ep humanize state events <uuid> --all --output state-events.jsonl
+        """
+        _humanize_rows(
+            human_survey_uuid,
+            key="events",
+            fetch_name="get_human_survey_state_events",
+            iterate_name="_iter_human_survey_state_event_batches",
+            after=after,
+            limit=limit,
+            fetch_all=fetch_all,
+            output_path=output_path,
+            filters={
+                "response_uuid": response_uuid,
+                "machine": machine,
+                "scope": scope,
+                "result": result,
+                "preview": preview,
+            },
+        )
+
     @humanize.group("background", invoke_without_command=True)
     @click.pass_context
     def humanize_background(ctx):
@@ -1858,8 +2087,11 @@ def register(humanize: click.Group) -> None:
         """Check whether your account may use custom JavaScript in a humanize schema."""
         try:
             from edsl.coop import Coop
+            from edsl.coop.coop import noninteractive_requests
 
-            allowed = Coop().get_custom_js_access()
+            # A bad key must be an error here, not a login prompt and a "no".
+            with noninteractive_requests(), redirect_stdout(sys.stderr):
+                allowed = Coop().get_custom_js_access()
             data = {"custom_js_allowed": allowed}
             if not allowed:
                 data["next_step"] = (
@@ -1877,6 +2109,32 @@ def register(humanize: click.Group) -> None:
                 exit_code=EXIT_REMOTE,
             )
 
+    @humanize.command("email-access")
+    def humanize_email_access():
+        """Check whether your account may send email from human surveys."""
+        try:
+            from edsl.coop import Coop
+            from edsl.coop.coop import noninteractive_requests
+
+            # A bad key must be an error here, not a login prompt and a "no".
+            with noninteractive_requests(), redirect_stdout(sys.stderr):
+                allowed = Coop().get_humanize_email_access()
+            data = {"email_allowed": allowed}
+            if not allowed:
+                data["next_step"] = (
+                    "Survey email is available on approved accounts only. "
+                    "Email info@expectedparrot.com to request access."
+                )
+            output(data)
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check your Expected Parrot API key with 'ep auth status'.",
+                exit_code=EXIT_REMOTE,
+            )
 
     @humanize_schema.command("get")
     @click.argument("human_survey_uuid")
@@ -2859,10 +3117,15 @@ def register(humanize: click.Group) -> None:
     @humanize_callbacks.command("create")
     @click.argument("human_survey_uuid")
     @click.option("--name", required=True, help="Callback name.")
-    @click.option("--type", "callback_type", required=True, help="Callback event type.")
+    @click.option("--type", "callback_type", help="Callback event type. Defaults to human_survey.answer_matched with --question; use human_survey.response_submitted to check the final answer.")
+    @click.option("--callback-url", "--webhook-url", multiple=True, help="POST matching events to this HTTPS URL. Repeat for multiple destinations.")
+    @click.option("--question", help="Question name for an answer callback.")
+    @click.option("--equals", help="Match this exact answer.")
+    @click.option("--contains", help="Match a list answer containing this exact member.")
+    @click.option("--json-value", is_flag=True, help="Parse the match value as a JSON scalar (e.g. 1 or false).")
     @click.option("--routes", "routes_path", default=None, type=click.Path(exists=True), help="Routes JSON list.")
     @click.option("--max_fires", default=None, type=int, help="Maximum callback fires.")
-    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript"]), help="Create an owner email route with this built-in template.")
+    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_answer_matched"]), help="Create an owner email route with this built-in template.")
     @click.option("--respondent-email-template", default=None, type=click.Choice(["respondent_invitation", "respondent_transcript"]), help="Create a respondent email route with this built-in template.")
     @click.option("--template_file", default=None, type=click.Path(exists=True), help="Inline HTML template file for a respondent email route.")
     @click.option("--respondent_filter", "respondent_filter_path", default=None, type=click.Path(exists=True), help="Respondent filter JSON for respondent email route.")
@@ -2871,6 +3134,7 @@ def register(humanize: click.Group) -> None:
         human_survey_uuid,
         name,
         callback_type,
+        callback_url, question, equals, contains, json_value,
         routes_path,
         max_fires,
         owner_email_template,
@@ -2883,19 +3147,53 @@ def register(humanize: click.Group) -> None:
         try:
             from edsl.coop import Coop
 
+            condition_options = {}
+            match_requested = any(option is not None for option in (question, equals, contains))
+            if match_requested or json_value or callback_type == "human_survey.answer_matched":
+                if callback_type not in (None, "human_survey.answer_matched", "human_survey.response_submitted"):
+                    _humanize_usage_error(
+                        "Answer conditions require --type human_survey.answer_matched "
+                        "or human_survey.response_submitted."
+                    )
+                if not question or (equals is None) == (contains is None):
+                    _humanize_usage_error("Supply --question and exactly one of --equals or --contains.")
+                from edsl.coop.coop_humanize_notifications import AnswerCondition
+
+                callback_type = callback_type or "human_survey.answer_matched"
+                raw = equals if equals is not None else contains
+                try:
+                    condition = AnswerCondition(
+                        question_name=question,
+                        operator="equals" if equals is not None else "contains",
+                        value=json.loads(raw) if json_value else raw,
+                    )
+                except ValueError as exc:
+                    _humanize_usage_error(str(exc))
+                condition_options["answer_condition"] = condition.model_dump()
+                if not callback_url and not routes_path and not owner_email_template:
+                    owner_email_template = "owner_answer_matched"
+            elif not callback_type:
+                _humanize_usage_error("Supply --type or an answer condition.")
+
+            routes = _build_routes_input(
+                routes_path,
+                owner_email_template,
+                respondent_email_template,
+                template_file,
+                respondent_filter_path,
+                subject,
+            )
+            if callback_url:
+                routes = list(routes or [])
+                routes.extend({"channel": "webhook", "subtype": "endpoint", "url": url} for url in callback_url)
+
             output(jsonable(Coop().create_human_survey_callback(
                 human_survey_uuid,
                 name=name,
                 callback_type=callback_type,
-                routes=_build_routes_input(
-                    routes_path,
-                    owner_email_template,
-                    respondent_email_template,
-                    template_file,
-                    respondent_filter_path,
-                    subject,
-                ),
+                routes=routes,
                 max_fires=max_fires,
+                **condition_options,
             )))
         except SystemExit:
             raise
@@ -2972,8 +3270,9 @@ def register(humanize: click.Group) -> None:
     @humanize_callbacks.command("route-add")
     @click.argument("human_survey_uuid")
     @click.argument("callback_uuid")
+    @click.option("--callback-url", "--webhook-url", help="Add a webhook destination for this callback.")
     @click.option("--route", "route_path", default=None, type=click.Path(exists=True), help="Route JSON object.")
-    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript"]), help="Create an owner email route with this built-in template.")
+    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_answer_matched"]), help="Create an owner email route with this built-in template.")
     @click.option("--respondent-email-template", default=None, type=click.Choice(["respondent_invitation", "respondent_transcript"]), help="Create a respondent email route with this built-in template.")
     @click.option("--template_file", default=None, type=click.Path(exists=True), help="Inline HTML template file for a respondent email route.")
     @click.option("--respondent_filter", "respondent_filter_path", default=None, type=click.Path(exists=True), help="Respondent filter JSON for respondent email route.")
@@ -2981,6 +3280,7 @@ def register(humanize: click.Group) -> None:
     def humanize_callbacks_route_add(
         human_survey_uuid,
         callback_uuid,
+        callback_url,
         route_path,
         owner_email_template,
         respondent_email_template,
@@ -2992,18 +3292,15 @@ def register(humanize: click.Group) -> None:
         try:
             from edsl.coop import Coop
 
-            output(jsonable(Coop().add_human_survey_callback_route(
-                human_survey_uuid,
-                callback_uuid,
-                _build_route_input(
-                    route_path,
-                    owner_email_template,
-                    respondent_email_template,
-                    template_file,
-                    respondent_filter_path,
-                    subject,
-                ),
-            )))
+            if callback_url is not None:
+                if any((route_path, owner_email_template, respondent_email_template, template_file, respondent_filter_path, subject)):
+                    _humanize_usage_error("Add one destination at a time with route-add.")
+                route = {"channel": "webhook", "subtype": "endpoint", "url": callback_url}
+            else:
+                route = _build_route_input(route_path, owner_email_template, respondent_email_template,
+                                           template_file, respondent_filter_path, subject)
+
+            output(jsonable(Coop().add_human_survey_callback_route(human_survey_uuid, callback_uuid, route)))
         except SystemExit:
             raise
         except Exception as e:

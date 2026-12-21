@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from ..surveys import Survey
     from ..results import Results
     from ..tasks import TaskHistory
+    from .coop_humanize_notifications import AnswerCondition
     from .coop_human_survey_assets import HumanSurveyAsset
 
 from .exceptions import (
@@ -59,6 +60,8 @@ from .utils import (
 
 from ..jobs.data_structures import AlertOnCompletionConfig
 from .coop_functions import CoopFunctionsMixin
+from .coop_orgs import CoopOrgsMixin
+from .coop_sharing import CoopSharingMixin, check_push_roles
 from .coop_regular_objects import CoopRegularObjects
 from .coop_jobs_objects import CoopJobsObjects
 from .coop_prolific_filters import CoopProlificFilters
@@ -166,7 +169,7 @@ def _git_remote(response) -> dict:
     return {"git_remote_url": url} if url else {}
 
 
-class Coop(CoopFunctionsMixin):
+class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
     """
     Client for the Expected Parrot API that provides cloud-based functionality for EDSL.
 
@@ -1964,117 +1967,6 @@ class Coop(CoopFunctionsMixin):
         return response.json()
 
     ################
-    # Object Sharing
-    ################
-    def get_object_shared_users(self, url_or_uuid: Union[str, UUID]) -> dict:
-        """
-        List all users an object is currently shared with.
-
-        You must be the owner of the object to call this.
-
-        Parameters:
-            url_or_uuid (Union[str, UUID]): The UUID or URL of the object.
-
-        Returns:
-            dict: A dict with:
-                - shared_with: list of dicts with "username" and "email"
-                - unregistered_shared_with: list of dicts with "email" (for non-registered users)
-
-        Raises:
-            CoopServerResponseError: If the server returns an error.
-
-        Example:
-            >>> coop.get_object_shared_users("123e4567-e89b-12d3-a456-426614174000")
-            {'shared_with': [...], 'unregistered_shared_with': [...]}
-        """
-        obj_uuid = self._resolve_to_uuid(url_or_uuid)
-        response = self._send_server_request(
-            uri="api/v0/object/share",
-            method="GET",
-            params={"uuid": obj_uuid},
-        )
-        self._resolve_server_response(response)
-        content = response.json()
-        return {
-            "shared_with": content.get("shared_with", []),
-            "unregistered_shared_with": content.get("unregistered_shared_with", []),
-        }
-
-    def share_object(
-        self, url_or_uuid: Union[str, UUID], username_or_email: str
-    ) -> dict:
-        """
-        Share an object with another Expected Parrot user.
-
-        You must be the owner of the object. The recipient can be identified by
-        username or email address. If no account exists for the email, an invitation
-        is sent and access is granted when they sign up.
-
-        Parameters:
-            url_or_uuid (Union[str, UUID]): The UUID or URL of the object to share.
-            username_or_email (str): The username or email of the recipient.
-
-        Returns:
-            dict: A dict with:
-                - message: Confirmation message
-                - username: The recipient's username (if they have an account)
-                - email: The recipient's email
-
-        Raises:
-            CoopServerResponseError: If the server returns an error (e.g., object not
-                found, already shared, sharing with yourself).
-
-        Example:
-            >>> coop.share_object("123e4567-e89b-12d3-a456-426614174000", "alice")
-            {'message': 'Successfully shared with alice.', 'username': 'alice', 'email': '...'}
-        """
-        obj_uuid = self._resolve_to_uuid(url_or_uuid)
-        response = self._send_server_request(
-            uri="api/v0/object/share",
-            method="POST",
-            payload={"uuid": obj_uuid, "username_or_email": username_or_email},
-        )
-        self._resolve_server_response(response)
-        content = response.json()
-        return {
-            "message": content.get("message"),
-            "username": content.get("username"),
-            "email": content.get("email"),
-        }
-
-    def unshare_object(
-        self, url_or_uuid: Union[str, UUID], username_or_email: str
-    ) -> dict:
-        """
-        Remove a user's access to an object.
-
-        You must be the owner of the object. Accepts either a username or email address.
-
-        Parameters:
-            url_or_uuid (Union[str, UUID]): The UUID or URL of the object.
-            username_or_email (str): The username or email of the user to remove.
-
-        Returns:
-            dict: A dict with a "message" confirmation key.
-
-        Raises:
-            CoopServerResponseError: If the server returns an error (e.g., object not
-                shared with that user).
-
-        Example:
-            >>> coop.unshare_object("123e4567-e89b-12d3-a456-426614174000", "alice")
-            {'message': 'Removed access for alice.'}
-        """
-        obj_uuid = self._resolve_to_uuid(url_or_uuid)
-        response = self._send_server_request(
-            uri="api/v0/object/unshare",
-            method="POST",
-            payload={"uuid": obj_uuid, "username_or_email": username_or_email},
-        )
-        self._resolve_server_response(response)
-        return response.json()
-
-    ################
     # Remote Cache
     ################
     def remote_cache_get(
@@ -3007,8 +2899,16 @@ class Coop(CoopFunctionsMixin):
             raise CoopValueError(
                 "You must specify both a scenario list and a scenario list method to use scenarios with your survey."
             )
+        from .coop_humanize_schema import (
+            refuse_rank_choice_fields,
+            refuse_unsupported_state,
+        )
+
+        refuse_rank_choice_fields(survey)
         if humanize_schema is not None:
             self.validate_human_survey_humanize_schema(survey, humanize_schema)
+        refuse_unsupported_state(survey, humanize_schema)
+        if humanize_schema is not None:
             survey_entry = humanize_schema.get("survey") or {}
             custom_css = survey_entry.get("custom_css")
             if custom_css:
@@ -3125,6 +3025,14 @@ class Coop(CoopFunctionsMixin):
             "agent_list_uuid": response_json.get("agent_list_uuid"),
             "scenario_list_uuid": response_json.get("scenario_list_uuid"),
         }
+
+    def create_human_survey_field_link(self, human_survey_uuid: Union[str, UUID]) -> dict:
+        """Get the offline fieldworker link for the deployed questionnaire version."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/field-link", method="POST"
+        )
+        self._resolve_server_response(response)
+        return response.json()
 
     def pause_human_survey(self, human_survey_uuid: Union[str, UUID]) -> dict:
         """
@@ -3667,22 +3575,36 @@ class Coop(CoopFunctionsMixin):
         callback_type: str,
         routes: Optional[List] = None,
         max_fires: Optional[int] = None,
+        answer_condition: Optional[Union[dict, "AnswerCondition"]] = None,
     ) -> dict:
         """
         Create an event-triggered callback for a human survey.
 
-        Only ``"human_survey_respondent.completed"`` is supported.
-        The survey must have an agent list with an email delivery channel configured.
+        human_survey.answer_matched requires an answer_condition, and
+        human_survey.response_submitted accepts one (checked against the final
+        answers). With a condition, the default route emails the survey owner,
+        including for anonymous responses.
 
         Returns:
             dict: ``{"callback_uuid", "name", "callback_type", "event_config",
             "is_active", "fired_count", "max_fires", "routes": [...]}``
         """
-        from .coop_humanize_notifications import serialize_routes
+        from .coop_humanize_notifications import AnswerCondition, serialize_routes
 
         payload: Dict[str, Any] = {"name": name, "callback_type": callback_type}
+        if callback_type == "human_survey.answer_matched" and answer_condition is None:
+            raise ValueError("human_survey.answer_matched requires an answer_condition.")
+        if answer_condition is not None and callback_type not in (
+            "human_survey.answer_matched", "human_survey.response_submitted"
+        ):
+            raise ValueError(
+                "answer_condition is only supported for human_survey.answer_matched "
+                "and human_survey.response_submitted."
+            )
+        if answer_condition is not None:
+            payload["answer_condition"] = AnswerCondition.model_validate(answer_condition).model_dump()
         if routes is not None:
-            payload["routes"] = serialize_routes(routes)
+            payload["routes"] = serialize_routes(routes, callback=True)
         if max_fires is not None:
             payload["max_fires"] = max_fires
         response = self._send_server_request(
@@ -4121,6 +4043,284 @@ class Coop(CoopFunctionsMixin):
         )
         self._resolve_server_response(response)
         return int(response.json().get("total", 0))
+
+    def get_human_survey_state(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        scope: Optional[str] = None,
+        preview: bool = False,
+    ) -> dict:
+        """
+        Get what a human survey's shared state holds now.
+
+        A scope is a group of respondents who share one copy of the state: all of
+        them, or for example those from one country. The result covers one scope.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            scope: The ``key`` of the scope to return, from
+                ``get_all_human_survey_state_scopes``. Omit for the one used last.
+            preview: Return the state that the survey's previews share, instead of
+                its respondents'.
+
+        Returns:
+            dict: ``scope`` (``key`` and ``value``, or None before the first
+            response), ``machines`` (each one's ``name``, current ``values`` and
+            whether it ``is_complete``) and ``summary`` (``results``, the number of
+            writes that were ``applied``, ``noop`` or ``rejected``;
+            ``responses_with_a_change``; ``last_changed_at``).
+
+        Raises:
+            CoopServerResponseError: If the survey doesn't use shared state, or
+                nobody has used the scope.
+
+        Example:
+            >>> state = coop.get_human_survey_state("your-human-survey-uuid")  # doctest: +SKIP
+            >>> {m["name"]: m["values"] for m in state["machines"]}  # doctest: +SKIP
+        """
+        params: Dict[str, Any] = {"preview": str(preview).lower()}
+        if scope is not None:
+            params["scope"] = scope
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/state",
+            method="GET",
+            params=params,
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def get_human_survey_state_scopes(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 200,
+        preview: bool = False,
+    ) -> dict:
+        """
+        Get one batch of the shared-state scopes respondents have used, in the order
+        each was first used.
+
+        To continue, pass the returned ``next_cursor`` as ``after`` while
+        ``has_more`` is true, with the same ``preview``.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only scopes after this one, given by its ``key``. Omit to
+                start from the first.
+            limit: Scopes to return, at most 200.
+            preview: Return the scopes that previews have used, instead of
+                respondents'.
+
+        Returns:
+            dict: ``{"scopes": [...], "next_cursor", "has_more"}``. A scope's
+            ``value`` is what its respondents have in common, such as a country, and
+            ``key`` is the text to pass as ``scope`` to the other methods.
+
+        Example:
+            >>> batch = coop.get_human_survey_state_scopes("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        params: Dict[str, Any] = {"limit": limit, "preview": str(preview).lower()}
+        if after is not None:
+            params["after"] = after
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/state/scopes",
+            method="GET",
+            params=params,
+        )
+        self._resolve_server_response(response)
+        data = response.json()
+        return {
+            "scopes": data.get("scopes", []),
+            "next_cursor": data.get("next_cursor"),
+            "has_more": bool(data.get("has_more")),
+        }
+
+    def _iter_human_survey_state_scope_batches(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        **options: Any,
+    ) -> Iterator[dict]:
+        """Yield batches from ``get_human_survey_state_scopes``, following the cursor
+        to the end."""
+        while True:
+            batch = self.get_human_survey_state_scopes(
+                human_survey_uuid, after=after, **options
+            )
+            yield batch
+            if not batch["has_more"]:
+                return
+            after = batch["next_cursor"]
+
+    def get_all_human_survey_state_scopes(
+        self, human_survey_uuid: Union[str, UUID], *, preview: bool = False
+    ) -> List[dict]:
+        """
+        Get every shared-state scope respondents have used, in the order each was
+        first used.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            preview: Return the scopes that previews have used, instead of
+                respondents'.
+
+        Returns:
+            list[dict]: One dict per scope, with its ``key`` and ``value``.
+
+        Example:
+            >>> scopes = coop.get_all_human_survey_state_scopes("your-human-survey-uuid")  # doctest: +SKIP
+        """
+        return [
+            scope
+            for batch in self._iter_human_survey_state_scope_batches(
+                human_survey_uuid, preview=preview
+            )
+            for scope in batch["scopes"]
+        ]
+
+    def get_human_survey_state_events(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        limit: int = 200,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        machine: Optional[str] = None,
+        scope: Optional[str] = None,
+        result: Optional[Literal["applied", "noop", "rejected", "read"]] = None,
+        preview: bool = False,
+    ) -> dict:
+        """
+        Get one batch of a human survey's reads and writes of shared state, oldest
+        first.
+
+        To continue, pass the returned ``next_cursor`` as ``after`` while
+        ``has_more`` is true, with the same filters. ``next_cursor`` is returned
+        even when nothing is left, so you can keep it and come back later for only
+        the events that happened since.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only events after this one, given by its ``id``. Omit to
+                start from the first.
+            limit: Events to return, at most 200.
+            response_uuid: Return only this response's events. It's the
+                ``agent.response_uuid`` of the survey's results.
+            machine: Return only events of the machine with this name.
+            scope: Return only events in the scope with this ``key``, from
+                ``get_all_human_survey_state_scopes``.
+            result: Return only reads (``"read"``), or only writes that changed
+                something (``"applied"``), changed nothing (``"noop"``) or were
+                refused (``"rejected"``).
+            preview: Return the previews' events, instead of respondents'.
+
+        Returns:
+            dict: ``{"events": [...], "next_cursor", "has_more"}``. Each event has
+            its ``id``, time (``at``), ``response_uuid``, ``scope``, ``machine`` and
+            ``result``, and the ``question`` it ran before or after (``position``).
+            A write has its ``command``, ``inputs``, ``changes`` and, if refused, a
+            ``reason_code``. A read has the ``value`` it gave the survey page.
+
+        Example:
+            >>> batch = coop.get_human_survey_state_events(  # doctest: +SKIP
+            ...     "your-human-survey-uuid", result="rejected"
+            ... )
+        """
+        params: Dict[str, Any] = {"limit": limit, "preview": str(preview).lower()}
+        filters = {
+            "after": after,
+            "response_uuid": response_uuid,
+            "machine": machine,
+            "scope": scope,
+            "result": result,
+        }
+        params.update(
+            {name: str(value) for name, value in filters.items() if value is not None}
+        )
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/state/events",
+            method="GET",
+            params=params,
+        )
+        self._resolve_server_response(response)
+        data = response.json()
+        return {
+            "events": data.get("events", []),
+            "next_cursor": data.get("next_cursor"),
+            "has_more": bool(data.get("has_more")),
+        }
+
+    def _iter_human_survey_state_event_batches(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        **options: Any,
+    ) -> Iterator[dict]:
+        """Yield batches from ``get_human_survey_state_events``, following the cursor
+        to the end. Holds one batch at a time, so a caller writing each one out never
+        has the whole log in memory."""
+        while True:
+            batch = self.get_human_survey_state_events(
+                human_survey_uuid, after=after, **options
+            )
+            yield batch
+            if not batch["has_more"]:
+                return
+            after = batch["next_cursor"]
+
+    def get_all_human_survey_state_events(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        after: Optional[str] = None,
+        response_uuid: Optional[Union[str, UUID]] = None,
+        machine: Optional[str] = None,
+        scope: Optional[str] = None,
+        result: Optional[Literal["applied", "noop", "rejected", "read"]] = None,
+        preview: bool = False,
+    ) -> List[dict]:
+        """
+        Get every read and write of a human survey's shared state, oldest first, with
+        the filters of ``get_human_survey_state_events``.
+
+        Events that happen while this runs are included, and none comes back twice.
+
+        Parameters:
+            human_survey_uuid: UUID of the human survey.
+            after: Return only events after this one, given by its ``id``. Pass the
+                last event you already have to fetch just the new ones.
+            response_uuid: Return only this response's events.
+            machine: Return only events of the machine with this name.
+            scope: Return only events in the scope with this ``key``.
+            result: Return only events with this result.
+            preview: Return the previews' events, instead of respondents'.
+
+        Returns:
+            list[dict]: One dict per event.
+
+        Example:
+            >>> reads = coop.get_all_human_survey_state_events(  # doctest: +SKIP
+            ...     "your-human-survey-uuid", machine="balance", result="read"
+            ... )
+            >>> {e["response_uuid"]: e["value"] for e in reads}  # doctest: +SKIP
+        """
+        return [
+            event
+            for batch in self._iter_human_survey_state_event_batches(
+                human_survey_uuid,
+                after=after,
+                response_uuid=response_uuid,
+                machine=machine,
+                scope=scope,
+                result=result,
+                preview=preview,
+            )
+            for event in batch["events"]
+        ]
 
     def get_human_survey_interactions(
         self,
@@ -5863,6 +6063,9 @@ class Coop(CoopFunctionsMixin):
 
         if not isinstance(survey, Survey):
             raise CoopObjectTypeError("This is not a survey.")
+        from .coop_humanize_schema import refuse_rank_choice_fields
+
+        refuse_rank_choice_fields(survey)
         if humanize_schema is not None:
             self.validate_human_survey_humanize_schema(survey, humanize_schema)
         survey_dict = survey.to_dict()
@@ -5915,6 +6118,28 @@ class Coop(CoopFunctionsMixin):
         )
         self._resolve_server_response(response)
         return bool(response.json().get("custom_js_allowed"))
+
+    def get_humanize_email_access(self) -> bool:
+        """
+        Whether your account may send email from human surveys.
+
+        Survey email is available on approved accounts only. This covers
+        invitations, reminders, transcripts, and owner alerts. Access follows
+        the survey's owner, so this answers for the human surveys you create.
+
+        Returns:
+            bool: True if human surveys you own may send email.
+
+        Example:
+            >>> coop.get_humanize_email_access()  # doctest: +SKIP
+            False
+        """
+        response = self._send_server_request(
+            uri="api/v0/human-surveys/email-access",
+            method="GET",
+        )
+        self._resolve_server_response(response)
+        return bool(response.json().get("email_allowed"))
 
     def patch_human_survey_css(
         self,
@@ -6143,6 +6368,182 @@ class Coop(CoopFunctionsMixin):
                 scenario = Scenario(response_dict)
                 human_response_scenarios.append(scenario)
             return ScenarioList(human_response_scenarios)
+
+    def create_paper_form(
+        self,
+        human_survey_uuid: str,
+        filename: Optional[str] = None,
+        *,
+        collection_mode: Optional[str] = None,
+        collection_instructions: Optional[str] = None,
+        packets: Optional[int] = None,
+        page_size: Optional[str] = None,
+        transcribe_handwriting: Optional[bool] = None,
+        variants: "Optional[list[dict]]" = None,
+    ) -> dict:
+        """Register a paper form and return its PDF, UUID and layout summary.
+
+        collection_mode selects proctor, self_upload or either. Only proctor
+        disables participant uploads. Organizer scans are always available.
+        Pass variants for a mixed run of fixed question subsets. Each variant
+        supplies its own label, packet count and ordered questions, so omit
+        the top-level packets argument. All share one PDF and upload endpoint.
+        Pass packets=N for N unique sets. By default one-page sheets can be
+        photocopied. Longer forms, and forms that continue online, need one
+        set per person, so packets is required for them. Opting into
+        transcription prints a disclosure. An explicit upload or draft request
+        can then use the survey owner's EP credits for transcription.
+        """
+        import base64
+        import warnings
+
+        from ..surveys.paper import pdf_file
+
+        if collection_mode not in (None, "proctor", "self_upload", "either"):
+            raise ValueError("Choose proctor, self_upload or either.")
+        options = dict(
+            collection_mode=collection_mode,
+            collection_instructions=collection_instructions,
+            packets=packets,
+            page_size=page_size,
+            transcribe_handwriting=transcribe_handwriting,
+        )
+        uri = f"api/v0/human-surveys/{human_survey_uuid}/paper-forms"
+        if variants is not None:
+            if not variants or packets is not None:
+                raise ValueError("Specify a nonempty variants list and omit packets.")
+            uri += "/variants"
+            options["variants"] = variants
+        response = self._send_server_request(
+            uri=uri,
+            method="POST",
+            payload={k: v for k, v in options.items() if v is not None},
+            timeout=180 if variants else 60,
+        )
+        self._resolve_server_response(response)
+        form = response.json()
+        for warning in form["warnings"]:
+            warnings.warn(warning, UserWarning, stacklevel=2)
+        form["pdf"] = pdf_file(base64.b64decode(form.pop("pdf_base64")), filename)
+        return form
+
+    def upload_paper_scan(
+        self,
+        human_survey_uuid: str,
+        form_uuid: str,
+        filename: str,
+        *,
+        idempotency_key: Optional[str] = None,
+        transcribe: bool = False,
+    ) -> dict:
+        """Submit a stack or photo. Reuse idempotency_key when retrying the same file.
+
+        Set transcribe=True to spend the owner's EP credits on pending drafts
+        for a form printed with disclosure. All drafts require human review.
+        """
+        from uuid import uuid4
+
+        url = f"{self.api_url}/api/v0/human-surveys/{human_survey_uuid}/paper-scans"
+        headers = {k: v for k, v in self.headers.items() if k.lower() != "content-type"}
+        with open(filename, "rb") as scan:
+            response = requests.post(
+                url,
+                headers=headers,
+                files={"file": scan},
+                timeout=120,
+                data={
+                    "form_uuid": str(form_uuid),
+                    "idempotency_key": idempotency_key or str(uuid4()),
+                    **({"transcribe": "true"} if transcribe else {}),
+                },
+            )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def list_paper_forms(self, human_survey_uuid: str) -> "list[dict]":
+        """Return registered forms and their printed field maps, newest first."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms", method="GET"
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def get_paper_preview(
+        self, human_survey_uuid, form_uuid, upload_uuid, index, *, sheet=1
+    ) -> bytes:
+        """Get a JPEG review image for a one-based sheet of a pending submission."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}/uploads/{upload_uuid}/{index}",
+            method="GET",
+            params={"sheet": sheet},
+        )
+        self._resolve_server_response(response)
+        return response.content
+
+    def request_paper_upload_drafts(
+        self, human_survey_uuid: str, form_uuid: str, upload_uuid: str
+    ) -> dict:
+        """Queue remaining drafts using the owner's credits. Check get_paper_uploads."""
+        response = self._send_server_request(
+            uri=(
+                f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/"
+                f"{form_uuid}/uploads/{upload_uuid}/transcribe"
+            ),
+            method="POST",
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def request_paper_draft(
+        self, human_survey_uuid, form_uuid, upload_uuid, index, *, question_name: str
+    ) -> dict:
+        """Request a paid handwriting draft for one pending field, without accepting it.
+
+        Only the first successful draft charges the survey owner's EP credits.
+        The server chooses the image crop and payer. Check draft against the preview.
+        """
+        url = (
+            f"{self.api_url}/api/v0/human-surveys/{human_survey_uuid}/paper-forms/"
+            f"{form_uuid}/uploads/{upload_uuid}/{index}/transcribe"
+        )
+        response = requests.post(
+            url, headers=self.headers, timeout=60, json={"question_name": question_name}
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def resolve_paper_review(
+        self,
+        human_survey_uuid,
+        form_uuid,
+        upload_uuid,
+        index,
+        *,
+        answers=None,
+        discard=False,
+    ) -> dict:
+        """Accept a complete typed answer mapping, or explicitly discard this scan."""
+        if discard == (answers is not None):
+            raise ValueError("Provide answers or discard the submission.")
+        # Keep respondent text out of the generic request payload logger.
+        url = f"{self.api_url}/api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}/uploads/{upload_uuid}/{index}"
+        response = requests.post(
+            url,
+            headers=self.headers,
+            timeout=60,
+            json={"answers": answers or {}, "discard": discard},
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def get_paper_uploads(self, human_survey_uuid: str, form_uuid: str) -> "list[dict]":
+        """List uploads, including page status and any outstanding review issues."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}/uploads",
+            method="GET",
+        )
+        self._resolve_server_response(response)
+        return response.json()
 
     def get_human_survey_responses(
         self,
@@ -7681,12 +8082,20 @@ class Coop(CoopFunctionsMixin):
         visibility: Optional[VisibilityType] = "private",
         force: bool = False,
         git_repo: bool = False,
+        share_with: Optional[Mapping[str, str]] = None,
+        org_role: Optional[str] = None,
+        owner_email: Optional[str] = None,
     ) -> "Scenario":
         """
         Upload an EDSL object to Coop via a signed GCS URL (PUT), then confirm the upload.
 
         Parameters:
             object: The EDSL object to upload (e.g. Survey, Scenario).
+            share_with: ``{username_or_email: role}`` to share it with; roles
+                are viewer, commenter and editor (or view, comment, edit).
+            org_role: The role everyone in your org gets.
+            owner_email: Make this Expected Parrot user the owner once it is
+                uploaded; you keep editor access. Not for jobs.
 
         Returns:
             Scenario: Coop upload metadata as a ``Scenario`` so notebooks/terminals keep
@@ -7703,6 +8112,8 @@ class Coop(CoopFunctionsMixin):
 
         # Validate alias before attempting to push
         self._validate_alias(alias)
+        check_push_roles(share_with, org_role)
+        owner_payload = {"owner_email": owner_email} if owner_email else {}
 
         object_type = ObjectRegistry.get_object_type_by_edsl_class(object)
         if object_type == "research_agent_session" and description is None:
@@ -7724,6 +8135,7 @@ class Coop(CoopFunctionsMixin):
                 "visibility": visibility,
                 "object_hash": object_hash,
                 "version": self._edsl_version,
+                **owner_payload,
             },
         )
         response_json = response.json()
@@ -7758,13 +8170,17 @@ class Coop(CoopFunctionsMixin):
 
                 # Get complete metadata after the patch
                 metadata = self.get_metadata(alias_url)
+                self._share_on_push(metadata["uuid"], share_with, org_role)
+                if owner_email:
+                    self.transfer_ownership(metadata["uuid"], owner_email, drop_alias=True)
+                    metadata = self.get_metadata(metadata["uuid"])
 
                 # Return as Scenario for Rich table repr (dict alone loses notebook formatting).
                 return Scenario(
                     {
                         "object_type": object_type,
                         "url": metadata.get("url"),
-                        "alias": alias,
+                        "alias": metadata.get("alias"),
                         "alias_url": metadata.get("alias_url"),
                         "uuid": metadata.get("uuid"),
                         "description": metadata.get("description"),
@@ -7851,13 +8267,22 @@ class Coop(CoopFunctionsMixin):
 
             raise CoopResponseError("No object_uuid was returned from the push request")
 
+        # The pusher still owns it until confirm, so it can share it now.
+        self._share_on_push(object_uuid, share_with, org_role)
+
         # Confirm the upload completion
         confirm_response = self._send_server_request(
             uri="api/v0/object/confirm-upload",
             method="POST",
-            payload={"object_uuid": object_uuid, **({"git_repo": True} if git_repo else {})},
+            payload={
+                "object_uuid": object_uuid,
+                **({"git_repo": True} if git_repo else {}),
+                **owner_payload,
+            },
         )
         self._resolve_server_response(confirm_response)
+        if owner_email:
+            owner_username = self._pushed_owner(object_uuid, owner_email).get("username")
 
         return Scenario(
             {

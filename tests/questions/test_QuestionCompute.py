@@ -1,6 +1,6 @@
 import pytest
 
-from edsl import QuestionCompute
+from edsl import Model, QuestionCompute, Scenario, Survey
 from edsl.questions import QuestionBase
 from edsl.questions.exceptions import QuestionCreationValidationError
 
@@ -52,3 +52,58 @@ def test_text_result_renders_nested_scenario_templates():
         {"label": " {{ scenario.value }} ", "value": "001"}
     )
     assert result["answer"] == " 001 "
+
+
+@pytest.mark.parametrize(
+    "value", [["A", "B"], {"k": [1, None]}, "001", 12, 2.5, True, None, [], ""]
+)
+def test_json_result_keeps_the_value_and_its_type(value):
+    question = QuestionCompute(
+        question_name="code", question_text="{{ value | tojson }}", result_type="json"
+    )
+    question = QuestionBase.from_dict(question.to_dict())
+    assert question.result_type == "json"
+    result = question.answer_question_directly({"value": value})
+    assert result["answer"] == value
+    assert type(result["answer"]) is type(value)
+    assert result["comment"] is None
+
+
+@pytest.mark.parametrize("value", ["not json", "", "NaN", "[1, Infinity]"])
+def test_json_result_reports_invalid_json(value):
+    question = QuestionCompute(
+        question_name="code", question_text="{{ value }}", result_type="json"
+    )
+    result = question.answer_question_directly({"value": value})
+    assert result["answer"] == "{{ value }}"
+    assert "Error during computation" in result["comment"]
+
+
+def test_json_result_can_be_indexed_by_a_later_question():
+    survey = Survey(
+        [
+            QuestionCompute(
+                question_name="eligible",
+                question_text="{{ scenario.arms | tojson }}",
+                result_type="json",
+            ),
+            QuestionCompute(
+                question_name="first",
+                question_text="{{ eligible.answer[0] }}",
+                result_type="text",
+            ),
+        ]
+    )
+    results = (
+        survey.by(Scenario({"arms": ["A", "B"]}))
+        .by(Model("test", canned_response="unused"))
+        .run(
+            disable_remote_inference=True,
+            disable_remote_cache=True,
+            cache=False,
+            stop_on_exception=True,
+        )
+    )
+    assert results.select("answer.eligible", "answer.first").to_list() == [
+        (["A", "B"], "A")
+    ]

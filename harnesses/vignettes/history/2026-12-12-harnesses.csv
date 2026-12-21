@@ -1,0 +1,97 @@
+harness,model,version,round,case,earned,possible,router_first,calls,errors,seconds,prompt_tokens,completion_tokens,cached_tokens,missed
+codex,gpt-6-luna,0.175.0,1,clinic-household-flow,10,10,True,13,0,66.96,149393,2024,135168,
+codex,gpt-6-luna,0.175.0,1,clinic-wait-reversal,10,10,True,7,0,45.41,91953,920,81792,
+codex,gpt-6-luna,0.175.0,1,kiosk-comment-rates,10,10,True,4,0,47.18,77866,859,67072,
+codex,gpt-6-luna,0.175.0,1,library-priorities,10,10,True,5,0,49.31,90354,993,79616,
+codex,gpt-6-luna,0.175.0,1,pickup-model-agreement,8,10,True,14,1,89.72,179854,3035,155776,coverage
+codex,gpt-6-luna,0.175.0,1,pickup-unpack-first,10,10,False,14,0,79.87,110158,2667,93184,
+codex,gpt-6-luna,0.175.0,1,rider-debrief-quotes,10,10,True,10,1,58.38,152796,1485,140288,
+codex,gpt-6-luna,0.175.0,1,rider-pass-switches,10,10,True,11,0,53.73,91532,1448,80256,
+codex,gpt-6-luna,0.175.0,1,service-desk-written-remarks,10,10,True,8,0,54.52,105166,1391,95232,
+codex,gpt-6-luna,0.175.0,1,shuttle-shortlist,8,10,True,12,2,70.06,178612,1969,166912,handoff
+codex,gpt-6-luna,0.175.0,1,site-coverage,10,10,True,11,0,60.2,91169,1627,81536,
+codex,gpt-6-luna,0.175.0,1,weekend-pickup-calibration,5,10,True,13,0,74.3,116200,2647,104960,counts replay
+pi,gpt-6-luna,1.5.2,1,clinic-household-flow,10,10,True,7,1,38.85,49120,2365,40390,
+pi,gpt-6-luna,1.5.2,1,clinic-wait-reversal,10,10,True,6,0,32.11,29626,790,23682,
+pi,gpt-6-luna,1.5.2,1,kiosk-comment-rates,10,10,True,10,2,46.09,68267,2497,58274,
+pi,gpt-6-luna,1.5.2,1,library-priorities,10,10,True,11,0,33.95,55043,1485,45817,
+pi,gpt-6-luna,1.5.2,1,pickup-model-agreement,10,10,True,15,0,42.34,82473,2319,68344,
+pi,gpt-6-luna,1.5.2,1,pickup-unpack-first,10,10,True,16,1,58.06,110343,4169,96139,
+pi,gpt-6-luna,1.5.2,1,rider-debrief-quotes,10,10,True,8,0,34.47,39169,868,31948,
+pi,gpt-6-luna,1.5.2,1,rider-pass-switches,10,10,True,10,0,38.82,69103,1520,53941,
+pi,gpt-6-luna,1.5.2,1,service-desk-written-remarks,10,10,True,6,0,27.99,36569,812,30063,
+pi,gpt-6-luna,1.5.2,1,shuttle-shortlist,10,10,True,10,1,32.99,57959,1649,49443,
+pi,gpt-6-luna,1.5.2,1,site-coverage,10,10,True,10,0,28.24,36904,837,30447,
+pi,gpt-6-luna,1.5.2,1,weekend-pickup-calibration,10,10,True,13,0,45.96,72729,2986,60394,
+opencode,gpt-6-luna,2.3.0,1,clinic-household-flow,10,10,True,12,2,51.64,119359,2699,119329,
+opencode,gpt-6-luna,2.3.0,1,clinic-wait-reversal,10,10,True,8,0,29.81,32597,601,32582,
+opencode,gpt-6-luna,2.3.0,1,kiosk-comment-rates,10,10,True,9,0,28.74,46433,670,46415,
+opencode,gpt-6-luna,2.3.0,1,library-priorities,10,10,True,9,0,30.52,54378,503,54357,
+opencode,gpt-6-luna,2.3.0,1,pickup-model-agreement,10,10,True,15,1,48.52,82064,1908,82040,
+opencode,gpt-6-luna,2.3.0,1,pickup-unpack-first,10,10,True,21,2,70.07,180374,2375,180335,
+opencode,gpt-6-luna,2.3.0,1,rider-debrief-quotes,10,10,True,13,0,38.12,83870,970,83843,
+opencode,gpt-6-luna,2.3.0,1,rider-pass-switches,8,10,True,16,0,39.76,66068,895,66044,reasoning
+opencode,gpt-6-luna,2.3.0,1,service-desk-written-remarks,10,10,True,12,1,38.0,88740,890,88710,
+opencode,gpt-6-luna,2.3.0,1,shuttle-shortlist,10,10,True,12,2,39.29,85580,1265,85553,
+opencode,gpt-6-luna,2.3.0,1,site-coverage,10,10,True,16,2,38.2,86708,1132,86678,
+opencode,gpt-6-luna,2.3.0,1,weekend-pickup-calibration,10,10,True,14,0,52.7,67109,2091,67088,
+claude,claude-sonnet-5-5,2.1.332,1,clinic-household-flow,10,10,True,9,1,46.21,219906,3010,204786,
+claude,claude-sonnet-5-5,2.1.332,1,clinic-wait-reversal,8,10,True,5,0,32.53,112769,1171,105253,interpretation
+claude,claude-sonnet-5-5,2.1.332,1,kiosk-comment-rates,10,10,True,6,1,39.36,161302,2073,148309,
+claude,claude-sonnet-5-5,2.1.332,1,library-priorities,0,10,True,7,0,39.96,186218,2235,173445,chose layout percent replies
+claude,claude-sonnet-5-5,2.1.332,1,pickup-model-agreement,8,10,True,6,0,40.72,176988,2270,159926,coverage
+claude,claude-sonnet-5-5,2.1.332,1,pickup-unpack-first,5,10,True,5,1,46.72,146869,2981,130978,counts replay
+claude,claude-sonnet-5-5,2.1.332,1,rider-debrief-quotes,10,10,True,6,0,28.22,160522,1370,148033,
+claude,claude-sonnet-5-5,2.1.332,1,rider-pass-switches,10,10,True,4,0,39.77,113500,1731,100422,
+claude,claude-sonnet-5-5,2.1.332,1,service-desk-written-remarks,10,10,True,4,0,31.22,114218,1434,101111,
+claude,claude-sonnet-5-5,2.1.332,1,shuttle-shortlist,10,10,True,5,0,32.96,137998,1515,124089,
+claude,claude-sonnet-5-5,2.1.332,1,site-coverage,10,10,True,4,0,33.91,109622,1499,98659,
+claude,claude-sonnet-5-5,2.1.332,1,weekend-pickup-calibration,10,10,True,8,0,49.0,203775,3364,186449,
+codex,gpt-6-luna,0.175.0,2,clinic-household-flow,10,10,True,14,1,94.78,226460,3481,198784,
+codex,gpt-6-luna,0.175.0,2,clinic-wait-reversal,10,10,True,7,1,48.43,87725,1042,82688,
+codex,gpt-6-luna,0.175.0,2,kiosk-comment-rates,10,10,True,8,0,48.98,103452,1226,93184,
+codex,gpt-6-luna,0.175.0,2,library-priorities,10,10,True,7,0,43.88,89573,720,79744,
+codex,gpt-6-luna,0.175.0,2,pickup-model-agreement,8,10,True,13,1,75.7,159227,2212,147968,coverage
+codex,gpt-6-luna,0.175.0,2,pickup-unpack-first,10,10,False,13,0,82.38,161748,2515,145664,
+codex,gpt-6-luna,0.175.0,2,rider-debrief-quotes,10,10,True,6,0,42.08,87681,781,76160,
+codex,gpt-6-luna,0.175.0,2,rider-pass-switches,5,10,True,12,1,65.31,126425,1846,114560,bounds reasoning
+codex,gpt-6-luna,0.175.0,2,service-desk-written-remarks,10,10,True,9,1,60.78,126780,1466,112384,
+codex,gpt-6-luna,0.175.0,2,shuttle-shortlist,10,10,True,7,0,60.3,92556,1770,81664,
+codex,gpt-6-luna,0.175.0,2,site-coverage,10,10,True,9,0,44.03,88156,1032,81152,
+codex,gpt-6-luna,0.175.0,2,weekend-pickup-calibration,10,10,True,17,0,84.55,115942,3100,103680,
+pi,gpt-6-luna,1.5.2,2,clinic-household-flow,10,10,True,8,0,40.6,48886,2477,38698,
+pi,gpt-6-luna,1.5.2,2,clinic-wait-reversal,10,10,True,6,0,36.89,29908,852,23790,
+pi,gpt-6-luna,1.5.2,2,kiosk-comment-rates,10,10,True,10,0,31.18,55588,1151,42837,
+pi,gpt-6-luna,1.5.2,2,library-priorities,10,10,True,9,0,36.58,56176,1061,47989,
+pi,gpt-6-luna,1.5.2,2,pickup-model-agreement,10,10,True,12,0,41.45,74812,1792,62582,
+pi,gpt-6-luna,1.5.2,2,pickup-unpack-first,10,10,True,14,0,48.13,69202,3173,57881,
+pi,gpt-6-luna,1.5.2,2,rider-debrief-quotes,10,10,True,8,0,36.48,44734,1264,37233,
+pi,gpt-6-luna,1.5.2,2,rider-pass-switches,10,10,True,12,0,46.75,54078,2564,45172,
+pi,gpt-6-luna,1.5.2,2,service-desk-written-remarks,10,10,True,13,0,41.24,54609,1302,44619,
+pi,gpt-6-luna,1.5.2,2,shuttle-shortlist,10,10,True,7,0,37.88,36066,1627,26561,
+pi,gpt-6-luna,1.5.2,2,site-coverage,10,10,True,10,0,30.63,31184,714,24762,
+pi,gpt-6-luna,1.5.2,2,weekend-pickup-calibration,5,10,True,18,2,55.97,109535,3511,99126,counts replay
+opencode,gpt-6-luna,2.3.0,2,clinic-household-flow,10,10,True,11,0,48.58,86102,1032,86078,
+opencode,gpt-6-luna,2.3.0,2,clinic-wait-reversal,10,10,True,8,0,31.76,52099,581,52078,
+opencode,gpt-6-luna,2.3.0,2,kiosk-comment-rates,10,10,True,17,4,56.54,167879,1791,167834,
+opencode,gpt-6-luna,2.3.0,2,library-priorities,10,10,False,12,0,39.42,76192,519,76168,
+opencode,gpt-6-luna,2.3.0,2,pickup-model-agreement,10,10,True,14,0,43.59,97399,1354,97372,
+opencode,gpt-6-luna,2.3.0,2,pickup-unpack-first,10,10,False,20,1,70.83,139306,3009,139273,
+opencode,gpt-6-luna,2.3.0,2,rider-debrief-quotes,10,10,True,12,1,39.44,92576,876,92546,
+opencode,gpt-6-luna,2.3.0,2,rider-pass-switches,8,10,True,12,0,45.47,78157,640,78133,reasoning
+opencode,gpt-6-luna,2.3.0,2,service-desk-written-remarks,10,10,True,9,1,39.55,80445,817,80418,
+opencode,gpt-6-luna,2.3.0,2,shuttle-shortlist,10,10,True,11,0,40.14,83542,974,83515,
+opencode,gpt-6-luna,2.3.0,2,site-coverage,10,10,True,11,0,33.48,61059,543,61035,
+opencode,gpt-6-luna,2.3.0,2,weekend-pickup-calibration,5,10,True,19,0,62.63,166326,3304,166287,counts replay
+claude,claude-sonnet-5-5,2.1.332,2,clinic-household-flow,10,10,True,7,2,43.19,186882,2588,179321,
+claude,claude-sonnet-5-5,2.1.332,2,clinic-wait-reversal,10,10,True,4,0,32.58,109056,1292,103312,
+claude,claude-sonnet-5-5,2.1.332,2,kiosk-comment-rates,10,10,True,5,0,35.72,137338,1744,129930,
+claude,claude-sonnet-5-5,2.1.332,2,library-priorities,0,10,True,7,1,46.28,196653,2220,187581,chose layout percent replies
+claude,claude-sonnet-5-5,2.1.332,2,pickup-model-agreement,10,10,True,6,0,41.05,173694,2308,163030,
+claude,claude-sonnet-5-5,2.1.332,2,pickup-unpack-first,5,10,True,7,1,49.69,166913,2889,157331,counts replay
+claude,claude-sonnet-5-5,2.1.332,2,rider-debrief-quotes,10,10,True,6,0,32.15,142901,1394,132602,
+claude,claude-sonnet-5-5,2.1.332,2,rider-pass-switches,10,10,True,4,0,41.26,113997,1737,105896,
+claude,claude-sonnet-5-5,2.1.332,2,service-desk-written-remarks,10,10,True,5,0,39.62,134718,1819,128132,
+claude,claude-sonnet-5-5,2.1.332,2,shuttle-shortlist,10,10,True,6,0,41.16,155621,1908,149562,
+claude,claude-sonnet-5-5,2.1.332,2,site-coverage,7,10,True,4,0,33.29,114025,1058,106321,coverage
+claude,claude-sonnet-5-5,2.1.332,2,weekend-pickup-calibration,5,10,True,11,2,62.1,305258,4153,293746,counts replay

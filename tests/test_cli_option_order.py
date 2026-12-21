@@ -122,3 +122,34 @@ def test_csv_can_select_a_warning_family_from_a_mixed_review(tmp_path):
         assert list(csv.DictReader(stream)) == [
             {"rule_question": "alert", "label": "Retired fare"}
         ]
+
+
+def test_sample_size_patch_preserves_dynamic_source_and_coding(tmp_path):
+    draft = tmp_path / "draft.ep"
+    revised = tmp_path / "revised.ep"
+    question = QuestionMultipleChoice(
+        question_name="plan",
+        question_text="Choose your plan.",
+        question_options="{{ scenario.offers }}",
+        use_code=True,
+    )
+    Survey([question]).git.save(draft, sync_coop=False)
+    before = draft.read_bytes()
+    reply = CliRunner().invoke(
+        app,
+        [
+            "surveys",
+            "update-question",
+            str(draft),
+            "plan",
+            "--patch",
+            '{"option_sample_size":2}',
+            "--output",
+            str(revised),
+        ],
+    )
+    assert reply.exit_code == 0, reply.output
+    assert json.loads(reply.output)["status"] == "ok"
+    assert draft.read_bytes() == before
+    saved = Survey.git.load(revised, sync_coop=False).questions[0]
+    assert saved.to_dict() == {**question.to_dict(), "option_sample_size": 2}

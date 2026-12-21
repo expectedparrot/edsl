@@ -127,10 +127,10 @@ Every response carries these fields, so you can tell agent responses apart:
 
 | Field | Description |
 |-------|-------------|
-| `agent.collection_interface` | `browser`, or `agent_http` for an agent response. |
-| `agent.participation_mode` | The survey's mode when the attempt started. Empty for browser responses. |
+| `agent.collection_interface` | `browser`, `agent_http` for an agent response, `fieldwork` for an [offline interview](/en/latest/offline_surveys), `paper` for a printed survey, or `paper_and_browser` for one with paper and online parts. |
+| `agent.participation_mode` | The survey's mode when the attempt started. Empty for browser and fieldwork responses. |
 | `agent.client_name_self_reported` | The agent's client, as the agent reported it (e.g. `Claude Code`). Not verified. |
 | `agent.model_name_self_reported` | The agent's model, as the agent reported it. Not verified. |
-| `agent.handed_off_questions` | The questions the participant answered in their browser through a handoff. Empty for browser responses. |
+| `agent.handed_off_questions` | The questions the participant answered in their browser through a handoff. Empty for browser and fieldwork responses. |
 
 The survey's page on Expected Parrot also has an **AI agents** tab showing the current config.
