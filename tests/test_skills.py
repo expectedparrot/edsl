@@ -483,3 +483,17 @@ def test_claude_forms_hooks_let_the_session_continue_when_the_server_fails(tmp_p
     forms = [hook for entries in hooks.values() for entry in entries
              for hook in entry["hooks"] if hook["type"] == "mcp_tool"]
     assert forms and all(hook["onFailure"] == "continue" for hook in forms)
+
+
+def test_copy_conflict_preserves_installed_links(tmp_path):
+    from edsl.skills.cli import SKILLS_ROOT
+
+    for name in ("edsl-harness", "edsl-surveys"):
+        (tmp_path / name).symlink_to(SKILLS_ROOT / name, target_is_directory=True)
+    (tmp_path / "expectedparrot").symlink_to(tmp_path / "another-install")
+    result = CliRunner().invoke(skills_command, [
+        "install", "--target", str(tmp_path), "--skill", "expectedparrot"
+    ])
+    assert json.loads(result.output)["error"]["code"] == "SKILL_CONFLICT"
+    for name in ("edsl-harness", "edsl-surveys"):
+        assert (tmp_path / name).readlink() == SKILLS_ROOT / name

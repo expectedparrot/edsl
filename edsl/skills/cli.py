@@ -690,6 +690,17 @@ def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, execu
     selected = [by_name[name] for name in selected_names] if selected_names else available
 
     target.mkdir(parents=True, exist_ok=True)
+    for skill in selected:
+        dest = target / skill["name"]
+        if dest.is_symlink() and dest.readlink() == skill["path"]:
+            continue
+        if dest.is_symlink() or (link and dest.exists()):
+            error("SKILL_CONFLICT", f"Skill already exists at {dest}.",
+                  "Move the existing entry to a backup directory and rerun the command.",
+                  exit_code=EXIT_USAGE)
+        if not link and dest.exists() and not dest.is_dir():
+            error("USAGE_ERROR", f"Cannot install over non-directory: {dest}", "Choose a directory target without conflicting files.", EXIT_USAGE)
+
     removed = _remove_legacy_entries(target) if any(s["name"] in LEGACY_NAMES.values() for s in selected) else []
     if not link:
         # Copying replaces an earlier linked install from this EDSL, so its other skills stop loading.
@@ -697,15 +708,6 @@ def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, execu
             if dest.is_symlink() and dest.readlink().parent == SKILLS_ROOT:
                 dest.unlink()
                 removed.append(str(dest))
-    for skill in selected:
-        dest = target / skill["name"]
-        if dest.is_symlink() and dest.readlink() == skill["path"] and link:
-            continue
-        if dest.is_symlink() or (link and dest.exists()):
-            error("SKILL_CONFLICT", f"Skill already exists at {dest}.",
-                  "Move the existing entry to a backup directory and rerun the command.",
-                  exit_code=EXIT_USAGE)
-
     installed = []
     for skill in selected:
         destination = target / skill["name"]
@@ -713,8 +715,6 @@ def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, execu
             if not destination.is_symlink():
                 destination.symlink_to(skill["path"], target_is_directory=True)
         elif destination.exists():
-            if not destination.is_dir():
-                error("USAGE_ERROR", f"Cannot install over non-directory: {destination}", "Choose a directory target without conflicting files.", EXIT_USAGE)
             shutil.copytree(skill["path"], destination, dirs_exist_ok=True)
         else:
             shutil.copytree(skill["path"], destination)
