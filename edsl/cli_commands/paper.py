@@ -279,7 +279,7 @@ def rename(uuid, name, form):
     """Rename a print run. Names are unique within a survey."""
     client = _client()
     form = _form(client, uuid, form)
-    output(dict(uuid=form, **client.rename_paper_form(str(uuid), form, name)))
+    output({"uuid": form, **client.rename_paper_form(str(uuid), form, name)})
 
 
 @paper.command("upload")

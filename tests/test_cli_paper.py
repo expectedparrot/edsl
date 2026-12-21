@@ -229,7 +229,9 @@ def test_registered_commands(tmp_path, monkeypatch):
     assert client.resolve_paper_review.call_count == 1
     client.list_paper_forms.return_value = [{}, {}]
     paper("rename", "Lobby", fail=True)
-    paper("rename", "Lobby", "--form", form)
+    # A reply that has the uuid too, as creating and listing forms do.
+    client.rename_paper_form.return_value = {"uuid": form, "name": "Lobby"}
+    assert paper("rename", "Lobby", "--form", form) == {"uuid": form, "name": "Lobby"}
     client.rename_paper_form.assert_called_with(survey, form, "Lobby")
     assert client.rename_paper_form.call_count == 2
     paper("upload", pdf, fail=True)
