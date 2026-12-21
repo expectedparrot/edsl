@@ -704,7 +704,9 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         The time of the last sync is kept in the package's own git config
         (``gitpkg.COOP_SYNCED_TS_KEY``), outside its history; a package without
         it falls back to the time in ``coop_info.json``. A commit is made only
-        when Coop's object differs from the package's. A commit that recorded
+        when Coop's object differs from the one committed at HEAD, and that
+        commit records the time in ``coop_info.json`` as before; the git config
+        records it only when there is nothing to commit. A commit that recorded
         nothing but the new time would be one the package's git remote lacks,
         and the next pull could no longer fast-forward.
         """
@@ -721,14 +723,15 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         remote_updated = remote_info["last_updated_ts"]
         if str(remote_updated) == gitpkg.read_coop_synced_ts(worktree_path):
             return None
+        # Coop's uuid, when coop_info.json has none yet, is written and
+        # committed as before: it is what keeps the package bound to its object.
+        gains_uuid = bool(remote_info.get("uuid")) and not coop_info.get("uuid")
+        coop_info.update(remote_info)
         identifier = self._coop_identifier(coop_info)
         loaded = type(self._instance).pull(
             identifier, expected_parrot_url=expected_parrot_url
         )
-        # Coop's uuid, when coop_info.json has none yet, is written and
-        # committed as before: it is what keeps the package bound to its object.
-        gains_uuid = bool(remote_info.get("uuid")) and not coop_info.get("uuid")
-        if not gains_uuid and self._writes_the_same_package(loaded):
+        if not gains_uuid and self._head_is_the_same_package(loaded):
             # Nothing to copy in: the checkout and its history stay as they are.
             if gitpkg.write_coop_synced_ts(
                 worktree_path, remote_updated, error_cls=self._spec.error_cls
@@ -743,21 +746,17 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                 "branch": self.current_branch,
                 "message": "no changes",
             }
-        coop_info.update(remote_info)
+        # The commit carries the new time in coop_info.json, as it always has.
         self._spec.refresh(self._instance, loaded)
-        result = self._save_overwriting_package(
+        return self._save_overwriting_package(
             self.path,
             message=message or f"Coop sync {self._spec.object_type}",
             coop_info=coop_info,
         )
-        if gitpkg.write_coop_synced_ts(
-            self._bound_worktree_path(), remote_updated, error_cls=self._spec.error_cls
-        ):
-            self._pack_archive()
-        return result
 
-    def _writes_the_same_package(self, other) -> bool:
-        """Whether this object and ``other`` are written as the same files.
+    def _head_is_the_same_package(self, other) -> bool:
+        """Whether the object committed at HEAD and ``other`` are written as
+        the same files. The object in memory may hold edits not yet saved.
 
         Each is written to an empty scratch package by this EDSL, so the answer
         does not depend on which EDSL wrote the package's last commit, and the
@@ -767,11 +766,13 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         cannot be made, the objects count as different and Coop's is committed
         as before.
         """
-        name = self._bound_worktree_path().name
+        worktree_path = self._bound_worktree_path()
+        name = worktree_path.name
         try:
+            committed = self._spec.read(worktree_path, "HEAD")
             with tempfile.TemporaryDirectory(prefix="edsl-coop-compare-") as scratch:
                 trees = []
-                for side, obj in (("local", self._instance), ("coop", other)):
+                for side, obj in (("local", committed), ("coop", other)):
                     path = Path(scratch) / side / name
                     gitpkg.init_package(path, error_cls=self._spec.error_cls)
                     self._spec.write(path, obj)

@@ -378,7 +378,10 @@ def test_pull_copies_in_an_object_changed_on_coop_with_no_git_commit(
     assert Survey.git.load(package_path, sync_coop=False).name == "renamed on coop"
     assert _commit_count(package_path) == before + 1
     assert _head(_worktree(package_path)) != _head(repo)
-    assert _synced_ts(package_path) == "2026-12-15T00:00:00+00:00"
+    # That commit carries the time in coop_info.json, as on main.
+    coop_info = json.loads((_worktree(package_path) / "coop_info.json").read_text())
+    assert coop_info["last_updated_ts"] == "2026-12-15T00:00:00+00:00"
+    assert _synced_ts(package_path) is None
 
 
 def test_a_package_without_the_setting_moves_over_on_its_first_pull(
@@ -509,6 +512,10 @@ def test_the_sync_time_does_not_count_on_a_branch_it_was_not_recorded_on(
         monkeypatch, coop, Survey.git.load(package_path, sync_coop=False),
         "2026-12-15T00:00:00+00:00",
     )
+    mine = Survey.git.load(package_path)
+    mine.name = "my local edit"
+    mine.git.save(message="local edit on main")
+    assert downloads == []
 
     Survey.git.load(package_path, sync_coop=False).git.switch("old")
     assert _synced_ts(package_path) is None
@@ -517,6 +524,39 @@ def test_the_sync_time_does_not_count_on_a_branch_it_was_not_recorded_on(
     assert len(downloads) == 1
     assert on_old.git.current_branch == "old"
     assert on_old.name == "edited"
+
+    # Back on main, its own record still stands: the local edit is kept.
+    Survey.git.load(package_path, sync_coop=False).git.switch("main")
+    on_main = Survey.git.load(package_path)
+
+    assert len(downloads) == 1
+    assert on_main.git.current_branch == "main"
+    assert on_main.name == "my local edit"
+
+
+def test_saving_coops_version_from_memory_does_not_mark_the_old_commit_as_synced(
+    tmp_path, coop, git_host, monkeypatch
+):
+    """Two branches at one commit, Coop moves on, and an in-memory copy of
+    Coop's version is saved on one branch. The other branch is still behind
+    Coop and must get Coop's version before anything is pushed from it."""
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    Survey.git.load(package_path, sync_coop=False).git.branch("other")
+    on_coop = Survey.example()
+    on_coop.name = "newer on coop"
+    downloads = _coop_has(monkeypatch, coop, on_coop, "2026-12-15T00:00:00+00:00")
+    in_memory = Survey.git.load(package_path, sync_coop=False)
+    in_memory.name = "newer on coop"
+
+    in_memory.git.save(message="save coop's version")
+
+    assert _synced_ts(package_path) is None
+    Survey.git.load(package_path, sync_coop=False).git.switch("other")
+    on_other = Survey.git.load(package_path)
+
+    assert len(downloads) == 2
+    assert on_other.git.current_branch == "other"
+    assert on_other.name == "newer on coop"
 
 
 def test_pull_copies_in_a_coop_change_to_files_the_users_git_ignores(
@@ -541,8 +581,18 @@ def test_pull_copies_in_a_coop_change_to_files_the_users_git_ignores(
 def test_pull_still_records_coops_uuid_in_a_package_bound_by_alias(
     tmp_path, coop, git_host, monkeypatch
 ):
-    """Same content, but ``coop_info.json`` gains the uuid: committed, once."""
-    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    """Same content, but ``coop_info.json`` gains the uuid: committed, once.
+    The download is by the uuid Coop returned for the alias, not by the alias."""
+    import edsl.coop as coop_module
+
+    package_path, object_uuid, repo = _pushed_package(tmp_path, coop, git_host)
+    monkeypatch.setattr(
+        coop_module.Coop,
+        "get_metadata",
+        lambda self, url_or_uuid: {
+            "uuid": object_uuid, "last_updated_ts": coop["last_updated_ts"]
+        },
+    )
     survey = Survey.git.load(package_path, sync_coop=False)
     survey.git._write_coop_info_and_commit(
         {"alias_url": "https://example.com/content/tester/my-survey"},
@@ -550,13 +600,14 @@ def test_pull_still_records_coops_uuid_in_a_package_bound_by_alias(
     )
     survey.git.push(remote=gitpkg.REMOTE_NAME)
     before = _commit_count(package_path)
-    _coop_has(monkeypatch, coop, survey, "2026-12-15T00:00:00+00:00")
+    downloads = _coop_has(monkeypatch, coop, survey, "2026-12-15T00:00:00+00:00")
 
     code, out = _ep("pull", package_path)
 
     assert code == 0, out
+    assert downloads == [object_uuid]
     coop_info = json.loads((_worktree(package_path) / "coop_info.json").read_text())
-    assert coop_info["uuid"] == "https://example.com/content/tester/my-survey"
+    assert coop_info["uuid"] == object_uuid
     assert _commit_count(package_path) == before + 1
 
     code, out = _ep("pull", package_path)
