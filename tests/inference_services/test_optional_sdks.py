@@ -86,7 +86,8 @@ def send(uri, method, payload):
     assert uri == "api/v0/new-remote-inference/uploaded"
     return response({"job_uuid": "sdk-free-job", "status": "queued"})
 
-def upload(url, data, headers):
+def upload(url, data, headers, *, timeout):
+    assert timeout == 60
     assert url == "https://upload.invalid/job"
     uploaded.append(json.loads(data))
     return response({})
