@@ -384,3 +384,118 @@ def test_verbatim_is_a_barrier_even_when_earlier_reply_mentions_a_number():
         "Only three last week", proposals={"days": proposal(3, "three")}
     )
     assert s.complete and s.answers["days"] == 3
+
+
+def test_correction_reopens_branch_and_recovers_volunteered_answers():
+    calls = []
+
+    def extract(system, prompt):
+        payload = json.loads(prompt)
+        calls.append(payload)
+        if len(calls) == 1:
+            return json.dumps({"employed": proposal("Yes")})
+        return json.dumps(
+            {
+                "employer": proposal("Bright Labs"),
+                "hours": proposal(12),
+                "satisfaction": proposal(5),
+            }
+        )
+
+    s = employment_survey().conversational_session(model=extract)
+    s.process_utterance(
+        "No. I'm not looking.",
+        proposals={"employed": proposal("No"), "looking": proposal("No")},
+    )
+    text = "Yes, I do have a job at Bright Labs, 12 hours last week."
+    t = s.process_utterance(text)
+    assert len(calls) == 2 and calls[1]["respondent"] == text
+    assert set(calls[1]["candidates"]) == {"employer", "hours"}
+    assert set(t.invalidated) == {"employed", "looking"}
+    assert t.rejected["satisfaction"] == "outside_window"
+    assert s.answers == {"employed": "Yes", "employer": "Bright Labs", "hours": 12}
+    assert s.current_name == "satisfaction"
+
+
+def test_failure_rechecking_branch_is_atomic():
+    outputs = iter([json.dumps({"employed": proposal("Yes")}), "bad data", "bad data"])
+    s = employment_survey().conversational_session(model=lambda *_: next(outputs))
+    s.process_utterance("No", proposals={"employed": proposal("No")})
+    with pytest.raises(ValueError):
+        s.process_utterance("Yes, actually I have a job.")
+    assert s.answers == {"employed": "No"} and len(s.transcript) == 1
+    assert s.current_name == "looking"
+
+
+def test_correction_never_bypasses_protected_question():
+    s = employment_survey().conversational_session(verbatim=["employer"])
+    s.process_utterance("No", proposals={"employed": proposal("No")})
+    s.process_utterance(
+        "Yes, at City, 28 hours",
+        proposals={
+            "employed": proposal("Yes"),
+            "employer": proposal("City"),
+            "hours": proposal(28),
+        },
+    )
+    assert s.current_name == "employer"
+    assert s.answers == {"employed": "Yes"}
+
+
+@pytest.mark.parametrize(
+    "text,number,ok",
+    [
+        ("a hundred and five", 105, True),
+        ("one hundred and five", 5, False),
+        ("seventeen and a half", 17.5, True),
+        ("seventeen and a half", 17, False),
+        ("one hundred thirty-two hours", 132, True),
+        ("24 or 25", 24, False),
+    ],
+)
+def test_spoken_quantities(text, number, ok):
+    s = Survey(
+        [QuestionNumerical(question_name="duration", question_text="Hours?")]
+    ).conversational_session()
+    s.process_utterance(text, proposals={"duration": proposal(number, text)})
+    assert s.complete is ok
+
+
+@pytest.mark.parametrize(
+    "raw", ["{}\n\nAn explanation.", "```json\n{}\n```\nNo clear evidence."]
+)
+def test_malformed_output_retried_once(raw):
+    responses = iter([raw, "{}"])
+    s = employment_survey().conversational_session(model=lambda *_: next(responses))
+    s.process_utterance("Could you clarify?")
+    assert next(responses, None) is None
+    assert not s.answers and s.current_name == "employed"
+
+
+@pytest.mark.parametrize("second_quote", ["25", "35", "22", ""])
+def test_numeric_correction_with_competing_values(second_quote):
+    text = "I meant 25 hours, not 35. My score is 4."
+    raw = json.dumps(
+        {"hours": proposal(25, "25 hours, not 35"), "satisfaction": proposal(4)}
+    )
+    responses = iter([raw, second_quote])
+    session = employment_survey().conversational_session(
+        model=lambda *_: next(responses)
+    )
+    session.process_utterance(
+        "Yes at Acme for 35 hours",
+        proposals={
+            "employed": proposal("Yes"),
+            "employer": proposal("Acme"),
+            "hours": proposal(35),
+        },
+    )
+    if second_quote == "25":
+        session.process_utterance(text)
+        assert session.complete and session.answers["hours"] == 25
+        assert session.evidence["hours"].quote == "25"
+    else:
+        with pytest.raises(ValueError, match="Cannot verify correction"):
+            session.process_utterance(text)
+        assert session.current_name == "satisfaction"
+        assert session.answers["hours"] == 35 and len(session.transcript) == 1

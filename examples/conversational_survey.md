@@ -42,8 +42,16 @@ Use a verbatim question name from your survey. Its text must include any respons
 
 - The interviewer sees the active item, the previous exchange and any related questions in the same EDSL group up to a routing boundary. A verbatim item gets a separate turn.
 - The extractor sees up to `window_size` current and upcoming questions and up to that many recent answers for corrections. It may recognize information volunteered before an item is reached. Pending claims stay out of the result until the route reaches them.
-- EDSL checks that the quote occurs in the reply and validates the typed value. Numeric and scale answers require explicit evidence. This prototype recognizes digits, English whole numbers from zero to ninety-nine and exact scale anchors. A matching quote alone does not prove the model interpreted it correctly.
-- A correction clears the old answer and the following answers. EDSL walks the revised route, so a downstream question may be asked again. Corrections outside the recent window and revisions to protected items need separate handling.
+- EDSL checks that the quote occurs in the reply and validates the typed value. Numeric and scale answers require explicit evidence. This prototype recognizes digits, English whole numbers through 999, spoken half units and exact scale anchors. A matching quote alone does not prove the model interpreted it correctly.
+- A correction clears the old answer and the following answers. EDSL walks the revised route. If the correction opens a previously skipped branch, the extractor can look for answers in the same utterance. The interviewer may have to ask some downstream questions again. Corrections outside the recent window and revisions to protected items need separate handling.
 - `to_results()` returns one complete response, with evidence quotes in the comments and the conversation in the result metadata. Skipped items have empty answers. Partial sessions remain available through `answers`, `evidence` and `transcript`.
 
 This experiment supports fixed-order multiple choice, yes/no, checkbox, numerical, linear scale, five-point Likert and free text questions. It supports deterministic branching and simple piping of prior answers. Resolve scenario values before starting. Randomized surveys, shared state, standalone instructions, permissive questions and background model questions are outside this prototype.
+
+## Stress tests
+
+Run `python -m pytest -q tests/surveys/test_conversational_session.py tests/surveys/test_conversational_routes.py` for the offline checks. The routing test compares the session with an independently written decision tree. It checks all 1,024 combinations of ten binary answers four ways, covering individual turns, a single batch, early answers held until routing is resolved and a reversed initial answer. It uses supplied proposals so no model calls are required.
+
+A model-backed turn normally uses one call for interviewer wording and one for extraction. An invalid response format can trigger one retry. Reopened branches can require a separate extraction, and ambiguous numeric corrections can require a narrower quote. Handle model errors and requests for clarification before asking another question. A failed attempt leaves the last committed state intact.
+
+Inspect the respondent's words alongside the coded fields. A real quote can still describe someone else, a different time period, or just part of a selection. Where those distinctions determine eligibility, validate the instrument with realistic responses before fielding it. Keep the transcript and supporting quotes under the same access controls as the survey answers.
