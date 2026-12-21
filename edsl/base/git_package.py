@@ -512,6 +512,10 @@ def unpack_package_archive(
         # code that git would execute on the next edit/save). See
         # _sanitize_package_git.
         _sanitize_package_git(worktree)
+        # Older archives omitted the empty refs directory after Git packed
+        # all loose refs. Git requires the directory even with packed-refs.
+        if (worktree / ".git/packed-refs").is_file():
+            (worktree / ".git/refs").mkdir(exist_ok=True)
         ensure_package_repo(worktree, display_path=archive_path)
         return worktree
     except BaseException:
@@ -540,6 +544,9 @@ def pack_package_archive(
             for file_path in sorted(worktree_path.rglob("*")):
                 member_name = file_path.relative_to(worktree_path).as_posix()
                 if _exclude_from_package_archive(member_name):
+                    continue
+                if member_name == ".git/refs" and file_path.is_dir():
+                    archive.write(file_path, member_name + "/")
                     continue
                 if not file_path.is_file():
                     continue
@@ -873,6 +880,12 @@ def run_git(
             "submodule.recurse=false",
             "-c",
             "diff.ignoreSubmodules=all",
+            # A package save immediately archives the Git object database.
+            # Finish automatic repacking before the archiver enumerates it.
+            "-c",
+            "maintenance.autoDetach=false",
+            "-c",
+            "gc.autoDetach=false",
             *command[1:],
         ]
     try:
@@ -1307,31 +1320,31 @@ def clone_package(
     commits. A ``user:key@`` in the URL is used for the clone only; ``origin``
     keeps the URL without it."""
     worktree_path = new_package_worktree(destination)
-    run_git(
-        ["git", "clone", "-o", REMOTE_NAME, url, str(worktree_path)],
-        error_cls=error_cls,
-        env=http_auth_git_env(url, token),
-    )
-    if not has_commits(worktree_path):
-        shutil.rmtree(worktree_path, ignore_errors=True)
-        return None
-    if without_credentials(url) != url:
-        git(
-            worktree_path,
-            "remote",
-            "set-url",
-            REMOTE_NAME,
-            without_credentials(url),
+    try:
+        run_git(
+            ["git", "clone", "-o", REMOTE_NAME, url, str(worktree_path)],
             error_cls=error_cls,
+            env=http_auth_git_env(url, token),
         )
-    if read_manifest_file(worktree_path).get("object_type") == "FileTree":
-        from edsl.file_trees.asset_transport import hydrate_clone
-        try:
-            hydrate_clone(worktree_path, url)
-        except BaseException:
+        if not has_commits(worktree_path):
             shutil.rmtree(worktree_path, ignore_errors=True)
-            raise
-    pack_package_archive(worktree_path, destination, package_suffix=package_suffix)
+            return None
+        if without_credentials(url) != url:
+            git(
+                worktree_path,
+                "remote",
+                "set-url",
+                REMOTE_NAME,
+                without_credentials(url),
+                error_cls=error_cls,
+            )
+        if read_manifest_file(worktree_path).get("object_type") == "FileTree":
+            from edsl.file_trees.asset_transport import hydrate_clone
+            hydrate_clone(worktree_path, url)
+        pack_package_archive(worktree_path, destination, package_suffix=package_suffix)
+    except BaseException:
+        shutil.rmtree(worktree_path, ignore_errors=True)
+        raise
     return worktree_path
 
 

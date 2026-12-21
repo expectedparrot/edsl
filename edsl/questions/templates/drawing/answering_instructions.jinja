@@ -1,0 +1,14 @@
+Return one JSON object with an ordered array called "strokes". Each stroke has "points", an array of numeric [x, y] pairs in drawing order. Connect successive points with straight segments. Start a new stroke at each pen lift. Do not sort the points.
+{% if lines %}
+Each stroke must also have a "line" name and at least two distinct points. A line can have several strokes. The renderer supplies styles. Do not draw individual dashes or include style fields.
+Unrelated format example only (use your own listed names and coordinates):
+{"strokes":[{"line":"trail","points":[[1,2],[3,4]]}]}
+{% else %}
+Omit "line". A single point makes a dot. Optional fields are "style" (solid, dashed, dotted or dash-dot), "color" (#RRGGBB) and "width" (greater than 0 and at most 20). The default is solid black.
+Unrelated format example only:
+{"strokes":[{"points":[[1,2],[3,4]],"style":"dotted"}]}
+{% endif %}
+Use 1 to {{ max_strokes }} strokes and at most {{ max_points }} total points. Stay inside the stated bounds. No extra fields, Markdown fences or outer "answer" wrapper.
+{% if include_comment %}
+After the JSON object you may add a new line starting with COMMENT: to explain your answer.
+{% endif %}

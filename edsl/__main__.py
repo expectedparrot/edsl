@@ -24,11 +24,13 @@ from edsl.cli_commands import models as models_commands
 from edsl.cli_commands import objects as objects_commands
 from edsl.cli_commands import open as open_commands
 from edsl.cli_commands import orchestration as orchestration_commands
+from edsl.cli_commands import orgs as orgs_commands
 from edsl.cli_commands import packages as package_commands
 from edsl.cli_commands import playbooks as playbooks_commands
 from edsl.cli_commands import profiles as profiles_commands
 from edsl.cli_commands import research_agent as research_agent_commands
 from edsl.cli_commands import present as present_commands
+from edsl.cli_commands import ask as ask_commands
 from edsl.cli_commands import report as report_commands
 from edsl.cli_commands import results as results_commands
 from edsl.cli_commands.results_assignments import check_assignments
@@ -89,6 +91,7 @@ def app(ctx):
                 "share",
                 "unshare",
                 "shared",
+                "transfer",
                 "delete",
                 "balance",
                 "credits",
@@ -104,6 +107,7 @@ def app(ctx):
                 "personas",
                 "scenarios",
                 "auth",
+                "orgs",
                 "results",
                 "jobs",
                 "surveys",
@@ -112,6 +116,8 @@ def app(ctx):
                 "costs",
                 "workflow",
                 "present",
+                "ask",
+                "user-input",
                 "report",
                 "study",
                 "skills",
@@ -143,6 +149,7 @@ def objects(ctx):
                 "share",
                 "shared",
                 "unshare",
+                "transfer",
                 "delete",
             ],
             "help": "Use 'ep objects <command> --help' for details.",
@@ -188,6 +195,30 @@ def auth(ctx):
         _output({
             "commands": ["login", "status", "setup-git", "balance"],
             "help": "Use 'ep auth <command> --help' for details.",
+        })
+
+
+@app.group(invoke_without_command=True)
+@click.pass_context
+def orgs(ctx):
+    """Create an org and manage its members.
+
+    Needs org management to be turned on for your account. A user belongs to
+    one org at most. Without --org, commands use the one org you administer.
+
+    \b
+    Examples:
+      ep orgs create --name Research --company "Acme Inc"
+      ep orgs show
+      ep orgs add-members --email ana@acme.com --email ben@acme.com
+      ep orgs set-role --email ana@acme.com --role admin
+      ep orgs remove-member --email ben@acme.com
+      ep orgs transfer --email ana@acme.com
+    """
+    if ctx.invoked_subcommand is None:
+        _output({
+            "commands": ctx.command.list_commands(ctx),
+            "help": "Use 'ep orgs <command> --help' for details.",
         })
 
 
@@ -348,8 +379,9 @@ def surveys(ctx):
     In a simulated survey, quote a previous answer exactly with
     {{ prior.answer | verbatim }}. An ordinary pipe allows nested Jinja expansion.
 
-    Web survey settings such as pages, styling, and the respondent Back button
-    live in a Humanize schema. Use ep humanize schema create --help to edit one locally.
+    For Qualtrics QSF migration, use the block order and ChoiceOrder. Map an
+    ENDOFSURVEY skip to add-stop-rule on the question whose answer ends the
+    interview. Check both paths on the saved survey with surveys check-paths.
 
     \b
     Examples:
@@ -361,13 +393,15 @@ def surveys(ctx):
       ep surveys diff survey.ep
       ep surveys diff old.ep release.ep --instruction-csv changes.csv
       ep surveys export-wording survey.ep --output wording.csv --source-heading English --translation-heading Spanish
-      ep surveys add-skip-rule survey.ep --question q1 --expression "{{ q0.answer }} == 'skip'"
+      ep surveys add-stop-rule survey.ep --question consent --expression "{{ consent.answer }} == 'No'"
+      ep surveys check-paths survey.ep --routes '{"accept":{"consent":"Yes"},"decline":{"consent":"No"}}'
       ep inspect survey.ep
     """
     if ctx.invoked_subcommand is None:
         _output({
             "commands": ctx.command.list_commands(ctx),
-            "help": "Use 'ep surveys <command> --help' for details.",
+            "help": "Use 'ep surveys <command> --help' for details. For a QSF end-of-survey branch, "
+                    "use add-stop-rule and replay both answers with check-paths.",
         })
 
 
@@ -419,10 +453,13 @@ def gate(ctx):
         })
 
 
-@app.group(invoke_without_command=True)
+@app.group(invoke_without_command=True, short_help="Field human surveys. Trace local pages with surveys check-paths.")
 @click.pass_context
 def humanize(ctx):
     """Field human surveys and check invitation rosters.
+
+    Preview local respondent page sequences with ep surveys check-paths. Supply
+    the Humanize schema for page grouping and a named answer set for each route.
 
     \b
     Examples:
@@ -431,20 +468,24 @@ def humanize(ctx):
       ep humanize check-contacts jobs.ep --delivery-map delivery.json --unique-email
       ep humanize list
       ep humanize status <humanize_uuid>
+      ep humanize paper create <humanize_uuid> -o handout.pdf
       ep humanize responses <humanize_uuid> --output results.ep
-      ep humanize preview <humanize_uuid>
+      ep surveys check-paths survey.ep --schema web.json --routes routes.json --page-csv screens.csv
+      ep humanize preview --survey survey.ep
     """
     if ctx.invoked_subcommand is None:
         _output({
             "commands": [
                 "list", "create", "status", "pause", "resume", "responses", "qr",
-                "preview", "check-contacts",
+                "preview", "check-contacts", "paper",
                 "respondents", "links", "events", "interactions", "assistant",
                 "background", "schedules", "deliveries", "callbacks",
                 "agent-list", "persona-list", "agent-access", "schema", "css", "custom-js-access",
+                "email-access",
                 "assets", "prolific",
             ],
-            "help": "Use 'ep humanize <command> --help' for details.",
+            "help": "Use 'ep humanize <command> --help' for details. To trace local respondent screens, "
+                    "use ep surveys check-paths SURVEY --schema SCHEMA --routes ROUTES --page-csv screens.csv.",
         })
 
 
@@ -474,6 +515,7 @@ inspect_commands.register(app)
 jobs_commands.register(jobs)
 models_commands.register(app)
 objects_commands.register(app)
+orgs_commands.register(orgs)
 for command_name in [
     "search",
     "clone",
@@ -485,6 +527,7 @@ for command_name in [
     "share",
     "shared",
     "unshare",
+    "transfer",
     "delete",
 ]:
     objects.add_command(app.commands[command_name], command_name)
@@ -494,6 +537,7 @@ edit_commands.register(app)
 package_commands.register(app)
 profiles_commands.register(app, profiles)
 present_commands.register(app)
+ask_commands.register(app)
 report_commands.register(report)
 results_commands.register(results)
 results.add_command(check_assignments)

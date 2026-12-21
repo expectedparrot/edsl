@@ -17,6 +17,11 @@ def capture_presentation(
     """
     if question is None:
         return None
+    drawing = (
+        {"drawing_definition": deepcopy(question)}
+        if question.get("question_type") == "drawing"
+        else {}
+    )
     return {
         "version": 1,
         "source": source,
@@ -32,7 +37,7 @@ def capture_presentation(
                 )
                 if key in question
             }
-        ),
+        ) | drawing,
         "shared_state_reads": [
             {"read_id": read_id, "version": version}
             for read_id, version in read_versions

@@ -106,24 +106,33 @@ def register(schema: click.Group) -> None:
 
 
     @schema.command("show")
+    @click.argument("name", required=False)
     @click.option("--class", "class_name", default=None, help="EDSL class to inspect (e.g. Agent, ScenarioList, Survey, Jobs).")
     @click.option("--question-type", "--question_type", default=None, help="Question type to inspect (e.g. free_text, multiple_choice).")
-    def schema_show(class_name, question_type):
+    def schema_show(name, class_name, question_type):
         """Show a serialized example and, for questions, the named constructor parameters.
 
         \b
         Examples:
           ep schema show --class Survey
-          ep schema show --class AgentList
+          ep schema show linear_scale
           ep schema show --class Jobs
           ep schema show --question_type multiple_choice
           ep schema show --question_type free_text
         """
+        if name and (class_name or question_type):
+            error("USAGE_ERROR", "Use a positional name or a type flag, one at a time.", exit_code=EXIT_USAGE)
+        if name:
+            # schema list groups the same registry by its object/question naming convention.
+            if name[0].isupper():
+                class_name = name
+            else:
+                question_type = name
         if class_name and question_type:
             error("USAGE_ERROR", "--class and --question_type are mutually exclusive.",
                    exit_code=EXIT_USAGE)
         if not class_name and not question_type:
-            error("USAGE_ERROR", "Provide one of --class or --question_type.",
+            error("USAGE_ERROR", "Provide NAME, --class or --question_type.",
                    suggestion="Use 'ep schema list' to see available types.",
                    exit_code=EXIT_USAGE)
 

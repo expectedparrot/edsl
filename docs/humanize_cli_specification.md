@@ -50,6 +50,7 @@ Group discovery:
       "schema",
       "css",
       "custom-js-access",
+      "email-access",
       "assets",
       "prolific"
     ],
@@ -631,6 +632,31 @@ Output:
 ```
 
 `next_step` is present only when `custom_js_allowed` is `false`.
+
+### `edsl humanize email-access`
+
+Report whether human surveys owned by the authenticated account may send email.
+
+Backs onto:
+
+```python
+Coop().get_humanize_email_access()
+```
+
+Output:
+
+```json
+{
+  "status": "ok",
+  "data": {
+    "email_allowed": false,
+    "next_step": "Survey email is available on approved accounts only. Email info@expectedparrot.com to request access."
+  },
+  "warnings": []
+}
+```
+
+`next_step` is present only when `email_allowed` is `false`.
 
 ### `edsl humanize events <human_survey_uuid>`
 

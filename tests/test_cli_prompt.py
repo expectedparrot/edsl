@@ -74,6 +74,9 @@ def test_push_json_prompt(tmp_path, monkeypatch):
     push_calls = []
 
     class FakeCoop:
+        def __init__(self, url=None):
+            pass
+
         def push(self, obj, **kwargs):
             push_calls.append((obj, kwargs))
             return {"uuid": "created-uuid", "object_type": "prompt", "alias": kwargs["alias"]}
@@ -126,6 +129,9 @@ def test_push_raw_file_uses_filestore_and_keeps_stdout_json(tmp_path, monkeypatc
     push_calls = []
 
     class FakeCoop:
+        def __init__(self, url=None):
+            pass
+
         def push(self, obj, **kwargs):
             push_calls.append((obj, kwargs))
             print("Uploading files to GCS: 1/1")
@@ -169,6 +175,9 @@ def test_push_raw_file_preserves_exact_source_bytes(tmp_path, monkeypatch):
     uploaded = []
 
     class FakeCoop:
+        def __init__(self, url=None):
+            pass
+
         def push(self, obj, **kwargs):
             uploaded.append(obj)
             return {"uuid": "created-uuid", "object_type": "filestore"}

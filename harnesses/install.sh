@@ -3,7 +3,8 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Install EDSL from the harness-guidance branch, authenticate with Expected Parrot,
+Install EDSL from GitHub main (or EDSL_REQUIREMENT),
+authenticate with Expected Parrot,
 and install the EDSL harness skill for one coding harness.
 
 Usage: bash harnesses/install.sh <harness> [--setup project|user|router] [--launch]
@@ -143,6 +144,19 @@ if ! command -v "$command_name" >/dev/null 2>&1; then
   export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$PATH"
 fi
 
+if [[ "$harness" == claude-code ]]; then
+  claude_version=$(claude --version)
+  if ! python3 - "$claude_version" <<'PYTHON'
+import re, sys
+match = re.search(r"(\d+)\.(\d+)\.(\d+)", sys.argv[1])
+raise SystemExit(0 if match and tuple(map(int, match.groups())) >= (2, 1, 328) else 1)
+PYTHON
+  then
+    printf 'The EDSL native forms adapter requires Claude Code 2.1.328+. Run claude update, then rerun setup.\n' >&2
+    exit 1
+  fi
+fi
+
 if [[ ! -x "$edsl_env/bin/python" ]]; then
   if command -v uv >/dev/null 2>&1; then
     uv venv --python 3.12 "$edsl_env"
@@ -153,8 +167,8 @@ fi
 export VIRTUAL_ENV="$edsl_env"
 export PATH="$edsl_env/bin:$PATH"
 
-printf 'Installing EDSL from feat/edsl-harness-guidance...\n'
-edsl_requirement='edsl @ git+https://github.com/expectedparrot/edsl.git@feat/edsl-harness-guidance'
+edsl_requirement=${EDSL_REQUIREMENT:-'edsl @ git+https://github.com/expectedparrot/edsl.git@main'}
+printf 'Installing EDSL from %s...\n' "$edsl_requirement"
 if command -v uv >/dev/null 2>&1; then
   uv pip install --python "$edsl_env/bin/python" --upgrade "$edsl_requirement"
 else
@@ -238,19 +252,94 @@ from importlib.resources import files
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-source = files("edsl").joinpath("harnesses", "pi", "survey-preview.ts")
-if not source.is_file():
-    sys.exit("The installed EDSL package is missing the Pi survey preview extension.")
-target = Path(sys.argv[2]) / "edsl-survey-preview.ts"
-target.parent.mkdir(parents=True, exist_ok=True)
-# Pi discovers this entry point at startup or on /reload.
-with NamedTemporaryFile("w", dir=target.parent, delete=False) as launcher:
-    launcher.write(f"import register from {json.dumps(str(source))};\n")
-    executable = json.dumps(os.path.abspath(sys.argv[1]))
-    launcher.write(f"export default pi => register(pi, {executable});\n")
-os.replace(launcher.name, target)
-print(f"Installed Pi survey preview in {target}")
+for name in ("survey-preview", "user-input"):
+    source = files("edsl").joinpath("harnesses", "pi", f"{name}.ts")
+    if not source.is_file():
+        sys.exit(f"The installed EDSL package is missing the Pi {name} extension.")
+    target = Path(sys.argv[2]) / f"edsl-{name}.ts"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Pi discovers these entry points at startup or on /reload.
+    with NamedTemporaryFile("w", dir=target.parent, delete=False) as launcher:
+        launcher.write(f"import register from {json.dumps(str(source))};\n")
+        executable = json.dumps(os.path.abspath(sys.argv[1]))
+        launcher.write(f"export default pi => register(pi, {executable});\n")
+    os.replace(launcher.name, target)
+    print(f"Installed Pi {name} in {target}")
 PYTHON
+fi
+if [[ "$harness" == opencode ]]; then
+  opencode_adapter="${XDG_DATA_HOME:-$HOME/.local/share}/edsl/opencode-user-input"
+  if [[ "$setup" == project ]]; then opencode_adapter="$PWD/.opencode/edsl-user-input"; fi
+  plugin_uri=$("$edsl_env/bin/python" -I - "$edsl_cli" "$opencode_adapter" <<'PYTHON'
+import json
+import sys
+from importlib.resources import files
+from pathlib import Path
+
+target = Path(sys.argv[2]).resolve()
+source = files("edsl").joinpath("harnesses", "opencode")
+for name in ("server", "tui"):
+    if not source.joinpath(f"{name}.ts").is_file():
+        sys.exit(f"The installed EDSL package is missing the OpenCode {name} adapter.")
+target.mkdir(parents=True, exist_ok=True)
+for name in ("server", "tui"):
+    module = Path(str(source.joinpath(f"{name}.ts"))).as_uri()
+    executable = json.dumps(str(Path(sys.argv[1]).absolute()))
+    (target / f"{name}.ts").write_text(
+        f"import plugin from {json.dumps(module)};\n"
+        f"export default {{...plugin, {name}: (api, options) => "
+        f"plugin.{name}(api, {{...options, ep: {executable}}})}};\n"
+    )
+(target / "package.json").write_text(json.dumps({
+    "name": "edsl-opencode-user-input", "version": "0.1.0", "private": True,
+    "type": "module", "exports": {".": "./server.ts", "./server": "./server.ts", "./tui": "./tui.ts"},
+}))
+print(target.as_uri())
+PYTHON
+)
+  plugin_args=()
+  if [[ "$setup" != project ]]; then plugin_args+=(--global); fi
+  # OpenCode preserves existing config and registers both package entry points.
+  opencode plugin "${plugin_args[@]}" "$plugin_uri"
+fi
+if [[ "$harness" == claude-code ]]; then
+  if command -v uv >/dev/null 2>&1; then
+    uv pip install --python "$edsl_env/bin/python" 'mcp>=1.27,<2'
+  else
+    "$edsl_env/bin/python" -m pip install 'mcp>=1.27,<2'
+  fi
+  claude_marketplace="${XDG_DATA_HOME:-$HOME/.local/share}/edsl/claude-user-input"
+  claude_scope=user
+  if [[ "$setup" == project ]]; then
+    claude_marketplace="$PWD/.claude/edsl-user-input"
+    claude_scope=project
+  fi
+  "$edsl_env/bin/python" -I - "$edsl_cli" "$claude_marketplace" <<'PYTHON'
+import json
+import runpy
+import sys
+from importlib.resources import files
+from pathlib import Path
+
+source = files("edsl").joinpath("harnesses", "claude_code", "configure.py")
+if not source.is_file():
+    sys.exit("The installed EDSL package is missing the Claude Code user-input adapter.")
+marketplace = Path(sys.argv[2]).resolve()
+plugin = marketplace / "plugin"
+sys.argv = [str(source), "--ep", sys.argv[1], "--target", str(plugin)]
+runpy.run_path(str(source), run_name="__main__")
+manifest = json.loads((plugin / ".claude-plugin/plugin.json").read_text())
+(marketplace / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+(marketplace / ".claude-plugin/marketplace.json").write_text(json.dumps({
+    "name": "edsl-local", "owner": {"name": "Expected Parrot"}, "plugins": [{
+        "name": manifest["name"], "version": manifest["version"], "source": "./plugin",
+        "description": manifest["description"],
+    }],
+}))
+PYTHON
+  claude plugin marketplace add "$claude_marketplace" --scope "$claude_scope"
+  claude plugin install edsl-user-input@edsl-local --scope "$claude_scope"
+  claude plugin update edsl-user-input@edsl-local --scope "$claude_scope"
 fi
 if [[ "$setup" == user ]]; then
   # Give new shells a stable entry point without replacing an existing command.

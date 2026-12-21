@@ -26,6 +26,7 @@ from edsl.questions import (
     QuestionMultipleChoice,
     QuestionNumerical,
     QuestionNumericalRange,
+    QuestionSideBySide,
     QuestionURL,
     SurveyMessage,
 )
@@ -509,6 +510,33 @@ class TestValidateHumanizeSchemaGeneral:
         """A table only for now, with nothing checked to start."""
         with pytest.raises(ValidationError):
             QUESTION_TYPE_TO_HUMANIZE_CLASS["checkbox_matrix"].model_validate(setting)
+
+    def test_side_by_side_accepts_its_settings(self):
+        humanize_schema = {
+            "questions": {
+                "activities": {
+                    "time_limit": {"duration": {"type": "fixed", "seconds": 300}},
+                    "comment": {"label": "Anything to add?"},
+                    "submitting_indicator": {"type": "callout"},
+                    "javascript": {"hooks": {}},
+                }
+            }
+        }
+        validate_humanize_schema(
+            Survey([QuestionSideBySide.example()]), humanize_schema
+        )
+
+    @pytest.mark.parametrize(
+        "setting",
+        [
+            {"optional": True},
+            {"format": {"type": "table"}},
+        ],
+        ids=["optional", "format"],
+    )
+    def test_side_by_side_refuses_other_settings(self, setting):
+        with pytest.raises(ValidationError):
+            QUESTION_TYPE_TO_HUMANIZE_CLASS["side_by_side"].model_validate(setting)
 
     def test_survey_message_accepts_only_empty_display_configuration(self):
         survey = Survey(
@@ -1076,6 +1104,7 @@ class TestValidateHumanizeSchemaTimeLimit:
         "numerical",
         "numerical_range",
         "rank",
+        "side_by_side",
         "top_k",
         "url",
         "yes_no",
@@ -1644,6 +1673,60 @@ class TestQuestionJavaScript:
                 }
             },
         )
+
+
+def test_rank_choice_fields_are_refused_for_preview_and_create():
+    from unittest.mock import Mock
+    from edsl import QuestionRank, Survey
+    from edsl.coop.coop import Coop
+    from edsl.coop.exceptions import HumanizeSchemaValidationError
+
+    c = Mock(spec=Coop)
+    rank = Survey(
+        [
+            QuestionRank(
+                "r", "Rank both.", ["X", "Y"], choice_fields={"X": {"type": "text"}}
+            )
+        ]
+    )
+    for call in (Coop.create_human_survey, Coop.get_survey_preview_url):
+        c.reset_mock()
+        with pytest.raises(HumanizeSchemaValidationError, match="rank values"):
+            call(c, rank)
+        c.push.assert_not_called()
+        c._send_server_request.assert_not_called()
+
+
+def test_option_sampling_is_allowed_for_humanize():
+    from edsl import QuestionMultipleChoice
+    from edsl.coop.coop_humanize_schema import refuse_rank_choice_fields
+
+    survey = Survey(
+        [
+            QuestionMultipleChoice(
+                "pick", "Which one?", ["A", "B", "C", "D"], option_sample_size=2
+            )
+        ]
+    )
+
+    refuse_rank_choice_fields(survey)
+    validate_humanize_schema(survey, {"questions": {"pick": {}}})
+
+
+def test_an_attention_check_cannot_sit_on_a_sampled_question():
+    attention_check = {"custom_validation": {"select_exact_answer": "B"}}
+    sampled = QuestionMultipleChoice(
+        "pick", "Which one?", ["A", "B", "C", "D"], option_sample_size=2
+    )
+    with pytest.raises(HumanizeSchemaValidationError, match="may leave out"):
+        validate_humanize_schema(
+            Survey([sampled]), {"questions": {"pick": attention_check}}
+        )
+
+    # Either one alone is fine.
+    validate_humanize_schema(Survey([sampled]), {"questions": {"pick": {}}})
+    whole = QuestionMultipleChoice("pick", "Which one?", ["A", "B", "C", "D"])
+    validate_humanize_schema(Survey([whole]), {"questions": {"pick": attention_check}})
 
 
 def test_describe_assistant_page_permissions_and_stale_override_names():

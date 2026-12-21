@@ -93,7 +93,7 @@ Tell the researcher which of these apply to their survey, and offer the live
 - **Math.** `$$…$$` shows as TeX source.
 
 Types runway does not draw yet (for example `rank`, `budget`, `top_k`, `list`,
-`file_upload`, and `interview`) still get a full page with their question text,
+`file_upload`, `drawing` and `interview`) still get a full page with their question text,
 so wording and position can be reviewed. `runway types` lists the current set.
 
 ## Quick reference
