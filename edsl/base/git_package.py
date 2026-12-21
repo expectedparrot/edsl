@@ -1320,31 +1320,31 @@ def clone_package(
     commits. A ``user:key@`` in the URL is used for the clone only; ``origin``
     keeps the URL without it."""
     worktree_path = new_package_worktree(destination)
-    run_git(
-        ["git", "clone", "-o", REMOTE_NAME, url, str(worktree_path)],
-        error_cls=error_cls,
-        env=http_auth_git_env(url, token),
-    )
-    if not has_commits(worktree_path):
-        shutil.rmtree(worktree_path, ignore_errors=True)
-        return None
-    if without_credentials(url) != url:
-        git(
-            worktree_path,
-            "remote",
-            "set-url",
-            REMOTE_NAME,
-            without_credentials(url),
+    try:
+        run_git(
+            ["git", "clone", "-o", REMOTE_NAME, url, str(worktree_path)],
             error_cls=error_cls,
+            env=http_auth_git_env(url, token),
         )
-    if read_manifest_file(worktree_path).get("object_type") == "FileTree":
-        from edsl.file_trees.asset_transport import hydrate_clone
-        try:
-            hydrate_clone(worktree_path, url)
-        except BaseException:
+        if not has_commits(worktree_path):
             shutil.rmtree(worktree_path, ignore_errors=True)
-            raise
-    pack_package_archive(worktree_path, destination, package_suffix=package_suffix)
+            return None
+        if without_credentials(url) != url:
+            git(
+                worktree_path,
+                "remote",
+                "set-url",
+                REMOTE_NAME,
+                without_credentials(url),
+                error_cls=error_cls,
+            )
+        if read_manifest_file(worktree_path).get("object_type") == "FileTree":
+            from edsl.file_trees.asset_transport import hydrate_clone
+            hydrate_clone(worktree_path, url)
+        pack_package_archive(worktree_path, destination, package_suffix=package_suffix)
+    except BaseException:
+        shutil.rmtree(worktree_path, ignore_errors=True)
+        raise
     return worktree_path
 
 
