@@ -3308,6 +3308,92 @@ class Jobs(MarkdownPreviewMixin, Base):
         )
         return Scenario(human_survey_details)
 
+    def to_pdf(
+        self,
+        filename: Optional[str] = None,
+        *,
+        title: str = "Survey",
+        humanize_schema: Optional[dict] = None,
+        transcribe_model: Optional[str] = None,
+        card_logo=None,
+    ):
+        """Print one scannable paper version per scenario (requires edsl[paper]).
+
+        Photocopy each version as often as needed: every complete scanned copy
+        becomes one Result when read with read_scans, using this same Job, title
+        and schema. The Job must not contain agents. Nothing is uploaded.
+        transcribe_model names the vision model that will read handwriting; the
+        form then prints a notice that AI may read it.
+        card_logo is an image file or bytes for a card's logo. Without it, a
+        schema's card logo is fetched from your asset library.
+
+        Returns a FileStore holding the PDF.
+        """
+        import warnings
+
+        from ..surveys.paper import pdf_file
+        from ..surveys.paper_card import load_card_logo
+        from ..surveys.paper_local import build_forms
+
+        data, form = build_forms(
+            self,
+            title,
+            humanize_schema=humanize_schema,
+            transcribe_model=transcribe_model,
+            card_logo=load_card_logo(humanize_schema, card_logo),
+        )
+        for warning in form["warnings"]:
+            warnings.warn(warning, UserWarning, stacklevel=2)
+        return pdf_file(data, filename)
+
+    def read_scans(
+        self,
+        scans,
+        *,
+        title: str = "Survey",
+        humanize_schema: Optional[dict] = None,
+        corrections: Optional[dict] = None,
+        readings=None,
+        transcribe_model=None,
+        review_dir: Optional[str] = None,
+        report: Optional[dict] = None,
+        **run_options,
+    ) -> "Results":
+        """Read scans of forms printed by to_pdf into Results (requires edsl[paper]).
+
+        scans is a path or list of paths to PDFs or images, one sheet per page.
+        Each page 1 starts a copy; its later pages must follow in order. Circles,
+        X marks on scales, brackets and drawings are read automatically.
+
+        Clear marks are decided automatically and explained in each answer's
+        comment. With transcribe_model, a vision model reads handwriting and
+        anything else unsettled. What remains is listed in report["review"];
+        report["review_survey"] is a Job for people to settle it in Humanize,
+        whose responses go back in as readings. corrections
+        ({"copy-0001": {"field": value}}) override everything. Other keyword
+        arguments go to run() for the transcription Job.
+        """
+        from ..surveys.paper_local import read_paper_results
+
+        if isinstance(scans, (str, Path)):
+            scans = [scans]
+        results, details = read_paper_results(
+            self,
+            scans,
+            title=title,
+            humanize_schema=humanize_schema,
+            corrections=corrections,
+            readings=readings,
+            transcribe_model=transcribe_model,
+            review_dir=review_dir,
+            make_review_job=report is not None,
+            make_review_survey=report is not None,
+            run_options=run_options,
+        )
+        if report is not None:
+            report.update(details)
+        return results
+
 
 def main():
     """Run the module's doctests."""

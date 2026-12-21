@@ -60,6 +60,7 @@ from .utils import (
 
 from ..jobs.data_structures import AlertOnCompletionConfig
 from .coop_functions import CoopFunctionsMixin
+from .coop_orgs import CoopOrgsMixin
 from .coop_sharing import CoopSharingMixin, check_push_roles
 from .coop_regular_objects import CoopRegularObjects
 from .coop_jobs_objects import CoopJobsObjects
@@ -168,7 +169,7 @@ def _git_remote(response) -> dict:
     return {"git_remote_url": url} if url else {}
 
 
-class Coop(CoopFunctionsMixin, CoopSharingMixin):
+class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
     """
     Client for the Expected Parrot API that provides cloud-based functionality for EDSL.
 
@@ -6367,6 +6368,182 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin):
                 scenario = Scenario(response_dict)
                 human_response_scenarios.append(scenario)
             return ScenarioList(human_response_scenarios)
+
+    def create_paper_form(
+        self,
+        human_survey_uuid: str,
+        filename: Optional[str] = None,
+        *,
+        collection_mode: Optional[str] = None,
+        collection_instructions: Optional[str] = None,
+        packets: Optional[int] = None,
+        page_size: Optional[str] = None,
+        transcribe_handwriting: Optional[bool] = None,
+        variants: "Optional[list[dict]]" = None,
+    ) -> dict:
+        """Register a paper form and return its PDF, UUID and layout summary.
+
+        collection_mode selects proctor, self_upload or either. Only proctor
+        disables participant uploads. Organizer scans are always available.
+        Pass variants for a mixed run of fixed question subsets. Each variant
+        supplies its own label, packet count and ordered questions, so omit
+        the top-level packets argument. All share one PDF and upload endpoint.
+        Pass packets=N for N unique sets. By default one-page sheets can be
+        photocopied. Longer forms, and forms that continue online, need one
+        set per person, so packets is required for them. Opting into
+        transcription prints a disclosure. An explicit upload or draft request
+        can then use the survey owner's EP credits for transcription.
+        """
+        import base64
+        import warnings
+
+        from ..surveys.paper import pdf_file
+
+        if collection_mode not in (None, "proctor", "self_upload", "either"):
+            raise ValueError("Choose proctor, self_upload or either.")
+        options = dict(
+            collection_mode=collection_mode,
+            collection_instructions=collection_instructions,
+            packets=packets,
+            page_size=page_size,
+            transcribe_handwriting=transcribe_handwriting,
+        )
+        uri = f"api/v0/human-surveys/{human_survey_uuid}/paper-forms"
+        if variants is not None:
+            if not variants or packets is not None:
+                raise ValueError("Specify a nonempty variants list and omit packets.")
+            uri += "/variants"
+            options["variants"] = variants
+        response = self._send_server_request(
+            uri=uri,
+            method="POST",
+            payload={k: v for k, v in options.items() if v is not None},
+            timeout=180 if variants else 60,
+        )
+        self._resolve_server_response(response)
+        form = response.json()
+        for warning in form["warnings"]:
+            warnings.warn(warning, UserWarning, stacklevel=2)
+        form["pdf"] = pdf_file(base64.b64decode(form.pop("pdf_base64")), filename)
+        return form
+
+    def upload_paper_scan(
+        self,
+        human_survey_uuid: str,
+        form_uuid: str,
+        filename: str,
+        *,
+        idempotency_key: Optional[str] = None,
+        transcribe: bool = False,
+    ) -> dict:
+        """Submit a stack or photo. Reuse idempotency_key when retrying the same file.
+
+        Set transcribe=True to spend the owner's EP credits on pending drafts
+        for a form printed with disclosure. All drafts require human review.
+        """
+        from uuid import uuid4
+
+        url = f"{self.api_url}/api/v0/human-surveys/{human_survey_uuid}/paper-scans"
+        headers = {k: v for k, v in self.headers.items() if k.lower() != "content-type"}
+        with open(filename, "rb") as scan:
+            response = requests.post(
+                url,
+                headers=headers,
+                files={"file": scan},
+                timeout=120,
+                data={
+                    "form_uuid": str(form_uuid),
+                    "idempotency_key": idempotency_key or str(uuid4()),
+                    **({"transcribe": "true"} if transcribe else {}),
+                },
+            )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def list_paper_forms(self, human_survey_uuid: str) -> "list[dict]":
+        """Return registered forms and their printed field maps, newest first."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms", method="GET"
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def get_paper_preview(
+        self, human_survey_uuid, form_uuid, upload_uuid, index, *, sheet=1
+    ) -> bytes:
+        """Get a JPEG review image for a one-based sheet of a pending submission."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}/uploads/{upload_uuid}/{index}",
+            method="GET",
+            params={"sheet": sheet},
+        )
+        self._resolve_server_response(response)
+        return response.content
+
+    def request_paper_upload_drafts(
+        self, human_survey_uuid: str, form_uuid: str, upload_uuid: str
+    ) -> dict:
+        """Queue remaining drafts using the owner's credits. Check get_paper_uploads."""
+        response = self._send_server_request(
+            uri=(
+                f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/"
+                f"{form_uuid}/uploads/{upload_uuid}/transcribe"
+            ),
+            method="POST",
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def request_paper_draft(
+        self, human_survey_uuid, form_uuid, upload_uuid, index, *, question_name: str
+    ) -> dict:
+        """Request a paid handwriting draft for one pending field, without accepting it.
+
+        Only the first successful draft charges the survey owner's EP credits.
+        The server chooses the image crop and payer. Check draft against the preview.
+        """
+        url = (
+            f"{self.api_url}/api/v0/human-surveys/{human_survey_uuid}/paper-forms/"
+            f"{form_uuid}/uploads/{upload_uuid}/{index}/transcribe"
+        )
+        response = requests.post(
+            url, headers=self.headers, timeout=60, json={"question_name": question_name}
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def resolve_paper_review(
+        self,
+        human_survey_uuid,
+        form_uuid,
+        upload_uuid,
+        index,
+        *,
+        answers=None,
+        discard=False,
+    ) -> dict:
+        """Accept a complete typed answer mapping, or explicitly discard this scan."""
+        if discard == (answers is not None):
+            raise ValueError("Provide answers or discard the submission.")
+        # Keep respondent text out of the generic request payload logger.
+        url = f"{self.api_url}/api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}/uploads/{upload_uuid}/{index}"
+        response = requests.post(
+            url,
+            headers=self.headers,
+            timeout=60,
+            json={"answers": answers or {}, "discard": discard},
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def get_paper_uploads(self, human_survey_uuid: str, form_uuid: str) -> "list[dict]":
+        """List uploads, including page status and any outstanding review issues."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}/uploads",
+            method="GET",
+        )
+        self._resolve_server_response(response)
+        return response.json()
 
     def get_human_survey_responses(
         self,
