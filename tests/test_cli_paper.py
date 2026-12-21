@@ -178,6 +178,9 @@ def test_registered_commands(tmp_path, monkeypatch):
     pdf = tmp_path / "out.pdf"
     assert paper("create", "--packets", 3, "-o", pdf)["uuid"] == form
     assert paper("list")["forms"] == [{"uuid": form}]
+    client.rename_paper_form.return_value = {"name": "Front desk"}
+    assert paper("rename", "Front desk") == {"uuid": form, "name": "Front desk"}
+    client.rename_paper_form.assert_called_once_with(survey, form, "Front desk")
     assert paper("upload", pdf)["upload"]["uuid"] == upload
     assert client.upload_paper_scan.call_args.kwargs["transcribe"] is False
     paper("upload", pdf, "--transcribe", fail=True)
@@ -225,6 +228,10 @@ def test_registered_commands(tmp_path, monkeypatch):
     paper("resolve", *selection, "--discard", fail=True)
     assert client.resolve_paper_review.call_count == 1
     client.list_paper_forms.return_value = [{}, {}]
+    paper("rename", "Lobby", fail=True)
+    paper("rename", "Lobby", "--form", form)
+    client.rename_paper_form.assert_called_with(survey, form, "Lobby")
+    assert client.rename_paper_form.call_count == 2
     paper("upload", pdf, fail=True)
     assert client.upload_paper_scan.call_count == 2
 

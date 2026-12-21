@@ -60,7 +60,7 @@ uid = live["uuid"]
 form = coop.create_paper_form(uid, "handout.pdf", collection_mode="self_upload")
 ```
 
-To tell print runs apart, pass `name="Week 6 course evaluation"`, or `--name` to `ep humanize paper create`. Each name must be unique within the survey and can have up to 100 characters. Without one, the print run is named by its paper size and date. You can rename it later on **Collect**. In the results, `agent.collector_name` has the name of the print run each paper response came from.
+To tell print runs apart, pass `name="Week 6 course evaluation"`, or `--name` to `ep humanize paper create`. Each name must be unique within the survey and can have up to 100 characters. Without one, the print run is named by its paper size and date. Rename it later on **Collect**, with `coop.rename_paper_form(uid, form["uuid"], "Front desk")` or with `ep humanize paper rename SURVEY_UUID "Front desk" --form FORM_UUID`. Earlier responses show the new name too. In the results, `agent.collector_name` has the name of the print run each paper response came from.
 
 Keep the survey active until every sheet is in. A paused survey refuses scans and phone photos, so resume it before uploading.
 

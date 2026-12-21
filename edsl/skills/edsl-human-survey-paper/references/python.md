@@ -35,7 +35,7 @@ form = coop.create_paper_form(uid, "registered.pdf", collection_mode="self_uploa
 fid = form["uuid"]
 ```
 
-`create_paper_form` returns the registered PDF as `form["pdf"]`, a FileStore, plus the UUID and layout summary. Use `collection_mode="either"` to offer both routes or `"proctor"` to turn off participant photo uploads. Both `survey.to_pdf` and `coop.create_paper_form` accept `collection_mode` and `collection_instructions`. Other registration options include `name`, `packets`, `page_size` and `transcribe_handwriting`. Give each print run a `name` that's unique within the survey, such as `"Week 6 course evaluation"`. It appears on **Collect** and as `agent.collector_name` in the results, and defaults to the paper size and date. Preserve the form UUID and file. Each call registers a new form.
+`create_paper_form` returns the registered PDF as `form["pdf"]`, a FileStore, plus the UUID and layout summary. Use `collection_mode="either"` to offer both routes or `"proctor"` to turn off participant photo uploads. Both `survey.to_pdf` and `coop.create_paper_form` accept `collection_mode` and `collection_instructions`. Other registration options include `name`, `packets`, `page_size` and `transcribe_handwriting`. Give each print run a `name` that's unique within the survey, such as `"Week 6 course evaluation"`. It appears on **Collect** and as `agent.collector_name` in the results, and defaults to the paper size and date. Change it with `coop.rename_paper_form(uid, fid, "Front desk")`. Preserve the form UUID and file. Each call registers a new form.
 
 ```python
 from uuid import uuid4

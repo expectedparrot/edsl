@@ -19,7 +19,7 @@ ep surveys print-sheets registered.pdf --stock letter --copies 30 -o handouts.pd
 The **second** command returns the form UUID in `data.uuid`. Save it as `FORM_UUID` with the original PDF. Confirm `page_size`, `page_count`, `packets`, `collection_mode`, `phone_upload`, `online` and warnings before printing. A registration timeout can leave a form on the server. List existing forms before retrying.
 
 - **Reusable single page.** With zero packets, photocopy a single-page paper-only form or use `--copies` for cards. Each new upload of a reusable sheet can count again. Choose one collection channel per completed sheet.
-- **Name.** Use `--name "Week 6 course evaluation"` to tell print runs apart. Names are unique within a survey, and default to the paper size and date. Results show it as `agent.collector_name`.
+- **Name.** Use `--name "Week 6 course evaluation"` to tell print runs apart. Names are unique within a survey, and default to the paper size and date. Results show it as `agent.collector_name`. Change it with `ep humanize paper rename SURVEY_UUID "Front desk" --form FORM_UUID`.
 - **Unique packets.** Use `--packets 30` for 30 people, up to 500 packets and 500 printed pages per run (at most 50 pages per packet). Multi-page and mixed surveys need a packet for each person, so `paper create` refuses zero for them. Never photocopy a unique set. Register new packets for more participants. Keep private QR links with their intended participants.
 - **Simultaneous uploads.** For more than 60 phone photos in a minute, use one numbered packet per person. Keep each QR link intact, including its fragment. Reusable forms share a 60-photo limit per minute.
 

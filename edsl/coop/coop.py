@@ -6473,6 +6473,21 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         self._resolve_server_response(response)
         return response.json()
 
+    def rename_paper_form(
+        self, human_survey_uuid: str, form_uuid: str, name: str
+    ) -> dict:
+        """Rename a print run. Its earlier responses show the new name in results too.
+
+        The name can have up to 100 characters and must be unique within the survey.
+        """
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}",
+            method="PATCH",
+            payload={"name": name},
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
     def get_paper_preview(
         self, human_survey_uuid, form_uuid, upload_uuid, index, *, sheet=1
     ) -> bytes:

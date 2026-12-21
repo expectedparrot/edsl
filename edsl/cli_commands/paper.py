@@ -270,6 +270,18 @@ def _form(client, uuid, form):
     return forms[0]["uuid"]
 
 
+@paper.command("rename")
+@click.argument("uuid", type=click.UUID)
+@click.argument("name")
+@click.option("--form", type=click.UUID)
+@_guard
+def rename(uuid, name, form):
+    """Rename a print run. Names are unique within a survey."""
+    client = _client()
+    form = _form(client, uuid, form)
+    output(dict(uuid=form, **client.rename_paper_form(str(uuid), form, name)))
+
+
 @paper.command("upload")
 @click.argument("uuid", type=click.UUID)
 @click.argument("scan", type=FILE)
