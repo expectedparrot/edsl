@@ -725,13 +725,14 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         loaded = type(self._instance).pull(
             identifier, expected_parrot_url=expected_parrot_url
         )
-        same = self._writes_the_same_package(loaded)
-        recorded = gitpkg.write_coop_synced_ts(
-            worktree_path, remote_updated, error_cls=self._spec.error_cls
-        )
-        if same:
+        # Coop's uuid, when coop_info.json has none yet, is written and
+        # committed as before: it is what keeps the package bound to its object.
+        gains_uuid = bool(remote_info.get("uuid")) and not coop_info.get("uuid")
+        if not gains_uuid and self._writes_the_same_package(loaded):
             # Nothing to copy in: the checkout and its history stay as they are.
-            if recorded:
+            if gitpkg.write_coop_synced_ts(
+                worktree_path, remote_updated, error_cls=self._spec.error_cls
+            ):
                 self._pack_archive()
             return {
                 "status": "unchanged",
@@ -744,28 +745,37 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             }
         coop_info.update(remote_info)
         self._spec.refresh(self._instance, loaded)
-        return self._save_overwriting_package(
+        result = self._save_overwriting_package(
             self.path,
             message=message or f"Coop sync {self._spec.object_type}",
             coop_info=coop_info,
         )
+        if gitpkg.write_coop_synced_ts(
+            self._bound_worktree_path(), remote_updated, error_cls=self._spec.error_cls
+        ):
+            self._pack_archive()
+        return result
 
     def _writes_the_same_package(self, other) -> bool:
         """Whether this object and ``other`` are written as the same files.
 
         Each is written to an empty scratch package by this EDSL, so the answer
         does not depend on which EDSL wrote the package's last commit, and the
-        package's own checkout is not touched. If the comparison cannot be
-        made, the objects count as different and Coop's is committed as before.
+        package's own checkout is not touched. The two scratch directories have
+        the checkout's name, which some writers put in a file. Every file is
+        compared, whatever the user's git ignore settings. If the comparison
+        cannot be made, the objects count as different and Coop's is committed
+        as before.
         """
+        name = self._bound_worktree_path().name
         try:
             with tempfile.TemporaryDirectory(prefix="edsl-coop-compare-") as scratch:
                 trees = []
-                for name, obj in (("local", self._instance), ("coop", other)):
-                    path = Path(scratch) / name
+                for side, obj in (("local", self._instance), ("coop", other)):
+                    path = Path(scratch) / side / name
                     gitpkg.init_package(path, error_cls=self._spec.error_cls)
                     self._spec.write(path, obj)
-                    gitpkg.git(path, "add", "-A", "--", ".")
+                    gitpkg.git(path, "add", "-A", "-f", "--", ".")
                     trees.append(gitpkg.git(path, "write-tree", capture=True).strip())
                 return trees[0] == trees[1]
         except Exception:

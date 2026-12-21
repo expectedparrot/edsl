@@ -464,3 +464,113 @@ def test_only_a_timestamp_survives_as_the_sync_time(tmp_path, value, kept):
     assert ("coop-synced-ts" in config) is kept
     assert gitpkg._is_safe_timestamp(value) is kept
     assert "fsmonitor" not in config and "other" not in config and "pwned" not in config
+
+
+def test_pull_adds_no_commit_for_an_agent_list_that_is_the_same_on_coop(
+    tmp_path, coop, monkeypatch
+):
+    """The AgentList writer puts the package directory's name in README.md."""
+    from edsl import Agent, AgentList
+
+    package_path = tmp_path / "agents.agent_list.ep"
+    agents = AgentList([Agent(name="ada", traits={"age": 36})])
+    agents.git.save(package_path, message="agents")
+    agents.git._write_coop_info_and_commit(
+        {"uuid": str(uuid.uuid4()), "last_updated_ts": "2026-12-14T00:00:00+00:00"},
+        message="coop info",
+    )
+    before = gitpkg.head_commit(_worktree(package_path))
+    same = AgentList([Agent(name="ada", traits={"age": 36})])
+    coop["last_updated_ts"] = "2026-12-15T00:00:00+00:00"
+    monkeypatch.setattr(
+        AgentList, "pull", classmethod(lambda cls, url_or_uuid, expected_parrot_url=None: same)
+    )
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert out["data"]["operation"] == "unchanged"
+    assert gitpkg.head_commit(_worktree(package_path)) == before
+    assert _synced_ts(package_path) == "2026-12-15T00:00:00+00:00"
+
+
+def test_the_sync_time_does_not_count_on_a_branch_it_was_not_recorded_on(
+    tmp_path, coop, git_host, monkeypatch
+):
+    """A branch that lacks the synced commit still gets Coop's version before
+    anything is saved or pushed from it."""
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    Survey.git.load(package_path, sync_coop=False).git.branch("old")
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "edited", "2026-12-15T00:00:00+00:00")
+    code, out = _ep("pull", package_path)
+    assert code == 0, out
+    assert _synced_ts(package_path) == "2026-12-15T00:00:00+00:00"
+    downloads = _coop_has(
+        monkeypatch, coop, Survey.git.load(package_path, sync_coop=False),
+        "2026-12-15T00:00:00+00:00",
+    )
+
+    Survey.git.load(package_path, sync_coop=False).git.switch("old")
+    assert _synced_ts(package_path) is None
+    on_old = Survey.git.load(package_path)
+
+    assert len(downloads) == 1
+    assert on_old.git.current_branch == "old"
+    assert on_old.name == "edited"
+
+
+def test_pull_copies_in_a_coop_change_to_files_the_users_git_ignores(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    # A change to one question's options is written under questions/ only.
+    changed = Survey.example().to_dict()
+    changed["questions"][0]["question_options"] = ["yes", "no", "maybe"]
+    _coop_has(monkeypatch, coop, Survey.from_dict(changed), "2026-12-15T00:00:00+00:00")
+    (tmp_path / "ignore").write_text("questions/\n")
+    (tmp_path / "gitconfig").write_text(f"[core]\n\texcludesFile = {tmp_path / 'ignore'}\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    pulled = Survey.git.load(package_path, sync_coop=False)
+    assert pulled.questions[0].question_options == ["yes", "no", "maybe"]
+
+
+def test_pull_still_records_coops_uuid_in_a_package_bound_by_alias(
+    tmp_path, coop, git_host, monkeypatch
+):
+    """Same content, but ``coop_info.json`` gains the uuid: committed, once."""
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    survey = Survey.git.load(package_path, sync_coop=False)
+    survey.git._write_coop_info_and_commit(
+        {"alias_url": "https://example.com/content/tester/my-survey"},
+        message="bound by alias",
+    )
+    survey.git.push(remote=gitpkg.REMOTE_NAME)
+    before = _commit_count(package_path)
+    _coop_has(monkeypatch, coop, survey, "2026-12-15T00:00:00+00:00")
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    coop_info = json.loads((_worktree(package_path) / "coop_info.json").read_text())
+    assert coop_info["uuid"] == "https://example.com/content/tester/my-survey"
+    assert _commit_count(package_path) == before + 1
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert _commit_count(package_path) == before + 1
+
+
+@pytest.mark.parametrize(
+    "commit, kept", [("a" * 40, True), ("a" * 64, True), ("--unset-all", False), ("HEAD", False)]
+)
+def test_only_a_commit_id_survives_as_the_synced_commit(commit, kept):
+    structure = gitpkg._read_safe_config_structure(
+        f"[edsl]\n\tcoop-synced-commit = {commit}\n"
+    )
+
+    assert ("coop-synced-commit" in gitpkg._build_safe_config(structure)) is kept
