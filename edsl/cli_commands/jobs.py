@@ -147,6 +147,10 @@ def register(jobs_group: click.Group) -> None:
     jobs_group.add_command(compare_assignments)
     job_prompt_preview.register(jobs_group)
     jobs_group.add_command(test_case)
+    from .paper import export_job_pdf, read_scans_command
+
+    jobs_group.add_command(export_job_pdf)
+    jobs_group.add_command(read_scans_command)
 
     @jobs_group.command("build")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey object package/file.")

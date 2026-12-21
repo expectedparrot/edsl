@@ -115,7 +115,7 @@ Every response carries these fields, in the `agent.` namespace:
 
 | Field | Meaning |
 |-------|---------|
-| `agent.collection_interface` | `browser`, or `agent_http` for an agent response |
+| `agent.collection_interface` | `browser`, `agent_http` for an agent response, `fieldwork` for an offline interview, `paper` for a printed survey, or `paper_and_browser` for one with paper and online parts |
 | `agent.participation_mode` | the mode when the attempt started; empty for browser responses |
 | `agent.client_name_self_reported` | the agent's client, as the agent reported it; not verified |
 | `agent.model_name_self_reported` | the agent's model, as the agent reported it; not verified |
@@ -125,7 +125,7 @@ Split them before analysis, and report agent and human responses separately:
 
 ```python
 results = coop.get_human_survey_responses(uuid)
-human = results.filter("agent.collection_interface == 'browser'")
+human = results.filter("agent.collection_interface != 'agent_http'")
 agents = results.filter("agent.collection_interface == 'agent_http'")
 autonomous = results.filter("agent.participation_mode == 'autonomous'")
 ```
