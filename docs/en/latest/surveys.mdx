@@ -51,7 +51,7 @@ survey = report.as_survey(strict=True)
 survey.save("study.ep")
 ```
 
-`Survey.from_qsf(path, strict=True)` provides the same checked conversion. By default `Survey.from_qsf(path)` warns when the survey needs review. Unsupported questions may be omitted and draft flow may include several alternative paths. Review these findings before fielding. The QSF-to-Survey macro uses the same importer.
+`Survey.from_qsf(path, strict=True)` provides the same checked conversion. By default `Survey.from_qsf(path)` warns when the survey needs review. Unsupported questions may be omitted and draft flow may include several alternative paths. Review these findings before fielding.
 
 Full flow-block shuffles, including nested static blocks, map to native block
 orders. Advanced question layouts containing one whole-block random pool with

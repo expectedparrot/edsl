@@ -1,5 +1,7 @@
 ## Humanize schema — styling and question configuration
 
+For printed responses, use `ep skills show edsl-human-survey-paper --reference references/questions.md` to choose a question type and its paper layout. Use [the paper quick start](paper-surveys.md) for registration and review.
+
 ## Contents
 
 - [Making questions optional](#making-questions-optional)
@@ -327,6 +329,7 @@ Supported on every question type except `compute` and `image_generation` (both a
 | `demand` | no | — | — |
 | `dict` | no | — | — |
 | `distribution` | no | — | — |
+| `drawing` | yes | — | — |
 | `dropdown` | yes | searchable option picker | — |
 | `edit` | yes | — | — |
 | `email` | yes | — | — |
@@ -341,11 +344,14 @@ Supported on every question type except `compute` and `image_generation` (both a
 | `numerical` | yes | input/slider | — |
 | `numerical_range` | yes | input | — |
 | `rank` | yes | — | — |
+| `side_by_side` | no (set `required` on its columns) | — | — |
 | `top_k` | yes | — | — |
 | `url` | yes | — | — |
 | `yes_no` | yes | radio/dropdown | — |
 
-`time_limit` is accepted by every type in the table except `interview` and `distribution`.
+`time_limit` is accepted by every type in the table except `interview`, `distribution` and `drawing`.
+
+`drawing` shows the plot with its axes, labels and any locked reference lines. Respondents drag to sketch or tap to add connected points, and can type a point's coordinates. With named lines, a button for each line chooses which one to draw and shows whether it's done, required or optional. **Undo**, **Redo** and clear buttons sit below the plot. An optional drawing can be left empty, which leaves the question unanswered.
 
 `dropdown` uses the question's large option set. Respondents enter search terms in a combo box, choose from up to `top_k` ranked matches (5 by default), and the chosen option fills the input. The stored EDSL answer remains a one-item list holding the option's text. Respondents must choose a listed option.
 

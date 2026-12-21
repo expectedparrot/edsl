@@ -285,7 +285,9 @@ This creates a `human_survey.answer_matched` callback. It fires once per respons
 
 - the respondent's page is saved with it, for example when they continue past the page (`page_save`);
 - with interaction recording enabled, the respondent enters a valid answer on the page, before continuing (`answer_edit`);
-- a background question produces it (`background_question_completion`).
+- a background question produces it (`background_question_completion`);
+- an [offline interview](/en/latest/offline_surveys) containing it syncs (`offline_sync`). The alert is sent then, not when the respondent answered.
+- a scan or photo of a printed sheet containing it is accepted, or approved after review (`paper_scan`). If the survey continues online after the sheet, the alert is sent once the person continues online, or once both parts are in.
 
 Later changes don't repeat or retract the alert. Alerts can take up to about a minute to arrive. Webhook events include the `matched_on` value shown in parentheses.
 
