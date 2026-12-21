@@ -24,6 +24,7 @@ from edsl.cli_commands import models as models_commands
 from edsl.cli_commands import objects as objects_commands
 from edsl.cli_commands import open as open_commands
 from edsl.cli_commands import orchestration as orchestration_commands
+from edsl.cli_commands import orgs as orgs_commands
 from edsl.cli_commands import packages as package_commands
 from edsl.cli_commands import playbooks as playbooks_commands
 from edsl.cli_commands import profiles as profiles_commands
@@ -106,6 +107,7 @@ def app(ctx):
                 "personas",
                 "scenarios",
                 "auth",
+                "orgs",
                 "results",
                 "jobs",
                 "surveys",
@@ -194,6 +196,30 @@ def auth(ctx):
         _output({
             "commands": ["login", "status", "setup-git", "balance"],
             "help": "Use 'ep auth <command> --help' for details.",
+        })
+
+
+@app.group(invoke_without_command=True)
+@click.pass_context
+def orgs(ctx):
+    """Create an org and manage its members.
+
+    Needs org management to be turned on for your account. A user belongs to
+    one org at most. Without --org, commands use the one org you administer.
+
+    \b
+    Examples:
+      ep orgs create --name Research --company "Acme Inc"
+      ep orgs show
+      ep orgs add-members --email ana@acme.com --email ben@acme.com
+      ep orgs set-role --email ana@acme.com --role admin
+      ep orgs remove-member --email ben@acme.com
+      ep orgs transfer --email ana@acme.com
+    """
+    if ctx.invoked_subcommand is None:
+        _output({
+            "commands": ctx.command.list_commands(ctx),
+            "help": "Use 'ep orgs <command> --help' for details.",
         })
 
 
@@ -443,6 +469,7 @@ def humanize(ctx):
       ep humanize check-contacts jobs.ep --delivery-map delivery.json --unique-email
       ep humanize list
       ep humanize status <humanize_uuid>
+      ep humanize paper create <humanize_uuid> -o handout.pdf
       ep humanize responses <humanize_uuid> --output results.ep
       ep surveys check-paths survey.ep --schema web.json --routes routes.json --page-csv screens.csv
       ep humanize preview --survey survey.ep
@@ -451,7 +478,7 @@ def humanize(ctx):
         _output({
             "commands": [
                 "list", "create", "status", "pause", "resume", "responses", "qr",
-                "preview", "check-contacts",
+                "preview", "check-contacts", "paper",
                 "respondents", "links", "events", "interactions", "assistant",
                 "background", "schedules", "deliveries", "callbacks",
                 "agent-list", "persona-list", "agent-access", "schema", "css", "custom-js-access",
@@ -489,6 +516,7 @@ inspect_commands.register(app)
 jobs_commands.register(jobs)
 models_commands.register(app)
 objects_commands.register(app)
+orgs_commands.register(orgs)
 for command_name in [
     "search",
     "clone",
