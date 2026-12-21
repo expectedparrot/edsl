@@ -27,10 +27,8 @@ def counter(name="Counter", start=0):
 @pytest.fixture(autouse=True)
 def fresh_cache():
     dsl._validated_definitions.clear()
-    model._decoded_definitions.clear()
     yield
     dsl._validated_definitions.clear()
-    model._decoded_definitions.clear()
 
 
 @pytest.fixture
@@ -95,35 +93,39 @@ def test_cache_is_bounded():
     assert cache.seen("b") and cache.seen("c")
 
 
-def test_identical_serialized_definitions_decode_to_one_object():
+def test_each_decode_is_an_independent_object():
+    data = SharedState(counter=counter()).to_dict()
+    first, second = SharedState.from_dict(data), SharedState.from_dict(data)
+    assert first is not second
+    assert first.machines["counter"] is not second.machines["counter"]
+    assert first.to_dict() == second.to_dict() == data
+
+
+def test_changing_a_decoded_definition_never_reaches_a_later_decode():
+    """A SharedState is frozen but holds ordinary dicts; decodes must not share them."""
     data = SharedState(counter=counter()).to_dict()
     first = SharedState.from_dict(data)
-    assert SharedState.from_dict(dict(data)) is first
-    assert first.to_dict() == data
+    first.machines["counter"].constants["injected"] = 999
+    first.machines["extra"] = counter(name="Extra")
+    later = SharedState.from_dict(data)
+    assert later.to_dict() == data
+    assert set(later.machines) == {"counter"}
 
 
-def test_different_serialized_definitions_decode_separately():
-    a = SharedState.from_dict(SharedState(counter=counter(start=0)).to_dict())
-    b = SharedState.from_dict(SharedState(counter=counter(start=1)).to_dict())
-    assert a is not b
-    assert a.to_dict() != b.to_dict()
+def test_state_maps_decoded_from_one_map_are_independent():
+    """What a state backend relies on when it takes a private copy of its map."""
+    original = SharedStateMap(SharedState(counter=counter()), state_id="s")
+    a = SharedStateMap.from_dict(original.to_dict())
+    b = SharedStateMap.from_dict(original.to_dict())
+    assert a.definition is not b.definition
+    assert a.definition is not original.definition
 
 
-def test_data_json_would_change_is_not_cached():
+def test_data_json_would_change_gets_no_key():
     assert model._serialized_key({1: "a"}) is None
     assert model._serialized_key({"a": (1, 2)}) is None
     assert model._serialized_key({"a": float("nan")}) is None
     assert model._serialized_key({"a": [1, 2]}) is not None
-
-
-def test_invalid_definition_is_not_cached():
-    data = SharedState(counter=counter()).to_dict()
-    data["version"] = 2
-    for _ in range(2):
-        with pytest.raises(Exception):
-            SharedState.from_dict(data)
-    assert model._serialized_key(data) is not None
-    assert model._decoded_definitions.get(model._serialized_key(data)) is None
 
 
 def test_loaded_survey_steps_share_one_definition():
@@ -148,3 +150,33 @@ def test_conflicting_definitions_for_one_state_id_still_fail():
     b = SharedStateMap(SharedState(counter=counter(start=1)), state_id="s")
     with pytest.raises(Exception, match="conflicting definitions"):
         Survey([a.by("all").counter.read(), q, b.by("all").counter.add(amount=q.answer)])
+
+
+def test_two_loads_of_a_survey_share_no_definition():
+    state = SharedStateMap(SharedState(counter=counter()), state_id="s")
+    handle = state.by("all").counter
+    q = QuestionNumerical(question_name="n", question_text="How many?")
+    data = Survey([handle.read(), q, handle.add(amount=q.answer)]).to_dict()
+
+    def definitions(survey):
+        return {
+            id(step.definition)
+            for table in (survey._state_reads, survey._state_before_writes, survey._state_writes)
+            for group in table.values()
+            for step in group
+        }
+
+    first, second = Survey.from_dict(data), Survey.from_dict(data)
+    assert len(definitions(first)) == len(definitions(second)) == 1
+    assert not definitions(first) & definitions(second)
+
+
+def test_steps_decoded_without_a_shared_dict_are_independent():
+    state = SharedStateMap(SharedState(counter=counter()), state_id="s")
+    data = model.step_to_dict(state.by("all").counter.read())
+    assert model.step_from_dict(data).definition is not model.step_from_dict(data).definition
+    shared = {}
+    assert (
+        model.step_from_dict(data, shared).definition
+        is model.step_from_dict(data, shared).definition
+    )

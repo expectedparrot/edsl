@@ -1761,22 +1761,24 @@ class Survey(Base):
         if state_data:
             from ..sharedstate.model import step_from_dict
 
+            # One survey's steps share each definition they repeat; nothing wider.
+            definitions = {}
             rebuilt = []
             for question in questions:
                 question_name = getattr(question, "question_name", "")
                 rebuilt.extend(
-                    step_from_dict(item)
+                    step_from_dict(item, definitions)
                     for item in state_data.get("before_writes", {}).get(
                         question_name, []
                     )
                 )
                 rebuilt.extend(
-                    step_from_dict(item)
+                    step_from_dict(item, definitions)
                     for item in state_data.get("reads", {}).get(question_name, [])
                 )
                 rebuilt.append(question)
                 rebuilt.extend(
-                    step_from_dict(item)
+                    step_from_dict(item, definitions)
                     for item in state_data.get("writes", {}).get(question_name, [])
                 )
             questions = rebuilt

@@ -6,11 +6,9 @@ database connections, locks, or transaction machinery.
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from dataclasses import dataclass, field
 import hashlib
 import json
-import threading
 from typing import Any, Mapping
 from uuid import uuid4
 
@@ -75,58 +73,15 @@ class SharedState:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "SharedState":
-        """Decode a definition; identical serialized definitions share one object.
-
-        A serialized survey repeats its definition in every state step, so a survey
-        with many steps would otherwise rebuild and check the same machines many
-        times on every load. A SharedState is immutable, so sharing is safe.
-        """
-        key = _serialized_key(data)
-        if key is not None:
-            cached = _decoded_definitions.get(key)
-            if cached is not None:
-                return cached
+        """Decode a definition. Every call returns a new, independent object."""
         if data.get("type") != "shared_state_definition" or data.get("version") != 1:
             raise SharedStateAuthoringError("unsupported SharedState serialization")
-        decoded = cls(
+        return cls(
             **{
                 name: Machine.from_dict(machine)
                 for name, machine in data["machines"].items()
             }
         )
-        if key is not None:
-            _decoded_definitions.put(key, decoded)
-        return decoded
-
-
-class _DecodedDefinitions:
-    """A bounded, thread-safe map from serialized definitions to decoded ones."""
-
-    def __init__(self, limit: int = 128) -> None:
-        self._items: OrderedDict[str, SharedState] = OrderedDict()
-        self._limit = limit
-        self._lock = threading.Lock()
-
-    def get(self, key: str) -> SharedState | None:
-        with self._lock:
-            value = self._items.get(key)
-            if value is not None:
-                self._items.move_to_end(key)
-            return value
-
-    def put(self, key: str, value: SharedState) -> None:
-        with self._lock:
-            self._items[key] = value
-            self._items.move_to_end(key)
-            while len(self._items) > self._limit:
-                self._items.popitem(last=False)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._items.clear()
-
-
-_decoded_definitions = _DecodedDefinitions()
 
 
 def _serialized_key(data: Any) -> str | None:
@@ -495,10 +450,30 @@ def _decode_ref(value: Any) -> Any:
     return value
 
 
-def step_from_dict(data: Mapping[str, Any]) -> StateStep:
+def step_from_dict(
+    data: Mapping[str, Any],
+    definitions: dict[str, SharedState] | None = None,
+) -> StateStep:
+    """Decode one state step.
+
+    A serialized survey repeats its definition in every step. Pass the same
+    ``definitions`` dict for all the steps of one survey and identical serialized
+    definitions are decoded once and shared by those steps, as they are in a
+    survey authored in Python. The dict belongs to the caller and must not
+    outlive that one load: a SharedState holds ordinary dicts, so an object
+    shared more widely could be changed in place under its other holders.
+    """
+    definition = None
+    key = None if definitions is None else _serialized_key(data["definition"])
+    if key is not None:
+        definition = definitions.get(key)
+    if definition is None:
+        definition = SharedState.from_dict(data["definition"])
+        if key is not None:
+            definitions[key] = definition
     common = dict(
         state_id=data["state_id"],
-        definition=SharedState.from_dict(data["definition"]),
+        definition=definition,
         scope=_decode_ref(data["scope"]),
         target=data["target"],
         step_id=data["step_id"],
