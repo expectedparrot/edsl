@@ -9,7 +9,7 @@ import json
 import threading
 from typing import Any
 
-from edsl._data_contracts import canonical_data, check_arity, symbolic_bool, validate_data
+from edsl._data_contracts import check_arity, symbolic_bool, validate_data
 
 
 def encode(value: Any) -> Any:
@@ -534,11 +534,11 @@ class Machine:
 
         from .resources import check_machine_tree
 
-        key = _definition_key(self)
-        if key is not None and _validated_definitions.seen(key):
-            return
         try:
             check_machine_tree(self)
+            key = _definition_key(self)
+            if key is not None and _validated_definitions.seen(key):
+                return
             self._validate()
         except MachineValidationError:
             raise
@@ -808,7 +808,8 @@ _validated_definitions = _ValidatedDefinitions()
 def _definition_key(machine: "Machine") -> str | None:
     """Hash the serialized definition; None when it cannot be serialized."""
     try:
-        encoded = canonical_data(machine.to_dict())
+        # Initializers can refer to earlier fields. Preserve insertion order.
+        encoded = json.dumps(machine.to_dict(), separators=(",", ":"), allow_nan=False)
     except Exception:
         # Unserializable definitions fail validation; let the full check report it.
         return None

@@ -91,7 +91,11 @@ def _serialized_key(data: Any) -> str | None:
     or tuples, so two different inputs can never share a key.
     """
     try:
-        encoded = json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        # Check the input before encoding repeated subtrees and preserve field order.
+        from .resources import Budget, ExecutionLimits
+
+        Budget(ExecutionLimits()).tree(data, ast=True)
+        encoded = json.dumps(data, separators=(",", ":"), allow_nan=False)
         if json.loads(encoded) != data:
             return None
     except (TypeError, ValueError):

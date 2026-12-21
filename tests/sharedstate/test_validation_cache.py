@@ -180,3 +180,29 @@ def test_steps_decoded_without_a_shared_dict_are_independent():
         model.step_from_dict(data, shared).definition
         is model.step_from_dict(data, shared).definition
     )
+
+
+def test_cache_respects_initializer_order():
+    first = counter()
+    first.fields["copy"] = state_field(StateType.integer(), field("total"))
+    first.validate()
+    second = counter()
+    second.fields["copy"] = first.fields["copy"]
+    second.fields["total"] = second.fields.pop("total")
+    assert model._serialized_key(first.to_dict()) != model._serialized_key(second.to_dict())
+    with pytest.raises(MachineValidationError):
+        second.validate()
+
+
+def test_limits_checked_before_copying(monkeypatch):
+    machine = counter()
+    machine.constants["oversized"] = [0] * 10001
+    monkeypatch.setattr(dsl, "_definition_key", lambda _: pytest.fail("copied too early"))
+    with pytest.raises(ValueError, match="max_collection_items"):
+        machine.validate()
+
+
+def test_escaped_surrogate_in_definition():
+    machine = counter()
+    machine.constants["text"] = "\ud800"
+    machine.validate()
