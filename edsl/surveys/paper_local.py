@@ -15,6 +15,7 @@ import csv
 import hashlib
 import io
 import json
+from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Iterable, Optional, Union
@@ -950,12 +951,27 @@ def _option_list(options):
     return ", ".join(json.dumps(o) if not isinstance(o, str) else f'"{o}"' for o in options)
 
 
+def _distinct(word, options, prefix):
+    """The word, prefixed if needed so that it isn't also one of the printed options."""
+    taken = {str(option).strip().casefold() for option in options or []}
+    while word.casefold() in taken:
+        word = prefix + word
+    return word
+
+
+def _reply_words(field):
+    """What a model replies when nothing is marked, and when it can't tell."""
+    options = field.get("options")
+    return _distinct("BLANK", options, "READER_"), _distinct("UNCLEAR", options, "READER_")
+
+
 def _instructions(field, question):
     """What a reviewer, human or model, needs to read one flagged field from its crop."""
     head = f'A respondent filled in a paper form by hand. The printed question was: "{question.question_text}".'
     if field.get("label"):
         head += f' This part is labeled "{field["label"]}".'
-    blank = " If nothing is marked, reply BLANK. If you cannot tell, reply UNCLEAR."
+    blank_word, unclear_word = _reply_words(field)
+    blank = f" If nothing is marked, reply {blank_word}. If you cannot tell, reply {unclear_word}."
     if "passage_box" in field:
         return (
             f"{head}\nThe printed passage was:\n{getattr(question, 'text_to_edit', '')}\n"
@@ -1001,7 +1017,7 @@ def _instructions(field, question):
             )
         return (
             f"{head}\nThe answer circles are for {_option_list(field['options'])}. Reply with "
-            "only the label whose circle is filled. If more than one is filled, reply UNCLEAR."
+            f"only the label whose circle is filled. If more than one is filled, reply {unclear_word}."
             + blank
         )
     fmt = field.get("format")
@@ -1025,20 +1041,38 @@ def _match_option(field, text):
     raise ValueError(f"{text!r} is not one of the printed options.")
 
 
+class Verdict(Enum):
+    """What a person decided about a field instead of giving its answer.
+
+    Not text, so it can't be mistaken for a printed option such as "UNCLEAR".
+    """
+
+    BLANK = "left blank"
+    UNSURE = "can't tell"
+
+
 def reading_value(field, text):
-    """Turn a reviewer's reply into the physical value the field expects."""
+    """Turn a reviewer's reply, or their Verdict, into the physical value the field expects."""
     from .paper_fields import axis_index, axis_value
 
+    nothing = [] if field.get("kind") == "checkbox" and field.get("bubbles") else None
+    if text is Verdict.BLANK:
+        return nothing
+    if text is Verdict.UNSURE:
+        raise ValueError("The reader could not tell.")
     t = str(text if text is not None else "").strip()
     if t.startswith("```"):
         t = t.strip("`").removeprefix("json").strip()
-    if t and not field.get("axis") and t in map(str, field.get("options") or []):
-        # A printed option such as "None" is an answer, not a blank.
-        return [_match_option(field, t)] if field["kind"] == "checkbox" else _match_option(field, t)
-    if t.upper() in ("", "BLANK", "NONE"):
-        return [] if field.get("kind") == "checkbox" and field.get("bubbles") else None
-    # UNCLEAR is the model's reply; ? is what the review survey asks a person to type.
-    if t.upper() == "UNCLEAR" or t == "?":
+    if t.casefold() in {str(o).strip().casefold() for o in field.get("options") or []}:
+        # A printed option such as "None" or "Unclear" is an answer. A model is asked
+        # for other words when an option says the same as one of its own.
+        option = _match_option(field, t)
+        return [option] if field["kind"] == "checkbox" else option
+    blank_word, unclear_word = _reply_words(field)
+    if t.upper() in ("", "NONE", blank_word):
+        return nothing
+    # ? is what the review survey asks a person to type.
+    if t.upper() == unclear_word or t == "?":
         raise ValueError("The reader could not tell.")
     if field.get("bubbles"):
         if field["kind"] == "checkbox":
@@ -1137,14 +1171,10 @@ MAX_SCALE_CHOICES = 30
 
 def _review_choices(options):
     """The reviewer's own choices, reworded when a printed option says the same."""
-    taken = {str(option).strip().casefold() for option in options or []}
-
-    def distinct(choice):
-        while choice.casefold() in taken:
-            choice = f"Reviewer: {choice}"
-        return choice
-
-    return distinct(BLANK_CHOICE), distinct(UNSURE_CHOICE)
+    return (
+        _distinct(BLANK_CHOICE, options, "Reviewer: "),
+        _distinct(UNSURE_CHOICE, options, "Reviewer: "),
+    )
 
 
 def _flagged(form, copies, only=None):
@@ -1282,27 +1312,22 @@ def review_survey(form, copies, folder, only=None):
 
 
 def _person_reply(answer, options=None):
-    """Express a reviewer's typed answer in the reply format reading_value parses.
+    """A reviewer's answer as reading_value takes it: a Verdict, or text to parse.
 
-    None means the reviewer skipped the question. An empty reply means the field is blank.
+    None means the reviewer skipped the question.
     """
     if answer in (None, "", []):
         return None
-    if options:
-        blank, unsure = _review_choices(options)
-        chosen = answer if isinstance(answer, list) else [answer]
-        if chosen == [blank]:
-            return ""
-        # Blank along with a circle contradicts itself, so it stays open too.
-        if unsure in chosen or blank in chosen:
-            return "UNCLEAR"
-    elif answer == BLANK_CHOICE:
-        return ""
-    elif answer == UNSURE_CHOICE:
-        return "UNCLEAR"
+    blank, unsure = _review_choices(options)
+    chosen = answer if isinstance(answer, list) else [answer]
+    if chosen == [blank]:
+        return Verdict.BLANK
+    # Blank along with a circle contradicts itself, so it stays open too.
+    if unsure in chosen or blank in chosen:
+        return Verdict.UNSURE
     if isinstance(answer, (list, dict)):
         if isinstance(answer, dict) and not answer.get("strokes"):
-            return "BLANK"
+            return Verdict.BLANK
         return json.dumps(answer)
     return str(answer)
 
@@ -1408,7 +1433,8 @@ def build_results(form, copies, *, corrections=None, readings=None):
             try:
                 answers[name] = reading_value(known[name], reply)
             except (ValueError, TypeError, KeyError) as exc:
-                issues[name] = f"{reader} replied {reply!r}: {exc}"
+                said = reply.value if isinstance(reply, Verdict) else reply
+                issues[name] = f"{reader} replied {said!r}: {exc}"
                 continue
             issues.pop(name, None)
             if by_person:

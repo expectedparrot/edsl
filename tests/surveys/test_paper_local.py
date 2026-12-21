@@ -564,7 +564,7 @@ def test_multipart_choices_keep_their_options(options):
 
 
 @pytest.mark.parametrize("kind", ["multiple_choice", "checkbox"])
-@pytest.mark.parametrize("options", [["Yes", "No"], ["None", "Can't tell", "left blank"], [1, 2]])
+@pytest.mark.parametrize("options", [["Yes", "No"], ["None", "Can't tell", "left blank"], ["BLANK", "UNCLEAR", "Clear"], [1, 2]])
 def test_review_choices_stay_apart_from_printed_options(kind, options):
     from edsl.surveys.paper_local import _person_reply, _review_question, reading_value
 
@@ -587,6 +587,67 @@ def test_review_choices_stay_apart_from_printed_options(kind, options):
         assert _person_reply([], options) is None
         with pytest.raises(ValueError, match="could not tell"):
             reading_value(field, _person_reply([asked[0], blank], options))
+
+
+@pytest.mark.parametrize("kind", ["multiple_choice", "checkbox"])
+@pytest.mark.parametrize(
+    "options, blank, unclear",
+    [
+        (["Yes", "No"], "BLANK", "UNCLEAR"),
+        (["Clear", "Unclear"], "BLANK", "READER_UNCLEAR"),
+        (["BLANK", "UNCLEAR", "None"], "READER_BLANK", "READER_UNCLEAR"),
+        (["UNCLEAR", "READER_UNCLEAR"], "BLANK", "READER_READER_UNCLEAR"),
+    ],
+)
+def test_a_models_own_words_stay_apart_from_printed_options(kind, options, blank, unclear):
+    from edsl.surveys.paper_local import _instructions, reading_value
+
+    field = dict(name="q", kind=kind, options=options, bubbles=[(0, 0)] * len(options))
+    many = kind == "checkbox"
+    prompt = _instructions(field, QuestionFreeText(question_name="q", question_text="Q"))
+    assert f"If nothing is marked, reply {blank}." in prompt
+    assert f"If you cannot tell, reply {unclear}." in prompt
+    assert reading_value(field, blank) == ([] if many else None)
+    with pytest.raises(ValueError, match="could not tell"):
+        reading_value(field, unclear)
+    for option in options:
+        reply = json.dumps([option]) if many else option
+        assert reading_value(field, reply) == ([option] if many else option)
+
+
+def test_an_unsure_reviewer_leaves_an_option_called_unclear_open(tmp_path):
+    from edsl.surveys.paper_local import (
+        add_review_crops,
+        build_results,
+        read_scans,
+        readings_from_results,
+        review_survey,
+    )
+
+    options = ["CLEAR", "UNCLEAR"]
+    survey = Survey(
+        [QuestionMultipleChoice(question_name="signal", question_text="Signal?", question_options=options)]
+    )
+    pdf, form = build_forms(survey, "Signal", humanize_schema={})
+    blank = tmp_path / "blank.pdf"
+    blank.write_bytes(pdf)
+
+    def reviewed(choice):
+        copies, _ = read_scans([scan(blank, tmp_path / "s.pdf")], form)
+        copies[0]["sheets"][0]["issues"]["signal"] = "More than one circle filled."
+        _, review = build_results(form, copies)
+        add_review_crops(form, copies, review)
+        people = review_survey(form, copies, tmp_path / "crops")
+        answered = [{"scenario": people.scenarios[0], "answer": {"review_001": choice}}]
+        readings = readings_from_results(answered, form, copies)
+        results, review = build_results(form, copies, readings=readings)
+        issues = [item["issues"] for item in review if item["issues"]]
+        return results.select("answer.signal").to_list(), issues
+
+    assert reviewed("UNCLEAR") == (["UNCLEAR"], [])
+    answers, issues = reviewed("Can't tell")
+    assert answers == [None]
+    assert "could not tell" in issues[0]["signal"]
 
 
 def test_a_reviewer_can_say_no_circles_are_filled(tmp_path):
