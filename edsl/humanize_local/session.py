@@ -64,6 +64,7 @@ class Response:
     shared_state: dict[str, Any] = field(default_factory=dict)
     plan: dict = field(default_factory=dict)
     rendered: Any = None
+    presented_options: dict[str, list] = field(default_factory=dict)
     current: str | None = None
     completed_at: str | None = None
     path: list[str] = field(default_factory=list)
@@ -297,6 +298,9 @@ class LocalHumanizeRun:
             self._read_before(response, name)
             if nxt.question_type not in COMPUTED_TYPES:
                 response.rendered = nxt.render(self._render_context(response))
+                options = getattr(response.rendered, "question_options", None)
+                if isinstance(options, list):
+                    response.presented_options[name] = list(options)
                 return
             result = nxt.answer_question_directly(self._render_context(response), agent_traits={})
             response.answers[name] = result["answer"]
@@ -532,6 +536,10 @@ class LocalHumanizeRun:
 
     def results(self):
         """Human Results for every completed local response, as hosted surveys return them."""
+        with self._lock:
+            return self._build_results()
+
+    def _build_results(self):
         from edsl.results import Results
 
         records = self.completed_records()
@@ -541,7 +549,11 @@ class LocalHumanizeRun:
         for record in records:
             presented = set(record.get("path") or [])
             entries = {
-                name: {"question_presented": name in presented, "answer": record["answers"].get(name)}
+                name: {
+                    "question_presented": name in presented,
+                    "answer": record["answers"].get(name),
+                    "question_options": record.get("presented_options", {}).get(name),
+                }
                 for name in self.survey.question_names
             }
             rows.append(
@@ -567,12 +579,11 @@ class LocalHumanizeRun:
 
     def save_results(self, path: str | Path | None = None) -> dict:
         target = Path(path) if path else self.output_dir / "results.ep"
-        if target.exists() and target.suffix == ".ep":
-            import shutil
-
-            shutil.rmtree(target) if target.is_dir() else target.unlink()
-        results = self.results()
-        info = results.git.save(target, sync_coop=False, message="local serve-local responses")
+        with self._lock:
+            results = self._build_results()
+            info = results.git.save(
+                target, sync_coop=False, allow_new_commit=True, message="local serve-local responses"
+            )
         return {"path": str(target), "responses": len(results), "commit": info.get("commit")}
 
     # ---- output -------------------------------------------------------------------
@@ -595,6 +606,7 @@ class LocalHumanizeRun:
             "completed_at": response.completed_at,
             "answers": response.answers,
             "path": response.path,
+            "presented_options": response.presented_options,
             "shared_state": response.shared_state,
             "state_outcomes": response.state_outcomes,
             "events": response.events,

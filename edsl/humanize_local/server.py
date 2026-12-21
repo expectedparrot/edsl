@@ -147,7 +147,18 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class LocalServer(ThreadingHTTPServer):
-    daemon_threads = True
+    daemon_threads = False
+
+    def get_request(self):
+        # Bound idle connections so they cannot hold shutdown open.
+        connection, address = super().get_request()
+        connection.settimeout(10)
+        return connection, address
+
+    def shutdown(self):
+        super().shutdown()
+        # ThreadingMixIn joins non-daemon handlers here before Results export.
+        self.server_close()
 
     def __init__(self, run: LocalHumanizeRun, port: int = 0):
         super().__init__(("127.0.0.1", port), Handler)

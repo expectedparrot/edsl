@@ -376,6 +376,67 @@ def test_results_match_hosted_human_results(tmp_path):
         {"name": "Ada", "score": 420}, {"name": "Bo", "score": 99}]
 
 
+def test_exports_keep_displayed_choices_and_history(tmp_path, monkeypatch):
+    from edsl import Results
+
+    survey = Survey([
+        QuestionFreeText(question_name="player", question_text="Name?"),
+        QuestionMultipleChoice(question_name="pick", question_text="Pick",
+                               question_options=["{{ player.answer }}", "Other"]),
+    ])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    for player in ("Ada", "Bo"):
+        rid = run.start()["response_uuid"]
+        run.submit(rid, "player", player)
+        run.submit(rid, "pick", player)
+        saved = run.save_results()
+        if player == "Ada":
+            first_commit = saved["commit"]
+    reopened = Results.git.load(saved["path"], sync_coop=False)
+    assert [row.get_question_options("pick") for row in reopened] == [
+        ["Ada", "Other"], ["Bo", "Other"]
+    ]
+    assert len(Results.git.load(saved["path"], ref=first_commit, sync_coop=False)) == 1
+
+    def fail():
+        raise LocalRunError("export failed")
+
+    monkeypatch.setattr(run, "_build_results", fail)
+    with pytest.raises(LocalRunError, match="export failed"):
+        run.save_results()
+    assert len(Results.git.load(saved["path"], sync_coop=False)) == 2
+
+
+def test_shutdown_drains_requests(server, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    entered, release = Event(), Event()
+    original = server.run.submit
+
+    def submit(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return original(*args, **kwargs)
+
+    page = play(server.run)
+    monkeypatch.setattr(server.run, "submit", submit)
+    with ThreadPoolExecutor(2) as pool:
+        pending = pool.submit(request, server, server.prefix + "api", {
+            "action": "submit", "response_uuid": page["response_uuid"],
+            "question_name": "comments", "value": "final",
+        })
+        assert entered.wait(5)
+        stopping = pool.submit(server.shutdown)
+        try:
+            assert not stopping.done()
+        finally:
+            release.set()
+        stopping.result(timeout=5)
+        assert server.run.results()[0].answer["comments"] == "final"
+        assert pending.result()[0] == 200
+
+
 def test_results_need_a_completed_response(tmp_path):
     run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
     with pytest.raises(LocalRunError, match="No completed"):
