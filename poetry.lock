@@ -156,6 +156,22 @@ yarl = ">=1.17.0,<2.0"
 speedups = ["Brotli ; platform_python_implementation == \"CPython\"", "aiodns (>=3.3.0)", "backports.zstd ; platform_python_implementation == \"CPython\" and python_version < \"3.14\"", "brotlicffi ; platform_python_implementation != \"CPython\""]
 
 [[package]]
+name = "aiohttp-retry"
+version = "2.9.1"
+description = "Simple retry client for aiohttp"
+optional = true
+python-versions = ">=3.7"
+groups = ["main"]
+markers = "extra == \"voice\""
+files = [
+    {file = "aiohttp_retry-2.9.1-py3-none-any.whl", hash = "sha256:66d2759d1921838256a05a3f80ad7e724936f083e35be5abb5e16eed6be6dc54"},
+    {file = "aiohttp_retry-2.9.1.tar.gz", hash = "sha256:8eb75e904ed4ee5c2ec242fefe85bf04240f685391c4879d8f541d6028ff01f1"},
+]
+
+[package.dependencies]
+aiohttp = "*"
+
+[[package]]
 name = "aiosignal"
 version = "1.4.0"
 description = "aiosignal: a list of registered asynchronous callbacks"
@@ -4562,6 +4578,25 @@ files = [
 windows-terminal = ["colorama (>=0.4.6)"]
 
 [[package]]
+name = "pyjwt"
+version = "2.15.1"
+description = "JSON Web Token implementation in Python"
+optional = true
+python-versions = ">=3.9"
+groups = ["main"]
+markers = "extra == \"voice\""
+files = [
+    {file = "pyjwt-2.15.1-py3-none-any.whl", hash = "sha256:42d59d631f7768a1028a64c7ff581a9bf7519804daf91fc5b6c56e30eec5e193"},
+    {file = "pyjwt-2.15.1.tar.gz", hash = "sha256:4f259e80cdfb6b3fc18a7de51fd1ef9ec79652f25019bae68975ca2468a34df8"},
+]
+
+[package.dependencies]
+typing_extensions = {version = ">=4.0", markers = "python_version < \"3.11\""}
+
+[package.extras]
+crypto = ["cryptography (>=3.4.0)"]
+
+[[package]]
 name = "pylint"
 version = "3.3.9"
 description = "python code static checker"
@@ -6387,6 +6422,25 @@ tests = ["autopep8", "isort", "llnl-hatchet", "numpy", "pytest", "pytest-forked"
 tutorials = ["matplotlib", "pandas", "tabulate"]
 
 [[package]]
+name = "twilio"
+version = "9.14.1"
+description = "Twilio API client and TwiML generator"
+optional = true
+python-versions = ">=3.7.0"
+groups = ["main"]
+markers = "extra == \"voice\""
+files = [
+    {file = "twilio-9.14.1-py2.py3-none-any.whl", hash = "sha256:cfb1e5bb411fb3784d4fb339be8dd90b8c4fdcedd80a3219724468eda2ce2cec"},
+    {file = "twilio-9.14.1.tar.gz", hash = "sha256:ed07c3ab44cac4f9e607175e652f7647f91b58ec5eef4d9fe1261362fa928ea7"},
+]
+
+[package.dependencies]
+aiohttp = ">=3.8.4"
+aiohttp-retry = ">=2.8.3"
+PyJWT = ">=2.0.0,<3.0.0"
+requests = ">=2.0.0"
+
+[[package]]
 name = "ty"
 version = "0.0.23"
 description = "An extremely fast Python type checker, written in Rust."
@@ -7045,8 +7099,9 @@ runner-gcp = ["google-cloud-storage"]
 screenshots = ["playwright"]
 services = ["fastapi", "uvicorn"]
 viz = ["altair", "nbclient", "nbformat", "pydot", "termplotlib"]
+voice = ["twilio"]
 
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10,<3.14"
-content-hash = "bd36cf8ea43f17d1108f4282b048695458e302cd890fa5cd9124eda6d6d0ae3c"
+content-hash = "373923c96534a96b1d7b5dc7ab38d17f8651781410f6d1629e6ff7b334cb9897"

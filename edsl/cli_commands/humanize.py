@@ -219,11 +219,13 @@ def _check_expected_pages(layout, page_count, page_specs):
 
 def register(humanize: click.Group) -> None:
     from .humanize_contacts import check_contacts
+    from .humanize_voice import voice
     from .paper import PAGE_SIZE, collection_options, paper, set_print_defaults
 
     humanize.add_command(paper)
 
     humanize.add_command(check_contacts)
+    humanize.add_command(voice)
 
     @humanize.group("schema", invoke_without_command=True)
     @click.pass_context
@@ -909,6 +911,9 @@ def register(humanize: click.Group) -> None:
     @click.option("--base-schema", "base_path", type=click.Path(exists=True, dir_okay=False), help="Start with this local Humanize JSON or JSON.gz and apply the requested changes.")
     @click.option("--output", "-o", "output_path", default=None, help="Write schema JSON to this path. Use a .json.gz suffix for gzip. Omit to return it in the JSON envelope.")
     @click.option("--presentation", type=click.Choice(["question", "group"]), help="Display one question or one question group per page.")
+    @click.option("--voice/--no-voice", default=None, help="Offer English read-aloud and recorded answers for ordinary questions.")
+    @click.option("--max-clarifications", type=click.IntRange(0, 5), help="How often voice mode may re-ask an unclear question (default 2).")
+    @click.option("--read-options/--no-read-options", default=None, help="Read the answer choices aloud in voice mode (default on).")
     @click.option("--optional", "optional_questions", multiple=True, help="Question to mark optional. Repeat or use 'all'.")
     @click.option("--required", "required_questions", multiple=True, help="Question to mark required. Repeat or use 'all'.")
     @click.option("--format", "format_specs", multiple=True, help="QUESTION=radio|dropdown|input. Repeat for multiple questions.")
@@ -969,6 +974,9 @@ def register(humanize: click.Group) -> None:
         base_path,
         output_path,
         presentation,
+        voice,
+        max_clarifications,
+        read_options,
         optional_questions,
         required_questions,
         format_specs,
@@ -1003,6 +1011,7 @@ def register(humanize: click.Group) -> None:
         \b
         Examples:
           ep humanize schema create --survey survey.ep --output humanize.json
+          ep humanize schema create --survey survey.ep --voice --max-clarifications 1 -o voice.json
           ep humanize schema create --survey survey.ep --base-schema current.json --back-button --no-back-past reveal --output revised.json
           ep humanize schema create --survey survey.ep --optional feedback --format rating=dropdown --comment rating="Why?"
           ep humanize schema create --survey survey.ep --slider age:18:99:1 --output humanize.json
@@ -1059,6 +1068,17 @@ def register(humanize: click.Group) -> None:
             )
             if presentation is not None:
                 _schema_section(schema, "survey")["presentation"] = presentation
+            if voice is not None or max_clarifications is not None or read_options is not None:
+                config = _schema_section(schema, "survey", "voice")
+                if voice is not None:
+                    config["enabled"] = voice
+                if max_clarifications is not None or read_options is not None:
+                    if not config.get("enabled"):
+                        raise ValueError("Enable --voice to configure spoken questions.")
+                    if max_clarifications is not None:
+                        config["max_clarifications"] = max_clarifications
+                    if read_options is not None:
+                        config["read_options"] = read_options
             set_print_defaults(
                 schema,
                 packets=packets,

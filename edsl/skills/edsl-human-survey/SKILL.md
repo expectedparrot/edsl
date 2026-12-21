@@ -6,6 +6,8 @@ tags: [edsl, reference]
 
 # Create a respondent link
 
+Use `ep humanize voice web-link HUMAN_SURVEY_UUID` for a hands-free browser interview. Use `ep humanize voice call HUMAN_SURVEY_UUID` to preview a direct phone or WhatsApp call. These invitations use a dedicated `--outbound` agent and skip extension entry. Add `--confirm` only when authorized to contact the recipient. For a hosted phone extension, use `ep humanize voice enable HUMAN_SURVEY_UUID` on a configured Coopr deployment. Use `status` and `disable` to manage it. Anyone with the extension can participate. Unclear answers can use owner credits. For a self-hosted questionnaire over the phone, WhatsApp Business or the web, use `ep humanize voice rehearse` and `ep humanize voice serve`. ElevenLabs Agents handles speech by default. EDSL marks one answer at a time and re-asks only for clarification. Use `elevenlabs-config` to preview the agent locally, `elevenlabs-create` to create it remotely and `results` to export answers. Use `ep humanize schema create --survey survey.ep --voice -o web.json` for separate browser form controls. See [voice surveys](references/voice-surveys.md).
+
 ```bash
 ep auth status
 ep check
