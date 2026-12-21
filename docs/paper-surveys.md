@@ -60,6 +60,8 @@ uid = live["uuid"]
 form = coop.create_paper_form(uid, "handout.pdf", collection_mode="self_upload")
 ```
 
+To tell print runs apart, pass `name="Week 6 course evaluation"`, or `--name` to `ep humanize paper create`. Each name must be unique within the survey and can have up to 100 characters. Without one, the print run is named by its paper size and date. You can rename it later on **Collect**. In the results, `agent.collector_name` has the name of the print run each paper response came from.
+
 Keep the survey active until every sheet is in. A paused survey refuses scans and phone photos, so resume it before uploading.
 
 Enable phone upload only if participants should submit their own sheets. Otherwise leave it off and scan the stack yourself. The printed identifier tells Coop which template to read. A second photo of a reusable single page can be counted again.

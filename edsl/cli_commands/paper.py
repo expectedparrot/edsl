@@ -201,6 +201,10 @@ paper.add_command(fill_pdf_command)
 @collection_options
 @click.argument("uuid", type=click.UUID)
 @click.option(
+    "--name",
+    help="Name for this print run, unique within the survey (up to 100 characters). Defaults to the paper size and date.",
+)
+@click.option(
     "--packets",
     type=click.IntRange(0, 500),
     help="Unique sets, up to 500 printed pages total. 0 allows single-page photocopies on paper-only forms.",
@@ -216,6 +220,7 @@ paper.add_command(fill_pdf_command)
 @_guard
 def create(
     uuid,
+    name,
     packets,
     variants,
     transcribe_handwriting,
@@ -233,6 +238,7 @@ def create(
         details = _client().create_paper_form(
             str(uuid),
             str(target),
+            name=name,
             collection_mode=collection_mode,
             collection_instructions=collection_instructions,
             packets=packets,

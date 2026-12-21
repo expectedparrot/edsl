@@ -96,12 +96,14 @@ def test_coop_paper_methods(monkeypatch, tmp_path):
     result = client.create_paper_form(
         "survey",
         target,
+        name="Week 6 course evaluation",
         collection_mode="self_upload",
         packets=5,
         transcribe_handwriting=True,
     )
     assert result["uuid"] == "form" and target.read_bytes() == pdf
     assert send.call_args.kwargs["payload"] == {
+        "name": "Week 6 course evaluation",
         "collection_mode": "self_upload",
         "packets": 5,
         "transcribe_handwriting": True,

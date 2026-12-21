@@ -148,6 +148,7 @@ def test_registered_commands(tmp_path, monkeypatch):
         assert (
             uid == survey
             and kwargs["packets"] == 3
+            and kwargs["name"] is None
             and kwargs["collection_mode"] is None
         )
         Path(filename).write_bytes(b"%PDF")
@@ -416,10 +417,11 @@ def test_register_mixed_print_run(tmp_path, monkeypatch):
     source.write_text(json.dumps(plans))
     def create(uid, path, **kwargs):
         assert kwargs["variants"] == plans and kwargs["packets"] is None
+        assert kwargs["name"] == "Week 6 course evaluation"
         Path(path).write_bytes(b"%PDF")
         return {"uuid": "print-run", "pdf": object(), "warnings": []}
     client.create_paper_form.side_effect = create
-    args = ("humanize", "paper", "create", uuid4(), "--variants", source, "-o", tmp_path / "run.pdf")
+    args = ("humanize", "paper", "create", uuid4(), "--variants", source, "--name", "Week 6 course evaluation", "-o", tmp_path / "run.pdf")
     run(*args, "--packets", 2, fail=True)
     assert not client.create_paper_form.called
     assert run(*args)["uuid"] == "print-run"

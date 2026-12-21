@@ -6374,6 +6374,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         human_survey_uuid: str,
         filename: Optional[str] = None,
         *,
+        name: Optional[str] = None,
         collection_mode: Optional[str] = None,
         collection_instructions: Optional[str] = None,
         packets: Optional[int] = None,
@@ -6381,8 +6382,11 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         transcribe_handwriting: Optional[bool] = None,
         variants: "Optional[list[dict]]" = None,
     ) -> dict:
-        """Register a paper form and return its PDF, UUID and layout summary.
+        """Register a paper form and return its PDF, UUID, name and layout summary.
 
+        name tells print runs apart on Collect and in the results. It can have
+        up to 100 characters and must be unique within the survey. By default
+        it's the paper size and date.
         collection_mode selects proctor, self_upload or either. Only proctor
         disables participant uploads. Organizer scans are always available.
         Pass variants for a mixed run of fixed question subsets. Each variant
@@ -6402,6 +6406,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         if collection_mode not in (None, "proctor", "self_upload", "either"):
             raise ValueError("Choose proctor, self_upload or either.")
         options = dict(
+            name=name,
             collection_mode=collection_mode,
             collection_instructions=collection_instructions,
             packets=packets,
