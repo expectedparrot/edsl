@@ -34,6 +34,29 @@ Individual choices depend on transaction order. Reuse the saved state identity,
 scope, and backend on resume; the Survey package alone does not carry the live
 allocation ledger. See `ep results state` for events and snapshots.
 
+## Use a list from state in later questions
+
+A compute question records text by default. With `result_type="json"` it records the
+value itself, so later questions can index or loop over a list. Render the value with
+`tojson`:
+
+```python
+open_slots = QuestionCompute(
+    question_name="open_slots",
+    question_text="{{ shared_state.calendar.open | tojson }}",
+    result_type="json",
+)
+first_slot = QuestionCompute(
+    question_name="first_slot",
+    question_text="{{ open_slots.answer[0] }}",
+    result_type="text",
+)
+```
+
+This assumes a machine named `calendar`, read earlier in the survey, whose view has a
+list named `open`. If the text isn't valid JSON, the answer is the unrendered
+`question_text` and the comment has the error.
+
 ## A typed running ledger
 
 This Machine folds a sequence of amounts into a balance and history. The

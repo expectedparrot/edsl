@@ -380,7 +380,7 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
             raise ValueError("Save this FileTree before pulling changes")
         with self._write_lock(self.path):
             saved = self.load(self.path, sync_coop=False)
-            self.worktree_path = saved.git.worktree_path
+            self._worktree = saved.git._worktree
             self.commit = saved.git.commit
             self.current_branch = saved.git.current_branch
             _refresh(self._instance, saved)
@@ -423,7 +423,7 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
     def _save_locked(self, destination, message="", *, sync_coop):
         # Reload from disk while holding the writer lock so all saves append
         # to the latest package, including changes made by another process.
-        previous = (self.path, self.worktree_path, self.commit, self.current_branch)
+        previous = (self.path, self._worktree, self.commit, self.current_branch)
         try:
             if (
                 self.path is None
@@ -432,21 +432,15 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
             ):
                 self.path = destination
                 self._pack_archive()
-            self.worktree_path = None
+            self._worktree = None
             result = super().save(destination, message=message, sync_coop=sync_coop)
         except BaseException:
             failed_worktree = self.worktree_path
-            self.path, self.worktree_path, self.commit, self.current_branch = previous
+            self.path, self._worktree, self.commit, self.current_branch = previous
             if failed_worktree is not None and failed_worktree != self.worktree_path:
                 shutil.rmtree(failed_worktree, ignore_errors=True)
             raise
 
-        # These are accessor-owned temporary copies, not the source files or
-        # the public package. Keep the old binding until the replacement saves
-        # successfully, then release it even when the snapshot was unchanged.
-        previous_worktree = previous[1]
-        if previous_worktree is not None and previous_worktree != self.worktree_path:
-            shutil.rmtree(previous_worktree, ignore_errors=True)
         return result
 
 
