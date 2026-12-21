@@ -3,7 +3,7 @@
 Pages use Coopr's pinned respondent renderer, the one offline interviews use, so
 questions look and behave as they do for respondents. Each question's hook is
 served as its own script, which lets the Content-Security-Policy forbid
-``eval``-style code and network requests while allowing pinned cdnjs libraries.
+``eval``-style code and cross-origin fetches while allowing cdnjs libraries.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote
 
 from .session import LocalHumanizeRun, LocalRunError
 
@@ -103,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(self.server.renderer[0], mime="text/javascript")
         if path == "renderer.css":
             return self.respond(self.server.renderer[1], mime="text/css")
-        match = re.fullmatch(r"hooks/([A-Za-z_][A-Za-z0-9_]*)\.js", path)
+        match = re.fullmatch(r"hooks/([^/]+)\.js", unquote(path))
         if match and match.group(1) in self.server.run.survey.question_names:
             name = match.group(1)
             return self.respond(hook_script(name, self.server.run.hooks(name)), mime="text/javascript")
@@ -193,7 +194,18 @@ class Watcher:
 
 
 class LocalServer(ThreadingHTTPServer):
-    daemon_threads = True
+    daemon_threads = False
+
+    def get_request(self):
+        # Bound idle connections so they cannot hold shutdown open.
+        connection, address = super().get_request()
+        connection.settimeout(10)
+        return connection, address
+
+    def shutdown(self):
+        super().shutdown()
+        # ThreadingMixIn joins non-daemon handlers here before Results export.
+        self.server_close()
 
     def __init__(self, run: LocalHumanizeRun, port: int = 0, watcher: "Watcher | None" = None):
         super().__init__(("127.0.0.1", port), Handler)

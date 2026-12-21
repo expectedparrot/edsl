@@ -146,15 +146,17 @@ info@expectedparrot.com.
     `input`/`change` events. `question.ready` hooks run with `context` and `ep.log`,
     and the `ep.log` limits apply.
   - **Shared state.** Reads and writes go to SQLite files in the output directory and
-    persist between runs. `--fresh-state` resets them.
+    persist between runs. `--fresh-state` moves previous state, responses and events
+    into a `previous-<id>` folder before starting a new run.
   - **Live edits.** Edits to `--javascript` files and the `--schema` file are picked
     up within a second: the page re-renders the current question with the new hooks
     and keeps the respondent. Reloading the tab also keeps the respondent; "New
     respondent" starts another. An edited survey file needs a restart.
   - **The side panel** shows each event with the running payload size, shared state,
-    state writes and answers. Thrown errors, and code the page blocks (`eval`-style
-    code, requests other than cdnjs libraries), appear there and in the console. The
-    other rules in section 4 are checked only when the schema is saved.
+    state writes and answers. The panel and console report script errors,
+    blocked dynamic code evaluation and blocked cross-origin fetches. The page
+    allows scripts from cdnjs and images and media from HTTPS hosts. Local runs
+    do not enforce all hosted script rules. The server checks those on save.
   - **Output.** Responses go to `responses.jsonl`, and events to `events.jsonl` in the
     same fields as `ep humanize events`. Stopping the server (Ctrl-C) saves the
     completed responses as human Results in `results.ep`, with `agent.response_uuid`

@@ -21,6 +21,8 @@ schema is saved.
 from __future__ import annotations
 
 import json
+import hashlib
+import re
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -60,6 +62,9 @@ class Response:
     started_at: str
     answers: dict[str, Any] = field(default_factory=dict)
     shared_state: dict[str, Any] = field(default_factory=dict)
+    plan: dict = field(default_factory=dict)
+    rendered: Any = None
+    presented_options: dict[str, list] = field(default_factory=dict)
     current: str | None = None
     completed_at: str | None = None
     path: list[str] = field(default_factory=list)
@@ -119,6 +124,8 @@ class LocalHumanizeRun:
 
         self.output_dir = Path(output_dir)
         self.state_dir = self.output_dir / "state"
+        if self.state_dir.is_symlink():
+            raise LocalRunError("Local state directory cannot be a symbolic link.")
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.responses_path = self.output_dir / "responses.jsonl"
         self.events_path = self.output_dir / "events.jsonl"
@@ -132,12 +139,17 @@ class LocalHumanizeRun:
         self._bindings: dict[str, Any] = {}
         self.state_overrides = {m.state_id: m for m in (state_maps or [])}
         self._check_overrides()
-        if fresh_state:
-            for state_id in self.state_ids:
-                for suffix in ("", "-wal", "-shm"):
-                    path = self.state_dir / f"{state_id}.sqlite3{suffix}"
+        if fresh_state and self.state_ids:
+            # A new store cannot describe the previous respondents' history.
+            # Archive the local run together, leaving versioned Results intact.
+            if self.responses_path.exists() or self.events_path.exists() or any(self.state_dir.iterdir()):
+                archive = self.output_dir / f"previous-{uuid.uuid4().hex}"
+                archive.mkdir()
+                for path in (self.responses_path, self.events_path, self.state_dir):
                     if path.exists():
-                        path.unlink()
+                        path.rename(archive / path.name)
+                self.state_dir.mkdir()
+                self._events.clear()
         # Open every store now, so a definition clash fails before anything is served.
         for phase in self._phases():
             for steps in phase.values():
@@ -256,6 +268,19 @@ class LocalHumanizeRun:
         override = self.state_overrides.get(step.state_id)
         return override.definition if override is not None else step.definition
 
+    def _state_path(self, state_id: str) -> Path:
+        # Preserve existing simple IDs. Reserve the encoded namespace for
+        # arbitrary IDs, including drive-qualified and relative paths.
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", state_id):
+            stem = state_id
+        else:
+            stem = "id." + hashlib.sha256(state_id.encode()).hexdigest()
+        path = self.state_dir / f"{stem}.sqlite3"
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            if path.with_name(path.name + suffix).is_symlink():
+                raise LocalRunError("Local state files cannot be symbolic links.")
+        return path
+
     def _binding(self, step):
         if step.state_id not in self._bindings:
             from edsl.sharedstate.backend import SQLiteStateBackend
@@ -264,7 +289,7 @@ class LocalHumanizeRun:
             state_map = SharedStateMap(self.definition_for(step), state_id=step.state_id)
             try:
                 self._bindings[step.state_id] = SQLiteStateBackend(
-                    state_map, self.state_dir / f"{step.state_id}.sqlite3"
+                    state_map, self._state_path(step.state_id)
                 )
             except Exception as exc:
                 if "definition changed" not in str(exc):
@@ -331,22 +356,31 @@ class LocalHumanizeRun:
     def _advance(self, response: Response, after: str | None) -> None:
         from edsl.surveys.base import EndOfSurveyParent
 
-        nxt = (
-            self.survey.next_question()
-            if after is None
-            else self.survey.next_question(after, self._navigation_answers(response))
-        )
-        while not isinstance(nxt, EndOfSurveyParent):
+        while True:
+            nxt = self.survey.next_question_with_instructions(
+                after, self._navigation_answers(response),
+                order=response.plan["order"], unselected=response.plan["unselected"],
+            )
+            if isinstance(nxt, EndOfSurveyParent):
+                break
+            if not hasattr(nxt, "question_name"):
+                after = nxt
+                continue
             name = nxt.question_name
             response.current = name
             response.path.append(name)
             self._read_before(response, name)
             if nxt.question_type not in COMPUTED_TYPES:
+                response.rendered = nxt.render(self._render_context(response))
+                options = getattr(response.rendered, "question_options", None)
+                if isinstance(options, list):
+                    response.presented_options[name] = list(options)
                 return
             result = nxt.answer_question_directly(self._render_context(response), agent_traits={})
             response.answers[name] = result["answer"]
             self._write(response, self.survey._state_writes.get(name, []), "after")
-            nxt = self.survey.next_question(name, self._navigation_answers(response))
+            after = name
+        response.rendered = None
         response.current = None
         response.completed_at = _now()
         self._save_response(response)
@@ -358,6 +392,7 @@ class LocalHumanizeRun:
                 response_uuid=str(uuid.uuid4()),
                 log_session_uuid=str(uuid.uuid4()),
                 started_at=_now(),
+                plan=self.survey.draw_question_plan(),
             )
             self._responses[response.response_uuid] = response
             self._advance(response, None)
@@ -388,7 +423,7 @@ class LocalHumanizeRun:
                 return data
             name = response.current
             question = self.survey.get(name)
-            names = self.survey.question_names
+            names = response.plan["order"]
             data.update(
                 question_name=name,
                 question_type=question.question_type,
@@ -405,8 +440,7 @@ class LocalHumanizeRun:
             return data
 
     def _renderer_question(self, response: Response, question) -> dict:
-        rendered = question.render(self._render_context(response))
-        item = rendered.to_dict(add_edsl_version=False)
+        item = response.rendered.to_dict(add_edsl_version=False)
         item["edsl_class_name"] = "QuestionBase"
         item["instructions"] = [
             instruction.text for instruction in self.survey._relevant_instructions(question)
@@ -416,6 +450,22 @@ class LocalHumanizeRun:
         return item
 
     def _typed(self, question, value):
+        if question.question_type == "budget" and isinstance(value, list):
+            options = [str(option) for option in question.question_options]
+            if not all(isinstance(entry, dict) and len(entry) == 1 for entry in value):
+                raise ValueError("Expected one allocation per option")
+            amounts = {key: amount for entry in value for key, amount in entry.items()}
+            if len(amounts) != len(value) or set(amounts) != set(options):
+                raise ValueError("Missing, duplicate or unknown budget option")
+            return [amounts[key] for key in options]
+        if question.question_type == "rank" and isinstance(value, dict):
+            options = {str(option): i for i, option in enumerate(question.question_options)}
+            if (not value.keys() <= options.keys()
+                    or any(type(rank) is not int for rank in value.values())
+                    or sorted(value.values()) != list(range(1, len(value) + 1))):
+                raise ValueError("Expected consecutive ranks for known options")
+            indices = [options[key] for key in sorted(value, key=value.get)]
+            return indices if question.use_code else [question.question_options[i] for i in indices]
         if question.question_type not in LABELLED_TYPES:
             return value
         options = list(getattr(question, "question_options", []) or [])
@@ -442,7 +492,7 @@ class LocalHumanizeRun:
                     f"{question_name!r} isn't the current question"
                     + (f" (that's {response.current!r})." if response.current else "; the response is complete.")
                 )
-            question = self.survey.get(question_name)
+            question = response.rendered
             if skip:
                 if not self.is_optional(question_name):
                     return {"error": f"{question_name} isn't optional."}
@@ -450,10 +500,12 @@ class LocalHumanizeRun:
             elif question.question_type == "survey_message":
                 answer = None
             else:
-                answer = self._typed(question, value)
                 try:
+                    answer = self._typed(question, value)
                     validated = question._validate_answer({"answer": answer})
                     answer = validated["answer"] if isinstance(validated, dict) else answer
+                    if question.question_type == "rank" and question.use_code:
+                        answer = question._translate_answer_code_to_answer(answer)
                 except Exception as exc:
                     detail = next(
                         (line.strip() for line in str(exc).splitlines()[1:] if line.strip() and not line.startswith(" ")),
@@ -485,7 +537,9 @@ class LocalHumanizeRun:
                     continue
                 payload = event.get("payload")
                 try:
-                    size = len(json.dumps(payload, allow_nan=False, separators=(",", ":"), ensure_ascii=False))
+                    # JSON.stringify(...).length counts UTF-16 code units.
+                    text = json.dumps(payload, allow_nan=False, separators=(",", ":"), ensure_ascii=False)
+                    size = len(text.encode("utf-16-le")) // 2
                 except (TypeError, ValueError):
                     dropped.append(f"{name}: payload isn't JSON")
                     response.dropped += 1
@@ -568,6 +622,10 @@ class LocalHumanizeRun:
 
     def results(self):
         """Human Results for every completed local response, as hosted surveys return them."""
+        with self._lock:
+            return self._build_results()
+
+    def _build_results(self):
         from edsl.results import Results
 
         records = self.completed_records()
@@ -577,7 +635,11 @@ class LocalHumanizeRun:
         for record in records:
             presented = set(record.get("path") or [])
             entries = {
-                name: {"question_presented": name in presented, "answer": record["answers"].get(name)}
+                name: {
+                    "question_presented": name in presented,
+                    "answer": record["answers"].get(name),
+                    "question_options": record.get("presented_options", {}).get(name),
+                }
                 for name in self.survey.question_names
             }
             rows.append(
@@ -603,12 +665,11 @@ class LocalHumanizeRun:
 
     def save_results(self, path: str | Path | None = None) -> dict:
         target = Path(path) if path else self.output_dir / "results.ep"
-        if target.exists() and target.suffix == ".ep":
-            import shutil
-
-            shutil.rmtree(target) if target.is_dir() else target.unlink()
-        results = self.results()
-        info = results.git.save(target, sync_coop=False, message="local serve-local responses")
+        with self._lock:
+            results = self._build_results()
+            info = results.git.save(
+                target, sync_coop=False, allow_new_commit=True, message="local serve-local responses"
+            )
         return {"path": str(target), "responses": len(results), "commit": info.get("commit")}
 
     # ---- output -------------------------------------------------------------------
@@ -638,6 +699,7 @@ class LocalHumanizeRun:
             "completed_at": response.completed_at,
             "answers": response.answers,
             "path": response.path,
+            "presented_options": response.presented_options,
             "shared_state": response.shared_state,
             "state_outcomes": response.state_outcomes,
             "events": response.events,

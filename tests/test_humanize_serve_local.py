@@ -101,6 +101,65 @@ def test_shared_state_persists_between_runs_unless_fresh(tmp_path):
     assert page["shared_state"]["board"]["plays"] == 1
 
 
+def test_templates_budget_and_rank_use_the_presented_choices(tmp_path):
+    from edsl import QuestionBudget, QuestionRank
+
+    survey = Survey([
+        QuestionFreeText(question_name="player", question_text="Name?"),
+        QuestionMultipleChoice(question_name="pick", question_text="Pick",
+                               question_options=["{{ player.answer }}", "Other"]),
+        QuestionBudget(question_name="split", question_text="Split", budget_sum=100,
+                       question_options=["A", "B"]),
+        QuestionRank(question_name="order", question_text="Rank", question_options=["A", "B"]),
+    ])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    rid = run.start()["response_uuid"]
+    page = run.submit(rid, "player", "Ada")
+    assert page["question"]["question_options"] == ["Ada", "Other"]
+    assert "error" in run.submit(rid, "pick", "Unknown")
+    assert run.submit(rid, "pick", "Ada")["question_name"] == "split"
+    assert "error" in run.submit(rid, "split", [{"A": 40}, {"A": 60}])
+    assert run.submit(rid, "split", [{"B": 60}, {"A": 40}])["answers"]["split"] == [40, 60]
+    assert "error" in run.submit(rid, "order", {"A": 1, "B": 1})
+    done = run.submit(rid, "order", {"A": 2, "B": 1})
+    assert done["status"] == "completed" and done["answers"]["order"] == ["B", "A"]
+
+
+def test_draw_once_and_count_browser_characters(tmp_path):
+    survey = Survey([QuestionFreeText(question_name=q, question_text=q) for q in ("one", "two")])
+    survey = survey.sample_questions(["one", "two"], sample_size=1)
+    run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    page = run.start()
+    rid, name = page["response_uuid"], page["question_name"]
+    assert run.page(rid)["question_name"] == name
+    receipt = run.log(rid, name, [
+        {"event_name": "ok", "payload": "字" * 3998},
+        {"event_name": "too_big", "payload": "😀" * 2000},
+    ])
+    assert receipt["accepted"] == 1 and len(receipt["dropped"]) == 1
+    assert run.submit(rid, name, "ok")["status"] == "completed"
+
+
+def test_unicode_hook_route(server, tmp_path):
+    survey = Survey([QuestionFreeText(question_name="café", question_text="Name?")])
+    server.run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    status, _, script = request(server, server.prefix + "hooks/caf%C3%A9.js")
+    assert status == 200 and "Hooks" in script
+
+
+def test_state_paths_and_history_are_isolated(tmp_path):
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    for state_id in ("../old", str(tmp_path / "old"), r"C:\old"):
+        assert run._state_path(state_id).parent == run.state_dir
+    page = play(run)
+    run.submit(page["response_uuid"], "comments", "complete")
+    fresh = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, fresh_state=True)
+    assert not fresh.responses_path.exists()
+    archive, = tmp_path.glob("previous-*")
+    assert (archive / "responses.jsonl").is_file()
+    assert list((archive / "state").glob("*.sqlite3"))
+
+
 def test_invalid_answers_and_required_questions(tmp_path):
     run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
     page = run.start()
@@ -319,6 +378,67 @@ def test_results_match_hosted_human_results(tmp_path):
     assert bindings[0]["entry_snapshots"][0]["state"] == {"board": {"scores": []}}
     assert bindings[0]["exit_snapshots"][0]["state"]["board"]["scores"] == [
         {"name": "Ada", "score": 420}, {"name": "Bo", "score": 99}]
+
+
+def test_exports_keep_displayed_choices_and_history(tmp_path, monkeypatch):
+    from edsl import Results
+
+    survey = Survey([
+        QuestionFreeText(question_name="player", question_text="Name?"),
+        QuestionMultipleChoice(question_name="pick", question_text="Pick",
+                               question_options=["{{ player.answer }}", "Other"]),
+    ])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    for player in ("Ada", "Bo"):
+        rid = run.start()["response_uuid"]
+        run.submit(rid, "player", player)
+        run.submit(rid, "pick", player)
+        saved = run.save_results()
+        if player == "Ada":
+            first_commit = saved["commit"]
+    reopened = Results.git.load(saved["path"], sync_coop=False)
+    assert [row.get_question_options("pick") for row in reopened] == [
+        ["Ada", "Other"], ["Bo", "Other"]
+    ]
+    assert len(Results.git.load(saved["path"], ref=first_commit, sync_coop=False)) == 1
+
+    def fail():
+        raise LocalRunError("export failed")
+
+    monkeypatch.setattr(run, "_build_results", fail)
+    with pytest.raises(LocalRunError, match="export failed"):
+        run.save_results()
+    assert len(Results.git.load(saved["path"], sync_coop=False)) == 2
+
+
+def test_shutdown_drains_requests(server, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    entered, release = Event(), Event()
+    original = server.run.submit
+
+    def submit(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return original(*args, **kwargs)
+
+    page = play(server.run)
+    monkeypatch.setattr(server.run, "submit", submit)
+    with ThreadPoolExecutor(2) as pool:
+        pending = pool.submit(request, server, server.prefix + "api", {
+            "action": "submit", "response_uuid": page["response_uuid"],
+            "question_name": "comments", "value": "final",
+        })
+        assert entered.wait(5)
+        stopping = pool.submit(server.shutdown)
+        try:
+            assert not stopping.done()
+        finally:
+            release.set()
+        stopping.result(timeout=5)
+        assert server.run.results()[0].answer["comments"] == "final"
+        assert pending.result()[0] == 200
 
 
 def test_results_need_a_completed_response(tmp_path):
@@ -623,3 +743,45 @@ def test_session_state_follows_coopr(tmp_path):
     saved = {e["response_uuid"]: e["session_state"]
              for e in map(json.loads, run.events_path.read_text().splitlines())}
     assert saved == {clean: "complete", lossy: "truncated"}
+
+
+def test_restart_ignores_old_submissions_and_hooks(tmp_path):
+    channel, playwright = _browser_or_skip()
+    from edsl.humanize_local.server import serve
+
+    hook = tmp_path / "game.js"
+    hook.write_text("window.firstHook = window.firstHook || ep; ep.log('ready');")
+    run = LocalHumanizeRun(game_survey(), output_dir=tmp_path / "out",
+                           script_files={"game": {"question.ready": hook}})
+    instance = serve(run, open_browser=False)
+    try:
+        with playwright.sync_playwright() as p, p.chromium.launch(channel=channel) as browser:
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.set_default_timeout(10000)
+            page.goto(instance.url)
+            page.wait_for_selector('body[data-hooks-done="game"]')
+            first = page.get_attribute("body", "data-response-uuid")
+            # Hold the old response after the server has accepted its answer.
+            page.evaluate("""() => {
+                const send = window.fetch;
+                window.fetch = async (url, options) => {
+                    const result = await send(url, options);
+                    if (options?.body && JSON.parse(options.body).action === "submit") {
+                        await new Promise(resolve => { window.release = resolve; });
+                    }
+                    return result;
+                };
+            }""")
+            page.locator("#respondent input").first.fill("42")
+            page.click(".edsl-next-button")
+            page.wait_for_function("() => !!window.release")
+            page.click("#restart")
+            page.wait_for_function("""first => document.body.dataset.responseUuid !== first &&
+                document.body.dataset.hooksDone === 'game'""", arg=first)
+            second = page.get_attribute("body", "data-response-uuid")
+            page.evaluate("() => { window.firstHook.log('late'); window.release(); }")
+            page.wait_for_timeout(650)  # Includes the 400ms event flush.
+            assert page.get_attribute("body", "data-response-uuid") == second
+            assert [event["event_name"] for event in run.events(second)] == ["ready"]
+    finally:
+        instance.shutdown()
