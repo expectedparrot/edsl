@@ -40,7 +40,7 @@ jobs:
 
       - name: Install dependencies
         shell: bash
-        run: poetry install --without dev -E full -E hf
+        run: poetry install --without dev -E full -E hf -E paper
 
       - name: Run starter tutorial integration test
         if: matrix.python-version == '3.10'
