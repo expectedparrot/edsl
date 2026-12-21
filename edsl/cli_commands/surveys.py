@@ -93,6 +93,11 @@ def register(surveys_group: click.Group) -> None:
     for command in (archive_schema, export_offline, import_offline, offline_inventory):
         surveys_group.add_command(command)
 
+    from .paper import export_pdf, fill_pdf_command, print_sheets_command
+    surveys_group.add_command(export_pdf)
+    surveys_group.add_command(print_sheets_command)
+    surveys_group.add_command(fill_pdf_command, "fill-pdf")
+
     from .survey_draft_review import review_draft
     from .survey_diff import survey_diff
     from .survey_history_search import find_revisions
