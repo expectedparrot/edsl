@@ -8,7 +8,7 @@ tags: [edsl, harness, routing]
 
 EDSL is the Python package behind Expected Parrot, and `ep` is its CLI. Its detailed guidance ships with the installed package, so look it up instead of working from memory:
 
-1. Find guidance for the task: `ep skills search "<task in a few words>" --snippets`. Load a match with `ep skills show NAME --reference SKILL.md`, and follow its `reference_commands` for specific references. Omitting `--reference` loads the whole bundle.
+1. Find guidance for the task: `ep skills search "<task in a few words>" --snippets`. Load a match with `ep skills show NAME --reference SKILL.md`, which prints Markdown, and run the reference commands listed at its end for specific references. Omitting `--reference` loads the whole bundle.
 2. For a research method or companion package, use `ep search "<research decision>"` and follow `data.results[].next_command`.
 3. Before cloud operations, check access with `ep auth status`.
 

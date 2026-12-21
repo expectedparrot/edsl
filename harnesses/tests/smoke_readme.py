@@ -34,7 +34,7 @@ bash -o pipefail -c "$1"
 test -r "$HOME/$3/expectedparrot/SKILL.md"
 # Discover the executable and the shared ep launcher in a fresh login shell.
 bash -lc 'command -v "$1" && command -v ep' _ "$2"
-ep skills show expectedparrot | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["status"] == "ok" and r["data"]["name"] == "expectedparrot", r'
+ep skills show expectedparrot --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["status"] == "ok" and r["data"]["name"] == "expectedparrot", r'
 ep surveys create --question-type free_text --question-name coffee --question-text "How do you make coffee?" --output coffee.ep |
     python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["status"] == "ok", r'
 ep surveys questions coffee.ep |

@@ -4,13 +4,16 @@ import csv
 import json
 
 
+ROUTERS = ("expectedparrot", "edsl-harness")
+
+
 def router_first(folder):
     calls = json.loads((folder / "tool-calls.json").read_text())
     shell = [c for c in calls if c["name"] == "command_execution"]
     lookup = [
         c["id"]
         for c in shell
-        if "ep skills show expectedparrot" in c["args"].get("command", "")
+        if any(f"ep skills show {name}" in c["args"].get("command", "") for name in ROUTERS)
     ]
     successes = set()
     for line in (folder / "transcript.jsonl").read_text().splitlines():
@@ -21,6 +24,10 @@ def router_first(folder):
             and not step.get("error")
         ):
             text = step["text"]
+            # ep skills show prints Markdown by default and the envelope with --json.
+            if any(line.strip() in {f"# {name}" for name in ROUTERS} for line in text.splitlines()[:5]):
+                successes.add(step["id"])
+                continue
             for pos, char in enumerate(text):
                 if char == "{":
                     try:
@@ -30,7 +37,7 @@ def router_first(folder):
                     if (
                         isinstance(result, dict)
                         and result.get("status") == "ok"
-                        and result.get("data", {}).get("name") == "expectedparrot"
+                        and result.get("data", {}).get("name") in ROUTERS
                     ):
                         successes.add(step["id"])
                         break

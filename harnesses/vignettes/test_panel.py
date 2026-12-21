@@ -82,6 +82,23 @@ class PanelTest(unittest.TestCase):
         )
         self.assertTrue(report.router_first(self.path))
 
+    def test_historical_router(self):
+        self.trace = json.loads(json.dumps(self.trace).replace("expectedparrot", "edsl-harness"))
+        calls, transcript, *_ = self.read()
+        (self.path / "tool-calls.json").write_text(json.dumps(calls))
+        (self.path / "transcript.jsonl").write_text("\n".join(map(json.dumps, transcript)))
+        self.assertTrue(report.router_first(self.path))
+
+    def test_router_counts_when_shown_as_markdown(self):
+        result = self.trace["steps"][1]["observation"]["results"][1]
+        result["content"] = "# expectedparrot\n\nExpected Parrot (EDSL) for research..."
+        calls, transcript, *_ = self.read()
+        (self.path / "tool-calls.json").write_text(json.dumps(calls))
+        (self.path / "transcript.jsonl").write_text(
+            "\n".join(map(json.dumps, transcript))
+        )
+        self.assertTrue(report.router_first(self.path))
+
     def test_resumed_session(self):
         self.messages.append({"content": "Revise"})
         self.trace["steps"].extend(
