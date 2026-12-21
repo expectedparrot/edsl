@@ -384,8 +384,96 @@ class SurveyAssistantSchema(HumanizeSchemaBase):
     question_overrides: Dict[str, AssistantQuestionOverride] = {}
 
 
+PaperCollectionMode = Literal["proctor", "self_upload", "either"]
+PaperPageSize = Literal["letter", "a4", "4x6", "5x7", "half-letter", "a5"]
+
+
+class PaperCardSettings(HumanizeSchemaBase):
+    """How cards look: every page size except Letter and A4."""
+
+    label: str = Field(default="Feedback", max_length=42)
+    note: Optional[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
+    ] = None
+    accent: str = Field(default="#006D70", pattern=r"^#[0-9A-Fa-f]{6}$")
+    font: Literal["serif", "sans"] = "serif"
+    # An image from the author's asset library, like the survey's logo. None: no logo.
+    logo: Optional[ImageSource] = None
+
+
+class PaperStyleSettings(HumanizeSchemaBase):
+    """How the printed sheets look. It can't be changed for one print run."""
+
+    # Prints a write-in line in the header of every page, such as "Student name".
+    name_label: Optional[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30)]
+    ] = None
+    card: PaperCardSettings = Field(default_factory=PaperCardSettings)
+
+
+class PaperPrintDefaults(HumanizeSchemaBase):
+    """What a new print run starts with. Each can be changed when printing."""
+
+    # Numbered packets, one per person. 0 prints one reusable sheet.
+    packets: int = Field(default=0, ge=0, le=500, strict=True)
+    page_size: PaperPageSize = "letter"
+    collection_mode: PaperCollectionMode = "proctor"
+    # A print run that leaves this out, or sends None, uses the survey's. "" prints none.
+    collection_instructions: Optional[
+        Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
+    ] = None
+    transcribe_handwriting: bool = Field(default=False, strict=True)
+
+
+class PaperSurveySettings(HumanizeSchemaBase):
+    """The survey on paper. Printing a form is a separate, explicit action."""
+
+    # Which questions are on paper, by question name.
+    modes: dict[str, Literal["auto", "paper", "online"]] = Field(default_factory=dict)
+    allow_online_first: bool = Field(default=False, strict=True)
+    style: PaperStyleSettings = Field(default_factory=PaperStyleSettings)
+    print_defaults: PaperPrintDefaults = Field(default_factory=PaperPrintDefaults)
+
+
+class PaperNumberSettings(HumanizeSchemaBase):
+    """Optional fixed-width, unsigned integer grid in place of a write-in."""
+    digits: int = Field(ge=1, le=12, strict=True)
+
+
+class PaperScaleSettings(HumanizeSchemaBase):
+    layout: Literal["x", "bubbles"]
+
+
+class PaperNumberLayoutSettings(HumanizeSchemaBase):
+    layout: Literal["lines", "x", "bubbles"]
+
+
+class PaperWritingSettings(HumanizeSchemaBase):
+    writing_lines: int = Field(default=3, ge=1, le=20, strict=True)
+
+
+class PaperFreeTextSettings(PaperWritingSettings):
+    layout: Literal["lines", "grid", "boxes", "phone"] = "lines"
+
+
+class PaperCharacterSettings(HumanizeSchemaBase):
+    layout: Literal["boxes", "lines"] = "boxes"
+    writing_lines: int = Field(default=2, ge=1, le=20, strict=True)
+
+
+class PaperRankSettings(HumanizeSchemaBase):
+    layout: Literal["bubbles", "boxes"] = "bubbles"
+
+
+class PaperDistributionSettings(HumanizeSchemaBase):
+    layout: Literal["lines", "histogram"] = "lines"
+
+
 class SurveyHumanizeSchema(HumanizeSchemaBase):
     """Humanize options for the survey (e.g. custom styling)."""
+
+    # Always there: a survey without paper settings prints with the defaults.
+    paper: PaperSurveySettings = Field(default_factory=PaperSurveySettings)
 
     custom_css: Optional[str] = None
     # Require an Expected Parrot account for browser respondents.
@@ -514,6 +602,8 @@ class QuestionJavaScript(HumanizeSchemaBase):
 class FreeTextHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the free text question type."""
 
+    paper: Optional[PaperFreeTextSettings] = None
+
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
@@ -552,6 +642,8 @@ class DictHumanizeSchema(QuestionHumanizeSchemaBase):
 class DateHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the date question type."""
 
+    paper: Optional[PaperCharacterSettings] = None
+
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
@@ -572,6 +664,7 @@ class DateTimeHumanizeSchema(QuestionHumanizeSchemaBase):
 class EditHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the edit question type."""
 
+    paper: Optional[PaperWritingSettings] = None
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
@@ -582,6 +675,8 @@ class EditHumanizeSchema(QuestionHumanizeSchemaBase):
 class EmailHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the email question type."""
 
+    paper: Optional[PaperCharacterSettings] = None
+
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
@@ -591,6 +686,8 @@ class EmailHumanizeSchema(QuestionHumanizeSchemaBase):
 
 class BudgetHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the budget question type."""
+
+    paper: Optional[PaperCharacterSettings] = None
 
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
@@ -671,8 +768,24 @@ class DistributionSummary(HumanizeSchemaBase):
         return self
 
 
+class DrawingHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Drawing geometry and limits belong to the question itself.
+
+    No ``time_limit``: on expiry the page submits what's there, and a half-finished
+    drawing (a required line missing) is refused, so the respondent would have to
+    finish it after time is up.
+    """
+
+    optional: bool = False
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
 class DistributionHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the distribution question type."""
+
+    paper: Optional[PaperDistributionSettings] = None
 
     initial_distribution: InitialDistribution = Field(
         default_factory=UniformInitialDistribution
@@ -1108,6 +1221,7 @@ class InterviewHumanizeSchema(QuestionHumanizeSchemaBase):
 class LikertHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the likert question type."""
 
+    paper: Optional[PaperScaleSettings] = None
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: MCSubclassFormatSchema = Field(default_factory=MCSubclassFormatSchema)
@@ -1119,6 +1233,7 @@ class LikertHumanizeSchema(QuestionHumanizeSchemaBase):
 class LinearScaleHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the linear scale question type."""
 
+    paper: Optional[PaperScaleSettings] = None
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: MCSubclassFormatSchema = Field(default_factory=MCSubclassFormatSchema)
@@ -1304,6 +1419,7 @@ NumericalFormatSchema = Union[
 class NumericalHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the numerical question type."""
 
+    paper: Optional[Union[PaperNumberSettings, PaperNumberLayoutSettings]] = None
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: NumericalFormatSchema = Field(default_factory=NumericalFormatInputSchema)
@@ -1317,8 +1433,42 @@ class NumericalHumanizeSchema(QuestionHumanizeSchemaBase):
 NumericalRangeFormatSchema = NumericalFormatInputSchema
 
 
+class PaperBracketSettings(HumanizeSchemaBase):
+    """A single bracket on an axis. Omitted bounds come from the question."""
+
+    layout: Literal["bracket"]
+    min: Optional[float] = Field(default=None, allow_inf_nan=False)
+    max: Optional[float] = Field(default=None, allow_inf_nan=False)
+    step: float = Field(default=1, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def check_bounds(self):
+        if self.min is not None and self.max is not None and self.max-self.min<self.step:
+            raise ValueError("The bracket scale needs at least one step between its bounds.")
+        return self
+
+
+class PaperRangeSettings(HumanizeSchemaBase):
+    """A printed scale to mark the low and the high end on."""
+
+    layout: Literal["x", "bubbles"] = "x"
+    min: float = 0.0
+    max: float = 100.0
+    step: float = 1.0
+
+    @model_validator(mode="after")
+    def check_bounds(self) -> "PaperRangeSettings":
+        if self.min >= self.max:
+            raise ValueError("The scale's minimum must be less than its maximum.")
+        if not 0 < self.step <= self.max - self.min:
+            raise ValueError("The scale needs at least one step between its bounds.")
+        return self
+
+
 class NumericalRangeHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the numerical range question type."""
+
+    paper: Optional[Union[PaperRangeSettings, PaperBracketSettings]] = None
 
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
@@ -1344,7 +1494,21 @@ class RandomHumanizeSchema(QuestionHumanizeSchemaBase):
 class RankHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the rank question type."""
 
+    paper: Optional[PaperRankSettings] = None
+
     optional: bool = False
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
+class SideBySideHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the side by side question type.
+
+    No ``optional``: each column says whether it is required.
+    """
+
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
@@ -1363,6 +1527,8 @@ class TopKHumanizeSchema(QuestionHumanizeSchemaBase):
 
 class URLHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the URL question type."""
+
+    paper: Optional[PaperCharacterSettings] = None
 
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
@@ -1400,6 +1566,7 @@ HumanizeQuestionSchema = Union[
     FreeTextHumanizeSchema,
     BudgetHumanizeSchema,
     DistributionHumanizeSchema,
+    DrawingHumanizeSchema,
     DropdownHumanizeSchema,
     CheckboxHumanizeSchema,
     CheckboxMatrixHumanizeSchema,
@@ -1425,6 +1592,7 @@ HumanizeQuestionSchema = Union[
     NumericalRangeHumanizeSchema,
     RandomHumanizeSchema,
     RankHumanizeSchema,
+    SideBySideHumanizeSchema,
     TopKHumanizeSchema,
     URLHumanizeSchema,
     YesNoHumanizeSchema,
@@ -1446,6 +1614,7 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "free_text": FreeTextHumanizeSchema,
     "budget": BudgetHumanizeSchema,
     "distribution": DistributionHumanizeSchema,
+    "drawing": DrawingHumanizeSchema,
     "dropdown": DropdownHumanizeSchema,
     "checkbox": CheckboxHumanizeSchema,
     "checkbox_matrix": CheckboxMatrixHumanizeSchema,
@@ -1471,6 +1640,7 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "numerical_range": NumericalRangeHumanizeSchema,
     "random": RandomHumanizeSchema,
     "rank": RankHumanizeSchema,
+    "side_by_side": SideBySideHumanizeSchema,
     "top_k": TopKHumanizeSchema,
     "url": URLHumanizeSchema,
     "yes_no": YesNoHumanizeSchema,
@@ -1810,6 +1980,88 @@ def with_native_question_defaults(survey, schema):
     return {**schema, "questions": questions}
 
 
+# Answered without the respondent. Compute questions are too, but support shared state.
+_BACKGROUND_TYPES = {"detect_ai", "image_generation", "random"}
+
+
+def refuse_unsupported_state(
+    survey: Survey, humanize_schema: Optional[Dict[str, Any]] = None
+) -> None:
+    """Refuse a survey whose shared state Humanize can't run yet."""
+    phases = (survey._state_reads, survey._state_before_writes, survey._state_writes)
+    anchors = {name for phase in phases for name in phase}
+    if not anchors:
+        return
+    schema = humanize_schema or {}
+
+    def refuse(problem: str, names: list[str], advice: str = "") -> None:
+        raise HumanizeSchemaValidationError(
+            f"Humanize does not support shared state {problem} yet "
+            f"({', '.join(names)}).{advice}"
+        )
+
+    if (schema.get("survey") or {}).get("presentation") == "group":
+        questions = survey.questions
+        compute_pages = {
+            questions[start].question_name
+            for start, end in survey.question_groups.values()
+            if start == end and questions[start].question_type == "compute"
+        }
+        shared = anchors - compute_pages
+        if survey.question_groups and shared:
+            refuse(
+                "on grouped pages",
+                sorted(shared),
+                " Set presentation to 'question', or put each state step on a compute "
+                "question in a group of its own.",
+            )
+    interviews = [
+        q.question_name for q in survey.questions if q.question_type == "interview"
+    ]
+    if interviews:
+        refuse("in a survey with interview questions", interviews)
+    background = [
+        q.question_name
+        for q in survey.questions
+        if getattr(q, "_is_thinking_question", False)
+        or q.question_type in _BACKGROUND_TYPES
+    ]
+    if background:
+        refuse(
+            "in a survey with thinking, image generation, AI detection or random "
+            "questions",
+            background,
+        )
+    timed = [
+        name
+        for name, entry in (schema.get("questions") or {}).items()
+        if (entry or {}).get("time_limit")
+    ]
+    if timed:
+        refuse("in a survey with question time limits", timed)
+
+    steps = [step for phase in phases for anchor in phase.values() for step in anchor]
+    definitions = {step.state_id: step.definition for step in steps}
+    if len(definitions) > 1:
+        refuse(
+            "across more than one state map",
+            [" + ".join(d.machines) for d in definitions.values()],
+            " Put the machines in one SharedState.",
+        )
+    from ..sharedstate.dsl_runtime import default_runtime
+
+    runtime = default_runtime()
+    for definition in definitions.values():
+        for machine in definition.machines.values():
+            try:
+                machine.validate()
+                runtime.initial_state(machine)
+            except (TypeError, ValueError) as exc:
+                raise HumanizeSchemaValidationError(
+                    f"Humanize cannot run shared-state machine {machine.name!r}: {exc}"
+                ) from exc
+
+
 def validate_humanize_schema(
     survey: Survey,
     humanize_schema: Dict[str, Any],
@@ -1833,6 +2085,21 @@ def validate_humanize_schema(
         raise HumanizeSchemaValidationError(str(e)) from e
 
     questions: Dict[str, QuestionType] = survey.question_names_to_questions()
+    if warnings is not None and any(
+        getattr(q, "question_type", None) == "drawing" for q in questions.values()
+    ):
+        warnings.append(
+            "Drawing questions require a Humanize deployment with the drawing "
+            "widget. Preview before fielding."
+        )
+    # Only a schema with paper settings can make a survey unprintable.
+    if (humanize_schema.get("survey") or {}).get("paper"):
+        from ..surveys.paper import paper_split
+
+        try:
+            paper_split(survey, humanize_schema)
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(str(exc)) from exc
     assistant = validated_schema.survey.assistant if validated_schema.survey else None
     if warnings is not None and assistant and assistant.question_overrides:
         from difflib import get_close_matches

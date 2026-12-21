@@ -1,0 +1,13 @@
+harness,arm,sessions,artifact_passes,cli_calls,discovery_calls,failed_calls,milestones,median_calls_before_task,median_seconds_to_task,median_session_seconds
+all,baseline,45,44,491,322,44,45,8,15.7,24.2
+all,routing,45,45,278,111,3,45,3,11.7,16.0
+all,full,45,45,291,118,2,45,3,10.3,17.0
+claude,baseline,15,15,129,74,1,15,6,9.2,16.8
+claude,routing,15,15,81,30,0,15,2,6.0,12.4
+claude,full,15,15,85,30,0,15,2,7.1,14.3
+pi,baseline,15,14,181,126,23,15,10,20.4,25.8
+pi,routing,15,15,89,31,1,15,3,12.0,14.9
+pi,full,15,15,102,38,1,15,4,10.3,14.9
+opencode,baseline,15,15,181,122,20,15,10,18.6,25.2
+opencode,routing,15,15,108,50,2,15,5,15.7,20.9
+opencode,full,15,15,104,50,1,15,5,15.4,21.6

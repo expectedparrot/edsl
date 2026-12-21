@@ -506,3 +506,53 @@ def test_a_draw_with_no_sample_size_is_a_shuffle():
         )
         == "{{ x }}"
     )
+
+
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_option_sample_saved_per_interview(tmp_path, dynamic):
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    pool = ["red", "blue", "green", "gold"]
+    source = "{{ scenario.colors }}" if dynamic else pool
+    q = QuestionMultipleChoice(
+        question_name="color",
+        question_text="Pick one.",
+        question_options=source,
+        option_sample_size=2,
+        use_code=True,
+    )
+    path = tmp_path / "survey.ep"
+    Survey([q]).git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    assert survey.questions[0].question_options == source
+    assert survey.questions[0].option_sample_size == 2
+    job = survey.by(Model("test", canned_response="0"))
+    if dynamic:
+        job = job.by(Scenario({"colors": pool}))
+    results = job.run(
+        n=3,
+        disable_remote_inference=True,
+        disable_remote_cache=True,
+        cache=False,
+        stop_on_exception=True,
+    )
+    saved = tmp_path / "rehearsal.ep"
+    results.git.save(saved, sync_coop=False)
+    run = CliRunner().invoke(
+        app, ["results", "exposure", str(saved), "--question", "color", "--options"]
+    )
+    assert run.exit_code == 0, run.output
+    data = json.loads(run.output)
+    assert data["status"] == "ok"
+    assert len(data["data"]["rows"]) == 3
+    for row, audit in zip(results, data["data"]["rows"]):
+        check = audit["options"]["color"]
+        menu = check["displayed"]
+        assert len(menu) == len(set(menu)) == 2
+        assert set(menu) <= set(pool)
+        assert check["order_matches"] is True
+        assert check["answer_position"] == 1
+        assert check["answer"] == menu[0]
+        prompt = str(row["prompt"]["color_user_prompt"])
+        assert f"0: {menu[0]}" in prompt and f"1: {menu[1]}" in prompt

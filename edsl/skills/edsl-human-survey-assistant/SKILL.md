@@ -4,12 +4,12 @@ description: Configure an AI chat assistant attached to an EDSL human survey and
 tags: [edsl, reference]
 ---
 
-# EDSL human survey assistant
+# Browser chat assistant
 
-EDSL can attach an AI chat assistant to a humanized survey, configure which questions it can assist with, and retrieve assistant interaction data. Use the humanize assistant CLI commands and schema fields documented by the installed version; see [configuration](references/config.md) and [data](references/data.md).
+```bash
+ep humanize schema validate --survey survey.ep --schema settings.json --expect-assistant-page 2 hidden excluded
+```
 
-To check a protocol that hides chat on the second screen and excludes it from later turns, append `--expect-assistant-page 2 hidden excluded` to the validation command. Repeat for other screens using `shown|hidden` and `included|excluded`. Inspect exit code 5 for a mismatch.
+A question setting can affect its whole page. In `data.layout.pages[].assistant`, `chat` controls visibility and `context` controls inclusion in later turns. Repeat assertions with `shown|hidden` and `included|excluded`. Check warnings for unknown question names and `data.layout.assistant.can_fill_answers` for survey-wide filling permission.
 
-Before fielding, run `ep humanize schema validate --survey survey.ep --schema settings.json`. For an enabled helper, `data.layout.pages[].assistant.chat` says whether chat is available on each configured screen. Independently, `context` says whether the screen can be included on later turns. A setting on one question can affect the whole group. Check warnings for a misspelled or retired question name, and `data.layout.assistant.can_fill_answers` for the survey-wide filling permission.
-
-The assistant is separate from agent participation access (`edsl:edsl-human-survey-agent-access`).
+[Configuration](references/config.md) · [Conversation and interaction data](references/data.md). For agents acting as respondents use `edsl:edsl-human-survey-agent-access`.

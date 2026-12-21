@@ -85,6 +85,51 @@ if TYPE_CHECKING:
 
 VisibilityType = Literal["private", "public", "unlisted"]
 
+# Post-run result transforms allowed to REPLAY from a deserialized Jobs
+# (_post_run_methods). Mirrors the recording allowlist plus the builtin->dunder
+# conversions. Methods that touch the filesystem/network are blocked on replay
+# even if present here, so a stored job cannot write files or exfiltrate.
+_POST_RUN_ALLOWED_METHODS = frozenset(
+    {
+        "to_pandas",
+        "to_dict",
+        "to_csv",
+        "to_json",
+        "to_list",
+        "select",
+        "filter",
+        "sort_values",
+        "head",
+        "tail",
+        "groupby",
+        "pivot",
+        "melt",
+        "drop",
+        "rename",
+        "to_scenario_list",
+        "to_agent_list",
+        "to_survey",
+        "concatenate",
+        "collapse",
+        "expand",
+        "first",
+        "last",
+        "len",
+        "str",
+        "repr",
+        "bool",
+        "int",
+        "float",
+        "hash",
+        "iter",
+        "next",
+        "reversed",
+    }
+)
+_POST_RUN_DISALLOWED_METHODS = frozenset(
+    {"to_csv", "to_json", "to_excel", "to_docx", "to_sqlite", "to_pdf", "save", "push"}
+)
+
 
 class Jobs(MarkdownPreviewMixin, Base):
     """A collection of agents, scenarios, models, and a survey that orchestrates interviews.
@@ -757,10 +802,14 @@ class Jobs(MarkdownPreviewMixin, Base):
             or self.treatment_assignment is not None
             or getattr(self, "_interviews", None)
         ):
-            raise JobsValueError("Crossing models with assigned pairs requires explicit or zipped assignments.")
+            raise JobsValueError(
+                "Crossing models with assigned pairs requires explicit or zipped assignments."
+            )
         panel = ModelList(models)
         if not panel:
-            raise JobsValueError("Supply at least one model to cross with the assigned pairs.")
+            raise JobsValueError(
+                "Supply at least one model to cross with the assigned pairs."
+            )
         pairs = dict.fromkeys((a, s) for a, s, _ in self.assignment_plan.iter_indices())
         rows = ((a, s, m) for a, s in pairs for m in range(len(panel)))
         plan = AssignmentPlan.from_explicit(rows, self.agents, self.scenarios, panel)
@@ -826,7 +875,9 @@ class Jobs(MarkdownPreviewMixin, Base):
             mode, count = "cross", len(self)
         summary = {"assignment_mode": mode, "interviews_per_iteration": count}
         if mode == "zip":
-            comparisons = self._assignment_plan.paired_identifier_counts(self.agents, self.scenarios)
+            comparisons = self._assignment_plan.paired_identifier_counts(
+                self.agents, self.scenarios
+            )
             if comparisons:
                 summary["paired_identifier_counts"] = comparisons
         return summary
@@ -883,6 +934,18 @@ class Jobs(MarkdownPreviewMixin, Base):
             yield from InterviewsConstructor(
                 self, cache=self.run_config.environment.cache
             ).create_interviews()
+
+    def stress_test(self, **kwargs):
+        """Check seeded, interleaved interviews using supplied participants and answers."""
+        from edsl.sharedstate.stress import stress_test
+
+        return stress_test(self, **kwargs)
+
+    def explore(self, **kwargs):
+        """Launch a local shared-state explorer. Return a server with .url and .close()."""
+        from edsl.sharedstate.explorer_server import explore
+
+        return explore(self, **kwargs)
 
     def show_flow(self, filename: Optional[str] = None) -> None:
         """Visualize either the *Job* dependency/post-processing flow **or** the underlying survey flow.
@@ -2063,6 +2126,20 @@ class Jobs(MarkdownPreviewMixin, Base):
                 # Handle new format (method name, args, kwargs)
                 method_name, args, kwargs = method_info
 
+            # Security: enforce the allowlist at REPLAY, not only when .then()
+            # records a method. A Jobs rebuilt from stored JSON (from_dict)
+            # carries attacker-controlled _post_run_methods; unchecked
+            # getattr(...)(*args) would invoke any method (e.g. ggplot2 -> R,
+            # to_sqlite, FileStore.write) with attacker arguments.
+            if (
+                not isinstance(method_name, str)
+                or method_name not in _POST_RUN_ALLOWED_METHODS
+                or method_name in _POST_RUN_DISALLOWED_METHODS
+            ):
+                raise JobsImplementationError(
+                    f"Post-run method '{method_name}' is not an allowed operation."
+                )
+
             # Convert built-in function names to their dunder method equivalents
             if method_name in builtin_to_dunder:
                 method_name = builtin_to_dunder[method_name]
@@ -2080,24 +2157,6 @@ class Jobs(MarkdownPreviewMixin, Base):
             converted_object._associated_results = results
 
         return converted_object
-
-    def pseudo_run(self) -> Optional["Results"]:
-        """Used to create a results object with the survey, agents and scenarios but with no answers.
-
-        This is a method used by Macros.
-        """
-        from ..results import Result, Results
-
-        results = []
-        for agent in self.agents or []:
-            for scenario in self.scenarios or [None]:
-                for model in self.models or [None]:
-                    r = Result.example()
-                    r.agent = agent
-                    r.scenario = scenario
-                    r.model = model
-                    results.append(r)
-        return Results(survey=self.survey, data=results)
 
     @staticmethod
     def _cleanup_async_clients() -> None:
@@ -3248,6 +3307,92 @@ class Jobs(MarkdownPreviewMixin, Base):
             delivery_map=delivery_map,
         )
         return Scenario(human_survey_details)
+
+    def to_pdf(
+        self,
+        filename: Optional[str] = None,
+        *,
+        title: str = "Survey",
+        humanize_schema: Optional[dict] = None,
+        transcribe_model: Optional[str] = None,
+        card_logo=None,
+    ):
+        """Print one scannable paper version per scenario (requires edsl[paper]).
+
+        Photocopy each version as often as needed: every complete scanned copy
+        becomes one Result when read with read_scans, using this same Job, title
+        and schema. The Job must not contain agents. Nothing is uploaded.
+        transcribe_model names the vision model that will read handwriting; the
+        form then prints a notice that AI may read it.
+        card_logo is an image file or bytes for a card's logo. Without it, a
+        schema's card logo is fetched from your asset library.
+
+        Returns a FileStore holding the PDF.
+        """
+        import warnings
+
+        from ..surveys.paper import pdf_file
+        from ..surveys.paper_card import load_card_logo
+        from ..surveys.paper_local import build_forms
+
+        data, form = build_forms(
+            self,
+            title,
+            humanize_schema=humanize_schema,
+            transcribe_model=transcribe_model,
+            card_logo=load_card_logo(humanize_schema, card_logo),
+        )
+        for warning in form["warnings"]:
+            warnings.warn(warning, UserWarning, stacklevel=2)
+        return pdf_file(data, filename)
+
+    def read_scans(
+        self,
+        scans,
+        *,
+        title: str = "Survey",
+        humanize_schema: Optional[dict] = None,
+        corrections: Optional[dict] = None,
+        readings=None,
+        transcribe_model=None,
+        review_dir: Optional[str] = None,
+        report: Optional[dict] = None,
+        **run_options,
+    ) -> "Results":
+        """Read scans of forms printed by to_pdf into Results (requires edsl[paper]).
+
+        scans is a path or list of paths to PDFs or images, one sheet per page.
+        Each page 1 starts a copy; its later pages must follow in order. Circles,
+        X marks on scales, brackets and drawings are read automatically.
+
+        Clear marks are decided automatically and explained in each answer's
+        comment. With transcribe_model, a vision model reads handwriting and
+        anything else unsettled. What remains is listed in report["review"];
+        report["review_survey"] is a Job for people to settle it in Humanize,
+        whose responses go back in as readings. corrections
+        ({"copy-0001": {"field": value}}) override everything. Other keyword
+        arguments go to run() for the transcription Job.
+        """
+        from ..surveys.paper_local import read_paper_results
+
+        if isinstance(scans, (str, Path)):
+            scans = [scans]
+        results, details = read_paper_results(
+            self,
+            scans,
+            title=title,
+            humanize_schema=humanize_schema,
+            corrections=corrections,
+            readings=readings,
+            transcribe_model=transcribe_model,
+            review_dir=review_dir,
+            make_review_job=report is not None,
+            make_review_survey=report is not None,
+            run_options=run_options,
+        )
+        if report is not None:
+            report.update(details)
+        return results
 
 
 def main():

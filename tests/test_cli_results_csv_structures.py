@@ -96,6 +96,22 @@ def test_nonfinite_nested_value_does_not_replace_a_prior_csv(tmp_path):
     assert dest.read_text() == "previous complete report\n"
 
 
+def test_export_keeps_interleaved_field_and_column_order(tmp_path):
+    source, dest = tmp_path / "pilot.ep", tmp_path / "handoff.csv"
+    package(source, [(["hello"], {}, "great, thanks")])
+    args = ["results", "export", str(source), "-o", str(dest),
+            "--column", "scenario.ticket", "--field", "answer.note", "Reply",
+            "--column", "scenario.choices", "--field=scenario.settings", "Details",
+            "--header", "scenario.ticket", "ID"]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    with dest.open(newline="") as stream:
+        assert list(csv.reader(stream)) == [
+            ["ID", "Reply", "scenario.choices", "Details"],
+            ["007", "great, thanks", '["hello"]', "{}"],
+        ]
+
+
 def test_count_receipt_uses_the_json_cell_written_to_csv(tmp_path):
     source, dest = tmp_path / "pilot.ep", tmp_path / "choices.csv"
     package(source, [(["Tea"], {}, "one"), (["Tea"], {}, "two"), ([], {}, "three")])

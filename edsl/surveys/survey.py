@@ -244,6 +244,9 @@ class Survey(Base):
         # if a rule collection is provided, use it instead of the constructed one
         if rule_collection is not None:
             self.rule_collection = rule_collection
+        # The question list is authoritative, including for older serialized
+        # surveys whose count was not updated after adding questions.
+        self.rule_collection.num_questions = len(self.questions)
 
         self.name = name
 
@@ -773,6 +776,24 @@ class Survey(Base):
         for question in self.questions:
             text.append(question.human_readable())
         return "\n\n".join(text)
+
+    def update_questions(self, patches):
+        """Return a revised survey from a mapping of question names to field patches."""
+        from .questionnaire_review import update_questions
+
+        return update_questions(self, patches)
+
+    def review_questionnaire(self, *, proposals=None, model=None):
+        """Audit item wording and measurement changes using a reviewer or supplied proposals."""
+        from .questionnaire_review import review_questionnaire
+
+        return review_questionnaire(self, proposals=proposals, model=model)
+
+    def apply_review(self, review, accepted):
+        """Return a revised copy containing the named accepted edits."""
+        from .questionnaire_review import apply_review
+
+        return apply_review(self, review, accepted)
 
     def create_review_survey(
         self,
@@ -1391,6 +1412,18 @@ class Survey(Base):
             # injected Loop & Merge follow-up question). Such questions carry
             # no survey-level instructions.
             return []
+
+    def stress_test(self, **kwargs):
+        """Check seeded, interleaved interviews using supplied participants and answers."""
+        from edsl.sharedstate.stress import stress_test
+
+        return stress_test(self, **kwargs)
+
+    def explore(self, **kwargs):
+        """Launch a local shared-state explorer. Return a server with .url and .close()."""
+        from edsl.sharedstate.explorer_server import explore
+
+        return explore(self, **kwargs)
 
     def show_flow(self, filename: Optional[str] = None, renderer: Optional[str] = None):
         """Show authored routing, groups, randomization policies, and state steps.
@@ -4920,6 +4953,57 @@ class Survey(Base):
     #     return self._exporter.get_description()
 
     # NEW PREFERRED METHOD NAMES
+    def to_pdf(
+        self,
+        filename: Optional[str] = None,
+        *,
+        title: str = "Survey",
+        humanize_schema: Optional[dict] = None,
+        page_size: Optional[str] = None,
+        collection_mode: Optional[str] = None,
+        collection_instructions: Optional[str] = None,
+        fillable: bool = False,
+        card_logo=None,
+    ) -> FileStore:
+        """Print a local proof with best-effort routing hints (requires edsl[paper]).
+
+        Choose proctor, self_upload or either for collection_mode. Override
+        the printed directions with collection_instructions. Use
+        Coop.create_paper_form on a human survey to enable scan collection.
+        card_logo is an image file or bytes for a card's logo. Without it, a
+        schema's card logo is fetched from your asset library.
+        """
+        import warnings
+
+        from .paper import pdf_file, render_paper
+        from .paper_card import load_card_logo
+
+        chosen = {
+            name: value
+            for name, value in (
+                ("page_size", page_size),
+                ("collection_mode", collection_mode),
+                ("collection_instructions", collection_instructions),
+            )
+            if value is not None
+        }
+        if chosen:
+            humanize_schema = dict(humanize_schema or {})
+            settings = humanize_schema.get("survey") or {}
+            paper = dict(settings.get("paper") or {})
+            paper["print_defaults"] = {**(paper.get("print_defaults") or {}), **chosen}
+            humanize_schema["survey"] = {**settings, "paper": paper}
+        data, layout = render_paper(
+            self,
+            title,
+            humanize_schema=humanize_schema,
+            fillable=fillable,
+            card_logo=load_card_logo(humanize_schema, card_logo),
+        )
+        for warning in layout["warnings"]:
+            warnings.warn(warning, UserWarning, stacklevel=2)
+        return pdf_file(data, filename)
+
     def to_docx(
         self,
         filename: Optional[str] = None,
@@ -4977,6 +5061,12 @@ class Survey(Base):
             cta=cta,
             include_question_name=include_question_name,
         )
+
+    def to_offline_html(self, filename, *, survey_id=None, title=None):
+        """Write a standalone fieldwork app."""
+        from .offline.snapshot import export_html
+
+        return export_html(self, filename, survey_id=survey_id, title=title)
 
     def to_markdown(
         self,
