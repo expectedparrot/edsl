@@ -54,7 +54,7 @@ def _sort_scalar(value: Any) -> tuple[str, Any]:
     if isinstance(value, bool) or value is None:
         raise DSLValidationError("sort_items keys must be numbers or text")
     if isinstance(value, (int, float)):
-        if not math.isfinite(value):
+        if isinstance(value, float) and not math.isfinite(value):
             raise DSLValidationError("sort_items keys must be finite numbers")
         return "number", value
     if isinstance(value, str):
@@ -445,7 +445,7 @@ class Runtime:
             collection = self.evaluate(value.args[0], context)
             if not isinstance(collection, (list, tuple)):
                 raise DSLValidationError("sort_items requires a sequence")
-            keyed = []
+            keys = BoundedCollection()
             signature = None
             for position, item in enumerate(collection):
                 nested = context | {
@@ -459,10 +459,13 @@ class Runtime:
                         "sort_items keys must all have the same shape; "
                         f"item {position} has {shape}, earlier items have {signature}"
                     )
-                keyed.append((key, item))
+                keys.append(key)
+            size = len(collection)
+            width = len(signature) if isinstance(signature, tuple) else 1
+            keys.budget.charge(size * max(1, size.bit_length()) * width)
             # sorted() is stable in both directions, as the semantics require.
             ordered = sorted(
-                keyed,
+                zip(keys.value, collection),
                 key=lambda pair: pair[0],
                 reverse=bool(value.kwargs.get("descending", False)),
             )

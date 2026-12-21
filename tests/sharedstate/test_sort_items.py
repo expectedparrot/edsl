@@ -201,3 +201,19 @@ def test_sqlite_backend_serves_a_sorted_view(tmp_path):
         backend.apply(resolve_write(handle.submit(player=name, score=score), StepContext({}, f"s{i}")))
     observed = backend.read(resolve_read(handle.read(), StepContext({}, "read")))
     assert names(observed.value["top3"]) == ["Ada", "Ed", "Bo"]
+
+
+def test_sort_large_integers_without_float_conversion():
+    assert evaluate(sort_items([10**400, 1], item="x", key=local("x"))) == [1, 10**400]
+
+
+def test_sort_bounds_combined_keys_and_comparisons():
+    from edsl.sharedstate.resources import ExecutionLimits, ResourceLimitError
+
+    values = list(range(64))
+    expression = sort_items(values, item="x", key=expr("multiply", "a", 500))
+    with pytest.raises(ResourceLimitError, match="max_value_bytes"):
+        Runtime(limits=ExecutionLimits(max_value_bytes=8000)).evaluate(expression, {})
+    expression = sort_items(values, item="x", key=local("x"))
+    with pytest.raises(ResourceLimitError, match="max_steps"):
+        Runtime(limits=ExecutionLimits(max_steps=1000)).evaluate(expression, {})
