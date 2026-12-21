@@ -626,7 +626,7 @@ Choose a specialized type for the behavior you need:
 | `dropdown` | Search a large option set. Supply `question_options`, optionally `question_options_details`, and `top_k` to bound the retrieved choices. |
 | `pydantic` | Validate a structured answer against a Pydantic class supplied as `pydantic_model`. |
 | `markdown`, `url` | Collect Markdown text or a valid absolute URL. URL validation does not establish whether the destination exists or supports a claim. |
-| `compute` | Render a template and record its value without an LLM call. Set `result_type="text"` to preserve numeric-looking text, whitespace, and empty strings; the default `"auto"` converts numeric-looking values to numbers. |
+| `compute` | Render a template and record its value without an LLM call. Set `result_type="text"` to preserve numeric-looking text, whitespace, and empty strings, or `"json"` to record a list, object, or other JSON value; the default `"auto"` converts numeric-looking values to numbers. |
 | `functional` | Run a supplied Python `func(scenario, agent_traits)` to produce the answer. Preserve the function with the study. |
 | `random` | Generate a pseudo-random number between 0 and 1 without asking a model. In a human survey, respondents never see it: each response gets its own number, recorded as the question's answer. |
 | `thinking` | Send question text directly to a specified `model` and optional `system_prompt`, and record the response. |
@@ -658,6 +658,23 @@ Text mode preserves the rendered value exactly, including `""` and `" 1 "`,
 through survey save/load, downstream string comparisons, and result export.
 Omitting `result_type` retains automatic numeric conversion and whitespace
 trimming. Both modes accept an empty rendered value as a successful computation.
+
+Use `result_type="json"` when later questions need a list or object rather than
+its text. Write the value with the `tojson` filter:
+
+```python
+eligible = QuestionCompute(
+    question_name="eligible",
+    question_text="{{ scenario.arms | tojson }}",
+    result_type="json",
+)
+eligible.answer_question_directly({"arms": ["A", "B"]})["answer"]
+# ['A', 'B']
+```
+
+A later question can then use `{{ eligible.answer[0] }}`. If the rendered text is
+not valid JSON, including when it is empty, the answer is the unrendered
+`question_text` and the comment gives the error.
 
 For example, define a text-edit question:
 

@@ -492,6 +492,13 @@ ep jobs test-case jobs.ep --interview-index 1 --responses replies.json --expect 
 ep jobs test-case jobs.ep --all --iterations 4 --responses replies.json -o rehearsal.ep
 ```
 
+To get Results from paper without Coop, print one reusable version per scenario and read the scanned copies. Each complete copy becomes one Result. Clear marks are decided automatically and explained in comments; `data.needs_people` counts only real conflicts.
+
+```bash
+ep jobs export-pdf quiz.ep --title "Unit 3 quiz" --schema paper.json --transcribe-model gpt-4o -o quiz.pdf
+ep jobs read-scans quiz.ep scans.pdf --form quiz.pdf --review-survey review-survey.ep -o results.ep
+```
+
 Remote job management:
 
 ```bash

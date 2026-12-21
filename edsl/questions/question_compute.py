@@ -117,7 +117,7 @@ class QuestionCompute(QuestionBase):
             question_presentation: Optional presentation template (not used for compute questions).
             result_type: "auto" keeps numeric conversion; "text" preserves the
                          rendered string, including whitespace and empty strings.
-                         "json" decodes the rendered JSON value.
+                         "json" decodes the rendered JSON value, such as a list.
         """
         self.question_name = question_name
         self.question_text = question_text
@@ -187,10 +187,15 @@ class QuestionCompute(QuestionBase):
     def parse_rendered_answer(self, text):
         """Apply the requested result type after templates have been rendered."""
         if self.result_type == "json":
-            return json.loads(text)
+            return json.loads(text, parse_constant=self._reject_constant)
         if self.result_type == "text":
             return text
         return self._try_numeric_conversion(text)
+
+    @staticmethod
+    def _reject_constant(name: str):
+        """Python reads NaN and Infinity as JSON, but the JSON format has neither."""
+        raise ValueError(f"{name} is not valid JSON")
 
     def _try_numeric_conversion(self, text: str):
         """
