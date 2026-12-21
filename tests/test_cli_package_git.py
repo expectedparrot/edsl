@@ -276,3 +276,152 @@ def test_delete_a_pushed_package_deletes_its_coop_object(tmp_path, coop, git_hos
 
     assert code == 0, out
     assert coop["deleted"] == [object_uuid]
+
+
+def _editor_saves(tmp_path, repo, coop, monkeypatch, name, updated):
+    """What the collaborative editor does when someone saves in it: a commit on
+    the object's repo that leaves ``coop_info.json`` alone, and a new update
+    time on Coop."""
+    editor_copy = tmp_path / f"editor-{name}.ep"
+    _ep("clone", f"file://{repo}", "--path", editor_copy)
+    survey = Survey.git.load(editor_copy, sync_coop=False)
+    survey.name = name
+    survey.git.save(message=f"editor: {name}", sync_coop=False)
+    survey.git.push(remote=gitpkg.REMOTE_NAME)
+    coop["last_updated_ts"] = updated
+    monkeypatch.setattr(
+        Survey, "pull", classmethod(lambda cls, url_or_uuid, expected_parrot_url=None: survey)
+    )
+
+
+def _worktree(package_path: Path) -> Path:
+    return gitpkg.unpack_package_archive(package_path, package_suffix=".ep")
+
+
+def _coop_download_fails(monkeypatch):
+    def fail(cls, url_or_uuid, expected_parrot_url=None):
+        raise AssertionError("the object was downloaded from Coop")
+
+    monkeypatch.setattr(Survey, "pull", classmethod(fail))
+
+
+def test_pull_adds_no_commit_of_its_own_after_each_editor_save(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+
+    for number, name in enumerate(["first", "second", "third"]):
+        updated = f"2026-12-15T0{number}:00:00+00:00"
+        _editor_saves(tmp_path, repo, coop, monkeypatch, name, updated)
+
+        code, out = _ep("pull", package_path)
+
+        assert code == 0, out
+        assert out["data"]["operation"] == "updated"
+        assert out["data"]["git"]["commit"] == _head(repo)
+        assert Survey.git.load(package_path, sync_coop=False).name == name
+        # No commit that the remote lacks, so the next pull fast-forwards.
+        worktree = _worktree(package_path)
+        assert gitpkg.head_commit(worktree) == _head(repo)
+        assert gitpkg.coop_synced_ts(worktree) == updated
+
+    # The times now match: nothing to download, nothing to report.
+    _coop_download_fails(monkeypatch)
+    code, out = _ep("pull", package_path)
+    assert code == 0, out
+    assert out["data"]["operation"] == "unchanged"
+
+
+def test_pull_still_copies_in_an_object_changed_on_coop_only(
+    tmp_path, coop, git_host, monkeypatch
+):
+    """An edit that writes no git history (the old Builder)."""
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    edited = Survey.example()
+    edited.name = "edited on coop"
+    _coop_has_a_newer_version(monkeypatch, coop, edited)
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert out["data"]["operation"] == "updated"
+    assert out["data"]["result"]["status"] == "ok"
+    assert Survey.git.load(package_path, sync_coop=False).name == "edited on coop"
+    worktree = _worktree(package_path)
+    # One commit on top of the remote's history, holding the edit.
+    assert gitpkg.git(worktree, "rev-parse", "HEAD~1", capture=True).strip() == _head(repo)
+    committed = json.loads(gitpkg.git(worktree, "show", "HEAD:coop_info.json", capture=True))
+    assert committed["last_updated_ts"] == coop["last_updated_ts"]
+    assert gitpkg.coop_synced_ts(worktree) == coop["last_updated_ts"]
+
+
+def test_an_older_package_moves_to_the_private_setting_on_its_first_pull(
+    tmp_path, coop, git_host, monkeypatch
+):
+    """Before the setting, the time was only in the committed coop_info.json."""
+    coop["last_updated_ts"] = "2026-12-01T00:00:00+00:00"
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    worktree = _worktree(package_path)
+    assert gitpkg.coop_synced_ts(worktree) is None
+    assert json.loads((worktree / "coop_info.json").read_text())["last_updated_ts"] == (
+        "2026-12-01T00:00:00+00:00"
+    )
+
+    # coop_info.json's time matches Coop's: no download, as before.
+    _coop_download_fails(monkeypatch)
+    code, out = _ep("pull", package_path)
+    assert code == 0, out
+    assert out["data"]["operation"] == "unchanged"
+
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    worktree = _worktree(package_path)
+    assert gitpkg.coop_synced_ts(worktree) == "2026-12-15T00:00:00+00:00"
+    assert gitpkg.head_commit(worktree) == _head(repo)
+    assert gitpkg.status_lines(worktree) == []
+    # The committed file keeps the old time; the setting is what pull goes by.
+    assert json.loads((worktree / "coop_info.json").read_text())["last_updated_ts"] == (
+        "2026-12-01T00:00:00+00:00"
+    )
+    _coop_download_fails(monkeypatch)
+    code, out = _ep("pull", package_path)
+    assert code == 0, out
+    assert out["data"]["operation"] == "unchanged"
+
+
+def test_the_sync_time_survives_saving_and_reopening_the_package(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    _editor_saves(tmp_path, repo, coop, monkeypatch, "first", "2026-12-15T00:00:00+00:00")
+    _ep("pull", package_path)
+    _coop_download_fails(monkeypatch)
+
+    survey = Survey.git.load(package_path)
+    survey.name = "mine"
+    survey.git.save(message="my own change")
+    moved = tmp_path / "moved.ep"
+    shutil.copy(package_path, moved)
+
+    assert gitpkg.coop_synced_ts(_worktree(moved)) == "2026-12-15T00:00:00+00:00"
+    assert Survey.git.load(moved).name == "mine"
+    # Never committed, so never pushed or pulled.
+    worktree = _worktree(moved)
+    assert "2026-12-15" not in gitpkg.git(worktree, "show", "HEAD:coop_info.json", capture=True)
+    assert gitpkg.status_lines(worktree) == []
+
+
+@pytest.mark.parametrize("value", ["$(touch x)", "a/b", "x" * 65, "!sh"])
+def test_unpacking_drops_a_sync_time_that_is_not_a_plain_timestamp(tmp_path, value):
+    package_path = _saved_package(tmp_path)
+    worktree = _worktree(package_path)
+    with (worktree / ".git/config").open("a") as config:
+        config.write(f"[edsl]\n\tcoop-last-updated-ts = {value}\n\thelper = !sh\n")
+    assert not gitpkg.record_coop_synced_ts(worktree, value)
+    gitpkg.pack_package_archive(worktree, package_path, package_suffix=".ep")
+
+    config = (_worktree(package_path) / ".git/config").read_text()
+
+    assert "edsl" not in config and "helper" not in config

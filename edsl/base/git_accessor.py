@@ -705,19 +705,44 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             expected_parrot_url=expected_parrot_url,
             coop_info=coop_info,
         )
+        remote_updated = remote_info.get("last_updated_ts")
         if not self._coop_remote_is_newer(remote_info, coop_info):
             return None
-        coop_info.update(remote_info)
+        worktree_path = self._bound_worktree_path()
+        # The time of the last sync is kept in the package's .git/config, not
+        # in a commit: a commit holding only a new time is one origin lacks,
+        # and the next save there would leave nothing to fast-forward.
+        # coop_info.json's time still counts: it is all an older package or a
+        # fresh clone has, and a push refreshes it.
+        if str(remote_updated) == gitpkg.coop_synced_ts(worktree_path):
+            return None
         identifier = self._coop_identifier(coop_info)
         loaded = type(self._instance).pull(
             identifier, expected_parrot_url=expected_parrot_url
         )
         self._spec.refresh(self._instance, loaded)
-        return self._save_overwriting_package(
-            self.path,
-            message=message or f"Coop sync {self._spec.object_type}",
-            coop_info=coop_info,
+        extra_info = self._spec.write(worktree_path, self._instance)
+        for key, value in extra_info.items():
+            if key.isidentifier():
+                setattr(self, key, value)
+        gitpkg.git(
+            worktree_path, "add", "-A", "--", ".", error_cls=self._spec.error_cls
         )
+        if gitpkg.has_staged_changes(worktree_path):
+            # Coop's object differs from the package's: commit it, with the
+            # refreshed coop_info.json, as before.
+            coop_info.update(remote_info)
+            self._write_coop_info(coop_info)
+            gitpkg.record_object_uuid(worktree_path)
+        gitpkg.record_coop_synced_ts(worktree_path, remote_updated)
+        # Commits only what is staged; otherwise just repacks the archive,
+        # which carries the recorded time.
+        return {
+            **self._commit_package_changes(
+                message or f"Coop sync {self._spec.object_type}"
+            ),
+            **extra_info,
+        }
 
     def _write_coop_info_and_commit(
         self, coop_info: Mapping[str, Any], *, message: str
