@@ -5,6 +5,7 @@
   const MAX_NAME = 200, MAX_PAYLOAD = 4000, MAX_EVENTS = 10000;
   const prefix = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
   const $ = id => document.getElementById(id);
+  let generation = 0;
   let page = null, buffer = [], flushTimer = null, payloadBytes = 0, loggedCount = 0;
   const loadedHooks = new Set();
 
@@ -46,8 +47,10 @@
 
   // ---- ep.log ----------------------------------------------------------------------
   function makeEp(questionName) {
+    const owner = page;
     return Object.freeze({
       log(eventName, payload) {
+        if (page !== owner) return;
         if (typeof eventName !== "string" || !eventName) {
           console.warn("ep.log: eventName must be a non-empty string; event dropped");
           logLine("dropped: eventName must be a non-empty string", "dropped");
@@ -72,7 +75,7 @@
         }
         loggedCount += 1;
         payloadBytes += json.length;
-        buffer.push({question_name: questionName, event_name: name,
+        buffer.push({response_uuid: owner.response_uuid, question_name: questionName, event_name: name,
                      payload: JSON.parse(json), client_ts: new Date().toISOString()});
         logLine(`${questionName} · ${name} ${json.length > 120 ? json.slice(0, 120) + "…" : json}`);
         facts();
@@ -93,7 +96,7 @@
     }
     for (const [question_name, events] of byQuestion) {
       try {
-        const result = await api("log", {response_uuid: page.response_uuid, question_name, events});
+        const result = await api("log", {response_uuid: events[0].response_uuid, question_name, events});
         for (const reason of result.dropped) problem(`Server dropped an event: ${reason}`);
       } catch (error) { problem(`Could not save events: ${error.message}`); }
     }
@@ -179,9 +182,11 @@
 
   async function submit(current, value, skip = false) {
     await flush();
+    if (page !== current) return;
     try {
       const result = await api("submit", {response_uuid: current.response_uuid,
                                           question_name: current.question_name, value, skip});
+      if (page !== current) return;
       if (result.error) {
         show(current, skip ? undefined : value);
         $("error").textContent = result.error;
@@ -193,11 +198,18 @@
   }
 
   async function start() {
-    await flush();
+    const id = ++generation;
+    const pending = flush();
+    page = null;
+    await pending;
+    if (id !== generation) return;
     loggedCount = 0; payloadBytes = 0; loadedHooks.clear();
     $("event-log").textContent = "";
     $("problems").hidden = true; $("problems").textContent = "";
-    try { show(await api("start")); } catch (error) { problem(error.message); }
+    try {
+      const next = await api("start");
+      if (id === generation) show(next);
+    } catch (error) { if (id === generation) problem(error.message); }
   }
 
   window.addEventListener("error", event => {

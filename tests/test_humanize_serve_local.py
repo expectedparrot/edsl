@@ -100,6 +100,65 @@ def test_shared_state_persists_between_runs_unless_fresh(tmp_path):
     assert page["shared_state"]["board"]["plays"] == 1
 
 
+def test_templates_budget_and_rank_use_the_presented_choices(tmp_path):
+    from edsl import QuestionBudget, QuestionRank
+
+    survey = Survey([
+        QuestionFreeText(question_name="player", question_text="Name?"),
+        QuestionMultipleChoice(question_name="pick", question_text="Pick",
+                               question_options=["{{ player.answer }}", "Other"]),
+        QuestionBudget(question_name="split", question_text="Split", budget_sum=100,
+                       question_options=["A", "B"]),
+        QuestionRank(question_name="order", question_text="Rank", question_options=["A", "B"]),
+    ])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    rid = run.start()["response_uuid"]
+    page = run.submit(rid, "player", "Ada")
+    assert page["question"]["question_options"] == ["Ada", "Other"]
+    assert "error" in run.submit(rid, "pick", "Unknown")
+    assert run.submit(rid, "pick", "Ada")["question_name"] == "split"
+    assert "error" in run.submit(rid, "split", [{"A": 40}, {"A": 60}])
+    assert run.submit(rid, "split", [{"B": 60}, {"A": 40}])["answers"]["split"] == [40, 60]
+    assert "error" in run.submit(rid, "order", {"A": 1, "B": 1})
+    done = run.submit(rid, "order", {"A": 2, "B": 1})
+    assert done["status"] == "completed" and done["answers"]["order"] == ["B", "A"]
+
+
+def test_draw_once_and_count_browser_characters(tmp_path):
+    survey = Survey([QuestionFreeText(question_name=q, question_text=q) for q in ("one", "two")])
+    survey = survey.sample_questions(["one", "two"], sample_size=1)
+    run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    page = run.start()
+    rid, name = page["response_uuid"], page["question_name"]
+    assert run.page(rid)["question_name"] == name
+    receipt = run.log(rid, name, [
+        {"event_name": "ok", "payload": "字" * 3998},
+        {"event_name": "too_big", "payload": "😀" * 2000},
+    ])
+    assert receipt["accepted"] == 1 and len(receipt["dropped"]) == 1
+    assert run.submit(rid, name, "ok")["status"] == "completed"
+
+
+def test_unicode_hook_route(server, tmp_path):
+    survey = Survey([QuestionFreeText(question_name="café", question_text="Name?")])
+    server.run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    status, _, script = request(server, server.prefix + "hooks/caf%C3%A9.js")
+    assert status == 200 and "Hooks" in script
+
+
+def test_state_paths_and_history_are_isolated(tmp_path):
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    for state_id in ("../old", str(tmp_path / "old"), r"C:\old"):
+        assert run._state_path(state_id).parent == run.state_dir
+    page = play(run)
+    run.submit(page["response_uuid"], "comments", "complete")
+    fresh = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, fresh_state=True)
+    assert not fresh.responses_path.exists()
+    archive, = tmp_path.glob("previous-*")
+    assert (archive / "responses.jsonl").is_file()
+    assert list((archive / "state").glob("*.sqlite3"))
+
+
 def test_invalid_answers_and_required_questions(tmp_path):
     run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
     page = run.start()
