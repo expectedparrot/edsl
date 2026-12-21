@@ -56,7 +56,7 @@ out="$HOME/Movies/edsl-demos"
 ./agent-video record prompts/share.txt --demo ~/edsl-demo --workdir ~/edsl-demo/study
 url=$(grep -Eo 'https://[^[:space:]]+/respond/human-surveys/[0-9a-f-]{36}' "$out/share.transcript.txt" | head -1)
 uv run --script record_coffee_response.py "$url" "$out/browser.webm"
-./agent-video record prompts/results.txt --demo ~/edsl-demo --workdir ~/edsl-demo/study
+./agent-video record prompts/results.txt --demo ~/edsl-demo --workdir ~/edsl-demo/study --resume "$(cat "$out/share.session")"
 ```
 
 To join the terminal and browser clips, use FFmpeg and then convert the result to a GIF.

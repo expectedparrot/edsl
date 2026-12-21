@@ -386,7 +386,7 @@ def main():
     rec.add_argument(
         "--workdir",
         type=Path,
-        help="existing project folder (default: temporary empty folder)",
+        help="existing project folder (defaults to DIR/study with --demo, otherwise a temporary folder)",
     )
     rec.add_argument(
         "--demo", type=Path, metavar="DIR",
@@ -493,12 +493,16 @@ def main():
                 args.demo = args.demo.expanduser().resolve(strict=True)
             if args.skip_permissions and not args.demo:
                 parser.error("--skip-permissions requires --demo")
-            args.created_workdir = not args.workdir
-            workdir = (
-                args.workdir.resolve(strict=True) if args.workdir else scratch / "study"
-            )
-            if not args.workdir:
-                workdir.mkdir()
+            args.created_workdir = False
+            if args.workdir:
+                workdir = args.workdir.expanduser().resolve(strict=True)
+            else:
+                workdir = (args.demo or scratch) / "study"
+                if not workdir.exists():
+                    workdir.mkdir()
+                    args.created_workdir = True
+                if args.demo and not workdir.resolve().is_relative_to(args.demo):
+                    parser.error("demo study folder must stay inside the demo directory")
             if not workdir.is_dir():
                 parser.error("--workdir must be a directory")
             args.workdir_path = workdir
@@ -510,6 +514,19 @@ def main():
                     shutil.copyfile(scratch / "transcript.txt", transcript_dest)
                     print(f"Transcript of the failed take: {transcript_dest}", file=sys.stderr)
                 raise
+            finally:
+                # Keep the ID even if recording or encoding the take fails.
+                sessions = scratch / "sessions.jsonl"
+                if sessions.exists():
+                    for line in reversed(sessions.read_text().splitlines()):
+                        try:
+                            session_id = json.loads(line).get("session_id")
+                        except json.JSONDecodeError:
+                            continue  # The final hook may have been interrupted.
+                        if session_id:
+                            dest.with_suffix(".session").write_text(session_id + "\n")
+                            print(f"Resume this conversation with --resume {session_id}", file=sys.stderr)
+                            break
             ffmpeg(
                 "-i",
                 raw,
@@ -534,6 +551,7 @@ def main():
             make_gif(source, target, args)
             if (
                 args.action == "compress"
+                and args.speed == 1.0
                 and target.stat().st_size >= source.stat().st_size
             ):
                 shutil.copyfile(source, target)
@@ -545,12 +563,6 @@ def main():
         transcript = scratch / "transcript.txt"
         if transcript.exists():
             shutil.copyfile(transcript, transcript_dest)
-        sessions = scratch / "sessions.jsonl"
-        if sessions.exists():
-            ids = [json.loads(line).get("session_id") for line in sessions.read_text().splitlines() if line.strip()]
-            if ids and ids[-1]:
-                dest.with_name(dest.stem + ".session").write_text(ids[-1] + "\n")
-                print(f"Resume this conversation with --resume {ids[-1]}", file=sys.stderr)
     print(f"{dest} ({dest.stat().st_size:,} bytes)")
 
 
