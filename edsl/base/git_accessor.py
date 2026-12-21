@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Type
@@ -69,10 +72,51 @@ class GitBackedDescriptor:
         return accessor
 
 
+class _TemporaryWorktree:
+    """Share one private checkout among accessors for the same revision history.
+
+    Only adopt directories we create. Public archives, user-owned repositories
+    and explicit CLI unpack requests have independent lifetimes.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        identity = path.stat()
+        # Also runs at interpreter exit for live objects and reference cycles.
+        weakref.finalize(
+            self, self._remove, path, os.getpid(), identity.st_dev, identity.st_ino
+        )
+
+    @staticmethod
+    def _remove(path, pid, device, inode):
+        if os.getpid() != pid:  # A forked worker must leave its parent's copy alone.
+            return
+        try:
+            current = path.lstat()
+        except OSError:
+            return
+        if (current.st_dev, current.st_ino) == (device, inode):
+            shutil.rmtree(path, ignore_errors=True)
+
+    def __deepcopy__(self, memo):
+        return self
+
+
 class GitBackedClassAccessor:
     def __init__(self, spec: GitObjectSpec, objtype=None):
         self._spec = spec
         self._objtype = objtype
+
+    def _open_worktree(self, path: Path, *, create=False) -> _TemporaryWorktree:
+        if create and not path.exists():
+            return _TemporaryWorktree(gitpkg.new_package_worktree(path))
+        return _TemporaryWorktree(
+            gitpkg.unpack_package_archive(
+                path,
+                package_suffix=self._spec.package_suffix,
+                error_cls=self._spec.error_cls,
+            )
+        )
 
     def load(self, path, ref: str = "HEAD", sync_coop: bool = True):
         """Load a package at ``ref``. At HEAD with ``sync_coop``, a newer Coop
@@ -80,14 +124,11 @@ class GitBackedClassAccessor:
         that commit, or the local history would no longer fast-forward."""
         path = self._spec.normalize_path(path, for_load=True)
         gitpkg.ensure_git_available()
-        worktree_path = gitpkg.unpack_package_archive(
-            path,
-            package_suffix=self._spec.package_suffix,
-            error_cls=self._spec.error_cls,
-        )
+        worktree = self._open_worktree(path)
+        worktree_path = worktree.path
         obj = self._spec.read(worktree_path, ref)
         obj.git.path = path
-        obj.git.worktree_path = worktree_path
+        obj.git._worktree = worktree
         obj.git.commit = gitpkg.resolve_commit(
             worktree_path, ref, error_cls=self._spec.error_cls
         )
@@ -104,12 +145,10 @@ class GitBackedClassAccessor:
 
     def open(self, path):
         path = self._spec.normalize_path(path, for_load=True)
-        worktree_path = gitpkg.unpack_package_archive(
-            path,
-            package_suffix=self._spec.package_suffix,
-            error_cls=self._spec.error_cls,
-        )
+        worktree = self._open_worktree(path)
+        worktree_path = worktree.path
         package = self._spec.package_cls(worktree_path)
+        package._worktree = worktree
         package.public_path = path
         return package
 
@@ -135,6 +174,8 @@ class GitBackedClassAccessor:
                 ["git", "clone", gitpkg.without_credentials(url), str(destination)],
                 stderr="The repo has no commits yet.",
             )
+        # load() unpacks the archive into its own, independent checkout.
+        shutil.rmtree(worktree_path, ignore_errors=True)
         loaded = self.load(destination.resolve(), ref=ref, sync_coop=False)
         return self._spec.clone_return(loaded) if self._spec.clone_return else loaded
 
@@ -173,9 +214,14 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         super().__init__(spec, type(instance))
         self._instance = instance
         self.path: Optional[Path] = None
-        self.worktree_path: Optional[Path] = None
+        self._worktree: Optional[_TemporaryWorktree] = None
         self.commit: Optional[str] = None
         self.current_branch: Optional[str] = None
+
+    @property
+    def worktree_path(self) -> Optional[Path]:
+        """The checkout remains available while its owning object is alive."""
+        return self._worktree.path if self._worktree is not None else None
 
     def save(self, path=None, message: str = "", *, sync_coop: bool = True, **kwargs) -> dict:
         """Commit locally, checking for newer Coop content first when sync_coop is enabled."""
@@ -184,15 +230,8 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         path = self._spec.normalize_path(path)
         gitpkg.ensure_git_available()
         if self.worktree_path is None or self.path != path:
-            if path.exists():
-                self.worktree_path = gitpkg.unpack_package_archive(
-                    path,
-                    package_suffix=self._spec.package_suffix,
-                    error_cls=self._spec.error_cls,
-                )
-            else:
-                self.worktree_path = gitpkg.new_package_worktree(path)
-        worktree_path = self.worktree_path
+            self._worktree = self._open_worktree(path, create=True)
+        worktree_path = self._bound_worktree_path()
         if (worktree_path / ".git").exists():
             gitpkg.ensure_clean(worktree_path, "save", error_cls=self._spec.error_cls)
             self.path = path
@@ -567,6 +606,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
 
     def _bound_package(self):
         package = self._spec.package_cls(self._bound_worktree_path())
+        package._worktree = self._worktree
         if self.path is not None:
             package.display_name = self._spec.display_name(self.path)
         return package
@@ -575,7 +615,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         worktree_path = self._bound_worktree_path()
         loaded = self._spec.read(worktree_path, ref)
         loaded.git.path = self.path
-        loaded.git.worktree_path = worktree_path
+        loaded.git._worktree = self._worktree
         loaded.git.commit = gitpkg.resolve_commit(
             worktree_path, ref, error_cls=self._spec.error_cls
         )
@@ -695,15 +735,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         path = self._spec.normalize_path(path)
         gitpkg.ensure_git_available()
         if self.worktree_path is None or self.path != path:
-            self.worktree_path = (
-                gitpkg.unpack_package_archive(
-                    path,
-                    package_suffix=self._spec.package_suffix,
-                    error_cls=self._spec.error_cls,
-                )
-                if path.exists()
-                else gitpkg.new_package_worktree(path)
-            )
+            self._worktree = self._open_worktree(path, create=True)
         worktree_path = self._bound_worktree_path()
         gitpkg.init_package(worktree_path, error_cls=self._spec.error_cls)
         extra_info = self._spec.write(worktree_path, self._instance)
