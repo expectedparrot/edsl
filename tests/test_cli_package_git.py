@@ -1,6 +1,7 @@
 """ep push/clone/pull/log/delete with a package's obj-<uuid> git repo."""
 
 import copy
+import hashlib
 import json
 import shutil
 import subprocess
@@ -297,9 +298,18 @@ def _package_head(package_path: Path) -> str:
 
 
 def _sync_record(package_path: Path):
-    """The private file's content, or None when the package has none."""
-    sync_file = _unpacked(package_path) / SYNC_FILE
-    return json.loads(sync_file.read_text()) if sync_file.exists() else None
+    """The private file's content without its coop_info.json hash, or None when
+    the package has none. The hash must be that of the checkout's file."""
+    worktree = _unpacked(package_path)
+    if not (worktree / SYNC_FILE).exists():
+        return None
+    record = json.loads((worktree / SYNC_FILE).read_text())
+    assert record.pop("coop_info_sha256") == _coop_info_sha256(worktree)
+    return record
+
+
+def _coop_info_sha256(worktree: Path) -> str:
+    return hashlib.sha256((worktree / "coop_info.json").read_bytes()).hexdigest()
 
 
 def _coop_serves(monkeypatch, coop, cls, obj, time):
@@ -668,7 +678,13 @@ def _repack_with(package_path: Path, change) -> None:
 
 @pytest.mark.parametrize(
     "content",
-    ['{"last_updated_ts": ["T"]}', '{"last_updated_ts": 5}', '["T"]', '"T"', "not json"],
+    [
+        '{"last_updated_ts": ["T"]}', '{"last_updated_ts": 5}', '["T"]', '"T"', "not json",
+        # No hash of coop_info.json, or one that is not a string or not its hash.
+        '{"last_updated_ts": "T"}',
+        '{"last_updated_ts": "T", "coop_info_sha256": 5}',
+        '{"last_updated_ts": "T", "coop_info_sha256": "not the hash"}',
+    ],
 )
 def test_a_sync_file_that_is_not_a_json_string_record_is_ignored(
     tmp_path, coop, git_host, monkeypatch, content
@@ -1026,3 +1042,162 @@ def test_a_manifest_without_its_object_uuid_gets_it_committed_as_on_main(
     _load_commits(monkeypatch, coop, package_path, Survey.example())
 
     assert gitpkg.read_manifest_file(_unpacked(package_path))["object_uuid"]
+
+
+# --- The manifest exception is the top-level manifest.json, compared as JSON --
+
+
+def test_a_row_file_named_manifest_json_is_content_and_keeps_its_json_type(
+    tmp_path, coop, git_host, monkeypatch
+):
+    from edsl import Scenario, ScenarioList
+
+    package_path = _linked_package(
+        tmp_path, ScenarioList([Scenario({"flag": True})]), "rows.ep"
+    )
+
+    def name_the_row_manifest(worktree):
+        (row,) = (worktree / "scenarios").glob("*.json")
+        row.rename(worktree / "scenarios" / "manifest.json")
+        manifest = json.loads((worktree / "manifest.json").read_text())
+        manifest["scenario_order"] = ["manifest"]
+        (worktree / "manifest.json").write_text(json.dumps(manifest))
+
+    _commit_into(package_path, name_the_row_manifest)
+    worktree = _unpacked(package_path)
+    assert json.loads((worktree / "scenarios" / "manifest.json").read_text()) == {
+        "flag": True
+    }
+    object_uuid = json.loads((worktree / "coop_info.json").read_text())["uuid"]
+    repo = _repo(git_host, object_uuid)
+    repo.parent.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "--bare", str(repo)], check=True)
+    head = _package_head(package_path)
+    # A collaborator changed the boolean to an integer on Coop.
+    _coop_serves(
+        monkeypatch, coop, ScenarioList, ScenarioList([Scenario({"flag": 1})]),
+        "2026-12-05T10:00:00+00:00",
+    )
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    worktree = _unpacked(package_path)
+    assert gitpkg.git(worktree, "rev-parse", "HEAD~1", capture=True).strip() == head
+    assert not (worktree / SYNC_FILE).exists()
+    assert (worktree / "scenarios" / "manifest.json").read_text() == '{\n  "flag": 1\n}\n'
+
+    ScenarioList.git.load(package_path).git.coop_push()
+
+    (row,) = coop["patched"][-1]
+    assert row["flag"] == 1 and type(row["flag"]) is int
+
+
+def test_a_top_level_manifest_differing_only_in_edsl_version_makes_no_commit(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
+
+    def another_edsl_wrote_it(worktree):
+        manifest = json.loads((worktree / "manifest.json").read_text())
+        manifest["edsl_version"] = "0.0.1.other"
+        (worktree / "manifest.json").write_text(json.dumps(manifest))
+
+    _commit_into(package_path, another_edsl_wrote_it)
+
+    _load_makes_no_commit(monkeypatch, coop, package_path, Survey.example())
+
+
+# --- Only the five types skip on the private record --------------------------
+
+
+def test_results_with_a_matching_record_still_download(tmp_path, coop, monkeypatch):
+    from edsl import Results
+
+    package_path = _linked_package(tmp_path, Results.example(), "results.ep")
+    head = _package_head(package_path)
+    time = "2026-12-05T10:00:00+00:00"
+
+    def plant(worktree):
+        (worktree / SYNC_FILE).parent.mkdir(parents=True)
+        (worktree / SYNC_FILE).write_text(
+            json.dumps(
+                {"last_updated_ts": time, "coop_info_sha256": _coop_info_sha256(worktree)}
+            )
+        )
+
+    _repack_with(package_path, plant)
+    same = Results.git.load(package_path, sync_coop=False)
+    downloads = _coop_serves(monkeypatch, coop, Results, same, time)
+
+    Results.git.load(package_path)
+
+    assert len(downloads) == 1
+    worktree = _unpacked(package_path)
+    assert gitpkg.git(worktree, "rev-parse", "HEAD~1", capture=True).strip() == head
+    assert json.loads((worktree / "coop_info.json").read_text())["last_updated_ts"] == time
+
+
+# --- The record counts only for the coop_info.json it was recorded against ---
+
+
+def test_a_record_does_not_outlive_a_coop_pull_from_another_server(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
+    production_time = "2026-12-05T10:00:00+00:00"
+    _coop_serves(monkeypatch, coop, Survey, Survey.example(), production_time)
+    _ep("pull", package_path)
+    assert _sync_record(package_path) == {"last_updated_ts": production_time}
+
+    on_staging = Survey.example()
+    on_staging.name = "staging's survey"
+    _coop_serves(monkeypatch, coop, Survey, on_staging, "2026-12-06T10:00:00+00:00")
+    Survey.git.load(package_path, sync_coop=False).git.coop_pull(
+        expected_parrot_url="https://staging.example.invalid"
+    )
+    head = _package_head(package_path)
+    assert Survey.git.load(package_path, sync_coop=False).name == "staging's survey"
+
+    # Back on production, whose time is the recorded one.
+    downloads = _coop_serves(monkeypatch, coop, Survey, Survey.example(), production_time)
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert len(downloads) == 1
+    assert out["data"]["operation"] == "updated"
+    worktree = _unpacked(package_path)
+    assert gitpkg.git(worktree, "rev-parse", "HEAD~1", capture=True).strip() == head
+    assert Survey.git.load(package_path, sync_coop=False).name is None
+    assert (
+        json.loads((worktree / "coop_info.json").read_text())["last_updated_ts"]
+        == production_time
+    )
+
+
+def test_a_record_does_not_outlive_a_coop_info_json_that_git_replaced(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
+    time = "2026-12-05T10:00:00+00:00"
+    downloads = _coop_serves(monkeypatch, coop, Survey, Survey.example(), time)
+    _ep("pull", package_path)
+    _ep("pull", package_path)
+    assert len(downloads) == 1
+    stale = json.loads((_unpacked(package_path) / SYNC_FILE).read_text())
+
+    def another_copys_push(worktree):
+        info = json.loads((worktree / "coop_info.json").read_text())
+        info["last_updated_ts"] = "2026-12-04T10:00:00+00:00"
+        (worktree / "coop_info.json").write_text(json.dumps(info))
+
+    _commit_into(package_path, another_copys_push)
+    worktree = _unpacked(package_path)
+    assert json.loads((worktree / SYNC_FILE).read_text()) == stale
+    assert stale["coop_info_sha256"] != _coop_info_sha256(worktree)
+
+    Survey.git.load(package_path)  # Coop's time equals the old record's
+
+    assert len(downloads) == 2
+    assert _sync_record(package_path) == {"last_updated_ts": time}

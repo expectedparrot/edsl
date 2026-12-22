@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -47,7 +48,9 @@ class GitObjectSpec:
 
 # Where a package keeps the Coop time of a sync that needed no commit. It is
 # inside the git folder, so it is never tracked, pushed, pulled or cloned, and
-# it travels inside the ``.ep``.
+# it travels inside the ``.ep``. Beside the time it holds the SHA-256 of the
+# checkout's ``coop_info.json`` when the time was recorded; the record counts
+# only while that file has the same bytes.
 COOP_SYNC_FILE = Path(".git") / "edsl" / "coop_sync.json"
 
 # Types whose package files hold everything Coop holds for the object, and
@@ -744,7 +747,10 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         if not self._coop_remote_is_newer(remote_info, coop_info):
             return None
         remote_updated = remote_info["last_updated_ts"]
-        if self._read_coop_sync_time() == remote_updated:
+        if (
+            self._spec.object_type in _TYPES_WHOLE_IN_PACKAGE
+            and self._read_coop_sync_time() == remote_updated
+        ):
             return None
         local_info = dict(coop_info)
         coop_info.update(remote_info)
@@ -785,7 +791,12 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
 
     def _read_coop_sync_time(self) -> str | None:
         """The recorded time, or None. The file is data from a package that may
-        not be trusted: only a JSON string is accepted, for an equality check."""
+        not be trusted: only JSON strings are accepted, for equality checks.
+
+        The record counts only for the ``coop_info.json`` it was recorded
+        against: once that file's bytes differ (a Coop pull from another
+        server, a git pull that brought another copy's push), it is ignored.
+        """
         try:
             record = json.loads(
                 (self._bound_worktree_path() / COOP_SYNC_FILE).read_text(
@@ -793,9 +804,20 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                 )
             )
             value = record.get("last_updated_ts")
+            recorded_against = record.get("coop_info_sha256")
+            if not isinstance(value, str) or not isinstance(recorded_against, str):
+                return None
+            if recorded_against != self._coop_info_sha256():
+                return None
         except Exception:
             return None
-        return value if isinstance(value, str) else None
+        return value
+
+    def _coop_info_sha256(self) -> str:
+        """SHA-256 of the bytes of the checkout's ``coop_info.json``."""
+        return hashlib.sha256(
+            (self._bound_worktree_path() / "coop_info.json").read_bytes()
+        ).hexdigest()
 
     def _record_coop_sync_time(self, last_updated_ts: str) -> bool:
         """Store Coop's time exactly as returned; False if it cannot be stored."""
@@ -803,7 +825,13 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             sync_path = self._bound_worktree_path() / COOP_SYNC_FILE
             sync_path.parent.mkdir(parents=True, exist_ok=True)
             sync_path.write_text(
-                json.dumps({"last_updated_ts": last_updated_ts}) + "\n",
+                json.dumps(
+                    {
+                        "last_updated_ts": last_updated_ts,
+                        "coop_info_sha256": self._coop_info_sha256(),
+                    }
+                )
+                + "\n",
                 encoding="utf-8",
             )
             self._pack_archive()
@@ -819,9 +847,10 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         git says what staging that would change. Git runs with its work tree,
         index and new objects all in the scratch folder, so the package's
         checkout, index, HEAD and refs are not touched. Not counted as a
-        change: the generated ``README.md`` and ``edsl_version`` in a
-        ``manifest.json``. ``coop_info.json`` is not written here; the caller
-        checks its person-set keys. Any failure counts as a change.
+        change: the generated ``README.md`` and ``edsl_version`` in the
+        package's top-level ``manifest.json`` (any other ``manifest.json`` is
+        content). ``coop_info.json`` is not written here; the caller checks
+        its person-set keys. Any failure counts as a change.
         """
         if self._spec.object_type not in _TYPES_WHOLE_IN_PACKAGE:
             return False
@@ -860,12 +889,15 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                 for name in filter(None, changed.split("\0")):
                     if name == "README.md":
                         continue
-                    if name.rpartition("/")[2] == "manifest.json":
+                    if name == "manifest.json":
                         before = json.loads(git("cat-file", "blob", f"HEAD:{name}"))
                         after = json.loads((package / name).read_text(encoding="utf-8"))
                         before.pop("edsl_version", None)
                         after.pop("edsl_version", None)
-                        if before == after:
+                        # Compared as JSON text: Python says True == 1.
+                        if json.dumps(before, sort_keys=True) == json.dumps(
+                            after, sort_keys=True
+                        ):
                             continue
                     return False
                 return True
