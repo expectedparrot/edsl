@@ -682,6 +682,14 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         return json.loads(info_path.read_text(encoding="utf-8"))
 
     def _write_coop_info(self, coop_info: Mapping[str, Any]) -> None:
+        # The private sync time holds only until the tracked information is
+        # next written: it may be about to describe another object or server.
+        sync_file = self._bound_worktree_path() / _COOP_SYNC_FILE
+        if os.path.lexists(sync_file):
+            try:
+                sync_file.unlink()
+            except OSError:
+                sync_file.write_text("{}\n", encoding="utf-8")
         self._coop_info_path().write_text(
             json.dumps(dict(coop_info), indent=2, sort_keys=True) + "\n",
             encoding="utf-8",

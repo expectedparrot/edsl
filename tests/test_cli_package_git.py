@@ -650,6 +650,42 @@ def test_sync_commits_as_before_when_the_time_cannot_be_recorded(
     assert _committed_coop_info(worktree)["last_updated_ts"] == "T1"
 
 
+def test_the_sync_file_is_dropped_when_coop_info_is_rewritten(
+    tmp_path, coop, monkeypatch
+):
+    production = Survey.example()
+    staging = Survey.example()
+    staging.name = "staging's survey"
+    survey = Survey.example()
+    # No git remote.
+    _bound_to_coop(
+        survey, tmp_path / "survey.ep", {"uuid": "u-1", "owner_username": "tester"}
+    )
+    worktree = survey.git.worktree_path
+
+    # 1. Production holds the same survey: no commit, T1 recorded privately.
+    _coop_serves(monkeypatch, coop, Survey, production, "T1")
+    assert survey.git._coop_pull_if_remote_updated() is None
+    assert _sync_record(worktree) == {"last_updated_ts": "T1"}
+
+    # 2. An explicit pull of the same uuid from staging commits its survey.
+    _coop_serves(monkeypatch, coop, Survey, staging, "T2")
+    survey.git.coop_pull(expected_parrot_url="https://staging.example")
+    assert _committed_coop_info(worktree)["last_updated_ts"] == "T2"
+    assert not (worktree / SYNC_FILE).exists()
+    assert Survey.git.load(tmp_path / "survey.ep", sync_coop=False) == staging
+
+    # 3. Back on production: its T1 is not a time this package is synced to.
+    downloads = _coop_serves(monkeypatch, coop, Survey, production, "T1")
+    head = survey.git.commit
+    info = survey.git._coop_pull_if_remote_updated()
+
+    assert len(downloads) == 1 and info is not None
+    assert gitpkg.head_commit(worktree) != head
+    assert _committed_coop_info(worktree)["last_updated_ts"] == "T1"
+    assert Survey.git.load(tmp_path / "survey.ep", sync_coop=False) == production
+
+
 def _pydantic_survey(model, name=None):
     from edsl.questions import QuestionPydantic
 
