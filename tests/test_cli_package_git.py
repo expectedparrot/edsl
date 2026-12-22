@@ -309,7 +309,12 @@ def _sync_record(worktree: Path):
     if not info.exists():
         return None
     values = json.loads(info.read_bytes())
-    binding = {key: values[key] for key in ("uuid", "url", "alias_url", "last_updated_ts") if key in values}
+    # A null key is an absent one.
+    binding = {
+        key: values[key]
+        for key in ("uuid", "url", "alias_url", "last_updated_ts")
+        if values.get(key) is not None
+    }
     canonical = json.dumps(binding, sort_keys=True, separators=(",", ":"))
     if record["coop_info_sha256"] != hashlib.sha256(canonical.encode()).hexdigest():
         return None
@@ -862,6 +867,41 @@ def test_the_recorded_time_still_counts_once_an_unrelated_coop_info_field_change
 
     # The time itself still retires the record.
     info_file.write_text(json.dumps({**values, "last_updated_ts": "T9"}))
+    assert _sync_record(worktree) is None and survey.git._read_coop_sync_time() is None
+
+
+def test_the_recorded_time_still_counts_once_a_null_alias_url_is_removed(
+    tmp_path, coop, git_host, monkeypatch
+):
+    survey, downloads, _ = _synced_object(tmp_path, coop, git_host, monkeypatch)
+    worktree = survey.git.worktree_path
+    commit = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-am")
+    # Coop gives "alias_url": null for an object with no alias, and the
+    # package's coop_info.json holds it.
+    info_file = worktree / "coop_info.json"
+    without = json.loads(info_file.read_bytes())
+    assert "alias_url" not in without
+    info_file.write_text(json.dumps({**without, "alias_url": None}, indent=2, sort_keys=True) + "\n")
+    gitpkg.git(worktree, *commit, "as Coop gives it")
+    assert survey.git._coop_pull_if_remote_updated() is None
+    assert len(downloads) == 1 and survey.git._read_coop_sync_time() == "T1"
+
+    # Someone drops the null field and commits: the binding is as it was.
+    info_file.write_text(json.dumps(without, indent=2, sort_keys=True) + "\n")
+    gitpkg.git(worktree, *commit, "drop the null alias")
+
+    # Coop's time has not moved: the save downloads nothing, so the unsaved
+    # edit in memory is the one committed.
+    survey.name = "unsaved edit"
+    info = survey.git.save(message="my edit")
+
+    assert len(downloads) == 1 and survey.name == "unsaved edit"
+    assert info["status"] == "ok"
+    assert Survey.git._spec.read(worktree, "HEAD").name == "unsaved edit"
+    assert _sync_record(worktree) == {"last_updated_ts": "T1"}
+
+    # An alias that is given still retires the record.
+    info_file.write_text(json.dumps({**without, "alias_url": "https://ep.example/tester/renamed"}))
     assert _sync_record(worktree) is None and survey.git._read_coop_sync_time() is None
 
 

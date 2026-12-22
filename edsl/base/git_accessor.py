@@ -912,13 +912,19 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         """SHA-256 of what binds coop_info.json to a Coop object and its
         tracked time (``_COOP_BINDING_KEYS``), as canonical JSON text: neither
         reformatting the file nor changing another field (``git_remote_url``)
-        changes it. Of the file's bytes if it is not a JSON object."""
+        changes it. A key that is null is a key that is absent: Coop gives
+        ``"alias_url": null`` for an object with no alias. Of the file's bytes
+        if it is not a JSON object."""
         data = self._coop_info_path().read_bytes()
         try:
             info = json.loads(data)
             if isinstance(info, dict):
                 data = json.dumps(
-                    {key: info[key] for key in _COOP_BINDING_KEYS if key in info},
+                    {
+                        key: info[key]
+                        for key in _COOP_BINDING_KEYS
+                        if info.get(key) is not None
+                    },
                     sort_keys=True,
                     separators=(",", ":"),
                 ).encode("utf-8")
